@@ -8,9 +8,10 @@
 #   `bench/run.sh --cc gcc --help`. Run bench/fetch.sh first.
 #
 # Examples:
-#   bench/run.sh --cc gcc -O1 --out bench/results/gcc-O1.json
-#   bench/run.sh --cc gcc -O0
-#   bench/run.sh --cc gcc -Os --size-only
+#   bench/run.sh --cc gcc14-gcc -O1 --out bench/results/gcc-O1.json
+#   bench/run.sh --cc gcc14-gcc -O0
+#   bench/run.sh --cc gcc14-gcc -Os --size-only
+#   bench/run.sh --cc clang-20 --no-default-config -O1 --out bench/results/clang-O1.json
 set -euo pipefail
 #
 # run.py verifies, before building anything, exactly the tests/MANIFEST

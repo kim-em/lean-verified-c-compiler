@@ -45,6 +45,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Main.Links
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.Proof.Emit VerifiedCC.Backend.X64
 open VerifiedCC.IR (SymRef)
 
@@ -1413,7 +1415,7 @@ theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
     (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf LeanCFrontend.Target.x86_64_linux units).WF) {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed objs bases foreign)
-    (hF : ForeignFor units foreign envRet) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+    (hF : ForeignFor units foreign envRet prof) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
       ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
   obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
     (g := Obj.toObject) hc
@@ -1484,7 +1486,7 @@ theorem total_of_compiles {Accepted : Ast.Program → Prop}
     fun u hu' => h u.1 u.2 (hu u hu').1 (hu u hu').2
   exact ⟨objs, hobjs, defs_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf,
     defs_only_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf,
-    fun _ _ _ hP hF => link_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf hP hF⟩
+    fun _ _ _ _ hP hF => link_of_compile hobjs (fun u hu' => (hu u hu').1) hnd hwf hP hF⟩
 
 /-- Totality for a premise holds for any stronger one. -/
 theorem TotalStatement.mono {compile : Compiler} {A A' : Ast.Program → Prop} (hA : ∀ p, A' p → A p)

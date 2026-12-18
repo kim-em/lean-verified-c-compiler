@@ -1121,6 +1121,16 @@ loaded).
 | `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
 | `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |
 
+The link profile (PIC PR 5, 2026-12-18, not in the run above; each run
+once with `scripts/mutation_check.py -j 4`, 4/4 killed):
+
+| Mutation | File | Change | Named test |
+|---|---|---|---|
+| `link-env-ret-lib` | Link | a `lib` link asks for the return label | LinkTests `lib_env_not_checked` |
+| `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
+| `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`Boundary.envAddr` then requires a resolvable return label) | LinkTests `lib_exports_none` |
+| `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
+
 ### PR 10, first review: linking
 
 The fixes of PR 10's first review to the linking model have their own

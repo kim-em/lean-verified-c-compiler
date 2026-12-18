@@ -18,6 +18,8 @@ process gives the units' objects, by the symbols' classification
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64 VerifiedCC.Compile
 
 variable {al : Mx.Func → Assignment}
@@ -42,7 +44,7 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ms F) :
     ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st).symAddr sym = some b →
       ∀ x, b ≤ x → x < b + n →
@@ -74,12 +76,12 @@ theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ms F) : LinkGaps os ms objs bases L st F :=
   ⟨symsCovered_of he hl hb hbs hf hL hld hI⟩
 
 /-- **`EmitGaps`** of a link's context. -/
-theorem emitGaps_of {pl : Placement} (hld : Open.LinkLoaded L st F s₀) (hI : IfaceMx os ms F) :
+theorem emitGaps_of {pl : Placement} (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
     EmitGaps (ctxOf os ms al objs L st F pl) where
   extDirect := extDirect_of hld hI
   extIndirect := extIndirect_of hld hI
@@ -89,7 +91,7 @@ end gaps
 /-- **`Emit.correct`** (`EmitCorrectStatement`), with no premise beyond
 the statement's. -/
 theorem emitCorrect : EmitCorrectStatement :=
-  emitCorrect_of_gaps fun _ _ _ _ _ _ _ _ _ _ _ he _ _ hl hb hbs hf hL hld hif =>
+  emitCorrect_of_gaps fun _ _ _ _ _ _ _ _ _ _ _ _ he _ _ hl hb hbs hf hL hld hif =>
     ⟨linkGaps_of he hl hb hbs hf hL hld hif, fun _ _ => emitGaps_of hld hif⟩
 
 end VerifiedCC.Proof.Emit
