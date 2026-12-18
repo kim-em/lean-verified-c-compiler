@@ -482,10 +482,20 @@ The non-PIE check is the case where the file is `ET_EXEC` and only
 `β = 0` is admitted. Its conclusions are unchanged, but the reader's
 validation, shared by both kinds, is stricter, so some `ET_EXEC` files
 it accepted before are now refused: `PT_LOAD` headers out of address
-order, a `DT_GNU_HASH` Bloom shift from 32 to 63, an object of size 0
-starting in `PT_GNU_RELRO` (`__dso_handle` is exempt only in a PIE),
-`DF_1_PIE` in `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT` (#169's
-twenty-fourth review).
+order, a `DT_GNU_HASH` Bloom shift from 32 to 63, `DF_1_PIE` in
+`DT_FLAGS_1`, and a nonzero `DT_RELACOUNT`; and the full image check
+(not the reader, so not `--loader-only`) refused an object of size 0
+starting in `PT_GNU_RELRO` (a PIE's `__dso_handle` that the units did not
+mention and the reader modeled as 8 bytes, its raw `st_size` 0, was
+exempt, and, just before #550, by `f.isPie`, any `ET_DYN` file's; one
+whose modeled size stayed 0 was not, nor an `ET_EXEC` file's;
+since #244's foreign-RELRO PR the object predicate of `Problem.relro`
+refuses only objects our units mention, in either kind, while a range a
+writable extent meets is still dropped and refused when the link
+otherwise succeeds, `relroDropped` (a writable extent in `.rodata` is
+refused first, `readOnlyObject`);
+docs/TRUST.md, *The dynamic loader*)
+(#169's twenty-fourth review).
 
 ## 6. The driver
 
@@ -687,10 +697,15 @@ compare it for equality (C17 6.5.9p6); reading the object needs a
 source block for it, which a foreign unit's local object does not
 have (docs/C-SEMANTICS.md, *Restrictions*,
 8); and an object symbol of the model's symbol table (`L.symbols`,
-global and weak ones) whose recorded extent meets the range is refused
-even when our units only read it (`dynamicProblems`, settled on this
-PR; its full rule, with the `__dso_handle` exception and the size-0
-cases, is in docs/TRUST.md, *The dynamic loader*). The link drops
+global and weak ones) whose recorded extent meets the range was
+refused even when our units only read it (`dynamicProblems`, settled on
+this PR, with a `__dso_handle` exception). Since #244's foreign-RELRO
+PR the object predicate of `Problem.relro` refuses only an object our
+units mention there, with the size-0 cases, and a range a writable
+extent meets is still dropped and refused when the link otherwise
+succeeds (`relroDropped`; a writable extent in `.rodata` is refused
+first, `readOnlyObject`); its full
+rule is in docs/TRUST.md, *The dynamic loader*. The link drops
 rather than refuses: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
@@ -1506,11 +1521,13 @@ exception or keeps the old interception rule alive.
   it, with GNU ld's default script; for a lazy link the lazily bound
   slots, which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
-  our pieces, no code, and no extent of an object symbol of `L.symbols`
-  under `dynamicProblemsWith`'s full predicate: an unmentioned size-0
-  symbol by its address in the range, a mentioned one, of unknown
-  extent, whenever it starts below the range's end, and a PIE's
-  unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
+  our pieces, no code, and, as PR 2 had it, no extent of an object
+  symbol of `L.symbols`: an unmentioned size-0 symbol by its address in
+  the range, a mentioned one, of unknown extent, whenever it starts
+  below the range's end, and a PIE's (just before #550, any `ET_DYN`
+  file's, by `f.isPie`) unmentioned 8-byte `__dso_handle`
+  exempt; since #244's foreign-RELRO PR only objects our units mention,
+  `dynamicProblemsWith`'s current predicate, docs/TRUST.md, *The
   dynamic loader*; and every page is mapped); the header is optional:
   the shared-object check (PR 4) is to require the
   protection its rules ask for, the `JUMP_SLOT` slots a modelled call

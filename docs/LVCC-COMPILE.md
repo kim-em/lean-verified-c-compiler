@@ -418,8 +418,8 @@ user.
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
    shows its own agree; the image check does not read the JSON AST records. It is a premise for a link outside that
-   check, including Lake's link of a Lean executable, which the check
-   does not yet accept (docs/TRUST.md,
+   check, including a Lake link outside its checked configurations
+   (*What they do not give*, below; docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
    `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
@@ -453,20 +453,25 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **No Lake link guarantee yet.** `lean-cc --check-image=FILE` checks
-  an `lld` link of C alone with the layout flags of Lake's link (the
-  repository's Lean toolchain's `clang` with `lld`, a PIE,
-  `--gc-sections`; not its full link line) with eager binding added,
-  `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`;
-  tests/link-image.sh), over the units the link kept (a recorded unit
+- **Lake links: the checked configurations only.** `lean-cc
+  --check-image=FILE` checks an `lld` link with the layout flags of
+  Lake's link (a PIE, `--gc-sections`) with eager binding added,
+  `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`):
+  of C alone, by the repository's Lean toolchain's (`lean-toolchain`)
+  `clang` with `lld`, not Lake's full link line (tests/link-image.sh);
+  and Lake's own link of a Lean executable whose `extern_lib` is
+  lean-cc's (`moreLinkArgs := #["-Wl,-z,now"]`), tested under the Lean
+  v4.37.0 toolchain the `lake` area pins (tests/run.sh, `lake`); over the units the link kept (a recorded unit
   it discards whole is listed by its record, and certifies nothing; one
   it discards in part is refused; docs/DRIVER.md, *Lean's Lake*, *Units
-  the link discarded*). It refuses lazy binding, which Lake's default link
-  uses. It also refuses Lake's link of a Lean executable, even with
-  `moreLinkArgs := #["-Wl,-z,now"]`: the Lean runtime has objects in
-  `PT_GNU_RELRO`, and the check (`ImageCheck.dynamicProblemsWith`)
-  refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt) ("the candidate range [0x3fa000, 0x413000) a header describes
-  (PT_GNU_RELRO) meets our pieces, code or an object"; #244).
+  the link discarded*). It refuses lazy binding, which Lake's
+  default link uses. The Lean runtime's objects in `PT_GNU_RELRO`, which
+  our units do not mention, pass. The check refuses an object of the
+  model that our units mention when its extent meets the nonempty
+  page-rounded range glibc protects (not the header's span: a trailing
+  partial page keeps its existing protection), or, of modeled size 0 (unknown extent),
+  when it starts below that range's end (`ImageCheck.dynamicProblemsWith`;
+  docs/DRIVER.md, *Lean's Lake*; docs/TRUST.md, *The dynamic loader*).
 
 ### What a consumer trusts at `lvcc-compile`
 

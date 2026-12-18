@@ -87,3 +87,24 @@ theorem link_choiceOf (m : Mem) (i j : Nat) :
   simp only [Mem.choiceOf, link_ambChoice, link_follows, link_keeps, and_self]
 
 end VerifiedCC.C.MemRep
+
+namespace VerifiedCC.C.Mem
+
+/-- A zero-length check's pick (`Mem.ZeroPick`) is the memory itself or
+a commit of it, so it keeps the blocks. -/
+theorem ZeroPick.memEq {m m' : Mem} {ok p b} (h : ZeroPick m ok p b m') :
+    m' = m ∨ ∃ q c, m' = m.commit q c := by
+  cases h with
+  | blk => exact .inl rfl
+  | both => exact .inl rfl
+  | lo => exact .inr ⟨_, _, rfl⟩
+  | hi => exact .inr ⟨_, _, rfl⟩
+
+theorem ZeroPick.blocks {m m' : Mem} {ok p b} (h : ZeroPick m ok p b m') : m'.blocks = m.blocks := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · rfl
+  · unfold commit; split
+    · split <;> rfl
+    · rfl
+
+end VerifiedCC.C.Mem

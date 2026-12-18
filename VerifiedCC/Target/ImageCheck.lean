@@ -1563,9 +1563,14 @@ the predicate below refuses (PR 21's fourth and eighth reviews), with
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
-  -- An object of size 0 that our units mention has an extent the symbol
-  -- table does not record (an array of unknown size declared elsewhere, C17 6.7.6.2p4): it may
-  -- reach any address above its start (#169's first review). Read only
+  -- The check treats an object of modeled size 0 (after the reader's
+  -- symbol processing, `Elf.File.dsoHandleSize`) that our units mention
+  -- as of unknown extent, which may reach any address above its start
+  -- (#169's first review): its size can be unavailable, for an assembly
+  -- definition without `.size`, say. The rule reads the resolved
+  -- symbol's modeled size, not a C declaration's bound: an array
+  -- declared with unknown size (C17 6.7.6.2p4) may resolve to a
+  -- definition of known size. Read only
   -- when some range is protected (#169's twenty-fourth review).
   -- An empty range (both ends on one page) protects nothing: glibc
   -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
@@ -1576,9 +1581,8 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     | .instr i => X86Asm.X86.instrRefs i
     | .word _ e => X86Asm.X86.constRefs e
     | _ => [])
-  let objs := L.symbols.filterMap fun d => if d.func then none else
-    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name,
-      f.isPie && d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)
+  let objs := L.symbols.filterMap fun d => if d.func || !used.contains d.name then none else
+    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0)
   -- The relative relocations of our pieces are `relativeProblems`'s (a
   -- PIE); a non-PIE has none.
   (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
@@ -1593,24 +1597,41 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
-    -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
-    -- `.data.rel.ro` (a non-PIE's `crtbegin.o`, in `.rodata`, is not
-    -- exempt; #169's twenty-second review), its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
-    -- exempt when our units do not mention it: startup metadata a
-    -- relocation fills, its name reserved (C17 7.1.3), nothing of ours
-    -- reaches it, and the environment cannot announce it, as it is in
-    -- the footprint (milestone 6; #169's fifteenth and nineteenth
-    -- reviews). Any other object of size 0 starting in the range is
-    -- refused, a conservative rule: #169's eighteenth review gave as its
-    -- reason that a foreign function could announce such an object as
-    -- writable storage, but with the kept ranges read-only in the model
-    -- (`Linked.relro`) `Open.Ops.alloc` refuses an announcement of any
-    -- byte there whatever the symbol's size. Separately, one our units
-    -- mention has an extent the symbol table does not record, and may
-    -- reach the range from anywhere below its end.
+    -- An object of the model's symbol table that our units mention
+    -- (`used`: an instruction or data word of our pieces names it) may
+    -- not lie there; one of modeled size 0 our units mention has an
+    -- extent the symbol table does not record, and may reach the range
+    -- from anywhere below its end. An object our units do not mention
+    -- may (issue #244: the Lean runtime's C++ typeinfo and vtables in
+    -- `.data.rel.ro`, a PIE's `__dso_handle`), as a foreign unit's local
+    -- objects may. What must not happen is a write our code may make,
+    -- by the source semantics, to a protected byte: one needs a pointer
+    -- with provenance for a writable block whose in-bounds bytes include
+    -- it, however the pointer was obtained. No such block has its bytes
+    -- there at the addresses the image gives its blocks (a source
+    -- placement the image cannot have, as when an internal block's
+    -- address is revealed elsewhere than its link address, is outside the
+    -- guarantee: docs/C-SEMANTICS.md, *Restrictions*, 9). Our
+    -- objects are in our pieces, which the range may not meet (above);
+    -- automatic storage is on the stack, apart from the image. A block of
+    -- a declaration a unit keeps (`C.unitSyms`; under any name the
+    -- object has, an alias's too) that covers a protected byte is
+    -- read-only if the declaration is `const` (`C.InitBlock.objEnv`); if
+    -- not, its resolved writable
+    -- extent meets the range, and, when the link otherwise succeeds (a
+    -- writable extent in `.rodata` is refused first, `readOnlyObject`),
+    -- the link drops the range (`Linked.relroKept`), which the check
+    -- refuses (`relroDropped`). An object no unit keeps a declaration of
+    -- has no block of its own: the image theorems' startup-memory
+    -- premise (`Main.ImageStart`, `Main.ImageMem`; docs/C-SEMANTICS.md,
+    -- *Restrictions*, 7) gives foreign startup memory no block and no
+    -- pointer to one; and an environment allocation of a kept
+    -- range's byte is refused at the target (`Open.Ops.alloc`; a fact
+    -- about matched target operations, the source's own
+    -- `Mem.EnvOps.alloc` not being constrained by it).
+    -- docs/TRUST.md, *The dynamic loader*.
     if meetsOurs lo hi || code ||
-        objs.any (fun (a, b, unk, dso) => if unk then a < hi else if dso then false else
-          if a == b then lo ≤ a && a < hi else lo < b && a < hi) then some (.relro lo hi)
+        objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi) then some (.relro lo hi)
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f

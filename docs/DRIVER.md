@@ -1036,16 +1036,26 @@ full link line: the toolchain's own `-l:ld.so` group and
 `-lpthread_nonshared`, say, are not given), with `-z now` added: once with the
 toolchain's default, a PIE (as Lake links), and once with `-no-pie`;
 and a PIE of those links with a recorded unit `--gc-sections` discards
-whole, listed. Lake's link of a Lean executable is not yet checked, even with `moreLinkArgs :=
-#["-Wl,-z,now"]`. The Lean runtime it links has objects in
-`PT_GNU_RELRO` (lld puts `.data.rel.ro` there), and the check
-(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt), for example:
-
-```
-the candidate range [0x3fa000, 0x413000) a header describes (PT_GNU_RELRO) meets our pieces, code or an object
-```
-
-Accepting such foreign RELRO objects is issue #244's next step.
+whole, listed.
+Lake's link of a Lean executable is checked the same way, with
+`moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
+the check refuses): `tests/run.sh`'s `lake` area builds a Lean
+executable whose `extern_lib` is lean-cc's and checks it with
+`--check-image`. The Lean runtime it links has objects in
+`PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
+vtables), which our units do not mention; the check
+(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
+`PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding
+its start to the page holding its end, exclusive, as glibc protects)
+as overlapping (`Problem.relro`) only where it meets our pieces, code,
+or an object of the model's symbol table that our units mention (one
+of modeled size 0, whose extent is unknown, when it starts below the
+range's end). Its other RELRO refusals stand: a range page left
+unmapped (`relroUnmapped`), more than one `PT_GNU_RELRO` header
+(`relroMultiple`), and a range the model drops because one of our
+pieces or a resolved writable extent of a unit meets it (`relroDropped`;
+one ending exactly at the range's start does not). Why an object our units do
+not mention may lie there is docs/TRUST.md, *The dynamic loader*.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and
@@ -1100,7 +1110,7 @@ passes them itself, as the example and the test do.
 | `-O3` | accepted; it means `-O2` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
-| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link `lean-cc` does not check. Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, so they stay outside `lean-cc`'s checks: PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
+| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
 | `-fvisibility=hidden` | accepted: external definitions without a `visibility` attribute are hidden (#245; *Code-generation settings*) |
 
 So the whole set is accepted: with it, the build, the link and the program's tests pass (`tests/run.sh`,
@@ -1816,7 +1826,10 @@ compiler detection, and each is tested:
 test runs Lake with its artifact cache off, `LAKE_ARTIFACT_CACHE=false`,
 so no artifact for the new key exists; the test's lakefile
   names a launcher of `lean-cc`, whose bytes it changes; a lakefile
-  naming `lean-cc` itself, as above, traces `lean-cc`'s). Skipped
+  naming `lean-cc` itself, as above, traces `lean-cc`'s); and that
+  `--check-image` refuses Lake's default (lazy) link of the executable,
+  and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244). Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
