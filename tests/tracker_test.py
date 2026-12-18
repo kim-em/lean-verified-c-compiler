@@ -3171,12 +3171,12 @@ try:
     # and not otherwise.
     bk_ = ("lean-cc: '-g' is not supported: the verified backend that compiles 'a.c' does not implement it "
            "(docs/DRIVER.md, Code-generation settings)")
-    bkv_ = bk_.replace("'-g'", "'-fvisibility=hidden'")
+    bkv_ = bk_.replace("'-g'", "'-fvisibility=protected'")
     check("collect: the verified backend's refusal in its canonical spelling counts for the option that chose it",
           all(collect.option_refusal(bk_, ["-O1", g_, "-c", "a.c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
           and not collect.option_refusal(bk_, ["-O1", "-c", "a.c"])
           and not collect.option_refusal(bk_, ["-O1", "-g2", "-c", "b.c"])
-          and collect.option_refusal(bkv_, ["-fvisibility=hidden", "a.c"])
+          and collect.option_refusal(bkv_, ["-fvisibility=protected", "a.c"])
           and not collect.option_refusal(bkv_, ["-g", "a.c"])
           and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2", "a.c"]))
     # A source path with a newline, quoted by the backend's refusal: its
@@ -3231,7 +3231,7 @@ try:
           and gen.classify("driver.option", "'-g' is not supported: the verified backend that compiles 'a.c' does "
                            "not implement it (docs/DRIVER.md, Code-generation settings)", ru46_) == "hardening-debug"
           # The backend's other refusals are planned work, not by design.
-          and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
+          and gen.classify("driver.option", "'-fvisibility=protected' is not supported: the verified backend that "
                            "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
           == "pic"
           and gen.classify("driver.option", "'-ffunction-sections' is not supported: the verified backend that "
@@ -4522,6 +4522,60 @@ check("packages: each of the five new tool records is of kind tool, with a licen
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
       and all(re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", open(
           os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()) for r_ in PACKAGE_RECORDS))
+# Codex #653 round 2: a string literal's label (Monocypher's
+# chacha20_constant initialiser) is strings, not names; a program's own
+# name is still names (the message lean-cc gives, Names.lean).
+SYM_ = ("the symbol '{}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a "
+        "digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3)")
+check("classify: a string literal's label is strings; another symbol the slice does not take is names",
+      gen.classify("names.symbol", SYM_.format(".str.0"), rules) == "strings"
+      and gen.classify("names.symbol", SYM_.format(".str.12"), rules) == "strings"
+      and gen.classify("names.symbol", SYM_.format("f.counter"), rules) == "names"
+      and gen.classify("names.symbol", SYM_.format(".str.x"), rules) == "names")
+# Codex #653 round 4: a refused identity pointer cast (tiny-regex's
+# '(re_t) re_compiled', after the decay) is a pointer conversion, so
+# void-ptr ("and other pointer conversions"; the message lean-cc gives).
+check("classify: an identity pointer cast is void-ptr",
+      gen.classify("slice.conv", "a cast of 'pointer to a structure or union type' to its own type (an identity pointer cast) "
+                   "is outside the slice", rules) == "void-ptr")
+# The real programs and their backlog (docs/TRACKER.md, Packages, *Real
+# programs*): each record a tool record with its licence and evidence,
+# used by a row and named in the docs; the rows with a driver are linked
+# and run, the others compiled only.
+REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher", "tiny-aes", "tiny-regex",
+                "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
+with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
+    mtext_ = f.read()
+prow0_ = {p_["name"]: p_ for p_ in progs_}
+real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
+with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
+    rdoc_ = f.read()
+check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
+      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+          and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence:[ \t]*\S", mtext_)
+          and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
+# The nine rows that compile, link and run, each pinned to its record and
+# its driver; every other real row is compiled only.
+RUN_ROWS = {"bcon-md5": ("b-con-crypto", "crypto/md5-driver.c"), "bcon-sha1": ("b-con-crypto", "crypto/sha1-driver.c"),
+            "bcon-sha256": ("b-con-crypto", "crypto/sha256-driver.c"),
+            "bcon-md2": ("b-con-crypto", "crypto/md2-driver.c"),
+            "bcon-arcfour": ("b-con-crypto", "crypto/arcfour-driver.c"),
+            "bcon-base64": ("b-con-crypto", "crypto/base64-driver.c"),
+            "bcon-rot13": ("b-con-crypto", "crypto/rot-13-driver.c"),
+            "wjcrypt-aes": ("wjcryptlib", "crypto/wjaes-driver.c"),
+            "zlib-adler32": ("zlib", "zlib-adler32/driver.c")}
+check("real programs: the nine runnable rows, each with its record and driver, linked and run; the rest compile only",
+      all(n_ in prow0_ and prow0_[n_].get("record") == r_ and prow0_[n_].get("link") is True
+          and prow0_[n_].get("run") is True
+          and prow0_[n_].get("repo_srcs") == ["scripts/tracker/packages/" + d_]
+          for n_, (r_, d_) in RUN_ROWS.items())
+      and all(not p_.get("link") and not p_.get("run") for p_ in real_rows_ if p_["name"] not in RUN_ROWS)
+      and len([p_ for p_ in real_rows_ if p_["name"] not in RUN_ROWS]) == 20)
+check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
+      len(real_rows_) >= 29
+      and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
+                                                                   for x_ in p_.get("repo_srcs", []))
+              for p_ in real_rows_))
 # Each package row as docs/TRACKER.md, *Packages*, describes it.
 prow_ = {p_["name"]: p_ for p_ in progs_}
 LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}
