@@ -256,7 +256,8 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
     pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
-(`pins`): the memory of the statements' initial states (`ImageStart`). -/
+(`pins`, for the blocks whose labels have addresses in the link): the
+memory of the statements' initial states (`ImageStart`). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
@@ -267,9 +268,10 @@ static initialiser is undefined, `C.StartupOK`), for a startup memory
 that matches the image (`ImageMem`), and with the image's placement of
 the static objects' blocks recorded in the initial state's memory
 (`pin`); whether the static initialisers are defined is decided under
-that placement (`C.StartupOK` of the pinned memory: an address constant
-whose alignment C17 6.3.2.3p7 asks is defined when the image's address
-is aligned). The statements choose their initial
+that placement (`C.StartupOK` of the pinned memory: the alignment that
+converting an address constant asks, C17 6.3.2.3p7, is that of the
+image's address; the initialiser's other operations are checked as
+well, 6.6p9, 6.5.6p8). The statements choose their initial
 state among them, and the safe-program corollary asks safety of these
 only, not of startup states unrelated to the image. -/
 def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)

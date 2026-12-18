@@ -80,9 +80,10 @@ def StartBlocksPiece : Prop :=
     StartShape (srcOf .x86_64_linux units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ →
     Bridge.StartMem (lcs.map middle) (X64.Emit.layout L objs st) m₀
 
-/-- **Piece 3**: if the addresses of its static initialisers are
-defined (`C.InitAddrsOK`, which reads only the blocks, so holds of the
-pinned memory exactly when of `m₀`), the loaded flat memory holds its
+/-- **Piece 3**: if each flattened relocation of its static initialisers
+resolves to a block, within it or one past its end (`C.InitAddrsOK`,
+which reads only the blocks, so holds of the pinned memory exactly when
+of `m₀`), the loaded flat memory holds its
 bytes (`Bridge.DataImage`). -/
 def DataImagePiece : Prop :=
   ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ m₀,

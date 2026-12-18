@@ -335,9 +335,9 @@ theorem image_start_pinned (s₀ : MachineState) (c : State × List Event)
 /-- **The static initialisers are judged under the image's placement**:
 an `ImageStart` state with the environment in control has the pinned
 memory, and its initialisers are defined in that memory (`C.StartupOK`
-of `Main.pin`), not in every placement of the unpinned one, so an
-address constant whose alignment the image's address meets (C17
-6.3.2.3p7) cannot make the start undefined. -/
+of `Main.pin`), not in every placement of the unpinned one (the
+alignment an address constant's conversion asks, C17 6.3.2.3p7, is the
+image address's). -/
 theorem image_start_startup_pinned {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {L : Target.Link.Linked}
     (s₀ : MachineState) (c : State × List Event) (h : Main.ImageStart .x86_64_linux units L s₀ c)
     (m : Mem) (hc : c.1 = .wait [] m) :

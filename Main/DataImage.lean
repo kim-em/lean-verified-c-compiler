@@ -9,7 +9,7 @@ import Main.Start
 
 `DataImagePiece` (`Main/Start.lean`): for a startup memory `m₀` of the
 units' source (`C.InitMem`) of the shape `StartShape`, whose static
-initialisers' addresses are defined (`C.InitAddrsOK`), the loaded flat memory holds,
+initialisers' flattened relocations resolve to blocks, within them or one past their ends (`C.InitAddrsOK`), the loaded flat memory holds,
 at each symbol's address, its object's startup bytes
 (`Bridge.DataImage`), under the startup placement (`Bridge.startTa`).
 

@@ -11442,9 +11442,11 @@ justified*):
    `Main.pins`, in `Main.ImageStart`), so every placement of it is the
    image's (`tests/lean/ImageStartTests.lean`, `pinned_image_placement`,
    `image_start_pinned`), and whether the static initialisers are
-   defined (`C.StartupOK`) is decided under that placement: an address
-   constant converted to a pointer type whose alignment the image's
-   address meets (C17 6.3.2.3p7) is defined (`image_start_startup_pinned`).
+   defined (`C.StartupOK`) is decided under that placement: the alignment
+   that converting an address constant asks (C17 6.3.2.3p7) is that of
+   the image's address (`image_start_startup_pinned`), and the
+   initialiser's other operations are still checked (6.6p9, p11,
+   6.5.6p8; *The startup state*).
    Pinning records placement only: which blocks start revealed is still
    `C.InitMem`'s. The chain of lemmas starts from that memory
    (`Proof.Progress.InitMemUpTo`, `Bridge.StartMem`, `Main.startMem_pin`).

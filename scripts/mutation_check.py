@@ -3363,8 +3363,8 @@ MUTATIONS += [
          hunks=[("c.1 = .wait [] (pin T units L m)) ∨", "c.1 = .wait [] m) ∨")],
          test=("tests/lean/ImageStartTests.lean", "image_start_pinned")),
     dict(id="imagestart-startup-unpinned",
-         what="ImageStart: whether the static initialisers are defined is decided in the unpinned memory, "
-              "so an address constant aligned at its image address can still make the start undefined",
+         what="ImageStart: the defined start asks the static initialisers to be defined in the unpinned "
+              "memory, so a unit whose initialisers are defined only at the image's placement has no start",
          file=MAIN_CORR,
          hunks=[("((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1", "((C.StartupOK (srcOf T units) m ∧ c.1")],
          test=("tests/lean/ImageStartTests.lean", "image_start_startup_pinned")),
@@ -3374,7 +3374,7 @@ MUTATIONS += [
          hunks=[("  (srcOf T units).statics.zipIdx.filterMap fun (s, b) => do", "  (srcOf T units).syms.zipIdx.filterMap fun (s, b) => do")],
          test=("tests/lean/ImageStartTests.lean", "pins_Str")),
     dict(id="imagemem-next-syms",
-         what="ImageMem: the startup memory has the symbols' blocks only, not the string literals'",
+         what="ImageMem: the startup memory has the symbols' blocks only, so a unit with a string literal, whose InitMem has its block, has no startup memory matching the image",
          file=MAIN_CORR,
          hunks=[("  m.next = (srcOf T units).statics.length ∧\n", "  m.next = (srcOf T units).syms.length ∧\n")],
          test=("tests/lean/ImageStartTests.lean", "str_image_next")),
