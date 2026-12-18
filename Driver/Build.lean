@@ -445,12 +445,10 @@ def normPath (p : String) : String :=
   (if abs then "/" else "") ++ "/".intercalate cs
 
 /-- A staged link's output as an entry of `Step.copy`'s `keep`: marked by
-a leading NUL (no file name has one), as publication replaces the name
-itself, so that an output that is a symbolic link to the dependency file
-itself (`app -> app.d`) keeps nothing (`isKeptFile`; #654's sixth
-review): GCC's preprocessor writes `app.d`, and the link replaces `app`.
-One that links to another file (`app -> old-app`) keeps that file
-(#654's seventh review). -/
+a leading NUL (no file name has one), so that only a regular file is
+protected (`isKeptFile`; ack 129): an output that is a symbolic link
+(`app -> app.d`, `app -> old-app`) keeps nothing, and the dependency file
+is written as GCC's preprocessor writes it. -/
 def stagedKeep (p : String) : String := "\x00" ++ p
 
 /-- Whether two names are one output by `normPath`, neither naming a
@@ -964,9 +962,9 @@ target, which must not be a link itself or name a directory
 (`samePath.dirLike`), is a member of `keep` that does not exist and is
 no link either if both are one name in one directory (the directory's
 device and inode, and the last component). A longer chain of links is
-not followed: its write goes ahead. A `dst` that is no link is written
-(an output `app -> app.d` is replaced by the link, as by GCC's, which
-writes `app.d`). -/
+not followed: its write goes ahead. A missing `dst` that is no link is
+written. A staged output (`stagedKeep`) that is a symbolic link keeps
+nothing (ack 129). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   let lit (p : String) := if p == "-" then "./-" else p
   let isLink (p : String) : IO Bool := do
@@ -996,15 +994,11 @@ def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
     let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir] }
     if st.exitCode != 0 then return none
     return some (st.stdout.trimAscii.toString, leaf)
-  -- A staged output (`stagedKeep`) that is a symbolic link to `dst` itself
-  -- (`app -> app.d`) keeps nothing; one to another file keeps it.
+  -- A staged output (`stagedKeep`) that is a symbolic link keeps nothing
+  -- (ack 129).
   let keep : Array String ← keep.filterMapM fun (k : String) => do
     let some (n : String) := (k.dropPrefix? "\x00").map (·.toString) | return some k
-    if ← isLink n then
-      if let some t ← linkTarget n then
-        if let some kd ← key dst then
-          if (← key t) == some kd then return (none : Option String)
-    return some n
+    return if ← isLink n then (none : Option String) else some n
   if keep.isEmpty then return false
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst] }
   if d.exitCode != 0 then

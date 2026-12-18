@@ -1530,18 +1530,23 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s . "$work/view"; ln -s view/app "$wo
 if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> view/app: linked"
 elif grep -q 'undefined reference' "$out/du.err" && [ ! -e "$work/app" ] && [ ! -L "$work/app" ]; then pass "-MD du.c -o app, app.d -> view/app (view -> .), a link that fails: no app is made"
 else fail "-MD du.c -o app, app.d -> view/app: app $(head -c 60 "$work/app" 2>&1)"; fi
-#   An output that is a symbolic link to another file (app -> old-app)
-#   keeps that file: app.d -> app, app.d -> old-app, and -MF app, with a
-#   link that fails, leave old-app as it was (#654's seventh review).
+#   A staged output that is itself a symbolic link is not protected
+#   (ack 129): with app -> old-app and app.d -> app, app.d -> old-app or
+#   -MF app, a link that fails leaves old-app as gcc's does (the rule).
 for v in "app.d>app|-MD" "app.d>old-app|-MD" "|-MD -MF app"; do
   ln_=${v%%|*}; args=${v#*|}
-  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/old-app"; ln -s old-app "$work/app"
-  [ -n "$ln_" ] && ln -s "${ln_#*>}" "$work/${ln_%%>*}"
-  # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" $args du.c -o app 2>"$out/du.err"); then fail "$args du.c -o app, app -> old-app ($ln_): linked"
-  elif grep -q 'undefined reference' "$out/du.err" && [ "$(cat "$work/old-app")" = old ] && [ "$(readlink "$work/app")" = old-app ]; then
-    pass "$args du.c -o app, app -> old-app${ln_:+, ${ln_%%>*} -> ${ln_#*>}}, a link that fails: old-app is left as it was"
-  else fail "$args du.c -o app, app -> old-app ($ln_): old-app $(head -c 60 "$work/old-app")"; fi
+  for who in gcc lean; do
+    rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/old-app"; ln -s old-app "$work/app"
+    [ -n "$ln_" ] && ln -s "${ln_#*>}" "$work/${ln_%%>*}"
+    # shellcheck disable=SC2086
+    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" $args du.c -o app 2>"$out/du.err")
+    else (cd "$work" && "$cc" $args du.c -o app 2>"$out/du.err"); fi
+    rc=$?; grep -q 'undefined reference' "$out/du.err" || rc="$rc, not ld"
+    eval "oa_$who=\"exit \$rc: \$(head -1 \"\$work/old-app\" | cut -d' ' -f1-2)\""
+  done
+  case $oa_gcc in "exit 1: app: du.c") ;; *) fail "$args du.c -o app, app -> old-app ($ln_): gcc (the control): $oa_gcc" ;; esac
+  [ "$oa_lean" = "$oa_gcc" ] && pass "$args du.c -o app, app -> old-app${ln_:+, ${ln_%%>*} -> ${ln_#*>}}, a link that fails: old-app as gcc leaves it (unprotected)" \
+    || fail "$args du.c -o app, app -> old-app ($ln_): lean-cc $oa_lean; gcc $oa_gcc"
 done
 #   An assembler output at a lone guarded .S unit's dependency path is
 #   replaced by the preprocessor's rule (the documented departure).

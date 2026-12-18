@@ -334,15 +334,15 @@ text read once and compared by directory (device and inode) and name. A
 longer chain of links to an `app` not yet made (`app.d -> x -> app`) is
 not followed, and the dependency file is written through it, so a link
 that fails leaves it there: those are unprotected (#634; with `app`
-existing, the chain is another name of it, and nothing is written). The other
-direction is not (an output `app` that is a symbolic link to `app.d`
-itself, whether `app.d` exists or not; `Driver.stagedKeep`; an `app`
-that links to another file, `app -> old-app`, keeps that file as an
-earlier output): `app.d` is written,
-as GCC's preprocessor writes it, and a link that
-succeeds replaces the link `app`, as GCC's does (one that fails leaves
-the link `app` as it was, now resolving to the rule, where GCC's ld
-removes it, as for any staged link that fails). Assembly with
+existing, the chain is another name of it, and nothing is written). Only a
+regular file is protected (ack 129; `Driver.stagedKeep`): a staged
+output that is itself a symbolic link (`app -> app.d`, `app -> old-app`)
+is not, and the dependency file is written as GCC's preprocessor writes
+it, through any link (with `app -> old-app` and `app.d -> app`, a link
+that fails leaves `old-app` holding the rule, as GCC's does). A link
+that succeeds replaces the link `app`, as GCC's does; one that fails
+leaves the link `app` as it was, where GCC's ld removes it, as for any
+staged link that fails. Assembly with
 preprocessing is covered when a forwarded option only sets the mode
 (`-Wp,-M`, `-Wp,-MM`), with `-MD` or with a direct `-MF` (which gcc's
 preprocessor then writes); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
