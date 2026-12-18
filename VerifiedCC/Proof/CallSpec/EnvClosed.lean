@@ -166,7 +166,8 @@ theorem ptrBlock_norm {m m' : Mem} {x b₀ : BlockId} {p : Ptr} (hc : m'.choiceO
       · exact .inr ⟨rfl, .inl (by rw [← ha _ hx]; exact hal)⟩
   | _ => simpa [Mem.norm] using h
 
-/-- Reachability in `m'` of a block other than `x`, when the pointer
+/-- Reachability with no explicit roots (the environment's own) in `m'`
+of a block other than `x`, when the pointer
 choices (`choiceOf`) are the same, no block but `x` changed, and a live
 block at `x` holds no whole pointer in any eight-byte window, is
 reachability in `m`. -/
@@ -498,8 +499,10 @@ theorem after_event {stk : List Frame} {m : Mem} {log : List Event} {fa : Nat} {
 
 /-- **Every call re-establishes `EnvClosed`** where `KeepsInv` observes
 it (its yields and its own return), whatever the function. A running
-function may break it in between: converting a private block's address
-to an integer exposes the block, and a later boundary's closure shares
+function may break it in between: a pointer-to-integer conversion of a
+private block's address (`Conv.ptrToInt`, `(uintptr_t)&x`; not a
+conversion to `_Bool`, which compares and exposes nothing) exposes the
+block, and a later boundary's closure shares
 it if it is still live (a return frees the callee's own blocks before
 its closure, and the closure skips a block once its lifetime has
 ended). -/
