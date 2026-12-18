@@ -400,8 +400,9 @@ def itofRule (w : Bits) (s : Bool) (f : C.FFmt) : Rule where
   scratch_ssa := itofCode_ssa w s f
   flt_ok := fltOk_of_flt rfl
 
-/-- A floating value to an integer: undefined out of the type's range
-(C17 6.3.1.4p1), where the source is undefined too (`ftoi_sound`). -/
+/-- A floating value to an integer: undefined when the truncated value
+is out of the type's range, or for a NaN or an infinity (C17 6.3.1.4p1,
+4p2), where the source is undefined too (`ftoi_sound`). -/
 def ftoiRule (f : C.FFmt) (w : Bits) (s : Bool) : Rule where
   name := "ftoi"
   pat := .ftoi f w s .reg

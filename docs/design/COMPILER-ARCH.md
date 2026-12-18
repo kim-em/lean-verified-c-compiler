@@ -552,7 +552,9 @@ the target of its simulation).
   checks signature completeness and coverage. The floating operations
   have baseline rules over `Mx`'s floating instructions (`fbin`,
   `fneg`, `fcvt`, `itof`, `ftoi`, `fsetcc`, `ftest`; docs/design/FLOATS.md
-  section 9), which emission does not take yet (`Emit.unitChecks`).
+  section 9), which emission does not take yet (`Emit.unitChecks`); a
+  floating constant is the exception, an immediate of its bits with no
+  instruction.
   Calls returning a floating value and floating returns have refused
   signatures (`Rules.Sigs.refused`), which selection does not lower.
   The pipeline refuses all of them before selection

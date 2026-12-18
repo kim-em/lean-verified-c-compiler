@@ -8,8 +8,9 @@ import VerifiedCC.Backend.X64.Emit
 /-!
 # Regression tests of selection's float-free check
 
-`FuncExtra.check` refuses a function with a floating type or operation
-(`funcFltFree`), which selection does not take yet. Lowered C never has
+`FuncExtra.check` refuses a function with a floating operation, or a
+floating type where the ABI would pass it (`funcFltFree`), which the
+pipeline does not take yet. Lowered C never has
 one (`lin_fltFree`), so these hand-built CFGs are the only test of the
 refusal. Each refused function differs from an accepted one only in its
 floating part:
@@ -24,7 +25,11 @@ floating part:
   pass in the INTEGER registers, and accepts `long(long)`; and emission's
   `unitChecks` refuses such a declaration (`mx_flt_decl_refused`), and
   `emit` itself refuses a unit defining such a function and accepts one
-  defining `long f(long)`.
+  defining `long f(long)`;
+* `mx_flt_instr_refused`: `long f(long)` with an `fneg` in its body,
+  integer signatures throughout, is refused by `unitChecks` and `emit`
+  (selection has floating rules; emission takes none of their
+  instructions yet).
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -94,5 +99,17 @@ def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], 
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isNone
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isNone
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isNone
+
+/-- `mxId L L` with a floating instruction in its body: integer
+signatures throughout, so only the no-floating-instruction conjunct of
+`unitChecks` refuses it. -/
+def fnegUnit : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [.fneg .f64 ⟨0⟩ ⟨0⟩], term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+theorem mx_flt_instr_refused : unitChecks (defUnit L L) [] = true ∧ unitChecks fnegUnit [] = false := by decide
+
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } fnegUnit spillAll).toOption.isNone
 
 end VerifiedCC.Proof.Select.OkTests

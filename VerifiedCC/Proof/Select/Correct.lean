@@ -481,10 +481,15 @@ and an initial memory that maps the stack (`Bridge.InitRel`'s
 flat `Cfg` semantics. Each rule carries its own proofs (`Rules.Rule`), so
 there is no hypothesis on `opt`.
 
-Floating operations are covered too. The one place a float rule's code
-can go wrong (`.wrong`) is `ftoi` on an out-of-range value, and there the
-flat step already goes wrong: that conversion is undefined in the C source
-(C17 6.3.1.4p1), so refinement asks nothing of it (`ftoi_sound`). -/
+`ShapeExtra`'s `FuncExtra.fltFree` still rules out every function with a
+floating operation, so this theorem covers none yet. The float rules are
+proved at the tile level (`RuleSound`, through `exprTile` and
+`selInstr_flat`); lifting `fltFree` (#692, S3) still has to carry them
+through this simulation. The one place a float rule's code goes wrong
+(`.wrong`) is `ftoi` whose truncated value is out of range, or of a NaN
+or an infinity, and there the flat step has no value either: the C
+source is undefined (C17 6.3.1.4p1, 4p2), so refinement asks nothing of
+it (`ftoi_sound`). -/
 theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :

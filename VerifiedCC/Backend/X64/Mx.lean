@@ -157,12 +157,15 @@ inductive Instr where
   | itof (w : Bits) (s : Bool) (f : C.FFmt) (dst a : VReg)
   /-- `dst := a` in format `f` truncated to an integer of width `w` and
   signedness `s` (`cvttss2si`/`cvttsd2si`, or the unsigned 64-bit
-  sequence); undefined when the value is out of the type's range, a NaN
-  or an infinity (C17 6.3.1.4p1). -/
+  sequence); undefined when the value truncated toward zero is out of
+  the type's range (C17 6.3.1.4p1), and for a NaN or an infinity (C17
+  4p2: 6.3.1.4p1 defines the conversion of finite values only; ordinary
+  C, not Annex F.4). -/
   | ftoi (f : C.FFmt) (w : Bits) (s : Bool) (dst a : VReg)
   /-- `dst := (a op b) ? 1 : 0` in format `f`, a 32-bit result
-  (`ucomiss`/`ucomisd` and `setcc`): an ordered comparison with a NaN is
-  false, `!=` with a NaN true. -/
+  (`ucomiss`/`ucomisd`, then flag tests that include the parity flag
+  for `==` and `!=`, since an unordered result sets ZF): a comparison
+  with a NaN is false, except `!=`, which is true. -/
   | fsetcc (f : C.FFmt) (op : Cmp) (dst a b : VReg)
   /-- `dst := (a != 0) ? 1 : 0` in format `f`, a 32-bit result: the truth
   value of a floating value (a NaN is true, `-0.0` false). -/

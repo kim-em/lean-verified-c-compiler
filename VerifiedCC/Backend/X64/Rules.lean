@@ -280,7 +280,9 @@ def termFltFree : Cfg.Term → Bool
   | .ret v => v.all aexprFltFree
   | .trap => true
 
-/-- A function with no floating type or operation. -/
+/-- A function with no floating operation, and no floating type in its
+signature, parameters, block parameters, call signatures, edge arguments
+or returned values (a floating load or store is allowed). -/
 def funcFltFree (f : Cfg.Func) : Bool :=
   sigFltFree f.sig && f.params.all (!·.2.isFlt) &&
     f.blocks.all fun lb => lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term

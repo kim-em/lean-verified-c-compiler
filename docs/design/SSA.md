@@ -1632,7 +1632,8 @@ value, and the return of a floating value. (Until #692's S1 it also
 listed the floating-point operations, `fconst`, `fneg`, `fcmp`,
 `ftruth`, `itof`, `ftoi`, `farith` and `fconv` at each format; they are
 table signatures now, each with a baseline rule over `Mx`'s floating
-instructions, docs/design/FLOATS.md section 9.) Selection stays total
+instructions, except `fconst`, an immediate of its bits with no
+instruction; docs/design/FLOATS.md section 9.) Selection stays total
 with no error type: the tiler gives a refused instruction no code, and
 a refused return a placeholder `trap`. The pipeline never runs these, since it refuses a
 unit with such a node before selection (`FuncExtra.fltFree`, part of
@@ -1733,9 +1734,10 @@ settled details:
   operation (`instrFltFree`), and `ExprSound` for `exprFltFree`; the
   rules are sound on floating operations now.
 * `Rule.flt_ok`: a rule whose pattern has no floating constructor has
-  code with no floating `Mx` instruction, so a unit with no floating
-  operation selects to one emission takes (`selectWith_noFlt`,
-  `Proof/Select/FltCode.lean`).
+  code with no floating `Mx` instruction, so a unit whose functions pass
+  `funcFltFree` selects to code with no floating instruction, the one
+  conjunct of emission's `unitChecks` this discharges
+  (`selectWith_noFlt`, `Proof/Select/FltCode.lean`).
 * `RuleSound` is stated for sources whose flat step is defined: the
   register discipline that bounds an undefined source's code is
   `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`

@@ -1570,15 +1570,21 @@ functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
 the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
 swapped operands is emission's (S2). A floating constant is an
 immediate of its bits (`fconstCode`), and `fneg` is its own instruction
-until emission lowers it to the sign-bit operation above. `ftoi` out of
-the integer type's range, or of a NaN or an infinity, is undefined in
-`Mx` (`.wrong`) exactly where it is in C (C17 6.3.1.4p1) and the flat
-semantics has no value, so `Select.correct`'s backward simulation never
-needs it to run (`ftoi_sound`). Each floating signature has a baseline
+until emission lowers it to the sign-bit operation above. `ftoi` whose
+value truncated toward zero is out of the integer type's range, or of a
+NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
+in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
+semantics has no value, so the tile's soundness never needs it to run
+(`ftoi_sound`). The rules are proved at the tile level (`RuleSound`,
+through `exprTile` and `selInstr_flat`); `Select.correct` still takes
+`ShapeExtra`, whose `funcFltFree` rules out every function with a
+floating operation, and lifting it (S3) has to carry the rules through
+that simulation. Each floating signature has a baseline
 rule (`Rules/Baseline.lean`). `Sigs.refused` keeps only a call's
 floating result and a floating return, which go to S2 with the rest of
 the ABI. `Term.fbr` is a later optional rule: `Cfg` has no floating
-branch (a branch tests the integer result of `fcmp` or `ftruth`), so the
+branch (a branch tests an integer value, which a floating comparison or
+truth test, possibly negated or otherwise combined, produces), so the
 baseline needs none.
 
 There is one register bank. A floating vreg is an ordinary 64-bit vreg,
@@ -1589,7 +1595,8 @@ unchanged: floating values spill to the same 8-byte slots, which need no
 instruction's sequence, never across instructions or calls. Emission
 refuses the floating instructions (`Emit.unitChecks`) until S2, and the
 pipeline's `funcFltFree` keeps them out of the selected code
-(`selectWith_noFlt`). S3 drops `funcFltFree`.
+(`selectWith_noFlt`, which discharges that one conjunct of
+`unitChecks`). S3 drops `funcFltFree`.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all

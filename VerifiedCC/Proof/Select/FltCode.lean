@@ -305,8 +305,9 @@ theorem selFunc_noFlt (opt : List Rule) {f : Cfg.Func} (hf : funcFltFree f = tru
     have := hf.2 _ hb
     exact selBlock_noFlt opt b this.1.2 this.2 k
 
-/-- **A unit with no floating operation** selects to one with no floating
-instruction (what emission's `unitChecks` asks). -/
+/-- **A unit whose functions pass `funcFltFree`** selects to one with no
+floating instruction: the last conjunct of emission's `unitChecks`, and
+only that one. -/
 theorem selectWith_noFlt (opt : List Rule) {g : Cfg.Unit} (hg : ∀ f ∈ g.funcs, funcFltFree f = true) :
     ∀ f ∈ (selectWith opt g).funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isFlt = false := by
   intro f hf

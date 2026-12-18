@@ -1225,7 +1225,9 @@ theorem itof_sound (w : Bits) (s : Bool) (f : C.FFmt) : RuleSound (.itof w s f .
   · cases hm
 
 /-- `ftoi` is undefined (`.wrong`) exactly where the flat conversion is:
-out of the integer type's range, a NaN or an infinity (C17 6.3.1.4p1).
+when the value truncated toward zero is out of the integer type's range,
+and for a NaN or an infinity (C17 6.3.1.4p1, and 4p2 for the non-finite
+values; ordinary C, not Annex F.4).
 The rule is required to run only where the source evaluates, so the
 conversion is in range here. -/
 theorem ftoi_sound (f : C.FFmt) (w : Bits) (s : Bool) : RuleSound (.ftoi f w s .reg) none (ftoiCode f w s) := by
