@@ -1790,10 +1790,10 @@ theorem toAbi_agg_unit1 (m : Mem) :
 /-- An external call made from unit 1 passes the `union u` argument
 with unit 1's table (`CallStep.external`). -/
 theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {ty : QualType}
+    {stk : List Frame} {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType}
     {kids : List RExpr} {p : Ptr} {fps : List Footprint} {b : BlockId} {blk : Block} {sym : String} {h : Nat} {t : FunType}
     {knr : Bool} (ha : a.unit = 1) (hargs : args.toList.map (·.ty.ty) = [.composite 0])
-    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.agg zeros4], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] h t knr)
@@ -1837,8 +1837,8 @@ theorem enum_struct_out (r : Ast.Expr) (bs : List AByte) :
 memory, none is) is undefined whatever its arguments' layouts: the
 exemption of unknown layouts covers only calls that could otherwise be
 made (`CallReady`, `Step.callUB`). -/
-theorem callUB_dead_callee (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit Mem.empty args fty kids)
+theorem callUB_dead_callee (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit Mem.empty args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk Mem.empty l s) (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk Mem.empty) none .wrong :=
   .callUB hp ho (fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb)
@@ -1848,8 +1848,8 @@ theorem callUB_dead_callee (E : EnvSpec) (log : List Event) {e fn args fty ty ki
 /-- So is a call to a live definition through an incompatible function
 type, `((void (*)(struct S))g)(s)` for `void g(int)` (C11 6.5.2.2p9),
 whatever the layout of `struct S`: the call is not `CallReady`. -/
-theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m p vs fps b blk u sym d body}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m p vs fps b blk u sym d body}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk)
     (hkind : blk.kind = .function (some u) sym) (hd : L.funDefIn u sym = some (d, body))
@@ -1877,8 +1877,8 @@ theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty ty kids 
 /-- So is a call with the missing value of a call among its arguments
 (`sink(make())`, `make` falling off its end, C11 6.9.1p12), whatever the
 layouts: the call is not `CallReady`. -/
-theorem callUB_missing_arg (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m p vs fps}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+theorem callUB_missing_arg (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m p vs fps}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong := by
@@ -2010,7 +2010,7 @@ def hMem : Mem :=
 
 /-- `h(t)` for a `struct pt t` already read. -/
 def hCall : ExprNode := .call (.mk (.var (.global "h")) (.mk (.pointer (.mk (.function hTy) {} none)) {} none) .rvalue default)
-  #[.mk (.var (.local "t")) ptTy .rvalue default] hTy
+  #[.mk (.var (.local "t")) ptTy .rvalue default] hTy false
 
 /-- Entries 0 of unit 0, related to themselves. -/
 def r00 : Nat → Nat → Bool := fun a b => a == 0 && b == 0
@@ -2230,7 +2230,7 @@ theorem noExprConflict_one (n : ExprNode) (ty : QualType) (k : RExpr)
 
 /-- `missing()`, of type `struct pt`, for the variadic argument below. -/
 def missingE : Ast.Expr :=
-  .mk (.call (.mk (.var (.global "missing")) intTy .rvalue default) #[] (.mk ptTy [] true false)) ptTy .rvalue default
+  .mk (.call (.mk (.var (.global "missing")) intTy .rvalue default) #[] (.mk ptTy [] true false) false) ptTy .rvalue default
 
 /-- In `SemTestsVarargs.LV`, block 0 of `mF` is the variadic definition
 `int f(int n, ...)` and nothing else. -/
@@ -2349,7 +2349,7 @@ theorem echo_body (E : EnvSpec) (log : List Event) (F : Frame) (stk : List Frame
 (`Red.memberVal`). -/
 theorem echo_member_x (a : Act) (hu : a.unit = 0) (m : Mem) :
     Red ⟨Lh, a⟩ (.op (.member (.mk (.call (.mk (.var (.global "h")) (.mk (.pointer (.mk (.function hTy) {} none)) {} none)
-        .rvalue default) #[.mk (.var (.local "t")) ptTy .rvalue default] hTy) ptTy .rvalue default) 0 1) intTy
+        .rvalue default) #[.mk (.var (.local "t")) ptTy .rvalue default] hTy false) ptTy .rvalue default) 0 1) intTy
         [.val (.agg ones) []]) m
       (.val (.int 0x01010101) []) m := by
   have hm : memberOf (Lh.comps a.unit) 0 1 = some { name := some "x", type := intTy, offset := 4, align := 4 } := by

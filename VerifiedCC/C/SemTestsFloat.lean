@@ -596,8 +596,8 @@ theorem noAbiTy_cases :
 
 /-- `Step.callUB` makes a call undefined only when it is not outside
 the domain (`FltCallOut`; docs/C-SEMANTICS.md, *Floating point*). -/
-theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hl : AggsLaidOut L.target (L.comps a.unit) (args.toList.map (·.ty.ty)))
     (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids)
@@ -731,7 +731,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
     (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
     (hc : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ KidsConflict kids)
     (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
-    (hout : ∀ fn args fty ty kids r' e', Plug e (.op (.call fn args fty) ty kids) r' e' →
+    (hout : ∀ fn args fty gen ty kids r' e', Plug e (.op (.call fn args fty gen) ty kids) r' e' →
       FltCallOut L E log a.unit m args fty kids)
     (hal : ∀ args nm fe ty kids r' e', Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' →
       ∀ P, L.units[a.unit]? = some P → ¬ IsAlloca P nm)
@@ -746,7 +746,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
   | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
-  | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
+  | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ _ hp)
   | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
   | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
@@ -760,13 +760,13 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
 every call at an evaluable position of `e` has such a result type, `e`
 has no call step with an event. -/
 theorem external_flt_no_call (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m ev s}
-    (hall : ∀ fn args fty ty kids x e', Plug e (.op (.call fn args fty) ty kids) x e' →
+    (hall : ∀ fn args fty gen ty kids x e', Plug e (.op (.call fn args fty gen) ty kids) x e' →
       noAbiTy L.target fty.ret.ty = true) :
     ¬ CallStep L E log e c k a stk m (some ev) s := by
   intro h
   cases h with
   | external hp _ _ _ _ _ _ _ hr =>
-    rw [hall _ _ _ _ _ _ _ hp] at hr; cases hr
+    rw [hall _ _ _ _ _ _ _ _ hp] at hr; cases hr
 
 /-- **No undefined behaviour returning a `long double` to the
 environment**: a passable value of that result type, returned to the
@@ -1000,8 +1000,8 @@ theorem init_float_negzero (L : Linked) (u : Nat) :
 result (`noAbiTy`, a floating-only exclusion: it says nothing of other
 types, whose ABI values `ToAbi` and the target's slots decide). -/
 theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
-    {e c k a stk m fn args fty ty kids e' p vs fps b blk sym h t knr m₁ abis m₂}
-    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr) (hr : noAbiTy L.target fty.ret.ty = false)
@@ -1111,8 +1111,8 @@ theorem toAbiRet_missing_dbl (L : Linked) (hT : L.target = T) (m : Mem) (x : Bit
 made** (`CallStep.external`): its event carries the argument's SSE
 value. -/
 theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {e c k a stk m fn args fty ty kids e' p fps b blk sym h t knr m₂} (x : BitVec 64)
-    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    {e c k a stk m fn args fty gen ty kids e' p fps b blk sym h t knr m₂} (x : BitVec 64)
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.f64 x], fps)) (hnc : NoConflict fps) (hn : m.norm p = .blk b 0)
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hargs : args.toList.map (·.ty.ty) = [.float .double]) (hr : fty.ret.ty = .float .double)

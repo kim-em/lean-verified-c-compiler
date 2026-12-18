@@ -120,11 +120,35 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
-  under `XDG_CACHE_HOME` or `HOME`'s `.cache`) holding only the bundled
-  headers: the frontend rewrites each bundled header whose text differs
-  from its own on every run (`Headers.materialiseIn`), but it does not
-  remove other files there, which its include search finds, at a compile
-  and at the linked-image check's replay alike;
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
+  frontend's probe fails, `cpp.probe`). At lean-c-frontend `f8a2f9da`,
+  in both preprocessor modes, the probe writes the directory: it
+  rewrites each bundled header whose text differs
+  (`Headers.materialiseIn`) and refuses the run if any other entry is
+  there, naming it (`strangers`; an extra `site-length.h` is an error,
+  not an include). The built-in preprocessor, the default, then answers a
+  lookup by the directory's own name from its bundled headers in memory,
+  and reads no header or resource in the directory from the disk under
+  any spelling: its own, a symbolic link, `./` or `..` (`Env.frontendPath?`,
+  `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
+  `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
+  bytes it reads from the directory are the bundled ones, whatever the
+  directory holds; but a symbolic link to the directory in `C_INCLUDE_PATH`
+  displaces its own spelling, and the host's headers then stand in for
+  the bundled ones (#559). Which cache is selected (`XDG_CACHE_HOME`) can still
+  change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
+  describes: a path that names one cache is outside the guard of another.
+  The external one searches the directory as a system directory and checks
+  it before the host compiler runs and, when the run returns a captured
+  result, again before that result is used (`Headers.validate`,
+  `ExternalCpp.run`; an I/O error of the run is `cpp.failed` at once).
+  What is trusted, for the external preprocessor only, is that nothing
+  changes the directory between those checks and the host compiler's
+  reads. `lean-cc` never selects the external preprocessor
+  (`frontendOptions` keeps the frontend's default, the built-in one), at
+  a compile and at the linked-image check's replay
+  (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
+  built-in guard apply;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -661,9 +685,11 @@ refuses more. The judgement admits an lvalue whose value is
 discarded without its lvalue conversion (an expression statement, a
 `for` loop's first or third clause, a comma's left operand), which `Typed` has
 no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
-more forms the judgement admits and `Typed` does not (a compound
-assignment's conversion kinds, a byte swap's result type, `return e;`
-with a `void` `e`; docs/C-SEMANTICS.md, *Restrictions of the supported
+more forms that `Typed` does not cover (a compound assignment's
+conversion kinds and a byte swap's result type, which the judgement
+admits, and, defensively, `return e;` with a `void` `e`, which the
+judgement refuses too, `StmtWT.retSome`, and the frontend does not give
+from source; docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*; lean-c-frontend#138).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
