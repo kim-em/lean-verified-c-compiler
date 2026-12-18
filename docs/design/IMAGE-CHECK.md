@@ -50,12 +50,13 @@ Not in scope, kept in #236 (milestone 14), which cites this note:
 - the concurrent per-call corollary (requested by `verified_extern` and
   `lean-ffi-proofs`), outside milestone 14.
 
-PIE executables are already on `main` (milestone 6's first slice); the
-foreign `PT_TLS` reader is #290's item 2b, a separate PR. This design
-does not wait for it, and its fixture (section 7) links with an existing
+PIE executables are already on `main` (milestone 6's first slice), and
+so is the foreign `PT_TLS` reader (#290's item 2, #296). This design
+does not need either, and its fixture (section 7) links with an existing
 profile through `lean-cc`. A `verified_extern` executable linked by Lake
-needs the foreign `PT_TLS` reader and #236's checked Lake link profile;
-shared-library coverage needs the PIC slice (#266).
+also needs #290's item 2b (`lld`'s layout and lazy binding) and #236's
+checked Lake link profile; shared-library coverage needs the PIC slice
+(`docs/design/CODE-MODELS.md`, #266).
 
 ## 3. Interface consumed: the C-level statements
 
@@ -321,24 +322,26 @@ checker first, as the driver does after elaboration, and checks the
 pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
-**Accepted configurations.** `compileProgram` takes only the tag and
-the semantic profile (`Driver/CUnit.lean`), `-fvisibility=` has no
+**Accepted configurations.** `compileProgram` takes the tag, the
+semantic profile and the PIE level, whose code model
+(`CUnit.codeModelOf`) is the third field of `Compile.Opts` (see
+`Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver refuses the split-section flags.
 So the frozen API and its replay accept only the existing configuration
-(default visibility, no split sections, the optimisation levels the
-driver accepts) and refuse other settings, until visibility (#245) and
+(default visibility, no split sections, the optimisation levels and
+PIE levels the driver accepts) and refuse other settings, until visibility (#245) and
 per-symbol sections (#236) give them their meaning.
 
 **The unit record.** One format serves both producers: the
 `vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
--fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`), and this
-API (`producer.input` `"frozen-ast"`). It names the pre-intake AST by
-its hash, embeds the post-intake unit's canonical encoding (and, for a
-frozen record, the pre-intake AST's too, or names it as a replay input
-supplied with the record; a frozen check refuses a record whose
-pre-intake AST is missing, never falling back to source elaboration or
-a frontend resolver, since pruned helpers cannot be recovered from the
-post-intake unit), and records
+-fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`,
+`docs/LVCC-COMPILE.md`, `Driver/AstRecord.lean`), and this API
+(`producer.input` `"frozen-ast"`). Version 1 already embeds both the
+pre-intake AST (`ast.document`, with its hash) and the post-intake
+unit's canonical encoding (`unit.document`); a frozen record does too,
+and a frozen check refuses a record whose pre-intake AST is missing,
+never falling back to source elaboration or a frontend resolver, since
+pruned helpers cannot be recovered from the post-intake unit. It records
 the intake inputs (`intakeInputs`, kind `"system-files"` for the CLI;
 kind `"pinned-record"` here, with the manifest, the system-root names,
 and the record's full lookup evidence (the whole `Pinned.Record`, or
@@ -383,12 +386,19 @@ record it replays compilation from the recorded AST and intake inputs,
 never by re-elaborating source: it recomputes the post-intake unit as
 `intake ast inputs`, checks it is the unit the record embeds, and
 compiles it with `compileProgram` under the recorded configuration.
+This is the replay `lean-cc --check-ast-record` already does for one
+`"c-source"` record and its object (`Driver.AstRecord.checkWith`,
+#298), extended to the frozen record's intake inputs and to every
+record of a link.
 
 **Proof identity.** The theorem is about the post-intake units, so the
 identity is the theorem's complete ordered unit list, `List (Opts ×
 Ast.Program)` as `LinkedFrom` takes it (`VerifiedCCSpec/Correctness.lean`),
-with each unit's effective options and tag, not a set of independently
-certified records. The check reads it from a certificate the consumer
+with each unit's effective `Compile.Opts`, not a set of independently
+certified records. A unit's part of it is `Driver.AstRecord.identity`
+(#298): see that definition for what it includes (the post-intake unit's
+canonical encoding and its `Compile.Opts`) and what it leaves out as
+provenance. The check reads it from a certificate the consumer
 supplies. The C proof is about the post-intake programs and the
 source-model settings (what `verified_extern`'s reader extracts from
 `LeanCImplements`), not the package-derived tags, so one C proof can
@@ -407,7 +417,8 @@ tag-dependent content in the image. The
 checker supplies evidence for the link premise only; instantiating
 `toImage` with the tagged list (with PR 4's lemma that `srcOf` does not
 depend on the tags) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
-and the comparison from `VerifiedCC`, the cross-repo interface with
+(`Driver.AstRecord.identity`, `sameIdentity`) and, from PR 6, the
+ordered-list comparison, the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
 ordered list to equal the proof's exactly, by canonical encoding (a
 digest is only a lookup key); a record of an input outside that list,
@@ -443,10 +454,11 @@ enters a theorem: `toImage` is conditional on `LinkedFrom`, and the
 consumer's guarantee states that the run of the checker is trusted.
 
 **Theorem options and driver settings.** The identity compares
-`Compile.Opts` (the unit tag and semantic profile), which is what the
-theorem takes and what `compileProgram` uses. The other recorded driver
-settings (the optimisation level among them, which does not change what
-`compileProgram` does today) are provenance: replay checks that they
+`Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
+which is what the theorem takes and what `compileProgram` uses. The
+other recorded driver settings (the optimisation level among them,
+which does not change what `compileProgram` does today, and the PIE
+level beyond its code model) are provenance: replay checks that they
 are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
@@ -493,9 +505,9 @@ path.
 | #239's C-level statements (TRUSTED: `C.CallInTotal`, `CImplements`, designed in #236's first exit, which ships the scalar statements without memory-aware contracts) | PRs 2–4 and the fixture, where they are consumed; not PR 1 (the snapshot work) nor the compile and replay chain (PRs 5–6). `ImageGuarantee` is an output of this series (PR 2), not a prerequisite |
 | #237 (memory-aware contracts) | only image work whose contracts read memory, such as section 7's memory postcondition if its contract reads environment memory; not the scalar statements or frozen compilation |
 | #36, the restriction-10 lift with the boundary relation's snapshots (decision 61:a) | the memory facts after `retOut` |
-| decision 50's full switchover (#230 merged; PR C1, #284, is the C side and leaves `Correctness.lean` unchanged; the later part of PR C switches `Open.lts` and the main statements to `RefinesBy`, `docs/design/ABI-MATCH.md` section 10) | the theorem chain: until the main statements relate `Abi.EvMatch` events, `compile_refines` does not give the boundary relation `toImage` states |
-| the lvcc CFrontend repin PR (to be opened; published frontend `main`, `521a0a90`, with the `LeanCFrontend` rename) | sections 5–7: the frozen AST is a `LeanCFrontend.Ast.Program` from `include_c` |
-| intake prerequisites for `lean.h` (`void *` and pointer conversions, #221; string-literal arrays, #226; the others #236 lists) | a later `lean.h` fixture (with #236's pinned header tree and the frontend's overlay), not this design's exits; the scalar fixture needs none |
+| decision 50's full switchover (#230 merged; PR C1, #284, merged, is the C side and leaves `Correctness.lean` unchanged; the later part of PR C switches `Open.lts` and the main statements to `RefinesBy`, `docs/design/ABI-MATCH.md` section 10) | the theorem chain: until the main statements relate `Abi.EvMatch` events, `compile_refines` does not give the boundary relation `toImage` states |
+| the lvcc CFrontend repin (landed, #294: published frontend `main`, `521a0a90`, with the `LeanCFrontend` rename) | sections 5–7: the frozen AST is a `LeanCFrontend.Ast.Program` from `include_c` |
+| intake prerequisites for `lean.h` (string-literal arrays, #226, and the others #236 lists; `void *` and pointer conversions landed in #221) | a later `lean.h` fixture (with #236's pinned header tree and the frontend's overlay), not this design's exits; the scalar fixture needs none |
 
 Not needed: lcf#200's outstanding deliverables (`elaboratePinned`, the
 occurrence list with origins, the sidecar resolver), #215, PIE (#266),
@@ -523,8 +535,8 @@ for Kim's review.
    interim CLI (a second producer, `"frozen-ast"`, which replaces the CLI
    producer for frozen inputs; no second format), the intake inputs with
    the interim classification,
-   `WellTyped` checks, the unit record and tag. It
-   needs the CFrontend repin.
+   `WellTyped` checks, the unit record and tag, on the frontend pin
+   that #294 landed.
 6. **The AST-only image check**: frozen records in `--check-image`, the
    identity encoding exported for consumers, the inventory requirement,
    the driver's recognition of frozen records for the checked link path,
