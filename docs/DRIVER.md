@@ -394,8 +394,8 @@ a declaration, whose undefined symbol is then hidden when the emitted
 code or data refers to it; issue #245). A checked link of hidden code
 needs a linker that keeps the hidden definitions global in `.symtab`:
 GNU ld without `--export-dynamic` in a dynamically linked executable
-(where it makes every hidden definition local; a static, freestanding
-link keeps them global, `--export-dynamic` or not), without an export
+(where it makes every hidden definition local; a static non-PIE,
+freestanding link keeps them global, `--export-dynamic` or not), without an export
 selection or localisation rule naming one (`--export-dynamic-symbol`,
 `--dynamic-list`, a version script's `local:` make it local too), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
 or a tail call's branch) refers to a hidden definition (GNU ld makes such a one local; lld
@@ -1235,7 +1235,10 @@ replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other record is replayed
 (`CUnit.compileRecorded`): the frontend runs with the recorded options,
 and the unit is compiled with the recorded tag rather than a fresh
-`uniqueTag`, and with the code model of the recorded PIE level. A unit compiled in the
+`uniqueTag`, with the code model of the recorded PIE level, and with
+the recorded visibility (`hidden`: `Opts.hiddenDefault`), whatever the
+link invocation's `-fvisibility=` (a unit recorded hidden replays
+hidden beside a default one, tests/visibility's mixed replay). A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
 `postLink` runs as for C compiled in the invocation: `CLinkCheck`
 across all the C units, `ifaceProblems`, the image check, and for

@@ -252,7 +252,8 @@ naming the first check that failed (`AstRecord.checkWith`):
    each symbol, and does not say where an attribute was written, so a
    record cannot show which spelling the source used: a parenthesised
    `int (__attribute__((visibility("hidden"))) x);` and a leading one
-   give the same AST)
+   give `x` the same stored visibility, and the AST keeps no trace of the
+   attribute's position (only source columns differ))
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile`, the
    code model of `config.codegen.pie` and the visibility of

@@ -99,13 +99,13 @@ if "$cc" -fvisibility=hidden -c "$src/discard.c" -o "$out/discard.o" && globals 
   # A toolchain probe, not a C program (x and y are defined nowhere):
   # GNU ld accepts the default undefined symbols, with no relocation.
   gcc -no-pie "$out/discard.o" -o "$out/discard" 2>"$out/discard.err" && [ "$(runrc "$out/discard")" = 0 ] \
-    && pass "discard.c: GNU ld links lean-cc's object (default undefined symbols, no relocation to them)" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
+    && pass "discard.c: GNU ld links lean-cc's object with x and y defined nowhere (no hidden undefined symbol, no relocation to them)" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
 else fail "discard.c: compile"; fi
 # gcc's reference: no symbol for x or y at all, and none hidden undefined.
 if gcc -fvisibility=hidden -c "$src/discard.c" -o "$out/gcc-discard.o" && globals "$out/gcc-discard.o" > "$out/gcc-discard.g"; then
   grep -q -e "^x " -e "^y " -e "HIDDEN UND" "$out/gcc-discard.g"; rc=$?
   if [ "$rc" = 0 ]; then fail "discard.c: gcc gave $(tr '\n' ' ' < "$out/gcc-discard.g")"
-  elif [ "$rc" = 1 ]; then pass "discard.c: gcc emits no symbol for x or y (lean-cc's are default undefined, so neither is hidden)"
+  elif [ "$rc" = 1 ]; then pass "discard.c: gcc emits no symbol for x or y, and none hidden undefined"
   else fail "discard.c: grep of gcc's symbols failed ($rc)"; fi
 else fail "discard.c: gcc compile"; fi
 if "$cc" -no-pie "$src/discard.c" -o "$out/discard2" 2>"$out/discard2.err"; then
@@ -138,7 +138,8 @@ done
 #     model's size would be wrong): the emitted assembly at -O0 and -O2
 #     has none (direct jumps to local labels and indirect jumps, as
 #     `jmp *%r11`, are not what the assertion looks for), and the
-#     checked links below compare every byte.
+#     checked links below compare every modelled byte of the checked C
+#     units (foreign.o, gcc's, is opaque to the model).
 for O in -O0 -O2; do
   "$cc" $O -fvisibility=hidden -S "$src/api.c" -o "$out/api$O.s" || { fail "-S $O"; continue; }
   grep -E '^[[:space:]]+jmp[[:space:]]+[^.*[:space:]]' "$out/api$O.s" > "$out/jmp.txt"; rc=$?
@@ -148,7 +149,7 @@ for O in -O0 -O2; do
   # The same code linked and checked byte for byte.
   if "$cc" -fvcc-require-image-check $O -fvisibility=hidden -no-pie "$src/api.c" "$src/lib.c" "$out/foreign.o" \
        -o "$out/exe$O" 2>"$out/exeO.err" && [ ! -s "$out/exeO.err" ] && [ "$(runrc "$out/exe$O")" = 23 ]; then
-    pass "$O -fvisibility=hidden -no-pie: the checked link (every byte compared) runs as gcc's (23)"
+    pass "$O -fvisibility=hidden -no-pie: the checked link (every modelled byte of the C units compared) runs as gcc's (23)"
   else fail "$O checked link: $(head -3 "$out/exeO.err")"; fi
 done
 
@@ -403,7 +404,7 @@ else fail "asm-hid.c: gcc"; fi
 if "$cc" -c "$out/asm-hid.c" -o "$out/asm-hid.o" 2>"$out/asm-hid.err"; then fail "asm-hid.c must be refused"
 else has "this visibility attribute is outside the verified subset" < "$out/asm-hid.err" \
   && pass "asm-hid.c: a hidden attribute in a unit with an assembler label is refused (Driver.VisAttr)" || fail "asm-hid.c: $(head -2 "$out/asm-hid.err")"; fi
-# C23: lean-cc implements C99 and C17 only (#473), so no C23 attribute
+# C23: lean-cc's semantic profiles are C99's and C17's (#473), so no C23 attribute
 # reaches compilation: -std=c2x is refused before the unit is read.
 # (Driver.VisAttr still reads [[gnu::visibility]] under a C23 dialect,
 # DriverTests.visibility_attr_guard, for when C23 is admitted.) gcc's

@@ -1623,7 +1623,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   in `.symtab` (lld always; GNU ld under an export selection or a
   localisation rule naming it, as `--export-dynamic-symbol`,
   `--dynamic-list` or a version script's `local:`, and under `--export-dynamic` in a dynamically linked
-  executable (a static link keeps them global), and in a
+  executable (a static non-PIE link keeps them global), and in a
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
   tail call's branch; measured with the executables of tests/visibility) is refused for now
   (`hiddenLocalized`, issue #245's second part); a PIE whose hidden

@@ -53,10 +53,13 @@ an allowlist; it refuses:
   admits, decision 4 of #245), wherever it is written, on a declaration
   the intake does not look at too;
 * an explicit `hidden` in a unit with an assembler label (`asmLabels`,
-  `int x __asm__("y");`, anywhere in the unit): GCC 11 gives an
-  asm-named declaration's undefined symbol the default visibility,
-  hidden attribute or not, while the backend hides it; refused as a
-  whole, since the label and the attribute may be on different
+  anywhere in the unit): GCC 11 gives the undefined symbol of an
+  asm-named declaration that is used (`EXT int x __asm__("y");`, `EXT`
+  the storage-class keyword for external linkage, which may not be
+  spelt in Lean source) the default visibility, hidden attribute or
+  not, while the backend hides it (an asm-named definition, `int x
+  __asm__("y");` included, which is a tentative definition, GCC hides);
+  refused as a whole, definitions included, since the label and the attribute may be on different
   declarations of one symbol;
 * a second value: **a unit gives at most one visibility explicitly**,
   which may be written any number of times. Then no symbol has two, so

@@ -812,14 +812,17 @@ theorem unitUsesIn_useSets (L : Linked) (u : Nat) (n : String) :
 
 /-- `C.Linked.WF.visDef` of one symbol, decided (with `U`, the units'
 references, `useSets`): an external symbol that a unit declares hidden
-and refers to is defined by a unit. The cheap tests first: a defined
-symbol passes before any reference is looked up, and a unit's
-references only for a hidden declaration of it, from sets computed at
-most once per unit, and only for units such a declaration names. -/
+and refers to is defined by a unit. The cheap tests first: a symbol
+with no hidden declaration passes on its declarations' attributes
+alone (a default-only link looks up no definition and no reference); a
+unit's references are read only for a hidden declaration of it, from
+sets computed at most once per unit, and only for units such a
+declaration names; the definitions last. -/
 def visDefB (L : Linked) (U : Array (Thunk (Std.HashSet String))) (s : Sym) : Bool :=
-  s.unit.isSome || !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty ||
+  s.unit.isSome ||
     !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name) ||
-      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name))
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name)) ||
+    !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty
 
 theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L (useSets L) s = true) : s.unit = none →
     ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||

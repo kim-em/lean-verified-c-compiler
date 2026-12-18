@@ -172,8 +172,11 @@ executables checked (non-PIE and PIE; `-shared` is refused) no name of
 our units is preemptible at all: `Linked.model` has `pre = false`
 (*Symbol resolution and preemption*). Visibility does not change the static
 binding of an admitted link (a hidden definition is still the one
-definition of its name in the link; a hidden reference no unit defines
-is refused, not bound, and a foreign object linked into the image may still call
+definition of its name in the link; on the paths that run
+`CLinkCheck` (the driver's link, `--check-image` with C units only) a
+hidden reference no C unit defines is refused, not bound, and the image
+check establishes, on every path, a strong hidden definition within the
+static link, whatever supplies it, and a foreign object linked into the image may still call
 it, as `CallInTarget` admits by address), so `Link.lean` does not
 model it. The linked-image check establishes the rest of the rule of
 the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every

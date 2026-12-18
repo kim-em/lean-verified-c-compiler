@@ -154,10 +154,13 @@ alike. GCC 11's meaning, measured:
 | a pragma the parser keeps (`GCC diagnostic`) inside a specifier, `__attribute__((_Pragma("GCC diagnostic push") visibility("hidden")))` | an error (`expected ')' before '#pragma'`); a lifted one (`clang diagnostic`) is looked through, as GCC does | the pragma outside the attribute |
 
 `#pragma GCC visibility` is refused by the frontend, so it is no
-workaround here. The C23 rows apply once lean-cc admits C23: today it
-implements C99 and C17 only (#473) and refuses `-std=c2x`, so no C23
-attribute is compiled. Lean's generated C passes. Lifted with the one-value
-rule above, by per-declaration tracking.
+workaround here. The C23 rows apply once lean-cc admits C23: today its
+semantic profiles are C99's and C17's (#473; `-std=c11` maps to C17's)
+and it refuses `-std=c2x`, so no C23 attribute is compiled. Lean's generated C passes.
+Per-declaration tracking (provenance) would lift the one-value rule
+above; lifting the position restrictions also needs the frontend to
+agree with GCC on which entity an attribute applies to (a type-position
+one to none).
 
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the

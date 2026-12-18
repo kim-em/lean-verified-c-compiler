@@ -17,8 +17,8 @@ LEAN_EXPORT int api(int x) { return helper(x) + twice(counter); }
    (`helper`) and in this one (`inner`, in the same section): GNU as
    would resolve, and could shorten, a direct `jmp` to a hidden global
    of the same section, so the compiler must not emit one (checked on
-   the assembly, and by the image check's byte comparison at -O0 and
-   -O2). */
+   the assembly, and by the image check's comparison of the C units'
+   modelled bytes at -O0 and -O2; foreign.o is opaque to it). */
 int tail(int x) { return helper(x); }
 int inner(int x) { return x - 1; }
 int outer(int x) { return inner(x + 1); }

@@ -531,8 +531,8 @@ structure Linked.WF (L : Linked) : Prop where
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true
   /-- An external symbol that a unit declares hidden and refers to is
   defined by a unit (GCC ignores the visibility of an internal one). A
-  hidden reference binds only to a definition in an object file of the
-  link, never to a shared library's, and the semantics does not say
+  hidden reference binds only to a definition within the static link
+  (an object file's, or a linker-defined symbol's), never to a shared library's, and the semantics does not say
   which component defines a symbol the units do not, so that case is
   refused, as resolution refuses it (`Linked.ResolveOK.visDef`). A
   hidden declaration its unit does not refer to does not count (GCC
