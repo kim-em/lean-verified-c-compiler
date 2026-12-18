@@ -15,16 +15,20 @@ so that it costs a user nothing:
 * `startupEstablishes_envClosed`: every startup memory satisfies it.
 * `good_star`: it holds at every reachable waiting state where a
   callback is admissible (`Admissible`: nothing pending, an external
-  call pending, or an `asm` block with a `"memory"` clobber), if it held
-  at the start (`Good`). The memory of a waiting state is made by an
+  call pending, or an `asm` block that may touch memory, `asmMemory`: a
+  `"memory"` clobber, or a non-empty basic `asm`), if it held at the
+  start (`Good`). A step that makes a new waiting memory makes it by an
   `ExposeClosure` (an external call, a return to the environment, an
-  `asm` block with `"memory"`), or by the environment's operations at a
-  waiting state, which keep it (`envClosed_envOps`, `envClosed_asmOps`).
-  A block without `"memory"` waits in a memory that need not satisfy it
-  (`AsmShare.none` shares nothing), and no callback is admissible there.
-* `admissible_of_contractOK`: the stacks a `callIn` is admitted at
-  (`ContractOK`, with the refusal of `asmRespOK` under a block without
-  `"memory"`) are the `Admissible` ones.
+  `asm` block with `asmMemory`), or by the environment's operations at
+  a waiting state, which keep it (`envClosed_envOps`, `envClosed_asmOps`);
+  the idle steps keep the memory, and startup supplies the first one
+  (`envClosed_of_init`). A block without `asmMemory` waits in a memory
+  that need not satisfy it (`AsmShare.none` shares nothing), and no
+  callback is admissible there.
+* `admissible_of_contractOK`: a stack at which `ContractOK` admits a
+  `callIn` is `Admissible` (under a block without `asmMemory`,
+  `asmRespOK` refuses one). `Admissible` is the stack's eligibility: the
+  contract may still refuse a particular callback.
 * `yields_admissible`: a step whose event is `Yields` and that reaches a
   waiting state reaches an `Admissible` one. With `good_star`, this
   discharges `KeepsInv`'s `yield` clause for every function:
@@ -93,8 +97,9 @@ theorem getBytes_setInt {blk : Block} {off i : Nat} {v : BitVec 8} {p : Ptr}
     cases n <;> simp
   · next hc => rw [ite_eq_right_iff.2 (fun h => absurd h hc)]
 
-/-- Writing an integer byte keeps `EnvClosed`: it reaches nothing, and
-the pointer it overwrites reached a block that stays shared. -/
+/-- Writing an integer byte keeps `EnvClosed`: the block's liveness,
+size and sharing are unchanged, and a window of eight bytes holding a
+whole pointer after the write held it before (`getBytes_setInt`). -/
 theorem envClosed_setInt {m : Mem} {b : BlockId} {blk : Block} {off : Nat} {v : BitVec 8}
     (hb : m.blocks b = some blk) (h : m.EnvClosed) : (m.update b (Mem.setBytes blk off [.int v])).EnvClosed := by
   have hn : (m.update b (Mem.setBytes blk off [.int v])).norm = m.norm := norm_congr rfl
@@ -214,8 +219,8 @@ theorem envClosed_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h :
   | output _ ih => exact ih
   | input _ ih => exact ih
 
-/-- The operations of an `asm` block with a `"memory"` clobber keep
-`EnvClosed`. -/
+/-- The operations of an `asm` block that may touch memory (`mem`:
+`asmMemory` at the steps) keep `EnvClosed`. -/
 theorem envClosed_asmOps {A : Nat → Prop} {mem : Bool} {rs : List AsmRegion} {m m' : Mem} {ops : List EnvOp}
     (hm : mem = true) (h : Mem.AsmOps A mem rs m ops m') : m.EnvClosed → m'.EnvClosed := by
   induction h with
@@ -247,7 +252,8 @@ theorem startupEstablishes_envClosed (L : Linked) : StartupEstablishes L Mem.Env
 
 /-- The waiting stacks at which a callback is admissible: nothing
 pending (the environment is the top-level caller), an external call
-pending, or an `asm` block with a `"memory"` clobber (`asmRespOK`). -/
+pending, or an `asm` block with `asmMemory` (a `"memory"` clobber, or a
+non-empty basic `asm`; `asmRespOK`). -/
 def Admissible : List Frame → Prop
   | [] => True
   | .pending .. :: _ => True
@@ -262,15 +268,18 @@ def NoWait : State → Prop
   | _ => True
 
 /-- The invariant of the states: a waiting state where a callback is
-admissible has an `EnvClosed` memory. -/
+admissible has an `EnvClosed` memory, and the state after the pending
+events of a multi-event step is no waiting state (`emitNil` enters it
+silently). -/
 def Good : State → Prop
   | .wait stk m => Admissible stk → m.EnvClosed
   | .emit _ s => NoWait s
   | _ => True
 
-/-- The stacks a `callIn` is admitted at (`ContractOK`, as the `callIn`
-steps check it) are `Admissible`: under an `asm` block without
-`"memory"`, `asmRespOK` refuses one. -/
+/-- A stack at which `ContractOK` (as the `callIn` steps check it) admits
+a `callIn` is `Admissible`: under an `asm` block without `asmMemory`,
+`asmRespOK` refuses one. The converse is not claimed: the contract may
+refuse a particular callback at an `Admissible` stack. -/
 theorem admissible_of_contractOK {E : EnvSpec} {log : List Event} {stk : List Frame} {f : Nat}
     {args : List AbiVal} {ops : List EnvOp} (hs : CallerStack stk) (h : ContractOK E log stk (.callIn f args ops)) :
     Admissible stk := by
@@ -315,8 +324,9 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
   all_goals (by_cases hb : ‹Bool› = true <;> simp [hb])
 
 /-- **`EnvClosed` at every reachable waiting state where a callback is
-admissible**, from a start where it holds (`Good`, which a non-waiting
-state satisfies at once). -/
+admissible**, from a start where it holds (`Good`: a running state
+satisfies it at once, an `.emit` state if what follows its events is no
+waiting state). -/
 theorem good_star {c c' : State × List Event} {t : List Event} (h : Star (openLTS L E) c t c') (hg : Good c.1) :
     Good c'.1 := by
   induction h with
@@ -358,10 +368,6 @@ theorem step_wait_silent {log : List Event} {stk : List Frame} {m : Mem} {s' : S
   cases h <;> simp
 
 theorem no_step_trapped {log : List Event} {l : Option Event} {s' : State} (h : Step L E log .trapped l s') : False := by
-  cases h
-
-theorem no_step_envWrong {log : List Event} {l : Option Event} {s' : State} (h : Step L E log .envWrong l s') :
-    False := by
   cases h
 
 theorem noWait_step_silent {log : List Event} {s s' : State} (h : Step L E log s none s') (hn : NoWait s) :
