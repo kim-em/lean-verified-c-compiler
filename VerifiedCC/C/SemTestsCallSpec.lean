@@ -51,8 +51,8 @@ holds either way).
   `admits_no_target`, skips an uncovered definition:
   `admits_uncovered`, holds of a call that binds a parameter:
   `p_admits`, and is a premise of `CImplementsFrom`: `p_admits_used`
-  (a call undefined at entry, which only the failed admission
-  condition excuses);
+  (a call undefined at entry, `pU_callInUB`, from a well-formed memory,
+  which only the failed admission condition excuses);
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
   with no waiting state, so the environment makes progress:
   `CallInTotal.total`);
@@ -964,9 +964,10 @@ theorem mFrI_read_outcome : ∃ m₁, mFrI.EnvOps ({} : EnvSpec).imageArea [.rea
       · simp [intSh] at hi
   · rfl
 
-/-- **A read with an outcome is no placement failure**
-(`EnvPlaceStep`'s `¬ ∃ m₁, EnvOps` clause), though another way of
-taking it fails (`mFrI_read_fails`). -/
+/-- **An available outcome keeps a response from being classified as the
+fallback** (`EnvPlaceStep`'s `¬ ∃ m₁, EnvOps` clause): the read has a
+placement failure through block 1 (`mFrI_read_fails`) and an outcome
+through block 3 (`mFrI_read_outcome`). -/
 theorem envPlace_needs_no_outcome :
     ¬ EnvPlaceStep {} (.wait [] mFrI, []) (some (.callIn 64 [] [.read (Mem.addrBound - 8) 0])) := by
   rintro ⟨stk, m, ev, ops, h0, hl, hr, -, hn⟩
@@ -1024,9 +1025,9 @@ def flagBlk : Block := blk0 1 1 (.object true) .unit (some 128) true
 /-- An invariant of the user's: block 1's byte is 1. -/
 def FlagOne (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.contents 0 = .int 1
 
-/-- The memory after the environment writes 1 at 128. -/
 theorem flagMem_minv : MInv (hMem2 flagBlk) := hMem2_minv rfl rfl rfl rfl
 
+/-- The memory after the environment writes 1 at 128. -/
 def flagSet : Mem := (hMem2 flagBlk).update 1 (Mem.setBytes flagBlk 0 [.int 1])
 
 theorem flag_write : (hMem2 flagBlk).EnvOps EnvSpec.any.imageArea [.write 128 1] flagSet :=
@@ -1248,19 +1249,56 @@ theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
   exact ⟨_, _, _, .cons (v := .int 7) rfl rfl ⟨_, hc⟩
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl) .nil⟩
 
-/-- `p`'s block at 64 and the unplaced block 1. -/
+/-- `p`'s block at 64, and a recorded comparison that puts the next block
+(1, not yet allocated) at 65. The memory is well formed (`pUMem_minv`),
+but a block allocated as 1 with alignment 4 cannot be placed. -/
 def pUMem : Mem :=
-  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
-      else if b = 1 then some unplacedBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { fnMem "p" with constraints := [⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩] }
+
+theorem pUMem_block {b : BlockId} {blk : Block} (h : pUMem.blocks b = some blk) :
+    b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true := fnMem_block h
+
+/-- `pUMem` is well formed: the comparison holds of the placement that
+puts block 1 at 65. -/
+theorem pUMem_minv : MInv pUMem := by
+  refine ⟨fun b hb => ?_, fun b blk hb _ => ?_, ⟨fun b => if b = 0 then 64 else 65, fun b blk hb => ?_,
+    fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩⟩
+  · have : b ≠ 0 := by rintro rfl; simp [pUMem, fnMem, mem1] at hb
+    simp [pUMem, fnMem, mem1, this]
+  · obtain ⟨rfl, rfl⟩ := pUMem_block hb; rfl
+  · obtain ⟨rfl, rfl⟩ := pUMem_block hb; simp [blk0, Block.Fits, Mem.addrBound]
+  · obtain ⟨rfl, -⟩ := pUMem_block hb; obtain ⟨rfl, -⟩ := pUMem_block hb'; exact absurd rfl hne
+  · simp [pUMem] at hc; subst hc; simp [Mem.locOf]
 
 theorem pUMem_target {fa u d body} (ht : CallInTarget LP pUMem fa u d body) : fa = 64 := by
   obtain ⟨b, blk, f, hb, -, hs, ha, -⟩ := ht
-  by_cases h0 : b = 0
-  · subst h0; simp [pUMem] at hb; rw [← hb] at ha; cases ha; rfl
-  · by_cases h1 : b = 1
-    · subst h1; simp [pUMem] at hb; rw [← hb] at hs; cases hs
-    · simp [pUMem, h0, h1] at hb
+  obtain ⟨rfl, rfl⟩ := pUMem_block hb
+  cases ha; rfl
+
+/-- In `pUMem`, `n`'s object (block 1, alignment 4) cannot be placed at
+65, so no binding of `p`'s parameter exists. -/
+theorem pU_no_bind {vs} : ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) pUMem pBody.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ n vr k pl, ¬ Mem.Consistent (pUMem.alloc n pN.var.align vr k).1 pl := by
+    intro n vr k pl ⟨hc, _, hk⟩
+    have h1 := (hc 1 _ (by simp [Mem.alloc, Mem.update, pUMem, fnMem, mem1]; rfl)).1
+    have h2 := hk ⟨.blk 1 0, .addr (BitVec.ofNat 64 65), true⟩ (by simp [Mem.alloc, Mem.update, pUMem])
+    simp [Mem.locOf, Mem.alloc, pUMem, fnMem, mem1, pN] at h1 h2
+    omega
+  cases hb with
+  | cons _ _ hpl _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consFlt _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+  | consAgg _ _ _ _ hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hc
+
+theorem pU_decode : OfAbiList LP.target (LP.comps 0) (LP.enums 0) pUMem
+    (pBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 32 7] pUMem [.int 7] :=
+  .cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil
+
+/-- **The call in at 64 with the argument 7 is undefined at entry** in
+`pUMem` (`Step.callInUB`). -/
+theorem pU_callInUB (log : List Event) :
+    Step LP EnvSpec.any log (.wait [] pUMem) (some (.callIn 64 [.mk 32 7] [])) .wrong :=
+  .callInUB trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel) .nil pU_decode pU_no_bind
 
 /-- A specification whose precondition admits only calls with the
 argument 7 and no operations (in any memory), and that no outcome of
@@ -1273,10 +1311,11 @@ def pUSpec : CallSpec where
   trap _ _ := False
 
 /-- **The admission condition is a premise of `CImplementsFrom`**: at
-`pUMem`, the only memory the invariant allows, `n`'s object cannot be
-placed, so the call in at 64 with the argument 7 is undefined at entry
-(`Step.callInUB`), and no outcome meets `pUSpec`; `CallAdmits` fails
-there, which makes the statement hold. -/
+`pUMem`, the only memory the invariant allows, which is well formed
+(`pUMem_minv`), `n`'s object cannot be placed, so the call in at 64 with
+the argument 7 is undefined at entry (`pU_callInUB`), and no outcome
+meets `pUSpec`; `CallAdmits` fails there, which makes the statement
+hold. -/
 theorem p_admits_used : CImplementsFrom LP EnvSpec.any (· = pUMem) pSym pUSpec := by
   intro stk m log fa args ops _ _ hinv hsym _ hpre hadm
   obtain ⟨rfl, rfl⟩ := hpre
@@ -1286,22 +1325,7 @@ theorem p_admits_used : CImplementsFrom LP EnvSpec.any (· = pUMem) pSym pUSpec 
   have hfa := pUMem_target ht
   subst hfa
   have ht' : CallInTarget LP pUMem 64 0 pF pBody := ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩
-  obtain ⟨a', m₃, bs, hb⟩ := hadm 0 pF pBody pUMem pUMem [.int 7] ht' (by decide +kernel) .nil
-    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil)
-  exfalso
-  cases hb with
-  | cons _ _ hpl _ _ =>
-    obtain ⟨pl, hc, -⟩ := hpl
-    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, pUMem])
-    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
-    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
-    omega
-  | consFlt _ _ hpl _ _ _ =>
-    obtain ⟨pl, hc, -⟩ := hpl
-    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, pUMem])
-    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
-    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
-    omega
+  exact absurd (hadm 0 pF pBody pUMem pUMem [.int 7] ht' (by decide +kernel) .nil pU_decode) pU_no_bind
 
 /-! ### `_Noreturn int h() { return 7; }` -/
 

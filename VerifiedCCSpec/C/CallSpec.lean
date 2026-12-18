@@ -64,7 +64,8 @@ operations of the `callIn`, and the memory of the waiting state before
 them. After a return, the result and the memory of the state the
 `retOut` reaches. Memory is given as a contract's precondition sees it
 (`Mem.envView`, as `Contract.pre` receives it; the response checks,
-`Contract.allowed`, see no memory): the whole source memory but the
+`Contract.allowed`, receive no `Mem` argument, though they may see the
+snapshot a `retOut` carries in the trace): the whole source memory but the
 definitions external calls bound, private blocks included, until the
 shared projection of memory-aware contracts (#237) replaces it for
 both. A specification of
@@ -92,7 +93,8 @@ operations: all of it but the definitions external calls bound,
 `extDefs`; the entry's operations take the waiting memory `m` to an
 outcome `m₁` (`EnvOps`; with no operations, `m₁ = m`), decoding the
 arguments takes `m₁` to `m₂` (`OfAbiList`, which may change it: a null
-pointer argument bumps the ambiguity counter), and the parameters are
+object-pointer argument bumps the ambiguity counter; a null function
+pointer leaves it), and the parameters are
 bound from `m₂` (`BindParams`)), from `Inv` (which may
 describe shared blocks as well as private ones), or from both; even a
 function that touches no memory, if it returns (`h` returning 7), needs
@@ -100,7 +102,8 @@ the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the e
 (`Step.retOut`: the live blocks reachable from them, transitively, that
 are still private, in the memory the return step closes over; a scalar
 result that is no pointer to a block, a null pointer for one, exposes
-nothing; an aggregate result exposes the blocks its pointer fragments
+nothing; an aggregate result, once its padding is chosen
+(`PadStore`), exposes the live blocks its remaining pointer fragments
 point to, `ToAbi.agg`).
 
 There is no separate visibility configuration parameter: the per-unit
@@ -159,8 +162,9 @@ it: the operations constrain it (`EnvOps` relates the raw waiting
 memory, `extDefs` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
 uniquely
-(which addresses a read reveals, which of two live shared blocks at an
-address a write changes). The entry is one per attempt, before that
+(which addresses a read reveals; in a memory `EnvOps` allows but
+`MInv` does not, also which of two live shared blocks at an address a
+write changes). The entry is one per attempt, before that
 choice; the outcome the execution made is constrained by `Inv`, which
 `CImplementsFrom` asks of every memory after the operations. -/
 structure CallEntry where
@@ -211,7 +215,9 @@ or a violation, `Mem.EnvBadOps`, and no step where it has neither, such
 as a list whose first disagreement is a read that does not match
 memory), every
 successful decoding of the arguments in the memory after the
-operations (`m₁`, the memory the `callIn` steps decode in) binds the
+operations (`m₁`, the memory `Step.callIn`, `Step.callInVol` and
+`Step.callInUB` decode in; the placement fallback has no such outcome)
+binds the
 whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the
 body). It is vacuous at a target `u d body` unless that target is a
@@ -219,11 +225,14 @@ body). It is vacuous at a target `u d body` unless that target is a
 have an outcome `m₁` (`Mem.EnvOps`), and the arguments decode in `m₁`
 (`OfAbiList`); it constrains such a target whether or not a call in is
 taken there (the environment's contract may forbid it). No fixture
-currently separates decoding in `m₁` from decoding in `m`: a scalar
-decoding always succeeds, `Mem.EnvOps` keeps the bindings consistent,
+currently separates decoding in `m₁` from decoding in `m`: a valid
+scalar encoding decodes in either (an integer-to-pointer conversion
+always has a result; a `_Bool` argument other than 0 or 1, or a missing
+argument, decodes in neither), `Mem.EnvOps` keeps the bindings
+consistent,
 and an unrevealed block's placement is not bounded by `addrBound`. The binding depends on the whole
 source memory, private blocks included, which the contract's response
-check (`Contract.allowed`) does not see. -/
+check (`Contract.allowed`) receives no `Mem` argument for. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
   ∀ u d body m₁ m₂ vs, CallInTarget L m fa u d body →
     DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
@@ -246,7 +255,9 @@ from the waiting configuration `c₀`, `.wait stk m`, labelled with an
 environment response `ev` whose operations `ops` (`envRespOps`) fail for
 want of a placement (`Mem.EnvPlaceFail`) and have no outcome
 (`Mem.EnvOps`); `Step.envPlaceUB` takes such a step only where the
-contract also permits the response (`ContractOK`, `EnvRespOK`). The
+contract also permits the response (`ContractOK`) and the response
+passes its validation (`EnvRespOK`: its target, coverage, shape and
+decoding in `m`). The
 environment caused it: `safe` assigns the placement failure of a
 response the contract admits to the environment, and excuses it, as it
 excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
@@ -310,9 +321,10 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
 /-- An event that passes control to the environment with a callback
 admissible: an external call, or an `asm` block that may access memory
 beyond its operands (`asmMemory`: a `"memory"` clobber, or a non-empty
-basic `asm`; the only kind under which `asmRespOK` admits a call in). A
-memory operand (`"+m"`) alone does not make one: an `asm` block whose
-only accesses are its operands, `asmMemory` false, is no such event,
+basic `asm`; the only kind under which `asmRespOK` admits a call in),
+whatever it actually accesses (`asm ("nop" ::: "memory")` yields). A
+memory operand (`"+m"`) alone does not make one: an `asm` block
+permitted to access only its operands, `asmMemory` false, is no such event,
 and one with a memory operand and a `"memory"` clobber is. The
 contract may still forbid every callback there. -/
 def Yields : Event → Prop
@@ -328,7 +340,7 @@ environment call back there, and after the matching `retOut`. The
 environment's operations after the handoff (`envStep`, `asmStep`, the
 operations of the next `callIn`) may change memory, and may break `Inv`
 and restore it. A callback's own `CImplementsFrom` assumes, among its
-admission premises (the caller stack, `SymAddr`, `ContractOK`,
+admission premises (the caller stack, `MInv`, `SymAddr`, `ContractOK`,
 `spec.pre`, `CallAdmits`), that every outcome of its `callIn`'s
 operations satisfies `Inv`; that premise is assumed there, not proved
 here, and a callback that fails any of them is not covered. Like `CallInTotal`, it is meant for a
@@ -350,11 +362,10 @@ contract permits (`ContractOK`, the same check the `callIn` steps of
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The configurations are any such, not only reachable ones
-(module documentation). `MInv` is assumed because a return's snapshot
-needs it (`Step.retOut`'s `Mem.SnapOK`: in a memory with two live shared
-objects at one address holding different integer bytes, no snapshot
-exists and a return has no step); every memory reachable from startup
-has it. -/
+(module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
+(`Step.retOut`'s `Mem.SnapOK`: in a memory with two live shared objects
+at one address holding different integer bytes, no snapshot exists and
+a return has no step); every memory reachable from startup has it. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
   ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
     ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
