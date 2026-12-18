@@ -588,8 +588,8 @@ theorem memcpy_after_seq_compound_ok (E : EnvSpec) :
     (r := .op mc0Expr.node vPtrTy [.val (.ptr (.blk 0 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 0) []])
     (noConflict_le1 _ (by decide))
     (by unfold PlugRed; split; exact .kid (i := 1) rfl (.seqd (.kid (i := 0) rfl .here)); exact absurd rfl ‹_›)
-    (.memcpyZero ?_ rfl (.blk rfl (by decide) (by decide) (by decide)) (.blk rfl (by decide) (by decide) (by decide))
-      rfl (by decide)),
+    (.memcpyZero ?_ rfl (.blk ⟨.blk rfl (by decide) (by decide) (by decide), _, rfl, by decide⟩)
+      (.blk (.blk rfl (by decide) (by decide) (by decide)))),
     .commaL (k := .val (.ptr (.blk 0 0)) []) rfl, .intConst, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩), ?_⟩
   · rintro i j f f' hij hf hf' ⟨x, hx, -⟩
     match i, hf with

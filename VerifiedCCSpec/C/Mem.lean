@@ -645,18 +645,49 @@ inductive Resolve (m : Mem) : Ptr → Nat → Nat → BlockId → Nat → Prop
   | amb {b₁ b₂ i n al blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → n ≤ blk.size →
       Aligned m (.blk b₂ 0) al → Resolve m (.amb b₁ b₂ i) n al b₂ 0
 
-/-- A valid pointer argument of a library function that accesses no byte
-through it (C17 7.24.1p2: a pointer into, or just past, a live object;
-`__builtin_memcpy` of 0 bytes, `Red.memcpyZero`), and an object `b` it
-may point into or just past. Unlike `Resolve`, an unresolved ambiguous
+/-- A valid pointer argument of `__builtin_memcpy` of 0 bytes
+(`Red.memcpyZero`), which accesses no byte through it, and an object `b`
+it may point into or just past: a pointer into a live object, or one just
+past it. C17 7.24.1p2 requires a valid pointer even for 0 characters but
+does not say whether a pointer just past an object is one (6.5.6p8 lets
+it be formed, not dereferenced); accepting it is the model's reading. Unlike `Resolve`, an unresolved ambiguous
 pointer may be taken as either of its blocks, just past the lower one
-(`ambLo`) or at the start of the upper one (`ambHi`): no access tells
-them apart, so neither is picked. -/
+(`ambLo`) or at the start of the upper one (`ambHi`): `ZeroArg` itself
+picks nothing; `ZeroPick` records a pick when only one candidate is
+valid. -/
 inductive ZeroArg (m : Mem) : Ptr → BlockId → Prop
   | blk {b off blk} : m.blocks b = some blk → blk.alive → blk.isObject → off ≤ blk.size →
       ZeroArg m (.blk b off) b
   | ambLo {b₁ b₂ i blk} : m.blocks b₁ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₁
   | ambHi {b₁ b₂ i blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₂
+
+/-- A valid destination of a copy that accesses no byte: a valid pointer
+argument (`ZeroArg`) whose block `b` is writable (C17 7.24.1p2, 7.1.4p1).
+For a pointer just past an object (C17 6.5.6p8; it compares equal to
+the start of an object that immediately follows it in the address
+space, 6.5.9p6), C17 does not say how 7.1.4p1's
+restriction to modifiable storage applies when nothing is accessed; the
+model checks the writability of the block it is just past, so each
+candidate of an ambiguous pointer is judged by its own block. -/
+def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
+  ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable
+
+/-- What a check that accesses no byte learns about a pointer `p`, valid
+as `ok p b`. A block pointer learns nothing. An ambiguous one valid under
+both candidates keeps both. One valid under only one candidate has had
+that use tell them apart (TS 6010 user disambiguation), so the choice is
+recorded with `Mem.commit`, as `Load` records the block it reads. The
+callers apply it to `Mem.norm p`, so an ambiguous `p` here has no
+recorded choice yet; on one that had, `commit` would keep the earlier
+choice. -/
+inductive ZeroPick (m : Mem) (ok : Ptr → BlockId → Prop) : Ptr → BlockId → Mem → Prop
+  | blk {b off} : ok (.blk b off) b → ZeroPick m ok (.blk b off) b m
+  | both {b₁ b₂ i b} : ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ → (b = b₁ ∨ b = b₂) →
+      ZeroPick m ok (.amb b₁ b₂ i) b m
+  | lo {b₁ b₂ i} : ok (.amb b₁ b₂ i) b₁ → ¬ ok (.amb b₁ b₂ i) b₂ →
+      ZeroPick m ok (.amb b₁ b₂ i) b₁ (m.commit (.amb b₁ b₂ i) false)
+  | hi {b₁ b₂ i} : ¬ ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ →
+      ZeroPick m ok (.amb b₁ b₂ i) b₂ (m.commit (.amb b₁ b₂ i) true)
 
 /-! ### Bytes, chunks, loads and stores -/
 

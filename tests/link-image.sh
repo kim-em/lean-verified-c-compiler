@@ -350,7 +350,7 @@ else fail "compiled a/io.c and b/io.c must pass and exit 7: $(head -3 "$out/err"
 # a gcc link against libc.so.6 passes, with the PLT entries as the
 # library's functions and the library's objects copied into the image.
 printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn" \
-  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn-pie" \
+  && gcc -no-pie -Wl,-z,now,-z,relro "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn-pie" \
   || fail "link the dynamically linked minimal executables"
 reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
 reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn-pie" --loader-only
@@ -1519,6 +1519,56 @@ else
   else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
 fi
 
+
+# Foreign objects under PT_GNU_RELRO (issue #244, the foreign-RELRO PR),
+# through the reader and the model, not the predicate alone: gcc's
+# relro_tab (relro-tab.c), relocated pointers in a PIE's .data.rel.ro
+# under PT_GNU_RELRO, linked by gcc -pie -z now -z relro (explicit, not
+# GNU ld's configured default) with a lean-cc unit. In each image
+# relro_tab is a defined global object of positive size inside the
+# protected pages, and no executable segment meets them. One unit that
+# does not mention it passes from its records and runs; one that reads
+# it is refused (exit 1) for that range alone, the range meeting an
+# object our units mention (`ImageCheck.dynamicProblemsWith`).
+fr="$out/frelro"; mkdir -p "$fr"
+# frelro_range IMAGE: prints the page-rounded protected range "LO HI"
+# (decimal) when IMAGE has one PT_GNU_RELRO header, a nonempty range,
+# relro_tab a GLOBAL or WEAK OBJECT of positive size in .data.rel.ro
+# inside it, and no PF_X load meeting it; fails otherwise.
+frelro_range() {
+  local f=$1 fv fz fn sec rv rz lo hi
+  LC_ALL=C readelf -lW "$f" > "$f.seg" 2>&1 && LC_ALL=C readelf -SW "$f" > "$f.sec" 2>&1 \
+    && LC_ALL=C readelf -sW "$f" > "$f.sym" 2>&1 || return 1
+  [ "$(awk '$1 == "GNU_RELRO"' "$f.seg" | wc -l)" -eq 1 ] || return 1
+  read -r rv rz < <(awk '$1 == "GNU_RELRO" { print $3, $6 }' "$f.seg")
+  lo=$(( rv & ~0xfff )); hi=$(( (rv + rz) & ~0xfff )); [ "$lo" -lt "$hi" ] || return 1
+  read -r fv fz fn < <(awk '$8 == "relro_tab" && $4 == "OBJECT" && ($5 == "GLOBAL" || $5 == "WEAK") && $7 != "UND" { print $2, $3, $7 }' "$f.sym")
+  [ -n "${fv:-}" ] && [ "${fz:-0}" -gt 0 ] || return 1
+  sec=$(sed -n 's/^ *\[ *\([0-9]*\)\] \([^ ]*\) .*/\1 \2/p' "$f.sec" | awk -v n="$fn" '$1 == n { print $2 }')
+  [ "$sec" = .data.rel.ro ] && [ $(( 16#$fv )) -ge "$lo" ] && [ $(( 16#$fv + fz )) -le "$hi" ] || return 1
+  # No executable load segment meets [lo, hi).
+  awk -v lo="$lo" -v hi="$hi" '
+    function hx(s,  n, i) { sub(/^0x/, "", s); n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
+    $1 == "LOAD" && $0 ~ / R?W?E +0x/ { v = hx($3); m = hx($6); if (m > 0 && v < hi && v + m > lo) bad = 1 }
+    END { exit bad }' "$f.seg" || return 1
+  echo "$lo $hi"
+}
+if gcc -c -O2 -fPIE "$src/relro-tab.c" -o "$fr/tab.o" && "$cc" -c -fPIE "$src/relro-main.c" -o "$fr/main.o" \
+   && "$cc" -c -fPIE "$src/relro-use.c" -o "$fr/use.o" \
+   && gcc -pie -Wl,-z,now,-z,relro "$fr/main.o" "$fr/tab.o" -o "$fr/a" && gcc -pie -Wl,-z,now,-z,relro "$fr/use.o" "$fr/tab.o" -o "$fr/b"; then
+  if ! ra=$(frelro_range "$fr/a"); then fail "foreign RELRO: a: relro_tab is not a global object inside the protected pages, apart from code"
+  elif "$cc" --check-image="$fr/a" > "$fr/a.chk" 2>&1 && [ ! -s "$fr/a.chk" ] && "$fr/a"; then
+    pass "foreign RELRO: a foreign object our unit does not mention under PT_GNU_RELRO passes from the records, runs"
+  else fail "foreign RELRO: the unmentioned relro_tab: $(head -3 "$fr/a.chk")"; fi
+  if ! rb=$(frelro_range "$fr/b"); then fail "foreign RELRO: b: relro_tab is not a global object inside the protected pages, apart from code"
+  else
+    "$cc" --check-image="$fr/b" > "$fr/b.chk" 2>&1; rc=$?
+    want=$(printf 'the candidate range [0x%x, 0x%x) a header describes (PT_GNU_RELRO) meets our pieces, code or an object' ${rb% *} ${rb#* })
+    if [ "$rc" = 1 ] && has -F "(1 problems)" < "$fr/b.chk" && has -F -- "$want" < "$fr/b.chk"; then
+      pass "foreign RELRO: a foreign object our unit reads under PT_GNU_RELRO is refused, for that range alone"
+    else fail "foreign RELRO: the mentioned relro_tab: exit $rc, want 1 and '$want': $(head -3 "$fr/b.chk")"; fi
+  fi
+else fail "foreign RELRO: cannot build the fixtures"; fi
 
 # --gc-sections (issue #244): a recorded unit the link discarded whole is
 # no unit of the checked link. The check names it by its record on
