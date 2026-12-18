@@ -1238,8 +1238,8 @@ refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead:
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-140` (a local taken as `register`-like because the frontend erases
 its only address use or alignment specifier: `sizeof`, `_Generic`'s
-unselected associations, `_Alignas(0)`), blocked on a frontend change
-that keeps those facts in the AST. The driver test
+controlling expression and unselected associations, `_Alignas(0)`), blocked on lean-c-frontend#285,
+a frontend change that keeps those facts in the AST. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

@@ -3411,7 +3411,10 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   indeterminate or trap representation, C17 6.2.6.1p5), in some
   placement of the unplaced objects (`Mem.RevealMore`, as `placed`):
   undefined in the order with the early read, whatever the right
-  operand then does. -/
+  operand then does. The read is judged by `Mem.Load`, which has a
+  result exactly where `Mem.LoadV` (`Red.compoundRead`'s) has one: an
+  indeterminate character byte reads as `.undef` by one and picks by the
+  other (`Mem.LoadV.toLoad`). -/
   | earlyRead {n ty p f₁ r m m₁ l c al} : compoundLhs n = some l → l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
       r.earlyOk false = true → Mem.RevealMore m m₁ → (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x) →
@@ -3498,15 +3501,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `volatile` (`VolTouch`) is undefined in the order with the early read
   (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
   for `volatile int v, w`. Only where `Red.compoundRead` can make the
-  read early: the load leaves the memory as it is (a read into an
-  integer of a pointer's bytes, which exposes the pointer's object, is
-  made only when the compound steps) and its bytes can be held
+  read early: the load (`Mem.LoadV`, as `Red.compoundRead`'s) leaves the
+  memory as it is (a read into an integer of a pointer's bytes, which
+  exposes the pointer's object, and a character read that picks a byte,
+  are made only when the compound steps) and its bytes can be held
   (`heldBytes`: an indeterminate pointer's bytes, which a load reads
   without changing the memory, `Mem.Decode.ptrIndet`, are not, so that
   read too is made only when the compound steps). -/
   | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
       volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
-      r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
+      r.earlyOk false = true → m.LoadV c al p b off m x → m.blocks b = some blk →
       (heldBytes c (Mem.getBytes blk off c.size)).isSome →
       VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the

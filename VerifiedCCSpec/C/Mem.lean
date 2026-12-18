@@ -763,10 +763,12 @@ an indeterminate byte, by `va_end` or by an `asm` clobber) of an object
 outside 6.3.2.1p2's case (not `Block.regLike`) reads as an unspecified
 byte, chosen here and written back, so that the byte stays fixed and
 later reads of it with the same signedness agree (C17 3.19.3,
-6.2.6.1p4, p5: no representation is a trap for a character type, and
-every byte is a value of `unsigned char`, 6.2.6.1p3, and, in the
-target's two's complement with `SCHAR_MIN` equal to -128, of `signed
-char`, 6.2.6.2p2, so the value is unspecified; the access's own checks,
+6.2.6.1p4, p5: a read through a character lvalue is exempt from the
+trap-representation rule; every byte is a value of `unsigned char`,
+6.2.6.1p3, and, on this target, whose `signed char` is two's complement
+with `SCHAR_MIN` equal to -128 and no trap encoding, of `signed char`
+too, 6.2.6.2p2, which would allow a trap encoding elsewhere; so the
+value is unspecified; the access's own checks,
 `Load`'s, still apply). Chosen
 once and then kept: σ_gcc's outcome, the stable one. The stability is a
 choice within what DR 260 and DR 451 allow, not a requirement they make:

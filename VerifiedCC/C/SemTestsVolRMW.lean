@@ -1120,6 +1120,67 @@ theorem sadd_placed_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
       (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl)) (by simp)) (.known rfl rfl rfl) (.int rfl), rfl⟩)
     sadd_no_step_at25
 
+/-! ### Undefined behaviour that depends on a pick: `c += INT_MAX` on a never-written `c`
+
+`volatile signed char c` (block 0 of `mem 8 undefs`, at 16), never
+written. `c += INT_MAX` reads `c`, which picks a byte
+(`Mem.LoadChar.pick`): with 1 the sum overflows (C17 6.5p5), so the
+read-modify-write is undefined after the read of 1 (`Step.volRMWUB`
+through `RevealPick.pick`), with no write. -/
+
+/-- `mem 8 undefs` once byte 0 is picked as `x`. -/
+def upick (x : BitVec 8) : Mem := (mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 0 [.int x])
+
+theorem upick_resolve (x : BitVec 8) : (upick x).Resolve (.blk 0 0) 1 1 0 0 :=
+  .blk (blk := Mem.setBytes (blk 8 undefs) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
+    (by simp [Mem.setBytes, blk, Chunk.size]) (fun _ _ => Nat.mod_one _)
+
+theorem upick_load : (upick 1).Load (.int 1 true) 1 (.blk 0 0) 0 0 (upick 1) (.int (intOfBytes true [1])) :=
+  .mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 1]) (upick_resolve 1) (by simp [upick, Mem.update])
+    (show Mem.Decode _ (.int 1 true) [.int 1] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl)
+
+/-- With `c` picked as 1, `1 + INT_MAX` overflows: no step. -/
+theorem sadd_no_step_pick1 : ¬ ∃ evs r' m', VolRMW T P sadd (upick 1) evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | compound _ hacc _ hl _ _ hc₁ hk ha' =>
+    cases hacc
+    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+    rotate_left
+    · cases hl₀ with
+      | mk hres _ _ =>
+        cases hres
+        simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hb
+        subst hb; simp [Mem.setBytes] at hu
+    cases hl with
+    | mk hres hbk hd =>
+      cases hres
+      simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hbk
+      subst hbk
+      have hd' : Mem.Decode _ (.int 1 true) [.int 1] _ _ := hd
+      cases hd' with
+      | int _ hi =>
+        simp [Mem.intBytes, Mem.intByte] at hi
+        subst hi
+        obtain ⟨h₁, rfl⟩ := conv_to_int hc₁
+        cases h₁; cases hk
+        have hov : intArith .add true 32 (convInt T .int (intOfBytes true [1#8])) intMax = none := by decide
+        rw [hov] at ha'
+        cases ha'
+      | indet _ _ he hn => cases he <;> simp_all [Mem.intBytes, Mem.intByte]
+
+/-- **`c += INT_MAX` on a never-written `c` is undefined after the read of
+1** (the read is made, then the overflow, and nothing is written). -/
+theorem sadd_pick_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit [.vol false 16 (.mk 8 1)] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩
+    (.pick (x := 1) .refl ⟨_, _, true, 1, rfl, rfl, .blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)⟩
+      (.mk rfl rfl rfl rfl))
+    (.inl ⟨_, .mk rfl rfl (.ofLoad upick_load (by simp)) (.known (blk := Mem.setBytes (blk 8 undefs) 0 [.int 1])
+      (by simp [upick, Mem.update, Mem.commit]) rfl rfl) (.int rfl), rfl⟩)
+    sadd_no_step_pick1
+
 /-! ### Pointer read-modify-write exposes nothing
 
 `p++` and `p += 1` reveal `x`'s address (it is in the events), but do not

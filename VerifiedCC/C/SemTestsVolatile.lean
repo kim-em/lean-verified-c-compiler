@@ -150,6 +150,30 @@ theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
       | int _ hi => simp [Mem.intBytes, Mem.intByte] at hi; subst hi; rfl
       | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
 
+/-- `volatile unsigned char`, read at offset 4 of block 0 (never written). -/
+def vucTy : QualType := .mk (.int .uchar) { volatile := true } none
+def ucTy : QualType := .mk (.int .uchar) {} none
+def vcload : RExpr := .op (.conv .lvalue (lv vucTy) false false) ucTy [.loc (.blk 0 4) []]
+def undefs : Nat → AByte := fun _ => .undef
+
+/-- **A volatile character read of a never-written byte picks it** (the
+indeterminate-read fix's C1, `Mem.LoadChar.pick` through `VolStep.load`):
+the event carries the picked byte `x`, the value read is `x`, and the
+byte is written back, so the object now holds `x` (C17 5.1.2.3p6: the
+access is observable; 6.2.6.1p5: a character read is not undefined). -/
+theorem vol_char_pick (x : BitVec 8) :
+    ∃ fp, VolStep L vcload (mem 8 undefs) (.vol false 20 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x]))))
+      (.val (.int (intOfBytes false [x])) fp) ((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])) ∧
+    (((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])).blocks 0).map (·.contents 4) = some (.int x) :=
+  ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+    (.char (.pick (.mk (.blk rfl rfl rfl (by simp [blk, Chunk.size]) (aligned0 rfl rfl (by decide))) rfl
+      (.indet (by simp [Mem.getBytes, blk, undefs]) (by simp [Mem.getBytes, blk, undefs])
+        (.other (fun _ _ h => by simp [Mem.getBytes, blk, undefs, Chunk.size] at h) .nil) rfl)) rfl rfl rfl))
+    (by simp [WriteClash])
+    (.known (blk := Mem.setBytes (blk 8 undefs) 4 [.int x]) (by simp [Mem.update, Mem.commit]) rfl rfl)
+    (.int rfl),
+   by simp [Mem.update, Mem.setBytes]⟩
+
 /-- **A volatile read is not a silent step:** no redex rule (`Red.load`
 asks a non-volatile lvalue) has a step for it, so it cannot happen
 without its event. -/

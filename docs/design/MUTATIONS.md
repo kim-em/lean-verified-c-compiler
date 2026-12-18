@@ -6351,8 +6351,8 @@ and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
-The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
-mutations (`eo-compoundread-call`, `eo-compoundread-noexpose`, `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+The read rules' move to `Mem.LoadV` moves the hunk text of 20 earlier
+mutations (`eo-compoundread-call`, `eo-compoundread-noexpose`, `m4vc1-early-volobj-calls`, `m4vc1-early-volobj-expose`, `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
 `cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
 `sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
 `cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
@@ -6382,6 +6382,11 @@ and were not rerun.
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
 | `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
 | `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
+| `ix-incdec-load` | C/Expr | Red.incDec: the read is a Load, so ++ on a never-written character has no step | C/SemTestsIndet `preIncR_steps` | not measured |
+| `ix-fcompound-load` | C/Expr | Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step | C/SemTestsFltCompound `fcompound_pick_ok` | not measured |
+| `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
+| `ix-earlyvolobj-load` | C/Expr | RedUB.earlyVolObj: the early read is a Load, so it is judged where Red.compoundRead would not read early | C/SemTestsEvalOrder `early_read_vol_pick_not_ub` | not measured |
+| `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
 | `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |

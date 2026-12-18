@@ -154,8 +154,10 @@ def fMem : Mem := mem1 fBlk
 theorem fNotLive : ¬ Mem.LivePtr fMem (fMem.norm (.blk 5 0)) := by
   simp [Mem.LivePtr, Mem.norm, Mem.isAlive, fMem, mem1]
 
-/-- **A dead pointer's fragment is no never-written byte**: its character
-read is `Load`'s (`.undef`), not a pick (that is the C2 PR's). -/
+/-- **A fragment of a pointer to no live object is no never-written
+byte**: its character read is `Load`'s (`.undef`), not a pick. The
+fixture's block 5 does not exist; a pointer whose object has died is
+the C2 PR's case. -/
 theorem frag_read (s : Bool) : fMem.LoadV (.int 1 s) 1 (.blk 0 0) 0 0 fMem .undef :=
   .char (.undef (.mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp) (.fragDead fNotLive .nil)
@@ -308,9 +310,10 @@ theorem caR_reads_only {b off : Nat} (h : RedReadsChar T uMem caR b off) : b = 0
 /-- **The early read of a compound assignment does not hold a
 never-written byte** (`Red.compoundRead` reads by `Mem.LoadV`, and a
 pick changes the memory): in `c += r` with `r` still being evaluated,
-`c` is read when the compound steps, so that a character read in `r` of
-the same byte (`a[0] += INT_MAX - a[0]`) and the compound's read agree
-(C17 6.5p2: one byte, one value). -/
+`c` is read when the compound steps (C17 6.5.16.2p3: the read is part of
+the compound's evaluation), so that a character read in `r` of the same
+byte (`a[0] += INT_MAX - a[0]`) and the compound's read agree, by C1's
+stable pick (`Mem.LoadChar.pick`, `c17-145`). -/
 theorem early_read_not_held (r : RExpr) (bs : List AByte) (m' : Mem) :
     ¬ Red ctxA (.op caN ucTy [.loc (.blk 0 0) [], r]) uMem (.op caN ucTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' := by
   intro h
@@ -496,6 +499,52 @@ theorem incR_steps : ∃ fp m', Red ctxA incR uMem (.val (.int 6) fp) m' ∧
   · rfl
   · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
 
+/-- `++c`, `c` an `unsigned char`, promoting to `int`. -/
+def preIncR : RExpr := .op (.incDec true true (lc ucTy) (.signed 32) intTy false) ucTy [.loc (.blk 0 0) []]
+
+/-- **`++c` on a never-written `c` steps from the picked byte**
+(`Red.incDec` reads by `Mem.LoadV`): the read picks 255, `255 + 1` is
+256 in `int`, and its conversion to `unsigned char` stores and yields 0
+(C17 6.5.3.1p2, 6.3.1.3p2). -/
+theorem preIncR_steps : ∃ fp m', Red ctxA preIncR uMem (.val (.int 0) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
+  refine ⟨_, _, .incDec (pre := true) (inc := true) (l := lc ucTy) (kl := .uchar) (kc := .int) (fp := [])
+    (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := 255) (r := 256)
+    (m₁ := pickMem 255)
+    rfl rfl rfl rfl rfl (pick_read false 255) (by decide)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 255]) (.blk (blk := Mem.setBytes uBlk 0 [.int 255]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (by simp [WriteClash]), ?_⟩
+  · rfl
+  · rfl
+  · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
+
+/-- **A `register`-like object's character read steps, as `.undef`**
+(`Red.load`, `LoadChar.regLike`), changing nothing, so the value can be
+copied or discarded (`c17-2`): `unsigned char y = x;` reaches its store. -/
+theorem regLike_load_steps :
+    Red ctxA ldR rMem (.val .undef [⟨false, 0, 0, 1, false, false, lvRepr (lc ucTy), touchKind (.int 1 false) (lc ucTy)⟩])
+      rMem :=
+  .load (c := .int 1 false) (al := 1) rfl rfl (regLike_read false) (by simp [WriteClash])
+
+/-- Two bytes: byte 0 written (7), byte 1 never written. -/
+def wBlk : Block := { blk0 2 2 (.object true) .unit none false .undef with
+  contents := fun i => if i = 0 then .int 7 else .undef }
+def wMem : Mem := mem1 wBlk
+
+theorem wLoad1 (s : Bool) : wMem.Load (.int 1 s) 1 (.blk 0 1) 0 1 wMem .undef :=
+  .mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp [Mem.getBytes, wBlk, blk0, Chunk.size]) (by simp [Mem.getBytes, wBlk, blk0, Chunk.size])
+      (.other (fun _ _ h => by simp [Mem.getBytes, wBlk, blk0, Chunk.size] at h) .nil) rfl)
+
+/-- **A pick at offset 1 writes offset 1 only**: the read of byte 1 picks
+`x` and writes it back there, and byte 0 keeps its 7. -/
+theorem pick_off1 (s : Bool) (x : BitVec 8) :
+    wMem.LoadV (.int 1 s) 1 (.blk 0 1) 0 1 (wMem.update 0 (Mem.setBytes wBlk 1 [.int x])) (.int (intOfBytes s [x])) ∧
+    ((wMem.update 0 (Mem.setBytes wBlk 1 [.int x])).blocks 0).map (fun b => (b.contents 0, b.contents 1)) =
+      some (.int 7, .int x) :=
+  ⟨.char (.pick (wLoad1 s) rfl rfl (by simp [wBlk, blk0])),
+    by simp [Mem.update, Mem.setBytes, wMem, mem1, wBlk, blk0]⟩
+
 /-! ### Which objects are `register`-like -/
 
 /-- **`AllocLocals` marks a local's block `register`-like as `regLikeIn`
@@ -534,9 +583,10 @@ def regLikes : Except String (List (String × Bool)) :=
     | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
     | _ => .error "no function f with a body"
 
-/-- **`&b`, the decay of `c`, `&e.n`, the decay of the member `g.m`, `&`
-of a statement expression's result `h` and the register `asm` input `i`
-take those objects' addresses**, `j` is declared with an alignment
+/-- **`&b`, the decay of `c`, `&e.n`, the decay of the member `g.m` and
+`&` of a statement expression's result `h` take those objects'
+addresses, and the register `asm` input `i`, which reads `i`'s value, is
+counted as one too (`Expr.asmBaseLocalOf`, conservatively)**, `j` is declared with an alignment
 (C17 6.7.5p2), `k` and `q` with an initialiser, and `l`, `o`, `t` (by
 its member) and `r` are assigned to (6.3.2.1p2: "not declared with an
 initializer and no assignment to it has been performed"); only `a` and
@@ -557,13 +607,14 @@ theorem frontend_regLike : True := by
 
 def erasedSrc : String :=
   "int f(void) {\n" ++
-  "  unsigned char s, g, k;\n" ++
+  "  unsigned char s, g, h, k;\n" ++
   "  _Alignas(0) unsigned char z;\n" ++
   "  char b[sizeof &k];\n" ++
   "  (void)sizeof &s;\n" ++
   "  (void)_Generic(0, int: 0, default: (void *)&g);\n" ++
+  "  (void)_Generic(&h, unsigned char *: 0);\n" ++
   "  b[0] = 0;\n" ++
-  "  return s + g + k + z + b[0];\n" ++
+  "  return s + g + h + k + z + b[0];\n" ++
   "}\n"
 
 /-- The locals of `erasedSrc`'s `f` by source name, with whether each is
@@ -577,9 +628,9 @@ def erasedLikes : Except String (List (String × Bool)) :=
 
 /-- **Today's behaviour where the frontend erases a use** (`c17-140`,
 less defined than C17): `&s` in a `sizeof` operand, `&k` in an array
-bound's `sizeof`, `&g` in an unselected `_Generic` association, and the
-`_Alignas(0)` of `z` leave no trace in the body the frontend builds, so
-all four are taken as `register`-like, though none could have been
+bound's `sizeof`, `&g` in an unselected `_Generic` association, `&h` in
+a `_Generic` controlling expression, and the `_Alignas(0)` of `z` leave
+no trace in the body the frontend builds, so all five are taken as `register`-like, though none could have been
 declared `register` (6.5.3.2p1, 6.7.5p2). Pinned until the frontend
 keeps the uses. -/
 theorem frontend_regLike_erased : True := by
@@ -587,7 +638,7 @@ theorem frontend_regLike_erased : True := by
     match erasedLikes with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      let want := [("s", true), ("g", true), ("k", true), ("z", true), ("b", false)]
+      let want := [("s", true), ("g", true), ("h", true), ("k", true), ("z", true), ("b", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"

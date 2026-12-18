@@ -221,6 +221,26 @@ theorem fcompound_int_trunc :
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl
     (.int (ints := [1, 0, 0, 0]) (exposeInts _ [1, 0, 0, 0]) rfl)⟩
 
+def ucQT : QualType := .mk (.int .uchar) {} none
+/-- A never-written `unsigned char`, not `register`-like (block 0). -/
+def ucBlk : Block := blk0 1 1 (.object true) .unit none false .undef
+def ucObj : Mem := mem1 ucBlk
+
+/-- **`c += 1.5` on a never-written `unsigned char c` steps from the
+picked byte** (`Red.fcompound` reads by `Mem.LoadV`): picked as 0,
+`0.0 + 1.5` converts back to 1 (C17 6.3.1.4p1), stored. -/
+theorem fcompound_pick_ok :
+    ∃ fp m', Red ctxA (.op (caN .add .double ucQT dQT) ucQT [.loc (.blk 0 0) [], .val (.f64 onePt5d) []]) ucObj
+      (.val (.int 1) fp) m' := by
+  refine ⟨_, _, .fcompound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (x := .int 0) (a := .f64 0) (z := .f64 onePt5d)
+    rfl rfl (compoundNC_nil _ _)
+    (.char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl))
+    (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
+    (.fltToInt (.inl rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
+    (.mk (blk := Mem.setBytes ucBlk 0 [.int 0]) (.blk (blk := Mem.setBytes ucBlk 0 [.int 0]) (by simp [Mem.update]) rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by simp [Mem.update]) rfl rfl)
+    (by unfold WriteClash Touch.Same; decide)⟩
+
 /-- A `float` read of the object: `+0.0f`. -/
 theorem load_f : dObj.Load (.flt .f32) 4 (.blk 0 0) 0 0 dObj (.f32 0) :=
   .mk (.blk rfl rfl rfl (by decide) al4) rfl (.flt (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)

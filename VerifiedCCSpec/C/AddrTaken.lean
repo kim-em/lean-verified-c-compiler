@@ -31,11 +31,12 @@ frontend folds away before the body is built is not seen: the operand of
 `sizeof`, a `_Generic` selection's controlling expression and unselected
 associations, and `_Alignas(0)`: such an object is taken as
 `register`-like, less defined than C17 (docs/C-SEMANTICS.md, `c17-140`,
-blocked on the frontend keeping them).
+blocked on lean-c-frontend#285).
 
-It over-approximates the objects C17 6.3.2.1p2 excludes, statically
-(an assignment anywhere excludes the object from the start), never
-under: a name it lists is not `register`-like, so its never-written
+Within what the AST keeps, it over-approximates the objects C17
+6.3.2.1p2 excludes, statically (an assignment anywhere excludes the
+object from the start), never under (the erased uses above, `c17-140`,
+are the exception, in the less defined direction): a name it lists is not `register`-like, so its never-written
 character bytes read as unspecified bytes (`Mem.LoadChar.pick`), the
 more defined side (docs/design/CHOICE-ORACLE.md, section 9, the
 indeterminate-read fix). The names `addrTaken` keep the original reason.
