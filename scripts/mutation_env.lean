@@ -14,9 +14,6 @@ their import closure, an object with
   elaborates: the parser extension (tokens, syntax kinds, categories, parsers), the
   macro and elaborator attributes, the `initialize`/`builtin_initialize`
   registrations;
-* `namespaces`: the namespaces it declares that are no declaration's name (`open N`, `open scoped N` and the like
-  resolve a name among them, so adding one can switch which scoped syntax a later file
-  activates);
 * `syntax_constants`: its constants whose type is a parser, a macro or an elaborator
   (a `local` one leaves no exported entry, but its constant is still in the module);
 * `parsers`: those of them that are compiled parser code (`compiledParserTypes`);
@@ -98,38 +95,6 @@ def entries (env : Environment) (i : ModuleIdx) : Array (String × Option Name) 
   ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (f, g) => (s!"builtin_init {f} {g}", some f))
   ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (_, g) => ("", some g))
 
-/-- Names Lean generates under a declaration `foo` (its equations, recursors, matchers,
-proofs and the like), which a change of `foo`'s body or uses alone can add or remove. -/
-def generated (c : Name) : Bool :=
-  c.isInternalDetail || match c with
-    | .str _ s => ["eq_def", "eq_unfold", "induct", "mutual_induct", "splitter", "fun_cases", "below",
-        "brecOn", "binductionOn", "ibelow", "casesOn", "recOn", "rec", "noConfusion", "noConfusionType",
-        "ctorIdx", "sizeOf_spec", "inj", "injEq"].contains s
-    | _ => false
-
-/-- The namespaces module `i` declares (`Lean.namespacesExt`'s entries, which are names;
-the extension itself is private to Lean, so it is found by name among the registered
-ones), but those whose only constants of the module under them are `generated` (a
-declaration `foo` is a namespace once `foo.match_1` exists) and private ones. A
-namespace declared with no constant under it, or one that is also a declaration's name,
-or one whose name starts with `_`, is kept. -/
-unsafe def namespaceEntries (env : Environment) (i : ModuleIdx) : IO (Array Name) := do
-  let some ext := (← persistentEnvExtensionsRef.get).find?
-      (privateToUserName ·.name == `Lean.namespacesExt)
-    | throw (IO.userError "mutation_env.lean: no extension Lean.namespacesExt is registered")
-  -- For each proper prefix of a constant of the module: whether a constant under it is
-  -- not `generated`.
-  let mut under : Std.HashMap Name Bool := {}
-  for c in env.header.moduleData[i]!.constNames do
-    let g := generated c
-    let mut p := c.getPrefix
-    while !p.isAnonymous do
-      under := under.insert p (under.getD p false || !g)
-      p := p.getPrefix
-  return (ext.getModuleEntries env i).filterMap fun e =>
-    let n : Name := unsafeCast e
-    if isPrivateName n || under.get? n == some false then none else some n
-
 /-- Lean's own modules, which no module of the repository or its packages can change. -/
 def isCore (n : Name) : Bool :=
   n.getRoot matches `Init | `Std | `Lean | `Lake
@@ -165,7 +130,7 @@ def reach (env : Environment) (n : Name) : NameSet × UInt64 := Id.run do
 
 def strs (a : Array String) : Json := Json.arr (a.map Json.str)
 
-unsafe def main (args : List String) : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
   let mode :: out :: mods := args
     | throw (IO.userError "usage: mutation_env.lean (test|imports) OUT MODULE...")
   unless mode == "test" || mode == "imports" do
@@ -201,7 +166,6 @@ unsafe def main (args : List String) : IO UInt32 := do
       ("imports", strs (d.imports.map (·.module.toString))),
       ("import_flags", strs (d.imports.map fun im => s!"{im.module} exported={im.isExported} all={im.importAll} meta={im.isMeta}")),
       ("entries", strs (es.filterMap fun (s, _) => if s.isEmpty then none else some s)),
-      ("namespaces", strs (((← namespaceEntries env i).map (·.toString)).qsort (· < ·))),
       ("syntax_constants", strs (cs.map (·.toString))),
       ("parsers", strs (parsers.map (·.toString))),
       ("roots", strs (roots.map (·.toString))),

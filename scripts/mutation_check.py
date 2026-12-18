@@ -38,8 +38,10 @@ A test's range is Lean's own: the half-open range its module's .ilean
 records for the declaration (decl_range), read after the baseline
 build, which rebuilds the named tests' modules from their current text
 (drop_test_metadata), and used for the mutant's build too. That holds
-because the mutant parses and elaborates the test's file as the
-baseline did, which two checked restrictions keep: a mutation may not
+when the mutant parses the test's file as the baseline did, which these
+checked restrictions keep, within the limits docs/design/MUTATIONS.md
+records (code of the mutated module run at elaboration time, #507; a
+change in which scoped syntax is active, #497): a mutation may not
 change its named test's own file (a setup error before the build), and
 no parser, macro, elaborator or initializer of the mutated module, or of
 a repository module between it and the test (a pinned package's are not
@@ -6459,7 +6461,9 @@ def decl_range(base, tfile, name):
     # declaration a command macro emits has the whole invocation's range,
     # shared with every other command it emits (a `#guard`, an `example`),
     # whose errors would count for the test.
-    if not DECL_HEAD.search(line[:sel[1]]):
+    # On the declaration's first line, only its own text counts (a `'` or
+    # `»` ending the previous command may touch its keyword).
+    if not DECL_HEAD.search(line[start[1]:sel[1]] if start[0] == sel[0] else line[:sel[1]]):
         raise SpanError(f"{rel}: the name of {full} does not come right after a declaration keyword "
                         f"({', '.join(DECL_KEYWORDS)}) on its line, with only spaces between: a named test must be "
                         f"declared so (a declaration a command macro emits has the whole invocation's range, which "
@@ -6612,8 +6616,8 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # mutant counts only if those modules' records, with a hash of the code
 # reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
-ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "namespaces": list, "syntax_constants": list,
-            "parsers": list, "roots": list, "reach": dict}
+ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
+            "roots": list, "reach": dict}
 # Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
 ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
@@ -6672,10 +6676,12 @@ def env_report(base, modules, mode="test"):
                 and all(strings(rec[k]) for k in ENV_KEYS if k != "reach")
                 and isinstance(rec["reach"], dict)
                 and all(isinstance(v, dict) and set(v) == {"modules", "hash"} and strings(v["modules"])
-                        and isinstance(v["hash"], str) for v in rec["reach"].values())):
+                        and isinstance(v["hash"], str) and re.fullmatch(r"0|[1-9][0-9]*", v["hash"])
+                        and int(v["hash"]) < 2 ** 64 for v in rec["reach"].values())):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} is malformed")
         if len(rec["import_flags"]) != len(rec["imports"]) or not all(
-                f.startswith(i + " ") for i, f in zip(rec["imports"], rec["import_flags"])):
+                re.fullmatch(re.escape(i) + r" exported=(true|false) all=(true|false) meta=(true|false)", f)
+                for i, f in zip(rec["imports"], rec["import_flags"])):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} does not give each import its flags")
         if not set(rec["parsers"]) <= set(rec["syntax_constants"]) or set(rec["roots"]) != set(rec["reach"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
@@ -7017,6 +7023,27 @@ def test_module_error(tfile, libs):
     return None
 
 
+def package_prefix_errors(base, tfiles):
+    """The named test files TFILES (in the tree BASE) whose module's first
+    component a package's built modules also have: `lean --run`
+    (env_report) finds a module's .olean by the search-path directory
+    holding its first component, and may look in the package's (its Lean
+    output directory, which Lake puts on the search path; a source file
+    Lake does not build is no matter)."""
+    bad = []
+    pkgs = os.path.join(base, ".lake", "packages")
+    out = os.path.join(".lake", "build", "lib", "lean")
+    for tfile in tfiles:
+        top = module_of(tfile).split(".")[0]
+        shared = sorted(p for p in (os.listdir(pkgs) if os.path.isdir(pkgs) else [])
+                        if os.path.exists(os.path.join(pkgs, p, out, top))
+                        or os.path.exists(os.path.join(pkgs, p, out, top + ".olean")))
+        if shared:
+            bad.append(f"the named test file {tfile}'s module begins with {top}, as the package {shared[0]}'s "
+                       f"modules do: name a test whose module's first component is the repository's own")
+    return bad
+
+
 def setup_errors(base, muts, built):
     """The hunks' setup errors before the baseline build (`built` false:
     the hunks outside packages) or after it (`built` true: the packages'
@@ -7025,9 +7052,10 @@ def setup_errors(base, muts, built):
     mutation of its named test's own file. The named tests' ranges are
     checked after the build (test_ranges), since they come from its
     ileans."""
-    if built:
+    if built:  # the build may have made a package's output the check before it did not see
         pkg = [m for m in muts if in_package(m["file"])]
-        return hunk_errors(base, pkg, require_packages=True)
+        return (hunk_errors(base, pkg, require_packages=True)
+                + package_prefix_errors(base, sorted({m["test"][0] for m in muts})))
     # Paths in normal form, as trusted() requires: the same-file rule below
     # compares the mutation's file with its test's by path.
     bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
@@ -7061,20 +7089,7 @@ def setup_errors(base, muts, built):
         elif libs is not None and test_module_error(tfile, libs):
             bad.append(test_module_error(tfile, libs))
         else:
-            # `lean --run` (env_report) finds a module's .olean by the
-            # search-path directory holding its first component; one a
-            # package's built modules also use may be found in the
-            # package's (its Lean output directory, which Lake puts on the
-            # search path; a source file Lake does not build is no matter).
-            top = module_of(tfile).split(".")[0]
-            pkgs = os.path.join(base, ".lake", "packages")
-            out = os.path.join(".lake", "build", "lib", "lean")
-            shared = sorted(p for p in (os.listdir(pkgs) if os.path.isdir(pkgs) else [])
-                            if os.path.exists(os.path.join(pkgs, p, out, top))
-                            or os.path.exists(os.path.join(pkgs, p, out, top + ".olean")))
-            if shared:
-                bad.append(f"the named test file {tfile}'s module begins with {top}, as the package {shared[0]}'s "
-                           f"modules do: name a test whose module's first component is the repository's own")
+            bad += package_prefix_errors(base, [tfile])
     repo = [m for m in muts if not in_package(m["file"])]
     return bad + hunk_errors(base, repo)
 

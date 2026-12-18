@@ -192,6 +192,12 @@ try:
     b = tree("r6", "def q := \"a\rb\" theorem t : True := trivial\n", {"t": [0, 15, 0, 42, 0, 23, 0, 24]})
     check("decl_range: a lone CR before the test on its line counts as a column", rng(b) == ((1, 15), (1, 42)))
     one = "theorem t : True := trivial\n"
+    for src, at in [("def c : Char := 'a'theorem t : True := trivial\n", 19),
+                    ("theorem p : True := «q»theorem t : True := trivial\n", 23)]:
+        col = src.index(" t ") + 1
+        r = rng(tree("kwprev", src, {"t": [0, at, 0, len(src) - 1, 0, col, 0, col + 1]}))
+        check(f"decl_range: a declaration right after a `'` or `»` ending the previous command is accepted (r16's P2: "
+              f"{src[at - 3:at + 9]!r})", r == ((1, at), (1, len(src) - 1)))
     for src in ("theorem t : True := trivial\n", "private  theorem t : True := trivial\n", "theorem\t t := 0\n",
                 "@[simp] def t : Nat := 0\n", "noncomputable instance t : Inhabited Nat := ⟨0⟩\n"):
         col = src.index(" t ") + 1
@@ -405,7 +411,7 @@ try:
         return dict(imports=list(imports), import_flags=list(flags if flags is not None else
                                                              [f"{i} exported=false all=false meta=false"
                                                               for i in imports]),
-                    entries=list(entries), namespaces=[], syntax_constants=list(consts), parsers=list(parsers),
+                    entries=list(entries), syntax_constants=list(consts), parsers=list(parsers),
                     roots=list(reach or {}),
                     reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
 
@@ -458,7 +464,7 @@ try:
     check("source_module: a package's file is its library's module", mc.source_module(".lake/packages/P/A/B.lean") == "A.B")
     check("source_module: a repository file under a `packages` directory is the repository's module (r12's P2-4)",
           mc.source_module("VerifiedCCSpec/packages/P/Semantics.lean") == "VerifiedCCSpec.packages.P.Semantics")
-    for label, where in [("a module between them", "Side"), ("a package's module", "Pkg")]:
+    for label, where in [("a sibling import (not importing M)", "Side"), ("a package's module", "Pkg")]:
         cp = report()
         cp[where] = dict(rec(cp[where]["imports"], {f"{where}.p": [where]}, consts=[f"{where}.p"],
                              parsers=[f"{where}.p"]))
@@ -482,9 +488,6 @@ try:
                                                                if k != "Tst"}, None),
                 ("the mutated module's import no longer public (r10's P1-2)",
                  dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init", "Pkg private"])),
-                 "ENVCHANGED"),
-                ("the mutated module declaring a namespace (r14's P1-1: an `open` may resolve to it)",
-                 dict(report(mid_reach={"mac": ["Mid"]}), M=dict(rec(["Init", "Pkg"]), namespaces=["N.Extra"])),
                  "ENVCHANGED"),
                 ("a reached constant's value changed, no reference (r10's P1-1)",
                  dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
@@ -532,6 +535,13 @@ try:
                                          "Init": rec([])}})),
                 ("a root with no reach (r12's P3: a handler an entry names)",
                  json.dumps({"modules": {"X": dict(rec([]), entries=["parser term X.p false 1000 [p]"], roots=["X.p"])}})),
+                ("an import's flags missing `all` and `meta` (r16's P3)",
+                 (json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Init exported=false"]),
+                                          "Init": rec([])}}), "does not give each import its flags")),
+                ("a reach hash that is no number (r16's P3)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    reach={"X.p": {"modules": ["X"], "hash": "missing"}})}}),
+                  "is malformed")),
                 ("a parser that is no syntax constant", json.dumps({"modules": {"X": dict(rec([]), parsers=["X.p"])}})),
                 ("a core module with roots",
                  json.dumps({"modules": {"X": rec(["Lean.A"]), "Lean.A": rec([], {"Lean.A.p": ["Lean.A"]})}}))]:
@@ -761,9 +771,7 @@ try:
     #     C a macro that only quotes, and D, the test, imports C.
     envl = os.path.join(work, "envlean")
     os.makedirs(os.path.join(envl, "out"))
-    envsrc = {"A": 'def markName : String := "mark"\ndef Extra.anchor : Nat := 0\n'
-                   'def pick (n : Nat) : Nat := match n with | 0 => 1 | _ => 2\n'  # `pick` is no namespace
-                   'def Pv : Nat := 0\nnamespace Pv\nend Pv\nnamespace _Q\nend _Q\n',  # r15's P1-1, P1-2: kept
+    envsrc = {"A": 'def markName : String := "mark"\n',
               "B": 'import Lean\nimport A\nopen Lean Elab Tactic\nelab "mk" : tactic => do\n'
                    '  unless markName == "mark" do throwError "renamed"\n',
               "C": 'import Lean\nimport B\nmacro "q" : tactic => `(tactic| done)\ninitialize pure ()\n'
@@ -806,7 +814,7 @@ try:
           and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
           and {k: v for k, v in erep["A"].items() if k != "import_flags"}
-          == dict(imports=["Init", "Init"], entries=[], namespaces=["Extra", "Pv", "_Q"], syntax_constants=[], parsers=[], roots=[],
+          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], roots=[],
                   reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
     ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
@@ -1088,6 +1096,14 @@ try:
             "q9": ((16, 0), (16, 28))}
     for n in want:
         check(f"end to end (#417): the range of {n}", p.returncode == 0 and rng(e2e, n, "T/Q.lean") == want[n])
+    # A declaration right after a character literal ending the previous
+    #     command, on one line (r16's P2): Lean's own range, accepted.
+    with open(os.path.join(e2e, "T", "Ch.lean"), "w", encoding="utf-8") as f:
+        f.write("def c : Char := 'a'theorem t1 : True := trivial\n")
+    ilc = mc.ilean_path(e2e, "T/Ch.lean")
+    pc = lean_run(["-R", e2e, "-i", ilc, os.path.join(e2e, "T", "Ch.lean")])
+    check("end to end: a theorem right after a character literal on its line is found (r16's P2)",
+          pc.returncode == 0 and rng(e2e, "t1", "T/Ch.lean") == ((1, 19), (1, 47)))
     # A command macro emitting two theorems (r13's P1): Lean gives both the
     #     invocation's range, so an error in `other` would count for
     #     `named`; the named test is refused.
@@ -1478,6 +1494,10 @@ try:
                         built=False)
     check("setup_errors: a named test whose module's first component is also a package's is a setup error "
           "(r12's P2-6)", any("as the package Front's modules do" in x for x in e) and not any("Src" in x for x in e))
+    e = mc.setup_errors(sharet, [dict(id="sh", file="LeanX/F.lean", hunks=[], test=("LeanX/Test.lean", "t"))],
+                        built=True)
+    check("setup_errors: the package-prefix check runs after the build too (r16's P3: the build may make the output)",
+          any("as the package Front's modules do" in x for x in e))
     sharet2 = os.path.join(work, "sharet2")
     os.makedirs(os.path.join(sharet2, ".lake", "packages", "Src", "LeanX"), exist_ok=True)  # sources only
     os.makedirs(os.path.join(sharet2, "LeanX"), exist_ok=True)
@@ -1924,8 +1944,9 @@ try:
         if cmd[:2] == ["lake", "env"]:  # env_report: T.H and T.G import T.F, which imports the package's X
             r = {"X": [], "T.F": ["X"], "T.H": ["T.F"], "T.G": ["T.F"]}
             with open(cmd[6], "w", encoding="utf-8") as f:
-                json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false" for x in i], entries=[],
-                                               namespaces=[], syntax_constants=[], parsers=[],
+                json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false all=false meta=false" for x in i],
+                                               entries=[],
+                                               syntax_constants=[], parsers=[],
                                                roots=list(stub["reach"].get(m, {})),
                                                reach={k: {"modules": v, "hash": "0"}
                                                       for k, v in stub["reach"].get(m, {}).items()})

@@ -117,12 +117,15 @@ half-open, so an error at its end (a command written right after the
 test's last token) is not the test's. Only an error in the test's own
 file counts: a failed build with no error inside the named test is
 `ELSEWHERE`, wherever its errors are, as before. The baseline's
-ranges hold for every mutant's build that passes the checks below
-(within their scope: the mutated module and the repository's modules
-between it and the test; a pinned package's modules between them are
-not compared, so a package parser changed by a mutant of an earlier
-package module is not seen), whose test module may not
-elaborate far enough to write an ilean of its own: a mutation whose
+ranges are used for every mutant's build, whose test module may not
+elaborate far enough to write an ilean of its own. They hold for a
+mutant that passes the checks below, within those checks' scope (the
+mutated module and the repository's modules between it and the test; a
+pinned package's modules between them are not compared, so a package
+parser changed by a mutant of an earlier package module is not seen)
+and up to the limits recorded after them (code of the mutated module
+run at elaboration time, #507; a change in which scoped syntax is
+active, #497): a mutation whose
 named test is in the file it changes is a setup error before the build (name a test in another
 file). Any edit there, even a line-preserving one on earlier lines (an
 unclosed string, say) or one after the test (an indented tactic), could
@@ -160,15 +163,8 @@ For every module in the closure it reads:
   to the macro and elaborator attributes (`macro`, `term_elab`,
   `command_elab`, `tactic`, `doElem_elab`, `doElem_control_info`,
   `quot_precheck`, `inductive_elab`, `try_tactic`, `grind_tactic` and the
-  `sym` simproc, dsimproc and discharger elaborators), to the
+  `sym` simproc, dsimproc and discharger elaborators), and to the
   `initialize` registrations;
-- the namespaces it declares (an `open` resolves a name among them),
-  but one whose only constants of the module under it are generated
-  ones (a declaration `foo` is a namespace once `foo.match_1` or
-  `foo.eq_1` exists, which a change of its body alone can add), and
-  private ones; an explicitly declared namespace with nothing under it,
-  one that is also a declaration's name, or one starting with `_` is
-  kept;
 - its constants whose type is one of those handlers' (a `local` one
   leaves no exported entry), and which of them are compiled parser code
   (type `Parser` or `TrailingParser`, not a `ParserDescr`);
@@ -241,9 +237,11 @@ command boundaries (#497). So, too, is a change in which scoped syntax
 or notation is active, through what an `open`, `open scoped`, `hiding`
 or `export` resolves to (a namespace a mutation adds, a homonym, a
 renamed declaration an `open ... hiding` names), even one caused by
-declarations alone: the report records the namespaces each module
-declares, which catches the plain cases, but not every resolution. The
-only exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
+declarations alone. The report records no namespaces: a namespace a
+declaration's auxiliaries create (`foo.match_1` makes `foo` one) comes
+and goes with a body change, so a record of them would turn real kills
+into `ENVCHANGED`, while no record catches every resolution. The only
+exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
 `Σ₁`), the one non-core scoped syntax in any named test's closure; no
 `.lean` file of the repository uses `open scoped`, and no registered
 mutation adds or removes a namespace.
