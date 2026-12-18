@@ -83,7 +83,7 @@ def table : List (Name × Class) := [
   (``Step.envPlaceUB, reveal),
   (``Step.stmtExprUB, alloc),
   (``Step.gotoInUB, alloc),
-  (``Step.asmConflictUB, neither),  -- an operand conflict (C17 6.5p2)
+  (``Step.asmConflictUB, neither),  -- an asm operand conflict
   (``Step.asmVolRMWConflictUB, neither),  -- an operand conflict after a made read
   (``Step.asmUB, neither),  -- after `AllPlaced` only `Reveal.known` applies
   (``Step.asmS0UB, neither),  -- after `AllPlaced` only `Reveal.known` applies
@@ -95,7 +95,7 @@ def table : List (Name × Class) := [
   (``Step.initNullptrUB, neither),  -- a value that is not `nullptr`
   (``Step.retNoreturnUB, neither),  -- a return from a `_Noreturn` function
   (``Step.extRetNoreturnUB, neither),  -- a permitted return from a `_Noreturn` function
-  (``Step.asmVolUB, neither),  -- after `AllPlaced`; a volatile object touched (C17 6.7.3p6)
+  (``Step.asmVolUB, neither),  -- after `AllPlaced`; a volatile object touched
   (``Step.asmRetVolUB, neither),  -- output bytes satisfy `VolHit`
   (``Step.emitCons, neither),  -- reaches no `.wrong` itself
   (``Step.emitNil, neither),  -- passes on the state the classified rule reached
@@ -121,17 +121,17 @@ def table : List (Name × Class) := [
   (``RedUB.litStoreBFUB, reveal),
   (``RedUB.litZeroBFUB, reveal),
   (``RedUB.sqrtOperand, neither),  -- no `.f64` operand value
-  (``RedUB.volObj, neither),  -- a volatile object touched (C17 6.7.3p6)
-  (``RedUB.earlyVolObj, neither),  -- a volatile object touched (C17 6.7.3p6)
-  (``RedUB.volCopy, neither),  -- a volatile object touched (C17 6.7.3p6)
-  (``RedUB.volBitField, neither),  -- a volatile object touched (C17 6.7.3p6)
-  (``RedUB.volVa, neither),  -- a volatile object touched (C17 6.7.3p6)
-  (``RedUB.volAgg, neither),  -- a volatile object touched (C17 6.7.3p6)
+  (``RedUB.volObj, neither),  -- a volatile object touched
+  (``RedUB.earlyVolObj, neither),  -- a volatile object touched
+  (``RedUB.volCopy, neither),  -- a volatile object touched
+  (``RedUB.volBitField, neither),  -- a volatile object touched
+  (``RedUB.volVa, neither),  -- a volatile object touched
+  (``RedUB.volAgg, neither),  -- a volatile object touched
   -- `AtomicUBSome`
   (``AtomicUBSome.farithBack, neither),  -- a result that does not convert back
   (``AtomicUBSome.casFailBack, neither),  -- an undefined failure store
   (``AtomicUBSome.casOkWBBack, neither),  -- an undefined write-back copy
-  (``AtomicUBSome.volExpected, neither)]  -- a volatile object touched (C17 6.7.3p6)
+  (``AtomicUBSome.volExpected, neither)]  -- a volatile object touched
 
 /-- `CStep.step`'s alloc witness: `alloca_huge_ub`, lifted. -/
 theorem cstep_alloc_witness (E : EnvSpec) (log : List Event) (fp : Footprint) (c : ExprCont) (k : Cont)

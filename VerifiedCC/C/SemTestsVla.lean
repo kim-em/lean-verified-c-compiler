@@ -123,8 +123,7 @@ def vzTy : QualType :=
   .mk (.array (.mk (.array (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 0)) {} none)
     (.variable bnd)) {} none) (.variable bnd)) {} none
 def lvY : LocalVar := { name := "y", type := vzTy, align := 4, loc := default }
-/-- `char w[n][1UL << 32]`, `char g[n]` and `int z[n][0]` (rows of no
-size, a GNU extension). -/
+/-- `char w[n][1UL << 32]`, `char g[n]` and `int z[n][0]`. -/
 def wTy : QualType := .mk (.array (.mk (.array charQT (.fixed (2 ^ 32))) {} none) (.variable bnd)) {} none
 def gTy : QualType := .mk (.array charQT (.variable bnd)) {} none
 def zTy : QualType := .mk (.array (.mk (.array intTy (.fixed 0)) {} none) (.variable bnd)) {} none
@@ -1999,9 +1998,8 @@ theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).
       omega
   · exact absurd hc (by simp [Mem.alloc, Mem.update, show m1.constraints = [] from rfl])
 
-/-- **The bound is exact at alignment 16** (see `Block.Fits`, issue #309):
-an `alloca` of `2 ^ 47 - 16` bytes steps, one of `2 ^ 47 - 15` is
-undefined (`SemTestsPlacement.fits_exact`). -/
+/-- **The bound is exact at alignment 16** (see `Step.alloca`,
+`Step.allocaUB` and `SemTestsPlacement.fits_exact`; issue #309). -/
 theorem alloca_fits_exactly (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem)
     (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE (2 ^ 47 - 16) fp) .discard k actA stk m1) none

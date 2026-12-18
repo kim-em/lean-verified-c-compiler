@@ -2559,7 +2559,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `ma-mainargs-argv` | C/Closed | mainArgs: argv points to argv[1], not argv[0] | C/SemTestsMainArgv `boot_argv` | not measured |
 | `ma-maindef-argv` | C/Closed | MainDef: int main(int argc, char *argv[]) is not booted | C/SemTestsMainArgv `argv_main_booted` | not measured |
 | `ma-boot-params-ub` | C/Closed | CStep.bootParamsUB: startup is undefined even when the parameters of main can be placed | C/SemTestsMainArgv `void_main_boot_defined` | not measured |
-| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unfit_ub` | not measured |
+| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unfit_ub` (designated) | not measured |
 | `ma-boot-ub` | C/Closed | CStep.bootUB: undefined static initialisers never make the startup undefined | C/SemTestsMainArgv `static_init_ub_at_boot` | not measured |
 | `ma-init-ok` | C/Closed | closedInit: the arguments need not be strings a host can supply | C/SemTestsMainArgv `nul_arg_not_initial` | not measured |
 | `ma-init-fit` | C/Closed | closedInit: the arguments need not fit in memory | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
@@ -4677,7 +4677,7 @@ that its named test fails on the meaning (Codex round 14).
 | `m4t-exit-which` | C/Tls | TlsExit: the end of a thread kills the units' blocks after startup whatever their birth time, not exactly its instances | C/SemTestsTls `tls_exit_dead` | not measured |
 | `m4t-alloc-clock` | C/Tls | Mem.threadStart: the clock does not advance, so a later allocation is born with the thread's instances | C/SemTestsTls `threadStart_LV` | not measured |
 | `m4t-start-all` | C/Tls | Linked.tlsSyms: a thread's start allocates no instances | C/SemTestsTls `threadStart_LV` | not measured |
-| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_huge_none` | not measured |
+| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_huge_none` (designated) | not measured |
 | `m4t-start-fresh` | C/Tls | ThreadStart: a thread may start in a tick in which a block was already born | C/SemTestsTls `threadStart_tick_used` | not measured |
 | `m4t-start-next` | C/Tls | ThreadStart: a thread's instances may be allocated among the startup blocks | C/SemTestsTls `threadStart_below_startup` | not measured |
 | `m4t-start-zero` | C/Tls | ThreadStart: a thread may start at time zero, the main thread's start | C/SemTestsTls `threadStart_not_at_zero` | not measured |
@@ -6110,8 +6110,8 @@ was run once and killed by its named test.
 
 | Mutation | File | Change | Designated test | Also rejected by |
 |---|---|---|---|---|
-| `rf-validaddr-placement` | C/Mem | ValidAddr: any consistent placement gives a reveal its address, an unbounded one too | C/SemTestsPlacement `two_holes_reveal` | not measured |
-| `rf-validaddr-placement-env` | C/Mem | ValidAddr: any consistent placement passes the provisional ValidAddr check of an environment allocation, an unbounded one too | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
+| `rf-validaddr-placement` | C/Mem | ValidAddr: the witness is any consistent placement, not a Placement | C/SemTestsPlacement `two_holes_reveal` | not measured |
+| `rf-validaddr-placement-env` | C/Mem | ValidAddr: the witness is any consistent placement, not a Placement (an environment allocation's provisional check) | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
 | `rf-placewith-placement` | C/Mem | PlaceWith: any consistent placement decides a comparison, an unbounded one too | C/SemTestsPlacement `cmp_high_false` | not measured |
 | `rf-aligned-placement` | C/Mem | Aligned: every consistent placement must align the pointer, the unbounded ones too | C/SemTestsPlacement `forced_aligned` | not measured |
 | `rf-initzerovol-ub` | C/Step | Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined | C/SemTestsDeep `init_zero_vol_full_ub` | not measured |
@@ -6131,10 +6131,10 @@ was run once and killed by its named test.
 | `rf-initzerobf-inblock` | C/Step | Step.initZeroBFUB without FragsInBlock: a bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsBitfields `bf_zero_oob_not_ub` | not measured |
 | `rf-litzerobf-inblock` | C/Expr | RedUB.litZeroBFUB without FragsInBlock: a literal's bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsCompLitBF `lit_bf_zero_oob_not_ub` | not measured |
 | `rf-envplace-inblock` | C/Env | EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined | C/SemTestsDeep `env_read_oob_not_ub` | not measured |
-| `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without ByteMayRead: a read of a byte no placement gives is undefined | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
-| `rf-bytemayread-bound` | C/Mem | ByteMayRead without the bound on the fragment's block: a fragment's byte from a base beyond addrBound may be read | C/SemTestsDeep `mFr_no_read_high` | not measured |
-| `rf-bytemayread-own` | C/Mem | ByteMayRead bounding every block: a recorded comparison placing another block beyond addrBound makes a fragment read vanish | C/SemTestsDeep `mFrU_may_read` | not measured |
-| `rf-bytemayread-observed` | C/Mem | ByteMayRead without the recorded comparisons: a fragment's byte that a recorded comparison rules out may be read | C/SemTestsDeep `mFrC_no_read` | not measured |
+| `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without its ByteMayRead premise | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
+| `rf-bytemayread-bound` | C/Mem | ByteMayRead without the bound on the fragment's block | C/SemTestsDeep `mFr_no_read_high` | not measured |
+| `rf-bytemayread-own` | C/Mem | ByteMayRead with the bound on every block, not only the fragment's | C/SemTestsDeep `mFrU_may_read` | not measured |
+| `rf-bytemayread-observed` | C/Mem | ByteMayRead without the recorded comparisons | C/SemTestsDeep `mFrC_no_read` | not measured |
 | `rf-envplace-expose` | C/Env | EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
 | `rf-envplace-closure` | C/Env | EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined | C/SemTestsDeep `env_read_closure_ub` | not measured |
 | `rf-envplace-closure-byte` | C/Env | EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives | C/SemTestsDeep `env_read_closure_wrong_byte` | not measured |

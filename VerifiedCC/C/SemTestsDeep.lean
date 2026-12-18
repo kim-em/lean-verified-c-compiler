@@ -8,7 +8,7 @@ import VerifiedCC.C.SemTestsMainArgv
 /-!
 # Tests: running out of address space (issue #309)
 
-For where a block may be placed, see `Block.Fits` and `Mem.Consistent`
+See `Block.Fits`, `Mem.Consistent`, `Mem.Placement` and `Mem.ValidAddr`
 (docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
 
 * any depth: `deep_places`, `deep_recursion_places` (through

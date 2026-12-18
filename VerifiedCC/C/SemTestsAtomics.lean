@@ -2109,11 +2109,8 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
 big[1UL << 47]` (see `SemTestsCompLit.stmt_expr_alloc_ub`). -/
 def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
 
-/-- **Nor of a statement expression whose objects cannot be placed**
-(`Step.stmtExprUB`): in `x++ + bigSE` with `x++`'s store
-pending, the statement expression, which cannot start, does not make
-the expression undefined until the store is made; nothing else does
-either. -/
+/-- **Nor of a statement expression whose objects cannot be placed**:
+see `Step.stmtExprUB`. -/
 theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (m : Mem)
     (hm : ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true) :
     ¬ Step SemTestsCompLit.LS E log (.expr (.op plusNode intTy [.pend stInc (.val v []), .src bigSE]) .discard k

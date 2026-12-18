@@ -1535,8 +1535,7 @@ theorem mFull_premises : 0 < mFull.clock ∧ LV.syms.length + LV.strs.length ≤
   · cases hb; decide
   · cases hb
 
-/-- Each block of `mFull` after a thread's start is `fullBlk` at 0 or an
-unrevealed block at 4 or 5 (see `Mem.threadStart`). -/
+/-- See `Mem.threadStart`. -/
 theorem mFull_start_blocks (b : Nat) (blk : Block) (h : (mFull.threadStart LV).1.blocks b = some blk) :
     (b = 0 ∧ blk = fullBlk) ∨ ((b = 4 ∨ b = 5) ∧ blk.size ≤ 8 ∧ blk.align ∣ 16 ∧ blk.addr = none) := by
   have hout := (startTls_out LV LV.tlsSyms mFull).2

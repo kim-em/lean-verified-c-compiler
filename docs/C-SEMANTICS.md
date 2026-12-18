@@ -517,10 +517,8 @@ tracks the compiler's instance (`σ_gcc` permits every placement, so it
 still loses them until its placements are pinned).
 For a memory with no bounded placement (issue #309), see `Mem.Aligned`
 and `Mem.Placement`, and compare `SemTestsPlacement.forced_aligned` (a
-bounded memory) with `unbounded_misaligned` (no bounded placement).
-C17 6.3.2.3p7 and 6.5.3.2p4 leave where an object is placed
-unspecified, so neither asks for a particular quantification (decision
-72).
+bounded memory) with `unbounded_misaligned` (no bounded placement;
+decision 72).
 
 ### Accesses (`Mem.Load`, `Mem.Store`, `Mem.Resolve`)
 
@@ -7142,9 +7140,9 @@ environment has control (`State.wait`), it may:
   read with the types it receives (the promoted ones, `Param.incoming`),
   which is how a caller with a matching prototype passes them (a foreign
   `int f(void);` calling `int f() { ... }`, `callIn_knr_ok`). See
-  `Step.callInUB` (restriction 1) and `Event.callInUncovered`; the trace
-  prefix before an undefined callback includes its event (PLAN.md, *The
-  correctness theorems*; `callIn_ub_has_event`);
+  `Step.callInUB`, `Step.envPlaceUB`, `EnvViolation` and
+  `Event.callInUncovered` (restriction 1; PLAN.md, *The correctness
+  theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
 * compute silently during an external call, for a while or for ever
@@ -7901,8 +7899,8 @@ Undefined behaviour at the start, `Step.asmUB`:
   obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
   needs a nonzero divisor.
 
-For the operands below, see `AsmItemsOK`, `AsmDisjoint`,
-`Step.asmEnter`, `Step.asmUB` and `Step.asmPlaceUB`, and each case:
+**Operand refusals** (see `AsmItemsOK`, `AsmDisjoint`, `Step.asmEnter`,
+`Step.asmUB` and `Step.asmPlaceUB`):
 
 * a register output of a volatile type: its store after the block would
   be a volatile access that the block's events do not describe
@@ -10682,7 +10680,7 @@ justified*):
 9. **The placement of unrevealed internal blocks** (restricting the
    guarantee; PR 21's fourth review, deferred to issue #29). The
    statements' startup memory: see `Main.ImageStart`, `Main.ImageMem`,
-   `InitMem`, `ExportReach` and `Mem.Placement`. So the source may take an outcome of an unspecified
+   `InitMem`, `ExportReach` and `Mem.Placement`. The source may take an outcome of an unspecified
    comparison (`&a + 1 == &b` of two `static int`s,
    `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
    integer) that the image cannot have, and reach undefined behaviour

@@ -183,8 +183,7 @@ def Grid (m : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → b < 1000 ∧ blk.size ≤ 4096 ∧ 4096 % blk.align = 0 ∧
     ∀ a, blk.addr = some a → a = 4096 * (b + 1)
 
-/-- The grid placement of a memory that fits the grid (see
-`Mem.keepsBound_of_bounded`). -/
+/-- See `Mem.keepsBound_of_bounded`. -/
 theorem keeps_grid (m₀ m : Mem) (h : Grid m) (hc : m.constraints = []) : m₀.KeepsBound m :=
   Mem.keepsBound_of_bounded ⟨_, consistent_grid m h hc, fun b blk hb => by
     obtain ⟨h1, h2, -⟩ := h b blk hb
