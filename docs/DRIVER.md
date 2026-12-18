@@ -191,9 +191,10 @@ described under *Forwarded options*); the output options `-dM`, `-dD`,
 `-dN`, `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`, with `-E`, and, as with GCC,
 wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
-compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
-preprocessing pass, while the dumps (`-d…`), which GCC ignores when
-compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
+compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its host
+side pass (*Dependency files*; the frontend's own preprocessing does not
+read them), while the dumps (`-d…`) do not (GCC keeps them out of the
+`-E` pass that writes its saved `.i`). When lean-c-frontend compiles or checks C (`-c`,
 `-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
 of `-D` or `-U` with a newline or carriage return is refused: gcc's
 preprocessor reads the operand as lines, and lean-c-frontend does not,
@@ -228,14 +229,71 @@ these read the options with their operands (`-MT -MFx` is the target
 `-MFx`, not a file). A `-MF`,
 `-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
 user's own, so no default is added beside it. Under `-E`, standard
-input's default target is `-`, as GCC's. For compiled C with a dependency
-file or `-save-temps`, the input is read once: one preprocessing pass
-writes the preprocessed source (kept as `AUX.i` under `-save-temps`, as
-GCC keeps it) and, if asked for, the dependency file, and the backend
-compiles that preprocessed source, so the dependencies are those of what
-is compiled, also for standard input. The dependency file is written
-privately and copied to its place after a successful compilation only, as
-GCC leaves none after a failure. When compiling C, a dependency-output
+input's default target is `-`, as GCC's. For compiled C, the dependency file
+is written from the files that lean-c-frontend's built-in preprocessor
+read when it preprocessed the unit that is compiled (`Intake.reads`, a
+file counted once its read gave its bytes; `Driver/DepFile.lean`), so it
+names exactly the headers (and `#embed` and `__has_embed` resources) the
+compiled unit read, in the order of its first read, each name as
+written once (one written like the main file's name is left out; two
+spellings of one file, `d/h.h` and `x/../d/h.h`, are two names, as they
+are for Make) (issue #540); a header only asked about (`__has_include`) or in a skipped group
+is not one. A host `gcc -E` pass would choose its own: it predefines
+`__OPTIMIZE__` under `-O1` and above, GCC 11's version macros where the
+frontend presents GNU C 4.2.1, and answers `__has_attribute` otherwise,
+and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
+`<float.h>`, `<math.h>`, `<complex.h>` and `<tgmath.h>` and the implicit
+`<stdc-predef.h>`, where the frontend reads its own copies
+(`LeanCFrontend.Headers`, in `cfrontend/include-…` under
+`$XDG_CACHE_HOME`, or under `$HOME/.cache`) and no implicit
+`<stdc-predef.h>` (one a header includes, as glibc's `<features.h>` does,
+is read, and listed, by `-MD` and `-MMD` alike). The rule is GCC 11's: the targets, in GCC's order
+(the `-MT` ones as given and the `-MQ` ones quoted for Make, the first
+quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
+writes `x q p`), or, when the user gives neither, the default target,
+quoted; each without a leading `./`; then the main file and each file
+read, quoted, each name but the first target starting a new line (after
+` \`) when the column the line has reached plus the name's length in
+bytes would pass 72 (the space before it not counted, as GCC counts, so
+a line can end at column 73); with `-MP`, a rule of its own for each but
+the main file. The quoting is GCC's, byte for byte, and so are its
+limits: a name with `:`, `%`, `|`, `;`, or a backslash before `#`, is
+written as GCC writes it, which Make reads as syntax (a `:` or `%` in a
+prerequisite or target, say, as a pattern), not as a literal name. For compiled C, a `-MQ`
+target that is empty without its leading `./` (`-MQ ''`, `-MQ ./`) is
+refused, a restriction of the driver's: GCC 11's preprocessor fails on
+some uses of one and accepts others (the host preprocessor's own
+dependency output, of `-E`, `-M` or assembly, is gcc's, which takes it). lean-cc's -MMD also lists system headers; GCC omits them. A
+deliberate departure from GCC: `-MMD` gives the rule `-MD` gives and
+`-MM` the one `-M` gives (the driver reads them as `-MD` and `-M`,
+`Driver.allDeps`, for compiled C and for the host preprocessor alike, in
+`-Wp,` and `-Xpreprocessor` too), since a dependency file that lists more
+is never stale, and the extra system-header dependencies cost a build
+system nothing.
+`-MD` names the frontend's own copies of those headers in its cache
+directory, as gcc's rule names gcc's own `<stddef.h>`; if that directory
+is removed, Make stops for the missing prerequisite unless the rule was
+written with `-MP` (then the object is rebuilt, and the compilation
+writes the headers again). Where gcc `-MD` and the frontend name the same
+prerequisites in the same order, the two rules are byte for byte the same (`tests/driver/flags.sh`, its
+gcc controls `-ffreestanding`, so with no implicit `<stdc-predef.h>`); gcc lists a header once for each way it is
+found (`<h.h>` and `"inc/h.h"` of one file list it twice), the read set
+once.
+`-MG` with `-MD` or `-MMD` and no `-M` or `-MM` (a compilation's
+dependency file) is refused, as GCC's preprocessor refuses it; with
+`-M` or `-MM` it is the host preprocessor's (`-M -MD -MG` works).
+Under `-save-temps` or `-H` a host `gcc -E` side pass runs beside the
+compilation: it writes the `.i` that `-save-temps` keeps (as `AUX.i`, as
+GCC keeps it) and prints `-H`'s include tree, and writes no dependency
+file. That `.i` and that tree are the host preprocessor's, which can
+differ from what the frontend compiled, as above, and the side pass runs
+first: if it fails (a header only its own branches include is missing,
+say), the invocation fails, even where the frontend alone would have
+compiled the unit. The dependency file is written
+privately and copied to its place only after the compilation and the
+assembly succeeded, a guarantee of the driver's: GCC 11's preprocessor
+writes the rule as it finishes preprocessing, so GCC can leave one after a
+failed compilation or assembly. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 `-MMD`, `-MF`) is refused: the preprocessor reads those words after the
 driver's own, so the write could not be kept private; given directly, the
@@ -1016,16 +1074,26 @@ full link line: the toolchain's own `-l:ld.so` group and
 `-lpthread_nonshared`, say, are not given), with `-z now` added: once with the
 toolchain's default, a PIE (as Lake links), and once with `-no-pie`;
 and a PIE of those links with a recorded unit `--gc-sections` discards
-whole, listed. Lake's link of a Lean executable is not yet checked, even with `moreLinkArgs :=
-#["-Wl,-z,now"]`. The Lean runtime it links has objects in
-`PT_GNU_RELRO` (lld puts `.data.rel.ro` there), and the check
-(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt), for example:
-
-```
-the candidate range [0x3fa000, 0x413000) a header describes (PT_GNU_RELRO) meets our pieces, code or an object
-```
-
-Accepting such foreign RELRO objects is issue #244's next step.
+whole, listed.
+Lake's link of a Lean executable is checked the same way, with
+`moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
+the check refuses): `tests/run.sh`'s `lake` area builds a Lean
+executable whose `extern_lib` is lean-cc's and checks it with
+`--check-image`. The Lean runtime it links has objects in
+`PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
+vtables), which our units do not mention; the check
+(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
+`PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding
+its start to the page holding its end, exclusive, as glibc protects)
+as overlapping (`Problem.relro`) only where it meets our pieces, code,
+or an object of the model's symbol table that our units mention (one
+of modeled size 0, whose extent is unknown, when it starts below the
+range's end). Its other RELRO refusals stand: a range page left
+unmapped (`relroUnmapped`), more than one `PT_GNU_RELRO` header
+(`relroMultiple`), and a range the model drops because one of our
+pieces or a resolved writable extent of a unit meets it (`relroDropped`;
+one ending exactly at the range's start does not). Why an object our units do
+not mention may lie there is docs/TRUST.md, *The dynamic loader*.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and
@@ -1080,7 +1148,7 @@ passes them itself, as the example and the test do.
 | `-O3` | accepted; it means `-O2` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
-| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link `lean-cc` does not check. Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, so they stay outside `lean-cc`'s checks: PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
+| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
 | `-fvisibility=hidden` | refused until #245 (symbol visibility). Leaving it out, as above, suits the test's executable, whose definitions nothing outside it references, but it changes the objects' ELF visibility, which others can tell apart: an object consumer, an exporting link (`-rdynamic`), a shared library the executable links against that references one of its definitions (the link then exports it), and GNU `ld`'s `--gc-keep-exported` (which the pinned `lld` does not take). C linkage (C17 6.2.2) is the same either way |
 
 So the whole set is not accepted yet; with `-fvisibility=hidden` handled
@@ -1762,10 +1830,10 @@ then runs it (`execute`), or prints it for `-###`.
 
 | Step | Carried out by |
 |---|---|
-| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
+| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
 | publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
-| preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
+| preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
@@ -1792,9 +1860,11 @@ no macros.
 else in the driver depends on it. When C goes through `lean-c-frontend`,
 its preprocessor command (which has its own predefined macros,
 `docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
-`-E`, `-E -dM` and the dependency files of compiled C describe exactly
+`-E`, `-E -dM`, `-M`, `-MM`, `-save-temps`' `.i` and `-H` describe exactly
 what is compiled. Until then `hostCpp` is used for those, and the
-frontend preprocesses the C it compiles itself.
+frontend preprocesses the C it compiles itself. The dependency file of
+compiled C already follows the frontend: it is written from the files its
+preprocessing read (issue #540).
 
 ## Configure-time probes
 
@@ -1820,7 +1890,8 @@ compiler detection, and each is tested:
   C, link order, step order).
 - `tests/driver/flags.sh`, run by `tests/run.sh`: lean-cc against the host
   gcc, family by family. Wherever lean-cc hands a step to the host, both are
-  run with the same arguments in the same directory, and the exit status,
+  run with the same arguments (gcc with `-M` and `-MD` for `-MM` and
+  `-MMD`, as lean-cc reads them) in the same directory, and the exit status,
   standard output and every file left behind must be identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic
@@ -1880,14 +1951,21 @@ compiler detection, and each is tested:
 test runs Lake with its artifact cache off, `LAKE_ARTIFACT_CACHE=false`,
 so no artifact for the new key exists; the test's lakefile
   names a launcher of `lean-cc`, whose bytes it changes; a lakefile
-  naming `lean-cc` itself, as above, traces `lean-cc`'s); and that with the exact
-  set the build stops at the refusal of `-fvisibility=hidden`, with its reason. Skipped
+  naming `lean-cc` itself, as above, traces `lean-cc`'s); that
+  `--check-image` refuses Lake's default (lazy) link of the executable,
+  and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244); and
+  that with the exact set the build stops at the refusal of `-fvisibility=hidden`,
+  with its reason. Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
   toy project configured, built and tested, with gcc's configuration
-  header and test results, gcc's dependency files for the Autoconf and
-  Meson projects (CMake passes no `-MD` to a compiler it does not
+  header and test results, gcc's dependency information for the Autoconf
+  and Meson projects (Automake's `.deps/*.Po` rules and Ninja's deps log,
+  `ninja -t deps`, each compared as normalised lines without gcc's
+  implicit `<stdc-predef.h>`: *Dependency files*; CMake passes no `-MD`
+  to a compiler it does not
   identify, so its dependency tracking is not compared), and their
   programs checked with `--check-image`; and the pinned expat, zlib and
   inih, which must build or fail cleanly, judged per lean-cc invocation

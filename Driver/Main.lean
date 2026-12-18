@@ -127,13 +127,15 @@ backend cannot honour were refused before anything ran (`verifiedRefusal`);
 it honours all the others as it is. Each compiled unit is recorded in
 `units`, for the linked-image check, and its assembly ends with its unit
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
-which every object made of it carries into the links it goes into. -/
+which every object made of it carries into the links it goes into. With
+the assembly it gives the files the frontend's preprocessor read
+(`Intake.reads`), from which the build writes a dependency file. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO CompileOut := do
   match i.lang with
   | .c => do
-    -- The frontend reads a file; standard input was consumed by the host
-    -- preprocessor where a dependency file, -save-temps or -H asked for it.
+    -- The frontend reads a file (C from standard input is refused before
+    -- any step runs, `cPreflight`).
     if i.path == "-" then
       die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
     let fo ← match fo with
@@ -154,7 +156,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
                              asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel })
-      return asm ++ UnitRecord.noteAsm r
+      -- The files the frontend's preprocessor read, for the dependency
+      -- file (`Step.compile`; issue #540).
+      let reads := if !hasDepFile o then none else ik.reads.map (·.toArray)
+      return { asm := asm ++ UnitRecord.noteAsm r, reads }
     | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
@@ -192,6 +197,10 @@ def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Uni
   -- Before the freestanding startup is assembled (#442's first review).
   if let some w := bareDepOption o then
     unless o.dryRun do die (bareDepMsg w)
+  if mgWithDepFile o then
+    unless o.dryRun do die mgDepMsg
+  if let some w := emptyQuotedTarget o then
+    unless o.dryRun do die (emptyTargetMsg w)
 
 
 /-- The identity of the file at `path` (device, inode, size and

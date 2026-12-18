@@ -42,7 +42,8 @@ about the units' ASTs, which the C semantics gives their meaning.
   is the callback's own specification's business. `CImplements` is the
   form with only the baseline invariant `Mem.EnvClosed`, which the
   semantics itself establishes at startup and keeps at every waiting
-  state reachable from startup where a callback is admissible (#496).
+  state reachable from startup where a callback is admissible (proved in
+  `VerifiedCC/Proof/CallSpec/EnvClosed.lean`).
 * `StartupEstablishes`: source startup establishes `Inv`.
 
 **The invocation.** A call in pushes no source frame: the callee runs on
@@ -418,7 +419,8 @@ to share. It can fail there even if it held at entry (the call may
 expose a private block, as `Conv.ptrToInt` does, converting its
 address to an integer type that is not `_Bool`, `(uintptr_t)&x`).
 The semantics establishes it at startup and keeps it at every waiting
-state reachable from startup where a callback is admissible (#496). -/
+state reachable from startup where a callback is admissible
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`). -/
 def Mem.EnvClosed (m : Mem) : Prop :=
   ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true
 
