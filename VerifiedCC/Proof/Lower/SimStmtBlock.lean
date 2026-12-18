@@ -21,7 +21,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
 /-- C's allocation of a block's objects, with other external
 definitions. -/
@@ -33,13 +33,13 @@ theorem _root_.VerifiedCC.C.AllocLocals.ext {L : C.Linked} {a a' : C.Act} {m m�
   | cons hlv hsz hpl _ ih => exact .cons hlv hsz hpl ih
 
 /-- **Entering a block.** -/
-theorem block_run {EM : EMatch} (hS : Setting ps us) {log i S K a' stk' m' xs body k a stk m l t' P X n₀ ss sts n₁ L B}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hxs : xs.toList.map X.E.slotOf = ss.map some) (hb : LowSL X body.toList n₀ sts n₁) (hk : LowK X k L B)
+theorem block_run {EM : EMatch} (hS : SettingAt fl ps us) {log i S K a' stk' m' xs body k a stk m l t' P X n₀ ss sts n₁ L B}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hxs : xs.toList.map X.E.slotOf = ss.map some) (hb : LowSLAt fl X body.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.scope ss (seqList sts) :: L, B)) (hm : MemEq m m')
-    (hstk : StkR EM ps us stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
-    (hinv : Inv ps (.stmt (.block xs body) k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach EM ps us E i (.stmt (.block xs body) k a stk m, log) l t' := by
+    (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
+    (hinv : InvAt fl ps (.stmt (.block xs body) k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.stmt (.block xs body) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have hcs : (srcL ps).comps a.unit = P.composites := CStep.comps_of_unit hA.prog
@@ -50,15 +50,15 @@ theorem block_run {EM : EMatch} (hS : Setting ps us) {log i S K a' stk' m' xs bo
   have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X.E.slotOf a'.fn.slots a := by
     rw [hS.units.target, hX, hcs]; exact hA.ok
   have hr : SlotR X.E.slotOf a'.slots a.locals := by rw [hX]; exact hA.slots
-  have hk' : LowK X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
+  have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   cases h with
   | @scope _ _ _ _ _ _ σ' m₁ bs ha =>
     obtain ⟨a₁, hal, hr', hfn, hbd, hu⟩ := allocSlots_allocLocals (L := srcL ps) hok hr hxs hlv ha
     have hal' := hal.ext m.extDefs
     rw [← hm.eq_withExt] at hal'
-    have hA₁ : ActR ps us P a₁ { a' with slots := σ' } := hA.alloc (by rw [← hX]; exact hr') hfn hbd hu
+    have hA₁ : ActRAt fl ps us P a₁ { a' with slots := σ' } := hA.alloc (by rw [← hX]; exact hr') hfn hbd hu
     exact reach_step (.block hal') (.stmt (i := meas (seqList sts) (.scope bs K)) hA₁ (by rw [hbd]; exact hX) (by rw [hbd]; exact hV)
-      (.run (LowS.null (n := 0)) (.seq hb (.endBlock hk')) (by simp [cfg, flatS, flatS_seqList, kflat])
+      (.run (LowSAt.null (n := 0)) (.seq hb (.endBlock hk')) (by simp [cfg, flatS, flatS_seqList, kflat])
         (memEq_withExt _ _)) (Nat.le_refl _) hstk hd)
   | scopeUB _ hno =>
     refine reach_wrong (.blockUB (localVar_sized hok hxs hlv) ?_)

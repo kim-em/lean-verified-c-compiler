@@ -7,8 +7,7 @@
  * The strings demo: its only construct outside lean-cc's intake is the
  * string literal as an expression (the arguments of fputs). It calls no
  * variadic function, so it does not also need the varargs-calls
- * unblocker, and initialises no array from a string literal, so not
- * string-init either.
+ * unblocker.
  */
 #include <stdio.h>
 
