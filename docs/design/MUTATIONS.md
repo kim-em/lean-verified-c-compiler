@@ -6220,10 +6220,13 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 
 The ELF reader leaves lld's zero-filled padding at the end of
 `PT_GNU_RELRO` out of the section view only under all of
-`Elf.File.relroPadding`'s conditions (docs/TRUST.md); one mutant drops
-each (the fourth twice: the end, and that the segment is
-`PT_GNU_RELRO`), one reads a thread-local symbol's offset as an address,
-and one drops the padding from an executable segment.
+`Elf.File.relroPadding`'s conditions (docs/TRUST.md). Eight mutants
+drop a condition or one of its separate checks: the name; the type and
+writability (two rows); the symbol address check, the symbol index check
+and the dynamic symbol table (three rows); and the RELRO end and that the
+segment is `PT_GNU_RELRO` (two rows). One more reads a thread-local
+symbol's offset as an address, and one drops the padding from an
+executable segment.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
