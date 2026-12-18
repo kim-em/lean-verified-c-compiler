@@ -48,7 +48,8 @@ def formatName : String := "vcc-ast-record"
 /-- The record's format version: 2 since the profile names its edition
 (`config.profile.std`), which version 1's did not. The version is not a
 compatibility discriminator yet (greenfield): this lean-cc's version 2
-also requires the PIC fields (`config.codegen.pic`, `source.pic`). -/
+also requires the PIC fields (`config.codegen.pic`, and in a C source's
+record `source.pic`; a frozen unit's has no `source`). -/
 def formatVersion : Nat := 2
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
