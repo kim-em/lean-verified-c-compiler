@@ -69,7 +69,9 @@ address under the run's placement). When C2 lands, `own_bytes_dead`,
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison and of the boundary's agreement (a foreign read of `saved`
-accepts `0x34` and rejects `0x35`).
+accepts `0x34` and rejects `0x35`). The replacements of `own_bytes_dead`
+and `own_copy_dead` should also cover a pointee that had no address
+when it died (`localBlk0` here has one).
 -/
 
 namespace VerifiedCC.C.SemTestsLostFrag
@@ -223,16 +225,28 @@ theorem lost_frag_before :
     exact ⟨rfl, _, rfl⟩
   | _ => first | contradiction | simp_all
 
-/-- **The copy**: `__builtin_memcpy(&saved, q, 1)` has a step, and every
-step puts `p`'s fragment 0 in `saved` (an abstract byte, not an
+/-- The read of `q` (block 3) that gives the copy's source operand. -/
+def qTouch : Touch := ⟨false, 3, 0, 8, false, false, false, .plain⟩
+
+/-- That read, settled by the call (`Red.memcpy`'s result footprint). -/
+def qSettled : Footprint := Footprint.settleCall [qTouch]
+
+theorem noConflict_q : NoConflict [[], [qTouch], []] := by
+  rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
+/-- **The copy**: `__builtin_memcpy(&saved, q, 1)` has a step, every step
+gives the destination with the read of `q` as its footprint, settled by
+the call, and puts `p`'s fragment 0 in `saved` (an abstract byte, not an
 integer). This tests `Red.memcpy` on the evaluated operands: the node is
 `mcR`'s default, whose syntactic children are not the elaborated
 `&saved`, `q` and `1`, which `Red.memcpy` does not consult. -/
 theorem lost_frag_copy :
-    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) lfMem (.val (.ptr (.blk 1 0)) []) lfCopied ∧
-      ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) lfMem r m' →
+    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) lfMem
+        (.val (.ptr (.blk 1 0)) qSettled) lfCopied ∧
+      ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) lfMem r m' →
+        r = .val (.ptr (.blk 1 0)) qSettled ∧
         (m'.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) := by
-  refine ⟨.memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+  refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
       (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_⟩
   intro r m' h
   cases h with
@@ -242,7 +256,7 @@ theorem lost_frag_copy :
     obtain ⟨rfl, rfl⟩ := resolve_blk hs
     simp [lfMem, lfMem0, Mem.update] at hbd hbs
     subst hbd; subst hbs
-    simp [lfMem, lfMem0, Mem.commit, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]
+    exact ⟨rfl, by simp [lfMem, lfMem0, Mem.commit, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]⟩
   | _ => first | contradiction | simp_all
 
 /-- The touch of the read of `saved`. -/
@@ -485,14 +499,18 @@ dead: `saved` holds `p`'s fragment 0. -/
 def ownCopied : Mem := ownDead.update 1 (Mem.setBytes savedBlk 0 (Mem.getBytes pBlk 0 1))
 
 /-- **A copy made after death** (`c17-144`): `__builtin_memcpy(&saved,
-q, 1)` once `x` is dead has a step, every step gives `ownCopied`, where
+q, 1)` once `x` is dead has a step, every step gives the destination
+with the read of `q` as its footprint, settled by the call, and
+`ownCopied`, where
 `saved` holds `p`'s dead fragment, and the lvalue conversion of `saved`
 there gives `undef`, and nothing else, where C17 gives it the
 unspecified byte the copy read (6.2.6.1p5, 7.24.1p3). This flips when C2
 of #267's indeterminate-read fix lands. -/
 theorem own_copy_dead :
-    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) ownDead (.val (.ptr (.blk 1 0)) []) ownCopied ∧
-      (∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) ownDead r m' → m' = ownCopied) ∧
+    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) ownDead
+        (.val (.ptr (.blk 1 0)) qSettled) ownCopied ∧
+      (∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) ownDead r m' →
+        r = .val (.ptr (.blk 1 0)) qSettled ∧ m' = ownCopied) ∧
       (ownCopied.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) ∧
       (∃ r m', Red ctxA loadR ownCopied r m') ∧
       ∀ r m', Red ctxA loadR ownCopied r m' → ∃ fp, r = .val .undef fp := by
@@ -513,7 +531,7 @@ theorem own_copy_dead :
   have hd : Mem.Decode ownCopied (.int 1 false) [.frag (.blk 2 0) 0] ownCopied .undef := by
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
-  refine ⟨.memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+  refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
       (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_, ?_, ?_, ?_⟩
   · intro r m' h
     cases h with
@@ -523,7 +541,7 @@ theorem own_copy_dead :
       obtain ⟨rfl, rfl⟩ := resolve_blk hs
       simp [ownDead, lfMem0, Mem.free, Mem.update] at hbd hbs
       subst hbd; subst hbs
-      rfl
+      exact ⟨rfl, rfl⟩
     | _ => first | contradiction | simp_all
   · simp [ownCopied, ownDead, lfMem0, Mem.free, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]
   · exact ⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)

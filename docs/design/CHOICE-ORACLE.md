@@ -896,7 +896,9 @@ a defined C99 behaviour.
   byte of the pointer's address under the run's placement, stable across
   the lifetime boundary (part C2 of the fix; part C1, #532, is the
   stored indeterminate bytes above; C2 removes docs/C-SEMANTICS.md's
-  `c17-143`, #514, a detached copy's byte lost when its pointee dies; C2 must
+  `c17-143`, #514, a detached copy's byte lost when its pointee dies, and
+`c17-144`, a pointer object's own byte read once its pointee is dead
+and a `__builtin_memcpy` copy of it made then; C2 must
   give the same byte on the environment-boundary paths as well as the
   character load, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s

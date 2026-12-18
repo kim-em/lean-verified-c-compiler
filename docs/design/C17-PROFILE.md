@@ -1267,7 +1267,8 @@ on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
 tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
 character read of a pointer object's own byte, while it still holds the
 pointer's fragment, after its pointee's lifetime ends, or of a copy of
-it made then), on the same fix. The driver test
+it `__builtin_memcpy` made then, while the copy still holds the
+fragment), on the same fix. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
