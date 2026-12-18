@@ -442,11 +442,14 @@ describe no valid C program.
 semantic profile and the PIE level, whose code model
 (`CUnit.codeModelOf`) is the third field of `Compile.Opts` (see
 `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
-effect on `srcOf` yet, and the driver refuses the split-section flags.
-So the frozen API and its replay accept only the existing configuration
-(default visibility, no split sections, the optimisation levels and
-PIE levels the driver accepts) and refuse other settings, until visibility (#245) and
-per-symbol sections (#236) give them their meaning.
+effect on `srcOf` yet, and the driver accepts the split-section flags
+only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
+#466). So the frozen API and its replay accept what the driver accepts,
+with the same meaning (default visibility; the section flags, the
+optimisation levels and the PIE levels as the driver takes them, the
+section flags as provenance). They refuse other settings until
+visibility (#245) gives them a meaning, and until the per-symbol split
+(#244) gives the section flags one.
 
 **The unit record.** One format serves both producers. This note
 describes the reviewed baseline, version 1. PRs 5–6 use the shared
