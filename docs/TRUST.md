@@ -626,7 +626,23 @@ with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` (`res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
-depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
+depth (`initStep_of`). A string step (`InitStep.string path units
+count`, an array initialised from a literal, PR #226) widens the
+predicates under `NoStuckStatement`, `TotalIntakeStatement` and
+`TotalWTStatement` (`InSlice`, `Typed.initStep`; their golden files in
+`tests/statement-deps` were regenerated). Three parts, separately.
+The frontend elaborates the literal and the destination type: it
+chooses `units` (the literal's code units with its terminating null
+last, C17 6.4.5p6, or fewer under its permissive truncation of an
+overlong literal) and `count` (`char s[2] = "ab"` gives `units = [97,
+98, 0]`, `count = 2`, no null copied); for its check of the literal's
+prefix against the element type see `LeanCFrontend.Elab.stringInitFor?`.
+The AST carries no prefix, so that the prefix suits the element type
+(6.7.9p14, p15) is an obligation of the elaboration,
+relating the C source to the AST the theorems are about. For the judgement's check on the AST see
+`StringStepOK`; for what the slice adds see `Slice.strArrOk` and
+`Slice.compInitStep`; for the rule see `C.Step.initString`; for the
+facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`. `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),
@@ -2400,11 +2416,14 @@ These come with later milestones (PLAN.md, *The correctness theorems*).
 None of them is used by `spike_correct`:
 
 - the frontend's elaboration and the external preprocessor;
-  of a static initialiser, the theorems are about its flattened items
-  (`GlobalInit.flat`, which the lowering, emission and the C semantics'
-  startup memory all read); that they agree with its typed form
-  (`GlobalInit.typed`, which only the slice check reads) is the
-  frontend's obligation;
+  of a static initialiser, the flattened items (`GlobalInit.flat`)
+  supply the startup bytes (the lowering, emission and the C semantics'
+  startup memory read them); its typed form (`GlobalInit.typed`) is
+  read by the slice check and by the frontend's checker, whose `WellTyped`
+  requires the two to agree (`InitAgrees`, checked); for the semantics'
+  startup check see `C.InitExprsOK` (in `C.StartupOK`);
+  that they are faithful to the source is the elaboration's
+  obligation;
 - the asm library's printer;
 - the linker, the C library and the startup objects (including the
   driver's startup code for freestanding links, `Driver.startupAsm`);

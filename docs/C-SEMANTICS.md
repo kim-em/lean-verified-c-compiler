@@ -246,9 +246,10 @@ point*; the intake refuses it), variadic functions in the intake (the
 semantics has their rules: *Variadic functions*), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals in
-the intake (the semantics has their rules: *String literals*; the intake
-refuses them), compound literals and
+those with a floating computation type have none yet), string literals as
+expressions in the intake (the semantics has their rules: *String
+literals*; for the intake's admission see `Slice.intake`, `Slice.prune`
+and `InSlice.strings`), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -8256,9 +8257,9 @@ stays private (`str_startup_witness`). `InitMem` fixes no particular
 address. The statements' initial states (`Main.ImageMem`) are unchanged.
 They count only the symbols' blocks (`m.next = syms.length`), which is
 exact for every unit the intake accepts, since such a unit has no
-literals (`InSlice.strings`, so `Linked.strs = []`). For a unit with
-literals no startup memory matches an image, so the statements say
-nothing of it. Placing literals in the image (at their units' labels
+retained literal objects (see `InSlice.strings` and `strs_nil_of_lower`). For a
+unit with retained literal objects see `Main.RefinesAt`, `Main.ImageStart`
+and `strs_nil_of_lower`. Placing literals in the image (at their units' labels
 `tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
 the intake, together with the compiler's emission of them.
 
@@ -8358,10 +8359,12 @@ startup memory holds them like any other static initialiser.
 
 **Refusals.**
 
-* An array with a volatile part, or inside a volatile object (`volAbove`:
-  the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
-  has volatile type, 6.5.2.3p3), initialised from a literal
-  (`volatile char s[3] = "ab"`) has no rule
+* An automatic array's string step (`InitStep.string`; for its premises
+  see `C.Step.initString`) into an array with a volatile part, or inside
+  a volatile object (see `C.volAbove`; the member `s` of `volatile
+  struct { char s[3]; } x = { "ab" };`, 6.5.2.3p3, 6.7.3p9), initialised from
+  a literal (`volatile char s[3] = "ab"`, or the wide `volatile unsigned
+  short s[3] = u"ab"`, 6.7.9p15) has no rule
   (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
   The steps are taken in order, so a volatile store after it among the
   frontend's steps cannot be made before it: in `struct { volatile char
@@ -8384,21 +8387,60 @@ startup memory holds them like any other static initialiser.
   semantics, where the events of a volatile structure object are not
   modelled yet, *Volatile accesses*), and its initialiser's events are
   made, as for any refused construct reached after an effect.
+  <a id="c17-138"></a>*Less defined than C17 (6.7.9p14, p15, 6.5.2.3p3), for automatic
+  initialisation: kept out by* `slice.init`
+  (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, and the member of a
+  volatile structure in tests/lean/IntakeTests.lean), besides
+  `slice.type` for the volatile object itself. A static one (`static
+  volatile char a[3] = "ab";`, or a file-scope volatile structure with
+  such a member) takes no string step: its bytes are flattened startup
+  data, with no `slice.init` (tests/lean/IntakeTests.lean); for which
+  checks refuse it see `Slice.checkGlobal`, `Slice.checkCompObj` and
+  `Bounds.checkGlobal`. For an
+  automatic volatile object with a designated initialiser (`volatile
+  struct S x = { .s = "ab" };`, tests/intake/reject/string-init-volatile-designator.c,
+  `slice.volatile-designator`) see `Driver.frontendSlice` and
+  `Driver.VolInit.volDesignators`.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
-  say, and the frontend gives its `InitStep.string`) has no rule:
-  `Step.initString` asks for an integer element type, and an object of
-  enumerated type has no access anywhere in the semantics (`chunkOf`);
-  enumerated types are not types of the slice.
-* The intake refuses every unit with a string literal (`slice.string`,
-  `InSlice.strings`), as it refuses their uses (`slice.expr`,
-  `slice.init`): the compiler emits no literal objects yet. The check is
+  say): for an automatic one (an `InitStep.string`) see
+  `C.Step.initString`; for a standalone static one see
+  `C.Linked.WF.defTypes` and `C.objSize`. <a id="c17-139"></a>*Less defined than C17
+  (6.7.9p15, 6.7.2.2p4), for these two: kept out by* `slice.type` (the
+  array of enumerations, at file scope or automatic) and, for an
+  automatic one, `slice.init` (tests/lean/IntakeTests.lean, `enum E a[]
+  = U"ab"`). A member of a static structure has startup bytes in the
+  semantics (see `C.initBytes`); the intake refuses its type, an intake
+  restriction (see `Slice.checkCompObj`).
+* For the units the intake refuses see `Slice.prune` and
+  `InSlice.strings` (`slice.string`), and for the uses `Slice.checkExpr` and
+  `Slice.ExprNode.forbidden?`: the compiler emits no literal objects yet. An array
+  initialised from a literal is in the intake (docs/design/SLICES.md,
+  *Arrays initialised from string literals*), by two paths (a later
+  designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
+  6.7.9p19, makes the frontend expand the literal into scalar
+  initialisers instead, as for any other array). An automatic
+  one is an `InitStep.string` of code units, referencing no
+  `StringData`: see `Slice.compInitStep` and `Slice.strArrOk`
+  (`slice.init`), and for the rule `C.Step.initString`. A static one is
+  a typed `StaticInit.string` of code units: see `Slice.checkStaticInit`
+  and `Slice.checkGlobal`; its startup bytes are the frontend's
+  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` refuses the
+  `Program.strings` entries that survive `prune`. The automatic
+  initialisation of the rows of an array of arrays from literals stays
+  refused (`Slice.rowsOnPath`, also through a structure member); the definition
+  of a file-scope static structure with such a member is accepted, each row a typed
+  `StaticInit.string` and its startup bytes the enclosing initialiser's
+  flattened `GlobalInit.flat` (`C.initBytes`), though indexing the rows is outside
+  the slice. The check is
   on the unit's `strings`, after `prune` has removed the literals that no
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
   those of the unused header definitions it removes, and those the
-  frontend records but folds away (`sizeof "abc"`), so such units are
-  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests). The compiler's proofs therefore see units with no
-  literals (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
+  frontend records but folds away (`sizeof "abc"`); for such units'
+  verdicts see `Slice.prune` and `Slice.intake` (`unused_helper_string_pruned` in tests/lean/IntakeTests for
+  the header definitions; the `intake?` guard on `sizeof "abc"` there
+  for the folded operand). The compiler's proofs therefore see units with no
+  retained literal objects (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
   semantics, which is larger than the intake, has the rules above.
 * `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
   frontend's making; the semantics treats it the same.
@@ -10570,6 +10612,8 @@ that direction are under *Restrictions of the supported domain* and
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
+| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
+| [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out*, the gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |

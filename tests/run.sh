@@ -2067,6 +2067,12 @@ for f in "$root"/tests/intake/accept/*.c; do
     else fail "accept $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  # string-init.c's checks return early: as gcc's program it must pass
+  # them all (status 0) and reach its dumps, or the comparison is vacuous.
+  if [ "$n" = string-init ]; then
+    if [ "$exp_rc" = 0 ]; then pass "accept string-init: gcc's program passes its checks (status 0)"
+    else fail "accept string-init: gcc's program exits $exp_rc, not 0 (no comparison run)"; continue; fi
+  fi
   [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
     && run_as_gcc "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
@@ -2464,6 +2470,30 @@ if "$cc" -c "$root/tests/intake/accept/const.c" -o "$out/const.o" 2>"$out/s1.err
     pass "intake: const globals from C source are placed in .rodata, an address-initialised one in .data"
   else fail "intake: const placement: k $(place k), tentative $(place tentative), pc $(place pc), counter $(place counter)"; fi
 else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
+# The placement and binding of string-initialised arrays (docs/design/SLICES.md,
+# *Arrays initialised from string literals*): the const `gc` and the
+# static const `gcw` in .rodata, the writable `g` and `gs` in .data; `g`
+# and `gc` global under their own names (external linkage, C17 6.2.2p5),
+# `gs` and `gcw` local and qualified by their unit (`UNIT.gs`, internal
+# linkage, 6.2.2p3). Checked on the object the accept loop compiled.
+so="$out/accept-string-init/lean.o"
+if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
+  # The section and binding of the symbol named exactly `s`, or with `q`
+  # of `TAG.s`, TAG the unit's tag (see `CUnit.tagOf`: here
+  # `string_init_` then a hexadecimal hash).
+  sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF ~ ("^string_init_[0-9a-f]+[.]" s "$")) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
+  # The tags of the two qualified symbols: one shared tag of the expected
+  # shape, which the unit's static function `sum` (a text label,
+  # `Open.localLabel`) carries too.
+  tags=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/ { sub(/[.][^.]*$/, "", $NF); print $NF }' "$out/strinit.syms" | sort -u | wc -l)
+  nsym=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/' "$out/strinit.syms" | wc -l)
+  [ "$nsym" = 3 ] || tags=0
+  if [ "$(sym gc)" == .rodata:g ] && [ "$(sym g)" == .data:g ] && [ "$(sym gcw q)" == .rodata:l ] \
+     && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ] && [ "$tags" = 1 ]; then
+    pass "intake: string-initialised arrays: const ones in .rodata, writable ones in .data, external ones global, internal ones local"
+  else fail "intake: string array placement: gc $(sym gc), g $(sym g), gcw $(sym gcw q) $(sym gcw), gs $(sym gs q) $(sym gs)"; fi
+elif [ ! -e "$so" ]; then fail "intake: string array placement: no object from the accept loop ($so)"
+else fail "intake: string array placement: objdump -t failed on $so"; fi
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
 # docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,
@@ -2513,7 +2543,9 @@ for f in "$root"/tests/intake/reject/*.c; do
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
   e="$out/reject-${n##*/}.err"; rm -f -- "$e"
-  if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
+  # Its status too, for the position check of string-init-volatile.c.
+  "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
+  if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
   elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
@@ -2532,6 +2564,34 @@ for t in "double:compare-double" "__int128:compare-int128" "double _Complex:comp
        END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
+# The string step's refusal is at the declaration (line 8), not at the
+# statement before it (line 7): from the loop's run, rejected (status 1,
+# the driver's summary last), each [slice.init] at line 8.
+e="$out/reject-string-init-volatile.c.err"
+if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+   && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+        { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
+        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+   && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
+  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# The string fixtures' refusals end normally: status 1 and the driver's
+# summary last. The designated volatile one is refused by the driver
+# alone, before the slice check (one reason, no slice.init).
+for n in init-order-string string-init-order string-init-utf16-long string-init-volatile string-init-volatile-designator string-init-wide-type; do
+  e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st")" = 1 ] && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
+    pass "intake: $n.c is refused with status 1 and the driver's summary"
+  else fail "intake: $n.c: status $(cat "$e.st" 2>/dev/null), $(tail -1 "$e" 2>/dev/null)"; fi
+done
+e="$out/reject-string-init-volatile-designator.c.err"
+# The located diagnostics: the fixture's path, then line:column: error:.
+PRE="$root/tests/intake/reject/string-init-volatile-designator.c:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+  index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+:[0-9]+: error: / { print }' "$e" > "$out/svd.err" 2>/dev/null
+if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(wc -l < "$out/svd.err")" = 1 ] \
+   && has -E '\[slice\.volatile-designator\]$' < "$out/svd.err"; then
+  pass "intake: a designated volatile string initialiser is refused by the driver alone"
+else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
 # 6.10.8.3): a program selects its fallbacks; the host preprocessing pass
