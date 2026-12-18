@@ -74,8 +74,9 @@ first review):
   given (`CUnit.codeModelOf`), reach the `Opts` of the statements (the
   pin fixes the application of `codeModelOf`, not its level-to-model
   mapping, which `tests/lean/DriverTests.lean` checks); that
-  the driver gives the profile and the level its flags or a record select
-  (`Codegen.profile`, `Options.pieLevel`, a record's level) is outside
+  the driver gives the profile and the level its flags, its `-std=` or a
+  record select (`Codegen.profile`, `Options.withStd`, `Options.pieLevel`,
+  a record's dialect and level) is outside
   this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
@@ -97,12 +98,21 @@ first review):
   (`Driver.Main`) is read from `lakefile.toml` (a `lakefile.lean`
   beside it, which Lake would read instead, is refused), and the `main`
   checked is Lean's unqualified `main` of that module.
-The equations committed in `main-compiler.txt` are checked for their
-shape only: that their right sides say what is meant is reviewed by
-hand, like the statements. The reachability check follows the Lean
-definitions' values, not native implementations (the runtime's
-primitives, compiled code): issue #110 tracks both, and the other
-round-3 items.
+
+The equations committed in `main-compiler.txt` are checked mechanically
+for the theorem's exact type (the committed text, elaborated), its
+committed shape and its axioms; that their right sides say what is meant (the error map
+`errorMessage path`, that the options are forwarded, that the object is
+paired with its own print) is reviewed by hand, like the statements
+(issue #110: kept so, as the two equations are one line each). They are
+also replayed by the independent kernels (`kernel-check.sh`, with the
+main theorems). The reachability check follows the Lean definitions'
+values from `main` up to `compileProgram` or an allowed check, and on that
+walk counts a use of `compileUnit` or `compileObj` as forbidden wherever
+they are defined, not only in the pipeline's modules (issue #110). It does not follow module initialisers, native
+implementations (the runtime's primitives, compiled code) or `@[csimp]`
+replacements: issue #326 tracks the initialisers and the binary's provenance
+(another executable writing `lean-cc`).
 
 **What applying the milestone-3 theorems to `lean-cc` trusts today**
 (PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated
@@ -701,7 +711,11 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `compile_refines : RefinesStatement Compile.compileObj`), so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
-  above). `scripts/main-statements.txt`
+  above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
+  by `kernel-check.sh` too, which imports the modules of `driver` and
+  `exe` and adds the two equations (`driver-eq`, `emit-eq`) to the
+  export's declaration roots by name (#110); the equations' text is
+  `check-axioms.sh`'s. `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
   by `statement-deps.sh`, which tracks what the statements mean, and by
   `check-axioms.sh`, which cross-checks the lists (PR 21's second review):
@@ -1097,7 +1111,9 @@ its boundary assumes of the other code in the process:
   A pointer from the environment is not checked for alignment
   (`C.OfAbi.ptr`); converting it to a pointer that only adds qualifiers
   is defined (C17 6.3.2.3p2, `C.addsQuals`); any other pointer conversion
-  by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` (6.3.2.3p7).
+  by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` in the
+  unit's program (6.3.2.3p7; a structure's or union's alignment from its
+  composite table).
   In a program the driver's frontend profile accepts, an implicit
   `pointerToPointer` conversion that removes a qualifier between pointees
   of the same type and GNU alignment (`C.qualsOnly`), which
@@ -1368,7 +1384,7 @@ with the concurrency statements.
 - **Foreign code hands units no pointer into private thread-local
   storage** (CONCURRENCY.md, 2.3): a foreign operation that gives a unit a
   pointer into a thread-local object no unit declares, by a response, by
-  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`; separately, a foreign thread-local object's initial pointer to a foreign private object (`static int payload = 7; _Thread_local int *p = &payload;` in a foreign unit, a `.tdata` initialiser) is an integer of no provenance in the source, at startup and at each `spawn`, as a pointer in foreign data is (*The source's initial state* above), so a unit's dereference of it, arithmetic on it, or same-object comparison with it would be `wrong` where C17 defines it (6.6p9, 6.7.9p4, 6.2.4p4, 6.5.6p8-p9, 6.5.8p5); the premise is that **no unit uses such a pointer where its provenance is needed**: an execution in which a unit, on the initial value of a foreign thread-local `p` whose initialiser points into foreign private storage (in the initial thread's instance or in one created at a `spawn`), or on a pointer derived from it, evaluates any operation whose source rule has no case for an address of empty provenance (an access through it, `Mem.Resolve`; pointer arithmetic, `Mem.PtrAdd`, `p + n`, `p++`, `&p[i]` and `&p->m` included; a pointer subtraction or relational comparison, `Mem.SameObj`; a zero-length `__builtin_memcpy`, `Mem.ZeroArg`, 7.24.1p2) is outside the theorem; copying the pointer, comparing it for equality, testing it against null, converting it to an integer or passing it to a call needs no provenance and stays in. This is a hypothesis on the execution, not a condition the loader can check (foreign bytes are integers and the link model has no foreign relocations), and the implementing PR states it for the startup state and for each `spawn`, with a regression that evaluates `p + 1`, without a dereference, in both (CONCURRENCY.md 6.2; docs/C-SEMANTICS.md, *Restrictions*, 7). The `envBad` premise holds
+  publishing it in memory a unit reads, or as an argument of a call into a unit (a callback's or a start routine's), is `envBad`; separately, a foreign thread-local object's initial pointer to a foreign private object (`static int payload = 7; _Thread_local int *p = &payload;` in a foreign unit, a `.tdata` initialiser) is an integer of no provenance in the source, at startup and at each `spawn`, as a pointer in foreign data is (*The source's initial state* above), so a unit's dereference of it, arithmetic on it, or same-object comparison with it would be `wrong` where C17 defines it (6.6p9, 6.7.9p4, 6.2.4p4, 6.5.6p8-p9, 6.5.8p5); the premise is that **no unit uses such a pointer where its provenance is needed**: an execution in which a unit, on the initial value of a foreign thread-local `p` whose initialiser points into foreign private storage (in the initial thread's instance or in one created at a `spawn`), or on a pointer derived from it, evaluates any operation whose source rule has no case for an address of empty provenance (an access through it, `Mem.Resolve`; pointer arithmetic, `Mem.PtrAdd`, `p + n`, `p++`, `&p[i]` and `&p->m` included; a pointer subtraction or relational comparison, `Mem.SameObj`; a zero-length `__builtin_memcpy`, `Mem.ZeroArg`, 7.24.1p2), or in which such a pointer reaches, as an argument or through memory, a contract whose rule validates it or accesses through it for the program (a named library contract or a foreign function's own, CONCURRENCY.md 2.6: `strlen(p)`, whose program-origin read cannot pass `SharedAt`, since `ExposeClosure` has no block to share; a zero-length `memcpy`'s validation, 7.24.1p2), is outside the theorem; copying the pointer, comparing it for equality, testing it against null, converting it to an integer, or passing it to a call whose rules never use its block stays in. This is a hypothesis on the execution, not a condition the loader can check (foreign bytes are integers and the link model has no foreign relocations), and the implementing PR states it for the startup state and for each `spawn`, with a regression that evaluates `p + 1`, without a dereference, in both (CONCURRENCY.md 6.2; docs/C-SEMANTICS.md, *Restrictions*, 7). The `envBad` premise holds
   except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign operation, on any thread, exposes it or before another thread accesses it, even when the address stays in foreign code (exposing an unregistered slot, or another thread's access to one, is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate, with its owner-only rule for the library's part of a TLS area (a thread-library contract's access to another thread's descriptor at and above `fsBase`, a joiner's futex wait, is that contract's). Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`). Likewise no later foreign object announcement (`EnvOp.alloc`, a POSIX-created worker's `&local` passed to a callback) overlaps a region reserved for a thread's stack or TLS area: such an announcement has no target transition and is outside the concurrent target's coverage.
@@ -1387,7 +1403,7 @@ with the concurrency statements.
   - **stdio at exit**: units make no stream call (CONCURRENCY.md 2.6;
     the stream model is docs/design/CONCURRENCY-STDIO.md's), and foreign code hands a unit no pointer to a stream function (a `putchar` supplied as a callback) or into a stream's storage (a `const void *` into a `FILE`): doing so is `envBad`;
     exit-time flushing and closing attempts to write out each stream's pending
-    bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);
+    bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this); and this runtime-only stream work, with `__assert_fail`'s diagnostic write to `stderr` (7.2.1.1p2) and any stream work `abort` or `_Exit` does (7.22.4.1p2, 7.22.4.5p2), calls no unit function, directly or from a foreign callback: an execution in which it does (a foreign `fopencookie` stream, buffered at `exit` or installed as `stderr`, whose callback is or calls a unit function) is outside the theorem;
   - **C++ runtimes**: foreign C++ code makes no callback into the units
     outside the modelled calls, and the cleanups (destructors and
     `catch` blocks) that `pthread_exit`'s forced unwind runs touch no
@@ -1730,7 +1746,9 @@ not to accept a wrong instruction in the same way as the encoder.
 check, that its linked program is the `model` of the units, the
 well-formedness and `InitMem` parts of `LinkLoaded`, the unmapped code
 (by sections and by segments), the boundary's address facts
-(`Boundary.extAddr`, `extInj`, `extRet`), the entry point, the static
+(`Boundary.extAddr`, `extInj`, `extRet`), in an executable the entry
+point (a shared object's is not validated; its exports pass
+`sharedExportProblems` instead), the static
 half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with C units' interface, that every declared
 foreign function the units call is declared (`--foreign=NAME:ARITY`)
@@ -1914,10 +1932,9 @@ executables*) passes the linked-image check when the reader
     `ld.so` applies it to the executable it starts (a `PT_INTERP`) and
     to every shared object it loads (an `ET_DYN` file, with a
     `PT_INTERP` or, usually, without one; the RELRO helpers treat an
-    `ET_DYN` file without one as dynamically loaded, while the reader
-    refuses every such file, shared object or static PIE, until the
-    shared-object check of docs/design/CODE-MODELS.md, section 10,
-    admits shared objects). Without a program
+    `ET_DYN` file without one as dynamically loaded; the reader refuses
+    a static PIE and reads a shared object by the rules of *Shared
+    objects* below, PIC PR 4a). Without a program
     interpreter, an executable's startup code is trusted not to apply
     it (a static glibc's, which does, is outside the check, refused for
     its `R_X86_64_IRELATIVE` relocations), so the check ignores
@@ -2073,8 +2090,10 @@ at its link addresses, together with the reader's PIE rules
   `VerifiedCCSpec/Correctness.lean` are unchanged: they quantify over
   the placement.
 - **Restrictions** (refused, not assumed): a static PIE (no
-  interpreter), an `ET_DYN` without `DF_1_PIE` (a shared library, or an
-  executable without the PIE marker GNU ld gives), text
+  interpreter, with `DF_1_PIE`), an `ET_DYN` with an interpreter and
+  without `DF_1_PIE` (an executable without the PIE marker GNU ld
+  gives; one without an interpreter is a shared object, *Shared
+  objects* below), text
   relocations (`DT_TEXTREL`), `DT_RELR`, a first loadable segment at a
   nonzero address, and any dynamic relocation of our pieces that is not
   a bias relocation at one of our 8-byte address words with its
@@ -2085,6 +2104,143 @@ at its link addresses, together with the reader's PIE rules
   finds, so one naming a
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
+
+### Shared objects (milestone 6, PIC PR 4a)
+
+The reader and the check of a shared object (`gcc -shared
+-Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
+`Elf.File.isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
+test) and which the reader then accepts, with its dynamic linking
+information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
+refused). No correctness statement covers a shared object yet: the
+library statement is PR 5's (D4), and the driver does not link one with
+`-shared` before PR 6. What the check establishes of one, and the
+facts it trusts, are recorded here for that statement.
+
+- **What is read.** The file is read as a PIE is, at bias 0, with the
+  same bias relocations (`Elf.File.isPie` holds of it), and with these
+  differences: no program interpreter, no requirement of a `PT_PHDR`
+  first (`ld.so` takes a shared object's bias from its own mapping; a
+  `PT_PHDR`, when present, is validated as for a PIE), `e_entry`
+  (decoded with the header) not validated as a startup address
+  (`toRawImage`, `ImageCheck.entryProblemsOf`: `ld.so` does not
+  start a shared object, and a library with an `e_entry` outside every
+  loadable segment passes), no startup symbol
+  (`ImageCheck.sharedStartProblems`; without `--start` the driver asks
+  none, and any startup symbol asked, `_start` included, is refused, by
+  `--loader-only` too), `DT_SONAME` accepted (once, a NUL-terminated
+  UTF-8 string of `DT_STRTAB`: UTF-8, as for every name the reader
+  reads, is the checker's restriction, not ELF's), and each loadable
+  segment's `p_align` a positive multiple of the page
+  (`Elf.File.sharedLayoutErrors`, as glibc 2.34's
+  `_dl_map_object_from_fd` requires of a shared object in upstream
+  glibc 2.34; 0, with which upstream requires `p_vaddr` and `p_offset`
+  equal, is the checker's own refusal. A distribution build may differ:
+  this host's `glibc-2.34-231.amzn2023`, for one, checks page
+  congruence without reading `p_align`, so the rule is conservative
+  there). The bias rule asks every alignment of our pieces, and, when
+  an interface is supplied, of the objects our units declare, to
+  divide the page (`Elf.File.biasAlign`), not `loadAlign`.
+- **Exports** (`ImageCheck.sharedExportProblems`), over every entry of
+  `.dynsym` but entry 0:
+  - an undefined one has value 0 (glibc's lookup for `dlsym` can return
+    an undefined symbol of nonzero value; the checker's profile refuses
+    one);
+  - an absolute (`SHN_ABS`) one, global, weak or GNU unique and of a
+    type glibc's lookup returns, is refused whatever its value,
+    visibility or place in the hash table, whether or not a lookup
+    would find it (glibc does not add the load bias to one; GNU ld's
+    version node of a named version script is one);
+  - a defined, non-absolute one outside our pieces whose name is one of
+    our units' definitions, global, weak or GNU unique and of a type
+    glibc's lookup returns, is at the address the model gives that name
+    (a `.dynsym` entry disagreeing with `.symtab`, which the reader
+    reads, could otherwise send `dlsym` elsewhere);
+  - any other defined, non-absolute one whose value is in our pieces,
+    whatever its binding or type, is an export (an absolute one is the
+    previous rule's alone; glibc's lookup does not take a local one): `STT_FUNC` (an object of ours there, or any
+    other symbol, is refused), an external function definition of our
+    units (when an interface is supplied, an entry of
+    `Open.Iface.entries`; the driver supplies it for C units alone, and
+    a mix of `--unit` and `--c-unit` has none), under its
+    own name, at the address the model checked for it, that address in
+    our `.text` (its section index is an ordinary one, as the reader
+    requires of every symbol, but which section it names is not
+    checked: the address is), `STB_GLOBAL`, with default visibility,
+    version index 1 (the raw half-word, so the hidden bit clear) in the
+    table `DT_VERSYM` names (glibc's) when the tag is present (without
+    it the library is unversioned, and index 1 is implied), and found by glibc's lookup through the hash table
+    (`Elf.File.lookupFinds`); anything else there is refused, a dynamic
+    alias included.
+  Other defined names, outside our pieces (the CRT's and those GNU ld
+  adds), carry no promise: they are the environment's.
+- **Trusted, beyond the PIE case:**
+  - **`ld.so` maps a shared object** at one bias of its choosing, a
+    multiple of the page, every `PT_LOAD` at `p_vaddr` plus the bias
+    (the relative layout kept), below `2 ^ 47`; upstream glibc 2.34
+    guarantees no larger alignment for a shared object, so the check
+    does not rely on `p_align` beyond the page. It writes each
+    `R_X86_64_RELATIVE` field as for a PIE, the bias plus its addend.
+    The reader's other PIE rule, an `R_X86_64_64` naming the file's own
+    object taken for a bias relocation (`Elf.File.selfObjects`), is
+    reused for a shared object provisionally: a default-visible object
+    a shared object defines can be preempted by the executable's, so
+    that rule is not a fact about a library, and PR 4b's relocation
+    rules replace it.
+  - **GNU ld 2.41 localises a hidden definition**: an external
+    definition made hidden by its visibility or a version script is an
+    `STB_LOCAL` symbol of `.symtab` at its address and is left out of
+    `.dynsym`. The check reads such a local definition
+    (`Elf.File.rawSymbols`, `Elf.File.localCandidate`): a function or
+    object of nonzero size inside the allocated section its index names,
+    whose name no other local of `.symtab` has (whatever its type or
+    size, but for section and file symbols, `STT_SECTION` and
+    `STT_FILE`, which are not counted), and no non-local symbol of either table nor any entry of
+    `.dynsym` has (a file's `static` function is not an imported
+    external one of its name, C17 6.2.2p2-3). So a model symbol of ours
+    that is not exported is still checked at its address; a stripped
+    library is refused (`noSymtab`).
+  - **glibc's named lookup** (`dlsym` on the library's handle, its
+    default version) finds an export where the hash walk the check
+    models finds it, `STB_GLOBAL` and of a type glibc looks up, as for
+    a PIE's own objects (*The dynamic loader*).
+  - **The environment's return label** of the check (`--env-ret`'s
+    label if given, else `__vcc_env_ret` if the image defines it, else
+    `_fini`, `CheckImage.sharedEnvRet`) is a placeholder for the
+    guarantee: the check uses it as it does an executable's (`Link.link`
+    places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
+    foreign function's address fails), but no guarantee about a shared
+    object will read it, since each call in has its own return
+    address.
+- **Premises, not yet stated; PR 5's D4 statement takes them**
+  (docs/design/CODE-MODELS.md, section 10):
+  - the library profile's return label: each call in returns to its own
+    return address, in the environment's code outside the image or in
+    the authenticated CRT code inside it, in place of Theorem 1's
+    `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) and
+    `Link.link`'s return label;
+  - the loader environment: `LD_PROFILE` unset, and no active auditing
+    however the auditor was loaded (`LD_AUDIT`, the host's `DT_AUDIT`, a
+    `DT_DEPAUDIT`);
+  - the ongoing premise: from the modelled post-relocation state, each
+    range the check relies on (the checked `JUMP_SLOT` slots, the lookup
+    metadata, `.dynamic` and the initialiser and finaliser tables and
+    tags, the PLT entries a modelled call goes through) keeps its bytes,
+    its mapping and the access the loader's use needs through the
+    loader's last use of it; those ranges join what `Open.Private` and
+    `Open.Scribble` preserve, and are reserved against announcements
+    (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
+    modelled stack keep their mappings and permissions throughout the
+    run.
+- **Not yet checked** (PR 4b): the relocation rules of a shared object
+  (`R_X86_64_JUMP_SLOT` only for names it does not define,
+  `R_X86_64_GLOB_DAT` only outside our pieces), the `JUMP_SLOT` slots a
+  modelled call uses and the lookup metadata on protected pages, the
+  targets of the initialiser and finaliser tables, and a loaded run; the
+  library's bias transfer (a `PieTransfer.checkFile_nil_at` that reads
+  no entry point; today's needs `isShared = false`). The refusal of a
+  foreign object other than GCC's authenticated CRT objects
+  (`link.shared.foreign`) is the driver's, with the link map (PR 6).
 
 ### Foreign thread-local storage (issue #290, item 2)
 
@@ -2312,6 +2468,30 @@ and its call reaches the compiled `main` of the checked model, so a
   stack for its frame, its probe faults, the behaviour is
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
+- **`-fstack-clash-protection`, a temporary exception (decision 62:b of
+  2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18).** Until
+  milestone 11 the driver accepts the flag, which `leanc` passes
+  (`v4.37.0` and `v4.38.0-rc1`, x86-64 Linux), and emits no stack probes
+  for it beyond those every compiled prologue already has
+  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md). Nothing above
+  depends on the flag. A compiled prologue grows its frame in steps of
+  at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`), each
+  probed. On a covered entry to a compiled prologue, with the prologue
+  placed and runnable, the memory in the modelled shape (`MemShape`,
+  `Proof/Emit/Correct.lean`), `%rsp` inside the modelled stack and the
+  guard unmapped and at least 4096 bytes wide (`GuardBig`,
+  `Proof/Emit/SimCallIn.lean`, and the well-formed executable,
+  `ExeGood`, `Proof/Emit/Exec.lean`, which `grow_fault` takes; a wider
+  modelled guard does not widen the compiler's steps), a frame that
+  does not fit faults in the guard (`grow_fault`,
+  `Proof/Emit/SimCallIn.lean`), so exhaustion stays a witnessed fault.
+  What waits is the flag's own guarantee for the allocations it covers
+  (PLAN.md, *Hardening options*: the probes provably never skip the
+  guard page the stack premise assumes), which milestone 11 gives,
+  ending the exception. Foreign code's frames, and Linux growing the main
+  thread's stack past the modelled mapping, are limits of the current
+  theorem's premises, not of the flag, which governs only the compiled
+  code's allocations.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,

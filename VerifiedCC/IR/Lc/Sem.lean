@@ -28,9 +28,17 @@ frontend's, so that the lowering's simulation relates equal memories:
   function of the environment is an `extCall` with ABI values
   (`Cfg.ToAbiList`, the C semantics' `C.ToAbiList` at the IR types), sharing what is reachable (`Mem.ExposeClosure`);
 * returns, the environment's responses (`extRet`, `callIn`, `exit`,
-  `abort`, the silent step, `envStep`), its memory operations (`Mem.EnvOps`) and the
-  contract checks (`EnvSpec`) are the C semantics', and so is what
-  counts as a contract violation (`EnvViolation`).
+  `abort`, the silent step, `envStep`) and its memory operations
+  (`Mem.EnvOps`) correspond to the C semantics' through the ABI
+  lowering, and so does what counts as a contract violation
+  (`EnvViolation`), which is not C's: `Lc` does not check the library
+  clauses of the external functions' contracts, which the C semantics
+  reads at the calling unit's edition, nor that a value is one of its C
+  type (a `_Bool` result of 2). From related states, a response
+  that is an `Lc` violation is a C violation, and one that `Lc` takes
+  as an ordinary step may be a C violation, when a check only C makes
+  fails, and `Lower.correct` maps it so
+  (`Proof/Lower/SimEnv.lean`).
 
 Symbols are resolved as in the C semantics (`C.Linked.syms`,
 `C.symOf`): block `i` of the startup memory is symbol `i` of `syms`, the
@@ -198,11 +206,18 @@ def recordEv : List Frame → Event → List Frame
   | .internal dst k a :: stk, ev => .internal dst k a :: recordEv stk ev
   | [], _ => []
 
-/-- The response is allowed, after the trace `log`, by the innermost
-pending call's contract, or by the top-level caller's when none is
-pending (`C.ContractOK`). -/
+/-- The response is allowed, after the trace `log`, by the top-level
+caller's contract when no call is pending (`C.ContractOK`). `Lc` does
+not check the library clauses of a function's contract (`C.Contract`:
+its precondition, its permitted responses), which `C.ContractOK` and
+`C.CallStep.external` read at the calling unit's edition, which `Lc`
+does not have: where C checks one and it fails, C is undefined (a
+failed precondition, `C.Step.callUB`) or the environment has broken its
+contract (a forbidden response, `C.EnvViolation`), which every `Lc`
+behaviour extending C's trace to that point refines (`Beh.Improves`:
+C's trace up to the undefined step, or up to and including the
+offending response, is a prefix of the `Lc` one). -/
 def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
-  | .pending f args hist _ _ _ _ :: _, ev => (E.contract f).allowed log args hist ev
   | [], ev => E.topLevel log ev
   | _, _ => True
 
@@ -224,17 +239,19 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs →
       CallStep log a k stk m (.call dst f sig args) none
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (.internal dst k a :: stk) m')
-  /-- A call of a function of the environment: its contract's
-  precondition, given the trace so far, holds (otherwise undefined), the
-  arguments become ABI values, what they reach is shared, and the
-  environment has control. The C semantics also checks the call against
+  /-- A call of a function of the environment: the arguments become ABI
+  values, what they reach is shared, and the environment has control.
+  The C semantics also checks the contract's precondition, at the
+  calling unit's edition (a call that violates it is undefined,
+  `C.CallStep.external` and `C.Step.callUB`, which every `Lc` behaviour
+  extending C's trace to the call refines, `Beh.Improves`), and checks the call against
   the environment's definition of `sym`, fixed for the execution by the
   first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
   types to check it with, so it neither checks nor records it (its
   memories keep the startup `extDefs`), and `Lower.correct` relates
   memories equal but for `extDefs`. The precondition sees the memory
-  without them (`C.Mem.envView`), as in C, so it cannot tell the two
-  apart. What `Lc` checks instead is the call's signature against every
+  without them (`C.Mem.envView`), so it cannot tell the two apart. What
+  `Lc` checks instead is the call's signature against every
   declaration of `sym` in the units (`ExtSigOK`, lane E6), which C's
   check implies (`Proof.Common.extSigOK_of_extCallOK`): otherwise the call
   is undefined (`callUB`). -/
@@ -242,7 +259,6 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →
-      (E.contract sym).pre log vs m.envView →
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis))
@@ -320,12 +336,11 @@ inductive Step : State → Option Event → State → Prop
   each `InstrStep` rule). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
-  | call {i k a stk m l s} : CallStep us E log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
+  | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
   /-- A call that cannot be made is undefined (`C.Step.callUB`): the
   callee is not a live function, its signature differs, an argument has
-  no value or is indeterminate, the contract's precondition fails, or the
-  parameters cannot be placed. -/
-  | callUB {i k a stk m} : Cfg.isCall i = true → (¬ ∃ l s, CallStep us E log a k stk m i l s) →
+  no value or is indeterminate, or the parameters cannot be placed. -/
+  | callUB {i k a stk m} : Cfg.isCall i = true → (¬ ∃ l s, CallStep us log a k stk m i l s) →
       Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A conditional branches on its condition's truth value (C11
   6.8.4.1p2, `C.truth`). -/
@@ -402,8 +417,7 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
-  | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
+  | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps E.imageArea ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
   | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
@@ -424,10 +438,9 @@ inductive Step : State → Option Event → State → Prop
   | envIdle {f args hist rt dst k a stk m} :
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
   /-- During an external call, the environment makes operations and keeps
-  control, as the call's contract allows; the call stays pending
-  (`C.Step.envStep`). -/
-  | envStep {f args hist rt dst k a stk m ops m₁} : (E.contract f).allowed log args hist (.envStep ops) →
-      m.EnvOps E.imageArea ops m₁ →
+  control; the call stays pending (`C.Step.envStep`, which also checks
+  the call's contract, its `allowed` clause at the call's edition). -/
+  | envStep {f args hist rt dst k a stk m ops m₁} : m.EnvOps E.imageArea ops m₁ →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst k a :: stk) m₁)
   | envBad {stk m ev} : EnvViolation us E log stk m ev → Step (.wait stk m) (some ev) .envWrong
