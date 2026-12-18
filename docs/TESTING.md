@@ -1146,7 +1146,7 @@ what each project waits for. At milestone 4:
 |---|---|---|
 | expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
 | zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
-| inih | the build: `-fvisibility=hidden` (its `gnu_symbol_visibility`) refused by the verified backend; under `-fsyntax-only`, `ini.c` is outside the slice | hidden visibility in the backend; structs, `for`, `const`, strings, attributes |
+| inih | the build: `ini.c` outside the slice (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | structs, `for`, `const`, strings, attributes |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and

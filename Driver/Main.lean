@@ -149,8 +149,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden p) with
     | .ok (obj, asm) =>
+      -- A hidden library or reserved name is refused (issue #245).
+      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
@@ -409,7 +411,8 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic },
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
+                                         hiddenDefault := o.codegen.hidden },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
