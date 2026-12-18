@@ -864,8 +864,9 @@ theorem sameObj_shared_amb_none (m m' : Mem) (a b c i j : Nat) (hab : a ≠ b) (
   · cases h; exact hab rfl
   · cases h; exact hab rfl
 
-/-- The two loads, threaded, and the comparison: neither ambiguity is
-resolved and both objects are alive, so `Mem.norm` keeps them, and
+/-- The two loads, threaded, and the memory premise of `Red.ptrRel`
+after its operands are evaluated: neither identifier has a recorded
+choice and both objects are alive, so `Mem.norm` keeps them, and
 `Mem.SameObj` relates them in no way. -/
 theorem boundary_two_loads (c : Nat → AByte)
     (hr : ∀ n, Mem.RevealFrags (qm true n c) (Mem.getBytes (pBlk c) 0 8) (qm true n c))
