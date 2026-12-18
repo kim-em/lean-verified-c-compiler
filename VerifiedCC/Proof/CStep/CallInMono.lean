@@ -21,11 +21,8 @@ namespace VerifiedCC.Proof.CStep
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-/-- A memory in which a call in with operations `ops` from `m` has its
-target judged: `m` itself (by `EnvViolation` when the operations are not
-permitted, and by `EnvRespOK`), or a memory after the operations (by
-`EnvViolation` otherwise, and by `Step.callIn`, `Step.callInVol` and
-`Step.callInUB`). -/
+/-- `m`, or a memory after the operations `ops` from `m`: for test
+premises that quantify over the memories a call in's rules may read. -/
 abbrev CallInMem (A : Nat → Prop) (m : Mem) (ops : List EnvOp) (m' : Mem) : Prop :=
   m' = m ∨ EnvOps A m ops m'
 
@@ -128,8 +125,9 @@ theorem funKeep_envOps {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : E
   | input _ ih => exact ih hw
 
 /-- **A call in's target before the environment's operations is one after
-them** (issue #487), when the target's block is not the environment's
-allocation. -/
+them** (issue #487), under `MInv` and when no block at the address is
+the environment's allocation (for the target's block alone, see
+`callInTarget_envOps_block`). -/
 theorem callInTarget_envOps {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops : List EnvOp} {fa u : Nat}
     {d : LeanCFrontend.Ast.FunctionDecl} {body : LeanCFrontend.Ast.FunctionBody}
     (hops : EnvOps A m ops m₁) (hw : MInv m)

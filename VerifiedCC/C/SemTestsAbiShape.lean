@@ -158,9 +158,10 @@ theorem callInUncovered_no_target (L : Linked) (E : EnvSpec) {stk m fa ops}
   · exact hops m₁ h₁ ⟨u, d, body, h⟩
 
 /-- **Nor when the operations are neither permitted nor a violation** (a
-read that disagrees with memory): as for every response, such a call in
-is impossible. -/
-theorem callInUncovered_impossible_ops (L : Linked) (E : EnvSpec) {stk m fa ops}
+read that disagrees with memory), even at an uncovered definition: as for
+every response, such a call in is impossible. -/
+theorem callInUncovered_impossible_ops (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
+    (_ht : CallInTarget L m fa u d body) (_hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
     (hnb : ¬ m.EnvBadOps E.imageArea ops) (hno : ∀ m₁, ¬ m.EnvOps E.imageArea ops m₁) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
   rintro (⟨-, hb⟩ | ⟨m₁, h, -⟩)

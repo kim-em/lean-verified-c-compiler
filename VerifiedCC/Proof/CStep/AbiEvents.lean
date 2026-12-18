@@ -68,13 +68,13 @@ not covered: `Step.callIn`, `Step.callInVol` and `Step.callInUB` need
 #487), and `Step.envPlaceUB` gets it from `EnvRespOK` (in the memory
 before them). -/
 theorem Step.callIn_covered {L E log stk m f args ops s} (h : Step L E log (.wait stk m) (some (.callIn f args ops)) s)
-    (hs : s ≠ .envWrong) : ∃ m' u d body, CallInTarget L m' f u d body ∧
+    (hs : s ≠ .envWrong) : ∃ m' u d body, (m' = m ∨ m.EnvOps E.imageArea ops m') ∧ CallInTarget L m' f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true := by
   cases h with
-  | callIn _ ht hc => exact ⟨_, _, _, _, ht, hc⟩
-  | callInVol _ ht hc => exact ⟨_, _, _, _, ht, hc⟩
-  | callInUB _ ht hc => exact ⟨_, _, _, _, ht, hc⟩
-  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact ⟨_, _, _, _, ht, hc⟩
+  | callIn _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
+  | callInVol _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
+  | callInUB _ ht hc hops => exact ⟨_, _, _, _, .inr hops, ht, hc⟩
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact ⟨_, _, _, _, .inl rfl, ht, hc⟩
   | envBad => exact absurd rfl hs
   | asmBad => exact absurd rfl hs
 

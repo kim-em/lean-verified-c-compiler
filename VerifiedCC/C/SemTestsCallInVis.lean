@@ -11,12 +11,14 @@ import VerifiedCC.Proof.CStep.CallInMono
 A call in's operations can make its callee callable: a read of a byte
 of a pointer's representation exposes the pointer (`ExposeFrags`), and
 the read's closure shares what is exposed (`ExposeClosure`, `Reachable`).
-So `Step.callIn`, `Step.callInVol`, `Step.callInUB` and `EnvViolation`
-judge the target in the memory after the operations.
+So `Step.callIn`, `Step.callInVol`, `Step.callInUB` judge the target in
+the memory after the operations; for `EnvViolation`'s arms, see
+`EnvViolation`.
 
-* **Nothing that stepped stops stepping** (`callIn_of_before`,
-  `callInVol_of_before`, `callInUB_of_before`): a target before the
-  operations is one after them (`callInTarget_envOps`).
+* **A target before the operations still steps** (`callIn_of_before`,
+  `callInVol_of_before`, `callInUB_of_before`; see their premises): a
+  target before the operations is one after them
+  (`callInTarget_envOps`).
 * **No operation takes the target away** (`free_callee_envWrong`): the
   only operation that clears a block's liveness is a free, of a block the
   environment allocated; the others never clear a flag, change an
@@ -26,7 +28,10 @@ judge the target in the memory after the operations.
   (no whole pointer for the closure to see), read by the environment in
   the call in's own operations, at top level. However the read's closure
   goes, the call in is no violation (`callIn_after_reads_ok`), and an
-  argument `f` does not take is impossible (`callIn_after_reads_arity`).
+  argument `f` does not take is no violation and has no step
+  (`callIn_after_reads_arity`). Its uncovered variant is the
+  environment's violation after the read, not before it
+  (`uncovered_after_reads`).
   Without the read it is the environment's violation
   (`callIn_no_read_envWrong`).
 -/
@@ -37,11 +42,11 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Proof.CStep
 
 variable (log : List Event)
 
-/-! ### Nothing that stepped stops stepping -/
+/-! ### A target before the operations still steps -/
 
 /-- **`Step.callIn` with its target judged before the operations**: such
-a call in still enters its callee, when the callee's block is not the
-environment's allocation. -/
+a call in still enters its callee, under `MInv` and when no block at the
+address is the environment's allocation (`callInTarget_envOps`). -/
 theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
     (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m f u d body)
@@ -95,8 +100,9 @@ def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := false, born := 0,
     died := none, shared := false, kind := .function (some 0) "f", owner := .unit, volatile := [] }
 /-- A buffer shared with the environment, at 128, holding the bytes of a
-pointer to `f` at stride 2 (`memcpy` of each byte, C17 6.2.6.1p4,
-7.24.2.1p2): no 8 consecutive bytes are the whole pointer (`WordReach`). -/
+pointer to `f` at stride 2 (a synthetic wait state; the units can copy a
+pointer's bytes one at a time, C17 6.2.6.1p4): no 8 consecutive bytes
+are the whole pointer (`WordReach`). -/
 def bufBlk : Block :=
   { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0) (j / 2) else .int 0,
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
@@ -111,7 +117,7 @@ and shared. -/
 def m₂ : Mem := mem { fBlk with exposed := true, shared := true }
 
 /-- **The environment cannot call `f` before reading**: `f` is not shared. -/
-theorem no_target_m₀ : ¬ ∃ u d body, CallInTarget LF m₀ 64 u d body := by
+theorem no_target_m₀ {L : Linked} : ¬ ∃ u d body, CallInTarget L m₀ 64 u d body := by
   rintro ⟨u, d, body, b, blk, x, hb, -, hsh, -, hk, -⟩
   by_cases h0 : b = 0
   · subst h0; simp only [m₀, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [fBlk] at hsh
@@ -194,10 +200,6 @@ theorem keeps_reveal {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Reveal m b m'
   | known => exact Keeps.refl m
   | fresh hb _ hn _ => exact keeps_update hb rfl rfl id fun a' h => by rw [hn] at h; cases h
 
-theorem keeps_expose {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Expose m b m' a) : Keeps m m' := by
-  cases h with
-  | mk hr hb => exact (keeps_reveal hr).trans (keeps_update hb rfl rfl (fun _ => rfl) fun _ h => h)
-
 theorem keeps_share {m m' : Mem} {b : BlockId} {a : Nat} (h : Mem.Share m b m' a) : Keeps m m' := by
   cases h with
   | mk hr hb => exact (keeps_reveal hr).trans (keeps_update hb rfl rfl (fun _ => rfl) fun _ h => h)
@@ -276,28 +278,64 @@ theorem callIn_after_reads_ok :
       obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht
       exact hno ⟨_, _, .nil⟩
 
-/-- **An argument `f` does not take is impossible after the read**, not
-the environment's violation: the shape rule is judged after the read,
-where the target is `f`, of no parameters. -/
+/-- **An argument `f` does not take is no violation after the read, and
+no step takes it**: the shape rule is judged after the read, where the
+target is `f`, of no parameters. -/
 theorem callIn_after_reads_arity (x : BitVec 32) :
-    ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64]) := by
-  rintro (⟨-, hb⟩ | ⟨m', hops, hsh, -⟩)
-  · cases hb with
-    | readBad h => exact h 1 bufBlk 128 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
-    | read _ h => cases h
-  · cases hops with
-    | read hr hn =>
-      cases hn
-      rcases hsh with hn | ⟨u, d, body, ht, -, hs⟩
-      · exact hn ⟨_, _, _, (read_target hr).1⟩
-      · obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht
-        cases hs
+    ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64]) ∧
+      ∀ s, ¬ Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [.mk 32 x] [.read 128 64])) s := by
+  have hnv : ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64]) := by
+    rintro (⟨-, hb⟩ | ⟨m', hops, hsh, -⟩)
+    · cases hb with
+      | readBad h => exact h 1 bufBlk 128 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+      | read _ h => cases h
+    · cases hops with
+      | read hr hn =>
+        cases hn
+        rcases hsh with hn | ⟨u, d, body, ht, -, hs⟩
+        · exact hn ⟨_, _, _, (read_target hr).1⟩
+        · obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht
+          cases hs
+  refine ⟨hnv, fun s h => ?_⟩
+  cases h with
+  | callIn _ ht _ hops hv =>
+    cases hops with | read hr hn => cases hn; obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht; cases hv
+  | callInVol _ ht _ hops hv =>
+    cases hops with | read hr hn => cases hn; obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht; cases hv
+  | callInUB _ ht _ hops hv =>
+    cases hops with | read hr hn => cases hn; obtain ⟨rfl, rfl⟩ := (read_target hr).2 _ _ _ ht; cases hv
+  | envBad h => exact hnv h
+  | envPlaceUB he _ _ _ hno =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he; exact hno ⟨_, .read read_shares .nil⟩
+  | asmBad h => cases h
 
 /-- **Without the read, the call in is the environment's violation**: no
 function may be called at 64 (`no_target_m₀`). -/
 theorem callIn_no_read_envWrong :
     Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [] [])) .envWrong :=
   .envBad (.inr ⟨m₀, .nil, .inl no_target_m₀, .inr (.inl no_target_m₀)⟩)
+
+/-! ### The uncovered variant -/
+
+def ldTy : QualType := .mk (.float .longDouble) {} none
+def pX : Param := ⟨{ name := "x", type := ldTy, align := 16, loc := default }, ldTy, false, none⟩
+def gBody : FunctionBody := { params := #[pX], locals := #[], body := .ret none }
+/-- `static void f(long double x) {}`: outside the ABI relation's domain
+(`DefCovered`). -/
+def gDecl : FunctionDecl := { fDecl with type := .mk voidTy [ldTy] false true, body := some gBody }
+def LG : Linked := { LF with units := [{ unitF with functions := #[gDecl] }] }
+
+/-- **A call in to the uncovered `f` whose own read makes it callable is
+the environment's violation** (`callInUncovered`, judged after the
+read); **without the read it is none**: there is no target. -/
+theorem uncovered_after_reads :
+    Step LG EnvSpec.any log (.wait [] m₀) (some (.callInUncovered 64 [.read 128 64])) .envWrong ∧
+      ¬ EnvViolation LG EnvSpec.any log [] m₀ (.callInUncovered 64 []) := by
+  refine ⟨.envBad (.inr ⟨m₂, .read read_shares .nil, 0, gDecl, gBody,
+    ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide⟩), ?_⟩
+  rintro (⟨⟨u, d, body, ht, -⟩, -⟩ | ⟨m', hops, u, d, body, ht, -⟩)
+  · exact no_target_m₀ ⟨u, d, body, ht⟩
+  · cases hops; exact no_target_m₀ ⟨u, d, body, ht⟩
 
 /-! ### No operation takes the target away -/
 

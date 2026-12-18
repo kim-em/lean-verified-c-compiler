@@ -17376,8 +17376,10 @@ MUTATIONS += [
     dict(id="c1-uncov-ops",
          what="EnvViolation.callInUncovered: a call in whose read disagrees with memory is a violation",
          file=C_STEP,
-         hunks=[("    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false\n  | ev@(.exit _ ops)",
-                 "    True\n  | ev@(.exit _ ops)")],
+         hunks=[("  | .callInUncovered f ops =>\n    ((∃",
+                 "  | .callInUncovered f ops =>\n"
+                 "    (∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∨\n"
+                 "    ((∃")],
          test=(C_TESTS_SHAPE, "callInUncovered_impossible_ops")),
     dict(id="c1-step-callin-covered",
          what="Step.callIn: a call in may enter a definition that is not covered",
@@ -18280,7 +18282,7 @@ MUTATIONS += [
                  "      hasVolParam body = false →")],
          test=(C_TESTS_CV, "callIn_after_reads")),
     dict(id="cv-envviol-target-before",
-         what="EnvViolation (callIn): no target is judged before the operations, so a callback the reads make callable is a violation",
+         what="EnvViolation (callIn): the no-target check uses the memory before the operations, so a callback the reads make callable is a violation",
          file=C_STEP,
          hunks=[("(¬ ContractOK L E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨",
                  "(¬ ContractOK L E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨")],
@@ -18291,6 +18293,12 @@ MUTATIONS += [
          hunks=[("      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧",
                  "      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m f args ∧")],
          test=(C_TESTS_CV, "callIn_after_reads_arity")),
+    dict(id="cv-uncov-target-before",
+         what="EnvViolation (callInUncovered): the target is judged before the operations, so an uncovered callee the reads make callable is no violation",
+         file=C_STEP,
+         hunks=[("      ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false\n  | ev@(.exit _ ops)",
+                 "      ∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false\n  | ev@(.exit _ ops)")],
+         test=(C_TESTS_CV, "uncovered_after_reads")),
 ]
 
 if __name__ == "__main__":
