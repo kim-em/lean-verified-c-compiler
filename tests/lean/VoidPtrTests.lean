@@ -371,7 +371,9 @@ theorem voidptr_outside : True := by
   -- union, or to an array (of arrays) of them, from a pointer to an object
   -- type other than (possibly qualified) `void` is refused exactly when
   -- the destination's alignment (from the unit's composite table) is
-  -- stricter than the source pointee's; an incomplete destination counts
+  -- stricter than the source pointee's as `Slice.srcAlign` estimates it
+  -- (1 where `objAlign` has no layout: an enumerated type, `long double`,
+  -- a conservative fallback); an incomplete destination counts
   -- as alignment 1 (as in `C.ptrAlign`), an incomplete source pointee as
   -- 1. A function pointer is refused by other checks, not this one.
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(char *c) { return (struct s *)c; }") ["slice.conv/align"]

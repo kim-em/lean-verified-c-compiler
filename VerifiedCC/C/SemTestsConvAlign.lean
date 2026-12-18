@@ -24,7 +24,8 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   `enum_conv_ub`);
 * an `aligned(16)` typedef of `int` (#418): `aligned_typedef_conv_ub`
   at address 4, `aligned_typedef_conv_ok` at 16, and from `void *`
-  unchecked, `aligned_typedef_void_ok`;
+  unchecked, `aligned_typedef_void_ok`; an `aligned` pointer declarator
+  (`aligned_ptr_conv`, at 8 and 16);
 * variable length arrays of structures, unions and enumerated types
   (#157 round 12): `vla_struct_conv_ub`, `vla_union_conv_ub`,
   `vla_enum_conv_ub`;
@@ -48,8 +49,8 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   (`qual_implicit_step`);
 * a revealed address decides, not the block's declared alignment
   (`red_revealed_conv_step`, `red_revealed_conv_no_step`), and the
-  aligned cast is not undefined, also after more revelations
-  (`red_revealed_conv_defined`);
+  aligned cast is not undefined in any memory with that block there,
+  also after more revelations (`red_revealed_conv_defined`);
 * a constructed redex evaluated in `staticCtx` of unit 1 (the context
   `StaticExprUB` uses) asks that unit's table (`static_struct_conv`; a
   redex test, not a test of `StaticExprUB`'s choice of unit);
@@ -237,6 +238,14 @@ theorem aligned_typedef_conv_ub (m' : Mem) (v : Val) : ¬ CharTo a16QT 4 m' v �
 theorem aligned_typedef_conv_ok : CharTo a16QT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 
+/-- `int * __attribute__((aligned(16)))`, the pointee of `(int *
+__attribute__((aligned(16))) *)p`: an `aligned` pointer declarator keeps
+16 on the pointer type, which a conversion to a pointer to it asks. -/
+def a16PQT : QualType := .mk (.pointer intTy) { align := 16 } none
+theorem aligned_ptr_conv (m' : Mem) (v : Val) :
+    ¬ CharTo a16PQT 8 m' v ∧ CharTo a16PQT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 /-- From `void *` the `aligned(16)` typedef's alignment is not checked
 either (`fromVoidPtr` comes first): `(A *)v` at address 4 converts. -/
 theorem aligned_typedef_void_ok :
@@ -355,12 +364,9 @@ theorem red_revealed_conv_step :
     simp only [Mem.locOf, h]
     decide))))
 
-/-- Revealing more addresses keeps block 0 of `revMem a` at `a`. -/
-theorem revMem_keep {a : Nat} {m₁ : Mem} (h : Mem.RevealMore (revMem a) m₁) :
-    m₁.blocks 0 = some (blk0 8 1 (.object true) .unit (some a) true) := by
-  suffices ∀ {m m₁ : Mem}, Mem.RevealMore m m₁ → ∀ {b blk}, m.blocks b = some blk → blk.addr.isSome = true →
-      m₁.blocks b = some blk from this h rfl rfl
-  intro m m₁ h
+/-- Revealing more addresses keeps a revealed block. -/
+theorem revealed_keep {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
+    ∀ {b blk}, m.blocks b = some blk → blk.addr.isSome = true → m₁.blocks b = some blk := by
   induction h with
   | refl => exact fun hb _ => hb
   | step hr _ ih =>
@@ -374,15 +380,17 @@ theorem revMem_keep {a : Nat} {m₁ : Mem} (h : Mem.RevealMore (revMem a) m₁) 
       · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
       · exact hb
 
-/-- At 4096 the aligned cast is not undefined either: it steps, and it
-steps in every memory that reveals more addresses (`RedUB.placed`), as
-block 0 stays at 4096. -/
-theorem red_revealed_conv_defined : ¬ RedWrong ctxCA (castB 0) (revMem 4096) := by
-  have hstep : ∀ m₁, Mem.RevealMore (revMem 4096) m₁ → ∃ r' m', Red ctxCA (castB 0) m₁ r' m' := fun m₁ hm =>
+/-- At 4096 the aligned cast is not undefined either, in any memory in
+which block 0 is revealed there, whatever other blocks, revealed or not,
+it has: it steps, and it steps in every memory that reveals more
+addresses (`RedUB.placed`), as block 0 stays at 4096. -/
+theorem red_revealed_conv_defined (m : Mem) (hm : m.blocks 0 = some (blk0 8 1 (.object true) .unit (some 4096) true)) :
+    ¬ RedWrong ctxCA (castB 0) m := by
+  have hstep : ∀ m₁, Mem.RevealMore m m₁ → ∃ r' m', Red ctxCA (castB 0) m₁ r' m' := fun m₁ hm₁ =>
     ⟨_, _, .conv (.ptrToPtr rfl (.inr (.inr (by
       simp only [Mem.norm]
       intro pl hc
-      have h := (hc.1 0 _ (revMem_keep hm)).2.2.2 4096 rfl
+      have h := (hc.1 0 _ (revealed_keep hm₁ hm rfl)).2.2.2 4096 rfl
       simp only [Mem.locOf, h]
       decide))))⟩
   rintro (⟨_, hno⟩ | hub)

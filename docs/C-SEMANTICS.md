@@ -482,10 +482,13 @@ conversion (`Conv.ptrToPtr`), for scalar and for structure, union and
 array pointees alike: for `struct S { int x; };`, in `char a[8]; void *v
 = a; int *p = v; struct S *s = (struct S *)p;` (and with `(unsigned
 *)p`), `a`'s block has alignment 1 and its address is unrevealed, so the
-conversion has no step and is undefined in every execution. In C17 its
-outcome depends on the placement: 6.3.2.3p7 makes it defined where `a`
-is placed at a multiple of 4 and undefined elsewhere (GCC guarantees
-neither for an 8-byte character array). <a id="c17-129"></a>*Less defined than C17 (6.3.2.3p7): blocking* the
+conversion has no step and is undefined in every execution. In C17 the
+outcome depends on the placement: where `a` is placed at a multiple of 4
+both conversions are defined (6.3.2.3p7), and elsewhere the program is
+already undefined at `int *p = v` (6.3.2.3p7, `c17-4`), which the model
+exempts (`fromVoidPtr`), so that the model's first undefined step there
+is the later cast (GCC guarantees neither placement for an 8-byte
+character array). The loss is of the aligned executions. <a id="c17-129"></a>*Less defined than C17 (6.3.2.3p7): blocking* the
 choice-oracle work: docs/design/CHOICE-ORACLE.md (#267's design; its
 Correctness.lean changes await ledger item 82) gives the mechanism, a
 placement record that keeps the aligned executions, and
@@ -1263,9 +1266,14 @@ on the pointee type (`Quals.align`, none for a plain `struct opaque *`:
 (`Conv.castPtr`), a null pointer constant's conversion and an implicit
 qualifier-only conversion at a comparison (`Red.convQualImplicit`)
 check none, as for every pointer type. `Red.member` checks none of the
-structure (only that it fits in a live object from the pointer): an
-access through a member checks the accessed member's own alignment at
-the address it is at (`Mem.Aligned`), which is what the access needs. A
+structure (only that it fits in a live object from the pointer): a
+use of the member checks the alignment of what it uses, at the address
+it is at (`Mem.Aligned`): a scalar load or store its type's (`accessOf`,
+the scalar type's alignment, not a GNU `aligned` typedef's kept
+`Quals.align`), a whole-aggregate one the aggregate's (`objAlign`), a
+bit-field its storage unit's (alignment 1, *Bit-fields*), and an array
+member's decay the array's (`decayExtent`, `rowAlign`: for `struct S {
+int a[2]; }`, `(void)(p->a)` at an address 2 modulo 4 is undefined). A
 misaligned structure pointer that reaches a member access without a
 checked conversion (from `void *`, from an integer, from reinterpreted
 bytes, or from the environment) is therefore not undefined by itself:
@@ -1291,8 +1299,9 @@ round trip of a misaligned pointer to the type included, is undefined
 in C17 by 6.3.2.3p7, and the model, which gives the equal pointer of
 6.3.2.3p1, is more defined there);
 for every route, `Red.member` checks the designator and its extent, not
-the structure's alignment, and only a later access through the member
-checks the member's alignment (`&p->x` makes none), so the missing
+the structure's alignment, and only a later use of the member checks an
+alignment, that of what it uses (an access, or an array member's decay;
+`&p->x` makes none), so the missing
 aggregate check is also at the `->`, which designates a structure through a pointer that is not validly aligned for it, 6.5.2.3p4 and 6.5.3.2p4 with its footnote). <a id="c17-16"></a>*More defined than C17 (6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
 
 **Incomplete pointees.** A conversion to a pointer to an incomplete
@@ -1318,7 +1327,7 @@ compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
 where it is defined. Where the pointer is then used as the completed
 type, a checked conversion uses the acting unit's table, a whole-aggregate
 access checks the aggregate's alignment (`objAlign`), and a member access
-follows the member rule above. <a id="c17-128"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a member access checks only the member's.
+follows the member rule above. <a id="c17-128"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a use of a member checks only what it uses (*Alignment checks*).
 
 **Across units.** Structure and union types of two units are compared
 member by member through their tables (`Linked.CompatTy`, `CompMatch`;
@@ -10315,7 +10324,7 @@ that will read the fields, with their further values, come later
 | [Structures and unions](#c17-14) | 6.5.6p8, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
 | [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
-| [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a member access checks only the member's |
+| [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a use of a member checks only what it uses |
 | [Arrays of arrays](#c17-17) | 6.5.6p8, p9, 6.5.8p5, J.2 | assuming that an index, a pointer difference or a relational comparison stays within one row (dependence analysis that interchanges or vectorises loops over `a[i][j]`, or treating `&a[1][0] - &a[0][0]` or `&a[0][0] < &a[1][0]` as undefined) |
 | [Arrays of arrays](#c17-18) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
 | [Arrays of arrays](#c17-19) | 6.3.2.1p3 | treating a path as unreachable because it indexes or passes a `register` array |

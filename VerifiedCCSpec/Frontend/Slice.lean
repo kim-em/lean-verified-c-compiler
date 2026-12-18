@@ -2470,7 +2470,10 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
 the larger of its kept `Quals.align` and its object alignment with the
 unit's table (`C.objAlign`), which defaults to 1 for an incomplete
 structure or union, an array of unknown length, `void` and the types
-without one there (conservative: `checkCompCast` refuses more). -/
+without one there: enumerated types, `long double` and the complex types
+the frontend alone lays out, which the message then reports at 1, an
+estimate, not their alignment (conservative: `checkCompCast` refuses
+more; other checks refuse such pointers too). -/
 def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
   max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
 

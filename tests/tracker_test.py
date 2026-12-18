@@ -263,6 +263,13 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "void-ptr")
+# The alignment rule's match phrase is the one Slice.checkCompCast emits.
+with open(os.path.join(ROOT, "VerifiedCCSpec/Frontend/Slice.lean")) as f_:
+    slice_src = f_.read()
+check("classify: the alignment rule's match phrase is in Slice.checkCompCast's message",
+      "to a structure or union of a stricter alignment" in slice_src
+      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
+              for r in rules))
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 the catch-all. The intake tests in
