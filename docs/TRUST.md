@@ -1844,7 +1844,13 @@ at its link addresses, together with the reader's PIE rules
   not bias relocations, which may lie only outside our pieces and which
   `dataByteAt` does not apply, and `.dynamic`) keep the non-PIE
   assumptions: mapped, with the environment's contents (#169's
-  seventeenth review).
+  seventeenth review). Trusted premise (as for a shared object, *Shared
+  objects*; not a hypothesis of the theorems): our pieces and the
+  relocation records the loader has yet to apply are preserved until
+  the modelled start, apart from the loader's own relocation writes,
+  with the mappings and permissions the loader set up still in place
+  then (a dependency's IFUNC resolver runs during the executable's
+  relocation, and could change them).
 - **What is proved, not trusted**: given those facts, a passing check
   gives the facts `PieTransfer.AtBias` lists at every `β` that `BiasOk`
   admits (`PieTransfer.checkFile_nil_at`), for the linked program placed
