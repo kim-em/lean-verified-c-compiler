@@ -35,7 +35,12 @@ divergence.
 The premise is stated for any LTS, given a depth of each state (the
 number of frames: a pending operation is the frame at its depth) and
 which states are the environment's turns, so that the C semantics and
-the target state it with the same definition.
+the target state it with the same definition. The reading above needs
+a stack discipline, which the C rules have, and a target stating it must
+have too: an operation's completion drops the depth below its frame
+before another operation can take a turn at that depth (a fresh
+operation at the same depth after a return is a new frame, reached only
+after the drop).
 -/
 
 namespace VerifiedCC.Sem

@@ -9959,8 +9959,9 @@ are about the open semantics `openLTS` in an environment `E`.
 
 * **The invocation.** A call in pushes no frame: the callee runs on
   the waiting stack, and its `retOut` returns to it. So a call's extent
-  is read off the trace: `invDepth` counts the open invocations (each
-  `callIn` opens one, each `retOut` closes the innermost), and
+  is read off the trace: `invDepth` counts the invocations open inside
+  the one the trace follows the entry of, not counting it (each `callIn`
+  opens one, each `retOut` closes the innermost), and
   `InCall t` says that no `retOut` in `t` closes the entry. Callbacks
   during the call, into the same function too, are inside it.
 * **A specification** (`CallSpec`) is a precondition on the entry
@@ -9972,7 +9973,9 @@ are about the open semantics `openLTS` in an environment `E`.
   invocation's trace up to them. Memory is seen as a contract's
   precondition sees it (`Mem.envView`, private blocks included; the
   response checks, `Contract.allowed`, see none).
-* **`CallInTotal`**, from a waiting configuration: no execution of the
+* **`CallInTotal`**, from a waiting configuration whose top frame is no
+  internal one (with one, the callee could return into it with no
+  `retOut`): no execution of the
   call reaches undefined behaviour (the entry's `callInUB` included) or
   a stuck state, its return meets `post`, an `exit` or `abort` meets
   `ends`, a trap meets `trap`, all with no progress premise; and no
@@ -9992,10 +9995,12 @@ are about the open semantics `openLTS` in an environment `E`.
   units leaves its pending operation no further turn, so its divergence
   is the units'. The depth of a state is the length of its stack
   (`State.depth`), its turns the waiting states (`State.IsWait`).
-* **`CImplementsFrom L E Inv sym spec`**: every call in that starts
-  `sym`'s one definition, and no other (`SymAddr`), from a waiting
-  configuration whose top frame is no internal one (`CallerStack`),
-  whose memory after the call's operations satisfies `Inv`, whose
+* **`CImplementsFrom L E Inv sym spec`**: every call in at an address
+  where `sym`'s one definition is the only eligible target (`SymAddr`;
+  coverage, decoding, the operations and the contract are checked after
+  it), from a waiting configuration whose top frame is no internal one
+  (`CallerStack`), every outcome of whose call operations satisfies
+  `Inv`, whose
   response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition, every decoding of the
@@ -10014,12 +10019,13 @@ are about the open semantics `openLTS` in an environment `E`.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
-  have no step: `retOut` shares what the result reaches
-  (`ExposeClosure`, over the live blocks the environment and the result
-  reach, transitively, after the callee's scopes are freed), and sharing
-  a block needs a placement for it; where it holds of that memory, only
-  the blocks the result newly reaches are left to share (the call itself
-  may break it before, by exposing a private block). The
+  have no step: `retOut` converts the result (`ToAbiRet`, which exposes
+  a pointer result's block), frees the callee's scopes, then shares the
+  live blocks the environment and the result reach, transitively
+  (`ExposeClosure`), and sharing a block needs a placement for it; where
+  it holds of the memory the closure starts from, nothing is left to
+  share for a result that is no pointer (the call itself may break it
+  before, by exposing a private block). The
   semantics keeps it (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`): at
   startup (`startupEstablishes_envClosed`), and at every waiting state
   reachable from startup where a callback is admissible. A step that

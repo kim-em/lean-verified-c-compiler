@@ -42,7 +42,9 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
 * a trap and a process end the specification rules out are rejected:
   `t_trap_rejected` (`__builtin_trap();`: `CallInTotal.trap`),
   `x_halt_rejected` (the environment exits during an `asm` block, and
-  the specification allows every outcome but that: `CallInTotal.halt`).
+  the specification allows every outcome but that: `CallInTotal.halt`),
+  both stated of `CallInTotal` at the configuration their runs start
+  from.
 
 Callbacks, executions with environment turns, specifications that
 observe the entry, memory and trace, and undefined behaviour at entry
@@ -142,10 +144,6 @@ theorem hMem_closed : Mem.EnvClosed hMem := fun _ _ _ hb => by obtain ⟨rfl, rf
 theorem h_def : LH.funDefIn 0 "h" = some (hF, hBody) := rfl
 
 theorem h_sym_addr : SymAddr LH hMem hSym 64 := fn_symAddr rfl h_def rfl
-
-/-- A call in at 64 in `hMem` calls `h`. -/
-theorem h_target {u d body} (ht : CallInTarget LH hMem 64 u d body) : u = 0 ∧ d = hF ∧ body = hBody :=
-  fn_target h_def ht
 
 theorem h_admits : CallAdmits LH EnvSpec.any hMem 64 [] [] := fn_admits h_def rfl
 
@@ -345,7 +343,6 @@ theorem target_LH {m fa u d body} (h : CallInTarget LH m fa u d body) : u = 0 �
 theorem no_step_trapped {E log l s'} (h : Step LH E log .trapped l s') : False := by cases h
 theorem no_step_envWrong {E log l s'} (h : Step LH E log .envWrong l s') : False := by cases h
 theorem no_step_halted {E log l s'} (h : Step LH E log .halted l s') : False := by cases h
-theorem no_step_wrong {E log l s'} (h : Step LH E log .wrong l s') : False := by cases h
 
 theorem stepWaitSilent {E log stk m s'} (h : Step LH E log (.wait stk m) none s') :
     s' = .wait stk m ∨ s' = .trapped := by
@@ -773,8 +770,9 @@ theorem flagSet_closed : Mem.EnvClosed flagSet := fun b blk _ hb => by
     · rfl
     · exact absurd rfl h1
 
-/-- A specification only for the calls whose operations write 1 at 128
-over block 1's byte 0, asking for 8. -/
+/-- A specification for the calls whose operations write 1 at 128 and
+whose block 1's byte is 0, asking for 8. (In `hMem2 flagBlk` the write
+is to block 1; in other memories it may be to another block.) -/
 def flagSpec : CallSpec where
   pre e := e.ops = [.write 128 1] ∧ ∃ blk, e.mem.blocks 1 = some blk ∧ blk.contents 0 = .int 0
   post _ r _ _ := r = some (.mk 32 8)
@@ -782,10 +780,11 @@ def flagSpec : CallSpec where
   trap _ _ := False
 
 /-- **The invariant is assumed after the call's operations**
-(`CImplementsFrom`): the only calls `flagSpec` is about start with block
-1's byte 0, so `FlagOne` fails before their operations; they write 1 to
-it, so it holds after them, the calls are admitted, and `h`, which
-returns 7, does not meet `flagSpec` there. -/
+(`CImplementsFrom`): every call `flagSpec` is about starts with block
+1's byte 0, so `FlagOne` fails before its operations; from
+`hMem2 flagBlk`, the operations write 1 to it, so `FlagOne` holds after
+them, the call is admitted, and `h`, which returns 7, does not meet
+`flagSpec` there. -/
 theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym flagSpec := by
   intro hI
   obtain ⟨hT, -⟩ := hI [] (hMem2 flagBlk) [] 64 [] [.write 128 1] trivial (fun _ h => flag_write_inv h)
@@ -1005,13 +1004,11 @@ theorem t_runs :
     ⟨SemTestsR1.trap_steps _ LT .any _ _ _ _ _ _, by simp⟩
   simpa using Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (.refl _))))
 
-/-- **A trap the specification rules out is rejected** (`CallInTotal.trap`). -/
-theorem t_trap_rejected : ¬ CImplements LT EnvSpec.any ⟨none, "t"⟩ (retSpec seven) := by
-  intro hI
-  obtain ⟨hT, -⟩ := hI [] (fnMem "t") [] 64 [] [] trivial (fun _ h => by cases h; exact fnMem_closed _)
-    (fn_symAddr (d := tF) (body := tBody) rfl rfl rfl) trivial trivial
-    (fn_admits (d := tF) (body := tBody) rfl rfl)
-  exact hT.trap [] _ t_runs (by simp [InCall, invDepth]) rfl
+/-- **A trap the specification rules out is rejected** (`CallInTotal.trap`),
+at the configuration `t_runs` starts from (the call's only outcome is
+the trap). -/
+theorem t_trap_rejected : ¬ CallInTotal LT EnvSpec.any (retSpec seven) [] (fnMem "t") [] 64 [] [] := fun hT =>
+  hT.trap [] _ t_runs (by simp [InCall, invDepth]) rfl
 
 theorem x_runs :
     Star (openLTS LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo [], .exit 0 []]
@@ -1042,13 +1039,12 @@ def noHaltSpec : CallSpec where
   trap _ _ := True
 
 /-- **A process end the specification rules out is rejected**
-(`CallInTotal.halt`): during `x`'s block, the environment exits. -/
-theorem x_halt_rejected : ¬ CImplements LX EnvSpec.any ⟨none, "x"⟩ noHaltSpec := by
-  intro hI
-  obtain ⟨hT, -⟩ := hI [] (fnMem "x") [] 64 [] [] trivial (fun _ h => by cases h; exact fnMem_closed _)
-    (fn_symAddr (d := xF) (body := xBody) rfl rfl rfl) trivial trivial
-    (fn_admits (d := xF) (body := xBody) rfl rfl)
-  exact hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
+(`CallInTotal.halt`): during `x`'s block, the environment exits. Stated
+at the configuration `x_runs` starts from, where `noHaltSpec` allows
+every other outcome (in another memory the block could have no step:
+`asmS0` needs every live block placed). -/
+theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
+  hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
 
 /-! ### A yield
 
