@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsCallSpec
 import VerifiedCC.C.SemTestsCallSpecInv
+import VerifiedCC.C.SemTestsMInv
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.C.SemTestsBuiltins2
@@ -351,6 +352,9 @@ import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
+import VerifiedCC.Proof.CStep.CallInMono
+import VerifiedCC.C.SemTestsCallInMem
+import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed

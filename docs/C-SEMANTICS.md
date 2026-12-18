@@ -7163,7 +7163,9 @@ environment has control (`State.wait`), it may:
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call (`CallInTarget`: the shared live
   function block revealed at `fa`; two units' `static` functions of one
-  name are two addresses, `callIn_by_address`). The definition
+  name are two addresses, `callIn_by_address`; for the memory it is
+  judged in, see `EnvViolation`, `EnvRespOK` and `Step.callIn`, issue
+  #487). The definition
   must not be variadic; a K&R definition may be called, its arguments
   read with the types it receives (the promoted ones, `Param.incoming`),
   which is how a caller with a matching prototype passes them (a foreign
@@ -10065,7 +10067,8 @@ are about the open semantics `openLTS` in an environment `E`.
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
   invocation's trace up to them. Memory is seen as a contract's
   precondition sees it (`Mem.envView`, private blocks included; the
-  response checks, `Contract.allowed`, see none).
+  response checks, `Contract.allowed`, receive no `Mem` argument,
+  though they may see a `retOut`'s snapshot in the trace).
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the
@@ -10095,7 +10098,10 @@ are about the open semantics `openLTS` in an environment `E`.
   is the units'. The depth of a state is the length of its stack
   (`State.depth`), its turns the waiting states (`State.IsWait`).
 * **`CImplementsFrom L E Inv sym spec`**: every call in at an address
-  where `sym`'s one definition is the only eligible target (`SymAddr`, a
+  where `sym`'s one definition is the only eligible target in every
+  outcome of the call's operations (`SymAddr`: the `callIn` steps judge
+  the target after the operations, #487, so a callback the reads make
+  callable is covered; a
   premise, not a step's check: `CallInTarget` selects the candidates,
   and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
@@ -10107,15 +10113,16 @@ are about the open semantics `openLTS` in an environment `E`.
   outcome of whose call operations
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
-  `CallAdmits` (for a covered definition, every decoding of the
+  `CallAdmits` (for a covered definition that is a target after the
+  call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
   parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
-  `Step.callInUB` decode in; it differs from the memory before them,
-  since the operations change what binds (`p_admits_alloc`: before the
-  environment's allocation no placement fits the parameter block, after
-  it one does), and the
-  `OfAbiList` derivation may not exist (an invalid `_Bool`, a missing
-  argument, a pointer encoding with no unique candidate); `pre`, `CallAdmits` and `Inv` are
+  `Step.callInUB` decode in: the operations' outcome, which is the
+  memory before them when they change nothing and can differ from it,
+  since the operations can change what binds (`p_admits_alloc`: before
+  the environment's allocation no placement fits the parameter block,
+  after it one does); the `OfAbiList` derivation may not exist (an
+  invalid `_Bool`, a missing argument); `pre`, `CallAdmits` and `Inv` are
   hypotheses the contract need not enforce), is `CallInTotal`, and
   re-establishes `Inv` (`KeepsInv`): at each event inside the call
   (nested callbacks' included) where control passes to the environment

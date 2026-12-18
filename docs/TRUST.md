@@ -885,7 +885,10 @@ are written to be read.
     and `retOut` (`invDepth`, `InCall`): a call in pushes no frame;
   - the call is the symbol's: `SymAddr` asks that the symbol have one
     definition, that it be a call-in target at the address
-    (`CallInTarget`), and that it be the only definition eligible there
+    (`CallInTarget`) in every outcome of the call's operations (the
+    `callIn` steps judge the target after them, #487), and that it be
+    the only
+    definition eligible there
     (in an arbitrary memory another function's callable block may be at
     the address too); it is a premise of `CImplementsFrom`, not a
     step's check (`CallInTarget` selects the candidates, and
@@ -1101,7 +1104,8 @@ its boundary assumes of the other code in the process:
   no function may be called (`CallInTarget` fails: the middle of a
   function, or a static function's address the environment never saw)
   is the environment's violation with any arguments, as before decision
-  50. This is the case "call-in at a non-exported entry; removed by C2
+  50 (for the memory the target is judged in, see `EnvViolation`'s
+  arms, issue #487). This is the case "call-in at a non-exported entry; removed by C2
   via AbiMatch": the trusted `Open.entriesOf` still offers static
   functions as entries, and until `AbiMatch` relates machine call ins
   to C events, this excused violation is how such a call in is matched.
