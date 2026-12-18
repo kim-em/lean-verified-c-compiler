@@ -78,10 +78,16 @@ implementation-defined choices, docs/PROFILE.md), ends with
 
 (or *forbids no optimisation* (<why>)), and the less-defined part of
 an inventoried entry names the tested intake refusal that keeps such
-programs out, or a blocking follow-up refusal PR (decision 72: "*Less
-defined than C17 (clause): kept out by*" or "*: blocking*"). The section
-*The profile and its costs* lists every entry of both directions in a
-table, with its anchor (`c17-N`): the tagged entries are in one place,
+programs out, or a blocking follow-up refusal PR, or, for a case no
+syntactic refusal short of refusing common programs keeps out, says it
+is not yet kept out (decision 72: "*Less defined than C17 (clause):
+kept out by*", "*: blocking*" or "*: not yet kept out*", the last
+listed under docs/C-SEMANTICS.md's *Not yet kept out*). The section
+*The profile and its costs* lists every anchored entry (`c17-N`) of
+both directions in a table, and indexes a selection of the less-defined
+parts tagged without an anchor (the in-place sentences are the
+inventory, as far as the decision-72 audit has tagged it; *Open for the
+inventory*, section 9): the tagged entries are in one place,
 beside the links to *Restrictions of the supported domain* and *Known
 imprecisions*. Later PRs of this task update the entries
 and rows they change, and give a new entry the next free anchor number.
@@ -1218,11 +1224,24 @@ and an `IntToPtr` rule for addresses several exposed literals cover.
 stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
-**Blocking refusal follow-ups** (decision 72): a driver test that
-`lean-cc` refuses `__atomic_is_lock_free` in source during elaboration,
-before folding,
-for c17-69's folded lock-free query, in the decision-72 audit PR (#279,
-open; its branch has `tests/intake/reject/atomic-lock-free.c`).
+**Blocking refusal follow-ups** (decision 72): none open. The driver test
+for c17-69's folded lock-free query landed with the decision-72 audit
+(PR #279: tests/intake/reject/atomic-lock-free.c, refused by
+`profile.atomics`: the diagnostic is recorded during elaboration,
+before the fold, and the driver rejects the elaboration's result, so the
+folded program never reaches the slice).
+
+**Open, not yet kept out** (decision 72: cases no syntactic refusal
+short of refusing common programs keeps out, each waiting for a ruling
+or its agreed fix;
+docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
+*The profile and its costs*' less-defined table): among them a
+`__builtin_memcpy` through a pointer read from an object or returned by
+a call, aimed past a member of a
+structure or union holding a pointer (the direct forms are
+`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
+byte, member and union views through converted pointers
+(#440).
 
 - planned (milestone 10, #149): the profile's other stated restrictions
   (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to an automatic object
