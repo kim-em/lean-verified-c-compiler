@@ -17962,8 +17962,8 @@ MUTATIONS += [
 ]
 
 # Milestone 6, PIC PR 4b: a shared object's relocation rules (Target/Elf.lean),
-# its slots on the PT_GNU_RELRO pages, its loader metadata there or in an
-# initially read-only segment, and its initialiser and
+# its slots on the PT_GNU_RELRO pages, its loader metadata there or on no
+# writable load's pages, and its initialiser and
 # finaliser targets (Target/ImageCheck.lean; docs/design/CODE-MODELS.md, section 10).
 # At least one mutation per rule, `Elf.File.BiasOk` (a Prop, which PieTransfer's proof
 # uses) included: ImageTests.shared_bias_ok decides it (docs/design/MUTATIONS.md).
@@ -18167,7 +18167,7 @@ MUTATIONS += [
                  '  slots ++ (tables ++ dynSeg).filterMap fun (nm, lo, hi) =>')],
          test=(IMGTESTS, 'shared_meta')),
     dict(id='sb-meta-arrays-empty',
-         what='sharedLoadProblems: an empty initialiser table is loader metadata too',
+         what='sharedLoadProblems: an empty initialiser or finaliser table is loader metadata too',
          file=IMGCHECK,
          hunks=[('    | some a, some n => if n > 0 then some (nm, a, a + n) else none',
                  '    | some a, some n => some (nm, a, a + n)')],

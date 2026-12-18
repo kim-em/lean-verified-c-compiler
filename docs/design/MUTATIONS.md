@@ -4505,7 +4505,7 @@ covered by the Lean tests alone.
 | `sb-meta-dynamic` | Target/ImageCheck | sharedLoadProblems: the dynamic section is not loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-meta-dynseg` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC is not loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-meta-arrays` | Target/ImageCheck | sharedLoadProblems: the initialiser and finaliser tables are not loader metadata | Target/ImageTests `shared_meta` | |
-| `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser table is loader metadata too | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser or finaliser table is loader metadata too | Target/ImageTests `shared_meta` | |
 | `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
 | `sb-init-code-alloc` | Target/ImageCheck | initFiniProblems: an executable section need not be allocated to hold a target | Target/ImageTests `shared_init_fini` | |
 | `sb-meta-empty-load` | Target/ImageCheck | sharedLoadProblems: an empty writable load maps no page, even at an unaligned address | Target/ImageTests `shared_meta` | |

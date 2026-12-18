@@ -1468,8 +1468,9 @@ def selfObjects : Std.HashMap Nat Symbol := Id.run do
 def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :=
   if r.type != 1 then none else selves[r.sym]?
 
-/-- **The bias relocations of a PIE**, `(r_offset, v)`: those whose
-8-byte field the loader writes as `β + v` (trusted, docs/TRUST.md, *The
+/-- **The bias relocations of a PIE**, `(r_offset, v)`: those the
+checker models as bias relocations, whose 8-byte field the loader writes
+as `β + v` (trusted, docs/TRUST.md, *The
 dynamic loader*). Every `R_X86_64_RELATIVE` (`v = r_addend`, no symbol
 lookup, whatever `v` points at) and, in a PIE that is not a shared
 object, every `R_X86_64_64` for which `selfObjectIn` finds a qualifying
@@ -1511,7 +1512,8 @@ does not honour a larger `p_align` there; docs/TRUST.md, *The dynamic
 loader*; docs/design/CODE-MODELS.md, section 10). -/
 def biasAlign : Nat := if f.isShared then 4096 else f.loadAlign
 
-/-- **The biases the loader may load the file at** (trusted,
+/-- **The biases the transfer covers**: the alignment and address bound
+it uses, not which bias the loader picks (trusted,
 docs/TRUST.md, *The dynamic loader* and *Shared objects*): a multiple of
 `biasAlign`, with every loadable segment, page-rounded, still ending at
 most at `2 ^ 47`. For a PIE, `biasAlign` is `loadAlign` (Linux 5.10 on,
@@ -2414,7 +2416,7 @@ addresses, `RawSection.withBias`) moved by a bias `β` that
 `File.BiasOk` admits, with the field of each bias relocation `(o, v)`
 (`File.biasRelocs`) holding the 8 little-endian bytes of `β + v`. What
 is trusted of them (docs/TRUST.md): in the state after relocation and
-before any initialiser runs, our pieces hold these bytes at `a + β`
+before any initialiser of this load runs, our pieces hold these bytes at `a + β`
 (under the pre-start premises there; that relocations write none of our code bytes is the image check's).
 Foreign bytes are not stated: the symbolic relocations' fields,
 `.dynamic` and foreign data the loader or foreign code may write are

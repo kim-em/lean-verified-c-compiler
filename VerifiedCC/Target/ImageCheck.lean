@@ -1107,8 +1107,8 @@ def sharedLoadProblems (f : Elf.File) : List Problem :=
 
 /-- **A shared object's initialisers and finalisers are foreign code**
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10). `ld.so` calls
-`DT_INIT`, each entry of `DT_INIT_ARRAY`, and at unload or at normal
-process exit `DT_FINI_ARRAY`'s entries and `DT_FINI`, as loader
+`DT_INIT`, each entry of `DT_INIT_ARRAY`, and when it finalises the
+object (at unload, or through `exit`) `DT_FINI_ARRAY`'s entries and `DT_FINI`, as loader
 callbacks, not calls in, so the checker requires none to be our code:
 each target is in an allocated executable section with file contents
 and outside our pieces. A tag's target is its value (glibc adds the

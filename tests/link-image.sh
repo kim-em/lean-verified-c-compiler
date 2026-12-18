@@ -1081,6 +1081,8 @@ readelf() { LC_ALL=C command readelf "$@"; }
 # or --syms) of SO.so to OUT, or fails.
 sosyms() { readelf -W "$2" "$so/$1.so" > "$3" 2>"$so/readelf-err" || { fail "shared object: readelf $2 $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
 premise() { local what=$1; shift; if "$@"; then return 0; else fail "shared object: fixture premise: $what"; return 1; fi; }
+# A and B differ: cmp's difference status exactly (an error is not a difference).
+differs() { local r; cmp -s -- "$1" "$2"; r=$?; [ "$r" -eq 1 ]; }
 # NAME is no word of FILE: grep's no-match status exactly (an error is not absence).
 absent() { local r; grep -qw -- "$1" "$2"; r=$?; [ "$r" -eq 1 ]; }
 # The value, size, binding, type and section index of the first symbol
@@ -1237,7 +1239,9 @@ if solink ptr ptr $B && relocs ptr && premise "ptr.so: a R_X86_64_RELATIVE at p 
   # The loader writes the bias plus the addend: the file's word is not
   # read (0 there passes), and another addend is refused.
   pn=$(ptrname ptr p)
-  if python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err"; then
+  if python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err" \
+    && premise "ptrword.so: its bytes differ from ptr.so's" differs "$so/ptr.so" "$so/ptrword.so" \
+    && relocs ptrword && premise "ptrword.so: the R_X86_64_RELATIVE at p kept" relative_at ptrword; then
     acceptedso "our relative word's file bytes changed, its addend kept" ptrword ptr && ptrword_ok=1
   else fail "shared object: fixture ptrword: $(head -3 "$so/corrupt-err")"; fi
   python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptraddend.so" reladdat .rela.dyn "$pn" 4 2>"$so/corrupt-err" \
@@ -1421,6 +1425,10 @@ if [ -e "$so/plain.so" ]; then
         "$cc" --check-image="$so/tag$t.so" --loader-only
     else fail "shared object: fixture tag$t: $(head -3 "$so/corrupt-err")"; fi
   done
+  # A second DT_INIT past the terminator is not read: it passes.
+  if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tagpad.so" dynpad 12 "0x$(symhex plain twice)" 2>"$so/corrupt-err"; then
+    acceptso "a DT_INIT past the DT_NULL terminator (not read)" tagpad lib
+  else fail "shared object: fixture tagpad: $(head -3 "$so/corrupt-err")"; fi
   # DT_INIT_ARRAYSZ made a DT_DEBUG: the table without its size tag is
   # the full check's refusal, not the reader's or the loader's view's.
   if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/initnosz.so" retag 27 21 2>"$so/corrupt-err"; then

@@ -2073,15 +2073,22 @@ theorem shared_init_fini : True := by
       expectEq (soInitWhy (soInitF [(t, 0x401000), (tsz, 8)])) (soInitMsg nm "the table at 0x401000 meets our pieces")
       expectEq (soInitWhy (soInitF [(t, 0x3000)])) (soInitMsg nm "a table without its size tag, or a size tag without its table")
       expectEq (soInitWhy (soInitF [(tsz, 8)])) (soInitMsg nm "a table without its size tag, or a size tag without its table")
+      expectEq (soInitWhy (soInitF [(tsz, 0)])) (soInitMsg nm "a table without its size tag, or a size tag without its table")
+      -- A table at address 0 is a table: with its size, and without.
+      expectEq (soInitWhy (soInitF [(t, 0), (tsz, 8)])) (soInitMsg nm "the table at 0x0 of 8 bytes is not inside one allocated section with file contents")
+      expectEq (soInitWhy (soInitF [(t, 0)])) (soInitMsg nm "a table without its size tag, or a size tag without its table")
       expectEq (soInitWhy (soInitF [(t, 0x9000), (tsz, 0)])) []
       -- A table inside its section but not at its start passes; one
       -- crossing from one section into the next is refused.
       expectEq (soInitWhy (soInitF [(t, 0x3008), (tsz, 8)] [(0x3008, 0x401010)])) []
       expectEq (soInitWhy (soInitF [(t, 0x2ff8), (tsz, 16)] [(0x2ff8, 0x401010), (0x3000, 0x401010)] (more := [soInitBeforeSec])))
         (soInitMsg nm "the table at 0x2ff8 of 16 bytes is not inside one allocated section with file contents")
-  -- The full check's `dynamicProblems` runs it.
+  -- The full check's `dynamicProblems` runs it, also for `DT_FINI` alone
+  -- in a file with no dynamic relocation.
   run_tac (expectEq (((dynamicProblems (soInitF [(12, 0x401000)]) fixtureL).map toString).filter (·.startsWith "the shared object's"))
     (soInitMsg "DT_INIT" "its target 0x401000 is in our pieces"))
+  run_tac (expectEq (((dynamicProblems { soInitF [(13, 0x401000)] with dynRelocs := [] } fixtureL).map toString).filter
+    (·.startsWith "the shared object's")) (soInitMsg "DT_FINI" "its target 0x401000 is in our pieces"))
   trivial
 
 end VerifiedCC.Target.ImageTests

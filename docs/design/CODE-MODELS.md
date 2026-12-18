@@ -988,7 +988,7 @@ names another, and that PR may refine, merge or replace them.
   the whole `.dynamic` section (glibc reads `DT_INIT` and the
   `DT_INIT_ARRAY` pair when it initialises the library, before `dlopen`
   returns, and `DT_FINI_ARRAY`, its size and `DT_FINI` at unload or
-  normal process exit, when it finalises
+  through `exit`, when it finalises
   it)
   must lie on pages the loader actually protects, within the image's
   single `PT_GNU_RELRO` range (`relroRanges`' page rounding; in the

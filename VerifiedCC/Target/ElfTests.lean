@@ -2309,6 +2309,17 @@ theorem shared_relocs : True := by
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with bind := 0 } else d })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Relocation and dynamic sections by their tags and type, not their
+  -- names: a COPY in a renamed `.rela.dyn`, a defined slot in a renamed
+  -- `DT_JMPREL` table, a repeated tag in a renamed `.dynamic`.
+  run_tac do
+    let ren (f : Elf.File) : Elf.File := { f with dynRelocs := f.dynRelocs.map fun rs => { rs with name := ".rela.foreign" } }
+    expectEq (dynErr (ren (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    expectEq (dynErr (ren { sharedF with dynsyms := defSlotSyms }))
+      (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (tags := sharedTags ++ [(12, 0x400050), (12, 0x400058)])
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 6 then { x with name := ".dyn2" } else x }
+    expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
   -- An `ET_EXEC`'s defined slot is not this rule's.
   run_tac expectEq (dynErr { dynF with dynsyms := defSlotSyms }) none
   -- A COPY after a relative relocation is refused at its index (its
