@@ -1364,7 +1364,11 @@ format has no rule). -/
   type is `double`: `fabsf` and `fabsl` (the `fabs` node at `float` and
   `long double`, lean-c-frontend#230) have no step, also where `long
   double` has `double`'s format and its value is a `.f64`
-  (`Target.x86_64_linux_ldbl64`); C17 6.2.5p10 keeps the types apart. -/
+  (`Target.x86_64_linux_ldbl64`). There `fabsl` of a `.f64` would compute
+  the right value, so the premise makes the rule more conservative, not more
+  correct: it is restricted to `double` until a `long double` `fabs` is
+  admitted, which the intake does not do (it refuses `fabs` at every type,
+  `slice.expr`). A change that admits `fabsl` revisits this premise. -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
       (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
       ty.ty = .float .double →

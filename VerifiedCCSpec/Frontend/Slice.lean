@@ -2126,9 +2126,11 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
             s!"the initialiser of {what} folds a floating-point operation whose result is not unique, outside the slice"
         | none => ok) ++
       -- GCC's static initialisation of a flexible array member (a GNU
-      -- extension, lean-c-frontend#214): the object extends past `sizeof`
+      -- extension, lean-c-frontend#214): the object can extend past `sizeof`
       -- its type, which no rule of the semantics allocates
-      -- (`GlobalInit.flexCount`).
+      -- (`GlobalInit.flexCount`). The guard is on the count, not the
+      -- extent: it refuses the extension even where the elements add no
+      -- bytes (zero-sized elements, as a GNU empty structure's).
       (if i.flexCount == 0 then ok else
         reject "slice.init" g.loc
           s!"the initialiser of {what} gives its flexible array member elements (a GNU extension), outside the slice") ++
