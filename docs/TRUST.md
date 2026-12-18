@@ -2790,8 +2790,8 @@ recorded here.
     directories), and those variables set,
     are refused, so the link selects its CRT objects as that lookup does;
   - each nonempty input section a file with records gives to an
-    allocated output section is exactly its units' pieces in the model,
-    one after another: the link places no other bytes of such a file
+    allocated output section is exactly pieces of the checked image's
+    units in the model (found by address), one after another: the link places no other bytes of such a file
     in the image (a partial link with a foreign object, a common
     symbol alone, are refused), though the file may hold more in
     sections the image does not load (debug information, say);
@@ -2965,7 +2965,7 @@ or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
 every `-shared` link, which is refused instead of linked unchecked
 (docs/DRIVER.md, *Shared objects*). A partial link (`-r`)
 makes an object, not an executable, and is checked when it is linked
-into one. Not checked, and said so on standard error, never silently, in
+into one or, by the driver's `-shared`, into a shared object. Not checked, and said so on standard error, never silently, in
 an executable's link (under `-shared` each is refused): a
 static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that

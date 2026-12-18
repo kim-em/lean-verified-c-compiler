@@ -677,7 +677,8 @@ printf 'int bump(void);\n__attribute__((constructor)) static void init(void) { b
 printf '#include <dlfcn.h>\n#include <stdio.h>\nint main(int c, char **v) {\n  if (c != 3) return 2;\n  void *h = dlopen(v[1], RTLD_NOW);\n  if (!h) { printf("%%s\\n", dlerror()); return 1; }\n  void *l = dlopen(v[2], RTLD_NOW | RTLD_NOLOAD);\n  if (!l) { printf("%%s\\n", dlerror()); return 1; }\n  int (*get)(void) = (int (*)(void))dlsym(l, "get");\n  if (!get) { printf("%%s\\n", dlerror()); return 1; }\n  printf("%%d\\n", get());\n  return 0;\n}\n' > "$shd/host.c"
 if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c" \
    && shared_ok "initialiser fixture, control" "$shd/libctr0.so" -fPIC -shared "$shd/ctr0.c"; then
-  r=; if [ "$(nrel "$shd/libctr.so")" -eq $(( $(nrel "$shd/libctr0.so") + 1 )) ] \
+  r=; if readelf -rW "$shd/libctr.so" > /dev/null && readelf -rW "$shd/libctr0.so" > /dev/null \
+     && [ "$(nrel "$shd/libctr.so")" -eq $(( $(nrel "$shd/libctr0.so") + 1 )) ] \
      && gcc -fPIC -shared "$shd/ctor.c" "$shd/libctr.so" -Wl,-rpath,"$shd" -o "$shd/libctor.so" \
      && gcc "$shd/host.c" -o "$shd/host" -ldl \
      && r=$("$shd/host" "$shd/libctor.so" "$shd/libctr.so") && [ "$r" = "1" ]; then
@@ -743,6 +744,11 @@ printf 'int caf\xc3\xa9(void) { return 3; }\n' > "$shd/u8.c"
 gcc -fPIC -O1 -ffunction-sections -fno-asynchronous-unwind-tables -c "$shd/u8.c" -o "$shd/u8.o" \
   && ld -r "$shd/d1g.o" "$shd/u8.o" -o "$shd/mixu8.o" || fail "shared: ld -r of a UTF-8 section (test setup)"
 shref "a partial link with a UTF-8 section name" "the input section .text.café of '$shd/mixu8.o'" -shared "$shd/mixu8.o"
+# An output section whose name ends in a space, which the map's trimmed
+# column reads as another name: still found, and refused.
+printf '\t.section\t".pdata ","aw"\n\t.long 5\n' > "$shd/sp.s"
+as "$shd/sp.s" -o "$shd/sp.o" && ld -r "$shd/d1g.o" "$shd/sp.o" -o "$shd/mixsp.o" || fail "shared: ld -r of a section named with a final space (test setup)"
+shref "a partial link with a section named with a final space" "of '$shd/mixsp.o', at" -shared "$shd/mixsp.o"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
   r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
     pass "shared: a partial link of lean-cc's units alone links into a checked library"
@@ -828,7 +834,8 @@ if scc -### -shared "$shd/d1g.o" -o "$shd/x.so" 2>&1 | has -F '"-Wl,-z,now" "-Wl
    && [ ! -e "$shd/x.so" ]; then
   pass "shared: -### shows the checked shared link's flags"
 else fail "shared: -###: the plan lacks the shared link's flags"; fi
-# -shared does not change a compile.
+# -shared with -c compiles: an explicitly PIC compile still makes an
+# object, which links into a checked library.
 if scc -fPIC -shared -c "$shd/d1g.c" -o "$shd/c.o" 2>"$shd/err" && file -b "$shd/c.o" | has relocatable \
    && shared_ok "-shared -c object" "$shd/libc-o.so" -shared "$shd/c.o"; then
   pass "shared: -shared -c compiles a PIC object, which links into a checked library"

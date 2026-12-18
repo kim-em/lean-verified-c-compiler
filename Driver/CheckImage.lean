@@ -341,7 +341,14 @@ the files with unit records and `crt` of GCC's authenticated CRT objects
 def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Target.Link.Linked)
     (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : List String :=
   if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
-  let outSec (r : UnitRecord.MapRow) := r.out.bind fun o => f.sections.find? fun s => s.name == o && s.alloc
+  -- The allocated output section of a kept row. The map's name of a
+  -- short output section is its column, trimmed, so a name ending in a
+  -- space (`".pdata "`) reads as another (Codex round 6 on PR #667): the
+  -- row's section is an allocated one whose name trims to the same,
+  -- the one holding the row's bytes if there is one.
+  let outSec (r : UnitRecord.MapRow) := r.out.bind fun o =>
+    let cands := f.sections.filter fun s => s.alloc && s.name.trimAscii.toString == o.trimAscii.toString
+    (cands.find? fun s => s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size) <|> cands.head?
   let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
   -- Our nonempty pieces are disjoint, so one starts at each base at most.
   let ends : Std.HashMap Nat Nat := ours.foldl (fun m (b, h) => m.insert b h) {}

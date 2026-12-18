@@ -1723,7 +1723,9 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
         -- GNU ld takes a `--sysroot=` word wherever it is among its
         -- arguments, an option's operand too (`-u --sysroot=DIR`,
         -- `-Wl,-soname,--sysroot=DIR`).
-        (o.items.toList.findSome? fun | .arg a => (a.splitOn ",").find? (·.startsWith "--sysroot") | _ => none) then
+        (o.items.toList.findSome? fun
+          | .arg a => (if a.startsWith "-Wl," then a.splitOn "," else [a]).find? (·.startsWith "--sysroot=")
+          | _ => none) then
       some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
     else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => sharedScriptOptions.contains n) then
       some (rejectMsg ((ld.find? fun n => sharedScriptOptions.contains n).getD "-T") "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")

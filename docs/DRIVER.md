@@ -882,7 +882,9 @@ the link map (`link.shared.foreign`):
 * each nonempty input section that a file with records gives to an
   allocated output section is exactly the pieces of its units in the
   model, one after another from its first byte to its last
-  (`CheckImage.sharedProvenanceProblems`). So a partial link (`-r`) of a
+  (`CheckImage.sharedProvenanceProblems`; the pieces are the checked
+  image's, found by address, which the image comparison attributes to
+  their units). So a partial link (`-r`) of a
   lean-cc unit with another object's bytes that the link places in the
   image, or with a common symbol's storage, is refused; one whose other
   bytes the link does not place (a unit of typedefs, a section
@@ -895,7 +897,8 @@ the link map (`link.shared.foreign`):
   `DT_FINI` at their start, and the target of each entry of
   `DT_INIT_ARRAY` and `DT_FINI_ARRAY` is in a CRT object's input
   sections in executable output sections;
-* the output is a shared object (`ET_DYN` without `PT_INTERP`).
+* the output is a shared object (`ET_DYN` without `PT_INTERP`, and
+  not `DF_1_PIE`).
 
 The check has no start symbol, and the environment's return label is
 `_fini` (`CheckImage.sharedEnvRet`, passed whatever the image defines;
@@ -903,7 +906,7 @@ the standalone `--check-image` takes `__vcc_env_ret` when the image
 defines it).
 Refused with `-shared`, each with no new image published (an earlier
 output of the name is left as it was, though an auxiliary output the
-user names, such as `--time-report=`, is still written, at its own path,
+user names, such as `--time-report=`, may still be written, as *Staging* says, at its own path,
 which should differ from the output's: *Staging*, *The threat model*):
 * what changes which CRT objects or linker gcc uses: `-nostdlib`,
   `-nostartfiles`, `-B`, `--sysroot`, and `GCC_EXEC_PREFIX`,
@@ -921,9 +924,10 @@ which should differ from the output's: *Staging*, *The threat model*):
   toolchain's scripts there (as `-lc` finds the C library's `libc.so`)
   are read. A `--sysroot=` word anywhere among the link's arguments (an
   option's operand too) is refused, and so is a library search the
-  pre-scan does not model (`-L=DIR`). Whatever a script adds to the output
+  pre-scan does not model (`-L=DIR`). (The scan is of words starting
+  `--sysroot=`: a direct argument whole, a `-Wl,` list word by word.) Whatever a script adds to the output
   `.init` or `.fini` is refused in any case: each must be exactly
-  `crti.o`'s and `crtn.o`'s parts (below);
+  `crti.o`'s and `crtn.o`'s parts (above);
 * any linker option not in the driver's list (`Build.sharedLdOptions`:
   `-soname`, `-rpath`, `--as-needed`, `--gc-sections`, `--build-id`,
   `--version-script`, `-Map`, the library and group options, …) and any
@@ -955,9 +959,9 @@ GCC's default link passes the C library (`-lc`); whether the library
 keeps a dependency on it is the linker's choice (with `--as-needed`, by
 whether the library resolves a symbol the link still needs, its own
 units' or another needed library's; `readelf -d` shows the `NEEDED`
-entries). `-nolibc` leaves out the C
-library and keeps libgcc (`-lgcc`, `-lgcc_s`), and `-nodefaultlibs`
-leaves out both. Under `-###` the plan shown is the checked shared link;
+entries). `-nolibc` drops gcc's own C library arguments and keeps its
+libgcc ones (`-lgcc`, `-lgcc_s`), and `-nodefaultlibs` drops all of
+gcc's default libraries; an explicit `-lc` still links the C library. Under `-###` the plan shown is the checked shared link;
 for an invocation that compiles no C it is conditional on the inputs'
 records, which `-###` does not read. A link against such a library (the consumer side) is PIC PR
 6c's; until then a link whose inputs include a shared library with

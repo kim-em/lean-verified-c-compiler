@@ -316,7 +316,8 @@ review).
   segment more permissive than its sections (a writable `.rodata`) makes
   them so, which `check` refuses;
 * an executable's entry point `e_entry` is in an executable section
-  (`Elf.Error.entry`; a shared object's `e_entry` is not read);
+  (`Elf.Error.entry`; a shared object's `e_entry` is read but not
+  validated as a startup address);
 * every `PT_LOAD` ends, page-rounded, at most at `2 ^ 47` (the canonical
   user half; sectionless segments included), and one that is not
   writable has no zero-filled tail (`p_memsz = p_filesz`): Linux does
