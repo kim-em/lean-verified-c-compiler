@@ -374,16 +374,18 @@ never vendored, and has its licence and evidence in `tests/MANIFEST`. The
 rows with a driver of ours (`scripts/tracker/packages/crypto/`,
 `scripts/tracker/packages/zlib-adler32/`, Apache-2.0, written from the
 libraries' headers, nothing copied) are linked and run. Each driver
-checks the library against the published test vectors of its algorithm,
-exits 1 on a mismatch, and prints its results with `putchar` alone, so
+checks the library against the published test vectors of its algorithm
+(or, for ROT-13, an expectation computed independently), exits 1 on a
+mismatch, and prints its results with `putchar` alone, so
 that the driver is inside lean-cc's intake and does not hide the
-library's own result:
+library's own result. The drivers assume ASCII character constants and
+the repository's x86-64 target (docs/PROFILE.md):
 
 | Rows | Record | Licence | Driver checks |
 |---|---|---|---|
 | `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
-| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
-| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
+| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
 | `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
 
 The other rows are compiled only: a backlog of real code that lean-cc
@@ -398,7 +400,8 @@ the backlog: give each row that now compiles a driver (with its
 algorithm's test vectors), so that it is linked and run too. The
 candidates surveyed and left out: Sebastiano Vigna's xoshiro generators
 (prng.di.unimi.it publishes no pinned revision) and TheAlgorithms/C,
-whose files that lean-cc takes are functions without a program.
+whose files in the survey that lean-cc took were functions without a
+program.
 
 These records are fetched only by the tracker workflow and local collect
 runs, as the packages' are.

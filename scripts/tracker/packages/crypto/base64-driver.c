@@ -6,7 +6,7 @@
  * (docs/TRACKER.md, Packages). Written from the library's header
  * (base64.h), not from its code; nothing was copied from it.
  *
- * It encodes the prefixes of "foobar" (the test vectors of RFC 4648,
+ * It encodes the six nonempty prefixes of "foobar" (the test vectors of RFC 4648,
  * section 10), prints each encoding, decodes it back, and exits 1 if an
  * encoding differs from the RFC's or a decoding from its input. It prints
  * with putchar only (no string literal and no variadic call, so the
@@ -36,12 +36,16 @@ int main(void) {
   int failed = 0;
   size_t len, n, m, i;
   for (len = 1; len <= 6; len++) {
+    /* Fresh bytes, none of them a correct output, before each case. */
+    for (i = 0; i < 16; i++)
+      enc[i] = dec[i] = 0xff;
     n = base64_encode(in, enc, len, 0);
+    /* A wrong length ends the run before it is used to index. */
+    if (n != (len + 2) / 3 * 4)
+      return 1;
     for (i = 0; i < n; i++)
       putchar(enc[i]);
     putchar('\n');
-    if (n != (len + 2) / 3 * 4)
-      failed = 1;
     for (i = 0; i < n && i < 8; i++)
       if (enc[i] != want[at[len - 1] + i])
         failed = 1;

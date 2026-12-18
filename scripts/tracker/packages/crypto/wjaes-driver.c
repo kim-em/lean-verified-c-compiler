@@ -6,7 +6,7 @@
  * Written from the library's header (WjCryptLib_Aes.h), not from its
  * code; nothing was copied from it.
  *
- * It encrypts the example block of FIPS 197 (appendix C: plaintext
+ * It encrypts the example block of FIPS 197 (2001 edition, appendix C: plaintext
  * 00112233...ff) under its 128-, 192- and 256-bit example keys
  * (000102...), prints each ciphertext in hex, decrypts it back, and exits
  * 1 if a ciphertext differs from the standard's or a decryption from the
@@ -17,7 +17,7 @@
 #include <stdio.h>
 #include "WjCryptLib_Aes.h"
 
-/* FIPS 197, appendix C.1, C.2 and C.3: the three ciphertexts, one after
+/* FIPS 197 (2001), appendix C.1, C.2 and C.3: the three ciphertexts, one after
    the other. */
 static const uint8_t want[48] = {
   0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a,
@@ -49,7 +49,10 @@ int main(void) {
     plain[i] = (uint8_t)(i * 0x11);
   for (k = 0; k < 3; k++) {
     if (AesInitialise(&ctx, key, (uint32_t)(16 + 8 * k)) != 0)
-      failed = 1;
+      return 1;
+    /* Fresh bytes, none of them the plaintext, before each case. */
+    for (i = 0; i < 16; i++)
+      back[i] = (uint8_t)~plain[i];
     AesEncrypt(&ctx, plain, ct);
     put_hex(ct, 16);
     AesDecrypt(&ctx, ct, back);

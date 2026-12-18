@@ -4166,13 +4166,31 @@ REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher",
                 "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
 with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
     mtext_ = f.read()
+prow0_ = {p_["name"]: p_ for p_ in progs_}
 real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
 with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
     rdoc_ = f.read()
 check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
       all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
-          and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", mtext_)
+          and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence:[ \t]*\S", mtext_)
           and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
+# The nine rows that compile, link and run, each pinned to its record and
+# its driver; every other real row is compiled only.
+RUN_ROWS = {"bcon-md5": ("b-con-crypto", "crypto/md5-driver.c"), "bcon-sha1": ("b-con-crypto", "crypto/sha1-driver.c"),
+            "bcon-sha256": ("b-con-crypto", "crypto/sha256-driver.c"),
+            "bcon-md2": ("b-con-crypto", "crypto/md2-driver.c"),
+            "bcon-arcfour": ("b-con-crypto", "crypto/arcfour-driver.c"),
+            "bcon-base64": ("b-con-crypto", "crypto/base64-driver.c"),
+            "bcon-rot13": ("b-con-crypto", "crypto/rot-13-driver.c"),
+            "wjcrypt-aes": ("wjcryptlib", "crypto/wjaes-driver.c"),
+            "zlib-adler32": ("zlib", "zlib-adler32/driver.c")}
+check("real programs: the nine runnable rows, each with its record and driver, linked and run; the rest compile only",
+      all(n_ in prow0_ and prow0_[n_].get("record") == r_ and prow0_[n_].get("link") is True
+          and prow0_[n_].get("run") is True
+          and prow0_[n_].get("repo_srcs") == ["scripts/tracker/packages/" + d_]
+          for n_, (r_, d_) in RUN_ROWS.items())
+      and all(not p_.get("link") and not p_.get("run") for p_ in real_rows_ if p_["name"] not in RUN_ROWS)
+      and len([p_ for p_ in real_rows_ if p_["name"] not in RUN_ROWS]) == 20)
 check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
       len(real_rows_) >= 29
       and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
