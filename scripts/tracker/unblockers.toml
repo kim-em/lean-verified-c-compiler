@@ -235,6 +235,34 @@ prs = []
 issues = [54]
 
 [[unblocker]]
+id = "d72-ptr-bytes"
+title = "Pointers rebuilt from bytes (decision 72: unions holding pointers, copies onto pointers)"
+order = 33
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = [440]
+note = "slice.ptr-bytes keeps out programs whose ambiguous pointers the semantics relates less than TS 6010 does; #440 adds the Mem.SameObj rule and lifts it"
+
+[[unblocker]]
+id = "d72-unions"
+title = "Union members reached through pointers (decision 72: member-aware accesses)"
+order = 34
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = [455, 435]
+
+[[unblocker]]
+id = "d72-sequencing"
+title = "Builtins and calls unsequenced with other accesses (decision 72: callee accesses as indeterminately sequenced)"
+order = 35
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+
+[[unblocker]]
 id = "bounds"
 title = "Size, alignment and parameter bounds of the intake"
 order = 31
@@ -454,6 +482,26 @@ unblocker = "enums-abi"
 [[rule]]
 code = "slice.type"
 unblocker = "aggregates"
+
+[[rule]]
+code = "slice.ptr-bytes"
+unblocker = "d72-ptr-bytes"
+
+[[rule]]
+code = "slice.union-addr"
+unblocker = "d72-unions"
+
+[[rule]]
+code = "slice.union-unseq"
+unblocker = "d72-unions"
+
+[[rule]]
+code = "slice.builtin-rmw"
+unblocker = "d72-sequencing"
+
+[[rule]]
+code = "slice.call-order"
+unblocker = "d72-sequencing"
 
 [[rule]]
 code = "slice.pun"
