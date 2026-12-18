@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Jumps
+import VerifiedCC.Frontend.TypedFacts
 
 /-!
 # A state satisfying the invariant is not stuck
@@ -238,7 +239,27 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
               cases hblk'
               exact ⟨_, _, .initZero hsub hnv hn hblk hal hle⟩
             · cases h₁
-          | string => simp [Typed.initStep] at h₁
+          | string path units count =>
+            obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts h₁
+            replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
+              rw [hU.target, comps_of_unit hP]; exact hsub
+            replace hva : volAbove (L.comps a.unit) ty path.toList = false := by
+              rw [comps_of_unit hP]; exact hva
+            obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
+            rw [hlv] at hlv'
+            cases hlv'
+            rw [hty, hU.target, comps_of_unit hP] at hsz
+            obtain ⟨sz, hsz', hle⟩ := fits_bound (X := ctxOf P a) hf hsz
+            rw [hsty] at hsz'
+            simp only [objSize, scalarSize, Option.map_some, Option.some.injEq] at hsz'
+            obtain ⟨b', hb'm, hb'⟩ := GoodKAt.bound hk' x hx
+            rw [hb] at hb'
+            cases hb'
+            obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)
+            rw [hblk] at hblk'
+            cases hblk'
+            exact ⟨_, _, .initString (q := .mk (.int ek) qs al) hsub hsty rfl hnv hva hc hn hblk hal
+              (by rw [hU.target]; simp only [unitSize]; rw [← hsz'] at hle; simpa [ctxOf, hU.target] using hle)⟩
     | «break» =>
       obtain ⟨bs, k', h⟩ := inBrk_breakOut (k := k) (by simpa [Typed.jumps] using hj.1)
       exact ⟨_, _, .breakS h⟩
