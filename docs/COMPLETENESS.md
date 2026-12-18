@@ -155,7 +155,8 @@ while keeping the unit well typed (#368).
   value unless it is an address whose evaluation cannot be undefined
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
   index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
-  up to one past the end (6.5.6p8 for `a + k`, 6.5.3.2p3 for `&a[k]`); a converted index only when the
+  up to one past the end (6.5.6p8 for both spellings, with 6.5.3.2p3
+  making `&a[k]` the addition); a converted index only when the
   constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
   keep (6.3.1.3p1),
   so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`

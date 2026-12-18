@@ -1471,7 +1471,8 @@ def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :
 /-- **The bias relocations of a PIE**, `(r_offset, v)`: those the loader
 resolves into the executable itself, writing `β + v` into the 8-byte
 field (trusted, docs/TRUST.md, *The dynamic loader*). Every
-`R_X86_64_RELATIVE` (`v = r_addend`) and, in a PIE that is not a shared
+`R_X86_64_RELATIVE` (`v = r_addend`; a field the loader computes as
+`β + v`, whatever `v` points at) and, in a PIE that is not a shared
 object, every `R_X86_64_64` for which `selfObjectIn` finds a qualifying
 definition of the executable's (a global object, by section, version
 and lookup; a weak one such as `environ` stays symbolic;
@@ -1576,9 +1577,12 @@ def dynRelocErrors : R Unit := do
       -- copy into a library). An `R_X86_64_JUMP_SLOT` is allowed only for
       -- a name no defined dynamic symbol of the library has: its own
       -- symbol undefined, and no other entry of `.dynsym` (under another
-      -- version, say) defining that name. So no call of ours goes
-      -- through a slot that a definition of the library could fill,
-      -- whatever PLT entry uses it.
+      -- version, say) defining that name. So the loader's lookup for a
+      -- slot cannot select a same-name definition in this library,
+      -- whatever PLT entry uses it. Where the slot's destination ends
+      -- up (an outside IFUNC resolver could return an address in the
+      -- library) is a condition recorded for PR 5
+      -- (docs/design/CODE-MODELS.md, section 10).
       if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")
       if f.isShared && r.type == 7 &&
           (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then
@@ -2405,13 +2409,19 @@ end File
 docs/design/CODE-MODELS.md, sections 3, 4 and 10; trusted (docs/TRUST.md,
 *The dynamic loader* and *Shared objects*). A PIE or shared object the
 reader accepts, loaded at a bias `β` that `File.BiasOk` admits (the
-kernel's for a PIE, `ld.so`'s for a shared object), holds at `a + β` what its loader
+kernel's for a PIE, `ld.so`'s for a shared object), holds at `a + β`,
+in the state after relocation and before any initialiser runs (and
+under the preservation premises docs/TRUST.md records), what its loader
 view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
-`RawSection.withBias`) holds at `a`, except
+`RawSection.withBias`; the sections it holds, not every mapped byte)
+holds at `a`, except
 in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which
 holds the 8 little-endian bytes of `β + v`, whatever the file has there.
 For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
-and `R.codeByte`. The fields of the other dynamic relocations, and the
+and `R.codeByte`. That the code bytes are unwritten by any relocation is
+the full image check's (`ImageCheck.dynamicProblems`), not the reader's:
+the reader alone admits a relocation in a writable section of an
+executable segment (`codeByteAt`). The fields of the other dynamic relocations, and the
 loader's metadata it adjusts in place (`.dynamic`), are foreign data
 (`ImageCheck.dynamicProblems`), whose contents the model leaves open. -/
 

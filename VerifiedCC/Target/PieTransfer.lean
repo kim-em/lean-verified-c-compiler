@@ -13,11 +13,13 @@ docs/design/CODE-MODELS.md, sections 5 and 10. The check (`ImageCheck.checkFile`
 reads a position-independent executable, or a shared object, at its link
 addresses. The kernel loads a PIE, and `ld.so` a shared object, at a
 bias `β` of its choosing (`Elf.File.BiasOk`: a multiple of
-`Elf.File.biasAlign`, a shared object's page), where the
-loader's memory is `Elf.dataByteAt` and `Elf.codeByteAt` outside the
-fields of the symbolic dynamic relocations (a `JUMP_SLOT` or `GLOB_DAT`
-the loader fills, `.dynamic` it adjusts: foreign data, whose contents
-`AtBias` does not state) (trusted,
+`Elf.File.biasAlign`, a shared object's page). Over the image view (the
+sections `Elf.File.toRawImage` holds, not every byte the loader maps:
+`.dynsym`, for one, is not in it), in the state after relocation and
+before any initialiser runs, the loader's memory is `Elf.dataByteAt`
+and `Elf.codeByteAt`, outside the fields of the symbolic dynamic
+relocations (a `JUMP_SLOT` or `GLOB_DAT` the loader fills, `.dynamic` it
+adjusts: foreign data, whose contents `AtBias` does not state) (trusted,
 docs/TRUST.md, *Position-independent executables* and *Shared
 objects*), and the linked
 program the theorems are about is the model placed at its run-time
@@ -174,8 +176,9 @@ documentation): the file, its loader view, the model and its components
 are `checkFile_nil`'s, and at every bias `β` that `Elf.File.BiasOk`
 admits (the kernel's for a PIE, `ld.so`'s for a shared object) the model
 moved by `β` has the facts `AtBias` lists,
-those `checkFile_nil` gives about the program at the link addresses, for the loader's memory at `β`
-(`Elf.dataByteAt`, `Elf.codeByteAt`). -/
+those `checkFile_nil` gives about the program at the link addresses, for
+the image view at `β` (`Elf.dataByteAt`, `Elf.codeByteAt`) in the state
+after relocation. -/
 theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     (h : checkFile b listing units foreign envRet start iface = []) :

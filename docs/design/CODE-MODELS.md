@@ -776,7 +776,8 @@ names another, and that PR may refine, merge or replace them.
   puts `f`'s address there. Since PIC PR 4b the library's transfer does
   not read the entry, whatever its value: `AtBias.entry` holds of an
   executable (`isShared = false`), and `PieTransfer.checkFile_nil_at`
-  covers every `isPie` file at every bias `BiasOk` admits (for a shared
+  covers every `isPie` file that passes the full check, at every bias
+  `BiasOk` admits (for a shared
   object, a multiple of the page). A fixture links with a nonzero
   `e_entry` outside every loadable segment (`-Wl,-e,0x12345678`): the
   library passes the check and loads and runs normally
@@ -998,7 +999,9 @@ names another, and that PR may refine, merge or replace them.
   IFUNC symbol. A resolver that called one of our exports then would
   run before the modelled start, against relocations not yet complete.
   The guarantee therefore assumes, as a premise PR 5's statement takes
-  (docs/TRUST.md, *Shared objects*, records it with the preservation
+  (docs/TRUST.md, *Shared objects*, *Relocations, protection and
+  initialisers*, records it, ending after both relocation and the
+  `PT_GNU_RELRO` protection, with the preservation
   of the checked state during relocation, which an IFUNC resolver could
   break without calling us), stated in docs/TRUST.md beside the executable's
   premises in *What the open target semantics assumes of the
@@ -1521,8 +1524,8 @@ exception or keeps the old interception rule alive.
   section, the `PT_DYNAMIC` extent and the nonempty initialiser and
   finaliser tables on protected or initially read-only pages
   (`ImageCheck.sharedLoadProblems`; the reader requires the dynamic
-  section and the arrays' relocated entries writable at load, so for
-  them it means protected pages; section 10, *The PR series*). `Linked.relro` holds the kept, nonempty candidate
+  section, and the full check the arrays' relocated entries, writable
+  at load, so in the full check for them it means protected pages; section 10, *The PR series*). `Linked.relro` holds the kept, nonempty candidate
   ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
@@ -1719,7 +1722,8 @@ Each PR is reported before it starts.
 
    It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
    only for names the library does not define (D1), and
-   `R_X86_64_GLOB_DAT` only for slots outside our pieces.
+   `R_X86_64_GLOB_DAT` and a foreign symbolic `R_X86_64_64` only for
+   fields outside our pieces.
    
    Eager binding carries over from the PIE check. The driver links with
    `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`,
@@ -1744,19 +1748,21 @@ Each PR is reported before it starts.
    for the loader metadata, as the checker's protection policy:
    `.dynsym`, `.dynstr`, the hash tables, the version tables,
    `.dynamic` and `PT_DYNAMIC` must be in a read-only segment or on
-   protected pages (glibc rereads the symbol, string and hash tables,
-   the `.dynamic` entries naming them and `.gnu.version`, through
-   `l_versyms`, on later lookups; it builds the version records from
+   protected pages (on a later lookup `do_lookup_x` rereads the
+   `DT_SYMTAB` and `DT_STRTAB` entries of `.dynamic`, then the symbol and
+   string tables, and walks the hash table and `.gnu.version` through
+   pointers cached in the `link_map` (`l_versyms` for the latter); it builds the version records from
    `.gnu.version_d` and `.gnu.version_r` once, but walks a provider's
    `.gnu.version_d` again when a later `dlopen` brings a consumer of
-   its versions). The reader adds its own layer: it requires the
-   dynamic section in a writable loadable segment and `PT_DYNAMIC`
-   `PF_W` (`Elf.File.dynamicErrors`), and each nonempty array entry
-   needs a relative relocation, whose field must lie in a writable,
-   non-executable section (`dynRelocErrors`). So in an accepted image
-   `.dynamic` and the nonempty arrays are writable at load and must be
-   on the protected pages; in practice only the lookup tables are in an
-   initially read-only segment.
+   its versions). Two more layers: the reader requires the dynamic
+   section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
+   (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)
+   requires each nonempty array entry to have a relative relocation,
+   whose field the reader requires in a writable, non-executable section
+   (`dynRelocErrors`). So in an image the full check accepts, `.dynamic`
+   and the nonempty arrays are writable at load and must be on the
+   protected pages, and only the lookup tables can be in an initially
+   read-only segment.
 
    Protection at load time does not keep these bytes for the rest of
    the run. A host can change or unmap foreign memory outside
@@ -1857,7 +1863,8 @@ Each PR is reported before it starts.
    not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
    pages and the loader metadata (lookup tables, `.dynamic`,
    `PT_DYNAMIC`, the nonempty initialiser and finaliser tables; the
-   reader's rules make all but the lookup tables writable at load) there or in an initially read-only
+   reader's rules and the full check's relative-relocation rule make all
+   but the lookup tables writable at load) there or in an initially read-only
    segment (`ImageCheck.sharedLoadProblems`; every slot, the
    coordinator's ruling, so a layout that leaves a slot unprotected, as
    `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser
@@ -1865,7 +1872,8 @@ Each PR is reported before it starts.
    (`ImageCheck.initFiniProblems`, each tag at most once), the bias
    transfer of a library (`Elf.File.BiasOk` a multiple of `biasAlign`,
    the page for a shared object, and `PieTransfer.checkFile_nil_at` for
-   every `isPie` file, the entry point's facts an executable's), and the
+   every `isPie` file that passes the full check, the entry point's
+   facts an executable's), and the
    loaded-run fixtures of `tests/link-image.sh` (an import from a
    separate dependency under `RTLD_LAZY`, an unresolved import failing
    at `dlopen` with a `-z lazy` control that loads, our relocated

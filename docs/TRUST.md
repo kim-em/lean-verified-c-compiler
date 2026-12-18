@@ -1960,13 +1960,16 @@ facts it trusts, are recorded here for that statement.
     protects, so the page is read-only once relocation ends (the
     `mprotect` fact below; that it stays so, and keeps its bytes, is the
     ongoing premise below) (every slot, not only those of modelled calls: a
-    restriction of the checker's profile, which `-z relro -z now` meets
-    and a layout leaving a slot unprotected, as `-z norelro` does, does
+    restriction of the checker's profile, which `-z relro -z now` with
+    GNU ld's default script meets (a custom script can still leave a
+    slot outside `PT_GNU_RELRO`) and a layout leaving a slot unprotected, as `-z norelro` does, does
     not, docs/COMPLETENESS.md). What the slot holds when protection
     starts is the loader's binding only if nothing changed it during
     relocation, before the modelled start. Two conditions of
     docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
-    that: no call into our units before relocation ends, and the checked
+    that: no call into our units before relocation ends and the
+    `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
+    the last relocation write), and the checked
     pieces, filled slots, metadata and PLT bytes are preserved until the
     modelled start (a dependency's IFUNC resolver runs during relocation
     without calling us, and could change a filled slot). `.dynsym`, its string table,
@@ -1974,13 +1977,14 @@ facts it trusts, are recorded here for that statement.
     `PT_DYNAMIC` (whose `DT_SYMTAB` and `DT_STRTAB` glibc's lookups
     read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
     each meet no writable loadable segment, or lie wholly on the
-    protected pages. The reader adds a layer: the dynamic section must
-    be in a writable loadable segment, `PT_DYNAMIC` `PF_W`
-    (`Elf.File.dynamicErrors`), and each nonempty array entry's relative
-    relocation field in a writable section (`dynRelocErrors`). So for an
-    accepted image `.dynamic` and the nonempty arrays are on the
-    protected pages, and only the lookup tables can be in an initially
-    read-only segment.
+    protected pages. Two more layers: the reader requires the dynamic
+    section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
+    (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)
+    requires each nonempty array entry's relative relocation
+    (`initFiniProblems`), whose field the reader requires in a writable
+    section (`dynRelocErrors`). So for an image the full check accepts,
+    `.dynamic` and the nonempty arrays are on the protected pages, and
+    only the lookup tables can be in an initially read-only segment.
   - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`):
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
@@ -2013,7 +2017,8 @@ facts it trusts, are recorded here for that statement.
     `p_align` beyond the page. `Elf.File.BiasOk` states this fact: a
     bias is a multiple of `Elf.File.biasAlign`, the page for a shared
     object (docs/design/CODE-MODELS.md, section 10), and
-    `PieTransfer.checkFile_nil_at` gives, at every such bias, the facts
+    `PieTransfer.checkFile_nil_at` gives, for an `isPie` file that
+    passes the full check (`checkFile ... = []`), at every such bias, the facts
     `PieTransfer.AtBias` lists for the rebased model (its link,
     well-formedness and initial data, code bytes, segment permissions
     over the code and `.rodata` hull, the boundary's addresses, the

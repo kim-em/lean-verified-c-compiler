@@ -17965,7 +17965,7 @@ MUTATIONS += [
 # its slots on the PT_GNU_RELRO pages, its loader metadata there or in an
 # initially read-only segment, and its initialiser and
 # finaliser targets (Target/ImageCheck.lean; docs/design/CODE-MODELS.md, section 10).
-# One mutation per rule, `Elf.File.BiasOk` (a Prop, which PieTransfer's proof
+# At least one mutation per rule, `Elf.File.BiasOk` (a Prop, which PieTransfer's proof
 # uses) included: ImageTests.shared_bias_ok decides it (docs/design/MUTATIONS.md).
 MUTATIONS += [
     dict(id='sb-copy',
@@ -18067,7 +18067,7 @@ MUTATIONS += [
     dict(id='sb-init-reloc',
          what='initFiniProblems: a table entry without one relative relocation passes',
          file=IMGCHECK,
-         hunks=[('        | _ => [.initFini what "not relocated by exactly one R_X86_64_RELATIVE (the loader ignores the file\'s word)"]',
+         hunks=[('        | _ => [.initFini what "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)"]',
                  '        | _ => []')],
          test=(IMGTESTS, 'shared_init_fini')),
     dict(id='sb-init-size',
@@ -18177,6 +18177,12 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[('      if n == 0 then []\n      else if n % 8',
                  '      if false then []\n      else if n % 8')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code-alloc',
+         what='initFiniProblems: an executable section need not be allocated to hold a target',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := f.sections.any fun s => s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size')],
          test=(IMGTESTS, 'shared_init_fini')),
     dict(id='sb-bias-ok',
          what='BiasOk: a shared object\'s bias must be a multiple of loadAlign',

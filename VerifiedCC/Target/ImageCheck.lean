@@ -71,9 +71,10 @@ units and the declared foreign components:
    startup symbol, `entryProblemsOf`); in a shared object, every
    `R_X86_64_JUMP_SLOT` slot is on the `PT_GNU_RELRO` pages and the
    loader metadata is on them or in an initially read-only segment
-   (`sharedLoadProblems`; the reader's own rules make `.dynamic` and the
-   nonempty arrays writable at load, so only the lookup tables can take
-   the second choice), and the initialisers and finalisers are
+   (`sharedLoadProblems`; the reader makes `.dynamic` writable at load,
+   and the full check's relative-relocation rule for the nonempty
+   arrays' entries makes them so, so in the full check only the lookup
+   tables can take the second choice), and the initialisers and finalisers are
    foreign code (`initFiniProblems`), both part of `dynamicProblems`;
    our direct
    branches, resolved at their addresses, reach a declared foreign
@@ -1033,7 +1034,9 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   not that it stays as filled, and a foreign constructor could otherwise
   redirect a call of ours after binding. This covers every slot, not only
   those of modelled calls: a restriction of the checker's profile, which a
-  `-z relro -z now` link meets (docs/COMPLETENESS.md).
+  `-z relro -z now` link with GNU ld's default script meets (a custom
+  script can still leave a slot outside `PT_GNU_RELRO`;
+  docs/COMPLETENESS.md).
 * The loader metadata, the checker's protection policy, each lie in no writable
   loadable segment's pages (`Elf.Segment.pages`, of a nonempty segment)
   or wholly on the protected pages. A range in an initially read-only
@@ -1049,12 +1052,14 @@ def relroExecProblems (f : Elf.File) : List Problem :=
     `ld.so` reads when it runs them.
   The reader adds its own layer: `Elf.File.dynamicErrors` requires the
   dynamic section in a writable loadable segment and `PT_DYNAMIC`
-  `PF_W`, and in the full check each nonempty array entry needs a
-  relative relocation (`initFiniProblems`), whose field `dynRelocErrors`
-  requires in a writable, non-executable section. So in an accepted
-  image `.dynamic` and the nonempty arrays are writable at load and
-  must be on the protected pages; in practice only the lookup tables
-  are in an initially read-only segment.
+  `PF_W`; and the full check (not `--loader-only`) requires each
+  nonempty array entry to have a relative relocation (`initFiniProblems`),
+  whose field `dynRelocErrors` requires in a writable, non-executable
+  section. So in an image the full check accepts, `.dynamic` and the
+  nonempty arrays are writable at load and must be on the protected
+  pages, and only the lookup tables can be in an initially read-only
+  segment; the loader's view alone may accept an array in a read-only
+  segment.
   A range partly on writable pages outside the protected ones is
   refused, even if its other bytes are protected.
 It depends on the file alone, so the loader's view
@@ -1130,7 +1135,7 @@ def initFiniProblems (f : Elf.File) (L : Linked) : List Problem :=
         let what := s!"{nm} entry {k}"
         match rels.getD (a + 8 * k) [] with
         | [v] => if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat
-        | _ => [.initFini what "not relocated by exactly one R_X86_64_RELATIVE (the loader ignores the file's word)"]
+        | _ => [.initFini what "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)"]
     | _, _ => [.initFini nm "a table without its size tag, or a size tag without its table"]
   single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"
 

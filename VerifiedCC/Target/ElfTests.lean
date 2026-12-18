@@ -2266,6 +2266,10 @@ name is refused too. -/
 theorem shared_relocs : True := by
   run_tac expectEq ((sharedG).isShared, (sharedG).biasRelocs, (pieG).biasRelocs) (true, [], [(0x400180, 0x400184)])
   run_tac expectEq ((sharedG).selfObjects.size, (pieG).selfObjects.size) (0, 1)
+  -- It is symbolic instead: the reader accepts it, and its field is a
+  -- symbolic target (which the image check keeps off our pieces).
+  run_tac expectEq (dynErr sharedG) none
+  run_tac expectEq (((sharedG).symbolicTargets.contains (0x400180, 0x400188)), ((pieG).symbolicTargets.contains (0x400180, 0x400188))) (true, false)
   run_tac expectEq (dynErr (sharedF (dynRel := copy5))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
   run_tac (expectEq (dynErr (sharedF (dynRel := { copy5 with type := 16 })))
     (some (.dynReloc 8 0 "type 16 is not R_X86_64_64, _GLOB_DAT, _JUMP_SLOT or _RELATIVE (in a shared object)")))

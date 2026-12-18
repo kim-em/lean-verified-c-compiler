@@ -450,7 +450,7 @@ otherwise `lean-cc` fails listing every problem:
   objects*. A fixed-address `-pie` link, `ET_EXEC` with the marker, is
   refused, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
   #187's sixth and twenty-eighth reviews). The
-  check supports an `ET_DYN` image only as GNU ld links a PIE: with
+  driver's post-link path supports an `ET_DYN` image only as GNU ld links a PIE: with
   `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
   `/lib64/ld-linux-x86-64.so.2` (`PT_INTERP`), and its first loadable
   segment at 0 (CODE-MODELS.md, section 4). An `ET_DYN` image without

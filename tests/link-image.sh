@@ -1098,7 +1098,10 @@ secname() {
   sed -n 's/^ *\[ *'"$2"'\] \([^ ]*\) .*/\1/p' <<< "$o" | grep . || echo "$2"
 }
 # Section NAME's address and size, in hexadecimal.
-secrange() { local o; o=$(readelf -SW "$so/$1.so") || return 1; awk -v n="$2" '$2 == n { print $4, $6; exit }' <<< "$o"; }
+secrange() {
+  local o; o=$(readelf -SW "$so/$1.so") || return 1
+  sed -n 's/^ *\[ *[0-9]*\] *//p' <<< "$o" | awk -v n="$2" '!f && $1 == n { print $3, $5; f = 1 }'
+}
 # The hex value alone (`soval`'s first field).
 sohex() { local l; l=$(soval "$@") || return 1; [ -z "$l" ] || echo "${l%% *}"; }
 # SO.so's TABLE has no symbol NAME, read successfully.
@@ -1413,11 +1416,25 @@ fi
 # An R_X86_64_64 naming an object the library defines is not taken for a
 # bias relocation (the file alone does not fix where it resolves): our
 # address word of counter has no bias relocation.
+# `ptr_word SO`: SO's one dynamic relocation naming counter is an
+# R_X86_64_64 + 0 at the address of our `p` (.symtab, `<unit>.p`), and
+# counter is a defined, global, default-visibility .dynsym object at the
+# value the relocation names.
+ptr_word() {
+  local o pa cv
+  o=$(readelf -sW "$so/$1.so") || return 1
+  pa=$(awk '/^Symbol table/ { t = $3 } t == "'"'"'.symtab'"'"'" && $4 == "OBJECT" && $8 ~ /\.p$/ { v = $2; sub(/^0+/, "", v); print v; exit }' <<< "$o") && [ -n "$pa" ] || return 1
+  cv=$(soval "$1" counter .dynsym) && read -r cv _ cb ct cx <<< "$cv" && [ "$cb" = GLOBAL ] && [ "$ct" = OBJECT ] && [[ $cx =~ ^[0-9]+$ ]] || return 1
+  cv=$(sed 's/^0*//' <<< "$cv")
+  [ "$(awk '/^Symbol table/ { t = $3 } t == "'"'"'.dynsym'"'"'" && $8 == "counter" && $7 ~ /^[0-9]+$/ { print $6 }' <<< "$o")" = DEFAULT ] || return 1
+  awk -v o="$pa" -v c="$cv" 'NF >= 3 && $NF == "0" && $(NF-2) == "counter" { n++; x = $1; sub(/^0+/, "", x); v = $4; sub(/^0+/, "", v); ok = (x == o && $3 == "R_X86_64_64" && v == c) }
+    END { exit !(n == 1 && ok) }' "$so/$1.rel"
+}
 printf 'int counter;\nstatic int *p = &counter;\nint get(void) { return *p; }\n' > "$so/ptrext.c"
 if ! "$cc" --emit-c-unit="$so/ptrext.c" -fPIE -o "$so/ptrext.s" 2>"$so/err"; then
   fail "shared object: --emit-c-unit ptrext.c: $(head -3 "$so/err")"
 elif solink ptrext ptrext $B && relocs ptrext \
-  && premise "ptrext.so: an R_X86_64_64 for counter" grep -qE 'R_X86_64_64 .* counter \+ 0' "$so/ptrext.rel"; then
+  && premise "ptrext.so: the one R_X86_64_64 for counter is at p and names its definition" ptr_word ptrext; then
   reject "shared object: our address word of a preemptible object of ours (R_X86_64_64)" "no bias relocation relocates it" checkso ptrext ptrext
 fi
 # Loaded runs: a gcc host loads a checked library with dlopen(RTLD_LAZY)
@@ -1443,7 +1460,10 @@ int main(int argc, char **argv) {
   return 0;
 }
 HOST
-runso() { env -u LD_PROFILE -u LD_AUDIT -u LD_PRELOAD -u LD_BIND_NOW LD_LIBRARY_PATH="$so" "$so/host" "$so/$1.so" "${@:2}"; }
+runso() {
+  (unset LD_PROFILE LD_AUDIT LD_PRELOAD LD_BIND_NOW LD_DEBUG LD_DEBUG_OUTPUT LD_TRACE_LOADED_OBJECTS
+   LD_LIBRARY_PATH="$so" exec "$so/host" "$so/$1.so" "${@:2}")
+}
 # `dynsyms_has SO RE`: SO's .dynsym has a row matching RE.
 dynsyms_has() { sosyms "$1" --dyn-syms "$so/$1.dyn" && grep -qE "$2" "$so/$1.dyn"; }
 # `needs SO LIB`: SO.so has DT_NEEDED LIB.
@@ -1461,6 +1481,8 @@ binding() {
 bindnow() { [ "$(binding "$1")" = eager ]; }
 lazybind() { [ "$(binding "$1")" = lazy ]; }
 slot_for() { relocs "$1" && grep -qE "R_X86_64_JUMP_SLOT .* $2( |$)" "$so/$1.rel"; }
+# `one_reloc_for SO NAME`: SO has exactly one dynamic relocation naming NAME.
+one_reloc_for() { relocs "$1" && [ "$(awk -v n="$2" 'NF >= 3 && ($(NF-2) == n || $(NF-2) ~ "^" n "@") { c++ } END { print c + 0 }' "$so/$1.rel")" = 1 ]; }
 undef_dep() { dynsyms_has "$1" 'NOTYPE +GLOBAL +DEFAULT +UND dep_inc$|FUNC +GLOBAL +DEFAULT +UND dep_inc$'; }
 if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
   printf 'long dep_inc(long a) { return a + 10; }\n' > "$so/dep.c"
@@ -1477,15 +1499,17 @@ if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
     # Unresolved at load time under -z now, though dlopen asks RTLD_LAZY;
     # the same library linked -z lazy loads (its control).
     if solink usedep nodep $B && premise "nodep.so: a JUMP_SLOT for dep_inc" slot_for nodep dep_inc \
+      && premise "nodep.so: one relocation for dep_inc" one_reloc_for nodep dep_inc \
       && premise "nodep.so: dep_inc an undefined strong import" undef_dep nodep \
       && premise "nodep.so: no DT_NEEDED libdep.so" needs_not nodep libdep.so \
       && premise "nodep.so: eager binding" bindnow nodep \
       && acceptedso "an unresolved import, checked alone" nodep usedep; then
       if got=$(runso nodep call_dep l5 1 2>&1); then fail "shared object: loaded run of nodep.so must fail at dlopen: $got"
-      elif [[ $got == "dlopen: "*"undefined symbol: dep_inc"* ]]; then pass "shared object: an unresolved strong import fails at dlopen, not at the first call"
+      elif [[ $got =~ ^dlopen:\ .*undefined\ symbol:\ dep_inc( |,|$) ]]; then pass "shared object: an unresolved strong import fails at dlopen, not at the first call"
       else fail "shared object: loaded run of nodep.so: wrong failure: $got"; fi
     fi
     if solink usedep nodeplazy $B -Wl,-z,lazy && premise "nodeplazy.so: a JUMP_SLOT for dep_inc" slot_for nodeplazy dep_inc \
+      && premise "nodeplazy.so: one relocation for dep_inc" one_reloc_for nodeplazy dep_inc \
       && premise "nodeplazy.so: dep_inc an undefined strong import" undef_dep nodeplazy \
       && premise "nodeplazy.so: no DT_NEEDED libdep.so" needs_not nodeplazy libdep.so \
       && premise "nodeplazy.so: lazy binding" lazybind nodeplazy; then

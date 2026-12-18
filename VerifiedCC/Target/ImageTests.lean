@@ -1806,13 +1806,19 @@ theorem shared_meta : True := by
 def soInitArraySec (n : Nat) : Elf.Section :=
   { sec0 with index := 2, name := ".init_array", type := 14, flags := 3, addr := 0x3000, size := n }
 
+/-- An executable section at `0x5000` that is not allocated
+(`SHF_EXECINSTR` without `SHF_ALLOC`). -/
+def soNoAllocExec : Elf.Section :=
+  { sec0 with index := 3, name := ".noalloc", type := 1, flags := 4, addr := 0x5000, size := 0x10 }
+
 /-- A shared object for `initFiniProblems`: `fixtureL`'s `.text`
 (`textSec`, `main` ours at `0x401000`, `helper` foreign at `0x401010`),
 a writable `.init_array` at `0x3000` of `n` bytes, the tags `tags`, and
 the relative relocations at `(offset, addend)` `rel`. -/
 def soInitF (tags : List (Nat × Nat)) (rel : List (Nat × Int) := []) (n : Nat := 16) (shared : Bool := true)
-    (sym : List (Nat × Int) := []) : Elf.File :=
-  let f := soF [soSym0, soSym "helper" 0x401010] shared (segments := soLoadSegs) (sections := [sec0, textSec, soInitArraySec n])
+    (sym : List (Nat × Int) := []) (more : List Elf.Section := []) : Elf.File :=
+  let f := soF [soSym0, soSym "helper" 0x401010] shared (segments := soLoadSegs)
+    (sections := [sec0, textSec, soInitArraySec n] ++ more)
     (dynamic := tags)
   { f with dynRelocs := [soRelaSec 8 ".rela.dyn" ((rel.map fun (o, v) => { offset := o, type := 8, sym := 0, addend := v }) ++
       sym.map fun (o, v) => { offset := o, type := 1, sym := 1, addend := v })] }
@@ -1834,6 +1840,11 @@ theorem shared_init_fini : True := by
   run_tac expectEq (soInitWhy (soInitF [(12, 0x401000)])) (soInitMsg "DT_INIT" "its target 0x401000 is in our pieces")
   run_tac expectEq (soInitWhy (soInitF [(13, 0x401000)])) (soInitMsg "DT_FINI" "its target 0x401000 is in our pieces")
   run_tac expectEq (soInitWhy (soInitF [(12, 0x2000)])) (soInitMsg "DT_INIT" "its target 0x2000 is in no executable section")
+  -- An executable section that is not allocated is not mapped: no code.
+  run_tac (expectEq (soInitWhy (soInitF [(12, 0x5000)] (more := [soNoAllocExec])))
+    (soInitMsg "DT_INIT" "its target 0x5000 is in no executable section"))
+  run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 8)] [(0x3000, 0x5000)] (more := [soNoAllocExec])))
+    (soInitMsg "DT_INIT_ARRAY entry 0" "its target 0x5000 is in no executable section"))
   -- The first byte past `.text` (`[0x401000, 0x401020)`).
   run_tac expectEq (soInitWhy (soInitF [(13, 0x40101f)])) []
   run_tac expectEq (soInitWhy (soInitF [(13, 0x401020)])) (soInitMsg "DT_FINI" "its target 0x401020 is in no executable section")
@@ -1842,7 +1853,7 @@ theorem shared_init_fini : True := by
   run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 16)] [(0x3000, 0x401010), (0x3008, 0x401000)]))
     (soInitMsg "DT_INIT_ARRAY entry 1" "its target 0x401000 is in our pieces"))
   run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 16)] [(0x3000, 0x401010)]))
-    (soInitMsg "DT_FINI_ARRAY entry 1" "not relocated by exactly one R_X86_64_RELATIVE (the loader ignores the file's word)"))
+    (soInitMsg "DT_FINI_ARRAY entry 1" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)"))
   -- A finaliser entry relocated to our code, to data, and to a negative
   -- addend.
   run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x401000)]))
@@ -1873,8 +1884,8 @@ theorem shared_init_fini : True := by
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401000)])) (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x3008)])) (soInitMsg s!"{nm} entry 0" "its target 0x3008 is in no executable section")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, -8)])) (soInitMsg s!"{nm} entry 0" "a negative target -8")
-      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the loader ignores the file's word)")
-      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] (sym := [(0x3000, 0)]))) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the loader ignores the file's word)")
+      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
+      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] (sym := [(0x3000, 0)]))) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401020)])) (soInitMsg s!"{nm} entry 0" "its target 0x401020 is in no executable section")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 12)] [(0x3000, 0x401010)])) (soInitMsg nm "its size 12 is not a multiple of 8")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 24)] [(0x3000, 0x401010), (0x3008, 0x401010), (0x3010, 0x401010)])) (soInitMsg nm "the table at 0x3000 of 24 bytes is not inside one allocated section with file contents")
