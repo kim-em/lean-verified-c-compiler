@@ -15,6 +15,7 @@ import contextlib
 import errno
 import glob
 import hashlib
+import html
 import io
 import json
 import os
@@ -1551,6 +1552,13 @@ try:
             dict(name="coremark", title="CoreMark", kind="benchmark", record="coremark", bench=["coremark"],
                  units=[], results={}, diagnostics=[], other_errors=[], missing=["coremark/core_main.c"]),
         ])
+    # What collect.py records of the build and run (Program.describe), at
+    # this checkout's revision and with its input fingerprints, which the
+    # program pages link (What the runtimes measure).
+    head_rev_ = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    toml_rows_ = {r_["name"]: r_ for r_ in tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]}
+    results["programs"][1]["build"] = collect.Program(toml_rows_["fib"], br, "/c/bench").describe()
+    results.update(run_reps=5, inputs=br.input_fingerprints())
     # --- generate.py: only-blocker programs and the witness flag ----------------
     def refused_(name, *codes):
         return dict(name=name, title=name, kind="software", record="zlib", bench=[], units=["a.c"],
@@ -2122,7 +2130,7 @@ try:
           "coremark" in text["p/coremark.html"] and re.search(r"\d+ B", text["p/coremark.html"]))
     check("generate: CompCert appears nowhere", "compcert" not in allt.lower())
     check("generate: host runtimes on the index and the program page, labelled as the collection host's",
-          re.search(r'<td class="num">1\.50×</td>', text["index.html"]) is not None
+          re.search(r'<td class="num"><a href="p/fib\.html#host-measured">1\.50×</a></td>', text["index.html"]) is not None
           and "<h2>Host runtime</h2>" in text["p/fib.html"] and "300 ms" in text["p/fib.html"]
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
@@ -2174,7 +2182,8 @@ try:
     check("program_groups: compiling first (by kind, then file order); refused ordered by observed blockers",
           order == [["d-ok", "b-ok"], ["f-soon", "c-soon", "e-soon2", "a-late"]])
     check("generate: without lean-cc benchmark results, no runtime columns and a note",
-          "\">runtime vs<" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
+          '">runtime</a> vs<' not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"]
+          and '">host runtime</a> vs<' in text["index.html"])
     # A lean-cc results file (here gcc -O1's, relabelled): ratios against gcc -O1 are 1.
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         fake = json.load(f)
@@ -2189,9 +2198,10 @@ try:
     gen.main(["--results", rpath, "--out", out2, "--bench"] + benchfiles + [fpath])
     idx2 = open(os.path.join(out2, "index.html"), encoding="utf-8").read()
     row = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2).group(0)
-    cells = re.findall(r'<td class="num">([^<]*)</td>', row)
+    cells = [re.sub(r"<[^>]*>", "", c_) for c_ in re.findall(r'<td class="num">(.*?)</td>', row)]
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
-          "\">runtime vs<" in idx2 and len(cells) == 6 and cells[4] == "1.00×")
+          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×"
+          and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row)
     # Settled ruling 12: with benchmark results the index keeps the summary
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
@@ -2225,6 +2235,204 @@ try:
                   + (f": {probs_[0]}" if probs_ else ""), not probs_)
     check("generate: the results files read are named on the benchmark page",
           "<code>lean-O1.json</code>" in open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read())
+    # --- What the runtimes measure: every runtime cell links to the exact
+    # sources at the revision measured, and the build, run and timing.
+    rt_cache_ = "/c/bench"
+    rt_man_ = gen.manifest_records(os.path.join(ROOT, "tests", "MANIFEST"))
+    rt_rev_ = {n_: m_.group(1) for n_, r_ in rt_man_.items()
+               for m_ in [re.match(r"git ([0-9a-f]{40})\b", r_.get("revision", ""))] if m_}
+
+    def rt_build_(name_, gen_srcs_=()):
+        # collect.py's description, as after a generation step that wrote GEN_SRCS_.
+        p_ = collect.Program(toml_rows_[name_], br, rt_cache_)
+        if gen_srcs_:
+            p_.gendir = "/w/gen"
+            p_.srcs += [os.path.join(p_.gendir, s_) for s_ in gen_srcs_]
+        return p_.describe()
+
+    def rt_row_(name_, kind_, timed_=True, gen_srcs_=()):
+        row_ = toml_rows_[name_]
+        run_ = lambda m_: dict(status="ok", compile_seconds=0.1, units={}, run="same",
+                               runtime=dict(median=m_, samples=[m_] * 5))
+        res_ = {"lean-cc": {"-O1": run_(0.3)}, "gcc": {"-O1": dict(run_(0.2), run="reference")}} if timed_ else {}
+        return dict(name=name_, title=row_["title"], kind=kind_, record=row_.get("record", "repo"),
+                    bench=row_.get("bench", []), units=[], results=res_, diagnostics=[], other_errors=[],
+                    build=rt_build_(name_, gen_srcs_))
+    rt_res_ = dict(results, levels=["-O1"], commit=head_rev_, run_reps=5, inputs=br.input_fingerprints(),
+                   programs=[rt_row_("fib", "classic"), rt_row_("hanoi", "classic"),
+                             rt_row_("bcon-sha256", "software"), rt_row_("linux-lib", "software", gen_srcs_=()),
+                             rt_row_("sqlite3-shell", "software"),
+                             rt_row_("lean-binarytrees", "software", gen_srcs_=("binarytrees.c",)),
+                             rt_row_("lua", "benchmark", timed_=False),
+                             rt_row_("embench-md5sum", "benchmark", timed_=False)])
+    rt_path_ = os.path.join(work, "rt.json")
+    with open(rt_path_, "w") as f:
+        json.dump(rt_res_, f)
+    rt_out_ = os.path.join(work, "site-rt")
+    rt_rc_ = gen.main(["--results", rt_path_, "--out", rt_out_, "--bench"] + benchfiles + leanfiles)
+    rt_idx_ = open(os.path.join(rt_out_, "index.html"), encoding="utf-8").read()
+    rt_pages_ = {n_: open(os.path.join(rt_out_, "p", n_ + ".html"), encoding="utf-8").read()
+                 for n_ in ("fib", "hanoi", "bcon-sha256", "linux-lib", "sqlite3-shell", "lean-binarytrees",
+                            "lua", "embench-md5sum")}
+    REPO_LINK_ = re.compile(re.escape(gen.REPO_URL) + r"/(?:blob|tree)/([0-9a-f]{40})/([^\"#]+)")
+    UP_LINK_ = re.compile(r"https://github\.com/([^/\"]+)/([^/\"]+)/blob/([^/\"]+)/([^\"#]+)")
+
+    def rt_section_(page_, anchor_):
+        # From the anchor's heading to the next heading of the same or a higher level.
+        m_ = re.search(rf'<h([2-4]) id="{re.escape(anchor_)}">', page_)
+        if not m_:
+            return ""
+        end_ = re.compile(rf"<h[2-{m_.group(1)}][ >]").search(page_, m_.end())
+        return page_[m_.start():end_.start() if end_ else len(page_)]
+
+    def rt_bad_links_(sec_):
+        # A repository link not at the measured revision, or to a path that
+        # revision lacks; an upstream GitHub link not at its record's commit.
+        bad_ = []
+        for rev_, path_ in REPO_LINK_.findall(sec_):
+            path_ = html.unescape(path_)
+            ok_ = rev_ == head_rev_ and subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{rev_}:{path_}"],
+                                                       capture_output=True).returncode == 0
+            if not ok_:
+                bad_.append(path_)
+        for o_, r_, ref_, path_ in UP_LINK_.findall(sec_):
+            if (o_, r_) == tuple(gen.REPO_URL.split("/")[-2:]):
+                continue
+            recs_ = [n_ for n_, x_ in rt_man_.items() if x_.get("upstream", "").rstrip("/").lower()
+                     == f"https://github.com/{o_}/{r_}".lower() or any(
+                         f"/{o_}/{r_}/" in u_ for u_ in x_["fetch"].values())]
+            if not any(rt_rev_.get(n_) == ref_ or ref_ in x_.get("revision", "")
+                       for n_ in recs_ for x_ in [rt_man_[n_]]):
+                bad_.append(f"{o_}/{r_}@{ref_}")
+        return bad_
+    # The programs table's runtime cells, by column (host runtime vs, runtime vs).
+    rt_thead_ = re.search(r"(?s)<h2>Programs</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
+    rt_cols_, j_ = {}, 0
+    for attrs_, inner_ in re.findall(r"<th([^>]*)>(.*?)</th>", rt_thead_):
+        span_ = int((re.search(r"colspan=(\d+)", attrs_) or re.match("()", "")).group(1) or 1)
+        label_ = re.sub(r"<[^>]*>", "", inner_)
+        if label_ in ("host runtime vs", "runtime vs"):
+            rt_cols_.update({j_ + k_: label_ for k_ in range(span_)})
+        j_ += span_
+    rt_cells_, rt_unlinked_, rt_badsec_ = [], [], []
+    for row_ in re.findall(r'(?s)<tr><td class="name">.*?</tr>', rt_idx_):
+        name_ = re.search(r'href="p/([a-z0-9-]+)\.html"', row_).group(1)
+        for k_, cell_ in enumerate(re.findall(r"(?s)<td[^>]*>(.*?)</td>", row_)):
+            if k_ not in rt_cols_ or cell_ in ("—", ""):
+                continue
+            rt_cells_.append((name_, rt_cols_[k_]))
+            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>', cell_)
+            if not m_ or m_.group(1) != name_:
+                rt_unlinked_.append((name_, cell_))
+                continue
+            sec_ = rt_section_(rt_pages_.get(name_, ""), m_.group(2))
+            srcs_ = [s_ for s_ in REPO_LINK_.findall(sec_) + UP_LINK_.findall(sec_)]
+            if not sec_ or not srcs_ or rt_bad_links_(sec_):
+                rt_badsec_.append((name_, m_.group(2), rt_bad_links_(sec_)))
+    check("generate: every runtime cell on the index links to its program page's account of what was measured, "
+          "with source links at the measured revision that it has"
+          + (f": unlinked {rt_unlinked_}, bad {rt_badsec_}" if rt_unlinked_ or rt_badsec_ else ""),
+          rt_rc_ == 0 and {c_[1] for c_ in rt_cells_} == {"host runtime vs", "runtime vs"}
+          and ("fib", "runtime vs") in rt_cells_ and ("bcon-sha256", "host runtime vs") in rt_cells_
+          and not rt_unlinked_ and not rt_badsec_)
+    check("generate: both runtime column headings link to the index's section on what the runtimes measure",
+          rt_thead_.count('<a href="#runtimes">') == 2 and '<h2 id="runtimes">What the runtimes measure</h2>' in rt_idx_
+          and not rt_bad_links_(rt_section_(rt_idx_, "runtimes"))
+          and all(f"/tree/{head_rev_}/bench/{d_}\"" in rt_idx_ for d_ in ("embench", "lua"))
+          and f"/blob/{head_rev_}/docs/BENCHMARKS.md\"" in rt_idx_)
+    # Each program page: its sources, defines, arguments, inputs and driver.
+    fibw_ = next(w_ for w_ in br.WORKLOADS if w_["name"] == "fib")
+    sha_sec_ = rt_section_(rt_pages_["bcon-sha256"], "host-measured")
+    lnx_sec_ = rt_section_(rt_pages_["linux-lib"], "host-measured")
+    rt_blob_ = lambda p_: f'href="{gen.REPO_URL}/blob/{head_rev_}/{p_}"'
+    check("generate: a program page's host runtimes give its sources, defines and arguments at the measured "
+          "revision (fib's defines are bench/run.py's)",
+          fibw_["defs"] and all(d_ in rt_section_(rt_pages_["fib"], "host-measured") for d_ in fibw_["defs"])
+          and rt_blob_("scripts/tracker/classics/fib.c") in rt_section_(rt_pages_["fib"], "host-measured")
+          and "./PROGRAM -noinit :memory:" in rt_section_(rt_pages_["sqlite3-shell"], "host-measured")
+          and rt_blob_("scripts/tracker/packages/sqlite3-shell.sql") in rt_pages_["sqlite3-shell"])
+    check("generate: a library run through a driver links the driver and the library's upstream file at its "
+          "record's commit, and says what the driver calls",
+          rt_blob_("scripts/tracker/packages/crypto/sha256-driver.c") in sha_sec_
+          and f"https://github.com/B-Con/crypto-algorithms/blob/{rt_rev_['b-con-crypto']}/sha256.c" in sha_sec_
+          and html.escape(toml_rows_["bcon-sha256"]["driver_calls"]) in sha_sec_
+          and rt_blob_("scripts/tracker/packages/linux/driver.c") in lnx_sec_
+          and rt_blob_("scripts/tracker/packages/linux/inflate-data.h") in lnx_sec_
+          and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/lib/gen_crc32table.c" in lnx_sec_
+          and rt_blob_("scripts/tracker/packages/linux/gen-crc32table.sh") in lnx_sec_)
+    lbt_sec_ = rt_section_(rt_pages_["lean-binarytrees"], "host-measured")
+    check("generate: a generated unit names its generation step and the record file it is generated from",
+          "<code>generated/binarytrees.c</code>" in lbt_sec_ and rt_blob_("scripts/tracker/packages/lean/emit.sh") in lbt_sec_
+          and f"https://github.com/leanprover/lean4/blob/{rt_rev_['lean4-compile-bench']}/tests/compile_bench/binarytrees.lean"
+          in lbt_sec_ and "/w/gen" not in json.dumps(rt_res_["programs"][5]["build"]))
+    # Protocol numbers on a program page (gcc baselines too): bench/'s own
+    # inputs linked, checked against the results files' fingerprints.
+    rt_bsec_ = {n_: rt_section_(rt_pages_[n_], "bench-measured") for n_ in ("fib", "lua", "embench-md5sum")}
+    check("generate: a program page's protocol runtimes link docs/BENCHMARKS.md, bench/run.py and the workload's "
+          "sources and inputs in bench/ at the measured revision, which the results files' fingerprints match",
+          all(rt_blob_("docs/BENCHMARKS.md") in s_ and rt_blob_("bench/run.py") in s_
+              and "so the repository files linked are the ones measured" in s_ and not rt_bad_links_(s_)
+              for s_ in rt_bsec_.values())
+          # The third-party files: claimed as measured only with the same manifest.
+          and all(("the manifest the results were measured with" in rt_bsec_[n_])
+                  == (g1_["protocol"]["inputs"]["manifest_sha256"] == rt_res_["inputs"]["manifest_sha256"])
+                  and ("measured with another tests/MANIFEST" in rt_bsec_[n_])
+                  != (g1_["protocol"]["inputs"]["manifest_sha256"] == rt_res_["inputs"]["manifest_sha256"])
+                  for n_ in ("lua", "embench-md5sum"))
+          and "tests/MANIFEST" not in rt_bsec_["fib"].split("so the repository files linked")[1].split("</li>")[0]
+          and rt_blob_("bench/lua/tables.lua") in rt_bsec_["lua"] and rt_blob_("bench/lua/objects.lua") in rt_bsec_["lua"]
+          and rt_blob_("bench/embench/harness.c") in rt_bsec_["embench-md5sum"]
+          and rt_blob_("bench/embench/support.h") in rt_bsec_["embench-md5sum"]
+          and f"https://github.com/embench/embench-iot/blob/{rt_rev_['embench-iot']}/src/md5sum/md5.c"
+          in rt_bsec_["embench-md5sum"]
+          and "-DGLOBAL_SCALE_FACTOR=3000" in rt_bsec_["embench-md5sum"]
+          and "the median of 5 timed runs after 1 warm-up" in rt_bsec_["fib"])
+    # The fingerprint check can fail: a revision whose fib.c is not the one
+    # measured says so instead.
+    rt_res2_ = dict(rt_res_, inputs=dict(rt_res_["inputs"], repo=dict(rt_res_["inputs"]["repo"],
+                                                                     **{"scripts/tracker/classics/fib.c": "0" * 64})))
+    rt_fib2_ = rt_section_(gen.program_html(rt_res2_["programs"][0], rt_res2_, gen.load_bench(benchfiles + leanfiles),
+                                            ubs, {}, gen.REPO_URL), "bench-measured")
+    rt_md5_ = lambda r_: rt_section_(gen.program_html(r_["programs"][7], r_, gen.load_bench(benchfiles + leanfiles),
+                                                      ubs, {}, gen.REPO_URL), "bench-measured")
+    rt_same_ = rt_md5_(dict(rt_res_, inputs=dict(rt_res_["inputs"], manifest_sha256=g1_["protocol"]["inputs"]["manifest_sha256"])))
+    rt_diff_ = rt_md5_(dict(rt_res_, inputs=dict(rt_res_["inputs"], manifest_sha256="0" * 64)))
+    check("generate: protocol sources whose fingerprints differ from the measured ones are not claimed as measured, "
+          "nor third-party files under another manifest",
+          "Not the files linked" in rt_fib2_ and "scripts/tracker/classics/fib.c is not this revision" in rt_fib2_
+          and "are the ones measured" not in rt_fib2_
+          and "the manifest the results were measured with" in rt_same_ and "another tests/MANIFEST" not in rt_same_
+          and "the manifest the results were measured with" not in rt_diff_
+          and "gcc -O1" in rt_diff_.split("measured with another tests/MANIFEST")[0].rsplit("pins;", 1)[-1])
+    rt_nob_ = dict(rt_res_, programs=[{k_: v_ for k_, v_ in rt_res_["programs"][0].items() if k_ != "build"}])
+    check("generate: a row with host runtimes but no build description is a data error",
+          raises(lambda: gen.check_build_rows(rt_nob_)) and not raises(lambda: gen.check_build_rows(rt_res_)))
+    rt_other_ = gen.link_context(dict(rt_res_, inputs=dict(rt_res_["inputs"], manifest_sha256="0" * 64)), gen.REPO_URL)
+    check("generate: with another tests/MANIFEST than the collection's, record files are not linked",
+          rt_other_["recs"] is None and "<a " not in gen.source_html(dict(record="b-con-crypto", path="x.c"), rt_other_))
+    # Every run row of programs.toml: a driver row says what its driver
+    # calls; every third-party unit, generation input and repository input
+    # resolves to a link.
+    rt_unres_, rt_nodrv_ = [], []
+    for n_, row_ in toml_rows_.items():
+        if not row_.get("run"):
+            continue
+        if row_.get("repo_srcs") and not row_.get("driver_calls"):
+            rt_nodrv_.append(n_)
+        b_ = collect.Program(row_, br, rt_cache_).describe()
+        for s_ in b_["sources"] + b_["gen_inputs"]:
+            if "record" in s_ and gen.record_link(rt_man_, s_["record"], s_["path"]) is None:
+                rt_unres_.append(f"{n_}: {s_['record']}/{s_['path']}")
+            if "other" in s_:
+                rt_unres_.append(f"{n_}: {s_['other']}")
+        for s_ in b_["inputs"] + ([b_["stdin"]] if b_["stdin"] else []) + b_["driver"]:
+            if "repo" not in s_ or not os.path.isfile(os.path.join(ROOT, s_["repo"])):
+                rt_unres_.append(f"{n_}: input {s_}")
+    check("programs.toml: every row run through a driver says what it calls (driver_calls), and every file a "
+          f"run row is built or run from resolves to a link (unresolved: {rt_unres_}; no driver_calls: {rt_nodrv_})",
+          not rt_unres_ and not rt_nodrv_)
+    check("collect: a row run through a driver without driver_calls is a configuration error",
+          raises(lambda: collect.Program(dict(toml_rows_["bcon-sha256"], driver_calls=""), br, rt_cache_), SystemExit))
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()
 
@@ -2661,7 +2869,8 @@ try:
             f.write('[[program]]\nname = "gentest"\ntitle = "Gen"\nkind = "software"\nrecord = "repo"\n'
                     'root = "scripts/tracker/classics"\n'
                     f'repo_srcs = ["{os.path.join(work, "gen-main.c")}"]\n'
-                    f'gen = ["{script}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n')
+                    f'gen = ["{script}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n'
+                    'driver_calls = "gen once"\n')
     def run_gen(lean_body, out):
         stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n' + lean_body)
         stand_in("gcc", f'exec {host_gcc} "$@"\n')
@@ -3080,7 +3289,8 @@ try:
         f.write('[[program]]\nname = "gentest"\ntitle = "Gen"\nkind = "software"\nrecord = "repo"\n'
                 'root = "scripts/tracker/classics"\n'
                 f'repo_srcs = ["{os.path.join(work, "gen-main.c")}"]\n'
-                f'gen = ["{badla_}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n\n'
+                f'gen = ["{badla_}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n'
+                'driver_calls = "gen once"\n\n'
                 '[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
                 'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
                 'stdin = "scripts/tracker/classics/wc.input"\n')
@@ -3421,7 +3631,7 @@ try:
         f.write('[[program]]\nname = "envtest"\ntitle = "Env"\nkind = "software"\nrecord = "repo"\n'
                 'root = "scripts/tracker/classics"\n'
                 f'repo_srcs = ["{os.path.join(work, "env-main.c")}"]\n'
-                'unset_env = ["VCC_TRACKER_TEST_UNSET"]\nlink = true\nrun = true\n')
+                'unset_env = ["VCC_TRACKER_TEST_UNSET"]\nlink = true\nrun = true\ndriver_calls = "nothing"\n')
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
     stand_in("gcc", f'exec {host_gcc} "$@"\n')

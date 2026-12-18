@@ -795,6 +795,8 @@ class Program:
     def __init__(self, spec, br, cache):
         self.name = spec["name"]
         self.spec = spec
+        self.cache = cache
+        self.gendir = None
         if "bench" in spec:
             ws = {w["name"]: w for w in br.WORKLOADS}
             builds = {br.build_id(ws[b]) for b in spec["bench"]}
@@ -813,7 +815,7 @@ class Program:
             self.args = list(spec.get("args", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.unset_env = list(spec.get("unset_env", []))
-            self.gen, self.gen_srcs = [], []
+            self.gen, self.gen_srcs, self.gen_inputs = [], [], []
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(os.path.join(cache, self.record), self.record), (REPO, "")])
         else:
@@ -853,6 +855,18 @@ class Program:
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
+            # The files the generation step reads (relative to root),
+            # linked on the program page.
+            self.gen_inputs = [os.path.join(root, s) for s in spec.get("gen_inputs", [])]
+        # What is measured (docs/TRACKER.md, What the runtimes measure): the
+        # repository's files a run reads or a driver embeds as data
+        # (`inputs`), and, for a row run through a driver of ours
+        # (repo_srcs), what that driver calls and how many times.
+        self.base_libs = list(self.libs)
+        self.inputs = list(spec.get("inputs", []))
+        self.driver_calls = spec.get("driver_calls")
+        if self.run and spec.get("repo_srcs") and not self.driver_calls:
+            raise SystemExit(f"collect: {self.name}: a row run through a driver (repo_srcs) needs driver_calls")
 
     def generate(self, tmp, gcc):
         """Run the program's generation step, if it has one (`gen`: a
@@ -867,6 +881,7 @@ class Program:
             return None
         gendir = os.path.join(tmp, self.name + "-generated")
         os.makedirs(gendir)
+        self.gendir = gendir
         env = dict(os.environ, CC=gcc)
         # Without job control (an inherited SHELLOPTS of `monitor`): Bash
         # would put each job in a process group of its own, out of the
@@ -928,6 +943,42 @@ class Program:
             self.libs += largs
         self.roots.insert(0, (gendir, "generated"))
         return None
+
+    def source(self, path):
+        """PATH as the program page links it: {"repo": P} for this
+        repository's file P, {"record": R, "path": P} for P under the
+        cache directory of the tests/MANIFEST record R, {"generated": P}
+        for what the generation step wrote, else {"other": basename}."""
+        p = os.path.normpath(path)
+        for base, kind in ((self.gendir, "generated"), (self.cache, "record"), (REPO, "repo")):
+            base = base and os.path.normpath(base)
+            if base and (p == base or p.startswith(base + os.sep)):
+                rel = os.path.relpath(p, base)
+                if kind != "record":
+                    return {kind: rel}
+                rec, _, sub = rel.partition(os.sep)
+                return dict(record=rec, path=sub)
+        return dict(other=os.path.basename(p))
+
+    def describe(self):
+        """The build and run as published (results.json `build`), with no
+        host path: files as source() gives them, every other argument
+        as a refused option's is published (redact_arg, strip_paths).
+        libs are the row's own, without what a generation step adds
+        (gen_link_args says whether it may)."""
+        def pub(a):
+            return strip_paths(redact_arg(a, self.roots), self.roots)
+        def repo(path):
+            return self.source(os.path.join(REPO, path))
+        return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],
+                    incs=[self.source(i) for i in self.incs], defs=[pub(d) for d in self.defs],
+                    flags_str=self.flags_str, libs=[pub(x) for x in self.base_libs], gen_link_args=bool(self.gen),
+                    gen=[repo(self.gen[0])] + [pub(x) for x in self.gen[1:]] if self.gen else [],
+                    gen_inputs=[self.source(s) for s in self.gen_inputs],
+                    link=self.link, run=self.run, args=[pub(x) for x in self.args],
+                    stdin=self.source(self.stdin) if self.stdin else None, unset_env=list(self.unset_env),
+                    inputs=[repo(x) for x in self.inputs], driver_calls=self.driver_calls,
+                    driver=[repo(x) for x in self.spec.get("repo_srcs", [])] if self.driver_calls else [])
 
     def compile_cmd(self, cc, level, src, obj, cc_flags=()):
         cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
@@ -1220,7 +1271,11 @@ def _collect(argv):
     out = dict(schema=SCHEMA,
                date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                commit=git.stdout.strip() if git.returncode == 0 else None,
-               levels=levels, diag_level=DIAG_LEVEL, reps=a.reps,
+               levels=levels, diag_level=DIAG_LEVEL, reps=a.reps, run_reps=a.run_reps,
+               # The benchmark protocol's input fingerprints at this
+               # revision: a results file with the same ones measured the
+               # files this revision has (generate.py links them).
+               inputs=br.input_fingerprints(),
                compilers={k: {kk: vv for kk, vv in v.items() if kk != "path"} for k, v in compilers.items()},
                host=dict(machine=platform.machine(), kernel=platform.release(),
                          os=os_name(), cpu_model=cpu_model()),
@@ -1253,6 +1308,7 @@ def _collect(argv):
                 print(f"  generation failed: {why}", flush=True)
                 continue
             entry["units"] = [display_path(s, prog.roots) for s in prog.srcs]
+            entry["build"] = prog.describe()
             ref_out = None
             order = ["gcc", "clang", "lean-cc"]
             for cname in order:
