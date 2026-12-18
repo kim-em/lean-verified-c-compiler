@@ -736,7 +736,8 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- A whole copy between pointer objects of one type stays in.
 #guard accepted "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
 -- The other operand paths the entry names as admitted: a `void *` read
--- from an object, and character and `void` pointers returned by calls.
+-- from an object, and character and `void *` (not `const void *`)
+-- pointers returned by calls.
 #guard accepted "int f(void) { unsigned char saved; int local = 0; int *p = &local; void *v = &p; __builtin_memcpy(&saved, v, 1); return saved; }"
 #guard accepted "static unsigned char *idc(unsigned char *x) { return x; } static void *idv(void *x) { return x; }
   int f(void) { unsigned char saved; int local = 0; int *p = &local; __builtin_memcpy(&saved, idc((unsigned char *)&p), 1); __builtin_memcpy(&saved, idv(&p), 1); return saved; }"

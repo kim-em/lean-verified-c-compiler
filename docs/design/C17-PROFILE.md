@@ -1146,7 +1146,7 @@ each:
 - the identities of a lost dead fragment's bits and their order with
   #267's representation read;
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
-  fragment into storage outside any pointer object or pointer subobject
+  fragment (or a later copy of such a byte) into storage outside any pointer object or pointer subobject
   (character data, or an `unsigned`, a `_Bool` or a `float` copied into
   directly) keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
@@ -1154,7 +1154,7 @@ each:
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
   character, `_Bool`, wider integer and floating loads (every decode
-  through `Mem.intBytes`; floating code is kept out of the compiler's
+  through `Mem.intBytes`; floating objects and loads are refused by the  compiler's
   default intake today, `slice.type`; a resolved `_Bool` byte
   of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
   the boundary reads (`Mem.ReadOK`,
@@ -1266,7 +1266,7 @@ refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among th
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
-from a pointer's fragment into storage outside any pointer object or
+from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
 `float` copied into directly), which loses its value while it still holds the fragment, once
 the fragment's pointer, normalised, is into a dead block), blocked

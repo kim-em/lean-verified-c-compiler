@@ -82,7 +82,11 @@ actual result) fail, and are replaced by tests of the defined
 comparison, of the boundary's agreement (a foreign read of `saved`
 accepts `0x34` and rejects `0x35`) and of the wider, `_Bool` and floating loads. The replacements of `own_bytes_dead`,
 `own_copy_dead`, `wide_dead`, `bool_dead` and `float_dead` should also cover a pointee
-that had no address when it died (`localBlk0` here has one).
+that had no address when it died (`localBlk0` here has one); the
+boundary replacement should derive the shared block through `Mem.Share`
+rather than build it, and the destination replacements should copy
+before the scope exit (`freeAll`) rather than install the fragment
+after it.
 -/
 
 namespace VerifiedCC.C.SemTestsLostFrag
@@ -98,10 +102,13 @@ def objN (n al : Nat) (bytes : Nat → AByte) : Block :=
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
 def pBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
 
-/-- `saved`: an `unsigned char`. -/
+/-- `saved`: an `unsigned char` (zero bytes, a fixture simplification:
+the example leaves it uninitialised, but the trace writes it before any
+read). -/
 def savedBlk : Block := objN 1 1 fun _ => .int 0
 
-/-- `local`: an `int`, placed at `0x1234`, not yet exposed. -/
+/-- `local`: an `int`, placed at `0x1234`, not yet exposed (zero bytes,
+a fixture simplification: its value is never read). -/
 def localBlk0 : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234 }
 
 /-- `local` once the `q[0]` read of `before = q[0]` has exposed it. -/
@@ -749,8 +756,8 @@ theorem bool_dead :
 on the pinned binary32 target the copied low byte leaves zero or a
 subnormal, a value of `float` C17 keeps (6.2.6.1p4, 7.24.2.1p2). Here,
 once `local` is dead, the load of `f` gives a `mixed` value (`Decode.flt`
-needs every byte's integer value). The compiler's default intake keeps
-floating code out today (`slice.type`); this pins the semantics. -/
+needs every byte's integer value). The compiler's default intake refuses
+floating objects and loads today (`slice.type`); this pins the semantics. -/
 
 /-- `float`. -/
 def fltQT : QualType := .mk (.float .float) {} none
