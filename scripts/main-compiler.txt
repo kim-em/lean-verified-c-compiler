@@ -18,6 +18,8 @@
 #                       point is Lean's unqualified `main`, of MODULE;
 #   pipeline M...       the compiler's code modules (module prefixes), which
 #                       MAIN's code may reach only through D or an allowed check;
+#                       E and C are forbidden by name too, wherever defined
+#                       (in data modules too);
 #   data M...           modules exempt from `pipeline` (the object's fields);
 #   allow N...          checks MAIN may run that produce no object (not E or C;
 #                       the no-object part is this file's review, not checked).

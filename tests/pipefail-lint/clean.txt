@@ -67,3 +67,10 @@ A
 b
 B
 }
+x=$(cat <<A | { cat <<B;                # and inside a substitution (#206)
+a
+A
+b
+B
+}
+)

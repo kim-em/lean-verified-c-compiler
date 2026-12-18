@@ -13,7 +13,7 @@
 #
 # This is a small scanner, not a shell parser. It reads quoting (single,
 # double, $'...'), backslash escapes and escaped newlines, comments (a
-# `#` at the start of a word), $(...), `...`, (...), {...}, <(...) and
+# `#` at the start of a word), $(...), `...` (outside the subset: refused), (...), {...}, <(...) and
 # >(...), ${...}, $((...)) and ((...)), here-documents (their bodies are
 # skipped) and here-strings, case patterns, and the separators | |& || &&
 # ; & and newlines; a pipe goes on past newlines, blank lines and
@@ -299,11 +299,12 @@ function hdword(line, i,   n, c, q) {
 function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
   if (inhd) {
     # In an unquoted body, a line ending in an odd number of backslashes
-    # joins the next before the delimiter is looked for (#104).
-    if (HJ) { HJ = !HDQ[hi] && oddbs(line); return }
+    # joins the next, and the joined line is compared with the delimiter
+    # (#104; Codex round 54 on PR #206).
     if (HDT[hi]) sub(/^\t+/, "", line)
-    if (line == HD[hi]) { hi++; if (hi > nh) { inhd = 0; nh = 0 } return }
-    HJ = !HDQ[hi] && oddbs(line)
+    if (!HDQ[hi] && oddbs(line)) { HL = HL substr(line, 1, length(line) - 1); return }
+    line = HL line; HL = ""
+    if (line == HD[hi]) { hi++; if (hi > nh) { inhd = 0; nh = 0 } }
     return
   }
   n = length(line); i = 1; join = 0
@@ -433,7 +434,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
   # Pending here-documents are read after a newline in the substitution
   # that opened them (a group or subshell opened since included), not one
   # inside a substitution opened since (#104).
-  if (nh > 0 && nsub() <= HDD[1]) { inhd = 1; hi = 1; HJ = 0 }
+  if (nh > 0 && nsub() <= HDD[1]) { inhd = 1; hi = 1; HL = "" }
 }
 function beginfile() {
   fname = FILENAME; sub(/^\.\//, "", fname)

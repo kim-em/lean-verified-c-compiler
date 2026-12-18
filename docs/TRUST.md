@@ -92,6 +92,7 @@ first review):
   (`Driver.Main`) is read from `lakefile.toml` (a `lakefile.lean`
   beside it, which Lake would read instead, is refused), and the `main`
   checked is Lean's unqualified `main` of that module.
+
 The equations committed in `main-compiler.txt` are checked mechanically
 for the theorem's exact type (the committed text, elaborated), its
 committed shape and its axioms; that their right sides say what is meant (the error map
@@ -100,9 +101,9 @@ paired with its own print) is reviewed by hand, like the statements
 (issue #110: kept so, as the two equations are one line each). They are
 also replayed by the independent kernels (`kernel-check.sh`, with the
 main theorems). The reachability check follows the Lean definitions'
-values from `main`, and counts a use of `compileUnit` or `compileObj` as
-forbidden wherever they are defined, not only in the pipeline's modules
-(issue #110). It does not follow module initialisers, native
+values from `main` up to `compileProgram` or an allowed check, and on that
+walk counts a use of `compileUnit` or `compileObj` as forbidden wherever
+they are defined, not only in the pipeline's modules (issue #110). It does not follow module initialisers, native
 implementations (the runtime's primitives, compiled code) or `@[csimp]`
 replacements: issue #326 tracks the initialisers and the binary's provenance
 (another executable writing `lean-cc`).
