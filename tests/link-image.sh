@@ -1341,18 +1341,21 @@ acceptedso() {
   else fail "shared object: $1 must pass: $(head -3 "$so/err")"; return 1; fi
 }
 # `dyntagval SO NAME`: the hex value (no 0x, no leading zeros, 0 kept) of the
-# dynamic tag readelf names (NAME), or a failed read.
+# dynamic tag readelf names (NAME); fails on a failed read or an absent tag.
 dyntagval() {
   local o; o=$(readelf -dW "$so/$1.so") || return 1
-  awk -v n="($2)" '$2 == n { v = $3; sub(/^0x0*/, "", v); if (v == "") v = "0"; print v; exit }' <<< "$o"
+  awk -v n="($2)" '!f && $2 == n { v = $3; sub(/^0x0*/, "", v); if (v == "") v = "0"; print v; f = 1 } END { exit !f }' <<< "$o"
 }
 # `symhex SO NAME`: .symtab NAME's value without leading zeros (0 kept),
 # or a failed or empty read.
 symhex() { local v; v=$(sohex "$1" "$2" .symtab) && [ -n "$v" ] || return 1; sed 's/^0*//; s/^$/0/' <<< "$v"; }
-# `sym_noexec SO NAME`: .symtab NAME is in a section without SHF_EXECINSTR.
+# `sym_noexec SO NAME`: .symtab NAME (the row `symhex` reads) is in a
+# section without SHF_EXECINSTR.
 sym_noexec() {
-  local ndx st
-  ndx=$(readelf -sW "$so/$1.so" | awk -v n="$2" '!f && $8 == n && $7 ~ /^[0-9]+$/ { print $7; f = 1 }') && [ -n "$ndx" ] || return 1
+  local l v z b ty ndx st
+  l=$(soval "$1" "$2" .symtab) && [ -n "$l" ] || return 1
+  read -r v z b ty ndx <<< "$l"
+  [[ $ndx =~ ^[0-9]+$ ]] || return 1
   st=$(readelf -SW "$so/$1.so" | sed -n "s/^ *\[ *$ndx\] *//p") && [ -n "$st" ] || return 1
   ! awk '{ exit ($7 ~ /X/) ? 0 : 1 }' <<< "$st"
 }
@@ -1387,12 +1390,24 @@ if [ -e "$so/plain.so" ]; then
     && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no executable section" checkso init0 lib \
     || fail "shared object: fixture init0: $(head -3 "$so/corrupt-err")"
   tw=$(symhex plain twice) || fail "shared object: plain.so: twice has no value"
+  # `relative_at SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
+  # (hex, no leading zeros) is an R_X86_64_RELATIVE of addend ADDEND.
+  relative_at() {
+    relocs "$1" || return 1
+    awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x) } x == o { n++; t = $3; v = $NF; sub(/^0+/, "", v) }
+      END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && v == a) }' "$so/$1.rel"
+  }
   for arr in init fini; do
     up=$(tr a-z A-Z <<< "$arr")
-    python3 -I "$src/corrupt.py" "$so/plain.so" "$so/${arr}arr.so" relaaddend .rela.dyn ".${arr}_array" twice 2>"$so/corrupt-err" \
-      && reject "shared object: a .${arr}_array entry relocated to an export" "DT_${up}_ARRAY entry 0: its target 0x$tw is in our pieces" \
-           checkso ${arr}arr lib \
-      || fail "shared object: fixture ${arr}arr: $(head -3 "$so/corrupt-err")"
+    if ! python3 -I "$src/corrupt.py" "$so/plain.so" "$so/${arr}arr.so" relaaddend .rela.dyn ".${arr}_array" twice 2>"$so/corrupt-err"; then
+      fail "shared object: fixture ${arr}arr: $(head -3 "$so/corrupt-err")"
+    elif ent=$(dyntagval ${arr}arr ${up}_ARRAY) || { fail "shared object: ${arr}arr.so: no DT_${up}_ARRAY"; false; }; then
+      if premise "${arr}arr.so: DT_${up}_ARRAY at .${arr}_array" test "$ent" = "$(secrange ${arr}arr .${arr}_array | awk '{ sub(/^0+/, "", $1); print $1 }')" \
+        && premise "${arr}arr.so: entry 0 one R_X86_64_RELATIVE to twice" relative_at ${arr}arr "$ent" "$tw"; then
+        reject "shared object: a .${arr}_array entry relocated to an export" "DT_${up}_ARRAY entry 0: its target 0x$tw is in our pieces" \
+          checkso ${arr}arr lib
+      fi
+    fi
   done
 fi
 # An R_X86_64_64 naming an object the library defines is not taken for a

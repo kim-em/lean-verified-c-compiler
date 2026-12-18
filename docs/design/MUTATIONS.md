@@ -4474,12 +4474,12 @@ an unrelocated entry are covered by the Lean tests alone.
 | `sb-self-objects` | Target/Elf | selfObjects: a shared object's R_X86_64_64 naming its own object is a bias relocation | Target/ElfTests `shared_relocs` | |
 | `sb-initfini-once` | Target/Elf | dynamicErrors: a shared object's initialiser and finaliser tags may repeat | Target/ElfTests `shared_relocs` | |
 | `sb-slot-relro` | Target/ImageCheck | sharedLoadProblems: a JUMP_SLOT slot need not be on the protected pages | Target/ImageTests `shared_slots` | |
-| `sb-slot-end` | Target/ImageCheck | sharedLoadProblems: a slot need only start on the protected pages | Target/ImageTests `shared_slots` | |
-| `sb-slot-norelro` | Target/ImageCheck | sharedLoadProblems: with no PT_GNU_RELRO range, every slot passes | Target/ImageTests `shared_slots` | |
+| `sb-slot-end` | Target/ImageCheck | sharedLoadProblems: a slot, or a metadata range, need only start on the protected pages (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-slot-norelro` | Target/ImageCheck | sharedLoadProblems: with no PT_GNU_RELRO range, every slot and every metadata range counts as protected (onProt) | Target/ImageTests `shared_slots` | |
 | `sb-load-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's slots and metadata are not checked | Target/ImageTests `shared_slots` | |
 | `sb-load-loader` | Target/ImageCheck | loaderFileProblems: the loader's view does not check a shared object's slots and metadata | Target/ImageTests `shared_slots` | |
 | `sb-meta` | Target/ImageCheck | sharedLoadProblems: the loader metadata may be in a writable segment | Target/ImageTests `shared_meta` | |
-| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: loader metadata on the protected pages is refused too | Target/ImageTests `shared_meta` | |
+| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: initially writable loader metadata is refused even on the protected pages | Target/ImageTests `shared_meta` | |
 | `sb-meta-strtab` | Target/ImageCheck | sharedLoadProblems: .dynsym's string table is not loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-meta-strtab-any` | Target/ImageCheck | sharedLoadProblems: every allocated string table is loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-meta-hash` | Target/ImageCheck | sharedLoadProblems: .gnu.hash is not loader metadata | Target/ImageTests `shared_meta` | |
@@ -4493,7 +4493,7 @@ an unrelocated entry are covered by the Lean tests alone.
 | `sb-init-fini` | Target/ImageCheck | initFiniProblems: DT_FINI is not checked | Target/ImageTests `shared_init_fini` | |
 | `sb-init-finiarray` | Target/ImageCheck | initFiniProblems: DT_FINI_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
 | `sb-slot-name` | Target/Elf | dynRelocErrors: a JUMP_SLOT is checked by its own symbol, not by every definition of its name | Target/ElfTests `shared_relocs` | |
-| `sb-slot-lower` | Target/ImageCheck | sharedLoadProblems: a slot may start below the protected pages | Target/ImageTests `shared_slots` | |
+| `sb-slot-lower` | Target/ImageCheck | sharedLoadProblems: a slot, or a metadata range, may start below the protected pages (onProt) | Target/ImageTests `shared_slots` | |
 | `sb-slot-first` | Target/ImageCheck | sharedLoadProblems: only the first slot is checked | Target/ImageTests `shared_slots` | |
 | `sb-meta-sysv-hash` | Target/ImageCheck | sharedLoadProblems: .hash is not loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-meta-versym` | Target/ImageCheck | sharedLoadProblems: .gnu.version is not loader metadata | Target/ImageTests `shared_meta` | |

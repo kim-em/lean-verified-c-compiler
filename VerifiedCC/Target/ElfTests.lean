@@ -2257,7 +2257,7 @@ def twinSlotSyms : List Elf.Symbol :=
 
 /-- **A shared object's relocations**: an `R_X86_64_64` naming an object
 the library defines is not a bias relocation (the executable's object
-can preempt it), where in a PIE it is; an `R_X86_64_COPY` is refused,
+can preempt it), where in a PIE naming `pieG`'s qualifying global it is; an `R_X86_64_COPY` is refused,
 where a PIE's passes; an `R_X86_64_JUMP_SLOT` for a name the library
 defines is refused, where a PIE's is the PLT check's; and an initialiser
 or finaliser tag may occur once, where an executable's may repeat.
@@ -2284,7 +2284,13 @@ theorem shared_relocs : True := by
         expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
           (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
   run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (13, 0x400050)]))) none
-  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(12, 0x400050), (12, 0x400050)]))) none
+  -- An executable's may repeat, each of the six, in a PIE and in a
+  -- dynamically linked `ET_EXEC`.
+  run_tac do
+    for t in [12, 13, 25, 26, 27, 28] do
+      for v in [0x400058, 0x400050] do
+        expectEq (dynErr (pieF (tags := pieTags ++ [(t, 0x400050), (t, v)]))) none
+        expectEq (dynErr (dynF (tags := dynTagsOk ++ [(t, 0x400050), (t, v)]))) none
   trivial
 
 /-! ### Foreign thread-local storage

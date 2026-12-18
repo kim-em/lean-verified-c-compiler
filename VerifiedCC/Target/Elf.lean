@@ -1472,8 +1472,10 @@ def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :
 resolves into the executable itself, writing `β + v` into the 8-byte
 field (trusted, docs/TRUST.md, *The dynamic loader*). Every
 `R_X86_64_RELATIVE` (`v = r_addend`) and, in a PIE that is not a shared
-object, every `R_X86_64_64` naming an object the executable defines
-(`selfObjectIn`, `v = st_value + r_addend`; `selfObjects`). None in an
+object, every `R_X86_64_64` for which `selfObjectIn` finds a qualifying
+definition of the executable's (a global object, by section, version
+and lookup; a weak one such as `environ` stays symbolic;
+`v = st_value + r_addend`; `selfObjects`). None in an
 `ET_EXEC` file, which the loader does not move. -/
 def biasRelocs : List (Nat × Int) :=
   if !f.isPie then [] else

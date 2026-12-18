@@ -71,7 +71,9 @@ units and the declared foreign components:
    startup symbol, `entryProblemsOf`); in a shared object, every
    `R_X86_64_JUMP_SLOT` slot is on the `PT_GNU_RELRO` pages and the
    loader metadata is on them or in an initially read-only segment
-   (`sharedLoadProblems`), and the initialisers and finalisers are
+   (`sharedLoadProblems`; the reader's own rules make `.dynamic` and the
+   nonempty arrays writable at load, so only the lookup tables can take
+   the second choice), and the initialisers and finalisers are
    foreign code (`initFiniProblems`), both part of `dynamicProblems`;
    our direct
    branches, resolved at their addresses, reach a declared foreign
@@ -1036,13 +1038,23 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   loadable segment's pages (`Elf.Segment.pages`, of a nonempty segment)
   or wholly on the protected pages. A range in an initially read-only
   segment needs no `PT_GNU_RELRO`. These ranges are:
-  - the lookup tables: `.dynsym`, its string table and the hash tables,
-    which glibc's lookups reread, and the version tables, which it
-    decodes once into the records the lookups use;
+  - the lookup tables: `.dynsym`, its string table, the hash tables and
+    `.gnu.version` (through `l_versyms`), which glibc's lookups reread,
+    and `.gnu.version_d` and `.gnu.version_r`, from which it builds the
+    version records once (and walks a provider's `.gnu.version_d` again
+    when a later `dlopen` brings a consumer of its versions);
   - the dynamic section and `PT_DYNAMIC`, whose `DT_SYMTAB`, `DT_STRTAB`
     and other entries `do_lookup_x` and `dlclose` read;
   - the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables, which
     `ld.so` reads when it runs them.
+  The reader adds its own layer: `Elf.File.dynamicErrors` requires the
+  dynamic section in a writable loadable segment and `PT_DYNAMIC`
+  `PF_W`, and in the full check each nonempty array entry needs a
+  relative relocation (`initFiniProblems`), whose field `dynRelocErrors`
+  requires in a writable, non-executable section. So in an accepted
+  image `.dynamic` and the nonempty arrays are writable at load and
+  must be on the protected pages; in practice only the lookup tables
+  are in an initially read-only segment.
   A range partly on writable pages outside the protected ones is
   refused, even if its other bytes are protected.
 It depends on the file alone, so the loader's view

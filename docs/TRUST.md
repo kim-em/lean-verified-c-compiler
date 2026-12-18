@@ -1974,7 +1974,13 @@ facts it trusts, are recorded here for that statement.
     `PT_DYNAMIC` (whose `DT_SYMTAB` and `DT_STRTAB` glibc's lookups
     read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
     each meet no writable loadable segment, or lie wholly on the
-    protected pages.
+    protected pages. The reader adds a layer: the dynamic section must
+    be in a writable loadable segment, `PT_DYNAMIC` `PF_W`
+    (`Elf.File.dynamicErrors`), and each nonempty array entry's relative
+    relocation field in a writable section (`dynRelocErrors`). So for an
+    accepted image `.dynamic` and the nonempty arrays are on the
+    protected pages, and only the lookup tables can be in an initially
+    read-only segment.
   - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`):
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
@@ -2074,9 +2080,11 @@ facts it trusts, are recorded here for that statement.
   authenticates the initialiser and finaliser targets, is the
   driver's, with the link map (PR 6). `tests/link-image.sh` loads
   checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
-  from a separate dependency, an unresolved import failing at load
-  time, our relocated `R_X86_64_RELATIVE` word), which tests these
-  facts on this host and proves nothing.
+  from a separate dependency, our relocated `R_X86_64_RELATIVE` word,
+  a library with `e_entry` outside every loadable segment), and checks
+  that a checked library with an unresolved import fails at `dlopen`
+  (with a `-z lazy` control that loads). This tests these facts on this
+  host and proves nothing.
 
 ### Foreign thread-local storage (issue #290, item 2)
 
