@@ -204,8 +204,10 @@ for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
          "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); then
+  (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); r=$?
+  if [ "$r" -eq 0 ]; then
     fail "$f with the verified backend: accepted although it is not carried out"
+  elif [ "$r" -ne 1 ]; then fail "$f with the verified backend: exit $r, not 1 (a refusal): $(head -1 "$out/cg.err")"
   elif ! grep -qF -- "'${f%% *}' is not supported: the verified backend" "$out/cg.err"; then fail "$f with the verified backend: $(head -1 "$out/cg.err")"
   elif [ -e "$work/fx.o" ]; then fail "$f with the verified backend: an output was written"
   else pass "$f refused by the verified backend, which does not carry it out"; fi
