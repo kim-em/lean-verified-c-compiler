@@ -555,4 +555,43 @@ theorem frontend_regLike : True := by
         | none => throwError m!"no local {n} in {got}"
   trivial
 
+def erasedSrc : String :=
+  "int f(void) {\n" ++
+  "  unsigned char s, g, k;\n" ++
+  "  _Alignas(0) unsigned char z;\n" ++
+  "  char b[sizeof &k];\n" ++
+  "  (void)sizeof &s;\n" ++
+  "  (void)_Generic(0, int: 0, default: (void *)&g);\n" ++
+  "  b[0] = 0;\n" ++
+  "  return s + g + k + z + b[0];\n" ++
+  "}\n"
+
+/-- The locals of `erasedSrc`'s `f` by source name, with whether each is
+`register`-like. -/
+def erasedLikes : Except String (List (String × Bool)) :=
+  match parse erasedSrc with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
+    | _ => .error "no function f with a body"
+
+/-- **Today's behaviour where the frontend erases a use** (`c17-140`,
+less defined than C17): `&s` in a `sizeof` operand, `&k` in an array
+bound's `sizeof`, `&g` in an unselected `_Generic` association, and the
+`_Alignas(0)` of `z` leave no trace in the body the frontend builds, so
+all four are taken as `register`-like, though none could have been
+declared `register` (6.5.3.2p1, 6.7.5p2). Pinned until the frontend
+keeps the uses. -/
+theorem frontend_regLike_erased : True := by
+  run_tac do
+    match erasedLikes with
+    | .error e => throwError m!"{e}"
+    | .ok got =>
+      let want := [("s", true), ("g", true), ("k", true), ("z", true), ("b", false)]
+      for (n, r) in want do
+        match got.find? (·.1 == n) with
+        | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
+        | none => throwError m!"no local {n} in {got}"
+  trivial
+
 end VerifiedCC.C.SemTestsIndet

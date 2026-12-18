@@ -398,12 +398,21 @@ rule*), apart from the character read below:
   anywhere in the function, even after the read, or an initialiser a
   jump skips (6.8p3), takes the object out of the case, the more defined
   side. What the frontend folds away before the body is built is not
-  seen: the operand of `sizeof` (`(void)sizeof &c`), a `_Generic`
+  seen: the operand of `sizeof` (`(void)sizeof &c`, and `sizeof` in an
+  integer constant expression such as an array bound), a `_Generic`
   selection's controlling expression and unselected associations, and
   `_Alignas(0)` (which the frontend records as no alignment). An object
   whose only address use or alignment is one of those is taken as
-  `register`-like, less defined than C17, whose 6.3.2.1p2 case it is
-  not; it needs the frontend to keep them. Of a byte whose current
+  `register`-like (`SemTestsIndet.frontend_regLike_erased`), so a use of
+  its indeterminate character value goes `wrong` where C17 gives it an
+  unspecified value. <a id="c17-140"></a>*Less defined than C17
+  (6.3.2.1p2, 6.5.3.2p1, 6.7.5p2): blocking* a frontend change that
+  keeps, for each local, whether the source takes its address or gives
+  it an alignment specifier anywhere, `sizeof`, `_Generic` and
+  `_Alignas(0)` included (the lean-c-frontend issue the coordinator
+  files). No intake refusal can keep the programs out: the elaborated
+  program has no trace of an unselected `_Generic` association, of
+  `_Alignas(0)` or of a `sizeof` folded into a constant. Of a byte whose current
   contents are indeterminate (`.undef`: never written, or since made so
   by a copy of an indeterminate byte, by `va_end` or by an `asm`
   block's clobber) of any other object (static, allocated, a parameter,
@@ -10767,6 +10776,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
 | [Not yet kept out](#the-decision-72-refusals) (relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined, *Byte, member and union views through converted pointers*) | 6.3.2.3p5–6 (TS 6010 baseline), 6.5.8p2, p4–5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
+| [Bytes and the uninitialised-read rule](#c17-140) (a local whose only address use or alignment specifier the frontend erases: `sizeof`, `_Generic`'s unselected associations, `_Alignas(0)`) | 6.3.2.1p2, 6.5.3.2p1, 6.7.5p2 | blocking: a frontend change that keeps a per-local "address taken or alignment specified anywhere in the source" fact (`SemTestsIndet.frontend_regLike_erased` pins today's behaviour) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 

@@ -29,8 +29,9 @@ An object declared with an alignment is not `register`-like either (C17
 literals' initialisers and statement expressions included. Whatever the
 frontend folds away before the body is built is not seen: the operand of
 `sizeof`, a `_Generic` selection's controlling expression and unselected
-associations, and `_Alignas(0)` (docs/C-SEMANTICS.md, *Bytes and the
-uninitialised-read rule*, records these).
+associations, and `_Alignas(0)`: such an object is taken as
+`register`-like, less defined than C17 (docs/C-SEMANTICS.md, `c17-140`,
+blocked on the frontend keeping them).
 
 It over-approximates the objects C17 6.3.2.1p2 excludes, statically
 (an assignment anywhere excludes the object from the start), never
