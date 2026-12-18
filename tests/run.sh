@@ -2488,6 +2488,25 @@ elif ok=1; for q in "__has_attribute(__gnu__::__retain__)" "__has_cpp_attribute(
     [ "$(pa_n slice.placement-attribute "the preprocessor query $q is outside the slice")" = 1 ] || ok=0; done
   [ $ok = 1 ] && [ "$(pa_n slice.placement-attribute "")" = 4 ]; then pass "intake: pa-q4.c reports each distinct query once"
 else fail "intake: pa-q4.c: $(head -4 "$out/s1.err")"; fi
+# Every name of the refusal set, by a scoped query (always refused), and
+# the five the frontend answers 0 by a plain __has_attribute.
+for n in noinit persistent retain section used common nocommon weak alias visibility tls_model gnu_inline; do
+  printf '#if __has_c_attribute(gnu::%s)\n#endif\nint main(void) { return 0; }\n' "$n" > "$out/pa-qs-$n.c"
+  pa_q "pa-qs-$n" gnu17 "__has_c_attribute(gnu::$n)"
+done
+for n in noinit persistent retain common nocommon; do
+  printf '#if __has_attribute(%s)\n#endif\nint main(void) { return 0; }\n' "$n" > "$out/pa-qp-$n.c"
+  pa_q "pa-qp-$n" gnu17 "__has_attribute($n)"
+done
+# The seven plain __has_attribute exceptions, together, are accepted.
+printf '#if __has_attribute(section) && __has_attribute(used) && __has_attribute(weak) && __has_attribute(alias) && __has_attribute(visibility) && __has_attribute(tls_model) && __has_attribute(gnu_inline)\n#else\n#error the frontend answers 1\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qx.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qx.c" 2>"$out/s1.err"; then pass "intake: the seven plain __has_attribute exceptions are accepted"
+else fail "intake: pa-qx.c must be accepted: $(head -3 "$out/s1.err")"; fi
+# An allowed query selecting a refused written attribute: the attribute is still refused, the query is not.
+printf '#if __has_attribute(section)\nint * __attribute__((section(".bank"))) x;\n#else\nint *x;\n#endif\nint main(void) { return x == 0; }\n' > "$out/pa-qa.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qa.c" 2>"$out/s1.err"; then fail "intake: pa-qa.c must be refused"
+elif pa_at "$out/pa-qa.c:2:22" slice.placement-attribute && [ "$(pa_n slice.placement-attribute "")" = 1 ] && ! grep -qF "the preprocessor query" "$out/s1.err"; then pass "intake: an allowed query selecting section after '*': the attribute alone is refused"
+else fail "intake: pa-qa.c: $(head -3 "$out/s1.err")"; fi
 printf '#if 0\n#if __has_attribute(noinit)\n#endif\nint __attribute__((noinit)) z;\n#elif 1\n#elif __has_attribute(retain)\n#endif\n#define UNUSED __attribute__((retain)) __has_attribute(noinit)\n#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\n#if __has_c_attribute(project::retain) || __has_c_attribute(gnu::aligned)\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*', a plain __has_attribute answered 1, queries under another namespace or on aligned, and dormant queries and attributes (#if 0, a bypassed #elif, an unused macro) are accepted"
 else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi

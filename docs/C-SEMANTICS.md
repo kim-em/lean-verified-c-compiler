@@ -11028,61 +11028,6 @@ profile refusal):
   (#440 records the candidate fixes, visible-form refusals as a
   stopgap and the semantic fix).
 
-Refusals kept for agreement with GCC: where the frontend drops an
-attribute that GCC can honour, or answers a feature query differently,
-GCC's object can differ from `lean-cc`'s in where an object or function
-is placed (`section`, `noinit`, `persistent`, `retain`), in how its
-symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
-`gnu_inline`; without `alias`, a unit can fail to link, the alias having
-no definition, C17 6.9p5), in the code that accesses a thread-local
-object (`tls_model`, under `-fPIC`; such an object is refused anyway,
-`[slice.global]`), or in which branch of the unit is compiled (a feature
-query). `lean-cc` refuses, as
-`[slice.placement-attribute]` (`Driver/PlacementAttr.lean`):
-
-* `noinit`, `persistent` and `retain`, which the frontend discards
-  wherever they are written (with at most a warning, and none in some
-  positions, such as on a label), and with which GCC (11.5 and 14,
-  x86-64), on some of the declarations they can be written on, puts an
-  object in `.noinit` or `.persistent`, or flags the section of an
-  object or function `SHF_GNU_RETAIN` (possibly a section of its own,
-  such as `.data.x`), where `lean-cc` would place it as it places any
-  other (when GCC honours them is not modelled): every one in a
-  `__attribute__((...))` group or a C23 `[[gnu::...]]` one of the
-  preprocessed unit, system headers included, whether or not GCC would
-  honour it there, except inside the arguments of a C23 attribute that
-  the frontend keeps as unparsed tokens (which GCC ignores with its
-  arguments);
-* after a pointer declarator's `*` (any `*` of several), where the
-  frontend keeps only `aligned`, the symbol attributes `section`,
-  `used`, `common`, `nocommon`, `weak`, `alias`, `tls_model` and
-  `gnu_inline`, which GCC can attach to the declaration there (not after
-  the first `*` of `int * __attribute__((section(".bank"))) *z;`, where
-  it ignores `section`), and, conservatively, `visibility`, which GCC
-  11.5 and 14 ignore there with a warning;
-* conservatively, any `__has_attribute`, `__has_cpp_attribute` or
-  `__has_c_attribute` query on one of these attributes, a set in which
-  the built-in preprocessor answers some queries differently from GCC
-  (by GCC's version and dialect: it answers `__has_attribute(noinit)`
-  with 0, GCC 11.5 and 14 with 1), so that a guard could select a
-  different branch, though it answers others as GCC does
-  (`__has_c_attribute(retain)`, 0 in both), except a plain
-  `__has_attribute` that the frontend answers 1, as GCC 11.5 and 14 do.
-
-Elsewhere, where the frontend records `section` and `used` on a symbol
-entry (`Ast.SymbolAttrs`), the intake's existing check refuses them on
-the entries and references it walks (`[slice.attribute]`; with GNU
-`__asm__` names, see *Linking*: a kept other name's own body is not
-checked), and `common` and `nocommon` set whether the object is a
-common symbol (`GlobalVar.common`), the intake refusing a resulting
-common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
-gives none). A position
-where the frontend drops `section` and GCC rejects it (a `typedef`) is
-outside this refusal. The refusals are reported with the intake's
-reasons, so a unit that an earlier check refuses (a preprocessing,
-parsing or elaboration error of the frontend, or an earlier check of
-the driver) reports only that.
-
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
@@ -11252,6 +11197,63 @@ constructs outside the slice.
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are
 checked for compatibility (*Type compatibility*).
+
+### Refusals kept for agreement with GCC
+
+These are not decision-72 refusals (the semantics gives the units no
+less defined behaviour): where the frontend drops an attribute that GCC can honour, or answers a feature query differently,
+GCC's object can differ from `lean-cc`'s in where an object or function
+is placed (`section`, `noinit`, `persistent`, `retain`), in how its
+symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
+`gnu_inline`; without `alias`, a unit can fail to link, the alias having
+no definition, C17 6.9p5), in the code that accesses a thread-local
+object (`tls_model`, under `-fPIC`; such an object is refused anyway,
+`[slice.global]`), or in which branch of the unit is compiled (a feature
+query). `lean-cc` refuses, as
+`[slice.placement-attribute]` (`Driver/PlacementAttr.lean`):
+
+* `noinit`, `persistent` and `retain`, which the frontend discards
+  wherever they are written (with at most a warning, and none in some
+  positions, such as on a label), and with which GCC (11.5 and 14,
+  x86-64), on some of the declarations they can be written on, puts an
+  object in `.noinit` or `.persistent`, or flags the section of an
+  object or function `SHF_GNU_RETAIN` (possibly a section of its own,
+  such as `.data.x`), where `lean-cc` would place it as it places any
+  other (when GCC honours them is not modelled): every one in a
+  `__attribute__((...))` group or a C23 `[[gnu::...]]` one of the
+  preprocessed unit, system headers included, whether or not GCC would
+  honour it there, except inside the arguments of a C23 attribute that
+  the frontend keeps as unparsed tokens (which GCC ignores with its
+  arguments);
+* after a pointer declarator's `*` (any `*` of several), where the
+  frontend keeps only `aligned`, the symbol attributes `section`,
+  `used`, `common`, `nocommon`, `weak`, `alias`, `tls_model` and
+  `gnu_inline`, which GCC can attach to the declaration there (not after
+  the first `*` of `int * __attribute__((section(".bank"))) *z;`, where
+  it ignores `section`), and, conservatively, `visibility`, which GCC
+  11.5 and 14 ignore there with a warning;
+* conservatively, any `__has_attribute`, `__has_cpp_attribute` or
+  `__has_c_attribute` query on one of these attributes, a set in which
+  the built-in preprocessor answers some queries differently from GCC
+  (by GCC's version and dialect: it answers `__has_attribute(noinit)`
+  with 0, GCC 11.5 and 14 with 1), so that a guard could select a
+  different branch, though it answers others as GCC does
+  (`__has_c_attribute(retain)`, 0 in both), except a plain
+  `__has_attribute` that the frontend answers 1, as GCC 11.5 and 14 do.
+
+Elsewhere, where the frontend records `section` and `used` on a symbol
+entry (`Ast.SymbolAttrs`), the intake's existing check refuses them on
+the entries and references it walks (`[slice.attribute]`; with GNU
+`__asm__` names, see *Linking*: a kept other name's own body is not
+checked), and `common` and `nocommon` set whether the object is a
+common symbol (`GlobalVar.common`), the intake refusing a resulting
+common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
+gives none). A position
+where the frontend drops `section` and GCC rejects it (a `typedef`) is
+outside this refusal. The refusals are reported with the intake's
+reasons, so a unit that an earlier check refuses (a preprocessing,
+parsing or elaboration error of the frontend, or an earlier check of
+the driver) reports only that.
 
 ## Known imprecisions (TODO)
 

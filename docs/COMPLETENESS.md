@@ -170,7 +170,8 @@ while keeping the unit well typed (#368).
   driver refuses (`noinit`, `persistent`, `retain`, and the symbol
   attributes refused after a pointer declarator's `*`), unscoped or under
   `gnu::` or `__gnu__::`, is refused even when no branch the unit selects uses the
-  attribute. GCC accepts such units when the query is well formed (the
+  attribute. GCC can accept such units (`pa-q3.c`; a well-formed query can
+  still select a `#error` under GCC that the frontend skips; the
   driver can also refuse a malformed one that GCC rejects, such as
   `__has_attribute(ret ain)`; `Driver/PlacementAttr.lean`). The only exception is a plain
   `__has_attribute(a)` that the frontend answers 1, as GCC 11.5 and 14
