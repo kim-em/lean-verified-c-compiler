@@ -242,20 +242,21 @@ plan = "the-source-semantics"
 milestone = ""
 prs = []
 issues = [440]
-note = "slice.ptr-bytes keeps out pointers rebuilt from bytes, whose ambiguous provenance the semantics relates less than TS 6010 does; #440 tracks that comparison gap"
+note = "slice.ptr-bytes refuses the member accesses and copies whose pointer storage the guard sees; #440 tracks relational comparisons of separately decoded ambiguous pointers, which the semantics relates less than TS 6010 does"
 
 [[unblocker]]
 id = "d72-unions"
-title = "Distinguish overlapping union members in access tracking (decision 72: member accesses, and members reached through pointers)"
+title = "Union members: taking or forming a member's address, and overlapping members in access tracking (decision 72)"
 order = 34
 plan = "the-source-semantics"
 milestone = ""
 prs = []
 issues = [455, 435]
+note = "#435 is the intake's exemptions for member addresses (slice.union-addr); #455 is member-aware access tracking, which would lift both codes"
 
 [[unblocker]]
 id = "d72-sequencing"
-title = "Calls and builtins against the accesses around them (decision 72: a call's body orders accesses the semantics takes as unsequenced; a builtin runs inside a read-modify-write)"
+title = "Calls and callee-like builtins against the accesses around them (decision 72: possibly conflicting accesses a call's body may order, a conservative counting fallback, and a builtin inside a read-modify-write)"
 order = 35
 plan = "the-source-semantics"
 milestone = ""

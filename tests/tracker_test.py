@@ -354,9 +354,16 @@ d72_msgs = [
      "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
      "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
     ("slice.call-order", "an expression with a call, and a write inside it with another access that may be to the "
-     "same object: the semantics treats the two as unsequenced even when the call's body orders them, where C17 "
-     "does not (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+     "same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested "
+     "operator's own access included and the root's not, counted conservatively, any write inside it): the "
+     "semantics treats the two as unsequenced even when the call's body orders them, where C17 does not "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
 ]
+with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
+    slice_src_ = f.read()
+for code_, msg_, _ in d72_msgs:
+    check(f"classify: the {code_} fixture ({msg_[:40]}...) is the message Slice.lean emits",
+          '"' + msg_ + '"' in slice_src_)
 for code_, msg_, want_ in d72_msgs:
     got_ = gen.classify(code_, msg_, rules)
     check(f"classify: {code_} ({msg_[:40]}...) is {want_}" + ("" if got_ == want_ else f" (got {got_})"),
