@@ -1044,8 +1044,12 @@ else fail "-c empty.s -o --emit-unit=demo must compile: $(head -3 "$out/err")"; 
 # program interpreter, read at bias 0 as a PIE is, its e_entry not validated as a startup address,
 # its exports checked (ImageCheck.sharedExportProblems). Until the
 # driver compiles at a PIC level (PR 6), the units are compiled at the
-# PIE level: these make no call through PR 3's local aliases, so the
-# PIC code would be the same. Loading and running a library is PR 4b's.
+# PIE level: but for call.c, these make no call through PR 3's local
+# aliases, so the PIC code would be the same. call.c's quad calls twice
+# in its own unit, which PIC code would send through twice's local alias;
+# its pair (callsym.so, callplt.so) is a PIE-mode test of what the linker
+# and the reader make of a direct call to an export. Loading and running
+# a library is PR 4b's.
 so="$out/so"; mkdir -p "$so"
 printf 'int add(int a, int b) { return a + b; }\nint twice(int a) { return a * 2; }\n' > "$so/lib.c"
 printf 'int twice(int a) { return a * 2; }\nint quad(int a) { return twice(twice(a)); }\n' > "$so/call.c"
@@ -1074,23 +1078,39 @@ premise() { local what=$1; shift; if "$@"; then return 0; else fail "shared obje
 # NAME is no word of FILE: grep's no-match status exactly (an error is not absence).
 absent() { local r; grep -qw -- "$1" "$2"; r=$?; [ "$r" -eq 1 ]; }
 # The value, size, binding, type and section index of the first symbol
-# NAME of TABLE (.dynsym or .symtab) of SO.so, or nothing.
+# NAME of TABLE (.dynsym or .symtab) of SO.so, or nothing; a failed read
+# fails (the helpers below keep that status, and `nosym` is absence).
 soval() {
-  readelf -Ws "$so/$1.so" 2>/dev/null | awk -v n="$2" -v t="'$3'" \
-    '/^Symbol table/ { cur = $3; next } cur == t && $8 == n { print $2, $3, $5, $4, $7; exit }'
+  local o; o=$(readelf -Ws "$so/$1.so" 2>/dev/null) || return 1
+  awk -v n="$2" -v t="'$3'" \
+    '/^Symbol table/ { cur = $3; next } cur == t && $8 == n { print $2, $3, $5, $4, $7; exit }' <<< "$o"
 }
 # The binding, type and section name of that symbol.
 sokind() {
-  local v z b ty x; read -r v z b ty x <<< "$(soval "$@")"
+  local l v z b ty x n; l=$(soval "$@") || return 1; read -r v z b ty x <<< "$l"
   [ -n "$x" ] || return 0
-  echo "$b $ty $(secname "$1" "$x")"
+  n=$(secname "$1" "$x") || return 1
+  echo "$b $ty $n"
 }
 # The name of section index X of SO.so (or X itself, ABS or UND).
-secname() { readelf -SW "$so/$1.so" | sed -n 's/^ *\[ *'"$2"'\] \([^ ]*\) .*/\1/p' | grep . || echo "$2"; }
+secname() {
+  local o; o=$(readelf -SW "$so/$1.so") || return 1
+  sed -n 's/^ *\[ *'"$2"'\] \([^ ]*\) .*/\1/p' <<< "$o" | grep . || echo "$2"
+}
 # Section NAME's address and size, in hexadecimal.
-secrange() { readelf -SW "$so/$1.so" | awk -v n="$2" '$2 == n { print $4, $6; exit }'; }
+secrange() { local o; o=$(readelf -SW "$so/$1.so") || return 1; awk -v n="$2" '$2 == n { print $4, $6; exit }' <<< "$o"; }
 # The hex value alone (`soval`'s first field).
-sohex() { soval "$@" | awk '{ print $1 }'; }
+sohex() { local l; l=$(soval "$@") || return 1; [ -z "$l" ] || echo "${l%% *}"; }
+# SO.so's TABLE has no symbol NAME, read successfully.
+nosym() { local l; l=$(soval "$@") || return 1; [ -z "$l" ]; }
+# SO.so's DT_SONAME is NAME.
+soname_is() { local o; o=$(readelf -dW "$so/$1.so") || return 1; grep -qF "Library soname: [$2]" <<< "$o"; }
+# SO.so's e_entry is the address of its .symtab symbol NAME.
+entry_at() {
+  local a o; a=$(sohex "$1" "$2" .symtab) && [ -n "$a" ] || return 1
+  o=$(readelf -hW "$so/$1.so") || return 1
+  [[ $o =~ Entry\ point\ address:\ +0x([0-9a-f]+) ]] && (( 0x${BASH_REMATCH[1]} == 0x$a ))
+}
 B=-Wl,-Bsymbolic-functions
 if solink lib plain $B && sosyms plain --dyn-syms "$so/plain.dyn" \
   && premise "plain.so: add and twice global functions of .dynsym" \
@@ -1099,16 +1119,17 @@ if solink lib plain $B && sosyms plain --dyn-syms "$so/plain.dyn" \
   acceptso "two exports (gcc -shared -z now -Bsymbolic-functions)" plain lib
 fi
 if solink lib soname $B -Wl,-soname,libfoo.so.1 \
-  && premise "soname.so: DT_SONAME libfoo.so.1" bash -c 'readelf -dW "$1" | grep -qF "Library soname: [libfoo.so.1]"' _ "$so/soname.so"; then
+  && premise "soname.so: DT_SONAME libfoo.so.1" soname_is soname libfoo.so.1; then
   acceptso "with a DT_SONAME" soname lib
 fi
 outside_loads() {  # e_entry of SO.so is 0x12345678 and in no PT_LOAD
-  readelf -hW "$so/$1.so" | grep -qE 'Entry point address: +0x12345678$' || return 1
-  local n=0 t off v pa fs ms rest
+  local h l n=0 t off v pa fs ms rest
+  h=$(readelf -hW "$so/$1.so") && l=$(readelf -lW "$so/$1.so") || return 1
+  grep -qE 'Entry point address: +0x12345678$' <<< "$h" || return 1
   while read -r t off v pa fs ms rest; do
     [ "$t" = LOAD ] || continue; n=$((n + 1))
     if (( v <= 0x12345678 && 0x12345678 < v + ms )); then return 1; fi
-  done < <(readelf -lW "$so/$1.so")
+  done <<< "$l"
   [ "$n" -gt 0 ]
 }
 if solink lib entry $B -Wl,-e,0x12345678 && premise "entry.so: e_entry 0x12345678 outside every PT_LOAD" outside_loads entry; then
@@ -1165,19 +1186,32 @@ if solink lib defsymglobal $B '-Wl,--defsym,twice=ADDR(.fini)' \
        test "$(soval defsymglobal twice .symtab | awk '{ print $1, $3 }')" = "$(sohex defsymglobal _fini .symtab) GLOBAL"; then
   reject "shared object: --defsym moves an export's name to CRT code (global)" 'ImageError.symbol "twice"' checkso defsymglobal lib
 fi
-relocs() { readelf -rW "$so/$1.so" > "$so/$1.rel" 2>"$so/readelf-err" || { fail "shared object: readelf -r $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
+relocs() { readelf -D -rW "$so/$1.so" > "$so/$1.rel" 2>"$so/readelf-err" || { fail "shared object: readelf -r $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
 nomatch() { local r; grep -qE -- "$1" "$2"; r=$?; [ "$r" -eq 1 ]; }
+# FN of SO.so has N direct calls to TARGET (objdump's `call ADDR <TARGET>`).
+direct_calls() {
+  local o; o=$(objdump -d --no-show-raw-insn "$so/$1.so") || return 1
+  test "$(awk -v f="<$2>:" -v t="<$3>" '$2 == f { on = 1; next } /^$/ { on = 0 }
+    on && $2 == "call" && $4 == t { n++ } END { print n + 0 }' <<< "$o")" = "$4"
+}
 if solink call callsym $B && relocs callsym && sosyms callsym --dyn-syms "$so/callsym.dyn" \
   && premise "callsym.so: quad and twice global functions of .dynsym" \
        test "$(grep -cE 'FUNC +GLOBAL +DEFAULT +[0-9]+ (quad|twice)$' "$so/callsym.dyn")" = 2 \
-  && premise "callsym.so: no JUMP_SLOT for quad or twice" nomatch 'JUMP_SLOT .* (quad|twice)(@| |$)' "$so/callsym.rel"; then
+  && premise "callsym.so: no JUMP_SLOT for quad or twice" nomatch 'JUMP_SLOT .* (quad|twice)(@| |$)' "$so/callsym.rel" \
+  && premise "callsym.so: quad calls twice directly, twice" direct_calls callsym quad twice 2; then
   acceptso "calls between exports, bound locally by -Bsymbolic-functions" callsym call
 fi
 if solink imp imp $B && relocs imp && premise "imp.so: a JUMP_SLOT for labs" grep -qE 'R_X86_64_JUMP_SLOT .* labs@' "$so/imp.rel"; then
   acceptso "an import through the PLT (labs)" imp imp
 fi
-# .symtab's names of the unit's static p and c (tagged by lean-cc).
-ptrname() { readelf -Ws "$so/$1.so" | awk -v s="$2" '$4 == "OBJECT" && $8 ~ ("\\." s "$") { print $8; exit }'; }
+# .symtab's name of the unit's static p or c (tagged by lean-cc): the one
+# object of .symtab whose name ends so, or nothing.
+ptrname() {
+  local o; o=$(readelf -Ws "$so/$1.so") || return 1
+  awk -v s="$2" '/^Symbol table/ { cur = $3; next }
+    cur == "'"'"'.symtab'"'"'" && $4 == "OBJECT" && $8 ~ ("\\." s "$") { n++; m = $8 }
+    END { if (n == 1) print m }' <<< "$o"
+}
 relative_at() {  # a R_X86_64_RELATIVE at p whose addend is c's address
   local p c off info ty add
   p=$(sohex "$1" "$(ptrname "$1" p)" .symtab); c=$(sohex "$1" "$(ptrname "$1" c)" .symtab)
@@ -1204,8 +1238,7 @@ if [ -e "$so/plain.so" ]; then
   # A startup symbol that is e_entry's, as an executable's check would
   # accept: still refused for a shared object, in both modes.
   if solink lib entryadd $B -Wl,-e,add \
-    && premise "entryadd.so: e_entry is add's address" bash -c 'readelf -hW "$1" | grep -qE "Entry point address: +0x0*$2\$"' _ \
-         "$so/entryadd.so" "$(sohex entryadd add .symtab | sed 's/^0*//')"; then
+    && premise "entryadd.so: e_entry is add's address" entry_at entryadd add; then
     acceptso "e_entry at an export, no --start" entryadd lib
     acceptso "e_entry at an export, --start=" entryadd lib --start=
     reject "shared object: --start=add at e_entry" "a shared object has no startup symbol (given add)" checkso entryadd lib --start=add
@@ -1217,13 +1250,13 @@ if [ -e "$so/plain.so" ]; then
   # still comes first.
   printf '\t.text\n\t.globl __vcc_env_ret\n__vcc_env_ret:\n\thlt\n' > "$so/envret.s"
   if solink lib envret $B -nostartfiles "$so/envret.s" \
-    && premise "envret.so: no _fini" test -z "$(sohex envret _fini .symtab)" \
+    && premise "envret.so: no _fini" nosym envret _fini .symtab \
     && premise "envret.so: __vcc_env_ret defined" test -n "$(sohex envret __vcc_env_ret .symtab)"; then
     acceptso "__vcc_env_ret as the return label without _fini (-nostartfiles)" envret lib
     reject "shared object: --env-ret before __vcc_env_ret" "the environment's return label nosuch is not a symbol of the image" \
       checkso envret lib --env-ret=nosuch
   fi
-  if solink lib nostart $B -nostartfiles && premise "nostart.so: no _fini" test -z "$(sohex nostart _fini .symtab)"; then
+  if solink lib nostart $B -nostartfiles && premise "nostart.so: no _fini" nosym nostart _fini .symtab; then
     reject "shared object: -nostartfiles without a return label" "the environment's return label _fini is not a symbol of the image" checkso nostart lib
   fi
   acceptso "another foreign code label as the return label (--env-ret=_init)" plain lib --env-ret=_init

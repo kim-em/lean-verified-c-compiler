@@ -1024,8 +1024,8 @@ def definedSymbols : List Symbol :=
     s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE && s.type != STT_TLS &&
       !f.tlsBound s
 
-/-- The global and weak symbols the executable defines in its dynamic
-symbol table. -/
+/-- The global and weak symbols the file defines in its dynamic symbol
+table. -/
 def dynDefs : List Symbol := f.dynsyms.filter fun d => d.index != 0 && d.defined && d.isGlobal
 
 /-- The `PT_TLS` program headers. -/
@@ -2081,7 +2081,7 @@ def dynDefSymbols : List RawSym :=
     ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
-`n` the executable defines at the same address: `ld`'s versioned name of
+`n` the file defines at the same address: `ld`'s versioned name of
 it, left out of the loader's view. -/
 def versionedDynName (s : Symbol) : Bool :=
   match s.name.splitOn "@" with
@@ -2199,7 +2199,12 @@ def rawSymbols : R (List RawSym) := do
   --   dynamic name is not ours, and is left out rather than taking that
   --   name from the loader's view.
   -- Linker-made locals of size 0 (`_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`)
-  -- are left out.
+  -- are left out. A localised symbol's binding before localisation is not
+  -- in the file, so it is read as strong (`weak := false`): a weak
+  -- definition made local loses the evidence the weak-tie check uses
+  -- against a different winner. No supported link localises a weak
+  -- definition of ours beside a foreign one of its name; if one is
+  -- supported later, it needs the binding's provenance first.
   if f.isShared then
     let secs := f.sections.toArray
     let mut taken : Std.HashSet String := {}
@@ -2216,7 +2221,7 @@ def rawSymbols : R (List RawSym) := do
         seen := seen.insert s.name
         out := out.push
           { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
-  -- The dynamic symbols the executable defines (unless the symbol table
+  -- The dynamic symbols the file defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
   let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value
   for s in dyn ++ (← f.pltSymbols) do
@@ -2314,7 +2319,8 @@ def toRawImage : R RawImage := do
   -- `main`, which nothing models (docs/design/CODE-MODELS.md, section 4).
   -- Read by its missing `PT_INTERP`: a static PIE has `PT_DYNAMIC` and
   -- `.dynamic` for its own relocation (#169's twenty-third review). A
-  -- shared object has none either, and is told from it by `DF_1_PIE`,
+  -- shared object has no `PT_INTERP` either, and both kinds have dynamic
+  -- linking information; a shared object is told from it by `DF_1_PIE`,
   -- which GNU ld gives a static PIE and not a shared object (#169's
   -- twenty-fourth review; docs/design/CODE-MODELS.md, section 10).
   if f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& DF_1_PIE != 0 then

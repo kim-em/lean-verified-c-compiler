@@ -813,8 +813,9 @@ names another, and that PR may refine, merge or replace them.
   before it maps a shared object (a distribution build may check page
   congruence alone, as this host's does; the rule is then the checker's
   own). `Elf.parseSegment` allows `p_align = 1`, and 0,
-  when the address and offset are page-congruent. glibc refuses
-  `p_align = 1` in a shared object. It does not refuse 0 outright: it
+  when the address and offset are page-congruent. Upstream glibc 2.34
+  refuses `p_align = 1` in a shared object. It does not refuse 0
+  outright: it
   masks the difference of address and offset with `p_align - 1`, so a
   segment with equal address and offset passes. Refusing 0 is the
   checker's own, stricter requirement. The refusal fixture covers both
@@ -1656,11 +1657,14 @@ Each PR is reported before it starts.
    or global, under its own name, at its checked address, in our
    pieces. A library without `.symtab` (stripped) is refused.
    `dynExport` no longer runs on a shared object; our exported objects
-   are refused by `ImageCheck.sharedExportProblems` (D2). Each `.dynsym` symbol defined in our pieces must be an
-   entry: a definition of our units with external linkage (a
-   function that the boundary's call-in rule admits, `Open.entriesOf`
-   today; the export policy is a check of the image, separate from that
-   rule, and does not change with AbiMatch), under
+   are refused by `ImageCheck.sharedExportProblems` (D2). Each `.dynsym` symbol defined with an ordinary
+   section index (not `SHN_ABS`, whose rule follows) in our pieces must
+   be an entry: a definition of our units with external linkage (when
+   an interface is supplied, a function that the boundary's call-in
+   rule admits, `Open.entriesOf` today; the driver supplies one for C
+   units alone, so a mix of `--unit` and `--c-unit` checks the
+   definitions only; the export policy is a check of the image,
+   separate from that rule, and does not change with AbiMatch), under
    its own name, at its checked address. It must also be an `STT_FUNC`
    definition with an ordinary section index whose address is in our
    `.text` piece (the address is checked, not which section the index
@@ -1806,7 +1810,10 @@ Each PR is reported before it starts.
    (`ImageCheck.sharedStartProblems`), and the placeholder return label
    (`CheckImage.sharedEnvRet`), with `tests/link-image.sh` fixtures (the
    units compiled at the PIE level, which emits the PIC code for units
-   with no alias call) and mutants; docs/TRUST.md, *Shared objects*,
+   with no alias call; `call.c`'s same-unit call, which PIC code would
+   send through the local alias, makes its pair a PIE-mode test of what
+   the linker and the reader make of a direct call to an export) and
+   mutants; docs/TRUST.md, *Shared objects*,
    records the premises of 4a's checks that PR 5's statement takes (the
    relocation premises, the conditions before the modelled start and
    those on import destinations at each use stay with their scheduled

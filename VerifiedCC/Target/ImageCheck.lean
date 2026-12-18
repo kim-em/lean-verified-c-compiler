@@ -65,10 +65,10 @@ units and the declared foreign components:
    hull (`roSegmentProblems`; the kept `PT_GNU_RELRO` ranges, usually in
    a writable segment, have their own checks, `relroMapProblems` and
    `dynamicProblems`); in an executable, the entry point is executable,
-   outside our pieces, and the startup symbol's (`entryProblems`; a
-   shared object's is not validated as a startup address, and it has no
-   startup symbol,
-   `entryProblemsOf`); our direct
+   outside our pieces, and, when a startup symbol is supplied, that
+   symbol's (`entryProblems`; a shared object's `e_entry` is read with
+   the header but not validated as a startup address, and it has no
+   startup symbol, `entryProblemsOf`); our direct
    branches, resolved at their addresses, reach a declared foreign
    function's address or the start of an instruction of ours
    (`callTargetProblems`);
@@ -101,7 +101,8 @@ the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 of `X64.Loaded.code`), no writable or executable segment meets `L`'s
 `.rodata` hull (for the `PT_GNU_RELRO` ranges see `relroMapProblems` and
 `dynamicProblems`), the externals' addresses satisfy `BoundaryAddrs`,
-and, in an executable, the entry point is the startup code's.
+and, in an executable checked with a startup symbol, the entry point is
+that symbol's.
 
 `CompiledUnit.toProgram` gives the unit as an asm-library `Program`,
 printed as GNU `as` source by `Program.print`: the text the driver
@@ -695,8 +696,10 @@ def entryProblems (syms : List Elf.Symbol) (R : RawImage) (L : Linked) (entry : 
     [.entry s!"{Elf.hex entry} is in our units' pieces"] else []) ++
   startProblems syms entry start
 
-/-- A shared object has no startup contract: `ld.so` does not start it
-and reads no `e_entry` (docs/design/CODE-MODELS.md, section 10). -/
+/-- A shared object has no startup contract: glibc's `ld.so` records its
+`e_entry` (`l_entry`) but does not start it there, so the check does not
+validate it as a startup address (docs/design/CODE-MODELS.md,
+section 10). -/
 def sharedStartProblems : Option Label → List Problem
   | none => []
   | some l => [.entry s!"a shared object has no startup symbol (given {l})"]
@@ -1166,9 +1169,11 @@ def relativeProblems (f : Elf.File) (L : Linked) : List Problem :=
 /-- **Rule 3: the bias keeps our alignment.** The alignment of every
 piece of our units (`UnitPiece.align`) and of every foreign object our
 units declare (`Open.Iface.objs`, `objAligns`) divides the alignment
-every bias is a multiple of (`Elf.File.biasAlign`): a PIE's largest
-`p_align` of the loadable segments (`Elf.File.loadAlign`), which the
-kernel's bias is a multiple of, or a shared object's page. -/
+every bias is a multiple of (`Elf.File.biasAlign`): a PIE's
+`Elf.File.loadAlign`, the larger of the page and the largest `p_align`
+of the loadable segments, which the kernel's bias is a multiple of, or
+a shared object's page. The declared objects are checked only when an
+interface is supplied (`iface`); without one, the pieces alone. -/
 def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
   (units.flatMap fun u => u.pieces.filterMap fun p =>
     if p.align != 0 && f.biasAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++

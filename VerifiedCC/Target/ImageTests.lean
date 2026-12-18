@@ -1413,6 +1413,16 @@ def soWhyH (d : Elf.Symbol) (units : List CompiledUnit := soUnits) (iface : Opti
   let (secs, bytes, dynamic) := soHashed ver
   soWhy d units iface (sections := secs) (bytes := bytes) (dynamic := dynamic)
 
+/-- `soUnits` with `main` a weak definition: not an export, whatever its
+ELF binding. -/
+def soUnitsWeakMain : List CompiledUnit :=
+  [{ name := "a", pieces := [], defs := unitA.defs.map fun d => if d.name == "main" then { d with weak := true } else d }]
+
+/-- `soUnits` with a weak definition of `helper` too, which the model's
+foreign `helper` (at `0x401010`) overrides. -/
+def soUnitsWeakHelper : List CompiledUnit :=
+  [{ name := "a", pieces := [], defs := unitA.defs ++ [{ name := "helper", weak := true }] }]
+
 /-- `soUnits` without `main` among its definitions (its label still has
 a checked address). -/
 def soUnitsNoMain : List CompiledUnit :=
@@ -1436,8 +1446,10 @@ outside our code, a local, weak or GNU unique one, a hidden one, one
 whose version in `DT_VERSYM`'s table is not 1 (a named version, the
 local index 0, index 1 with the hidden bit; a table no tag names, or
 an unallocated one, is not `DT_VERSYM`'s and is not read), one the interface does not list as an entry; one that passes them
-all is refused by the lookup (no table here). Nothing outside our
-pieces, and nothing in an executable. -/
+all is refused by the lookup (no table here). Outside our pieces, an
+unrelated ordinary definition (`helper`) carries no rule (a name of our
+definitions there is `shared_exports_name`'s); nothing in an
+executable. -/
 theorem shared_exports : True := by
   run_tac expectEq (soWhy (soSym "main" 0x401000)) (soMsg "main" soLookup)
   run_tac (expectEq (soWhy (soSym "imp" 0x401000 (shndx := 0)))
@@ -1492,6 +1504,9 @@ theorem shared_exports_hashed : True := by
   run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 1)) []
   run_tac (expectEq (soWhyH (soSym "main" 0x401000) (units := soUnitsNoMain))
     (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
+  -- A weak definition of ours, its ELF entry global: not an export.
+  run_tac (expectEq (soWhyH (soSym "main" 0x401000) (units := soUnitsWeakMain))
+    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
   run_tac (expectEq (soWhyH (soSym "main" 0x401000) (iface := some { ext := [], entries := [] }))
     (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
   run_tac expectEq (soWhyH (soSym "main" 0x401001)) (soMsg "main" "not at the address the check gave its definition")
@@ -1531,13 +1546,19 @@ theorem shared_exports_chain : True := by
 /-- **A name of ours outside our pieces** is where the model has it: a
 global, weak or GNU-unique `main` at foreign code (`0x401010`) is
 refused; a local one there is not taken by glibc's lookup, nor is a
-foreign name (`helper`) checked. -/
+foreign name (`helper`) checked; a name of ours whose model winner is
+foreign is checked at that winner. -/
 theorem shared_exports_name : True := by
   run_tac expectEq (soWhy (soSym "main" 0x401010 (bind := 10))) (soMsg "main" "a name of our definitions, outside our pieces and not where the model has it")
   run_tac expectEq (soWhy (soSym "main" 0x401010)) (soMsg "main" "a name of our definitions, outside our pieces and not where the model has it")
   run_tac expectEq (soWhy (soSym "main" 0x401010 (bind := 2))) (soMsg "main" "a name of our definitions, outside our pieces and not where the model has it")
   run_tac expectEq (soWhy (soSym "main" 0x401010 (bind := 0))) []
   run_tac expectEq (soWhy (soSym "helper" 0x401010 (bind := 10))) []
+  -- A name of ours whose model winner is foreign (our weak `helper`,
+  -- overridden): at that winner it passes, elsewhere it is refused.
+  run_tac expectEq (soWhy (soSym "helper" 0x401010) (units := soUnitsWeakHelper)) []
+  run_tac (expectEq (soWhy (soSym "helper" 0x401011) (units := soUnitsWeakHelper))
+    (soMsg "helper" "a name of our definitions, outside our pieces and not where the model has it"))
   run_tac expectEq (soWhy (soSym "main" 0x401010) (shared := false)) []
   trivial
 

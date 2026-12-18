@@ -4397,11 +4397,11 @@ tell it from a walk per export; it is not tested.
 | `so-phdr` | Target/Elf | dynamicErrors: a shared object needs a PT_PHDR first, as a PIE does | Target/ElfTests `shared_reader` | |
 | `so-not-dynamic` | Target/Elf | toRawImage: an ET_DYN without a program interpreter needs no dynamic linking information | Target/ElfTests `pie_static` | |
 | `so-align-zero` | Target/Elf | sharedLayoutErrors: p_align 0 passes | Target/ElfTests `shared_layout` | |
-| `so-align` | Target/Elf | sharedLayoutErrors: a shared object's p_align is not checked | Target/ElfTests `shared_layout` | |
+| `so-align` | Target/Elf | sharedLayoutErrors: a shared object's p_align need not be a multiple of the page | Target/ElfTests `shared_layout` | |
 | `so-align-exec` | Target/Elf | sharedLayoutErrors: an executable's p_align must be a positive multiple of the page too | Target/ElfTests `shared_layout` | |
 | `so-locals-size` | Target/Elf | localCandidate: a shared object's local symbols of size 0 are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-locals-type` | Target/Elf | localCandidate: a shared object's local labels of no type are in its loader view | Target/ElfTests `shared_locals` | |
-| `so-locals-section` | Target/Elf | localCandidate: a local need not lie inside the allocated section its index names | Target/ElfTests `shared_locals` | |
+| `so-locals-section` | Target/Elf | localCandidate: a local may run past the end of the section its index names | Target/ElfTests `shared_locals` | |
 | `so-locals-lower` | Target/Elf | localCandidate: a local may start before the section its index names | Target/ElfTests `shared_locals` | |
 | `so-locals-alloc` | Target/Elf | localCandidate: a local may lie in a section that is not allocated | Target/ElfTests `shared_local_sections` | |
 | `so-locals-tls` | Target/Elf | localCandidate: a local may lie in a thread-local section | Target/ElfTests `shared_local_sections` | |
@@ -4413,7 +4413,8 @@ tell it from a walk per export; it is not tested.
 | `so-locals-dyn` | Target/Elf | rawSymbols: a local of a name only .dynsym has is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-dyn-local` | Target/Elf | rawSymbols: a local of a name only a local .dynsym entry has is kept | Target/ElfTests `shared_locals` | |
 | `so-locals-unique-blocker` | Target/Elf | rawSymbols: a local of a name only a GNU-unique .symtab symbol has is kept | Target/ElfTests `shared_locals` | |
-| `so-locals-meta` | Target/Elf | rawSymbols: a file or section symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
+| `so-locals-meta` | Target/Elf | rawSymbols: a section symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
+| `so-locals-file` | Target/Elf | rawSymbols: a file symbol of a local's name counts against it | Target/ElfTests `shared_locals` | |
 | `so-locals-exec` | Target/Elf | rawSymbols: an executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
 | `so-bias-align` | Target/Elf | biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align | Target/ImageTests `shared_bias_align` | |
 | `so-start` | Target/ImageCheck | sharedStartProblems: a startup symbol asked of a shared object is not refused | Target/ImageTests `shared_entry` | |

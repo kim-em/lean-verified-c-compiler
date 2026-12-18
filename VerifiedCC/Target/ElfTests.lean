@@ -1528,7 +1528,8 @@ def sharedTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 1)]
 
 def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) : Elf.File :=
   let f := pieF (tags := tags) (phdr := false) (type := type)
-  { f with segments := f.segments.filter (·.type != Elf.PT_INTERP) }
+  let segments := f.segments.filter (·.type != Elf.PT_INTERP)
+  { f with segments, header := { f.header with phnum := segments.length } }
 
 /-- The reader: an `ET_DYN` without a program interpreter and without
 `DF_1_PIE` is a shared object, read with no `PT_PHDR` first; with
@@ -1539,6 +1540,8 @@ supported). -/
 theorem shared_reader : True := by
   run_tac expectEq ((sharedF).isShared, (sharedF).isPie, (pieF).isShared, (dynF).isShared) (true, true, false, false)
   run_tac expectEq (dynErr (sharedF)) none
+  -- Without DT_FLAGS_1: DT_FLAGS's DF_BIND_NOW still binds eagerly.
+  run_tac expectEq (dynErr (sharedF (tags := dynTagsOk))) none
   run_tac expectEq (dynErr (sharedF (tags := pieTags))) (some (.dynamic "DF_1_PIE in an ET_DYN file without a program interpreter (a static PIE) is not supported"))
   run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 1)]))) none
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(14, 1)]))) (some (.dynamic "unsupported dynamic tag 0xe"))
@@ -1556,7 +1559,8 @@ def strBytesNotUtf8 : ByteArray :=
 def sharedWith (bytes : ByteArray) (tags : List (Nat × Nat) := sharedTags ++ [(14, 1)])
     (more : List Elf.Segment := []) : Elf.File :=
   let f := sharedF (tags := tags)
-  { f with bytes, segments := f.segments ++ more }
+  { f with bytes, segments := f.segments ++ more,
+           header := { f.header with phnum := f.segments.length + more.length } }
 
 /-- **`DT_SONAME`'s string and file kind**: one at offset 1 of a table
 whose only NUL is at 5 passes, at 6 runs past `DT_STRSZ` (not
@@ -1574,6 +1578,12 @@ theorem shared_soname : True := by
   run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(14, 1)]))) (some (.dynamic "unsupported dynamic tag 0xe"))
   trivial
 
+/-- `dynF` with a second `PT_INTERP`, its header counting it. -/
+def twoInterpF : Elf.File :=
+  let segments := (dynF).segments ++
+    [{ index := 5, type := 3, flags := 4, offset := 0x100, vaddr := 0x400100, filesz := 28, memsz := 28, align := 1 }]
+  { dynF with segments, header := { (dynF).header with phnum := segments.length } }
+
 /-- **One `PT_DYNAMIC`, at most one `PT_INTERP`**: a shared object with a
 second `PT_DYNAMIC` elsewhere, and an executable with a second
 `PT_INTERP`, are refused by the count before either table or name is
@@ -1582,9 +1592,7 @@ theorem shared_phdr_counts : True := by
   run_tac (expectEq (dynErr (sharedWith (dynBytes) (tags := sharedTags)
       (more := [{ index := 5, type := 2, flags := 6, offset := 0x100, vaddr := 0x400100, filesz := 0x10, memsz := 0x10, align := 8 }])))
     (some (.dynamic "more than one PT_INTERP or PT_DYNAMIC")))
-  run_tac (expectEq (dynErr { dynF with segments := (dynF).segments ++
-      [{ index := 5, type := 3, flags := 4, offset := 0x100, vaddr := 0x400100, filesz := 28, memsz := 28, align := 1 }] })
-    (some (.dynamic "more than one PT_INTERP or PT_DYNAMIC")))
+  run_tac (expectEq (dynErr twoInterpF) (some (.dynamic "more than one PT_INTERP or PT_DYNAMIC")))
   trivial
 
 def sharedLayoutErr (f : Elf.File) : Option Elf.Error :=
@@ -1626,7 +1634,7 @@ one (`abs`), one past its section's end (`past`) and one starting
 before it (`below`), and a local of a name another local has whatever
 its type or size (`twofold`, an `STT_NOTYPE` of size 0 beside it; section
 and file symbols are not counted, so `meta`, beside a file symbol of its
-name, is kept), a GNU-unique symbol has (`uniq`), an undefined global has (`ext`, an
+name, and `sect`, beside a section symbol of its name, are kept), a GNU-unique symbol has (`uniq`), an undefined global has (`ext`, an
 import), or a dynamic symbol has, global or local (`dyn` and `ldyn`, `locDyn`). -/
 def localsSyms : List Elf.Symbol :=
   [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
@@ -1636,7 +1644,7 @@ def localsSyms : List Elf.Symbol :=
    locSym 11 "twofold" 0 4, locSym 12 "twofold" 0 0 (type := 0), locSym 13 "ext" 0 4,
    locSym 14 "ext" 1 0 (shndx := 0) (value := 0), locSym 15 "dyn" 0 4, locSym 16 "below" 0 4 (value := 0xfff),
    locSym 17 "uniq" 10 4, locSym 18 "uniq" 0 4, locSym 19 "meta" 0 0 (type := 4) (shndx := 0xfff1),
-   locSym 20 "meta" 0 4, locSym 21 "ldyn" 0 4]
+   locSym 20 "meta" 0 4, locSym 21 "ldyn" 0 4, locSym 22 "sect" 0 0 (type := 3), locSym 23 "sect" 0 4]
 
 def locDyn : List Elf.Symbol :=
   [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
@@ -1653,11 +1661,34 @@ theorem shared_locals : True := by
     (some [{ name := "g", value := 0x1008, size := 4, func := true },
            { name := "hid", value := 0x1010, size := 4, func := true },
            { name := "obj", value := 0x1030, size := 8, func := false },
-           { name := "meta", value := 0x10a0, size := 4, func := true }]))
+           { name := "meta", value := 0x10a0, size := 4, func := true },
+           { name := "sect", value := 0x10b8, size := 4, func := true }]))
   run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
     (some [{ name := "g", value := 0x1008, size := 4, func := true }]))
   -- `dyn` and `ldyn` are taken by the dynamic symbol table alone.
-  run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn"])
+  run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
+  trivial
+
+/-- `localsSyms` with `hid` moved down by one byte, its extent still in
+`.text` (`tests/link-image.sh`'s `hidemoved.so`). -/
+def movedSyms : List Elf.Symbol :=
+  localsSyms.map fun s => if s.name == "hid" then { s with value := s.value - 1 } else s
+
+/-- `symOkWith` of a model `hid` of size 4 at `0x1010` against `syms`'
+loader view. -/
+def hidOk (syms : List Elf.Symbol) : Option Bool :=
+  ((localsF syms).rawSymbols).toOption.map fun rs =>
+    symOkWith (fun n => rs.find? (·.name == n)) (fun n => if n == "hid" then some 0x1010 else none) (fun _ => false)
+      { name := "hid", size := 4 }
+
+/-- **A moved local definition is kept, and refused by the model's
+comparison**: the reader keeps the moved `hid` at its new address, so the
+refusal is the address comparison's, not a missing symbol's; at its
+checked address it passes. -/
+theorem shared_local_moved : True := by
+  run_tac (expectEq ((((localsF movedSyms).rawSymbols).toOption).map (·.find? (·.name == "hid")))
+    (some (some { name := "hid", value := 0x100f, size := 4, func := true })))
+  run_tac expectEq (hidOk movedSyms, hidOk localsSyms) (some false, some true)
   trivial
 
 /-- Sections for `localCandidate`: `.text` at `0x1000` (index 1), one not

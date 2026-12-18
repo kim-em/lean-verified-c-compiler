@@ -1908,9 +1908,9 @@ facts it trusts, are recorded here for that statement.
   equal, is the checker's own refusal. A distribution build may differ:
   this host's `glibc-2.34-231.amzn2023`, for one, checks page
   congruence without reading `p_align`, so the rule is conservative
-  there). The bias rule asks every alignment of our pieces and of the
-  objects our units declare to divide the page (`Elf.File.biasAlign`),
-  not `loadAlign`.
+  there). The bias rule asks every alignment of our pieces, and, when
+  an interface is supplied, of the objects our units declare, to
+  divide the page (`Elf.File.biasAlign`), not `loadAlign`.
 - **Exports** (`ImageCheck.sharedExportProblems`), over every entry of
   `.dynsym` but entry 0:
   - an undefined one has value 0 (glibc's lookup for `dlsym` can return
