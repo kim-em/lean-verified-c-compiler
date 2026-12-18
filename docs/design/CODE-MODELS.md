@@ -1969,7 +1969,7 @@ Each PR is reported before it starts.
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
-   The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+   The user's `-fvisibility=` other than `default` and `hidden` (#245) and `-Bsymbolic` are refused for now. docs/DRIVER.md.
 
    Status: split in two (#243). **6a, the compile side, is implemented**:
    `-fpic` and `-fPIC` (`Codegen.pic`, `Options.picLevel`; the eight

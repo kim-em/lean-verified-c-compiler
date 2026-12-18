@@ -48,8 +48,8 @@ theorem SilentBad.prepend {L : C.Linked} {s s₁ : C.State × List C.Event} (h :
   exact ⟨s₂, by simpa using h.trans h₂, hb⟩
 
 /-- A silent prefix keeps what a target step reaches. -/
-theorem Reach.prepend {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
-    (h : Star (C.openLTS (srcL ps) E) s [] s₁) (hr : Reach EM ps us E i s₁ l t') : Reach EM ps us E i s l t' := by
+theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
+    (h : Star (C.openLTS (srcL ps) E) s [] s₁) (hr : ReachAt fl EM ps us E i s₁ l t') : ReachAt fl EM ps us E i s l t' := by
   rcases hr with hb | ⟨i', s', hp | ⟨hp, hi⟩, hr⟩
   · exact .inl (SilentBad.prepend h hb)
   · exact .inr ⟨i', s', .inl (by simpa using h.trans_plus hp), hr⟩

@@ -68,15 +68,17 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm } p)`:
-  the profile and the code model it is given reach the `Opts` of the
+  (`compileProgram path tag prof cm hidden p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p)`:
+  the profile, the code model and the effective visibility it is given
+  (`hidden`: `-fvisibility=hidden`, #245) reach the `Opts` of the
   statements; that the driver gives the profile its flags, its `-std=`
   or a record select (`Codegen.profile`, `Options.withStd`, a record's
-  dialect), and the code model of the PIE and PIC levels they select
+  dialect), the code model of the PIE and PIC levels they select
   (`CUnit.codeModelOf` of `Options.pieLevel` and `Options.picLevel`, or
   of a record's levels, a mapping `tests/lean/DriverTests.lean`
-  checks), is outside this check), with the standard axioms only,
+  checks), and the visibility its flags or a record select
+  (`Codegen.hidden`, a record's visibility), is outside this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -299,8 +301,13 @@ is gone: *Totality's link conjunct*, below):
   only the entries of the winning global and weak definitions
   (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
   A local object's or function's size or type is not checked. Symbol
-  visibility (always default) and the program's `.file` table are not
-  related to the model.
+  visibility (the default, or hidden on a global symbol,
+  `TotalOk.SymbolOk`; #245) and the program's `.file` table are not
+  related to the model; the linked-image check compares, in the image, the visibility of
+  the names our units define strongly and of those they make hidden with
+  the one our units give them, except, in a shared object, a default
+  definition of ours that the image has only as a local symbol, which has
+  no global entry to compare (*Symbol visibility* below).
 
   **Known imprecision of the sizes.** For some instructions GNU `as`
   emits another length than the asm library's encoder
@@ -2150,6 +2157,157 @@ calls out and returns (`tests/lean/CompiledLoadedTests.lean`,
 output there is checked by evaluation when the file is elaborated
 (`cc_compiled`), not in the kernel: `compileUnit` does not reduce in the
 kernel.
+
+### Symbol visibility (issue #245)
+
+`-fvisibility=hidden` (`Opts.hiddenDefault`) and the `default` and
+`hidden` visibility attributes are honoured; `protected` and `internal`
+are refused, as flag and as attribute (the attribute wherever it is
+written, `Driver.VisAttr`, below). What is trusted:
+
+* **The source side.** `C.Linked.WF` admits a visibility alone, default
+  or hidden (`SymbolAttrs.visOnly`), and requires a C unit of the link
+  to define every external symbol a unit declares hidden and refers to
+  (`WF.visDef`: a hidden reference binds only within the static link, so
+  a foreign or shared-library definition the semantics does not see is
+  refused). Visibility thus decides whether a link is admitted (through
+  `Linked.WF`, a premise of `openInit`); the steps and `ExportReach` do
+  not read it. `WF.visDef` reads the references the elaborated AST
+  retains (`usedSyms`: the global references of function bodies and the
+  addresses of flattened initialisers; an operand the frontend does not
+  keep, as `_Generic`'s controlling expression, is none of them):
+  a discarded address (`(void)&x;`) still needs a definition, a
+  restriction, though the compiler, as GCC, emits no relocation and no
+  hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
+  reads typed initialisers, so a reference only there (`_Bool b = s;`)
+  to a hidden `s` that no unit defines is admitted by `Linked.WF` and
+  has no resolution; the driver refuses
+  every such initialiser (`Driver.BoolInit`). Resolving units whose
+  only attributes are visibilities, on their primary entries (`globals`,
+  `functions`; the shared-name entries' are not erased), with no
+  inline-only definition, merged zero runs, not `Linked.plain`, in an
+  environment where `Linked.nullSym` is false of every name, referenced
+  or not (as `LinkEnv.plain`), gives, for every choice, those units with
+  those attributes erased (`resolveWith_visOnly`,
+  `VerifiedCC/C/VisErase.lean`). They are resolutions exactly when
+  `ResolveOK` holds, whose own obligations (`symSpell`, `ldAssign`,
+  `ldRefs`) `Linked.WF` does not state (`resolves_visOnly_iff`); a
+  statement about resolution, beside which the closed start states have
+  premises of their own (`closedInitA`). A plain link resolves to itself in `LinkEnv.plain` (`resolves_plain`; in another environment `resolveWith` still returns it, but a resolution also needs `ResolveOK`, which reads the environment). The theorems' `srcOf` does not take `Opts.hiddenDefault`,
+  which changes only unannotated external definitions' visibility: in
+  an executable, visibility changes no binding (`Link.lean` models
+  none), so it has no C meaning until the shared-library slice
+  (docs/design/LINKING.md, *Symbol visibility*). That an admitted
+  executable's static link binds each reference as `Link.lean` does,
+  whatever the visibilities of its definitions, is the trusted premise
+  (a hidden reference no unit defines is refused, not bound); the image check below checks its
+  result.
+* **The linked-image check.** `visProblems` (`Target/ImageCheck.lean`)
+  requires the image's first global definition of each name our units
+  define strongly to have the visibility our units give it (`STV_HIDDEN`
+  for a name a unit makes hidden, `CompiledUnit.hidden`, read from the
+  symbol list of the verified compilation's assembly, or the replay's,
+  `CUnit.unitOfObj`, not from an object file; `STV_DEFAULT` otherwise), and every name a
+  unit makes hidden to have a strong (`STB_GLOBAL`) definition. It does
+  not compare our weak definitions (none in the slice), or the foreign
+  symbols our units refer to with the default visibility (an ordinary
+  import), and a default definition of ours missing from the image is
+  `LinkCheck.symErrors`'s to refuse. In a shared object, a default
+  definition of ours that the image has only as a local symbol (a
+  version script's `local:`, or a foreign object's hidden reference,
+  which the linker merges and localises) has no global entry to compare,
+  and `visProblems` does not refuse it (round 12 of PR #469). In an executable, the dynamic
+  check already refuses every definition of ours in `.dynsym`
+  (`dynExport`; a shared object's exports are `sharedExportProblems`'). The ELF reader's visibility
+  (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
+  by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
+  in `.symtab` (lld always; GNU ld, in a dynamically linked
+  executable, under an export selection or a localisation rule naming
+  it, as `--export-dynamic-symbol`,
+  `--dynamic-list` or a version script's `local:`, and under `--export-dynamic` in a dynamically linked
+  executable (a static non-PIE link keeps them global), and in a
+  PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
+  tail call's branch; measured with the executables of tests/visibility) is refused for now
+  (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
+  definitions stay global is checked.
+* **References a compiler may drop or add (refused by the image check
+  and the intake, conservatively).** A
+  hidden declaration's undefined symbol makes the linked definition
+  hidden (the linker takes the most constraining visibility), and
+  whether a compiler emits it depends on the references its code keeps:
+  GCC drops one in code it discards (`(void)x`, `0 && f()`, an unused
+  `static inline` body) where this compiler may keep it, and keeps one
+  this compiler's intake prunes. So the image
+  check refuses a name our units make hidden that no unit of ours
+  defines hidden itself (`hiddenByReference`; tests/visibility's
+  dref.c with ddef.c): in an admitted image, the definition of every
+  name our units make hidden is one a unit of ours makes hidden itself,
+  whatever references are kept (a foreign definition of another name may
+  be hidden on its own). That covers a reference this compiler keeps
+  and GCC drops. The reverse direction, and the calls GCC adds, are
+  refused by name: a hidden reference in an unused definition of a
+  system header, which the intake prunes and GCC at `-O0` may emit
+  (`Driver.prunedHiddenRef`, whatever the kept code refers to); hidden
+  visibility on a library or reserved name, one GCC may call on its own
+  (a C17 library function such as `memset`, `memcpy` or `fopen`, a math
+  function, a POSIX or glibc name, or a name only GCC's builtins call
+  (`puts_unlocked`, `printf_unlocked`: no glibc symbol), a
+  name C17 7.1.3p1 reserves for every use, `__` or `_` and an uppercase letter: `ImageCheck.libraryName`, a conservative
+  list; refused at the compile too, `CUnit.hiddenLibrarySymbol`), whose undefined
+  symbol GCC emits default for a call it makes itself, and whose hidden
+  definition GNU ld makes local in a PIE when such a call refers to it
+  (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the
+  image); in a position-independent image, every hidden function a PIC
+  unit defines with a local alias, called or not (where the unit calls
+  it and GCC emits the call, it is through `R_X86_64_PLT32` and GNU ld then localises
+  it: `hiddenAliased`, conservative); and an unused system-header
+  definition GCC at `-O0` may emit (the driver's root set, a
+  conservative approximation of GCC's: a static function that is not
+  inline, or whose inline declaration may follow its definition, a
+  file-scope static object, and every removed definition these reach
+  through internal references, a `static inline` helper one calls and a
+  block-scope static of an emitted function included)
+  that refers to an external name, which lean-cc prunes and whose call
+  GCC may make through `R_X86_64_PLT32` (`Driver.prunedEmittedRef`; the
+  driver refuses `-fkeep-inline-functions`, under which GCC emits the
+  unused inline functions too; `-fkeep-static-functions` keeps only the
+  roots, which the check counts at every optimisation level; and an
+  emitted pruned body with assembly is refused whatever it names, since
+  `stmtRefs` reads an `asm`'s operands only).
+* **The frontend's merge (closed by a driver check).** lean-c-frontend
+  keeps one visibility per symbol, the last written
+  (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
+  GCC keeps the first or refuses the conflict. `Driver.VisAttr` refuses,
+  from the unit's tokens, any visibility attribute (in a GNU
+  `__attribute__` or a C23 `[[...]]`, read from the tokens the parser
+  sees, the pragmas it lifts taken out) whose argument is not one
+  string, whose value is not default or hidden (wherever it is
+  written, an unused declaration's too), or whose value is not the
+  unit's first: a unit gives at most one visibility explicitly, so no
+  symbol has two. It is an allowlist of positions: it admits a GNU
+  attribute at file scope outside every parenthesis, not after a `*`,
+  not on a tag and not in a `typedef` (and, for a future C23 dialect:
+  lean-cc refuses `-std=c2x` today, a C23 one at file scope at the
+  start of a declaration), and refuses every other (where GCC takes the
+  attribute as a type's and ignores it, while the frontend could give
+  it to the entity, and some where GCC honours it; nested in another
+  attribute; a GNU and a C23 specifier side by side). It counts only
+  entries of an attribute list (in C23, of the `gnu` namespace). It
+  also refuses an explicit hidden in a unit with an assembler label,
+  since GCC 11 emits an asm-named declaration's undefined symbol default
+  whatever its attribute, where the backend hides it. What the checks
+  establish: no symbol has two explicit values, none comes from a
+  position where GCC ignores the attribute, and no asm-named
+  declaration is hidden; the PR's gcc differentials (tests/visibility)
+  test that the emitted symbols then agree with GCC 11's. A restriction (two declarators with different visibilities, and the
+  positions outside the allowlist, are refused; docs/COMPLETENESS.md
+  lists them with GCC's meaning); Lean's generated C passes, with
+  `LEAN_EXPORT`'s default only. The check is the driver's, not the
+  theorems'.
+* **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
+  the visibilities the backend does not carry out; the unit record
+  (`vcc-unit-4`) and the AST record carry the visibility, and the
+  record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
 

@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Backend.X64.Obj
 import X86Asm.Encode.Lower
 import Std.Data.HashSet
+import Std.Data.HashMap
 
 /-!
 # Emission: the asm library's program and its Kraken model
@@ -240,7 +241,74 @@ structure Emitted where
   frames : List (String × Bridge.FrameLayout)
   writable : List (String × Nat) := []
 
+/-- The external symbols that have a `visibility` attribute, indexed
+once per unit (`Mx.Unit.visAttrs`; the first entry of a name wins, as
+`List.lookup`). -/
+def visIndex (u : Mx.Unit) : Std.HashMap String Bool :=
+  u.visAttrs.foldl (fun m (n, h) => if m.contains n then m else m.insert n h) {}
+
+/-- The ELF visibility of the symbol of `g` (`defined`: the unit defines
+it): its `visibility` attribute (`Mx.Unit.visAttrs`, through `visIndex`),
+else, for an external definition, hidden under `Opts.hiddenDefault`
+(`-fvisibility=hidden`), else the default. An internal symbol is local,
+of the default visibility (GCC ignores the attribute on it; the asm
+library's checker refuses a local symbol of another, `localVisibility`). -/
+def visOf (o : Opts) (vi : Std.HashMap String Bool) (g : SymRef) (defined : Bool) : VerifiedAsm.Visibility :=
+  if g.internal then .default else
+    match vi[g.name]? with
+    | some true => .hidden
+    | some false => .default
+    | none => if defined && o.hiddenDefault then .hidden else .default
+
+/-- The external names an instruction refers to (an address's symbol, a
+call's target): its symbolic operands, which become relocations when the
+assembler leaves them unresolved (a call of a same-unit PIC alias is
+resolved within the section). -/
+def instrExtRefs : Mx.Instr → List String :=
+  let addr (a : Mx.Addr) : List String := match a.base with
+    | .sym g => if g.internal then [] else [g.name]
+    | _ => []
+  let opnd : Mx.Opnd → List String
+    | .mem a => addr a
+    | _ => []
+  fun
+  | .mov _ _ src | .movx _ _ _ src => opnd src
+  | .store _ a src => addr a ++ opnd src
+  | .lea _ a => addr a
+  | .alu _ _ _ _ b | .shift _ _ _ _ b | .setcc _ _ _ _ b => opnd b
+  | .call f _ _ => if f.internal then [] else [f.name]
+  | _ => []
+
+/-- The external names the unit's code refers to, after optimisation
+(`instrExtRefs`, and a branch's memory operand). A declaration whose
+every use was discarded (`(void)&x`, C17 6.8.3p2) is none of them. -/
+def codeExtRefs (u : Mx.Unit) : Std.HashSet String :=
+  u.funcs.foldl (fun acc f => f.blocks.foldl (fun acc (_, b) =>
+    let acc := b.body.foldl (fun acc i => acc.insertMany (instrExtRefs i)) acc
+    match b.term with
+    | .br _ _ _ (.mem a) _ _ => match a.base with
+      | .sym g => if g.internal then acc else acc.insert g.name
+      | _ => acc
+    | _ => acc) acc) {}
+
+/-- The references `undefVis` reads (`codeExtRefs` and the initialisers'
+references `data`), computed once per unit, and only when the unit has a
+hidden attribute (otherwise `undefVis` reads none). -/
+def undefRefs (u : Mx.Unit) (data : List String) : Std.HashSet String :=
+  if u.visAttrs.any (·.2) then (codeExtRefs u).insertMany data else {}
+
+/-- The ELF visibility of the undefined symbol of label `n`: hidden when
+the unit declares the external symbol `n` hidden and refers to it
+(`refs`: the code's references, `codeExtRefs`, and its initialisers'),
+else the default. An undefined symbol nothing refers to is inert, and
+GNU ld requires a definition of an undefined hidden one even then, so it
+stays default, as GCC, which emits none, links. (An internal symbol's
+label is tag-qualified, `symLabel`, never a C identifier.) -/
+def undefVis (vi : Std.HashMap String Bool) (refs : Std.HashSet String) (n : String) : VerifiedAsm.Visibility :=
+  if vi[n]? == some true && refs.contains n then .hidden else .default
+
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
+  let vi := visIndex u
   let fns := funcNames u
   let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fns fi f (alloc f))
   let text : List EItem := codes.flatMap fun (_, c) => EItem.ofCode c
@@ -255,21 +323,22 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
   let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
     { kind := k, start := startLabel o k, dirs := sds, align := secAlign u k }
   let funSyms : List Symbol := u.funcs.zipIdx.map fun (f, fi) =>
-    { name := symLabel o f.name, binding := binding f.name, type := .function,
+    { name := symLabel o f.name, binding := binding f.name, visibility := visOf o vi f.name true, type := .function,
       definition := some (.atLabel (.untilLabel (endLabel o fi))) }
   let objSyms : List Symbol := defined.map fun (g, _, _) =>
-    { name := symLabel o g.name, binding := binding g.name, type := .object,
+    { name := symLabel o g.name, binding := binding g.name, visibility := visOf o vi g.name true, type := .object,
       definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
   let startSyms : List Symbol := parts.map fun (k, _) =>
     { name := startLabel o k, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) }
   let definedNames := (funSyms ++ objSyms ++ startSyms).map (·.name)
+  let dataRefs : List String := defined.flatMap fun (_, items, _) => items.toList.filterMap fun
+      | .addr s _ => some (refLabel o u s) | _ => none
   let refNames : List String :=
     (u.decls.map (symLabel o ·.name)) ++
-    (u.globals.filter (·.init.isNone)).map (symLabel o ·.name) ++
-    (defined.flatMap fun (_, items, _) => items.toList.filterMap fun
-      | .addr s _ => some (refLabel o u s) | _ => none)
+    (u.globals.filter (·.init.isNone)).map (symLabel o ·.name) ++ dataRefs
+  let refs := undefRefs u dataRefs
   let undefSyms : List Symbol := (refNames.eraseDups.filter (· ∉ definedNames)).map fun n =>
-    { name := n, binding := .global }
+    { name := n, binding := .global, visibility := undefVis vi refs n }
   let defs : List Link.SymDef :=
     (codes.filter (!·.1.name.internal)).map (fun (f, c) =>
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
@@ -582,7 +651,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
     simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
     simp only [Bool.not_eq_true'] at hint
     have hname : symLabel o f'.name = f'.name.name := by simp [symLabel, hint]
-    refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, .default, .function,
+    refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, visOf o (visIndex u) f'.name true, .function,
       some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, ?_⟩
     · simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
@@ -615,7 +684,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl, rfl⟩ := he
       simp only [Bool.not_eq_true'] at hint
-      refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, .default, .object,
+      refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, visOf o (visIndex u) g'.name true, .object,
         some (.atLabel (.bytes g'.size) (Nat.log2 g'.align))⟩ : VerifiedAsm.Symbol), ?_,
         by simp [symLabel, hint], by simp [binding, hint], rfl, rfl⟩
       simp only [emitUnit, List.mem_append, List.mem_map]
