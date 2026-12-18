@@ -95,6 +95,50 @@ def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
     toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
+/-- The first field of the record of a frozen unit (`lean-cc
+--compile-frozen`, docs/LVCC-COMPILE.md, *Frozen units*), compiled from an
+AST without its source. -/
+def frozenVersion : String := "vcc-unit-frozen-1"
+
+/-- Why a frozen unit's record is not a source unit's: the driver's link
+and `--check-image` replay a unit from its source (`CUnit.compileRecorded`),
+which a frozen unit does not have; the replay of frozen units in images is
+not implemented yet (docs/design/IMAGE-CHECK.md, section 9, PR 6). -/
+def frozenRefusal : String :=
+  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: a link or image check of it is not supported yet (only lean-cc --check-ast-record checks a frozen unit, against its AST record)"
+
+/-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
+of the printed assembly (as `Record`'s), the PIE level, and what the tag
+is derived from (`Frozen.tagOf`: the namespace, the logical root and the
+path in it). -/
+structure FrozenNote where
+  tag : String
+  hash : String
+  pie : Nat
+  ns : String
+  root : String
+  path : String
+  deriving Repr, BEq, Inhabited
+
+/-- A frozen unit's descriptor: its fields, each followed by a NUL byte
+(none contains one: `Frozen.compile` refuses a namespace, root or path
+with one). -/
+def FrozenNote.encode (r : FrozenNote) : String :=
+  String.join ([frozenVersion, r.tag, r.hash, toString r.pie, r.ns, r.root, r.path].map (· ++ "\x00"))
+
+/-- A frozen unit's descriptor read back (`FrozenNote.encode`), or why it
+is not one. -/
+def decodeFrozen (s : String) : Except String FrozenNote := do
+  match s.splitOn "\x00" with
+  | [v, tag, hash, pie, ns, root, path, ""] =>
+    unless v == frozenVersion do throw s!"a unit record of format '{v}', not a frozen unit's '{frozenVersion}'"
+    let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
+      | throw "a frozen unit record whose PIE level is not 0, 1 or 2"
+    if tag.isEmpty || ns.isEmpty || root.isEmpty || path.isEmpty then
+      throw "a frozen unit record with an empty tag, namespace, root or path"
+    pure { tag, hash, pie, ns, root, path }
+  | _ => throw "a frozen unit record without exactly its seven NUL-terminated fields"
+
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
   let fs := s.splitOn "\x00"
@@ -102,8 +146,10 @@ def decode (s : String) : Except String Record := do
   let some fs := (if fs.getLast? == some "" then some fs.dropLast else none)
     | throw "a unit record that does not end with a NUL byte"
   -- The format word first, whatever the layout after it (#187's second
-  -- review): a record of an older lean-cc is named as one.
+  -- review): a record of an older lean-cc is named as one, and a frozen
+  -- unit's (`frozenVersion`) as one, which no source replay takes.
   if let some v := fs.head? then
+    if v == frozenVersion then throw frozenRefusal
     if v != version then
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with

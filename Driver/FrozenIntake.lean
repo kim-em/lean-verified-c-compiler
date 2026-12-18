@@ -1,0 +1,168 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.Frontend
+import LeanCFrontend.Pinned
+
+/-!
+# The intake of a frozen AST (docs/LVCC-COMPILE.md, *Frozen units*)
+
+A frozen unit is a program the frontend elaborated in a pinned
+environment (`include_c`'s `Embed.Included`: the program and its
+`Pinned.Record`), compiled without its source (docs/design/IMAGE-CHECK.md,
+section 5). Its intake is the source path's (`Driver.frontendSliceFull`)
+as far as the AST suffices: the frontend's `WellTyped` checker, the
+pruning of unused system-header definitions (`Slice.prune`), the checker
+again on the pruned unit, and the intake's decision (`Compile.sourceCheck`).
+The checks that need source text, tokens or the preprocessor are not run
+(IMAGE-CHECK.md section 5, *Checks*).
+
+`Slice.prune` takes a classification of locations' files. A frozen unit's
+is the **interim classification** (IMAGE-CHECK.md section 5), a function
+of the manifest and the record alone, so it replays exactly
+(`systemFiles`):
+
+* the role of a file the record shows found by a search
+  (`FileQuery.find`) is that of the search entry it was found through:
+  system for a root with `system`, user otherwise;
+* a file found beside its includer (a quoted include, in the includer's
+  directory) is system only if every other file of that directory the
+  record names is system (the record does not name the includer), by a
+  least fixed point; otherwise user;
+* the primary file (`Record.main`) is user;
+* a path the record names with conflicting roles, or whose role it does
+  not show (a `#line` name, a file found by no recorded search), is user;
+* a location's file is the lookup path, mapped through the record's
+  `identity` observations: a file is system only if every lookup path of
+  its canonical identity is, and no file with the primary file's
+  identity, or its bytes (the record keeps its digest), is.
+
+User is the conservative answer: a user definition is never pruned, so
+where the classification cannot tell, the definition is kept and the
+intake only prunes less.
+-/
+
+namespace Driver.FrozenIntake
+
+open LeanCFrontend
+
+/-- The canonical text of a manifest (`Manifest.toJson.render`), whose
+SHA-256 is the digest a record names (`Manifest.digest`). -/
+def manifestText (m : Pinned.Manifest) : String := m.toJson.render
+
+/-- A role a record's search shows for a found path. -/
+inductive Role where
+  /-- Found through a search entry of the manifest, system or not. -/
+  | entry (system : Bool)
+  /-- Found beside its includer, in the directory `dir` (with its final
+  `/`). -/
+  | beside (dir : String)
+  /-- The primary file, or a search whose path the classification cannot
+  place. -/
+  | user
+  deriving BEq, Repr, Inhabited
+
+/-- The role of the found path `f` of the search `op n quoted dir start`
+of the manifest `m`: beside its includer when it is the first candidate
+(`includeCandidates`), else the first search entry from `start` that gives
+it, else none it can tell. -/
+def roleOf (m : Pinned.Manifest) (n : String) (dir : Option String) (start : Nat) (f : String) : Role :=
+  let entries := (m.roots.filter (·.search))
+  if n.startsWith "/" then .user else
+  match dir with
+  | some d =>
+    if InternalCpp.joinPath d n == f then .beside d else fromEntries entries
+  | none => fromEntries entries
+where
+  fromEntries (entries : Array Pinned.Root) : Role :=
+    match ((List.range entries.size).drop start).find? fun i =>
+        InternalCpp.joinPath entries[i]!.name n == f with
+    | some i => .entry entries[i]!.system
+    | none => .user
+
+/-- The roles the record `r` shows for each path it names as found, with
+the primary file's (`user`). -/
+def roles (m : Pinned.Manifest) (r : Pinned.Record) : Std.HashMap String (Array Role) := Id.run do
+  let mut out : Std.HashMap String (Array Role) := {}
+  out := out.insert r.main #[.user]
+  for e in r.events do
+    if let .query (.find _ n _ d s (some f)) := e then
+      out := out.insert f ((out.getD f #[]).push (roleOf m n d s f))
+  return out
+
+/-- The lookup paths the record `r` maps to a canonical identity
+(`Event.identity`): the identity of each, itself when the record has
+none. -/
+def identities (r : Pinned.Record) : Std.HashMap String String := Id.run do
+  let mut out : Std.HashMap String String := {}
+  for e in r.events do
+    if let .identity p c := e then
+      if !out.contains p then out := out.insert p c
+  return out
+
+/-- The SHA-256 of each path the record `r` shows read. -/
+def reads (r : Pinned.Record) : Std.HashMap String String := Id.run do
+  let mut out : Std.HashMap String String := {}
+  for e in r.events do
+    if let .read p (some h) := e then
+      if !out.contains p then out := out.insert p h
+  return out
+
+/-- **The interim classification**: the lookup paths whose definitions are
+system ones (the module docstring), sorted. Every other name, of a file
+or not, is user. -/
+def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.run do
+  let rs := roles m r
+  let paths := rs.toArray.map (·.1)
+  -- The other files of the directory `d` (with its final `/`) the record
+  -- names: the includers a beside-includer hit can have.
+  let siblings (d f : String) : Array String :=
+    paths.filter fun p => p != f && InternalCpp.dirOf p == d
+  -- The least fixed point of: every role of the path is a system entry, or
+  -- beside includers that are all (and at least one) system already.
+  let mut sys : Std.HashSet String := {}
+  for _ in [0:paths.size + 1] do
+    let next := paths.filter fun p =>
+      let ps := rs.getD p #[]
+      !ps.isEmpty && ps.all fun
+        | .entry b => b
+        | .beside d => let sib := siblings d p; !sib.isEmpty && sib.all sys.contains
+        | .user => false
+    let nextSet := Std.HashSet.ofArray next
+    if nextSet.size == sys.size then break
+    sys := nextSet
+  -- Through the identities: a canonical identity is system only if every
+  -- path of it is, and it is not the primary file's (its identity, or its
+  -- bytes).
+  let ids := identities r
+  let idOf (p : String) : String := ids.getD p p
+  let rd := reads r
+  let mainId := idOf r.main
+  let mainSha := rd.get? r.main
+  let userIds : Std.HashSet String :=
+    Std.HashSet.ofArray ((paths.filter (!sys.contains ·)).map idOf) |>.insert mainId
+  let out := paths.filter fun p =>
+    sys.contains p && !userIds.contains (idOf p) &&
+      (match mainSha, rd.get? p with
+       | some a, some b => a != b
+       | _, _ => true)
+  return out.qsort (· < ·)
+
+/-- The post-intake unit of the frozen program `p` with the intake inputs
+`m` and `r` (the module docstring), checked as the source path checks its
+intake, or why it is not one. `what` names the program in diagnostics. -/
+def intake (what : String) (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Program) :
+    Except String Ast.Program := do
+  unless p.target == Target.x86_64_linux.name && m.target.name == Target.x86_64_linux.name do
+    throw s!"{what}: the program and the manifest must be for the target {Target.x86_64_linux.name} (the target the compiler and its theorems fix)"
+  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
+    throw s!"{what}: the frontend's checker rejects the program ({e.msg})"
+  let sys := Std.HashSet.ofArray (systemFiles m r)
+  let q := VerifiedCC.Frontend.Slice.prune sys.contains p
+  if let .error e := Check.checkWellTyped Target.x86_64_linux q then
+    throw s!"{what}: the frontend's checker rejects the unit without its unused system-header definitions ({e.msg}); this is a bug in lean-cc's intake"
+  if let .error e := VerifiedCC.Compile.sourceCheck q then throw (intakeMessage what e)
+  return q
+
+end Driver.FrozenIntake

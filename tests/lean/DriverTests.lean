@@ -3124,7 +3124,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
   let cg : Driver.Codegen := {}
-  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty "" { (default : Driver.UnitRecord.Record) with pie }
+  -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
+  return Driver.AstRecord.Source.mk "" "" ik d o "" cg pie .empty "" { (default : Driver.UnitRecord.Record) with pie }
 #guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
 #guard (match (recSource .pic 2).map Driver.AstRecord.encode with

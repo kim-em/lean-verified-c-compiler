@@ -224,7 +224,8 @@ refused_by() {
 # Each format and producer gate on its own, on an otherwise valid record.
 refused_by "another format" "not an AST record" fnv1a.rec fnv1a.o 'r["format"] = "vcc-other-record"'
 refused_by "another producer tool" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["tool"] = "other-cc"'
-refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
+refused_by "a c-source record claiming the frozen producer" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
+refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "other"'
 refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
 refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["LeanCFrontend"] = "0" * 40'
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
@@ -716,6 +717,23 @@ elif has "error" < r.log && cmp -s keep.o keep.o.1 && cmp -s keep.rec keep.rec.1
      && "$cc" --check-ast-record=keep.rec keep.o > /dev/null 2>&1; then
   pass "record: a failing compile leaves the object and record as they were, still a matching pair"
 else fail "record: failing compile: $(tail -2 r.log)"; fi
+
+# --- The round trip (#480): a program the encoding cannot represent
+# exactly (an enumeration whose compatible type is a bit-field's, whose
+# width the encoding drops) gets no record; without -fvcc-ast-record= it
+# compiles. (The frozen API's refusal is tests/lean/FrozenTests.lean's.)
+cat > bits.c <<'C'
+struct S { unsigned long b : 40; };
+typedef __typeof__((0, ((struct S *)0)->b)) W;
+enum E : W { A = 1 };
+extern enum E x;
+int f(void) { return 7; }
+C
+"$cc" -std=gnu23 -c bits.c -o bits.o > r6.log 2>&1 || fail "round trip: the C source path does not compile bits.c without a record: $(tail -1 r6.log)"
+"$cc" -std=gnu23 -c bits.c -o bits2.o -fvcc-ast-record=bits2.rec > r7.log 2>&1 && fail "round trip: the C source path recorded a lossy program" \
+  || { has "is not the program its encoding reads back as" < r7.log && [ ! -e bits2.rec ] \
+       && pass "round trip: -fvcc-ast-record refuses a program the encoding cannot represent" \
+       || fail "round trip: c-source: $(tail -1 r7.log)"; }
 
 echo "ast-record: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "vcc-frozen-fixture", "Tests"]
 
 [[require]]
 name = "Kraken"
@@ -51,8 +51,15 @@ root = "Driver.Main"
 [[lean_lib]]
 name = "Driver"
 
+# The frozen-AST inputs (a pinned elaboration's program and record) for
+# tests/driver/frozen-ast.sh: a test tool, standing in for `include_c`.
+[[lean_exe]]
+name = "vcc-frozen-fixture"
+srcDir = "tests/lean"
+root = "FrozenFixture"
+
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests"]
+roots = ["DriverTests", "FrozenTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests"]

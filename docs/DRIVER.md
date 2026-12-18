@@ -1376,6 +1376,30 @@ the nested thin member, `mapOwners` on a map ld wrote, `replayCppScript`,
 `relativeSearchPath`, `hasCheckedBytes`, the include-path fields and
 `pickSplit`, `mapLoads` and `isLtransTemp`.
 
+## Frozen units
+
+`lean-cc --compile-frozen`, as the first argument after response-file
+expansion, compiles a program the frontend elaborated in a pinned
+environment without its source (docs/LVCC-COMPILE.md, *Frozen units*;
+docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
+program, in the frontend's encoding), `--pinned-record=FILE` and
+`--manifest=FILE` (the pinned record and its manifest, in the frontend's
+formats), `--package=NAME` (nonempty, without `@`), `-o OBJ` and
+`-fvcc-ast-record=FILE`, all required, the PIE level (`-fno-pie`,
+`-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
+required, since there is no host compile whose default it would follow),
+and optionally `-O…`, `-f[no-]function-sections`,
+`-f[no-]data-sections` (as the driver takes them: provenance) and
+`-fvisibility=default`; any other argument is refused. The object and
+the record are written as for `-fvcc-ast-record=` with `-c` (*How each
+step is carried out*): the object, assembled by the host `gcc` in a
+private directory, after the compile succeeded, then the record. The
+object's unit record is a frozen one (`vcc-unit-frozen-1`), which a link
+by lean-cc and `--check-image` refuse by name: they replay units from
+their source, and the replay of frozen units in images is PR 6 of
+docs/design/IMAGE-CHECK.md section 9. `lean-cc --check-ast-record`
+checks a frozen unit's object against its record.
+
 ## How each step is carried out
 
 `Driver/Build.lean` turns the options into a plan of steps (`planPreprocess`,
@@ -1391,7 +1415,8 @@ then runs it (`execute`), or prints it for `-###`.
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
-| write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
+| write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. A record is written only of a unit whose elaborated program and post-intake unit are exactly what their encodings decode to (`Frozen.roundTrip`, #480): a program the frontend's encoding cannot represent (an enumeration whose compatible type is a bit-field's), or one with a type of more than 4096 nodes as a tree, fails the compile after its object is written, with no record, where `-c` without `-fvcc-ast-record=` compiles it. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
+| compile a frozen unit (`--compile-frozen`) | the driver (`frozenMain`, `Driver/Main.lean`; `Frozen.compile`, `Driver/Frozen.lean`), then `gcc -c -x assembler` in a private directory: *Frozen units* |
 | check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
 Every host preprocessing and assembly step gets `-march=x86-64

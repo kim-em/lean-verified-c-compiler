@@ -9,6 +9,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.Frozen
 
 /-!
 # `lean-cc`, the compiler driver
@@ -397,6 +398,124 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
   publishAstRecord f text
 
+/-- What `lean-cc --compile-frozen` is given (`frozenArgs`). -/
+structure FrozenArgs where
+  ast : String := ""
+  record : String := ""
+  manifest : String := ""
+  package : String := ""
+  output : String := ""
+  astRecord : String := ""
+  codegen : Codegen := {}
+  pie : Option Nat := none
+
+/-- The arguments of `lean-cc --compile-frozen` (docs/DRIVER.md, *Frozen
+units*), or why they are not: the inputs (`--ast=`, `--pinned-record=`,
+`--manifest=`, `--package=`), the outputs (`-o`, `-fvcc-ast-record=`),
+the PIE level (`-fno-pie` and its spellings, `-fpie`, `-fPIE`, the last
+given, which must be), the optimisation level and the section flags (as
+the driver takes them: provenance), and `-fvisibility=default`; nothing
+else. -/
+def frozenArgs (args : List String) : Except String FrozenArgs := do
+  let rec go (a : FrozenArgs) : List String → Except String FrozenArgs
+    | [] => pure a
+    | "-o" :: f :: rest => go { a with output := f } rest
+    | x :: rest =>
+      let val (p : String) : Option String := (x.dropPrefix? p).map (·.toString)
+      if let some v := val "--ast=" then go { a with ast := v } rest
+      else if let some v := val "--pinned-record=" then go { a with record := v } rest
+      else if let some v := val "--manifest=" then go { a with manifest := v } rest
+      else if let some v := val "--package=" then go { a with package := v } rest
+      else if let some v := val "-fvcc-ast-record=" then go { a with astRecord := v } rest
+      else if x.startsWith "-o" && x.length > 2 then go { a with output := (x.drop 2).toString } rest
+      else if ["-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains x then go { a with pie := some 0 } rest
+      else if x == "-fpie" then go { a with pie := some 1 } rest
+      else if x == "-fPIE" then go { a with pie := some 2 } rest
+      else if x == "-fvisibility=default" then go { a with codegen := { a.codegen with visibility := .default } } rest
+      else if x == "-ffunction-sections" || x == "-fno-function-sections" then
+        go { a with codegen := { a.codegen with functionSections := x == "-ffunction-sections" } } rest
+      else if x == "-fdata-sections" || x == "-fno-data-sections" then
+        go { a with codegen := { a.codegen with dataSections := x == "-fdata-sections" } } rest
+      else
+        let lvl : Option OptLevel := match x with
+          | "-O0" => some .O0 | "-O" | "-O1" => some .O1 | "-O2" => some .O2 | "-O3" => some .O3
+          | "-Os" => some .Os | "-Og" => some .Og | _ => none
+        match lvl with
+        | some l => go { a with codegen := { a.codegen with optLevel := l } } rest
+        | none => throw s!"lean-cc: --compile-frozen: '{x}' is not an option of a frozen compile (docs/DRIVER.md, *Frozen units*)"
+  let a ← go {} args
+  for (v, n) in [(a.ast, "--ast="), (a.record, "--pinned-record="), (a.manifest, "--manifest="),
+                 (a.package, "--package="), (a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
+    if v.isEmpty then throw s!"lean-cc: --compile-frozen: {n} is required"
+  if a.output == "-" || a.astRecord == "-" then throw "lean-cc: --compile-frozen: the object and the record must be files"
+  if a.pie.isNone then
+    throw "lean-cc: --compile-frozen: the PIE level must be given (-fno-pie, -fpie or -fPIE): a frozen compile has no host compile whose default it would follow"
+  return a
+
+/-- `lean-cc --compile-frozen ...` (docs/DRIVER.md, *Frozen units*): the
+frozen-AST compile (`Frozen.compile`) of the program `--ast=` (in the
+frontend's encoding) elaborated in the pinned environment `--manifest=`
+with the record `--pinned-record=`, for the package `--package=`; its
+assembly, with its frozen unit record (`UnitRecord.FrozenNote`),
+assembled by the host gcc to the object `-o`, then its AST record
+(`AstRecord.frozenEncode`) published at `-fvcc-ast-record=`
+(`publishAstRecord`). -/
+def frozenMain (args : List String) : IO UInt32 := do
+  try
+    let a ← match frozenArgs args with
+      | .ok a => pure a
+      | .error e => die e
+    let some pie := a.pie | die "lean-cc: --compile-frozen: no PIE level"
+    let read (f : String) : IO String := do
+      try IO.FS.readFile f catch e => die s!"lean-cc: --compile-frozen: {f}: {e}"
+    let p ← match LeanCFrontend.Ast.JsonCodec.decodeString (← read a.ast) with
+      | .ok p => pure p
+      | .error e => die s!"lean-cc: --compile-frozen: {a.ast}: not a program in the frontend's encoding: {e.msg}"
+    let r ← match LeanCFrontend.Pinned.Record.parse (← read a.record) with
+      | .ok r => pure r
+      | .error e => die s!"lean-cc: --compile-frozen: {a.record}: {e}"
+    let m ← match LeanCFrontend.Pinned.Manifest.parse (← read a.manifest) with
+      | .ok m => pure m
+      | .error e => die s!"lean-cc: --compile-frozen: {a.manifest}: {e}"
+    -- As for `-fvcc-ast-record=` with `-c`: the executable's digest, the
+    -- two outputs distinct, and each a regular file or absent.
+    unless ← System.FilePath.pathExists "/proc/self/exe" do
+      die "lean-cc: --compile-frozen: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
+    let same := match ← writableFile a.astRecord, ← writableFile a.output with
+      | some x, some y => x == y
+      | _, _ => false
+    if same then die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
+    for (d, isRec) in [(a.output, false), (a.astRecord, true)] do
+      if let some e ← astRecordDestRefusal? d isRec then die e
+    let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }
+    let settings : Frozen.Settings := { codegen := a.codegen, pie }
+    let out ← match Frozen.compile input settings with
+      | .ok o => pure o
+      | .error e => die (if e.startsWith "lean-cc:" then e else s!"lean-cc: --compile-frozen: {e}")
+    let desc := out.note.encode
+    let dir ← mkTempDir
+    try
+      let s := dir ++ "/unit.s"
+      let o := dir ++ "/unit.o"
+      CUnit.writeFileChecked s (out.asm ++ UnitRecord.noteAsm desc).toUTF8
+      let r ← IO.Process.output { cmd := "gcc", args := #["-c", "-x", "assembler", s, "-o", o] }
+      if r.exitCode != 0 then
+        die s!"lean-cc: --compile-frozen: the host assembler failed: {r.stderr.trimAscii}"
+      let bytes ← IO.FS.readBinFile o
+      unless (UnitRecord.notesOfElf bytes).toOption == some [desc] do
+        die "lean-cc: --compile-frozen: the assembled object does not carry exactly the unit's record"
+      if let some e ← astRecordDestRefusal? a.output false then die e
+      CUnit.writeFileChecked a.output bytes
+      let exe ← AstRecord.executableSha256
+      publishAstRecord a.astRecord (AstRecord.frozenEncode
+        { version := versionString, executableSha256 := exe, input, settings, out, object := bytes })
+    finally
+      IO.FS.removeDirAll dir
+    return 0
+  catch e =>
+    IO.eprintln (toString e)
+    return 1
+
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
   if !o.queries.isEmpty then
@@ -721,6 +840,8 @@ def main (args : List String) : IO UInt32 := do
     if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
+    -- `--compile-frozen ...` (`frozenMain`), likewise.
+    if args.head? == some "--compile-frozen" then return ← frozenMain args.tail
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.CUnit
+import Driver.Frozen
 import Driver.Pins
 import Driver.Sha256
 import LeanCFrontend.Ast.Json
@@ -16,8 +17,11 @@ AST it was compiled from (docs/LVCC-COMPILE.md, issue #290). It is a JSON
 object, its members in a fixed order, written in one line: `encode`
 renders it, and the same inputs give the same bytes. The format, its
 version and every member are documented in docs/LVCC-COMPILE.md, *The
-record*; the frozen-AST compile API (#293) will emit the same format, with
-`producer.input` `"frozen-ast"`.
+record*. Two producers write it: `lean-cc -c` (`producer.input`
+`"c-source"`, `toJson`) and the frozen-AST compile API (`lean-cc
+--compile-frozen`, `"frozen-ast"`, `frozenToJson`; docs/LVCC-COMPILE.md,
+*Frozen units*). Both record a program only when its encoding reads back
+as the program itself (`Frozen.roundTrip`).
 
 The record is not trusted for soundness. `checkWith` (`lean-cc
 --check-ast-record=REC OBJ`) recomputes everything in it that the object
@@ -28,7 +32,10 @@ theorems' `Compile.compileObj` projects it to their `Object` with
 `X64.Obj.toObject`, `CUnit.compileProgram_eq`) and
 the printed assembly's digest, and the object's own unit record
 (`.note.vcc.unit`, `UnitRecord`), whose hash and tag must be those of the
-replayed compilation.
+replayed compilation. The intake is replayed from the record's
+pre-intake AST and intake inputs: a C source's system files, or a frozen
+unit's manifest and pinned record (`FrozenIntake.intake`), never from
+source.
 -/
 
 namespace Driver.AstRecord
@@ -47,6 +54,12 @@ set of presumed file names (which `#line` can change) of tokens with
 context (not `sysHeader`, the token's own flag, which `#pragma GCC
 system_header` in a quoted header also sets), which `Slice.prune` reads. -/
 def systemFilesKind : String := "system-files"
+
+/-- The kind of intake inputs a record of a frozen unit carries: the
+canonical text of the manifest (`FrozenIntake.manifestText`) and of the
+pinned record (`Pinned.Record.render`) of its elaboration, from which the
+interim classification is computed (`FrozenIntake.systemFiles`). -/
+def pinnedRecordKind : String := "pinned-record"
 
 /-- What a record of a unit compiled from C source (`lean-cc -c`) is made
 of. -/
@@ -117,6 +130,32 @@ def natOf? : Json → Option Nat
     else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
   | _ => none
 
+/-- The `config.codegen` member: the effective code-generation settings. -/
+def codegenJson (c : Codegen) (pie : Nat) : Json :=
+  .obj #[("optLevel", .str (optLevelName c.optLevel)), ("pie", num pie),
+         ("visibility", .str (visibilityName c.visibility)),
+         ("functionSections", .bool c.functionSections),
+         ("dataSections", .bool c.dataSections)]
+
+/-- The members both producers' records begin with: the format, the
+producer (`input` names which), the toolchain, the pins, and the
+pre-intake AST (`ast`, its canonical encoding `doc`). -/
+def head (version exe input doc : String) : Array (String × Json) := #[
+    ("format", .str formatName), ("version", num formatVersion),
+    ("producer", .obj #[("tool", .str "lean-cc"), ("version", .str version), ("input", .str input),
+                        ("executableSha256", .str exe)]),
+    ("toolchain", .obj #[("pinned", .str Pins.toolchain), ("leanVersion", .str Lean.versionString),
+                         ("leanGithash", .str Lean.githash)]),
+    ("pins", .obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))),
+    ("ast", .obj #[("encoding", .str Ast.JsonCodec.formatName), ("encodingVersion", num Ast.JsonCodec.formatVersion),
+                   ("sha256", .str (Sha256.hashString doc)), ("document", .str doc)])]
+
+/-- The `object` member: the object's digest and size, and its printed
+assembly's digest. -/
+def objectJson (object : ByteArray) (asm : String) : Json :=
+  .obj #[("sha256", .str (Sha256.hashBytes object)), ("size", num object.size),
+         ("asmSha256", .str (Sha256.hashString asm))]
+
 /-- The `config` member: the unit tag (`{tag, namespace, root, path}`:
 the tag `compileProgram` takes, and what it is derived from; a C
 source's has no namespace or root, and its path is `source.canonical`:
@@ -125,10 +164,7 @@ def configJson (s : Source) : Json :=
   .obj #[("unitTag", .obj #[("tag", .str s.opts.unitTag), ("namespace", .null), ("root", .null),
                              ("path", .str s.tagPath)]),
          ("profile", profileJson s.opts.profile),
-         ("codegen", .obj #[("optLevel", .str (optLevelName s.codegen.optLevel)), ("pie", num s.pieLevel),
-                            ("visibility", .str (visibilityName s.codegen.visibility)),
-                            ("functionSections", .bool s.codegen.functionSections),
-                            ("dataSections", .bool s.codegen.dataSections)])]
+         ("codegen", codegenJson s.codegen s.pieLevel)]
 
 /-- The `intakeInputs` member of a C source's record. -/
 def intakeInputsJson (sys : Std.HashSet String) : Json :=
@@ -144,31 +180,59 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE level"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
-  let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
-    (s!"the elaborated program cannot be encoded: {·}")
+  -- Each program recorded only when its encoding reads back as itself
+  -- (`Frozen.roundTrip`, #480).
+  let elaborated ← Frozen.roundTrip "the elaborated program" s.intake.elaborated
+  let unitDoc ← Frozen.roundTrip "the unit" s.intake.unit
+  unless unitDoc == s.unitDocument do throw "the unit document is not the unit's canonical encoding"
   let n := s.note
-  pure <| .obj #[
-    ("format", .str formatName), ("version", num formatVersion),
-    ("producer", .obj #[("tool", .str "lean-cc"), ("version", .str s.version), ("input", .str "c-source"),
-                        ("executableSha256", .str s.executableSha256)]),
-    ("toolchain", .obj #[("pinned", .str Pins.toolchain), ("leanVersion", .str Lean.versionString),
-                         ("leanGithash", .str Lean.githash)]),
-    ("pins", .obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))),
-    ("ast", .obj #[("encoding", .str Ast.JsonCodec.formatName), ("encodingVersion", num Ast.JsonCodec.formatVersion),
-                   ("sha256", .str (Sha256.hashString elaborated)), ("document", .str elaborated)]),
+  pure <| .obj (head s.version s.executableSha256 "c-source" elaborated ++ #[
     ("intakeInputs", intakeInputsJson s.intake.systemFiles),
     ("unit", .obj #[("sha256", .str (Sha256.hashString s.unitDocument)), ("document", .str s.unitDocument)]),
     ("config", configJson s),
-    ("object", .obj #[("sha256", .str (Sha256.hashBytes s.object)), ("size", num s.object.size),
-                      ("asmSha256", .str (Sha256.hashString s.asm))]),
+    ("object", objectJson s.object s.asm),
     ("source", .obj #[("noteFormat", .str UnitRecord.version), ("path", .str n.path),
                       ("canonical", .str n.canonical), ("cwd", .str n.cwd), ("std", .str n.std),
                       ("noWarnings", .bool n.noWarnings), ("pie", num n.pie),
                       ("cppArgs", .arr (n.cppArgs.toArray.map .str)), ("cpath", .str n.cpath),
-                      ("cIncludePath", .str n.cIncludePath)])]
+                      ("cIncludePath", .str n.cIncludePath)])])
 
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
+
+/-- What a record of a frozen unit (`lean-cc --compile-frozen`) is made
+of. -/
+structure FrozenSource where
+  version : String
+  executableSha256 : String
+  input : Frozen.Input
+  settings : Frozen.Settings
+  out : Frozen.Output
+  /-- The object's bytes. -/
+  object : ByteArray
+
+/-- **The record** of a frozen unit, as JSON: the members of a C source's
+record (`toJson`), with the intake inputs of kind `pinnedRecordKind`, the
+unit tag's namespace, root and path (`Frozen.tagOf`), and a `frozen`
+member (the note's format, the manifest's digest and the logical primary
+file) in place of `source`. -/
+def frozenToJson (s : FrozenSource) : Json :=
+  let o := s.out
+  .obj (head s.version s.executableSha256 "frozen-ast" o.astDocument ++ #[
+    ("intakeInputs", .obj #[("kind", .str pinnedRecordKind),
+                            ("manifest", .str (FrozenIntake.manifestText s.input.manifest)),
+                            ("record", .str s.input.record.render)]),
+    ("unit", .obj #[("sha256", .str (Sha256.hashString o.unitDocument)), ("document", .str o.unitDocument)]),
+    ("config", .obj #[("unitTag", .obj #[("tag", .str o.note.tag), ("namespace", .str o.note.ns),
+                                          ("root", .str o.note.root), ("path", .str o.note.path)]),
+                      ("profile", profileJson o.opts.profile),
+                      ("codegen", codegenJson s.settings.codegen s.settings.pie)]),
+    ("object", objectJson s.object o.asm),
+    ("frozen", .obj #[("noteFormat", .str UnitRecord.frozenVersion),
+                      ("manifest", .str s.input.record.manifest), ("main", .str s.input.record.main)])])
+
+/-- The text of a frozen unit's record: its JSON, then a newline. -/
+def frozenEncode (s : FrozenSource) : String := (frozenToJson s).render ++ "\n"
 
 /-- SHA-256 of the running `lean-cc` executable (`/proc/self/exe`,
 through the process directory `/proc/self` resolves to, so that a `/proc`
@@ -252,11 +316,16 @@ pre-intake AST and the intake inputs (which the check replays,
 model and the other code-generation settings, how the record was produced (`producer`, `toolchain`, `pins`)
 and the object. Two records name the same theorem input exactly when
 their identities are equal strings: the comparison is of the encodings,
-not of their digests. A link's identity is the ordered list of its
-units'. `unit.document` is taken as it is: a caller compares records the
-check accepted (whose documents are canonical) or documents it encoded
-itself (`Ast.JsonCodec.encodeChecked`); two encodings of one AST spelled
-differently have different identities. -/
+not of their digests. That equal encodings are equal programs holds
+because both producers record a unit only when its encoding decodes to
+the unit itself, compared structurally (`Frozen.roundTrip`, #480): a
+program the encoding cannot represent exactly gets no record. A link's
+identity is the ordered list of its units'. `unit.document` is taken as
+it is: a caller compares records the check accepted (whose documents
+are canonical) or documents it encoded itself
+(`Ast.JsonCodec.encodeChecked`, of a program it has checked the same way:
+`Frozen.roundTrip`); two encodings of one AST spelled differently have
+different identities. -/
 def identity (j : Json) : Except String String := do
   unless noRepeats j do throw "the record repeats a member name"
   let doc ← strField j ["unit", "document"]
@@ -268,7 +337,8 @@ def identity (j : Json) : Except String String := do
                     ("profile", profileJson prof),
                     ("codeModel", .str (codeModelName (CUnit.codeModelOf pie)))])]).render
 
-/-- Do two records name the same unit (`identity`)? -/
+/-- Do two records name the same unit (`identity`: the same post-intake
+program, by `Frozen.roundTrip`, and the same `Compile.Opts`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
 
 /-- `cond`, or the error `msg`. -/
@@ -285,62 +355,18 @@ def strings (what : String) : Json → Except String (List String)
   | .arr xs => xs.toList.mapM fun | .str s => .ok s | _ => .error s!"the record's {what} are not strings"
   | _ => .error s!"the record's {what} are not a list"
 
-/-- Check the record `rec` (its text) against the object `obj` (its bytes:
-the digest and the unit record note are read from the same bytes, of a
-relocatable ELF object) and this `lean-cc` (its executable's digest
-`exe`, its version `version`), and, given `ast` (the text of an AST in
-the frontend's encoding), against that AST too. The digest of the unit
-is the result. -/
-def checkWith (rec : String) (obj : ByteArray) (exe version : String)
-    (ast : Option String) : Except String String := do
-  let j ← (Json.parse rec).mapError (s!"the record is not JSON: {·}")
-  ensure (noRepeats j) "the record repeats a member name (an object with two members of one name)"
-  let f ← strField j ["format"]
-  ensure (f == formatName) s!"the file is not an AST record (format '{f}', not '{formatName}')"
-  ensure (isNat j ["version"] formatVersion)
-    s!"an AST record of another version than this lean-cc's ({formatVersion})"
-  -- Producer metadata matching this lean-cc's, for the replay (what it
-  -- compiles from a unit could differ); not evidence of who wrote the file.
-  ensure ((← strField j ["producer", "tool"]) == "lean-cc" && (← strField j ["producer", "input"]) == "c-source")
-    "an AST record of another producer than lean-cc's -c"
-  ensure ((← strField j ["producer", "version"]) == version && (← strField j ["producer", "executableSha256"]) == exe)
-    "the record's producer values (lean-cc version, executable SHA-256) are not this lean-cc's; recompile the unit with this one"
-  ensure (sameMembers (← field j ["toolchain"]) (Json.obj #[("pinned", .str Pins.toolchain),
-      ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]) &&
-    sameMembers (← field j ["pins"]) (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))))
-    "the record names another toolchain or other pins than this lean-cc's"
-  -- The object.
-  ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
-      isNat j ["object", "size"] obj.size)
-    "the object is not the one the record names (its SHA-256 or size differs)"
-  ensure (isRelocatable obj && UnitRecord.elfForTarget obj) "the object is not an ELF64 x86-64 relocatable object"
-  let notes ← (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
-  -- The unit: its digest, its canonical encoding, the checks the driver
-  -- makes of it, and its compilation.
-  let doc ← strField j ["unit", "document"]
-  ensure ((← strField j ["unit", "sha256"]) == Sha256.hashString doc)
-    "the record's unit document does not have the record's unit SHA-256"
-  let q ← (Ast.JsonCodec.decodeString doc).mapError fun e => s!"the record's unit document does not decode: {e.msg}"
-  ensure ((Ast.JsonCodec.encodeChecked q).toOption == some doc) "the record's unit document is not the canonical encoding of its AST"
-  if let .error e := Check.checkWellTyped Target.x86_64_linux q then
-    throw s!"the record's unit is not well typed ({e.msg})"
-  if let .error _ := Compile.sourceCheck q then throw "the record's unit is outside the intake"
+/-- The replay of a C source's record `j` (`producer.input`
+`"c-source"`): its intake from the recorded system files, its compile
+with the recorded tag (derived from the source path), and the object's
+unit record (`UnitRecord.Record`), with the source block. `p` is the
+record's pre-intake AST, `doc` its unit document, `q` that unit, `notes`
+the object's unit records. -/
+def checkSource (j : Json) (p q : Ast.Program) (doc : String) (notes : List String) :
+    Except String Unit := do
   ensure ((← strField j ["intakeInputs", "kind"]) == systemFilesKind) "the record's intake inputs are of an unknown kind"
   let sys ← strings "system files" (← field j ["intakeInputs", "systemFiles"])
   -- The intake, replayed: the elaborated AST the record embeds, pruned by
   -- the recorded system files, is exactly the unit.
-  ensure ((← strField j ["ast", "encoding"]) == Ast.JsonCodec.formatName &&
-      isNat j ["ast", "encodingVersion"] Ast.JsonCodec.formatVersion)
-    "the record's AST is in another encoding than this lean-cc's frontend reads"
-  let adoc ← strField j ["ast", "document"]
-  ensure ((← strField j ["ast", "sha256"]) == Sha256.hashString adoc)
-    "the record's AST document does not have the record's AST SHA-256"
-  let p ← (Ast.JsonCodec.decodeString adoc).mapError fun e => s!"the record's AST document does not decode: {e.msg}"
-  ensure ((Ast.JsonCodec.encodeChecked p).toOption == some adoc) "the record's AST document is not the canonical encoding of its AST"
-  -- The frontend's checker of the elaborated program, as the driver runs
-  -- it before the pruning (`frontendSliceFull`).
-  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
-    throw s!"the record's AST is not well typed ({e.msg})"
   ensure ((Ast.JsonCodec.encodeChecked (Frontend.Slice.prune sys.contains p)).toOption == some doc)
     "the record's unit is not the intake of its AST (pruned by its system files)"
   let tag ← strField j ["config", "unitTag", "tag"]
@@ -369,6 +395,121 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+  -- The tag of a C source unit: derived from its resolved path, with no
+  -- namespace or root (those are a frozen unit's).
+  ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)
+    "the record's unit tag has a namespace or root: for a C source unit, namespace and root must be null"
+  ensure (tag == CUnit.tagOf d.canonical)
+    "the record's unit tag is not the one lean-cc derives from its source path"
+
+/-- The replay of a frozen unit's record `j` (`producer.input`
+`"frozen-ast"`, docs/LVCC-COMPILE.md, *Frozen units*): its intake from
+the recorded manifest and pinned record (`FrozenIntake.intake`, never
+from source), its tag from the recorded namespace, root and path
+(`Frozen.tagOf`), its compile, and the object's frozen unit record
+(`UnitRecord.FrozenNote`). The arguments are `checkSource`'s. -/
+def checkFrozen (j : Json) (p q : Ast.Program) (doc : String) (notes : List String) :
+    Except String Unit := do
+  ensure ((← strField j ["intakeInputs", "kind"]) == pinnedRecordKind) "the record's intake inputs are of an unknown kind"
+  let mtext ← strField j ["intakeInputs", "manifest"]
+  let m ← (Pinned.Manifest.parse mtext).mapError (s!"the record's manifest is not one: {·}")
+  ensure (FrozenIntake.manifestText m == mtext) "the record's manifest is not in its canonical form"
+  let rtext ← strField j ["intakeInputs", "record"]
+  let r ← (Pinned.Record.parse rtext).mapError (s!"the record's pinned record is not one: {·}")
+  ensure (r.render == rtext) "the record's pinned record is not in its canonical form"
+  let digest := m.digest
+  ensure (r.manifest == digest) "the record's pinned record names another manifest than the record's"
+  ensure ((← strField j ["frozen", "noteFormat"]) == UnitRecord.frozenVersion &&
+      (← strField j ["frozen", "manifest"]) == digest && (← strField j ["frozen", "main"]) == r.main)
+    "the record's frozen member names another note format, manifest or primary file than its intake inputs"
+  -- The intake, replayed from the AST and the intake inputs.
+  let u ← FrozenIntake.intake "the record's AST" m r p
+  ensure ((Ast.JsonCodec.encodeChecked u).toOption == some doc)
+    "the record's unit is not the intake of its AST (by its manifest and pinned record)"
+  -- The tag, from the namespace and the logical primary file.
+  let tag ← strField j ["config", "unitTag", "tag"]
+  let ns ← strField j ["config", "unitTag", "namespace"]
+  let root ← strField j ["config", "unitTag", "root"]
+  let path ← strField j ["config", "unitTag", "path"]
+  let (root', path') ← Frozen.rootAndPath m r.main
+  ensure (root == root' && path == path') "the record's unit tag names another root or path than its primary file"
+  let pkg := (ns.dropEnd (digest.length + 1)).toString
+  ensure (ns == Frozen.namespaceOf pkg digest && !pkg.isEmpty && !pkg.contains '@')
+    "the record's unit tag's namespace is not a package name with its manifest's digest"
+  ensure (tag == Frozen.tagOf ns root path)
+    "the record's unit tag is not the one lean-cc derives from its namespace, root and path"
+  let some prof := profileOf? (← field j ["config", "profile"])
+    | throw "the record's profile is not one this lean-cc compiles under"
+  let pie ← pieLevelOf j
+  ensure ((← strField j ["config", "codegen", "visibility"]) == visibilityName .default)
+    "the record's visibility is not the default, the only one a frozen unit is compiled with"
+  let ob ← CUnit.compileProgram "the record's unit" tag prof pie q
+  let asm := ob.asm.print
+  ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
+    "the record's unit compiles to other assembly than the record names"
+  let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
+  let d ← UnitRecord.decodeFrozen n
+  ensure (d == { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path })
+    "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
+
+/-- Check the record `rec` (its text) against the object `obj` (its bytes:
+the digest and the unit record note are read from the same bytes, of a
+relocatable ELF object) and this `lean-cc` (its executable's digest
+`exe`, its version `version`), and, given `ast` (the text of an AST in
+the frontend's encoding), against that AST too: the members both
+producers' records share here, then the producer's replay
+(`checkSource`, `checkFrozen`). The digest of the unit is the result. -/
+def checkWith (rec : String) (obj : ByteArray) (exe version : String)
+    (ast : Option String) : Except String String := do
+  let j ← (Json.parse rec).mapError (s!"the record is not JSON: {·}")
+  ensure (noRepeats j) "the record repeats a member name (an object with two members of one name)"
+  let f ← strField j ["format"]
+  ensure (f == formatName) s!"the file is not an AST record (format '{f}', not '{formatName}')"
+  ensure (isNat j ["version"] formatVersion)
+    s!"an AST record of another version than this lean-cc's ({formatVersion})"
+  -- Producer metadata matching this lean-cc's, for the replay (what it
+  -- compiles from a unit could differ); not evidence of who wrote the file.
+  let tool ← strField j ["producer", "tool"]
+  let input ← strField j ["producer", "input"]
+  ensure (tool == "lean-cc" && (input == "c-source" || input == "frozen-ast"))
+    "an AST record of another producer than lean-cc's -c or --compile-frozen"
+  ensure ((← strField j ["producer", "version"]) == version && (← strField j ["producer", "executableSha256"]) == exe)
+    "the record's producer values (lean-cc version, executable SHA-256) are not this lean-cc's; recompile the unit with this one"
+  ensure (sameMembers (← field j ["toolchain"]) (Json.obj #[("pinned", .str Pins.toolchain),
+      ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]) &&
+    sameMembers (← field j ["pins"]) (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))))
+    "the record names another toolchain or other pins than this lean-cc's"
+  -- The object.
+  ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
+      isNat j ["object", "size"] obj.size)
+    "the object is not the one the record names (its SHA-256 or size differs)"
+  ensure (isRelocatable obj && UnitRecord.elfForTarget obj) "the object is not an ELF64 x86-64 relocatable object"
+  let notes ← (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
+  -- The unit: its digest, its canonical encoding, the checks the driver
+  -- makes of it, and its compilation.
+  let doc ← strField j ["unit", "document"]
+  ensure ((← strField j ["unit", "sha256"]) == Sha256.hashString doc)
+    "the record's unit document does not have the record's unit SHA-256"
+  let q ← (Ast.JsonCodec.decodeString doc).mapError fun e => s!"the record's unit document does not decode: {e.msg}"
+  ensure ((Ast.JsonCodec.encodeChecked q).toOption == some doc) "the record's unit document is not the canonical encoding of its AST"
+  if let .error e := Check.checkWellTyped Target.x86_64_linux q then
+    throw s!"the record's unit is not well typed ({e.msg})"
+  if let .error _ := Compile.sourceCheck q then throw "the record's unit is outside the intake"
+  -- The pre-intake AST, which both replays start from (a frozen check
+  -- never falls back to source: without it, the record is refused).
+  ensure ((← strField j ["ast", "encoding"]) == Ast.JsonCodec.formatName &&
+      isNat j ["ast", "encodingVersion"] Ast.JsonCodec.formatVersion)
+    "the record's AST is in another encoding than this lean-cc's frontend reads"
+  let adoc ← strField j ["ast", "document"]
+  ensure ((← strField j ["ast", "sha256"]) == Sha256.hashString adoc)
+    "the record's AST document does not have the record's AST SHA-256"
+  let p ← (Ast.JsonCodec.decodeString adoc).mapError fun e => s!"the record's AST document does not decode: {e.msg}"
+  ensure ((Ast.JsonCodec.encodeChecked p).toOption == some adoc) "the record's AST document is not the canonical encoding of its AST"
+  -- The frontend's checker of the elaborated program, as the driver runs
+  -- it before the pruning (`frontendSliceFull`).
+  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
+    throw s!"the record's AST is not well typed ({e.msg})"
+  if input == "c-source" then checkSource j p q doc notes else checkFrozen j p q doc notes
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
   -- not otherwise checked: they change no compiled code).
@@ -379,12 +520,6 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
       isBool "functionSections" && isBool "dataSections")
     "the record's code-generation settings are not all present, of their types (optLevel and visibility one of their spellings)"
-  -- The tag of a C source unit: derived from its resolved path, with no
-  -- namespace or root (those are a frozen unit's, #293).
-  ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)
-    "the record's unit tag has a namespace or root: for a C source unit, namespace and root must be null"
-  ensure (tag == CUnit.tagOf d.canonical)
-    "the record's unit tag is not the one lean-cc derives from its source path"
   -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"

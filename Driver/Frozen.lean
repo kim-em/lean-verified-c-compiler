@@ -1,0 +1,180 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Driver.CUnit
+import Driver.FrozenIntake
+import Driver.Sha256
+
+/-!
+# The frozen-AST compile API (#242; docs/LVCC-COMPILE.md, *Frozen units*)
+
+`compile` compiles a program the frontend elaborated in a pinned
+environment (`include_c`'s `Embed.Included`: its `elaborated.program` and
+its `record`, with the manifest the record names) without its source:
+the frozen intake (`FrozenIntake.intake`), then exactly
+`CUnit.compileProgram`, with a tag derived from the package's namespace
+and the logical primary file (`tagOf`), not from a path on the disk, so
+that the unit replays in another checkout (docs/design/IMAGE-CHECK.md,
+section 5). It returns the object, its printed assembly, the unit's
+record note (`UnitRecord.FrozenNote`) and the canonical encodings of the
+program and the unit, which `lean-cc --compile-frozen` assembles and
+records (`AstRecord.frozenToJson`).
+
+Nothing here is trusted for soundness: the theorems are about
+`compileProgram` of the post-intake unit, and `lean-cc --check-ast-record`
+replays the record from its AST and intake inputs.
+-/
+
+namespace Driver.Frozen
+
+open LeanCFrontend VerifiedCC
+
+/-- The namespace of a frozen unit's tag: the package name with the
+digest of its manifest (`Manifest.digest`), `NAME@DIGEST`. -/
+def namespaceOf (package digest : String) : String := package ++ "@" ++ digest
+
+/-- **The tag of a frozen unit**: the file name's stem, sanitized
+(`CUnit.sanitizeTag`), then `_` and the hash of the namespace, the
+logical root and the path in it (NUL-separated), in hexadecimal. As
+`CUnit.tagOf` derives a C file's from its resolved path, but from names
+that do not depend on where the package is checked out. -/
+def tagOf (ns root path : String) : String :=
+  CUnit.sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit") ++ "_" ++
+    String.ofList (Nat.toDigits 16 (hash (ns ++ "\x00" ++ root ++ "\x00" ++ path)).toNat)
+
+/-- The largest number of nodes the tree of a type of a program may have
+for the round-trip comparison (`roundTrip`): the derived `BEq` of
+`Ast.QualType` walks the tree, which a program sharing its types can make
+exponentially larger than its encoding (`Ast.TypeIntern`). -/
+def maxTypeTree : Nat := 4096
+
+/-- The number of nodes of the tree of each entry of the type table of an
+encoded program (`types`, whose entries name their components by their
+indices, each before it), up to `maxTypeTree + 1`, or why the table is not
+one. -/
+def typeTreeSizes (doc : Json) : Except String (Array Nat) := do
+  let some (.arr ts) := doc.get? "types" | throw "the encoding has no type table"
+  let mut sizes : Array Nat := #[]
+  for t in ts do
+    let idx (k : String) : List Json := match t.get? k with | some j => [j] | none => []
+    let kids : List Json := match t.get? "kind" with
+      | some (.str "pointer") => idx "pointee"
+      | some (.str "array") => idx "elem"
+      | some (.str "atomic") => idx "base"
+      | some (.str "function") => match t.get? "f" with
+        | some f => (match f.get? "ret" with | some r => [r] | none => []) ++
+          (match f.get? "params" with | some (.arr ps) => ps.toList | _ => [])
+        | none => []
+      | _ => []
+    let mut n := 1
+    for k in kids do
+      let some i := (match k with | .num m 0 => if m ≥ 0 then some m.toNat else none | _ => none)
+        | throw "a type table entry names a component that is not an index"
+      let some s := sizes[i]? | throw "a type table entry names a later one"
+      n := min (n + s) (maxTypeTree + 1)
+    sizes := sizes.push n
+  return sizes
+
+/-- **The round trip**: the canonical encoding of `p`
+(`Ast.JsonCodec.encodeChecked`), when it decodes to `p` itself, compared
+structurally (the derived `BEq` of `Ast.Program`), not by its text; or why
+not. A program the encoding cannot represent (an enumeration whose
+compatible type is a bit-field's, `IntKind.bits`, whose width the
+encoding drops) is refused: the record names a program by its encoding, and two programs
+with one encoding would have one identity (`AstRecord.identity`). A
+program with a type of more than `maxTypeTree` nodes as a tree is refused
+too, before the comparison, which would take exponential time. -/
+def roundTrip (what : String) (p : Ast.Program) : Except String String := do
+  let doc ← (Ast.JsonCodec.encodeChecked p).mapError (s!"{what} cannot be encoded: {·}")
+  let j ← (Json.parse doc).mapError (s!"{what}: its encoding does not parse: {·}")
+  let sizes ← (typeTreeSizes j).mapError (s!"{what}: {·}")
+  if sizes.any (· > maxTypeTree) then
+    throw s!"{what} has a type of more than {maxTypeTree} nodes as a tree (a chain of typedefs of function types, say), which the comparison of the program with its encoding read back cannot afford; it is not recorded"
+  let q ← (Ast.JsonCodec.decodeString doc).mapError fun e => s!"{what}: its encoding does not decode: {e.msg}"
+  unless q == p do
+    throw s!"{what} is not the program its encoding reads back as (at {(Ast.JsonCodec.firstDifference p q).getD "?"}): the frontend's encoding cannot represent it (an enumeration whose compatible type is a bit-field's, say), so a record of it would not name it exactly; it is not recorded"
+  return doc
+
+/-- The settings a frozen unit is compiled with: the driver's
+code-generation settings (`Codegen`) that the driver accepts for C and
+that `compile` takes (`settingsRefusal?`), the PIE level given. -/
+structure Settings where
+  codegen : Codegen := {}
+  /-- The effective PIE level (0, 1 or 2): of `-fno-pie`, `-fpie` or
+  `-fPIE`, which a frozen compile takes explicitly (it has no host
+  compile to follow). -/
+  pie : Nat
+
+/-- Why `compile` does not take the settings `s`, if it does not: the
+accepted configurations of docs/design/IMAGE-CHECK.md section 5, default
+visibility (`-fvisibility=` has no meaning for the theorems' units yet,
+#245) and a PIE level of 0, 1 or 2. -/
+def settingsRefusal? (s : Settings) : Option String :=
+  if s.pie > 2 then some "the PIE level is not 0, 1 or 2"
+  else if s.codegen.visibility != .default then some "only the default visibility is supported (-fvisibility= has no meaning for a frozen unit yet, #245)"
+  else none
+
+/-- What a frozen compile is given: the program and the pinned record of
+its elaboration (`Embed.Included`'s `elaborated.program` and `record`),
+the manifest the record names, and the package's name. -/
+structure Input where
+  program : Ast.Program
+  record : Pinned.Record
+  manifest : Pinned.Manifest
+  package : String
+
+/-- What a frozen compile gives. -/
+structure Output where
+  /-- The post-intake unit (`FrozenIntake.intake`), and the canonical
+  encodings of the program and of the unit (`roundTrip`). -/
+  unit : Ast.Program
+  astDocument : String
+  unitDocument : String
+  /-- The compiled unit (`CUnit.compileProgram`) and its printed
+  assembly. -/
+  obj : Backend.X64.Obj
+  asm : String
+  /-- The `Compile.Opts` it was compiled with. -/
+  opts : Compile.Opts
+  /-- Its record note (`UnitRecord.FrozenNote`), whose descriptor
+  `UnitRecord.noteAsm` appends to `asm` for the object. -/
+  note : UnitRecord.FrozenNote
+
+/-- The logical root and the path in it of the primary file `main` of
+the manifest `m` (`m.source/path`), or why it is not one. -/
+def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String × String) := do
+  let some path := (main.dropPrefix? (m.source ++ "/")).map (·.toString)
+    | throw s!"the record's primary file '{main}' is not in the manifest's source root '{m.source}'"
+  if path.isEmpty then throw s!"the record's primary file '{main}' names no file"
+  return (m.source, path)
+
+/-- **Compile a frozen unit** with the settings `s` (the module
+docstring), or say why it cannot be. -/
+def compile (i : Input) (s : Settings) : Except String Output := do
+  if let some e := settingsRefusal? s then throw e
+  let m := i.manifest
+  if let .error e := m.validate then throw s!"the manifest: {e}"
+  let digest := m.digest
+  unless i.record.manifest == digest do
+    throw s!"the pinned record names the manifest {i.record.manifest}, not this one ({digest})"
+  let pkg := i.package
+  if pkg.isEmpty || pkg.contains '\x00' || pkg.contains '@' then
+    throw s!"the package name '{pkg}' must be nonempty, without '@' or a NUL byte"
+  let (root, path) ← rootAndPath m i.record.main
+  if (root ++ path).contains '\x00' then throw "the primary file's name has a NUL byte"
+  let ns := namespaceOf pkg digest
+  let what := s!"{i.record.main} (frozen)"
+  let astDocument ← roundTrip s!"{what}: the program" i.program
+  let unit ← FrozenIntake.intake what m i.record i.program
+  let unitDocument ← roundTrip s!"{what}: the unit" unit
+  let tag := tagOf ns root path
+  -- The one profile there is (as `CUnit.compileCSrc`).
+  let prof := VerifiedCC.C.Profile.base
+  let obj ← CUnit.compileProgram what tag prof s.pie unit
+  let asm := obj.asm.print
+  return { unit, astDocument, unitDocument, obj, asm,
+           opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie },
+           note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, ns, root, path } }
+
+end Driver.Frozen
