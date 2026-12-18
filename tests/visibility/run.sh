@@ -218,7 +218,7 @@ else has "our units make helper hidden, and the linker made its definition local
   || fail "--export-dynamic, hidden: $(head -3 "$out/xd.err")"; fi
 if "$cc" -fvcc-require-image-check -no-pie -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd2" 2>"$out/xd2.err"; then
   fail "--export-dynamic: a default definition exported must be refused"
-else has -E "the dynamic symbol table defines (main|helper) in our pieces" < "$out/xd2.err" \
+else has "the dynamic symbol table defines main in our pieces" < "$out/xd2.err" \
   && pass "--export-dynamic: an exported default definition is refused (dynExport)" \
   || fail "--export-dynamic, default: $(head -3 "$out/xd2.err")"; fi
 
@@ -330,8 +330,46 @@ else has "this visibility attribute is outside the verified subset" < "$out/c-pu
   && pass "--emit-c-unit c-pu.c: refused (Driver.VisAttr)" || fail "--emit-c-unit c-pu.c: $(head -2 "$out/c-pue.err")"; fi
 "$cc" -c "$out/c-hh.c" -o "$out/c-hh.o" 2>"$out/c-hh.err" && pass "the same visibility on two declarations compiles" \
   || fail "c-hh.c: $(head -2 "$out/c-hh.err")"
-"$cc" -c "$out/c-fn.c" -o "$out/c-fn.o" 2>"$out/c-fn.err" && pass "a function named visibility, called with a string, compiles" \
+"$cc" -c "$out/c-fn.c" -o "$out/c-fn.o" 2>"$out/c-fn.err" && pass "a function named visibility, called with an int, compiles" \
   || fail "c-fn.c: $(head -2 "$out/c-fn.err")"
+# Type positions (round 4): GCC takes the attribute as the type's and
+# ignores it (with a warning), while the frontend gives it to the entity;
+# refused, in both flag directions. The gcc side is checked: x stays
+# default (hidden under -fvisibility=hidden).
+printf '%s\n' 'int (__attribute__((visibility("hidden"))) x);' 'int main(void) { return x; }' > "$out/t-par.c"
+printf '%s\n' 'int (__attribute__((visibility("default"))) x);' 'int main(void) { return x; }' > "$out/t-pard.c"
+printf '%s\n' 'int *__attribute__((visibility("hidden"))) p;' 'int main(void) { return p == 0; }' > "$out/t-ptr.c"
+for c in t-par t-pard t-ptr; do
+  case $c in t-pard) fl=-fvisibility=hidden; want="x GLOBAL HIDDEN DEF";; t-par) fl=; want="x GLOBAL DEFAULT DEF";; *) fl=; want="p GLOBAL DEFAULT DEF";; esac
+  if gcc $fl -c "$out/$c.c" -o "$out/gcc-$c.o" 2>/dev/null && globals "$out/gcc-$c.o" > "$out/gcc-$c.g"; then
+    has -x "$want" < "$out/gcc-$c.g" && pass "$c.c: gcc ignores the type-position attribute ($want)" \
+      || fail "$c.c: gcc gave $(tr '\n' ' ' < "$out/gcc-$c.g")"
+  else fail "$c.c: gcc"; fi
+  if "$cc" $fl -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"
+  else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
+    && pass "$c.c: a type-position attribute is refused (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
+done
+# C23 (-std=c2x): a leading [[gnu::visibility("hidden")]] hides the
+# object, as under gcc; a conflict and the type position are refused.
+printf '%s\n' '[[gnu::visibility("hidden")]] int x = 3;' 'int y = 4;' 'int main(void) { return x + y; }' > "$out/c23-h.c"
+printf '%s\n' '[[gnu::visibility("hidden")]] int x;' '[[gnu::visibility("default")]] int y;' 'int main(void) { return x + y; }' > "$out/c23-hd.c"
+printf '%s\n' 'int [[gnu::visibility("hidden")]] x;' 'int main(void) { return x; }' > "$out/c23-t.c"
+if gcc -std=c2x -c "$out/c23-h.c" -o "$out/gcc-c23-h.o" && globals "$out/gcc-c23-h.o" > "$out/gcc-c23-h.g" \
+   && "$cc" -std=c2x -c "$out/c23-h.c" -o "$out/c23-h.o" && globals "$out/c23-h.o" > "$out/c23-h.g"; then
+  has -x "x GLOBAL HIDDEN DEF" < "$out/c23-h.g" && has -x "y GLOBAL DEFAULT DEF" < "$out/c23-h.g" \
+    && cmp -s "$out/gcc-c23-h.g" "$out/c23-h.g" \
+    && pass "C23: a leading [[gnu::visibility(\"hidden\")]] hides x, as gcc does" \
+    || fail "c23-h.c: lean-cc $(tr '\n' ' ' < "$out/c23-h.g"), gcc $(tr '\n' ' ' < "$out/gcc-c23-h.g")"
+else fail "c23-h.c: compile"; fi
+if gcc -std=c2x -c "$out/c23-t.c" -o "$out/gcc-c23-t.o" 2>/dev/null && globals "$out/gcc-c23-t.o" > "$out/gcc-c23-t.g"; then
+  has -x "x GLOBAL DEFAULT DEF" < "$out/gcc-c23-t.g" && pass "C23: gcc ignores the type-position attribute" \
+    || fail "c23-t.c: gcc gave $(tr '\n' ' ' < "$out/gcc-c23-t.g")"
+else fail "c23-t.c: gcc"; fi
+for c in c23-hd c23-t; do
+  if "$cc" -std=c2x -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"
+  else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
+    && pass "$c.c: refused under -std=c2x (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
+done
 if "$cc" "$src/undef-hidden.c" "$out/foreign.o" -o "$out/uh" 2>"$out/uh.err"; then
   fail "a hidden reference to a foreign definition must be refused"
 else has "'foreign_call' is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/uh.err" \

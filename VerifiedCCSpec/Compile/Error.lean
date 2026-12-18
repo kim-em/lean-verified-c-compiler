@@ -60,8 +60,9 @@ structure Opts where
   default. A declaration's undefined symbol takes its own attribute's
   visibility when the emitted code or data refers to it, else the
   default (`Backend.X64.Emit.undefVis`: a use the compiler discarded,
-  `(void)&x`, leaves none, where GNU ld would require a definition of an
-  undefined hidden symbol). GCC emits no symbol for a declaration it
+  `(void)&x`, leaves no relocation, and the undefined symbol stays
+  default, where GNU ld would require a definition of an undefined hidden
+  symbol). GCC emits no symbol for a declaration it
   does not refer to; it may discard more uses than this compiler
   (`(void)x` on a non-volatile object, which this compiler loads). It does not change the source semantics (`Main.srcOf` does
   not read it): in the executables the theorems are about, no definition

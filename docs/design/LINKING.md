@@ -157,7 +157,10 @@ the declarations it reads (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`),
 and by the driver wherever one is written (`Driver.VisAttr`, which also
 refuses a second explicit visibility in a unit, a restriction: the
 frontend keeps a symbol's last and GCC its first, and with one per unit
-they agree).
+they agree; and one in a position where GCC takes it as a type's and
+ignores it, which the frontend gives to the entity: a parenthesised
+declarator, a parameter, a cast, after a `*`, and a C23 attribute other
+than at the start of a declaration).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
 executables checked (non-PIE and PIE; `-shared` is refused) no name of
@@ -182,11 +185,12 @@ strong global (`STB_GLOBAL`) definition in the image, so it binds within
 the static link, never to a shared library. What GNU ld 2.41 does with
 a hidden definition is a matter of its output binding in `.symtab`: it
 keeps it `GLOBAL HIDDEN` in a non-PIE executable without
-`--export-dynamic`; under `--export-dynamic` (PIE or not) it makes every
+`--export-dynamic`; in the dynamically linked executables measured
+(tests/visibility), under `--export-dynamic` (PIE or not) it makes every
 hidden definition local (`LOCAL DEFAULT`), referred to or not; in a PIE
-without it, it makes local one that a call refers to by an
-`R_X86_64_PLT32` relocation (which GCC's code uses too; the call then
-binds directly to the definition), and keeps global one
+without it, it makes local one that an `R_X86_64_PLT32` relocation
+refers to (a call's, or a tail call's `jmp`, which GCC's code uses too;
+the branch then binds directly to the definition), and keeps global one
 that is unreferenced or referred to only by address (RIP-relative or in
 data). The bundled `lld` always makes it `LOCAL HIDDEN`. The check
 refuses a localised one by name for now (`hiddenLocalized`), since it

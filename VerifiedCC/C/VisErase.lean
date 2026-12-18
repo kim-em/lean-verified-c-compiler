@@ -9,8 +9,13 @@ import VerifiedCCSpec.C.LinkAttrs
 
 `C.Linked.WF` admits the `visibility("default")` and
 `visibility("hidden")` attributes (`SymbolAttrs.visOnly`). This file
-proves that symbol resolution (`Linked.resolveWith`) does not read
-them:
+proves that, under the premises below, symbol resolution
+(`Linked.resolveWith`) computes the same units whether the attributes
+are there or erased. It does read whether an entry has attributes:
+`Linked.plain` (no attribute but on inert declarations, no common
+symbol, no inline-only definition) selects a resolution that keeps the
+units as they are, so the theorems assume the units are not plain (a
+plain unit with an inert attributed declaration keeps the attribute):
 
 * `resolveWith_visOnly`: units whose primary entries' attributes (the
   `attrs` of `Program.globals` and `Program.functions`) are a
@@ -245,9 +250,10 @@ def Linked.eraseAttrs (L : Linked) : Linked := { L with units := L.units.map era
 /-- Every attribute of the units' primary entries (the `attrs` of
 `globals` and `functions`; `ownAttrs` and the shared-name entries are
 not constrained) is a visibility, default or hidden
-(`SymbolAttrs.visOnly`), and there is nothing else to resolve: no
-inline-only definition, and every flattened initialiser has its zero
-runs merged (as the frontend makes them, `DataItem.zeros`). -/
+(`SymbolAttrs.visOnly`), with no inline-only definition, and every
+flattened initialiser has its zero runs merged (as the frontend makes
+them, `DataItem.zeros`). Not excluded: a tentative (`common`) object,
+which `ResolveOK.noCommon` refuses. -/
 structure Linked.VisOnly (L : Linked) : Prop where
   objAttrs : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.visOnly = true
   funAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.visOnly = true

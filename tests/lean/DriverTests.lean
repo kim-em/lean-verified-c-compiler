@@ -1731,30 +1731,50 @@ private def visConflictSrcs : List String := [
   "__attribute__((visibility(\"default\"))) int v;\nint w;\n__attribute__((__visibility__(\"hid\" \"den\"))) int v;",
   "__attribute__((visibility(\"protected\"))) int unused(void);\nint main(void) { return 0; }",
   "__attribute__((visibility(\"hidden\"))) int f(void);\nint f(void);\n__attribute__((visibility(\"hidden\"))) int f(void) { return 1; }",
-  "extern int x __attribute__((visibility((\"hidden\"))));\nint x __attribute__((visibility(\"default\")));",
-  "__attribute__((visibility(\"hidden\"))) struct S { int x; } a;\nextern struct S a __attribute__((visibility(\"default\")));",
-  "__attribute__((visibility(\"hidden\"))) int a[1] = {0}, b;\nextern int b __attribute__((visibility(\"default\")));",
-  "extern int x __asm__(\"y\") __attribute__((visibility(\"hidden\")));\nextern int x __attribute__((visibility(\"default\")));",
-  "[[gnu::visibility(\"hidden\")]] int a;\n[[gnu::visibility(\"default\")]] int b;",
+  "int x __attribute__((visibility((\"hidden\"))));\nint x __attribute__((visibility(\"default\")));",
+  "__attribute__((visibility(\"hidden\"))) struct S { int x; } a;\nstruct S a __attribute__((visibility(\"default\")));",
+  "__attribute__((visibility(\"hidden\"))) int a[1] = {0}, b;\nint b __attribute__((visibility(\"default\")));",
+  "int x __asm__(\"y\") __attribute__((visibility(\"hidden\")));\nint x __attribute__((visibility(\"default\")));",
   "#define V \"hidden\"\nint a __attribute__((visibility(V)));\nint b __attribute__((visibility(1)));",
   "int visibility(const char *s) { return *s; }\nint main(void) { return visibility(\"a\"); }",
-  "__attribute__((visibility(\"default\"))) int a(void);\n__attribute__((visibility(\"default\"))) int b;"]
+  "__attribute__((visibility(\"default\"))) int a(void);\n__attribute__((visibility(\"default\"))) int b;",
+  -- Round 4: type positions, list entries only, GNU namespace only, bare and call arguments.
+  "int (__attribute__((visibility(\"hidden\"))) x);\nint *__attribute__((visibility(\"hidden\"))) p;\nint * const __attribute__((visibility(\"hidden\"))) q;",
+  "int f(int a __attribute__((visibility(\"hidden\"))));\nint (*g)(void) __attribute__((visibility(\"hidden\")));\nint h(void) { return (int __attribute__((visibility(\"hidden\"))))0; }",
+  "int visibility(int);\nint x __attribute__((aligned(sizeof(visibility(0)))));\n__attribute__((visibility(\"hidden\"))) int y;",
+  "int main(void) { label: __attribute__((visibility)); return 0; }\nint g(void) { l2: __attribute__((visibility((\"hid\")(\"den\")))); return 0; }",
+  "__attribute__((aligned(4), visibility(\"hidden\"))) int b;\nint c __attribute__((visibility(\"hidden\")));"]
+
+/-- C23 sources (`[[...]]` opens an attribute only under C23). -/
+private def visC23Srcs : List String := [
+  "[[gnu::visibility(\"hidden\")]] int a;\n[[gnu::visibility(\"default\")]] int b;",
+  "int [[gnu::visibility(\"hidden\")]] x;\nint y [[gnu::visibility(\"hidden\")]];\nint z(int a [[gnu::visibility(\"hidden\")]]);",
+  "[[vendor::visibility(\"internal\")]] int a;\n[[visibility(\"internal\")]] int b;\n[[vendor::hint(visibility(0))]] int c;\n[[gnu::visibility(\"hidden\")]] int d;",
+  "[[gnu::aligned(4), __gnu__::__visibility__((\"hidden\"))]] int a;\n__attribute__((visibility(\"hidden\"))) int b;\nstruct S { int m; };\n[[gnu::visibility(\"hidden\")]] int c;",
+  "[[gnu::visibility]] int a;\n[[gnu::visibility(\"hidden\" + 0)]] int b;"]
 
 /-- **`Driver.VisAttr`** (#245): the frontend keeps a symbol's last
 visibility, GCC its first, so the driver admits one explicit visibility
-per unit, default or hidden. Refused, at the attribute: protected (alone
-or before hidden), a second visibility (on a redeclaration, spelt
-`__visibility__` with concatenated strings, with a parenthesised
-argument, after a structure's or an initialiser's braces, on an
-assembler-named redeclaration, in C23 `[[gnu::...]]` attributes), and
-an argument that is no string (a macro expanding to one passes, as
-lexed from preprocessed text it is the string; here the source is not
-preprocessed, so `V` is an identifier). Passing: one visibility
-repeated, a function named `visibility` called with a string, and
-`default` throughout (as Lean's generated C). -/
+per unit, default or hidden, in a position where GCC and the frontend
+both give it to the declared entity. Refused, at the attribute:
+protected (alone or before hidden), a second visibility (on a
+redeclaration, spelt `__visibility__` with concatenated strings, with a
+parenthesised argument, after a structure's or an initialiser's braces,
+on an assembler-named redeclaration, in C23 `[[gnu::...]]` attributes),
+an argument that is no string (here the source is not preprocessed, so
+`V` is an identifier), no argument, a call of a string, and the type
+positions (a parenthesised declarator, after a `*`, through a
+qualifier, C23 after the specifiers or the declarator, a parameter's).
+Passing: one visibility repeated, a function named `visibility` called
+with a string or inside another attribute's argument, other
+namespaces' C23 attributes, several entries in one list, and `default`
+throughout (as Lean's generated C). -/
 theorem visibility_attr_guard : True := by
   run_tac (expectEq (visConflictSrcs.map visAttrLines)
-    [[1], [2], [3], [1], [], [2], [2], [2], [2], [2], [2, 3], [], []])
+    [[1], [2], [3], [1], [], [2], [2], [2], [2], [2, 3], [], [], [1, 2, 3], [1, 3], [], [1, 2], []])
+  run_tac (expectEq (visC23Srcs.map fun src =>
+      (VisAttr.visAttrsIn { std := .c23, gnu := false } "test.c" src).map (·.line))
+    [[2], [1, 2, 3], [], [], [1, 2]])
   trivial
 
 /-- A unit as a `Linked` program may give it (the frontend refuses the
@@ -1847,7 +1867,7 @@ every initialiser that could convert a pointer to `_Bool`
 theorem visibility_typed_only : True := by
   run_tac expectEq (CLinkCheck.wfCore hidTypedLinked) true
   run_tac expectEq (VerifiedCC.C.Linked.visOK hidTypedLinked 0 hidTypedUnit) false
-  run_tac expectEq (boolInitCols "extern int t __attribute__((visibility(\"hidden\"))); _Bool b = &t;") (some [(1, 64)])
+  run_tac expectEq (boolInitCols "int t __attribute__((visibility(\"hidden\"))); _Bool b = &t;") (some [(1, 57)])
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
@@ -3150,7 +3170,8 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
--- (and `config` beyond the tag, the profile and the PIE level's code model), and the order of the
+-- (and `config` beyond the tag, the profile, the PIE level's code model and the
+-- effective visibility, `hiddenDefault`), and the order of the
 -- profile's members.
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":0,\"visibility\":\"default\"}},\"object\":1}"

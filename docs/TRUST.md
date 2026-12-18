@@ -266,8 +266,9 @@ is gone: *Totality's link conjunct*, below):
   A local object's or function's size or type is not checked. Symbol
   visibility (the default, or hidden on a global symbol,
   `TotalOk.SymbolOk`; #245) and the program's `.file` table are not
-  related to the model; the linked-image check compares each of our
-  symbols' visibility in the image with the one our units give it
+  related to the model; the linked-image check compares, in the image, the visibility of
+  the names our units define strongly and of those they make hidden with
+  the one our units give them
   (*Symbol visibility* below).
 
   **Known imprecision of the sizes.** For some instructions GNU `as`
@@ -1615,7 +1616,8 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
   by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
   in `.symtab` (lld always; GNU ld under `--export-dynamic`, and in a
-  PIE for a symbol a call refers to by an `R_X86_64_PLT32` relocation) is refused for now
+  PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
+  tail call's branch; measured with the executables of tests/visibility) is refused for now
   (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
   definitions stay global is checked.
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
@@ -1627,9 +1629,14 @@ written, `Driver.VisAttr`, below). What is trusted:
   literals, whose value is not default or hidden (wherever it is
   written, an unused declaration's too), or whose value is not the
   unit's first: a unit gives at most one visibility explicitly, so no
-  symbol has two, and the elaborated unit's visibility is GCC's for
-  every unit compiled. A restriction (two declarators with different
-  visibilities are refused); Lean's generated C passes, with
+  symbol has two. It also refuses one where GCC takes the attribute as a
+  type's and ignores it, while the frontend merges it into the entity
+  (inside a parenthesis or bracket of the code, after a `*`, a C23
+  attribute other than at the start of a declaration), and counts only
+  entries of an attribute list (in C23, of the `gnu` namespace). So the
+  elaborated unit's visibility is GCC's for every unit compiled. A
+  restriction (two declarators with different visibilities, and the
+  type positions, are refused); Lean's generated C passes, with
   `LEAN_EXPORT`'s default only. The check is the driver's, not the
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses

@@ -388,14 +388,14 @@ a declaration, whose undefined symbol is then hidden when the emitted
 code or data refers to it; issue #245). A checked link of hidden code
 needs a linker that keeps the hidden definitions global in `.symtab`:
 GNU ld without `--export-dynamic` (which makes every hidden definition
-local), and in a PIE only when no call refers to a hidden definition
-by an `R_X86_64_PLT32` relocation (GNU ld makes such a one local; lld
+local), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
+or a tail call's branch) refers to a hidden definition (GNU ld makes such a one local; lld
 makes every one local); the
 check refuses a localised one for now, by name
 (docs/design/LINKING.md, *Symbol visibility*). Measured with GNU ld
 2.41: a non-PIE executable without `--export-dynamic` keeps every hidden
-definition `GLOBAL HIDDEN`; a PIE makes `LOCAL DEFAULT` one that a call
-refers to by `R_X86_64_PLT32` and keeps `GLOBAL HIDDEN` one that is
+definition `GLOBAL HIDDEN`; a PIE makes `LOCAL DEFAULT` one that an
+`R_X86_64_PLT32` relocation (a call's or a tail call's branch) refers to and keeps `GLOBAL HIDDEN` one that is
 unreferenced or referred to only by address (RIP-relative or in data);
 `--export-dynamic`, PIE or not, makes every hidden definition `LOCAL
 DEFAULT`; lld makes every one `LOCAL HIDDEN`. Accepting localised hidden

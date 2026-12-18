@@ -8675,7 +8675,9 @@ references differently: `WF.visDef` reads the source's (`usedSyms`: a
 call, an address in a function body, an address in a flattened
 initialiser), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
 for an external definition somewhere in the program of an identifier
-used other than in `sizeof`), which GCC and the compiler emit no
+with external linkage used in an expression, other than as part of the
+operand of a `sizeof` or `_Alignof` operator whose result is an integer
+constant), which GCC and the compiler emit no
 relocation for, still needs a definition in a C unit, a restriction; `ResolveOK.visDef` also reads typed initialisers
 (`liveTypedRefs`), so a reference only there (`_Bool b = s;`, whose
 flattened form is the byte 1) needs a definition for resolution and

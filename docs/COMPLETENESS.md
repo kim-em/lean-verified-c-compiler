@@ -99,14 +99,23 @@ compiles; no internal error occurs across the test suite.
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
 have more than one value, as `int a __attribute__((visibility("hidden"))),
 b __attribute__((visibility("default")));`; also any value other than
-default or hidden, and an argument that is not string literals. GCC
-accepts the first (it keeps each symbol's first visibility and refuses
-only two on one symbol). The pinned frontend keeps a symbol's last
-visibility, and the AST does not say which declaration gave it, so with
-one explicit visibility per unit the two agree. The refusal message says
-how to compile such a unit: one value throughout (`LEAN_EXPORT`'s
-default, with `-fvisibility=hidden` for the rest), or the other
-visibility's declarations in another unit. Lean's generated C passes.
+default or hidden, an argument that is not string literals, and a
+visibility attribute in a position where GCC takes it as a type's and
+ignores it, while the frontend gives it to the entity: inside a
+parenthesis of the code (`int (__attribute__((visibility("hidden")))
+x);`, a parameter, a cast), after a `*`, and a C23 attribute anywhere
+but the start of a declaration (`int [[gnu::visibility("hidden")]] x;`).
+GCC accepts the first (it keeps each symbol's first visibility and
+refuses only two on one symbol). The pinned frontend keeps a symbol's
+last visibility, and the AST does not say which declaration gave it, so
+with one explicit visibility per unit the two agree. The refusal message
+says how to compile such a unit: one value throughout. For definitions,
+`LEAN_EXPORT`'s default with `-fvisibility=hidden` for the rest. The
+flag does not replace a hidden declaration of a symbol defined in
+another unit (its undefined symbol stays default): such a declaration
+goes in a unit whose explicit visibility is hidden, or the definition is
+made hidden in its own unit, which makes the linked symbol hidden.
+Lean's generated C passes.
 Lifted by per-declaration tracking of visibility attributes in a later
 PR (a frontend that keeps each declaration's attributes, or the driver
 checking per declaration).

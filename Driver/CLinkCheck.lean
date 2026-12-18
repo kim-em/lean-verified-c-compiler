@@ -791,30 +791,32 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
     obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
     exact h2 a ha hat has
 
-/-- Each unit's references (`usedSyms`), as a set: `Linked.unitUses`,
-computed once per unit (`unitUsesIn_useSets`). -/
-def useSets (L : Linked) : Array (Std.HashSet String) :=
-  L.units.toArray.map fun P => Std.HashSet.ofList (usedSyms P)
+/-- Each unit's references (`usedSyms`), as a set: `Linked.unitUses`
+(`unitUsesIn_useSets`). Lazily: a unit's set is computed the first time
+a hidden declaration of it reaches the undefined-name check, and then
+once; a link with no such declaration walks no body. -/
+def useSets (L : Linked) : Array (Thunk (Std.HashSet String)) :=
+  L.units.toArray.map fun P => Thunk.mk fun _ => Std.HashSet.ofList (usedSyms P)
 
 /-- `Linked.unitUses`, read from `useSets`. -/
-def unitUsesIn (U : Array (Std.HashSet String)) (u : Nat) (n : String) : Bool :=
+def unitUsesIn (U : Array (Thunk (Std.HashSet String))) (u : Nat) (n : String) : Bool :=
   match U[u]? with
-  | some h => h.contains n
+  | some h => h.get.contains n
   | none => false
 
 theorem unitUsesIn_useSets (L : Linked) (u : Nat) (n : String) :
     unitUsesIn (useSets L) u n = L.unitUses u n := by
   unfold unitUsesIn useSets Linked.unitUses
   rw [Array.getElem?_map, List.getElem?_toArray]
-  cases L.units[u]? <;> simp
+  cases L.units[u]? <;> simp [Thunk.get]
 
 /-- `C.Linked.WF.visDef` of one symbol, decided (with `U`, the units'
 references, `useSets`): an external symbol that a unit declares hidden
 and refers to is defined by a unit. The cheap tests first: a defined
 symbol passes before any reference is looked up, and a unit's
-references only for a hidden declaration of it, from sets computed once
-per unit. -/
-def visDefB (L : Linked) (U : Array (Std.HashSet String)) (s : Sym) : Bool :=
+references only for a hidden declaration of it, from sets computed at
+most once per unit, and only for units such a declaration names. -/
+def visDefB (L : Linked) (U : Array (Thunk (Std.HashSet String))) (s : Sym) : Bool :=
   s.unit.isSome || !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty ||
     !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name) ||
       (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && unitUsesIn U d.1 s.name))
@@ -1065,7 +1067,7 @@ def coreProblem (L : Linked) : Option String :=
     | none =>
       let U := useSets L
       match L.syms.find? (!visDefB L U ·) with
-      | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, which the C semantics does not see (C.Linked.WF.visDef)"
+      | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, and a checked C unit must supply it, as the C semantics does not distinguish which object or library an external definition from the environment comes from (C.Linked.WF.visDef)"
       | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
