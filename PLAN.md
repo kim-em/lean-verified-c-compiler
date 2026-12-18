@@ -1317,8 +1317,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       part of the scalar proofs' premise,
       separate from backend acceptance. From the first source-only intake
       change (the earliest is `lean-ffi-proofs` milestone 2's smoke-test
-      admission of `lean_thunk_get`'s atomic member,
-      before its lowering, below), not from the later literal slice,
+      admission of `lean_thunk_get`'s atomic member and pointer cast,
+      before their lowering, below), not from the later literal slice,
       two predicates are distinct, and their split is a prerequisite of
       that first change: source admission (the checked
       intake result `FrozenUnits` and the `clang` certificate state,
@@ -1334,9 +1334,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       `C.CImplementsFrom units E Inv sym spec`, which proves the call at
       every admitted entry: a waiting configuration whose top frame is
       no internal one (`CallerStack`) and whose memory is well formed
-      (`MInv`, which every state reachable from startup has), whose
-      address names `sym` as its one eligible target in every outcome of
-      the operations (`SymAddr`), whose response the contract permits
+      (`MInv`, which every state reachable from startup has in a program
+      whose units meet `UnitsAt`, `SInvAt.star`), for which `sym` has
+      exactly one definition in the units and the address names it as
+      its one eligible target in every outcome of the operations
+      (`SymAddr`; the one-definition part holds even when the operations
+      have no outcome), whose response the contract permits
       (`ContractOK`), that meets `spec.pre` and `CallAdmits`, and every
       outcome of whose operations satisfies a memory invariant `Inv`
       (which may describe private blocks and shared ones), callbacks
@@ -1347,7 +1350,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       included, whether or not the contract lets the environment call
       back there); `C.CImplements` is the form with
       the baseline invariant `Mem.EnvClosed`, which the semantics
-      establishes at startup and keeps (#496). A callback can enter
+      establishes at startup and keeps at every reachable waiting state
+      where a callback is admissible (not at every waiting state: a
+      `(uintptr_t)&s` can expose a private `s` before an operand-only
+      `asm` waits), and for which the semantics also supplies `KeepsInv`
+      (#496, `VerifiedCC/Proof/CallSpec/EnvClosed.lean`). A callback can enter
       before the outer call returns, while the outer call has `Inv`
       temporarily broken (a private `static` cleared, then restored), so
       re-establishing `Inv` at each yield is what lets a nested entry
@@ -1453,9 +1460,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       prove it for their units. Exit: `C.CallInTotal`,
       `C.CImplements` and these forms in `VerifiedCCSpec` (landed);
       `c_exec` proving a scalar loop with a non-vacuity theorem; and the
-      checked admission tool (#241) deciding `CallAdmits`, proved sound,
-      exercised on an actual call attempt into a fixture with a
-      parameter (one attempt it admits and one whose binding fails); all
+      checked admission tool (#241) for `CallAdmits`, proved sound: a
+      general decision procedure is impossible, since the environment's
+      `imageArea` is an arbitrary predicate that `CallAdmits` can depend
+      on, so the tool works over a checked finite representation with
+      decidable queries, or produces a proof and may answer
+      inconclusive;
+      the tool is exercised on an actual call attempt into a fixture with a
+      parameter (one attempt it admits and one whose binding fails); the
+      occurrence-aware intake API above, with its tests on supplied
+      occurrence lists (the mixed-role rejection, the alias case and
+      the refusal to prune a definition of unknown origin); all
       with the standard axioms only and the independent-kernel check.
 
       Undefined behaviour is a proof obligation of this part, not
@@ -1539,7 +1554,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       `struct` or `union` argument (`Val.agg`), so they are normalised
       the same way, fragments included, but without
       losing provenance: a pointer is presented as its address together
-      with the base address, extent and writability (the block's
+      with the base address, extent and writability, all block-level
+      facts: a C17 precondition about a designated subobject (`memset`
+      over a `const` member, C17 6.7.3p6; `strlen` of a member array,
+      whose scan may not pass its end, 6.5.6p8, 7.24.6.3p2) needs a
+      separate designated-region or mutability witness (the block's
       permission, so that `memset`'s precondition can tell a writable
       buffer from a read-only object with the same bytes), allocation kind
       and allocator identity (origin evidence that `EnvOp.alloc`, which
@@ -1708,13 +1727,24 @@ frontend, report it to `lean-c-frontend` as an issue.
       on a call in's argument is that `callIn`'s `topLevel` check, on
       the memory after its operations, so an object the same event
       allocates and initialises is seen, and one it frees is not; the
-      fixture covers a same-event allocation and a same-event free. A
+      fixture covers a same-event allocation and a same-event free.
+      Since the check is per outcome, a `callIn` whose operations have
+      several outcomes (a read that can reveal one object at either of
+      two addresses) can be permitted in one and forbidden in another,
+      so `CImplementsFrom`'s permission premise is per outcome too: its
+      guarantee covers the executions through each outcome the contract
+      permits, while `Inv` and `CallAdmits` stay obligations of every
+      outcome (`CImplementsFrom` changes with #237 to match). An event
+      of the wrong shape (a 64-bit value where the target expects an
+      `int`) has no step at all, whatever the contract says. Otherwise a
       `callIn` the contract forbids is the environment's violation
       (`envBad`), as is an operation list with a classified violation
       (`Mem.EnvBadOps`, freeing the callee's block, say); a permitted
       read that cannot place what it exposes takes the placement
-      fallback (`envPlaceUB`); and a read that disagrees with memory
-      before any violation has no step. The check is about the pointer
+      fallback (`envPlaceUB`) only when `EnvRespOK` holds in the memory
+      before the operations (target eligibility, coverage, shape and
+      decoding there); and a read that disagrees with memory before any
+      violation has no step. The fixture also covers a malformed event. The check is about the pointer
       as decoded: an address equal both to one past one shared object
       and to the base of the next decodes ambiguously, so the requirement
       is about the modelled decoding and shared storage, and the
@@ -1724,10 +1754,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       every live shared block: objects shared at startup (an exported
       `int ready = 1`, `ExportReach`), unit storage shared by an earlier
       return, and announced foreign blocks. Foreign storage the model
-      does not otherwise have is visible only once announced, and the
-      semantics today rejects read-only
-      environment allocations and allocations inside the image footprint
-      (`docs/C-SEMANTICS.md`), so announcing a compacted read-only
+      does not otherwise have is visible only once announced. Today a
+      source `.alloc` creates a writable block and carries no permission,
+      so a read-only announcement cannot be represented; announcing is a
+      premise that the storage is writable; and the target refuses an
+      allocation only in the read-only ranges it knows (the image
+      footprint, `Open.lean`), so a foreign read-only mapping outside
+      them is not detected (`docs/TRUST.md`). So announcing a compacted read-only
       `ByteArray` and an image-resident `static const` literal, with
       checked coverage of the literals' local backing objects, are two
       semantics changes scheduled as prerequisites of the downstream
@@ -1768,11 +1801,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       covers only the uses its intake accepts (`Slice.memcpySize?` and
       the size forms the slice reads: an integer literal, possibly
       converted or cast to `size_t`, or a `sizeof`, from 0 to 4096, not
-      a constant expression such as `1 + 1`; the result discarded; and
-      `[slice.ptr-bytes]`: when either side holds a pointer, both point
-      to the same type and the size is a multiple of it, so copying a
-      pointer's representation into a character buffer, defined by
-      C17 6.2.6.1p4 and 7.24.2.1p2, is refused); other copies of
+      a constant expression such as `1 + 1`; and the result discarded;
+      since #643 a pointer's representation may be copied through
+      another type, a character buffer included); other copies of
       pointers or padding, such as variable-length ones, have no path
       and wait for that follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
@@ -1782,8 +1813,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       EmitC fixtures' prerequisite below, published before this exit), and `SafeStatement` applied to a hello world under it,
       with a witness that hello world emits the expected bytes and
       terminates with no contract violation (safety alone holds even if
-      `puts`' contract rejects every response, since the run then ends
-      in `envBad`).
+      `puts`' contract permits no return: the run then ends in `envBad`
+      on a forbidden response, or idles for ever, `Step.envIdle`, with no
+      output, so `SafeStatement` alone proves nothing about the output).
     - **Function specifications.** In `VerifiedCCSpec`: `C.CallInTotal`,
       total correctness of one call into the units from the environment:
       no undefined behaviour, no stuck state, no divergence; a matching
@@ -1848,7 +1880,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       theorem and entry coverage, #240) are designed in
       `docs/design/IMAGE-CHECK.md` (#293, which owns them, sections 3–4;
       decision 79:b put them ahead of the rest of this milestone), and
-      this section's statements have the shapes its section 3 fixes.
+      this section's statements have the shapes its section 3 fixes,
+      except where they differ from the landed definitions, which are
+      authoritative: `VerifiedCCSpec/C/CallSpec.lean` takes no source
+      `cfg` and gives `CallSpec` `Mem.envView`, where section 3 still
+      has a `cfg` and shared memory (on #697).
       With them, a user's proof about the frozen AST holds of the image
       without trusting the frontend's elaboration or the compiler. The C semantics stays trusted as the
       meaning of the AST, and a claim about the C source text still needs
@@ -1858,14 +1894,18 @@ frontend, report it to `lean-c-frontend` as an issue.
       functions, reused across units when the body and its resolved
       dependencies are equal: the functions and objects it refers to,
       with their types, the composite types and layouts its type
-      references resolve to in the unit, the target and the unit's
+      references resolve to in the unit, the function's own declaration
+      and effective linked properties (its result type, so an empty
+      `void f(void)` and `int f(void)` differ, C17 6.9.1p12, and a
+      `_Noreturn` from another unit's declaration, 6.7.4p8), the target
+      and the unit's
       effective semantic profile (its edition: `ContractOK` selects a
       contract's clauses by the calling unit's profile, so an identical
       wrapper around `ext()` can return 0 under C99 and 1 under C17), and
       the contracts and callee specifications its proof assumes (a
       wrapper proved to return zero under one `EnvSpec` need not under
-      another); a regression test shows that reuse across editions is
-      refused. Otherwise the proof is
+      another); regression tests show that reuse across editions, and
+      across a same-body declaration mismatch, is refused. Otherwise the proof is
       over those dependencies as parameters;
       and `c_exec`, a
       symbolic executor with loop invariants. `C.CallInTotal`,
@@ -2202,8 +2242,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       check until it lands. This repository
       ships a generic audit hook for those modes; the clang-level audit
       itself is `verified_extern`'s (its milestone 1), a prerequisite
-      of the modes' end-to-end tests only, so neither this milestone
-      nor the clang guarantee waits for the image work. Lake can also restore an artifact from
+      of the modes' end-to-end tests only, so neither the first exit
+      nor the clang guarantee waits for the image work; the later
+      exits (the checked PIE and `.so` exits) keep their image
+      prerequisites. Lake can also restore an artifact from
       its cache without linking. So the artifact's trace includes the
       checker, the wrapper and the verification inputs, and a restored
       artifact is checked again before Lake can load it. For executables
@@ -2315,12 +2357,17 @@ frontend, report it to `lean-c-frontend` as an issue.
         small ones included (`lean_alloc_small_object` keeps
         `mi_malloc`'s `void *` result in a local, reached through
         `lean_io_result_mk_ok`, which also reaches `lean_to_ctor`'s
-        `lean_object *` to `lean_ctor_object *` cast): landed in #221
-        (`Slice.ptrToPtrConv`, with `Slice.checkBackCast`'s conservative
-        forms for conversions to structure pointers, which accept a
-        conversion of a pointer read from a parameter, as in
-        `lean_to_ctor`), and the EmitC fixtures test them on the
-        unmodified pinned `lean.h`;
+        `lean_object *` to `lean_ctor_object *` cast): `void *` and the
+        conversions to and from it landed in #221 (`Slice.ptrToPtrConv`,
+        with `Slice.checkBackCast`'s conservative forms for conversions to
+        structure pointers, which accept a pointer read from a
+        parameter), but `lean_to_ctor`'s direct cast still fails intake:
+        the pinned `lean_object` is 4-byte aligned and `lean_ctor_object`
+        8-byte aligned, and `Slice.checkCompCast` refuses an
+        alignment-increasing conversion to a structure pointer whatever
+        the value (issue #361). Admitting that cast for a suitably
+        aligned value (C17 6.3.2.3p7, 6.7.2.1p15) is a prerequisite of
+        the unmodified-header fixtures, small ones included;
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment
@@ -2353,7 +2400,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         conjunct. The memory at `retOut` is part of the matched events,
         which gives `toImage` its facts about memory after a return; that
         snapshot part has landed (#493: `C.Event.retOut` carries a
-        `Snapshot`, related by `SnapOK`, through every IR and the target). The
+        `Snapshot` through every IR and the target; at the source,
+        `Mem.SnapOK` constrains only the live shared bytes, the flat IR
+        relates it by `SnapAt`, and AbiMatch equates the source event's
+        snapshot to the machine's whole data memory, so `toImage` must
+        preserve that exact event matching). The
         snapshot alone does not cover what the environment does after
         the last top-level return. Lifting restriction 10 in full also
         needs top-level environment steps under `EnvSpec.topLevel`
@@ -2383,9 +2434,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         `PT_TLS` in Lake's default link is accepted since #296);
         atomic structure members' C-level semantics and intake, earlier,
         for `lean-ffi-proofs` milestone 2's `lean.h` smoke test, which
-        retains `lean_thunk_get` (it reads the atomic `m_value` member;
-        its call of `lean_to_thunk`, a `lean_object *` to
-        `lean_thunk_object *` cast, is accepted since #221), a `clang` gate; for the milestone 12 bootstrap on rc1 also their
+        retains `lean_thunk_get` (it reads the atomic `m_value` member,
+        and calls `lean_to_thunk`, whose `lean_object *` to
+        `lean_thunk_object *` cast increases alignment from 4 to 8 bytes
+        and is refused by `Slice.checkCompCast`, so it also needs source
+        admission there, the same cast rule as `lean_to_ctor`'s above),
+        a `clang` gate; for the milestone 12 bootstrap on rc1 also their
         initialisation and lowering (`lean_once_cell_t`
         globals initialised with `LEAN_ONCE_CELL_INITIALIZER` have two
         `_Atomic(int)` members, which `Slice.memberOk` and
