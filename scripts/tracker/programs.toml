@@ -442,25 +442,23 @@ witness = "strings"
 
 [[program]]
 name = "roman"
-title = "Roman numerals (a string initialiser)"
+title = "Roman numerals"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["roman.c"]
 link = true
 run = true
-witness = "string-init"
 
 [[program]]
 name = "listsort"
-title = "Linked-list merge sort (malloc and free)"
+title = "Linked-list merge sort"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["listsort.c"]
 link = true
 run = true
-witness = "void-ptr"
 
 [[program]]
 name = "mandel"
@@ -494,6 +492,374 @@ srcs = ["vfilter.c"]
 link = true
 run = true
 witness = "abi-domain"
+
+[[program]]
+name = "arena"
+title = "A bump allocator aligned through uintptr_t"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["arena.c"]
+link = true
+run = true
+witness = "void-ptr"
+
+[[program]]
+name = "bytes"
+title = "FNV-1a hashes, byte by byte through a cast"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bytes.c"]
+link = true
+run = true
+witness = "provenance"
+
+[[program]]
+name = "trace"
+title = "A variadic trace hook (library unit)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["trace.c"]
+link = false
+run = false
+witness = "varargs-defs"
+
+[[program]]
+name = "heapsort"
+title = "Heap sort of records (structure assignment)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["heapsort.c"]
+link = true
+run = true
+witness = "aggregates"
+
+[[program]]
+name = "rpn"
+title = "Reverse Polish calculator (a function-pointer table)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["rpn.c"]
+link = true
+run = true
+witness = "fn-ptr"
+
+[[program]]
+name = "gcdkr"
+title = "GCD and LCM tables (K&R definitions)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["gcdkr.c"]
+link = true
+run = true
+witness = "functions"
+
+[[program]]
+name = "bubble"
+title = "Bubble sort with a backward goto"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bubble.c"]
+link = true
+run = true
+witness = "jumps"
+
+[[program]]
+name = "bufsize"
+title = "Bounded copy sized by __builtin_object_size"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["bufsize.c"]
+link = true
+run = true
+witness = "builtins"
+
+[[program]]
+name = "lights"
+title = "Traffic-light state machine (an enumerated type)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["lights.c"]
+link = true
+run = true
+witness = "enums-abi"
+
+[[program]]
+name = "hooks"
+title = "Adler checksum with a weak hook"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["hooks.c"]
+link = true
+run = true
+witness = "attributes"
+
+[[program]]
+name = "kadane"
+title = "Maximum subarray (statement-expression max)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["kadane.c"]
+link = true
+run = true
+witness = "gnu-ext"
+
+[[program]]
+name = "dot"
+title = "Dot products (#pragma GCC unroll)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dot.c"]
+link = true
+run = true
+witness = "pragma"
+
+[[program]]
+name = "lcg"
+title = "The C standard's example PRNG (a block-scope static)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["lcg.c"]
+link = true
+run = true
+witness = "names"
+
+[[program]]
+name = "states"
+title = "Vending machine (an initialiser naming a constant)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["states.c"]
+link = true
+run = true
+witness = "driver"
+
+[[program]]
+name = "cells"
+title = "Lisp-style cells (a union holding a pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["cells.c"]
+link = true
+run = true
+witness = "d72-ptr-bytes"
+
+[[program]]
+name = "endian"
+title = "Bytes of integers through a union"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["endian.c"]
+link = true
+run = true
+witness = "d72-unions"
+
+[[program]]
+name = "digits"
+title = "Decimal digits into a global buffer"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["digits.c"]
+link = true
+run = true
+witness = "d72-sequencing"
+
+[[program]]
+name = "rgb"
+title = "Alpha blending (seven parameters)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["rgb.c"]
+link = true
+run = true
+witness = "bounds"
+
+[[program]]
+name = "popcount"
+title = "Population counts (-fvisibility=protected)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["popcount.c"]
+defs = ["-fvisibility=protected"]
+link = true
+run = true
+witness = "pic"
+
+[[program]]
+name = "isqrt"
+title = "Integer square roots (-fno-omit-frame-pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["isqrt.c"]
+defs = ["-fno-omit-frame-pointer"]
+link = true
+run = true
+witness = "codegen-settings"
+
+[[program]]
+name = "pascal"
+title = "Pascal's triangle modulo a prime (a VLA)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["pascal.c"]
+link = true
+run = true
+witness = "vla"
+
+[[program]]
+name = "tlscount"
+title = "A parser with a thread-local error count"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["tlscount.c"]
+link = true
+run = true
+witness = "tls"
+
+[[program]]
+name = "crc32"
+title = "CRC-32 (-g)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["crc32.c"]
+defs = ["-g"]
+link = true
+run = true
+witness = "hardening-debug"
+
+[[program]]
+name = "refcount"
+title = "Reference counts with C11 atomics"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["refcount.c"]
+link = true
+run = true
+witness = "atomics"
+
+[[program]]
+name = "barrier"
+title = "A benchmark loop with an asm barrier"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["barrier.c"]
+link = true
+run = true
+witness = "asm"
+
+[[program]]
+name = "gauss"
+title = "Powers of 1 + i (double _Complex)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["gauss.c"]
+link = true
+run = true
+witness = "complex"
+
+[[program]]
+name = "tentative"
+title = "Letter tally (-fcommon)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["tentative.c"]
+defs = ["-fcommon"]
+link = true
+run = true
+witness = "common"
+
+[[program]]
+name = "fact128"
+title = "Factorials to 34! (unsigned __int128)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fact128.c"]
+link = true
+run = true
+witness = "unsupported"
+
+[[program]]
+name = "threaded"
+title = "A threaded-code interpreter (computed goto)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["threaded.c"]
+link = true
+run = true
+witness = "computed-goto"
+
+[[program]]
+name = "floorprobe"
+title = "A configure-style probe for __builtin_floor"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["floorprobe.c"]
+link = true
+run = true
+witness = "math-builtins"
+
+[[program]]
+name = "wrap"
+title = "Void functions returning void calls (-std=c17)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["wrap.c"]
+defs = ["-std=c17"]
+link = true
+run = true
+witness = "return-void-expr"
+
+[[program]]
+name = "defaults"
+title = "Settings with GNU ?: fallbacks"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["defaults.c"]
+link = true
+run = true
+witness = "frontend"
+
+[[program]]
+name = "packet"
+title = "A frame with an empty flexible payload"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["packet.c"]
+link = true
+run = true
+witness = "flexible-init"
 
 # --- Real programs and libraries (docs/TRACKER.md, Packages, *Real
 # programs*): small, permissively licensed third-party code, each a

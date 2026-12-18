@@ -2919,12 +2919,19 @@ as the profile claims no Annex F conformance (docs/PROFILE.md): the driver
 selects the frontend's profile without Annex F
 (`Driver.Frontend.frontendProfile`), and passes `-U__GCC_IEC_559
 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0` to
-the host preprocessor of `lean-cc -E` and the dependency modes
-(`Driver.Args.profileCppArgs`), so that its `stdc-predef.h` does not
-define it either (docs/design/FLOATS.md, section 3). A user's `-D` or
-`-U` of these macros is refused when compiling
-(`Driver.Frontend.profileMacroNames`), not by `lean-cc -E` or the
-dependency-only modes, where `-D__GCC_IEC_559=2` restores the macro.
+the host preprocessor's passes over C (`lean-cc -E`, `-M` and `-MM`,
+and the side pass of `-save-temps` and `-H`; `Driver.Args.profileCppArgs`),
+so that its `stdc-predef.h` does not define it either
+(docs/design/FLOATS.md, section 3). The dependency file of compiled C
+(`-MD`, `-MMD`) is not the host's: it lists the files lean-c-frontend's
+own preprocessing read (issue #540). A user's `-D` or `-U` of these
+macros is refused when compiling (`Driver.Frontend.profileMacroNames`),
+not by `lean-cc -E`, `-M` or `-MM`, where `-D__GCC_IEC_559=2` restores
+the macro where the host's preprocessing reads the body of glibc's
+`stdc-predef.h` (its implicit include is skipped under `-nostdinc`, and
+in freestanding mode, as GCC 11.5 selects it: a direct `-ffreestanding`
+or `-fhosted` decides over a forwarded one (`-Wp,`), wherever each
+appears, and among options of one kind the last decides).
 
 ## Complex types (`Complex.lean`, milestone 4)
 
