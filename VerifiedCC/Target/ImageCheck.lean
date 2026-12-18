@@ -12,7 +12,8 @@ import VerifiedAsm.Program.Check
 # The linked-image check of a linked file (PLAN.md, *Testing*, item 6)
 
 `checkFile` runs the linked-image check `LinkCheck.check` on an ELF
-executable produced by `ld`, against the model built from our compiled
+executable or shared object produced by `ld` (the file kinds
+`Elf.File.toRawImage` reads), against the model built from our compiled
 units and the declared foreign components:
 
 1. the file is read (`Elf.parse`) and turned into the loader's view
@@ -32,7 +33,8 @@ units and the declared foreign components:
 3. **the foreign components** are the rest of the image: every byte of
    an allocated section that is not one of our pieces is an opaque foreign
    piece of the section's kind (`foreignPieces`), with the image's global
-   and weak symbols in it as its definitions (symbols the linker defines
+   and weak symbols in it (and a shared object's local definitions the
+   reader keeps, `Elf.File.rawSymbols`) as its definitions (symbols the linker defines
    past the end of a section, such as `_end`, label no byte and are left
    out) and, for the foreign functions
    the declarations name (`ForeignFn`: the name and the number of integer
@@ -62,8 +64,11 @@ units and the declared foreign components:
    (`segmentProblems`), and no writable or executable one its `.rodata`
    hull (`roSegmentProblems`; the kept `PT_GNU_RELRO` ranges, usually in
    a writable segment, have their own checks, `relroMapProblems` and
-   `dynamicProblems`); the entry point is executable, outside our
-   pieces, and the startup symbol's (`entryProblems`); our direct
+   `dynamicProblems`); in an executable, the entry point is executable,
+   outside our pieces, and, when a startup symbol is supplied, that
+   symbol's (`entryProblems`; a shared object's `e_entry` is read with
+   the header but not validated as a startup address, and it has no
+   startup symbol, `entryProblemsOf`); our direct
    branches, resolved at their addresses, reach a declared foreign
    function's address or the start of an instruction of ours
    (`callTargetProblems`);
@@ -96,7 +101,8 @@ the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 of `X64.Loaded.code`), no writable or executable segment meets `L`'s
 `.rodata` hull (for the `PT_GNU_RELRO` ranges see `relroMapProblems` and
 `dynamicProblems`), the externals' addresses satisfy `BoundaryAddrs`,
-and the entry point is the startup code's.
+and, in an executable checked with a startup symbol, the entry point is
+that symbol's.
 
 `CompiledUnit.toProgram` gives the unit as an asm-library `Program`,
 printed as GNU `as` source by `Program.print`: the text the driver
@@ -262,6 +268,10 @@ inductive Problem where
   pieces: a shared library could bind to our definition, which the
   model does not cover (interposition by our units; lane D). -/
   | dynExport (name : Label)
+  /-- A shared object's dynamic symbol `name` is not an export the check
+  promises (`sharedExportProblems`, docs/design/CODE-MODELS.md,
+  section 10), for the reason `why`. -/
+  | sharedExport (name : Label) (why : String)
   /-- A candidate `PT_GNU_RELRO` range meets what `dynamicProblemsWith`
   or `relroExecProblems` forbids (lane D). -/
   | relro (lo hi : Nat)
@@ -339,11 +349,12 @@ instance : ToString Problem where
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
     | .relroDropped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a PT_GNU_RELRO header describes meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
     | .relroUnmapped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) has a page no loadable segment maps"
-    | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
-    | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
-    | .beyondLoads b => s!"PIE: the piece at {Elf.hex b} ends past every loadable segment"
-    | .biasAlign w al => s!"PIE: {w} needs alignment {al}, which does not divide the loadable segments' largest p_align"
+    | .absCode a => s!"PIE or shared object: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
+    | .relative a w => s!"PIE or shared object: the bias relocations at our address word {Elf.hex a}: {w}"
+    | .beyondLoads b => s!"PIE or shared object: the piece at {Elf.hex b} ends past every loadable segment"
+    | .biasAlign w al => s!"PIE or shared object: {w} needs alignment {al}, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
+    | .sharedExport n w => s!"the shared object's dynamic symbol {n}: {w}"
     | .relro lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit ns =>
@@ -591,7 +602,8 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   let inOurs (v : Nat) := ourPieces.any fun p => p.base ≤ v && v < p.hi
   let strongOurs := units.flatMap fun u => (u.defs.filter (!·.weak)).map (·.name)
   let weakOurs := units.flatMap fun u => (u.defs.filter (·.weak)).map (·.name)
-  -- The image's global and weak symbols in foreign code or data.
+  -- The image's global and weak symbols in foreign code or data (and a
+  -- shared object's local definitions the reader keeps, `rawSymbols`).
   -- Linker-defined symbols past the end of a section (`_end`, ...) label
   -- no foreign byte and are left out.
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
@@ -767,6 +779,19 @@ def entryProblems (syms : List Elf.Symbol) (R : RawImage) (L : Linked) (entry : 
   (if (L.pieces.filter (!·.foreign)).any (fun p => p.base ≤ entry && entry < p.hi) then
     [.entry s!"{Elf.hex entry} is in our units' pieces"] else []) ++
   startProblems syms entry start
+
+/-- A shared object has no startup contract: glibc's `ld.so` records its
+`e_entry` (`l_entry`) but does not start it there, so the check does not
+validate it as a startup address (docs/design/CODE-MODELS.md,
+section 10). -/
+def sharedStartProblems : Option Label → List Problem
+  | none => []
+  | some l => [.entry s!"a shared object has no startup symbol (given {l})"]
+
+/-- The entry point's checks (`entryProblems`), or a shared object's
+(`sharedStartProblems`), which does not validate the entry point. -/
+def entryProblemsOf (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
+  if f.isShared then sharedStartProblems start else entryProblems f.definedSymbols R L f.header.entry start
 
 /-- `fetchOk` of the directives `ds` at `pc`, in the code range `hull`. -/
 def fetchOkOn (hull : Nat × Nat) (ds : List SDir) (pc : Int64) : Bool :=
@@ -1090,7 +1115,10 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
   -- The relative relocations of our pieces are `relativeProblems`'s (a
   -- PIE); a non-PIE has none.
   (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
-  (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
+  -- A shared object's dynamic symbols in our pieces are its exports,
+  -- each checked or refused by `sharedExportProblems`.
+  (if f.isShared then [] else f.dynDefs.filterMap fun d =>
+    if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
   ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
     if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
   (rs.filterMap fun (lo, hi) =>
@@ -1224,15 +1252,18 @@ def relativeProblems (f : Elf.File) (L : Linked) : List Problem :=
 
 /-- **Rule 3: the bias keeps our alignment.** The alignment of every
 piece of our units (`UnitPiece.align`) and of every foreign object our
-units declare (`Open.Iface.objs`, `objAligns`) divides the largest
-`p_align` of the loadable segments (`Elf.File.loadAlign`), which the
-kernel's bias is a multiple of. -/
+units declare (`Open.Iface.objs`, `objAligns`) divides the alignment
+every bias is a multiple of (`Elf.File.biasAlign`): a PIE's
+`Elf.File.loadAlign`, the larger of the page and the largest `p_align`
+of the loadable segments, which the kernel's bias is a multiple of, or
+a shared object's page. The declared objects are checked only when an
+interface is supplied (`iface`); without one, the pieces alone. -/
 def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
   (units.flatMap fun u => u.pieces.filterMap fun p =>
-    if p.align != 0 && f.loadAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
+    if p.align != 0 && f.biasAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
   (match iface with
    | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))).filterMap fun (x : Label × Nat) =>
-       if x.2 != 0 && f.loadAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
+       if x.2 != 0 && f.biasAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
    | none => [])
 
 /-- **Rule 4: every piece ends inside the loadable segments.** Each
@@ -1621,7 +1652,7 @@ branches' destinations and the dynamic loader's writes (our symbols' ELF
 types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblems L ++ callTargetProblemsFast L ++
+    entryProblemsOf f R L start ++ exportProblems L ++ callTargetProblemsFast L ++
     zeroPieceProblems L ++ dynamicProblems f L
 
 /-- `imageProblems` with the labels' addresses looked up in `m`
@@ -1632,7 +1663,7 @@ program out for each export whose address it finds (`fetchOk`). -/
 def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage) (L : Linked)
     (start : Option Label) : List Problem :=
   boundaryProblemsWith (fun l => m[l]?) L R ++ segmentProblems f L ++ roSegmentProblems f L ++
-    entryProblems f.definedSymbols R L f.header.entry start ++ exportProblemsWith (fun l => m[l]?) L ++
+    entryProblemsOf f R L start ++ exportProblemsWith (fun l => m[l]?) L ++
     callTargetProblemsFast L ++ zeroPieceProblems L ++ dynamicProblemsWith (fun l => m[l]?) f L
 
 theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) :
@@ -1690,6 +1721,144 @@ theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {foreign : List ForeignF
     · rw [h'] at h2; simp at h2
     · rfl
 
+/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
+by start and merged where they meet or overlap: disjoint and increasing,
+for `inRanges`. -/
+def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
+  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
+    (fun acc (b, h) =>
+      match acc.back? with
+      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
+      | none => acc.push (b, h)) #[]
+
+/-- The last range of `a` starting at or below `v`, by bisection: of the
+indices `[lo, hi)` still open, every one below `lo` starts at or below
+`v` and every one from `hi` above it; each step closes at least one, so
+`fuel` at least `hi - lo` suffices. -/
+def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
+  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
+  | fuel + 1, lo, hi =>
+    if lo < hi then
+      let mid := (lo + hi) / 2
+      match a[mid]? with
+      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
+      | none => lastAtOrBelow a v fuel lo mid
+    else if lo = 0 then none else a[lo - 1]?
+
+/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
+last one starting at or below it, the only one that can hold it. -/
+def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
+  match lastAtOrBelow a v a.size 0 a.size with
+  | some (b, h) => b ≤ v && v < h
+  | none => false
+
+/-- **A shared object's exports** (docs/design/CODE-MODELS.md, section
+10; none for an executable). Each dynamic symbol (`.dynsym`, not entry
+0):
+
+* an undefined one (`SHN_UNDEF`) has value 0: glibc's lookup for `dlsym`
+  can return an undefined symbol of nonzero value, which GNU ld does not
+  give a shared object's imports (refused by the checker's profile);
+* none is absolute (`SHN_ABS`) with a binding glibc's lookup takes
+  (global, weak or GNU unique) and a type it returns
+  (`Elf.File.lookupCandidate`), whatever its value, visibility or place
+  in the hash table (refused by the checker's profile, whether or not a
+  lookup would find it): glibc does not add the load bias to one, so a
+  value outside our pieces at bias 0 could fall in them at another bias
+  (GNU ld's version node of a named version script is one, and is
+  refused);
+* a defined, non-absolute one outside our pieces whose name is one of
+  our units' definitions and whose binding and type glibc's lookup takes
+  (global, weak or GNU unique; `lookupCandidate`) has the address the
+  model gives that name (`addr`): a dynamic entry disagreeing with
+  `.symtab`, which `rawSymbols` reads, could otherwise send `dlsym`
+  elsewhere;
+* every other defined, non-absolute one whose value is inside our pieces,
+  whatever its binding or type, is an export (an absolute one is the
+  rule above's alone: glibc does not take a local one, and the others are
+  refused): an `STT_FUNC` (an object of ours, or any other
+  symbol there, is refused), an external function definition of our
+  units (when an interface is supplied, `iface`, an entry the call-in
+  boundary admits, `Open.Iface.entries`; the driver supplies it for C
+  units alone, and a mix of `--unit` and `--c-unit` has none), under its own name, at the address the model
+  checked for it (`addr`, `Linked.addr` in `checkFile_nil`), inside one
+  of our `.text` pieces (the address is tested; its section index is an
+  ordinary one, as the reader requires, but which section it names is
+  not), `STB_GLOBAL` with default visibility, with version index 1 (the
+  first slice has no named version, and the hidden bit is refused) in
+  the version table `DT_VERSYM` names (glibc's; none without the tag),
+  and found by glibc's lookup through the hash table
+  (`Elf.File.lookupFinds`, each bucket walked once, as in
+  `Elf.File.selfObjects`). Another name at an export's address (a
+  dynamic alias) is not one of our definitions there, and is refused so
+  too.
+
+A model symbol of ours that is not in `.dynsym` is checked at its
+address in `.symtab` (`Elf.File.rawSymbols`, a local one included). The
+names, interface entries and piece ranges are indexed once, so the
+check is linear in the dynamic symbols but for a bisection. -/
+def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
+    (iface : Option Open.Iface) : List Problem :=
+  if !f.isShared then [] else
+  let ours := L.pieces.filter (!·.foreign)
+  let inOurs := inRanges (rangesOf ours)
+  let inText := inRanges (rangesOf (ours.filter (·.kind == .text)))
+  let syms := f.dynsyms.toArray
+  let versym := f.tagSection 0x6ffffff0 Elf.SHT_GNU_VERSYM
+  let version (i : Nat) : Nat := match versym with
+    | some s => if 2 * i + 2 ≤ s.size then f.secWord s (2 * i) 2 else 0
+    | none => 1
+  let defs : Std.HashSet Label := Std.HashSet.ofList
+    ((units.flatMap (·.defs)).filterMap fun d => if d.func && !d.weak then some d.name else none)
+  let names : Std.HashSet Label := Std.HashSet.ofList ((units.flatMap (·.defs)).map (·.name))
+  let admitted : Option (Std.HashSet Label) := iface.map fun F => Std.HashSet.ofList (F.entries.map (·.label))
+  let isEntry (n : Label) : Bool := defs.contains n && (admitted.map (·.contains n)).getD true
+  let t := f.lookupTable
+  -- The walk from each bucket an export's name hashes to, made once.
+  let walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat) := Id.run do
+    let mut w : Std.HashMap Nat (Std.HashMap (Nat × String) Nat) := {}
+    for d in f.dynsyms do
+      if d.index != 0 && d.defined && d.shndx != Elf.SHN_ABS && inOurs d.value then
+        if let some (b, _) := f.lookupStart t d.name then
+          unless w.contains b do w := w.insert b (f.lookupWalk t syms b)
+    return w
+  let finds (d : Elf.Symbol) : Bool :=
+    match f.lookupStart t d.name with
+    | some (b, bits) => ((walks[b]?).bind (·[(bits, d.name)]?)) == some d.index
+    | none => false
+  f.dynsyms.filterMap fun d =>
+    if d.index == 0 then none
+    else if !d.defined then
+      if d.value != 0 then
+        some (.sharedExport d.name "an undefined symbol of nonzero value, which glibc's lookup for dlsym can return (refused by the checker's profile)")
+      else none
+    else if d.shndx == Elf.SHN_ABS then
+      if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then
+        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)")
+      else none
+    else if !inOurs d.value then
+      -- Outside our pieces, a name of our definitions glibc's lookup
+      -- takes (global, weak or unique, of a type it returns) is where the
+      -- model has that name: else `dlsym` could return another address
+      -- for it than the one the check gave (a dynamic entry that
+      -- disagrees with `.symtab`'s, which `rawSymbols` reads).
+      if names.contains d.name && (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d &&
+          (addr d.name).map (·.toBitVec.toNat) != some d.value then
+        some (.sharedExport d.name "a name of our definitions, outside our pieces and not where the model has it")
+      else none
+    else
+      let why : Option String :=
+        if d.type != Elf.STT_FUNC then some "in our pieces but not a function (only our external function definitions are exported)"
+        else if !isEntry d.name then some "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"
+        else if (addr d.name).map (·.toBitVec.toNat) != some d.value then some "not at the address the check gave its definition"
+        else if !inText d.value then some "not in our code"
+        else if d.bind != Elf.STB_GLOBAL then some "not STB_GLOBAL (glibc's lookup passes over a local one, and a weak or unique export is not promised)"
+        else if !d.defaultVis then some "not of default visibility"
+        else if version d.index != 1 then some "not version index 1 in DT_VERSYM's table (a named version is outside the first slice)"
+        else if !finds d then some "glibc's lookup through the hash table does not find it"
+        else none
+      why.map (.sharedExport d.name ·)
+
 /-- **The linked-image check of a file** `b`, with `objdump`'s listing of
 it and the startup symbol `start` the entry point must be (none: no
 startup contract): every problem found; `[]` when the image is the linked program of our
@@ -1716,18 +1885,20 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
       let m := labelMap L
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
         imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => []) ++
-        pieProblemsFast m f L units iface
+        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units iface
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
   (R.sections.filterMap fun s => if s.write && s.exec then some (.image (.writeExec s.name)) else none) ++
-    startProblems f.definedSymbols f.header.entry start ++ relroMapProblems f ++ relroExecProblems f
+    (if f.isShared then sharedStartProblems start else startProblems f.definedSymbols f.header.entry start) ++
+    relroMapProblems f ++ relroExecProblems f
 
 /-- **The loader's view alone** (`lean-cc --check-image --loader-only`):
-the file is a static executable the reader accepts and turns into the
-loader's view (`Elf.File.toRawImage`), no section is writable and
-executable, with a startup contract the entry point is the startup
-symbol, and `relroMapProblems` and `relroExecProblems` pass (PR 21's
+the file is one the reader accepts (a static or dynamically linked
+executable, or a shared object) and turns into the loader's view
+(`Elf.File.toRawImage`), no section is writable and executable, with a
+startup contract the entry point is the startup symbol (a shared object
+has none, `sharedStartProblems`), and `relroMapProblems` and `relroExecProblems` pass (PR 21's
 eighth and ninth reviews). No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
@@ -1970,10 +2141,12 @@ by the decoder and `objdump`, and `imageProblems`: so no segment that is
 not executable maps memory in `L`'s code range (the rest of the image's
 part of `X64.Loaded.code`), none that is writable or executable maps
 memory in its `.rodata` hull (not its RELRO ranges), the foreign functions' addresses satisfy the
-boundary's `extAddr`, `extInj` and `extRet` (`BoundaryAddrs`), and the
-entry point is in an executable section, outside our pieces, and (with a
-startup contract) at the startup symbol. `L.wfErrors = []` is the `wf`
-part of `Link.LinkLoaded`. -/
+boundary's `extAddr`, `extInj` and `extRet` (`BoundaryAddrs`), and, in
+an executable (`f.isShared = false`), the entry point is in an
+executable section, outside our pieces, and (with a startup contract)
+at the startup symbol. A shared object's exports pass
+`sharedExportProblems` (at the model's addresses, `Linked.addr`).
+`L.wfErrors = []` is the `wf` part of `Link.LinkLoaded`. -/
 theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     (h : checkFile b listing units foreign envRet start iface = []) :
@@ -1990,12 +2163,14 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) ∧
       (∀ st, BoundaryAddrs (L.toImage st) R) ∧
       (∀ st f, (L.toImage st).exported f → ∃ pc, (L.toImage st).addr f = some pc ∧ Fetch (L.toImage st) pc) ∧
-      (R.codeByte f.header.entry).isSome ∧
-      (∀ p ∈ L.pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) ∧
-      (∀ l, start = some l → ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
+      (f.isShared = false → (R.codeByte f.header.entry).isSome) ∧
+      (f.isShared = false → ∀ p ∈ L.pieces, p.foreign = false → ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) ∧
+      (f.isShared = false → ∀ l, start = some l →
+        ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
       (∀ p ∈ L.pieces, 0 < p.base) ∧
       (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
-        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) := by
+        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) ∧
+      sharedExportProblems L.addr f L units iface = [] := by
   unfold checkFile at h
   simp only [modelFast_eq, imageProblemsFast_eq] at h
   cases hp : Elf.parse b with
@@ -2010,7 +2185,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩, hpie⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩, hpie⟩, hsh⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
@@ -2021,11 +2196,13 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
         obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
-        obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
+        have hent := fun (hsf : f.isShared = false) =>
+          entryProblems_nil (by simpa only [entryProblemsOf, hsf, Bool.false_eq_true, ite_false] using he)
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
-          boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3, zeroPieceProblems_nil hz,
-          fun F hF => ifaceProblems_nil (by subst hF; exact hif)⟩
+          boundaryProblems_nil hb, exportProblems_nil hx, fun hsf => (hent hsf).1, fun hsf => (hent hsf).2.1,
+          fun hsf => (hent hsf).2.2, zeroPieceProblems_nil hz,
+          fun F hF => ifaceProblems_nil (by subst hF; exact hif), by rwa [labelMap_get] at hsh⟩
 
 /-! ## The unit as assembly source -/
 
