@@ -4009,8 +4009,8 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/daily-main-test.log")))
 if { [ "$drc" -ne 0 ] && ! grep -q '^FAIL ' "$out/daily-main-test.log"; } || [ "$drc" -gt 1 ]; then
   # 1 is its status for failed tests; anything else is a crash.
   fail "daily-main unit tests exited $drc: $(tail -3 "$out/daily-main-test.log")"
-elif [ "$(tail -1 "$out/daily-main-test.log")" != "daily-main: $(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log") tests" ] \
-     || ! grep -q '^PASS ' "$out/daily-main-test.log"; then
+elif dn=$(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log"); [ "$(tail -1 "$out/daily-main-test.log")" != "daily-main: $dn tests" ] \
+     || [ "$dn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
 fi # scripts

@@ -95,8 +95,9 @@ if [ $# -gt 0 ]; then
   no_issue=--no-issue
 fi
 
-# gh is not required: without it the failures wait in pending.json.
-for t in git lake python3 systemd-run systemctl timeout flock setsid sha256sum; do
+# gh is not required: without it the failures wait in pending.json. Without
+# what only the suite needs, the run reports a setup failure (below).
+for t in git python3 timeout flock setsid sha256sum; do
   command -v "$t" > /dev/null || { echo "daily-main: $t is not on PATH ($PATH)" >&2; exit 2; }
 done
 mkdir -p "$state/runs" "$bin" || exit 2
@@ -116,19 +117,25 @@ if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
     # Recorded, so that the next run reports it rather than a day passing
     # unseen.
     echo "daily-main: $(date -u) another run holds $state/lock; not running"
+    # Written whole, then renamed into place: a reader sees all of it.
+    sk=$state/skipped.$(date -u +%Y%m%dT%H%M%S).$$
     echo "a run at $(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z') did not start: the previous run was still going" \
-      > "$state/skipped.$(date -u +%Y%m%dT%H%M%S).$$"
+      > "$state/.skip.$$" && mv -f "$state/.skip.$$" "$sk"
     exit 0
   fi
   exit "$rc"
 fi
-# rmtree DIR: remove a tree whose .lake files are read-only hardlinks into
-# the Lake cache: only its directories are made writable.
-rmtree() { find "$1" -type d -exec chmod u+w {} +; rm -rf "$1"; }
+# opendirs DIR [FIND-ARGS]: give the owner rwx on every directory under
+# DIR that lacks it (a test killed while it had one at mode 0000), each
+# before find descends into it. Directories only: .lake files are
+# read-only hardlinks into the Lake cache, and keep their modes.
+opendirs() { local d=$1; shift; find "$d" "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} \; ; }
+# rmtree DIR: remove such a tree.
+rmtree() { opendirs "$1"; rm -rf "$1" || echo "daily-main: could not remove all of $1" >&2; }
 
 # err MESSAGE: a setup error, kept in the run's setup.txt as soon as there
 # is a run directory (so that an interrupted run still has it).
-errs=(); run=
+errs=(); run=; reuse=; rrc=2
 err() {
   errs+=("$*"); echo "daily-main: setup: $*" >&2
   [ -z "$run" ] || printf '%s\n' "$*" >> "$run/setup.txt" || echo "daily-main: cannot write $run/setup.txt" >&2
@@ -163,6 +170,14 @@ clear_scopes() {
     err "cannot list the scopes of earlier runs (systemctl --user list-units failed)"; clear=0
   fi
 }
+nosuite=
+for t in lake systemd-run systemctl; do
+  command -v "$t" > /dev/null || { err "$t is not on PATH ($PATH): the suite is not run"; nosuite=1; }
+done
+# A candidate's launcher's setup errors (a failed fetch, say) are its too.
+if [ -n "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -n "${DAILY_MAIN_ERRS:-}" ]; then
+  while IFS= read -r l; do [ -z "$l" ] || err "$l"; done <<< "$DAILY_MAIN_ERRS"
+fi
 clear_scopes
 if [ "$clear" = 1 ]; then for d in "$state"/runs/2*/tmp; do [ ! -d "$d" ] || rmtree "$d"; done; fi
 
@@ -202,10 +217,13 @@ if [ "$clear" = 1 ] && [ ! -e "$wt" ]; then
   [ -e "$wt" ] || git -C "$repo" worktree add -q --detach "$wt" "$rev" || err "could not make the worktree $wt at $rev"
 fi
 have=
-if [ "$clear" = 1 ] && [ -d "$wt" ]; then
+if [ "$clear" = 1 ] && [ -z "$nosuite" ] && [ -d "$wt" ]; then
   # Exactly main's files: tracked files restored (also any that /var/tmp's
   # cleaning removed), untracked and ignored ones removed, except .lake.
-  if git -C "$wt" checkout -q -f --detach "$rev" && git -C "$wt" reset -q --hard "$rev" \
+  # A test killed part way can leave a directory without permissions,
+  # which git clean cannot remove.
+  if opendirs "$wt" -path "$wt/.lake" -prune -o \
+     && git -C "$wt" checkout -q -f --detach "$rev" && git -C "$wt" reset -q --hard "$rev" \
      && git -C "$wt" clean -q -ffdx -e /.lake && st=$(git -C "$wt" status --porcelain --untracked-files=all) && [ -z "$st" ] \
      && [ "$(git -C "$wt" rev-parse --verify -q HEAD)" = "$rev" ]; then have=$rev
   else err "could not refresh $wt to $rev: the suite is not run"; fi
@@ -221,12 +239,13 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # Each version lives in its own directory; $bin/daily-main.sh is a
     # symbolic link to the installed one, switched in one rename.
     ver=v-$(cat "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" | sha256sum | cut -c1-16)
-    cand=$bin/$ver; proof=$bin/proof.$$; crc=staging; pr=
+    cand=$bin/$ver; proof=$bin/proof.$$; crunf=$bin/run.$$; crc=staging; pr=; crun=; n0=${#errs[@]}
     if rm -rf "$cand" && mkdir -p "$cand" && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" \
-       && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" && rm -f "$proof"; then
+       && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" && rm -f "$proof" "$crunf"; then
       echo "daily-main: running main's version of this script"
-      DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof bash "$cand/daily-main.sh" "$@"; crc=$?
-      pr=$(cat "$proof" 2> /dev/null); rm -f "$proof"
+      DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof DAILY_MAIN_RUNFILE=$crunf \
+        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" bash "$cand/daily-main.sh" "$@"; crc=$?
+      pr=$(cat "$proof" 2> /dev/null); crun=$(cat "$crunf" 2> /dev/null); rm -f "$proof" "$crunf"
     fi
     # Installed only on proof of a report: the candidate names its run,
     # and that run has report.json.
@@ -241,7 +260,14 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # Whatever it left running is stopped before this version goes on;
     # then its staging goes.
     clear_scopes
-    if [ "$clear" = 1 ]; then rm -rf "$cand" "$proof"; else have=; fi
+    if [ "$clear" = 1 ]; then rm -rf "$cand" "$proof" "$crunf"; else have=; fi
+    # A candidate that ran the whole suite and failed only to report it:
+    # this version reports that run (below), with why, rather than running
+    # the suite again on the same revision.
+    if [ "$clear" = 1 ] && [ -n "$crun" ] && [ -f "$crun/meta.json" ] && [ ! -f "$crun/report.json" ] \
+       && [ "$(cat "$crun/state.txt" 2> /dev/null)" = done ]; then
+      printf '%s\n' "${errs[@]:n0}" >> "$crun/setup.txt" && reuse=$crun
+    fi
   else
     err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; the installed version ran instead"
   fi
@@ -260,8 +286,21 @@ done
 [ "$clear" = 1 ] && for d in "$state"/runs/2*; do
   [ -d "$d" ] && [ -f "$d/meta.json" ] && [ ! -f "$d/report.json" ] || continue
   echo "daily-main: reporting the earlier run $(basename "$d"), left unreported"
-  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue
+  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue; drc=$?
+  [ "$d" != "$reuse" ] || rrc=$drc
 done
+
+# --- Keep the newest 30 runs, and every one not yet reported.
+prune() {
+  local old d
+  mapfile -t old < <(find "$state/runs" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | head -n -30)
+  for d in "${old[@]}"; do [ -f "$d/report.json" ] || [ ! -f "$d/meta.json" ] || continue; rmtree "$d"; done
+}
+if [ -n "$reuse" ] && [ -f "$reuse/report.json" ]; then
+  prune  # (lock skips read above stay for the next run)
+  echo "daily-main: $(date -u) done (main's version's run $(basename "$reuse"), reported here)"
+  exit "$rrc"
+fi
 
 # --- The run directory, made afresh.
 id=$(date -u +%Y%m%dT%H%M%SZ)-${rev:0:12}
@@ -269,6 +308,7 @@ run=$state/runs/$id; i=1
 while ! mkdir "$run" 2> /dev/null; do i=$((i+1)); [ "$i" -le 9 ] || exit 2; run=$state/runs/$id-$i; done
 id=$(basename "$run")
 mkdir "$run/logs" && echo setup > "$run/state.txt" || exit 2
+[ -z "${DAILY_MAIN_RUNFILE:-}" ] || echo "$run" > "$DAILY_MAIN_RUNFILE"
 [ "${#errs[@]}" = 0 ] || printf '%s\n' "${errs[@]}" > "$run/setup.txt" || exit 2
 date_aedt=$(python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
 subject=$(git -C "$repo" log -1 --format=%s "$rev")
@@ -310,9 +350,7 @@ echo done > "$run/state.txt" || err "cannot write $run/state.txt"
 
 python3 -I "$helper" report --state "$state" --run "$run" --slug "$slug" $no_issue; rrc=$?
 
-# --- Keep the newest 30 runs, whatever the report did.
-mapfile -t old < <(find "$state/runs" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | head -n -30)
-for d in "${old[@]}"; do rmtree "$d"; done
+prune  # whatever the report did
 
 if [ ! -f "$run/report.json" ]; then
   # The report step failed: one issue says so, unless one is open.

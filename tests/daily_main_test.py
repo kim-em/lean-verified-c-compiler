@@ -92,11 +92,11 @@ def open_issues(*issues):
 
 
 def make_run(tests=None, failing=(), logs=None, skip_after_build=False, setup=(), plan=True, missing=(),
-             rc=None, tmp="tmp.AbC123xyz0", stage="done"):
+             rc=None, tmp="tmp.AbC123xyz0", stage="done", unstarted=()):
     """A run directory. `tests`: tests/run.sh's output lines (None: it passed;
     TMP stands for a scratch path); `failing`: other checks that failed;
     `logs`: {check: lines} for their logs; `rc`: {check: status}; `missing`:
-    checks with no status row."""
+    checks with no status row; `unstarted`: of those, ones with no log."""
     counter[0] += 1
     run = os.path.join(state, "runs", f"2026{counter[0]:04d}T160000Z-abcdef012345")
     os.makedirs(os.path.join(run, "logs"))
@@ -124,8 +124,9 @@ def make_run(tests=None, failing=(), logs=None, skip_after_build=False, setup=()
         else:
             st = rc.get(c, 1 if c in failing else 0)
             text = "\n".join((logs or {}).get(c, ["working", f"error: {c} broke"] if st else ["ok"])) + "\n"
-        with open(os.path.join(run, "logs", f"{c}.log"), "w") as f:
-            f.write(text)
+        if c not in unstarted:
+            with open(os.path.join(run, "logs", f"{c}.log"), "w") as f:
+                f.write(text)
         if c not in missing:
             rows.append(f"{c}\t{st}\tcmd {c}")
     with open(os.path.join(run, "checks.tsv"), "w") as f:
@@ -180,7 +181,11 @@ try:
              ("at 0x7ffd12345678 got 0x12345678", "at 0xADDR got 0x12345678"), ("seed 13: differs", "seed 13: differs"),
              ("in /var/tmp/seed-100013/a.c", "in /var/tmp/seed-100013/a.c"),
              ("ld: /tmp/cc9mp1RK.ltrans0.ltrans.o: bad", "ld: /tmp/ccXXXXXX.ltrans0.ltrans.o: bad"),
-             ("a /tmp/tmpab3_x9qz/f", "a /tmp/tmpXXXXXX/f"), ("file tmp.c in tests/x.tmp.lean", "file tmp.c in tests/x.tmp.lean")]
+             ("a /tmp/tmpab3_x9qz/f", "a /tmp/tmpXXXXXX/f"), ("file tmp.c in tests/x.tmp.lean", "file tmp.c in tests/x.tmp.lean"),
+             ("left: lean-cc.aB3dE9 .lean-cc-Q1w2E3", "left: lean-cc.XXXXXX .lean-cc-XXXXXX"),
+             (f"{wt}/tests/out/l/lean-cc.Zz9yQ1/gcc", "<wt>/tests/out/l/lean-cc.XXXXXX/gcc"),
+             ("vcc-tracker-classic-ab_c1x9z", "vcc-tracker-classic-XXXXXX"),
+             ("a work-around in lean-cc.o, inv.123456", "a work-around in lean-cc.o, inv.123456")]
     for a, b in cases:
         check(f"normalised: {b}", n(a) == b, n(a))
 
@@ -310,10 +315,26 @@ try:
           rep and "tests: tests/run.sh exited 2 after its summary" in rep["new"], new(rep))
 
     # --- Setup, a gate check, a suite that stopped part way, repeats.
-    r, rep = report(make_run(missing=["audit", "spec-imports", "pipefail-lint", "mutation-check-test", "tracker-test", "tests"]))
-    check("checks the plan names but the run never recorded are failures",
-          rep and "audit failed" in rep["new"] and "pipefail-lint failed" in rep["new"]
-          and "tests: did not run to the end (the suite stopped before it finished)" in rep["new"], new(rep))
+    report(make_run())
+    gone = ["audit", "spec-imports", "pipefail-lint", "mutation-check-test", "tracker-test", "tests"]
+    r, rep = report(make_run(missing=gone, unstarted=gone[1:], stage="suite"))
+    check("gate checks the run has no result for (started or not) are not failures, nor observed",
+          rep and set(rep["new"]) == {"setup: the run was interrupted (suite)",
+                                      "tests: did not run to the end (the suite stopped before it finished)"}
+          and not set(gone) & set(rep["complete"]), new(rep))
+    r, rep = report(make_run(missing=gone, unstarted=gone))
+    check("and in a run that finished: one setup failure names them",
+          rep and set(rep["new"]) == {"setup: the suite stopped before it ran every check",
+                                      "tests: did not run to the end (the suite stopped before it finished)"}
+          and "no result for: audit, spec-imports" in json.dumps(rep["failures"]), new(rep))
+    r, rep = report(make_run(failing=["audit"]))
+    check("so a gate failing after a run that never reached it is new", rep and rep["new"] == ["audit failed"], new(rep))
+    report(make_run())
+    r, rep = report(make_run(tests=["PASS a", "FAIL cr: x\rFAIL phantom", "FAIL cr: x\ry", "---", "1 passed, 2 failed"]))
+    check("a carriage return neither splits a line nor merges two",
+          rep and len(rep["new"]) == 2 and not any("phantom" == k[-7:] and "\r" not in k for k in rep["new"])
+          and len(set(rep["new"])) == 2 and all(k.startswith("tests: cr: x") for k in rep["new"]), new(rep))
+    report(make_run())
     r, rep = report(make_run(setup=["could not make the worktree"], plan=False, missing=CHECKS))
     check("a setup error is a failure, and no check is counted as observed",
           rep and rep["new"] == ["setup: could not make the worktree"] and rep["complete"] == ["setup"], rep)

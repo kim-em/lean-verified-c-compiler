@@ -125,7 +125,8 @@ class Log:
         self.tail = collections.deque(maxlen=TAIL_LINES)
         self.summary = None
         try:
-            f = open(path, errors="replace")
+            # Lines end at LF only, as for run.sh's grep: a CR is kept.
+            f = open(path, errors="replace", newline="\n")
         except OSError:
             return
         with f:
@@ -175,6 +176,12 @@ class Normaliser:
         s = re.sub(r"(<run>/tmp/)(?!ccXXXXXX\.)[^/\s:'\"),]+", r"\1XXXXXX", s)
         s = re.sub(r"((?:^|[\s'\"(=:])(?:/var)?/tmp/(?:[^/\s:'\"),]*?[.-]|tmp))(?![0-9]+(?:[/\s:'\"),]|$))[A-Za-z0-9_]{6,12}(?=[/\s:'\"),]|$)",
                    r"\1XXXXXX", s)
+        # The suite's own scratch templates, as bare names or anywhere in
+        # a path (lean-cc's lean-cc.XXXXXX and .lean-cc-XXXXXX, the tests'
+        # mktemp and tempfile prefixes).
+        s = re.sub(r"(?<![A-Za-z0-9_.-])((?:lean-cc-test-|\.lean-cc-|vcc-tracker-classic-|(?:lean-cc|codegen-baseline|complex-gcc|emit-smoke"
+                   r"|regalloc-corpus|vcc-lake|inv|logs|work)\.))(?![0-9]+(?![A-Za-z0-9_]))[A-Za-z0-9_]{6,12}(?![A-Za-z0-9_])",
+                   r"\1XXXXXX", s)
         # mktemp's default template (tmp.XXXXXX, and bench/fetch.sh's
         # .tmp.XXXXXX), a whole path component anywhere.
         s = re.sub(r"(/\.?tmp\.)[A-Za-z0-9]{6,12}(?=[/\s:'\"),]|$)", r"\1XXXXXX", s)
@@ -210,9 +217,16 @@ def collect(run):
             fails.append(("setup", "setup: a malformed line in checks.tsv", [clip(l)]))
             continue
         rows[parts[0]] = (parts[1], parts[2])
+    unrun = []
     for name in plan + [n for n in rows if n not in plan]:
         status, cmd = rows.get(name, (None, None))
         if status == "skip":
+            continue
+        if status is None and name != "tests":
+            # A gate check with no result (the suite stopped before it
+            # started or finished it) is not observed: no failure of its
+            # own, and no baseline. The run's interruption is reported.
+            unrun.append(name)
             continue
         seen_sources.add(name)
         log = Log(run / "logs" / f"{name}.log", norm)
@@ -225,6 +239,9 @@ def collect(run):
                           log.detail()))
         if observed_whole(name, status, log):
             complete.add(name)
+    if unrun and stage == "done":
+        fails.append(("setup", "setup: the suite stopped before it ran every check",
+                      ["no result for: " + ", ".join(unrun)]))
     out = {}
     for source, key, detail in fails:
         k, i = key, 1
@@ -263,8 +280,7 @@ def check_failures(name, status, cmd, log, norm):
         return []
     # A gate check: its name is the key (ledger ack 108); the detail is
     # its exit status and the last lines of its log.
-    how = "the suite stopped before it finished" if status is None else f"exit status {status}"
-    return [(name, f"{name} failed", [f"{cmd or name}: {how}"] + log.detail())]
+    return [(name, f"{name} failed", [f"{cmd or name}: exit status {status}"] + log.detail())]
 
 
 def tests_failures(log, status, norm):
