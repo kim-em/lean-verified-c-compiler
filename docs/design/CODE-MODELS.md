@@ -515,7 +515,7 @@ may set the two defaults apart (#187's third and sixth reviews):
     object) linked into an `ET_EXEC` is fine: position-independent code
     runs at a fixed address too;
   * code compiled for a non-PIE executable linked into a PIE is the
-    dangerous case, and never yields a binary silently. Our own code is
+    dangerous case, and never yields a binary silently. For a fixed elaborated unit and tag our own code is
     the same under every PIE level (section 1; the `pic` model of
     `-fpic`/`-fPIC` adds own-unit aliases), takes addresses
     RIP-relative and holds 8-byte address words, so it links into a PIE
