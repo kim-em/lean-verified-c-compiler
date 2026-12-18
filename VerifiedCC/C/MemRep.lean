@@ -13,7 +13,7 @@ identifier follows is its representative's (`Mem.choiceOf`); idempotence
 (`RepIdem`) makes every representative a fixed point of `ambRep`, so a
 class has one representative to record its choice under: the initial
 memory gives that (`InitMem.ambRepId`), `link` keeps it (`link_repIdem`),
-and nothing else changes `ambRep` (`commit_ambRep`). Linking two
+and `commit` leaves it as it was (`commit_ambRep`). Linking two
 identifiers already linked changes nothing (`link_same`), and a link leaves
 an identifier outside `j`'s class as it was (`link_other`); in
 particular one that is its own representative keeps it (`link_fresh`),
@@ -75,7 +75,7 @@ theorem commit_ambRep (m : Mem) (p : Ptr) (second : Bool) : (m.commit p second).
   · split <;> rfl
   · rfl
 
-/-- `link` changes only the representatives. -/
+/-- `link` leaves the blocks as they were (it changes only `ambRep`). -/
 theorem link_blocks (m : Mem) (i j : Nat) : (m.link i j).blocks = m.blocks := rfl
 
 theorem link_ambChoice (m : Mem) (i j : Nat) : (m.link i j).ambChoice = m.ambChoice := rfl

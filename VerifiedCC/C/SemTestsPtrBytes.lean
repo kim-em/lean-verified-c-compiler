@@ -1012,14 +1012,20 @@ two boundary ambiguities `r` (identifier 0) and `s` (1), a use of `s`
 that picks `x` (as a load does, `boundary_deref`) picks `x` for `r` too,
 so `r - 1`, the last element of `y` under `r`'s lower interpretation
 (6.5.6p8), is no longer available, and the same in the other direction;
-without the link `r` would stay ambiguous. The load and arithmetic
+without the link `r` would stay ambiguous. A later opposite pick through
+the other alias is no overwrite: after committing through `r` to `x`, a
+commit through `s` to `y` leaves both at `x`. The load and arithmetic
 themselves are in VerifiedCC/C/SemTestsPtrBytesRed.lean
 (`link_load_then_sub`, `link_sub_then_load`). -/
 theorem link_picks_alike (c : Nat → AByte) :
     (((qm true 2 c).link 0 1).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .blk 0 0 ∧
       (((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).norm (.amb 2 0 1) = .blk 0 0 ∧
-      ((qm true 2 c).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .amb 2 0 0 := by
-  refine ⟨?_, ?_, ?_⟩ <;> simp [Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, qm, Mem.aliveB, xBlk, yBlk]
+      ((qm true 2 c).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .amb 2 0 0 ∧
+      ((((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).commit (.amb 2 0 1) false).norm (.amb 2 0 0) =
+        .blk 0 0 ∧
+      ((((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).commit (.amb 2 0 1) false).norm (.amb 2 0 1) =
+        .blk 0 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp [Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, qm, Mem.aliveB, xBlk, yBlk]
 
 /-- **The memory premise of `*slot < *slot` at the boundary**: `p`
 holding the integer bytes of `0x1000`. The two loads give the

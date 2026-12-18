@@ -10685,9 +10685,10 @@ justified*):
    leaves the mapping implementation-defined)*; subtraction is refused
    anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
    refuses every pointer subtraction; `slice.vla` for variably modified
-   pointees); the conversion check `slice.conv` (integer to pointer) and
-   the union-member and byte-copy check `slice.ptr-bytes` stay until #440
-   PR 3.
+   pointees); the integer-to-pointer refusal of `slice.conv`
+   (`(int *)n`, `Slice.checkConv`) and `slice.ptr-bytes` (member accesses
+   in unions holding pointers and guarded copies to or from
+   pointer-bearing objects, ([`[slice.ptr-bytes]`](#the-decision-72-refusals))) stay until #440 PR 3.
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
@@ -11141,10 +11142,12 @@ out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate, which the semantics now
 defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
-refuses the direct union-member reads of pointer storage and the direct
-byte copies into it by `slice.ptr-bytes` until #440 PR 3 lifts those
-refusals (`slice.pun` and `slice.conv` refuse the inline type-changing
-views and the integer-to-pointer conversions, and stay); the first, from the environment, has no such refusal.
+refuses member accesses in unions holding pointers and guarded copies to
+or from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
+integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
+PR 3 lifts those refusals (`slice.pun` and the other `slice.conv`
+refusals, of the inline type-changing views, stay); the first, from the
+environment, has no such refusal.
 
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
@@ -11294,11 +11297,12 @@ views and the integer-to-pointer conversions, and stay); the first, from the env
   `(b, c)`, need a zero-size block, which no program the intake accepts
   reaches, and have no rule. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
-  implementation-defined)* since #440 PR 2; the intake still refuses the
-  direct union-member reads of pointer storage and the direct byte copies
-  into it by `slice.ptr-bytes` until #440 PR 3 (the inline type-changing
-  views are `slice.pun`'s, and the integer-to-pointer conversions
-  `slice.conv`'s, which stay). The
+  implementation-defined)* since #440 PR 2; the intake still refuses
+  member accesses in unions holding pointers and guarded copies to or
+  from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
+  integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
+  PR 3 (the inline type-changing views are `slice.pun`'s and the other
+  `slice.conv` refusals', which stay). The
   control: two loads of the intact fragments of an ambiguous pointer
   keep that pointer and its identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
   (`whole_amb_control`).

@@ -51,9 +51,9 @@ about the step itself, with every result where it says *every*.
   one, its own representative with no choice, while the first two still
   normalise to `&x`, and a commit of it to `y` leaves them there
   (`abi_returns`). The environment's free of `x` after the link keeps the
-  class: unchosen, both normalise to one past `y` and compare there
+  class and its choice (`free_keeps_class`): unchosen, both normalise to one past `y` and compare there
   (`free_upper`); committed to `x`, they have no step right after the
-  free (`free_other_branches`), nor with a block inserted at `x`'s old
+  free (`free_other_branches`, `free_keeps_class`), nor with a block inserted at `x`'s old
   address (`free_upper`, a synthetic `Mem.update`, not an allocation);
   with `y` freed instead they compare at `&x`, and with both freed they
   have no step (`free_other_branches`).
@@ -390,9 +390,12 @@ theorem shared_diff_nondivisible (r' : RExpr) (m' : Mem) :
     obtain ⟨-, rfl, rfl, -⟩ := this
     exact absurd hmod (by decide)
 
-/-- An element size of 0 has no step. -/
-theorem shared_diff_zero_scale (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (subStrideR 0 (.amb 2 0 2) (.amb 0 3 3)) (tmL fun _ => none) r' m' := by
+/-- **An element size of 0 has no step**, even where the rest of the
+rule holds: the linked boundary pair is one object at offsets 0 and 0
+(`boundary_diff`), so the distance 0 is a multiple of 0 (`0 % 0 = 0`)
+and only `0 < sz` rejects it. -/
+theorem shared_diff_zero_scale (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
+    ¬ Red ctxA (subStrideR 0 (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' := by
   intro h
   cases h with
   | vmStride hk => simp_all [vmStride]
@@ -542,21 +545,23 @@ theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c
     by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, Mem.blockSize, M2, qm, yBlk],
     by simp [Mem.bumpAmb, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, M2, qm]⟩
 
-/-- `x` allocated by the environment (so it may free it, `Mem.EnvOps.free`). -/
+/-- `x` as a synthetic environment-heap block (owner `.envHeap`, so
+`Mem.EnvOps.free` may free it; `Mem.EnvOps.alloc` would give a shared
+block of alignment 1, so this one is built directly). -/
 def xE : Block := { xBlk true with owner := .envHeap }
 
-/-- `y` allocated by the environment. -/
+/-- `y` as a synthetic environment-heap block, as `xE`. -/
 def yE : Block := { yBlk with owner := .envHeap }
 
-/-- The boundary memory with `x` and `y` the environment's. -/
+/-- The boundary memory with `x` and `y` synthetic environment-heap blocks. -/
 def ME (c : Nat → AByte) : Mem :=
   { M2 c with blocks := fun b => if b = 0 then some xE else if b = 2 then some yE else (M2 c).blocks b }
 
 /-- **The environment frees `x` after the link** (`Mem.EnvOps.free`, 6.2.4p2).
-The free keeps the class: the two linked, uncommitted pointers then
+The free keeps the class (`free_keeps_class`): the two linked, uncommitted pointers then
 normalise to one past `y`, the surviving candidate, and `<` on them is 0
 in `y`. Had a use committed the class to `x`, both normalise to `&x`,
-which is dead, and `<` has no step, also with a block at `x`'s old address
+which is dead (`free_keeps_class`), and `<` has no step, also with a block at `x`'s old address
 (block 7, inserted by a synthetic `Mem.update`, not by an allocation:
 provenance is the block, not the address). Right after the free, with no
 such block, the same holds: `free_other_branches`. -/
@@ -591,6 +596,25 @@ theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem
         obtain ⟨blk, hb, ha, -⟩ := hl
         simp at hb
         subst hb; exact absurd ha (by decide)
+
+/-- **The free keeps the class and its choice** (`Mem.EnvOps.free`
+changes only the blocks): after freeing `x`, identifier 1 is still in 0's
+class with no choice; committed to `x` first, the class keeps that choice,
+and both aliases normalise to `&x`, which is dead. -/
+theorem free_keeps_class (c : Nat → AByte) :
+    (((ME c).link 0 1).free 0 xE).ambRep 1 = 0 ∧
+      (((ME c).link 0 1).free 0 xE).choiceOf 1 = none ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).choiceOf 0 = some true ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).norm (.amb 2 0 0) = .blk 0 0 ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).norm (.amb 2 0 1) = .blk 0 0 ∧
+      ¬ ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).isLiveObject 0 := by
+  refine ⟨by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm],
+    by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, ME, M2, qm],
+    by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, ME, M2, qm],
+    by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm],
+    by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm],
+    fun ⟨blk, hb, ha, _⟩ => ?_⟩
+  simp [Mem.free, Mem.update, Mem.link, Mem.commit, ME, M2, qm] at hb; subst hb; simp at ha
 
 /-- No `<` on a pointer pair that normalises to two pointers into a dead
 block. -/

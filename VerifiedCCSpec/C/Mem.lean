@@ -31,10 +31,14 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
   `PtrDiff`), which the spike did not have.
 * **The environment** may allocate and free objects of its own
   (`EnvOps`), besides reading and writing shared memory.
+* **Classes of ambiguities** (#440): an ambiguity follows the choice
+  recorded for its representative (`ambRep`, `choiceOf`), so a relation
+  of two distinct ambiguities can link them (`link`) and later uses pick
+  alike (`SameObj`).
 
 Everything else (lazy revelation of addresses, exposure, the
-user-disambiguation ambiguity, the placement constraints of unspecified
-comparisons, the sharing closure of ledger decision 7a, the
+user-disambiguation ambiguity (one choice per identifier there), the
+placement constraints of unspecified comparisons, the sharing closure of ledger decision 7a, the
 uninitialised-read rule) is the spike's, transcribed.
 -/
 
