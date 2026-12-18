@@ -10,9 +10,9 @@ import VerifiedCCSpec.C.Step
 Shared C-step helper lemmas (lanes A2 and A3): a memory invariant of
 `C.Mem` that every operation of the C semantics keeps (`MInv`: blocks are
 below `next`, live blocks have not died, and some placement is
-consistent), and the existence of the sharing closure
-(`exposeClosure_exists`), which the open semantics takes when control
-passes to the environment. Ported from the milestone-2 spike
+consistent). The sharing closure need not exist: a block it reaches may
+have no address left below the bound (`Step.retOutShareUB`, issue #309).
+Ported from the milestone-2 spike
 (`VerifiedCC/Spike/Progress.lean`, `Mem.WF`, `Mem.Pres`), with the
 per-block alignment, kinds and owners of `C.Mem`.
 
@@ -125,22 +125,91 @@ theorem overlap_mono {a a' c c' : Block} (h₁ : a.born = a'.born) (h₂ : c.die
   · unfold lifetimesOverlap; rw [h₁, h₂]; exact id
   · intro; unfold lifetimesOverlap; rw [h₂]; trivial
 
-/-- A placement stays consistent when the blocks keep their sizes,
-alignments and births, die only if they were alive, the revealed
-addresses agree with it, and so do the recorded comparisons. -/
+/-- A placement stays consistent when every block of the result has a
+predecessor at the same identifier with the same size, alignment and
+birth, and a death time that is unchanged or was absent; its revealed
+addresses agree with the placement and keep the block below the bound
+(`a + size ≤ addrBound`); and the recorded comparisons agree with it. -/
 theorem consistent_of {m m' : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
     (hback : ∀ b blk', m'.blocks b = some blk' → ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
       blk'.align = blk.align ∧ blk'.born = blk.born ∧ (blk'.died = blk.died ∨ blk.died = none))
     (haddr : ∀ b blk', m'.blocks b = some blk' → ∀ a, blk'.addr = some a → pl b = a)
+    (hfit : ∀ b blk', m'.blocks b = some blk' → ∀ a, blk'.addr = some a → a + blk'.size ≤ addrBound)
     (hcons : ∀ c ∈ m'.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) : Consistent m' pl := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' ho ho' => ?_, hcons⟩
   · obtain ⟨blk, hb₀, hs, hal, -, -⟩ := hback b blk' hb
-    obtain ⟨h1, h2, h3, -⟩ := hc.1 b blk hb₀
-    exact ⟨hal ▸ h1, h2, hs ▸ h3, haddr b blk' hb⟩
+    obtain ⟨h1, h2, ⟨hx₀, hx₁, -⟩, -⟩ := hc.1 b blk hb₀
+    exact ⟨hal ▸ h1, h2, ⟨hal ▸ hx₀, by rw [hs, hal]; exact hx₁, hfit b blk' hb⟩, haddr b blk' hb⟩
   · obtain ⟨x, hx, hs, -, hborn, hdied⟩ := hback b _ hb
     obtain ⟨y, hy, hs', -, hborn', hdied'⟩ := hback b' _ hb'
     rw [hs, hs']
     exact hc.2.1 b b' x y hne hx hy (overlap_mono hborn hdied' ho) (overlap_mono hborn' hdied ho')
+
+/-- A revealed block of a memory with a placement lies below the bound. -/
+theorem fit_of_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) {a : Nat} (ha : blk.addr = some a) : a + blk.size ≤ addrBound :=
+  (hc.1 b blk hb).2.2.1.2.2 a ha
+
+/-- An upper bound on the end of the first `n` blocks in a placement. An identifier with
+no block counts as one of size 0 (`getD 0`), at its position in `pl`, so
+the bound may exceed the end of every block. -/
+def placedEnd (m : Mem) (pl : BlockId → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => max (placedEnd m pl n) (pl n + ((m.blocks n).map Block.size).getD 0)
+
+theorem le_placedEnd {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
+    ∀ {n}, b < n → pl b + blk.size ≤ placedEnd m pl n
+  | 0, h => absurd h (Nat.not_lt_zero _)
+  | n + 1, h => by
+    unfold placedEnd
+    rcases Nat.lt_succ_iff_lt_or_eq.mp h with h | rfl
+    · exact Nat.le_trans (le_placedEnd hb h) (Nat.le_max_left _ _)
+    · simp [hb]; exact Nat.le_max_right _ _
+
+/-- **An allocation of a block that fits the address space on its own
+keeps a placement** (issue #309): given a consistent placement and every
+existing block's identifier below `next`, put the new block above every
+existing one. Later reveals and completed placements still need
+addresses below the bound, and they can fail (restriction 1 (b)). Each
+recorded comparison's operand locations must not depend on the new
+block's position `pl m.next`. That holds when the comparisons refer only
+to allocated blocks. -/
+theorem alloc_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
+    (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
+    {o : Owner} (hal : 0 < align) (hfit : align + size ≤ addrBound)
+    (hcon : ∀ c ∈ m.constraints, ∀ x, locOf (fun b => if b = m.next then x else pl b) c.p = locOf pl c.p ∧
+      locOf (fun b => if b = m.next then x else pl b) c.q = locOf pl c.q) :
+    ∃ pl', Consistent (m.alloc size align vr k o).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
+      ∀ b, b ≠ m.next → pl' b = pl b := by
+  let X := align * (placedEnd m pl m.next + 1)
+  have hX : placedEnd m pl m.next < X :=
+    Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_mul_of_pos_left _ hal)
+  have hlt : ∀ b blk, m.blocks b = some blk → b < m.next := fun b blk h =>
+    Nat.lt_of_not_le fun h' => by rw [hb b h'] at h; cases h
+  refine ⟨fun b => if b = m.next then X else pl b, ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_,
+    fun c hcm => ?_⟩, by simp [X], fun b hb' => by simp [hb']⟩
+  · simp only [Mem.alloc, Mem.update] at h
+    by_cases e : b = m.next
+    · subst e; simp only [↓reduceIte, Option.some.injEq] at h; subst h
+      simp only [↓reduceIte]
+      exact ⟨Nat.mul_mod_right _ _, Nat.mul_pos hal (Nat.succ_pos _), ⟨hal, hfit, fun a ha => by cases ha⟩,
+        fun a ha => by cases ha⟩
+    · simp only [e, ↓reduceIte] at h ⊢; exact hc.1 b blk h
+  · simp only [Mem.alloc, Mem.update] at h h'
+    by_cases e : b = m.next
+    · subst e
+      have e' : b' ≠ m.next := fun h => hne h.symm
+      simp only [e', ↓reduceIte] at h' ⊢
+      exact .inr (by have := le_placedEnd (pl := pl) h' (hlt b' blk' h'); omega)
+    · by_cases e' : b' = m.next
+      · subst e'
+        simp only [e, ↓reduceIte] at h ⊢
+        exact .inl (by have := le_placedEnd (pl := pl) h (hlt b blk h); omega)
+      · simp only [e, e', ↓reduceIte] at h h' ⊢
+        exact hc.2.1 b b' blk blk' hne h h' ‹_› ‹_›
+  · have hcm' : c ∈ m.constraints := by simpa [Mem.alloc, Mem.update] using hcm
+    rw [(hcon c hcm' X).1, (hcon c hcm' X).2]
+    exact hc.2.2 c hcm'
 
 /-- Two blocks agree on everything placement and lifetime depend on. -/
 def SameSkel (blk blk' : Block) : Prop :=
@@ -192,11 +261,16 @@ theorem Shape.pres {m m' : Mem} (h : Shape m m')
     (hcons : m'.constraints = m.constraints) : Pres m m' := by
   intro hw
   obtain ⟨pl, hc⟩ := hw.consistent
-  refine ⟨h.minv hw ⟨pl, consistent_of hc (fun b blk' hb => ?_) (fun b blk' hb a ha => ?_) ?_⟩, h.keep⟩
+  refine ⟨h.minv hw ⟨pl, consistent_of hc (fun b blk' hb => ?_) (fun b blk' hb a ha => ?_)
+    (fun b blk' hb a ha => ?_) ?_⟩, h.keep⟩
   · obtain ⟨blk, hb₀, h1, h2, -, h4, h5, -⟩ := h.back b blk' hb
     exact ⟨blk, hb₀, h1, h2, h4, .inl h5⟩
   · obtain ⟨blk, hb₀, he⟩ := haddr b blk' hb
     exact (hc.1 b blk hb₀).2.2.2 a (he ▸ ha)
+  · obtain ⟨blk, hb₀, he⟩ := haddr b blk' hb
+    obtain ⟨blk₂, hb₂, h1, -⟩ := h.back b blk' hb
+    rw [hb₀] at hb₂; cases hb₂
+    rw [h1]; exact fit_of_consistent hc hb₀ (he ▸ ha)
   · rw [hcons]; exact hc.2.2
 
 /-- A change of contents and flags only. -/
@@ -237,16 +311,76 @@ theorem reveal_pres {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
   | known => exact Pres.refl m
   | @fresh blk _ hb hal hna hv =>
     intro hw
-    obtain ⟨-, -, -, -, pl, hc, hpl⟩ := hv
+    obtain ⟨-, -, hlt, -, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hS : Shape m (m.update b { blk with addr := some a }) :=
       Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-    refine ⟨hS.minv hw ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_) hc.2.2⟩, hS.keep⟩
+    refine ⟨hS.minv hw ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
+      (fun b' x hx a' ha' => ?_) hc.2.2⟩, hS.keep⟩
     · by_cases hbb : b' = b
       · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
       · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
     · by_cases hbb : b' = b
       · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
       · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+    · by_cases hbb : b' = b
+      · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
+      · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
+
+/-- Revealing block `b` at its position `a` in a consistent placement,
+with `a + blk.size ≤ addrBound`, keeps the placement consistent. -/
+theorem consistent_reveal {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat}
+    (hc : Consistent m pl) (hb : m.blocks b = some blk) (hpl : pl b = a) (hlt : a + blk.size ≤ addrBound) :
+    Consistent (m.update b { blk with addr := some a }) pl := by
+  refine consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_) (fun b' x hx a' ha' => ?_) hc.2.2
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
+    · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
+    · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
+    · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
+
+/-- Revealing a block keeps a placement bounded: the sizes do not change. -/
+theorem bounded_reveal {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat}
+    (hbd : Bounded m pl) (hb : m.blocks b = some blk) : Bounded (m.update b { blk with addr := some a }) pl := by
+  intro b' x hx
+  by_cases hbb : b' = b
+  · subst hbb; rw [update_self] at hx; cases hx; exact hbd b' blk hb
+  · rw [update_ne _ _ hbb] at hx; exact hbd b' x hx
+
+/-- **In a memory with a bounded placement, a live block that has not
+died can always be revealed** (issue #309), at its position there, and the memory keeps
+that bounded placement. So restriction 1 (b), a reveal with no address
+left, needs a memory with no bounded consistent placement, counting the
+recorded comparisons and the retained lifetimes. The semantics never
+reached such a memory before #309. -/
+theorem reveal_exists_of_bounded {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block}
+    (hc : Consistent m pl) (hbd : Bounded m pl) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hd : blk.died = none) :
+    ∃ m' a, Reveal m b m' a ∧ Consistent m' pl ∧ Bounded m' pl := by
+  cases ha : blk.addr with
+  | some a => exact ⟨m, a, .known hb hal ha, hc, hbd⟩
+  | none =>
+    refine ⟨_, pl b, .fresh hb hal ha ⟨(hc.1 b blk hb).1, (hc.1 b blk hb).2.1, hbd b blk hb,
+      fun b' blk' a' hne hb' ha' ho => ?_, pl, placement_of_bounded hc hbd, rfl⟩,
+      consistent_reveal hc hb rfl (hbd b blk hb), bounded_reveal hbd hb⟩
+    have ho' : lifetimesOverlap blk' blk := by simp [lifetimesOverlap, hd]
+    have e := (hc.1 b' blk' hb').2.2.2 a' ha'
+    rw [← e]
+    exact hc.2.1 b b' blk blk' (Ne.symm hne) hb hb' ho ho'
+
+/-- **A reveal keeps a bounded placement**, if the memory had one: the
+reveal's placement counts (`Placement`), so it is bounded. -/
+theorem reveal_keeps_bounded {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a)
+    (hex : ∃ pl, Consistent m pl ∧ Bounded m pl) : ∃ pl, Consistent m' pl ∧ Bounded m' pl := by
+  cases h with
+  | known => exact hex
+  | @fresh blk _ hb _ _ hv =>
+    obtain ⟨-, -, hlt, -, pl, hP, hpl⟩ := hv
+    have hbd := hP.2 hex
+    exact ⟨pl, consistent_reveal hP.1 hb hpl hlt, bounded_reveal hbd hb⟩
 
 theorem reveal_blocks {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
     ∃ blk blk', m.blocks b = some blk ∧ m'.blocks b = some blk' ∧ blk'.addr = some a ∧ SameSkel blk blk' ∧
@@ -403,10 +537,11 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
       · cases h
     · cases h
 
-/-- Every comparison outcome is that of some consistent placement. -/
+/-- In a memory with `MInv`, every pointer equality outcome (`PtrEq`)
+is that of some placement that counts. -/
 theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m p q r) :
-    ∃ pl, Consistent m pl ∧ decide (locOf pl p = locOf pl q) = r := by
-  obtain ⟨pl, hc⟩ := hw.consistent
+    ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r := by
+  obtain ⟨pl, hc⟩ := placement_of_consistent hw.consistent
   cases h with
   | @sameBlock b o₁ o₂ _ =>
     refine ⟨pl, hc, ?_⟩
@@ -414,7 +549,7 @@ theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m 
     by_cases h : o₁ = o₂ <;> simp [h]
   | @known _ _ a₁ a₂ _ _ _ h₁ h₂ =>
     refine ⟨pl, hc, ?_⟩
-    rw [locOf_of_ptrAddr hc h₁, locOf_of_ptrAddr hc h₂]
+    rw [locOf_of_ptrAddr hc.1 h₁, locOf_of_ptrAddr hc.1 h₂]
     by_cases h : a₁ = a₂ <;> simp [h]
   | unknownNe _ _ _ _ hna =>
     refine ⟨pl, hc, ?_⟩
@@ -426,9 +561,10 @@ theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m 
 theorem observe_pres {m : Mem} {p q : Ptr} {r : Bool} (h : PtrEq m p q r) : Pres m (m.observe p q r) := by
   intro hw
   have hS : Shape m (m.observe p q r) := Shape.of_blocks rfl rfl
-  obtain ⟨pl, hc, hd⟩ := ptrEq_place hw h
+  obtain ⟨pl, ⟨hc, -⟩, hd⟩ := ptrEq_place hw h
   refine ⟨hS.minv hw ⟨pl, consistent_of hc (fun b blk' hb => ⟨blk', hb, rfl, rfl, rfl, .inl rfl⟩)
-    (fun b blk' hb a ha => (hc.1 b blk' hb).2.2.2 a ha) fun c hc' => ?_⟩, hS.keep⟩
+    (fun b blk' hb a ha => (hc.1 b blk' hb).2.2.2 a ha) (fun b blk' hb a ha => fit_of_consistent hc hb ha)
+    fun c hc' => ?_⟩, hS.keep⟩
   rcases List.mem_cons.1 hc' with rfl | hc'
   · exact hd
   · exact hc.2.2 c hc'
@@ -471,7 +607,7 @@ theorem free_pres {m : Mem} (hw : MInv m) {b : BlockId} {blk : Block} (hb : m.bl
   have hd := hw.died b blk hb hal
   obtain ⟨pl, hc⟩ := hw.consistent
   refine ⟨⟨fun b' hb' => ?_, fun b' x hx hxa => ?_, pl, consistent_of hc (fun b' x hx => ?_)
-    (fun b' x hx a ha => ?_) hc.2.2⟩, fun b' x hne hx => ?_⟩
+    (fun b' x hx a ha => ?_) (fun b' x hx a ha => ?_) hc.2.2⟩, fun b' x hne hx => ?_⟩
   · have hb'' : m.next ≤ b' := hb'
     have hne : b' ≠ b := fun e => by subst e; exact absurd (hw.lt_next hb) (Nat.not_lt.2 hb'')
     rw [free_blocks]; simp only [hne, ↓reduceIte]
@@ -488,6 +624,10 @@ theorem free_pres {m : Mem} (hw : MInv m) {b : BlockId} {blk : Block} (hb : m.bl
     split at hx
     · cases hx; rename_i e; subst e; exact (hc.1 b' blk hb).2.2.2 a ha
     · exact (hc.1 b' x hx).2.2.2 a ha
+  · rw [free_blocks] at hx
+    split at hx
+    · cases hx; rename_i e; subst e; exact fit_of_consistent hc hb ha
+    · exact fit_of_consistent hc hx ha
   · rw [free_blocks]; simp only [hne, ↓reduceIte]; exact hx
 
 theorem free_keep_ne {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
@@ -532,6 +672,26 @@ theorem readOK_pres {m m' : Mem} {a : Nat} {v : BitVec 8} (h : ReadOK m a v m') 
   obtain ⟨_, _, _, _, -, he, -, hc⟩ := h
   exact (exposeFrags_pres he).trans (exposeClosure_pres hc)
 
+/-- **Revealing a block at its place in a bounded placement keeps the
+bound** (`Mem.KeepsBound`), from any predecessor. -/
+theorem keepsBound_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat} {e s : Bool}
+    (hb : m₀.blocks b = some blk) (hc : Consistent m₀ pl) (hbd : Bounded m₀ pl) (hpl : pl b = a) :
+    KeepsBound m (m₀.update b { blk with addr := some a, exposed := e, shared := s }) := by
+  refine keepsBound_of_bounded ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
+    (fun b' x hx a' ha' => ?_) hc.2.2, fun b' x hx => ?_⟩
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
+    · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
+    · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; cases ha'; rw [← hpl]; exact hbd _ blk hb
+    · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
+  · by_cases hbb : b' = b
+    · subst hbb; rw [update_self] at hx; cases hx; exact hbd _ blk hb
+    · rw [update_ne _ _ hbb] at hx; exact hbd _ _ hx
+
 /-- The environment's operations keep the invariant; they free only
 blocks the environment allocated. -/
 theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvOps A m ops m') : Pres m m' := by
@@ -540,22 +700,25 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
   | read hr _ ih => exact (readOK_pres hr).trans ih
   | write hs _ _ ih =>
     exact (pres_update (blk' := setBytes _ _ _) hs.1 ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
-  | @alloc m _ a n _ blk _ _ hb hv _ ih =>
+  | @alloc m _ a n _ blk _ _ hb hv _ _ ih =>
     refine Pres.trans ?_ ih
     intro hw
-    obtain ⟨-, -, -, -, pl, hc, hpl⟩ := hv
+    obtain ⟨-, -, hlt, -, pl, ⟨hc, -⟩, hpl⟩ := hv
     have hw₁ := (alloc_pres ⟨pl, hc⟩ hw)
     have hS : Shape (m.alloc n 1 [] (.object true) .envHeap).1
         ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
       Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-    refine ⟨hS.minv hw₁.1 ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_) hc.2.2⟩,
-      hw₁.2.trans hS.keep⟩
+    refine ⟨hS.minv hw₁.1 ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_)
+      (fun b' x hx a' ha' => ?_) hc.2.2⟩, hw₁.2.trans hS.keep⟩
     · by_cases hbb : b' = m.next
       · subst hbb; rw [update_self] at hx; cases hx; exact ⟨blk, hb, rfl, rfl, rfl, .inl rfl⟩
       · rw [update_ne _ _ hbb] at hx; exact ⟨x, hx, rfl, rfl, rfl, .inl rfl⟩
     · by_cases hbb : b' = m.next
       · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hpl
       · rw [update_ne _ _ hbb] at hx; exact (hc.1 b' x hx).2.2.2 a' ha'
+    · by_cases hbb : b' = m.next
+      · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
+      · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
   | @free m _ _ _ b blk hb hal ho _ _ ih =>
     refine Pres.trans ?_ ih
     intro hw
@@ -627,86 +790,5 @@ theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option 
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h
 
-/-! ### The sharing closure exists -/
-
-/-- The number of unshared blocks. -/
-def unshared (m : Mem) : Nat :=
-  ((List.range m.next).filter fun b => match m.blocks b with
-    | some blk => !blk.shared
-    | none => false).length
-
-theorem filter_length_lt {α : Type} (p q : α → Bool) :
-    ∀ (l : List α), (∀ x ∈ l, q x = true → p x = true) → ∀ y ∈ l, p y = true → q y = false →
-      (l.filter q).length < (l.filter p).length
-  | [], _, _, hy, _, _ => by cases hy
-  | x :: l, h, y, hy, hp, hq => by
-    have hle : ∀ (l : List α), (∀ x ∈ l, q x = true → p x = true) → (l.filter q).length ≤ (l.filter p).length := by
-      intro l h
-      induction l with
-      | nil => simp
-      | cons z l ih =>
-        simp only [List.filter_cons]
-        have ih' := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
-        by_cases hz : q z = true
-        · simp only [hz, h z (List.mem_cons_self ..) hz, ↓reduceIte]; simpa using ih'
-        · simp only [hz, Bool.false_eq_true, ↓reduceIte]; split <;> simp <;> omega
-    rcases List.mem_cons.1 hy with rfl | hy'
-    · simp only [List.filter_cons, hp, hq, ↓reduceIte, List.length_cons, Bool.false_eq_true]
-      exact Nat.lt_succ_of_le (hle l fun x hx => h x (List.mem_cons_of_mem _ hx))
-    · have ih := filter_length_lt p q l (fun x hx => h x (List.mem_cons_of_mem _ hx)) y hy' hp hq
-      simp only [List.filter_cons]
-      by_cases hx : q x = true
-      · simp only [hx, h x (List.mem_cons_self ..) hx, ↓reduceIte]; simpa using ih
-      · simp only [hx, Bool.false_eq_true, ↓reduceIte]; split <;> simp <;> omega
-
-/-- A live block can be revealed, at its address in a consistent
-placement. -/
-theorem reveal_exists {m : Mem} (hw : MInv m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
-    (hal : blk.alive = true) : ∃ m' a, Reveal m b m' a := by
-  cases ha : blk.addr with
-  | some a => exact ⟨m, a, .known hb hal ha⟩
-  | none =>
-    obtain ⟨pl, hc⟩ := hw.consistent
-    have hd := hw.died b blk hb hal
-    obtain ⟨h1, h2, h3, -⟩ := hc.1 b blk hb
-    refine ⟨_, pl b, .fresh hb hal ha ⟨h1, h2, h3, fun b' blk' a' hne hb' ha' ho => ?_, pl, hc, rfl⟩⟩
-    rw [← (hc.1 b' blk' hb').2.2.2 a' ha']
-    exact hc.2.1 b b' blk blk' (Ne.symm hne) hb hb' ho (by simp [lifetimesOverlap, hd])
-
-/-- A live unshared block can be shared, and that decreases the number of
-unshared blocks. -/
-theorem share_exists {m : Mem} (hw : MInv m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
-    (hal : blk.alive = true) (he : blk.shared = false) :
-    ∃ m₂ a, Share m b m₂ a ∧ unshared m₂ < unshared m := by
-  obtain ⟨m₁, a, hR⟩ := reveal_exists hw hb hal
-  obtain ⟨blk₀, blk₁, hb₀, hb₁, -, -, hsh, hne⟩ := reveal_blocks hR
-  rw [hb] at hb₀; cases hb₀
-  refine ⟨_, a, .mk hR hb₁, ?_⟩
-  unfold unshared
-  simp only [update_next, reveal_next hR]
-  refine filter_length_lt _ _ _ (fun x _ hx => ?_) b (List.mem_range.2 (hw.lt_next hb))
-    (by simp [hb, he]) (by simp)
-  by_cases hxb : x = b
-  · subst hxb; simp at hx
-  · rw [update_ne _ _ hxb, hne x hxb] at hx; exact hx
-
-/-- **The sharing closure always exists**: each step shares one more of
-the finitely many blocks. -/
-theorem exposeClosure_exists (roots : List Val) {m : Mem} (hw : MInv m) : ∃ m', ExposeClosure roots m m' := by
-  by_cases hall : ∀ b blk, Reachable m roots b → m.blocks b = some blk → blk.shared = true
-  · exact ⟨m, .done hall⟩
-  · have : ∃ b blk, Reachable m roots b ∧ m.blocks b = some blk ∧ blk.shared = false := by
-      apply Classical.byContradiction; intro hne
-      apply hall; intro b blk hr hb
-      cases he : blk.shared
-      · exact absurd ⟨b, blk, hr, hb, he⟩ hne
-      · rfl
-    obtain ⟨b, blk, hr, hb, he⟩ := this
-    obtain ⟨blk₀, hb₀, hal⟩ := hr.1
-    rw [hb] at hb₀; cases hb₀
-    obtain ⟨m₂, a, hS, hlt⟩ := share_exists hw hb hal he
-    obtain ⟨m', hc⟩ := exposeClosure_exists roots ((share_pres hS) hw).1
-    exact ⟨m', .step (.mk hr hb he hS) hc⟩
-termination_by unshared m
 
 end VerifiedCC.Proof.CStep

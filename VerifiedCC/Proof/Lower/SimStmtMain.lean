@@ -26,10 +26,8 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- **The start of a zero initialisation**: C zero-initialises the
-subobject (`C.Step.initZero`), and the lowered code of the step (the
-subobject's address, `OffR`, and the loop of zero stores, `ZeroL`) runs
-to C's memory (`ZeroRunS`), from every state that runs it before the
-code `rest` and the boundary `B`. -/
+subobject (`C.Step.initZero`); for the lowered code of the step and its
+run see `OffR`, `ZeroL` and `ZeroRunS`. -/
 def ZeroSubH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
@@ -69,13 +67,41 @@ def ZeroRunH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpe
       Inv ps (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
-/-- The zero initialisations: of a subobject, of a whole structure or
-union before its steps, and of a run of adjacent subobjects. -/
+/-- **The start of a string step** (the strings slice): C initialises the
+array from the literal's units (`C.Step.initString`); for the lowered
+code of the step and its run see `StrSt`, `StrFill` and `ZeroRunS`. -/
+def StrH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
+  ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
+    {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
+    ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
+    Inv ps (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) → MemEq m m' →
+    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → strArr? sty.ty = some (kk, N) →
+    StrSt s off (strData (C.unitSize X.E.T kk) units count) n cs n₁ →
+    StrFill s (off + count * C.unitSize X.E.T kk) (C.unitSize X.E.T kk) count N n₁ cf n₂ →
+    ∃ m₂, C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) none
+      (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
+      ∀ code B S K, cfg S K = (cs ++ cf ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
+
+/-- The zero initialisations: of a subobject, the whole-object prefill
+(see `ZeroAggH` and `C.holdsComp`), and of a run of adjacent
+subobjects; and the
+string steps, whose lowering ends in a zero fill when elements remain
+after the copied units (C17 6.7.9p21). -/
 def ZeroH (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
-  ZeroSubH ps us E ∧ ZeroAggH ps us E ∧ ZeroRunH ps us E
+  ZeroSubH ps us E ∧ ZeroAggH ps us E ∧ ZeroRunH ps us E ∧ StrH ps us E
 
 theorem zeroL_atoms {base : Expr .ptr} {es : Nat} {kk n cs n'} (h : ZeroL base es kk n cs n') : Atoms cs := by
   cases h <;> rfl
+
+theorem strSt_atoms {s : SlotId} {off bs n cs n'} (h : StrSt s off bs n cs n') : Atoms cs := by
+  induction h with
+  | nil => exact .nil
+  | cons _ _ ho _ ih => exact ((offR_atoms ho).append (.instr _)).append ih
+
+theorem strFill_atoms {s : SlotId} {o w count N n cs n'} (h : StrFill s o w count N n cs n') : Atoms cs := by
+  cases h with
+  | none => exact .nil
+  | some _ ho hz => exact (offR_atoms ho).append (zeroL_atoms hz)
 
 /-- A silent C step first: what the target step reaches, from any index. -/
 theorem Reach.prepend_step {EM : EMatch} {i i' : Nat} {log : List C.Event} {s₀ s : C.State} {l t'}
@@ -137,8 +163,15 @@ theorem init_case (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM ps u
       refine IH.via_any hS hst ?_ (.stmt hA hX hV (.zeroS hb his' hk hrun (Nat.le_refl _)) hrun.meas_le hstk hd)
         hinv h
       simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
+    | @string _ _ _ _ _ _ _ _ cs _ cf _ hsub hka hst hf =>
+      obtain ⟨m₂, hst', hrun⟩ := hZ.2.2.2 (log := log) hA hX hb hinv hm hsub hka hst hf
+      have hat : Atoms (cs ++ cf) := (strSt_atoms hst).append (strFill_atoms hf)
+      obtain ⟨N, hrun⟩ := hrun _ _ S K (by rw [List.flatMap_cons, hat.seqList] at hc; simpa using hc)
+      refine IH.via_any hS hst' ?_ (.stmt hA hX hV (.zeroS hb his' hk hrun (Nat.le_refl _)) hrun.meas_le hstk hd)
+        hinv h
+      simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
   | @zrun _ _ _ _ _ _ _ _ _ co _ _ cs _ _ _ _ hsub hz hzs ho hzr his' =>
-    obtain ⟨m₂, hpl, hinv₂, hrun⟩ := hZ.2.2 (log := log) hA hX hb hinv hm hsub hz hzs ho hzr
+    obtain ⟨m₂, hpl, hinv₂, hrun⟩ := hZ.2.2.1 (log := log) hA hX hb hinv hm hsub hz hzs ho hzr
     have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
     obtain ⟨N, hrun⟩ := hrun _ _ S K (by rw [List.flatMap_cons, hat.seqList] at hc; simpa using hc)
     refine Reach.prepend_plus hpl (IH ?_ (.stmt hA hX hV (.zeroS hb his' hk hrun (Nat.le_refl _)) hrun.meas_le hstk hd)

@@ -153,8 +153,8 @@ theorem alloc_unplaceable_ub (E : EnvSpec) (m : Mem) :
     simp only [act, bodyFn, fn, Func.slotDecl] at hd
     cases hd
     obtain ⟨pl, hpl, -⟩ := hc
-    have := (hpl m.next _ (by simp [Mem.alloc, Mem.update]; rfl)).2.2.1
-    dsimp only at this; simp only [Mem.addrBound] at this; omega
+    have := (hpl m.next _ (by simp [Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [Mem.addrBound] at this; omega
 
 /-- `free [0]` ends the lifetime of slot 0's live instance and removes it
 from the live instances. -/

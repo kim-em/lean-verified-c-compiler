@@ -39,7 +39,11 @@ def checkPipeline : IO PUnit := do
     if (src.splitOn "#include").length > 1 then continue
     match Lc.LowerTests.parse src with
     | .error e => throw (IO.userError s!"{f.path}: {e}")
-    | .ok p =>
+    | .ok p₀ =>
+      -- Pruned as the driver prunes (`Driver.Frontend`), with an empty
+      -- system-header set: a literal the frontend records but folds away
+      -- (`sizeof "abc"`) is removed.
+      let p := Frontend.Slice.prune (fun _ => false) p₀
       match lower p with
       | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
       | .ok lc =>

@@ -106,8 +106,8 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
       replace hc := hc.1.1
       rw [← Array.foldl_toList] at hm hc
-      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites loc' v.type st)
-        (fun st => (Slice.compInitStep X.P.composites loc' v.type st).rejections)
+      have hms := (foldl_empty (fun acc st => acc ++ Slice.compInitStep X.P.composites v.loc v.type st)
+        (fun st => (Slice.compInitStep X.P.composites v.loc v.type st).rejections)
         (fun _ _ => rej_append _ _) _ _ hm).2
       have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st)
         (fun st => (Slice.checkInitStep loc st).rejections)
