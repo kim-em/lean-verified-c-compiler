@@ -6712,7 +6712,7 @@ on that path it is equivalent.
 | `vis-elf-offset` | Elf | parseSymbols: st_other (and so the visibility) is read from st_info | ElfTests `elf_sym_vis` | not measured |
 | `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
 | `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
-| `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
+| `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have neither a global nor a local definition in the image | ImageTests `visibility_checked` | not measured |
 | `vis-img-byref` | ImageCheck | visProblems: a name made hidden only by a hidden declaration's reference passes (its definition default, or foreign) | ImageTests `visibility_checked` | not measured |
 | `vis-img-calltarget` | ImageCheck | visProblems: a library or reserved name (memset) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-name-dunder` | ImageCheck | reservedName: a name with a leading __ (C17 7.1.3p1: __udivti3) may be hidden | ImageTests `visibility_checked` | not measured |

@@ -2229,24 +2229,29 @@ written, `Driver.VisAttr`, below). What is trusted:
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
   tail call's branch; measured with the executables of tests/visibility)
   is checked, in a dynamically linked executable (a PIE or not), as a
-  localised definition: the ELF reader keeps a local function or object
-  of nonzero size inside its allocated section whose name no other local
-  symbol, no non-local symbol and no dynamic symbol has
-  (`Elf.File.rawSymbols`, the rule PIC PR 4b gave shared objects), and
+  localised definition: the ELF reader keeps a local symbol the
+  candidate rule below admits (`Elf.File.rawSymbols`, the rule PIC PR
+  4a and 4b gave shared objects, extended to dynamically linked
+  executables), and
   the model compares it at our definition's address, with its size and
   type (`LinkCheck.symErrors`), so a local symbol elsewhere is refused.
-  (The full candidate rule: a local function or object of nonzero size
-  inside an ordinary, allocated, non-thread-local section, whose name no
+  (The candidate rule: a local function or object of nonzero size whose
+  ordinary section index names an allocated, non-thread-local section
+  holding it, whose name no
   other local symbol, section and file symbols aside, no non-local symbol
   of `.symtab`, defined or not, and no entry of `.dynsym` has,
   `Elf.File.localCandidate`.) A localised definition must stand for a
   hidden one: in an executable, one the reader keeps for a name our units
   define with the default visibility is refused (`defaultLocalized`: the
-  linker made our default definition local, as a foreign object's hidden
-  reference to it does in a PIE). Any other local-only hidden definition is refused
+  image binds the name locally, which the default visibility does not;
+  the units checked may not be the ones linked, as with `--c-unit`
+  without the original `-fvisibility=hidden`, or the linker made a
+  default definition local, as a foreign object's hidden reference to
+  it does in a PIE). Any other local-only hidden definition is refused
   (`hiddenLocalUnwitnessed`: a static executable, whose locals the
-  reader does not read, or a second local or a dynamic symbol of the
-  name, as a foreign file-scope `static` of it), and in a shared object
+  reader does not read, a second local or a dynamic symbol of the
+  name, as a foreign file-scope `static` of it, or a local symbol the
+  candidate rule does not admit), and in a shared object
   every one, for now (`hiddenLocalized`). A localised definition stands
   only for a hidden definition of ours: in an executable the model takes
   no foreign definition from one (`ImageCheck.modelWith`), so a reference
@@ -3055,7 +3060,8 @@ executable `lean-cc` produces from C is checked, or the build fails.
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
 checked program: once the discard is established (with a retained local
 anchor as the witness that the image's local anchors were not all
-stripped, `-x`; a link that strips only some local symbols is not
+stripped, `-x`, a local symbol of the unit's own definitions not
+counting, since `-x` keeps the linker's localised ones; a link that strips only some local symbols is not
 excluded by it, docs/DRIVER.md), it is named on standard
 output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
 docs/DRIVER.md, *Units the link discarded*). A unit the link kept part

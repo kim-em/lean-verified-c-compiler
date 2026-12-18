@@ -1698,7 +1698,8 @@ def localsExe (syms : List Elf.Symbol) (pie : Bool) (dyn : List Elf.Symbol := []
 /-- **The local definitions of a shared object or a dynamically linked
 executable** (GNU ld's and lld's hidden ones, #245): its loader view's
 symbols are the global ones and each local function or object of nonzero
-size inside its allocated section whose name no other local, no
+size inside its allocated section (`Elf.File.localCandidate` has the full
+rule) whose name no other local, no
 non-local symbol and no dynamic symbol has (`localsSyms`); a static
 executable's are the global ones alone. -/
 theorem shared_locals : True := by

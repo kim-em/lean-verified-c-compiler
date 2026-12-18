@@ -480,15 +480,17 @@ scope (a hosted `-static`, or an effective `-z lazy`: the unchecked-link note) h
 check either, and its symbols' final binding or visibility can differ
 from GCC's (#569). A checked link of hidden code
 needs every hidden definition `GLOBAL HIDDEN` in `.symtab`, or, in a
-dynamically linked executable (a PIE or not), a local function or object
-of its name, of nonzero size inside an allocated, non-thread-local
-section, whose name no other local symbol (section and file symbols
-aside), no non-local symbol and no dynamic symbol has, which the check
-compares at the definition's address (a localised definition;
+dynamically linked executable (a PIE or not), a local symbol of its name
+the ELF reader keeps as a candidate (`Elf.File.localCandidate`: a
+function or object of nonzero size in an allocated, non-thread-local
+section its ordinary index names, whose name no other local symbol,
+section and file symbols aside, no non-local symbol and no dynamic
+symbol has), which the check compares at the definition's address (a localised definition;
 docs/design/LINKING.md, *Symbol visibility*). It refuses a localised one
 in a static executable, beside another symbol of its name, or in a
-shared object, for now, by name, and in an executable a default
-definition of ours made local (`defaultLocalized`). GNU ld 2.41 keeps one global, in the links
+shared object, for now, by name, and in an executable a name our units
+define with the default visibility that the image defines by a local
+symbol the reader kept as a candidate (`defaultLocalized`). GNU ld 2.41 keeps one global, in the links
 measured, in a static non-PIE executable, and in a dynamically linked
 one when no `--export-dynamic`, no export selection and no
 localisation rule naming it (`--export-dynamic-symbol`,
@@ -1661,7 +1663,9 @@ messages, `--print-gc-sections`, come before it).
 A discard is established only with a witness that the image's local
 symbols were not stripped: a unit's local anchor retained in the image
 (every C unit's `.text` anchor is local; a unit the link kept part of
-counts, though it is refused). It shows the link did not strip every
+counts, though it is refused; a local symbol of one of the unit's own
+definitions does not, since `-x` keeps the hidden definitions the
+linker made local, `ImageCheck.localWitness`). It shows the link did not strip every
 local anchor (`-x`); a link that strips some local symbols and not
 others (`-X` drops only temporary ones, which no anchor is) is not
 told apart from one that strips none. Without one (`ld

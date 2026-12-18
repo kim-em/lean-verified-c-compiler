@@ -468,7 +468,11 @@ else fail "checked link $mk: $(head -3 "$out/exe.err")"; fi
 # The host's default kind, PIE or not: checked, and runs.
 if "$cc" -fvcc-require-image-check -fvisibility=hidden "$src/api.c" "$src/lib.c" "$out/foreign.o" \
      -o "$out/exe-dk" 2>"$out/dk.err"; then
-  dk_pie=0; LC_ALL=C readelf -hW "$out/exe-dk" 2>/dev/null | grep -qE 'Type:[[:space:]]+DYN' && dk_pie=1
+  dk_pie=x
+  if LC_ALL=C readelf -hW "$out/exe-dk" > "$out/exe-dk.h" 2>/dev/null; then
+    grep -qE 'Type:[[:space:]]+DYN' "$out/exe-dk.h"; rc=$?
+    if [ "$rc" = 0 ]; then dk_pie=1; elif [ "$rc" = 1 ]; then dk_pie=0; fi
+  fi
   [ "$(runrc "$out/exe-dk")" = 23 ] && [ "$dk_pie" = "$pie_default" ] \
     && pass "checked link of the host's default kind (PIE $pie_default): runs (23)" || fail "checked link of the default kind (PIE default $pie_default, linked PIE $dk_pie)"
 else fail "checked link of the default kind (PIE default $pie_default): $(head -3 "$out/dk.err")"; fi
@@ -527,14 +531,23 @@ else has "'hx' is declared with hidden visibility and referred to, but no C unit
 "$cc" -fvcc-require-image-check -fvisibility=hidden -no-pie -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd" 2>"$out/xd.err" \
   && [ ! -s "$out/xd.err" ] && [ "$(runrc "$out/xd")" = 5 ] && LC_ALL=C readelf -sW "$out/xd" > "$out/xd.s" \
   && [ "$(awk '$8 == "main" || $8 == "helper" { print $8, $5, $6 }' "$out/xd.s" | sort)" = "$(printf 'helper LOCAL DEFAULT\nmain LOCAL DEFAULT')" ] \
-  && LC_ALL=C readelf --dyn-syms -W "$out/xd" > "$out/xd.d" && ! awk '{ print $8 }' "$out/xd.d" | grep -qxE 'main|helper' \
+  && LC_ALL=C readelf --dyn-syms -W "$out/xd" > "$out/xd.d" && awk '{ print $8 }' "$out/xd.d" > "$out/xd.dn" \
+  && { grep -qxE 'main|helper' "$out/xd.dn"; [ $? = 1 ]; } \
   && pass "--export-dynamic, hidden: the definitions GNU ld made local (LOCAL DEFAULT, not in .dynsym) are checked, and it runs (5)" \
   || fail "--export-dynamic, hidden: $(head -3 "$out/xd.err")"
 # A foreign file-scope static of the name of a hidden definition of ours
 # GNU ld made local: two local symbols of the name, so which is ours
 # cannot be told, and the link is refused (hiddenLocalUnwitnessed).
+# The image is linked again without the check to show the two locals and
+# no non-local inner.
 gcc -O0 -c "$src/fstatic.c" -o "$out/fstatic.o" || fail "compile fstatic.c"
-if "$cc" -fvcc-require-image-check -fPIC -fvisibility=hidden -no-pie -Wl,--export-dynamic "$src/picinner.c" "$out/fstatic.o" \
+"$cc" -fPIC -fvisibility=hidden -c "$src/picinner.c" -o "$out/fsx-pi.o" \
+  && gcc -no-pie -Wl,-z,now -Wl,--export-dynamic "$out/fsx-pi.o" "$out/fstatic.o" -o "$out/fsx-raw" \
+  && LC_ALL=C readelf -sW "$out/fsx-raw" > "$out/fsx.s" || fail "fstatic: plain link or readelf"
+fsx_inner=$(awk '$8 == "inner" { print $5 }' "$out/fsx.s" | sort | tr '\n' ' ')
+if [ "$fsx_inner" != "LOCAL LOCAL " ]; then
+  fail "fstatic: the image's inner symbols are not two locals: $fsx_inner"
+elif "$cc" -fvcc-require-image-check -fPIC -fvisibility=hidden -no-pie -Wl,--export-dynamic "$src/picinner.c" "$out/fstatic.o" \
      -o "$out/fsx" 2>"$out/fsx.err"; then
   fail "a localised hidden definition beside a foreign static of its name must be refused"
 else has "our units make inner hidden, and the image defines inner by a local symbol only" < "$out/fsx.err" \
@@ -572,9 +585,12 @@ if "$cc" -fvisibility=hidden -c "$src/api.c" -o "$out/x-api.o" && "$cc" -fvisibi
     && pass "a link with -x (helper kept local, the anchors stripped) is refused" || fail "-x: $(head -3 "$out/x.err")"; fi
 else fail "-x: compile, link or readelf"; fi
 # lld makes every hidden definition local (LOCAL HIDDEN): lean-cc's
-# objects linked by the repository's Lean toolchain's clang with its
-# lld, as Lake links, PIE and eager; --check-image reads them as
-# localised definitions and passes, and the programs run (#245).
+# objects linked on the host by the repository's Lean toolchain's clang
+# with its lld (the linker Lake uses; the links here are host links, not
+# Lake's own, which tests/run.sh's lake area checks), PIE and eager;
+# --check-image reads them as localised definitions and passes, and the
+# programs run (#245). With -x, lld too strips the anchors and keeps the
+# localised definitions, and the link is refused.
 lp=$(cd "$root" && lean --print-prefix 2>/dev/null || true)
 if [ -z "$lp" ] || [ ! -x "$lp/bin/clang" ] || [ ! -x "$lp/bin/ld.lld" ]; then
   echo "SKIP visibility: lld links: no Lean toolchain clang and ld.lld (lean --print-prefix)"
@@ -603,6 +619,13 @@ else
      && "$cc" --check-image="$out/lapi" > "$out/lapi.chk" 2>&1 && [ "$(runrc "$out/lapi")" = 23 ]; then
     pass "api.c and lib.c with the foreign caller, lld PIE: checked, runs (23)"
   else fail "api.c and lib.c, lld PIE: $(head -3 "$out/lapi.chk" 2>/dev/null) $(head -3 "$out/lapi.log" 2>/dev/null)"; fi
+  if lldlink "$out/lx" -Wl,-x "$out/lapi.o" "$out/llib.o" "$out/foreign.o" && LC_ALL=C readelf -sW "$out/lx" > "$out/lx.s"; then
+    if [ "$(awk '$8 == "helper" { print $5 }' "$out/lx.s")" != LOCAL ] || has -F '__vcc_text.' < "$out/lx.s"; then
+      fail "lld -x: helper is not kept local, or a tagged anchor is left"
+    elif "$cc" --check-image="$out/lx" > "$out/lx.err" 2>&1; then fail "an lld link with -x must be refused"
+    else has "whether the link discarded" < "$out/lx.err" \
+      && pass "an lld link with -x (helper kept local, the anchors stripped) is refused" || fail "lld -x: $(head -3 "$out/lx.err")"; fi
+  else fail "lld -x: link or readelf: $(head -3 "$out/lx.log" 2>/dev/null)"; fi
 fi
 if "$cc" -fvcc-require-image-check -no-pie -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd2" 2>"$out/xd2.err"; then
   fail "--export-dynamic: a default definition exported must be refused"
@@ -644,8 +667,9 @@ else has "has visibility 2 in the image, not 0" < "$out/sepd.err" \
 # The same, on an image whose hidden definitions GNU ld made local
 # (--export-dynamic, a dynamically linked non-PIE): checked from the C
 # units with the flag, and refused without it, where the localised main
-# and helper would stand for default definitions (defaultLocalized,
-# round 1 of PR #677).
+# would stand for a default definition (defaultLocalized, round 1 of PR
+# #677; only main depends on the flag, lib.c's helper is hidden in the
+# source).
 "$cc" -fvisibility=hidden -c "$src/hidmain.c" -o "$out/sxl-main.o" && "$cc" -fvisibility=hidden -c "$src/lib.c" -o "$out/sxl-lib.o" \
   && gcc -no-pie -Wl,-z,now -Wl,--export-dynamic "$out/sxl-main.o" "$out/sxl-lib.o" -o "$out/sxl" \
   && LC_ALL=C readelf -sW "$out/sxl" > "$out/sxl.s" || fail "localised separate link"

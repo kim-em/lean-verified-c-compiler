@@ -288,14 +288,17 @@ inductive Problem where
   its address (`hiddenLocalUnwitnessed` otherwise). -/
   | hiddenLocalized (name : Label)
   /-- A name one of our units makes hidden is defined in an executable by
-  a local symbol only (the linker made it local: GNU ld 2.41 under
-  `--export-dynamic`, or in a position-independent executable for a
-  symbol an `R_X86_64_PLT32` relocation refers to; lld always), and the
+  a local symbol only (the linker made it local: GNU ld 2.41, in a
+  dynamically linked executable, under `--export-dynamic`, or in a
+  position-independent executable for a symbol an `R_X86_64_PLT32`
+  relocation refers to; lld always), and the
   reader did not keep it as a localised definition: the image is
   statically linked (`dynamic` false: the reader reads localised
   definitions of dynamically linked files only), or the local symbol is
-  not a local function or object of nonzero size inside an ordinary, allocated,
-  non-thread-local section, whose name no other local symbol (section
+  not a local function or object of nonzero size whose section index is
+  an ordinary one (not `SHN_UNDEF` or a reserved index such as `SHN_ABS`)
+  naming an allocated, non-thread-local section holding all of it, whose
+  name no other local symbol (section
   and file symbols aside), no non-local symbol of `.symtab`, defined or
   not, and no entry of `.dynsym` has (`Elf.File.localCandidate`,
   `Elf.File.rawSymbols`). A localised definition the reader keeps is
@@ -304,12 +307,16 @@ inductive Problem where
   | hiddenLocalUnwitnessed (name : Label) (dynamic : Bool)
   /-- A name one of our units defines with the default visibility, and
   makes hidden nowhere, is defined in an executable by a local symbol
-  only, which the reader keeps as a localised definition: the linker made
-  our default definition local (a foreign object's hidden reference to
-  it, merged to the most constraining visibility, or a localisation rule
-  naming it), so its final binding is not the one the program and the
-  flags give it. In a shared object, such a definition is not compared
-  (round 12 of PR #469). -/
+  only, which the reader keeps as a localised definition: the image's
+  binding of the name is not the one our units give it. The check
+  observes the two facts, not the visibility of the definition the
+  linker was given: the definition may have been default and made local
+  (a foreign object's hidden reference to it, merged to the most
+  constraining visibility, or a localisation rule naming it), or hidden,
+  where the units checked are not the ones linked (`--c-unit` without
+  the original visibility options, as `-fvisibility=hidden`). In a
+  shared object, such a definition is not compared (round 12 of PR
+  #469). -/
   | defaultLocalized (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
@@ -457,9 +464,9 @@ instance : ToString Problem where
     | .hiddenLocalUnwitnessed n false =>
       s!"our units make {n} hidden, and the statically linked image defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local, as lld does), which the check does not read in a statically linked image (issue #245): link with GNU ld, which keeps hidden definitions global in a static non-PIE link, or link dynamically"
     | .hiddenLocalUnwitnessed n true =>
-      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local), which the check cannot show to be ours: another local symbol (not a section or file symbol), a non-local symbol of .symtab or a dynamic symbol has the name {n}, or the symbol is not a function or object of nonzero size inside an allocated, non-thread-local section (issue #245): rename the other symbol of the name {n}"
+      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local), which the check cannot show to be ours (issue #245): either another local symbol (not a section or file symbol), a non-local symbol of .symtab or a dynamic symbol has the name {n}, and renaming one of them lets the check read ours; or the local symbol is not a definition the check reads (a function or object of nonzero size, in an ordinary section index naming an allocated, non-thread-local section that holds it)"
     | .defaultLocalized n =>
-      s!"our units define {n} with the default visibility, and the executable defines {n} by a local symbol only (STB_LOCAL in .symtab): the linker made our default definition local, as a foreign object's hidden reference to {n} or a localisation rule naming it does (issue #245): drop the foreign hidden declaration of {n} or the rule, or make {n} hidden in our units too"
+      s!"our units define {n} with the default visibility, and the executable defines {n} by a local symbol only (STB_LOCAL in .symtab), a binding the default visibility does not give it (issue #245): with --c-unit, check with the visibility options the units were compiled with (-fvisibility=hidden, say); if they already match, the linker made the default definition local, as a foreign object's hidden reference to {n} or a localisation rule naming it does: drop the foreign hidden declaration or the rule, or make {n} hidden in our units too"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -612,8 +619,10 @@ so that a unit whose local anchors are gone was discarded. A unit the
 link kept part of witnesses it too (it is refused all the same); a
 discarded unit has no anchor in the image. An anchor that is a name the
 unit defines is no witness, even when the image has it as a local
-symbol: the linker makes a hidden definition local (GNU ld in a PIE or
-under `--export-dynamic`, lld always), and `-x`, which strips the input
+symbol: the linker makes a hidden definition local (GNU ld, in a
+dynamically linked executable, in a PIE for one an `R_X86_64_PLT32`
+relocation refers to and under `--export-dynamic`; lld always), and
+`-x`, which strips the input
 objects' local symbols, keeps such a localised definition (GNU ld 2.41
 and lld, measured; #245). -/
 def localWitness (ix : SymIndex) (u : CompiledUnit) : Bool :=
@@ -1013,10 +1022,8 @@ library function); a default definition of ours missing from the image
 is `LinkCheck.symErrors`'s, not this check's. A hidden definition
 is `GLOBAL HIDDEN` in `.symtab`, or, in a dynamically linked executable,
 a local symbol the reader keeps as a localised definition
-(`localised`: `Elf.File.rawSymbols`, a function or object of nonzero
-size inside its allocated section whose name no other local symbol, no
-non-local symbol and no dynamic symbol has, section and file symbols
-aside), which `LinkCheck.symErrors`
+(`localised`: one `Elf.File.localCandidate` admits and
+`Elf.File.rawSymbols` keeps: its exact rule is there), which `LinkCheck.symErrors`
 compares at the model's address with the model's size and type (GNU ld
 2.41 keeps a hidden definition global in the links measured, in a static
 non-PIE executable, in a dynamically linked non-PIE one without

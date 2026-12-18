@@ -225,13 +225,14 @@ version script's `local:`) makes it `LOCAL DEFAULT` in a dynamically
 linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
 under all three, measured with GNU ld 2.41);
 what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`, or,
-in a dynamically linked executable, a localised one: a local function or
-object of nonzero size inside an ordinary, allocated, non-thread-local
-section, whose name no other local symbol (section and file symbols
-aside), no non-local symbol of `.symtab`, defined or not, and no entry
-of `.dynsym` has, which the
-ELF reader keeps (`Elf.File.rawSymbols`, PIC PR 4b's rule for shared
-objects, extended to dynamically linked executables by #245's second
+in a dynamically linked executable, a localised one: a local symbol the
+ELF reader keeps as a candidate (`Elf.File.localCandidate`: a function
+or object of nonzero size whose ordinary section index names an
+allocated, non-thread-local section holding it, whose name no other
+local symbol, section and file symbols aside, no non-local symbol of
+`.symtab`, defined or not, and no entry of `.dynsym` has;
+`Elf.File.rawSymbols`, the existing shared-object rule of PIC PR 4a and
+4b, extended to dynamically linked executables by #245's second
 part) and the model compares at our definition's address, with its size
 and type (`LinkCheck.symErrors`). No static of ours has the name, since
 our internal symbols carry the unit tag; a foreign file-scope `static`
@@ -240,8 +241,11 @@ of it makes two locals of the name, and the link is refused
 executable, whose locals the reader does not read. A localised
 definition stands only for one of our hidden definitions: in an
 executable, one standing for a name our units define with the default
-visibility is refused (`defaultLocalized`: the linker made our default
-definition local, as a foreign hidden reference does in a PIE), and the
+visibility is refused (`defaultLocalized`: the image binds the name
+locally, which the default visibility does not; the units checked may
+not be the ones linked, as `--c-unit` without the original
+`-fvisibility=hidden`, or the linker made a default definition local,
+as a foreign hidden reference does in a PIE), and the
 model takes no foreign definition from one, so that a
 reference of ours does not bind to a foreign `static` with a unique
 name. A shared object's localised hidden definitions are refused for
@@ -378,9 +382,9 @@ environment.
 ## The linked-image check (PLAN.md, *Testing*, item 6)
 
 `check L R` compares a produced image `R` (`RawImage`: allocated
-sections with flags and bytes, global and weak symbols and the local
-definitions a shared object or a dynamically linked executable has made
-of external ones, as an ELF reader gives them, `Elf.File.rawSymbols`)
+sections with flags and bytes, global and weak symbols and, in a shared object or a dynamically linked
+executable, the local symbols that qualify as candidates,
+`Elf.File.localCandidate`, as an ELF reader gives them, `Elf.File.rawSymbols`)
 with the model:
 
 * **sections**: no overlap, no writable-and-executable section, no data

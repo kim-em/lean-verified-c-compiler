@@ -1709,7 +1709,11 @@ Each PR is reported before it starts.
    model symbol missing; it now keeps a shared object's qualifying
    locals (`Elf.File.localCandidate`), and since #245's second part a
    dynamically linked executable's too, where the model takes no foreign
-   definition from one (`ImageCheck.modelWith`). The shared profile therefore validates localised
+   definition from one (`ImageCheck.modelWith`). Keeping one is reader
+   intake, not acceptance: the full check still refuses a shared
+   object's localised hidden definition, for now (`hiddenLocalized`),
+   and accepts a localised one in an executable only for a hidden
+   definition of ours. The shared profile therefore validates localised
    definitions separately from the dynamic exports. A model symbol of
    ours that is not in `.dynsym` must be a `.symtab` definition, local
    or global, under its own name, at its checked address, in our

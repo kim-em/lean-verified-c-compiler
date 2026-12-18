@@ -18306,7 +18306,7 @@ MUTATIONS += [
                  "let want := Elf.STV_DEFAULT")],
          test=(IMGTESTS, "visibility_checked")),
     dict(id="vis-img-undefined",
-         what="visProblems: a symbol our units make hidden may have no global definition in the image",
+         what="visProblems: a symbol our units make hidden may have neither a global nor a local definition in the image",
          file=IMGCHECK,
          hunks=[("        else some (.hiddenLocalUnwitnessed l dynamic)\n      else some (.hiddenUndefined l)\n",
                  "        else some (.hiddenLocalUnwitnessed l dynamic)\n      else none\n")],

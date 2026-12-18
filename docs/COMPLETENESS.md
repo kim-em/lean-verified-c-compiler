@@ -421,11 +421,13 @@ unit without `-fvisibility=hidden`.
 **Refused: a hidden definition the linker made local, outside a
 dynamically linked executable or beside another symbol of its name**
 (#245, `ImageCheck.hiddenLocalUnwitnessed` and `hiddenLocalized`). GNU
-ld makes a hidden definition local in a PIE when an `R_X86_64_PLT32`
-relocation refers to it and under `--export-dynamic`; lld always does.
+ld makes a hidden definition local, in a dynamically linked executable,
+in a PIE when an `R_X86_64_PLT32` relocation refers to it and under
+`--export-dynamic`; lld always does.
 In a dynamically linked executable the image check reads such a local
 symbol as our definition when it is a function or object of nonzero
-size inside an ordinary, allocated, non-thread-local section and no
+size whose ordinary section index names an allocated, non-thread-local
+section holding it and no
 other local symbol (section and file symbols aside), no non-local symbol
 of `.symtab` and no entry of `.dynsym` has its name, and compares it at
 our definition's address (`Elf.File.localCandidate`, `rawSymbols`). It
@@ -437,10 +439,17 @@ refuses:
 - one beside another symbol of its name, such as a foreign object's
   file-scope `static` of it (tests/visibility's `fstatic.c` with
   `picinner.c`; workaround: rename one of them);
+- a local symbol of the name the rule does not admit (of zero size, not
+  a function or object, in a thread-local or unallocated section, or of
+  a reserved section index such as `SHN_ABS`);
 - in a shared object, every localised hidden definition, for now
   (`hiddenLocalized`; the shared-object slice after PIC PR 5);
-- in an executable, a default definition of ours the linker made local
-  (`defaultLocalized`), as GNU ld does in a PIE to `api` when a foreign
+- in an executable, a name our units define with the default
+  visibility that the image defines by a local symbol the reader kept as
+  a candidate (`defaultLocalized`): with `--c-unit`, units checked
+  without the visibility options they were compiled with (check with
+  them, `-fvisibility=hidden` say), or a default definition the linker
+  made local, as GNU ld does in a PIE to `api` when a foreign
   object declares it hidden and calls it (tests/visibility's `hider.c`;
   workaround: drop the foreign hidden declaration, or make the name
   hidden in our units too).
@@ -452,7 +461,9 @@ definitions the linker made local (GNU ld 2.41 and lld, measured). The
 check cannot tell such a link from one that discarded our units, and a
 localised definition is no witness that the labels were not stripped
 (`ImageCheck.localWitness`), so it refuses (`allDiscarded`,
-`discardUnwitnessed` or `discardDefined`; tests/visibility). Workaround:
+`discardUnwitnessed` or `discardDefined` from the driver's link, and
+`anchorMissing` from `--c-unit` or `--unit` against a `-x` image;
+tests/visibility). Workaround:
 link without `-x`, or with `-X`, which keeps them.
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
