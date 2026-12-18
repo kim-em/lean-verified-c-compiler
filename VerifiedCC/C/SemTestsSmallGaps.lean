@@ -496,8 +496,8 @@ theorem intPtrAdd_step :
     ∃ m', Red ctxA (ipaR (.blk 0 4)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
   refine ⟨_, .intPtrAdd (x := 0) (c := .bool) (al := 1) (b := 0) (off := 0) (m₁ := ptrObj.commit (.blk 0 0) true)
     (m₂ := (ptrObj.commit (.blk 0 0) true).commitAdd (.blk 0 4) ((0 : Int) * ((4 : Nat) : Int))) rfl rfl (compoundNC_nil_right _ _)
-    (.mk (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
-      (.bool (exposeInts _ [0]) rfl (by decide)))
+    (.ofLoad (.mk (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
+      (.bool (exposeInts _ [0]) rfl (by decide))) (by simp))
     (.blk (blk := B0) rfl rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
     (.mk (blk := B0) (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
       (Nat.one_dvd _))) rfl rfl rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
@@ -525,8 +525,8 @@ theorem intPtrAdd_long :
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
     rfl rfl (compoundNC_nil_right _ _)
-  · exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
-      (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)
+  · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+      (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
@@ -538,6 +538,98 @@ theorem intPtrAdd_long :
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+
+def ucIQT : QualType := .mk (.int .uchar) {} none
+def cVar : Ast.Expr := .mk (.var (.local "c")) ucIQT .lvalue default
+
+/-- Two bytes at address 16: `c` (offset 0, never written, not
+`register`-like) and the `char` it is added to (offset 1). -/
+def cBlk : Block := blk0 2 1 (.object true) .unit (some 16) true .undef
+def cObj : Mem := mem1 cBlk
+/-- `cObj` once `c`'s byte is picked as 0. -/
+def cBlk0 : Block := Mem.setBytes cBlk 0 [.int 0]
+def cObj0 : Mem := cObj.update 0 cBlk0
+def cObj0' : Mem := cObj0.update 0 { cBlk0 with exposed := true }
+
+/-- **GNU `c += a` on a never-written `unsigned char c` steps from the
+picked byte** (`Red.intPtrAdd`, whose read is `Mem.LoadV`): picked as 0,
+`a + 0` is at 17, which an `unsigned char` holds, and `c` becomes 17
+(GNU's `c = (unsigned char)(c + a)`; other picks may put the pointer out
+of its object, 6.5.6p8, `intPtrAdd_char_picked_ub`). -/
+theorem intPtrAdd_char_pick :
+    ∃ m', Red ctxA (.op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []])
+      cObj (.val (.int 17) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
+  apply Exists.intro
+  apply Red.intPtrAdd (x := 0) (c := .int 1 false) (al := 1) (b := 0) (off := 0) (m₁ := cObj0) (q' := .blk 0 1)
+    rfl rfl (compoundNC_nil_right _ _)
+  · exact .char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
+  · exact .blk (blk := cBlk0) rfl rfl rfl (by decide) (by decide) (by decide)
+  · show Conv T _ cObj0 .pointerToInt ptrTy.ty ucIQT.ty (.ptr (.blk 0 1)) cObj0' (.int 17)
+    refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl ?_ ?_ ?_
+    · exact ⟨_, rfl, rfl⟩
+    · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
+    · decide
+  · exact .mk (m := cObj0') (blk := { cBlk0 with exposed := true })
+      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+  · unfold WriteClash Touch.Same
+    decide
+  · intro _ _ h h'; cases h; cases h'
+
+/-- `cObj` once `c`'s byte is picked as 2. -/
+def cBlk2 : Block := Mem.setBytes cBlk 0 [.int 2]
+def cObj2 : Mem := cObj.update 0 cBlk2
+
+def cpaR : RExpr := .op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []]
+
+/-- With `c` picked as 2, `a + 2` is at offset 3 of a two-byte object,
+beyond even one past its end (6.5.6p8): no step. -/
+theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
+  have hg : Mem.getBytes cBlk2 0 (Chunk.int 1 false).size = [.int 2] := by
+    simp [Mem.getBytes, cBlk2, Mem.setBytes, Chunk.size]
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | intPtrAdd _ hacc _ hl hpa =>
+    have : accessOf ctxA.L.target cVar.ty = some (.int 1 false, 1) := rfl
+    rw [this] at hacc; cases hacc
+    have hx : ∀ {b off m₁ v}, cObj2.Load (.int 1 false) 1 (.blk 0 0) b off m₁ v → m₁ = cObj2 ∧ v = .int 2 := by
+      intro b off m₁ v hl
+      cases hl with
+      | mk hr hb hd =>
+        cases hr
+        simp only [cObj2, Mem.update, cObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        cases hd with
+        | int he hi =>
+          rw [hg] at he hi
+          cases he with
+          | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi; subst hi; exact ⟨rfl, by decide⟩
+        | indet _ _ he hi =>
+          rw [hg] at he hi
+          cases he with
+          | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi
+    cases hl with
+    | other hc _ => exact absurd rfl (hc false)
+    | char hc =>
+      cases hc with
+      | pick hl _ _ _ => cases (hx hl).2
+      | load hl _ =>
+        obtain ⟨rfl, hv⟩ := hx hl
+        cases hv
+        cases hpa with
+        | blk hb _ _ _ _ hle =>
+          simp only [cObj2, Mem.update, cObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+          simp [cBlk2, Mem.setBytes, cBlk, blk0] at hle
+
+/-- **...so the GNU `c += a` is undefined on the original memory**
+(`RedUB.picked`): the execution that picks 2 has no step. -/
+theorem intPtrAdd_char_picked_ub : RedUB ctxA cpaR cObj :=
+  .picked (x := 2) .refl ⟨_, _, false, 1, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
+    (.mk rfl rfl rfl rfl) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
+    cpaR_no_step_at2
 
 /-- `long i = 1; i += g(i = 1);` with `g` returning an `int *` to offset
 8 of the object: the argument's write of `i` was settled by the call
@@ -552,8 +644,8 @@ theorem intPtrAdd_after_call :
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
     rfl rfl ⟨noConflict_nil_left _, by rintro ⟨x, -, y, hy, -⟩; simp at hy⟩
-  · exact .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
-      (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)
+  · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+      (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
     refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
@@ -582,6 +674,8 @@ theorem intPtrAdd_oob_ub :
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc _ hl hpa =>
     cases hacc
+    cases hl with
+    | other _ hl =>
     cases hl with
     | mk hr hb hd =>
       cases hr with
@@ -626,6 +720,8 @@ theorem intPtrAdd_int_high_ub :
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc _ hl hpa hc =>
     cases hacc
+    cases hl with
+    | other _ hl =>
     cases hl with
     | mk hr hb hd =>
       cases hr with
@@ -676,6 +772,8 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
   | intPtrAdd _ hacc hnc hl =>
     cases hacc
     cases hl with
+    | other _ hl =>
+    cases hl with
     | mk hr =>
       cases hr with
       | blk hb' =>
@@ -722,6 +820,7 @@ theorem intPtrAdd_dead_ub (p : Ptr) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ _ _ hl =>
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr =>
       cases hr with

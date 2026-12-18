@@ -16,7 +16,7 @@ No other verified C compiler is run, read or shown (decision 47).
 
 | File | Does |
 |---|---|
-| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
+| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `wc.input` is the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
@@ -80,9 +80,13 @@ These *host runtimes* are measured on the collection host (a GitHub
 runner, or a local machine), not under the benchmark protocol: they are
 indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
-levels. The inputs of two classics, `fib.c` and `hanoi.c` (`FIB_MAX`,
-`DISCS` in `programs.toml`), are sized for runs of about 0.2 s or more
-at gcc `-O1`; each of the two rejects a value outside its range with `_Static_assert`: the override is
+levels. Two classics, `fib` and `hanoi`, are also `bench/run.py`
+workloads (`docs/BENCHMARKS.md`; outside the targets' suite), so their
+rows name the workload (`bench`) and take its build, `FIB_MAX` and
+`DISCS` included, from `bench/run.py`, and are still run and checked as
+classics (`run`); their inputs are sized for runs of about 0.5 s at gcc
+`-O1` on the pinned machine, so they also get protocol runtimes and code
+sizes (*Runtime and code size*). Each of the two rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and

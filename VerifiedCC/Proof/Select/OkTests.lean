@@ -60,7 +60,7 @@ theorem ret_nested_flt_refused :
 
 /-- `double d = *p; *p = d;` (slot 0) passes. -/
 theorem flt_load_store_accepted :
-    FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8),
+    FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 false),
       .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
 
 /-- `long`, the INTEGER-class type of the tests, and `double`. -/

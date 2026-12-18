@@ -1,5 +1,6 @@
 """Mutation checks of the trusted code's regression tests (PLAN.md,
-*Validation*: mutation testing of the semantics and the target lifting).
+*Testing*, item 10: mutation testing of the semantics and the target
+lifting).
 
 Each mutation is a small textual change to a definition of trusted code
 (`trusted`: the specification, `VerifiedCCSpec/`, with the pinned
@@ -18,28 +19,58 @@ test's module, and reports
   definition has changed; update the mutation; normally refused as a
   setup error before the mutants run, see hunk_errors, which
   tests/mutation_check_test.py also runs on every mutation);
+* `ENVCHANGED` the build fails inside the named test, but a module
+  between the mutated one and the test gives the parser or elaborator
+  something else than in the baseline (an entry or constant added or
+  removed, an import's flags changed), or its code reaches something
+  else, or code it already reached is now different (its hash;
+  env_recheck);
+* `ENVFAIL`  that check could not be run on the mutant's build;
 * `COPYFAIL` the scratch copy could not be made of private files (see
-  copy_private);
-* `NOSPAN`   the named test's span cannot be determined (see decl_span;
-  normally refused as a setup error before the mutants run);
-* `NOTEST`   the file cannot be read, or a scan of it that completes finds
-  the named test declared nowhere (likewise normally a setup error).
+  copy_private).
 
 The copies never share files with the working tree or each other:
 symlinks (e.g. a `.lake/build` pointing at a shared cache) are copied
 through as real files, so no mutant's build writes outside its scratch
 directory; a dangling or cyclic symlink is refused (exit 2).
 
-A test's span (decl_span) runs from its declaration to the next line that
-starts a top-level command: any non-continuation line in column 0, or an
-indented line starting with a command-only keyword (Lean ignores
-indentation between commands). A named test that is missing, declared
-twice, or whose span contains an indented line that may or may not start
-a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`), whose file
-cannot be read or is not UTF-8, or whose file holds a form the scan
-refuses (see refused_form) or gets a span other than main's parser where
-the scan is unsure (see decl_span_lines) is a setup error (exit 2) before
-any mutant is built.
+A test's range is Lean's own: the half-open range its module's .ilean
+records for the declaration (decl_range), read after the baseline
+build, which rebuilds the named tests' modules from their current text
+(drop_test_metadata), and used for the mutant's build too. That holds
+when the mutant parses the test's file as the baseline did, which these
+checked restrictions keep, within the limits docs/design/MUTATIONS.md
+records (code of the mutated module run at elaboration time, #507; a
+change in which scoped syntax is active, #497): a mutation may not
+change its named test's own file (a setup error before the build), and
+no parser, macro, elaborator or initializer of the mutated module, or of
+a repository module between it and the test (a pinned package's are not
+checked), may reach the mutated module, nor may the test's own module
+declare syntax, nor may its closure hold compiled parser code outside
+Lean's own modules or add or expand a command outside them, and the
+mutated module must be in the test's import closure, and the test's file
+may hold no dynamic quotation ``` `(p| ...) ``` (quotation_errors; env_errors, a setup error after the build; env_recheck
+for each KILLED mutant; and, on the merge path, no line holding
+`run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
+`run_tac` is outside this, issue #507).
+An error in the test's file makes a candidate kill if it starts inside
+that range, by line and column (env_recheck then makes it KILLED,
+ENVCHANGED or ENVFAIL); an error in another file never counts.
+Before the build, a named test file that cannot be read or is not UTF-8
+is a setup error (quotation_errors reads it). After a baseline build
+that passes, a named test with no recorded range or more than one
+candidate, whose file cannot be read (it has gone since), or whose ilean
+is missing, malformed, of another version than ILEAN_VERSION or fails
+the source checks (a stale one) is a setup error (exit 2), before any
+mutant is built. A named-test file that Lean cannot parse fails the
+baseline build (exit 1) if setup reaches the build. Before the build, a
+path not in normal form, a named-test file that is not an existing
+`.lean` source of its module or in no library of lakefile.toml, a
+mutation of its test's own file, a stale hunk (or one replacing the
+empty text) in a repository file, a repository mutation target holding a CR, or
+a named test's earlier ilean or trace that cannot be removed stops the
+run (exit 2). After the build, a package's hunks (a stale one, or its
+file holding a CR) and env_errors are checked (exit 2).
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -56,7 +87,7 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 docs/design/MUTATIONS.md.
 """
 import fcntl
-import hashlib
+import json
 import os
 import re
 import shutil
@@ -64,6 +95,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -1325,8 +1357,8 @@ MUTATIONS += [
          what="Red.compound: the read of the left operand is not in the conflict check "
               "(x += (x = 3, 4) is defined)",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      NoConflict [f₁, f₂] → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      NoConflict [f₁, f₂] → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_R2, "compound_read_conflict_ub")),
     dict(id="c-r2-ptrcompound-read",
          what="Red.ptrCompound: the read of the left operand is not in the conflict check",
@@ -1531,28 +1563,11 @@ MUTATIONS += [
 OPEN = "VerifiedCCSpec/Target/X64/Open.lean"
 OPEN_TESTS = "VerifiedCC/Target/OpenTests.lean"
 MUTATIONS += [
-    dict(id="open-arg-width",
-         what="abiOf: an ABI value is not the register's low bits (it is taken from bit 32 on)",
-         file=OPEN,
-         hunks=[("def abiOf (w : Nat) (r : BitVec 64) : AbiVal := .mk w (r.setWidth w)",
-                 "def abiOf (w : Nat) (r : BitVec 64) : AbiVal := .mk w ((r >>> 32).setWidth w)")],
-         test=(OPEN_TESTS, "argVals_low_bits")),
-    dict(id="open-extcall-width",
-         what="Step.extCall: every argument is passed as 64 bits, whatever the callee's signature",
-         file=OPEN,
-         hunks=[("(some (.extCall g (argVals sig.args s.data)))",
-                 "(some (.extCall g (argVals (sig.args.map fun _ => .int 64) s.data)))")],
-         test=(OPEN_TESTS, "extCall_widths")),
-    dict(id="open-ret-width",
-         what="Step.extRet: the result is all of rax, also for a void function",
-         file=OPEN,
-         hunks=[("(some (.extRet (retVal w d') ops))", "(some (.extRet (retVal (some (.int 64)) d') ops))")],
-         test=(OPEN_TESTS, "extRet_void")),
     dict(id="open-retout-anywhere",
          what="Step.retOut: the unit returns to the environment at any address, not at the return address of the call in",
          file=OPEN,
-         hunks=[("  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs",
-                 "  | retOut {s sv ra w ctl h} : sv.Holds s.data.regs")],
+         hunks=[("  | retOut {s sv ra ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
+                 "  | retOut {s sv ra ctl h} : True → sv.Holds s.data.regs → s.data.df = false →")],
          test=(OPEN_TESTS, "retOut_only_at_ra")),
     dict(id="open-callin-ra",
          what="Step.callIn: the environment's return address need not be in foreign code",
@@ -1561,9 +1576,10 @@ MUTATIONS += [
                  "      load64 m' d'.regs.rsp.toNat = some ra →")],
          test=(OPEN_TESTS, "callIn_foreign_ra")),
     dict(id="open-intercept-ra",
-         what="Intercepted: the return address of the innermost call in is not intercepted, so the unit may execute there",
+         what="InnerRet: the return address of the innermost call in is not intercepted, so the unit may execute there",
          file=OPEN,
-         hunks=[("    ∃ sv ra w ctl', ctl = .env sv ra w :: ctl' ∧ pc.toBitVec = ra", "    False")],
+         hunks=[("  ∃ sv ra ctl', ctl = .env sv ra :: ctl' ∧ pc.toBitVec = ra",
+                 "  False")],
          test=(OPEN_TESTS, "ra_intercepted")),
     dict(id="open-alloc-unmapped",
          what="Ops.alloc: the environment may allocate unmapped bytes",
@@ -1608,42 +1624,37 @@ MUTATIONS += [
     dict(id="open-idle-any",
          what="Step.envIdle: the environment steps silently also when no external call is pending",
          file=OPEN,
-         hunks=[("  | envIdle {s g sv ra w ctl h} :\n      Step I (.wait s (.ext g sv ra w :: ctl) h) none (.wait s (.ext g sv ra w :: ctl) h)",
+         hunks=[("  | envIdle {s sv ra dest ctl h} :\n      Step I (.wait s (.ext sv ra dest :: ctl) h) none (.wait s (.ext sv ra dest :: ctl) h)",
                  "  | envIdle {s ctl h} :\n      Step I (.wait s ctl h) none (.wait s ctl h)")],
          test=(OPEN_TESTS, "idle_needs_pending")),
     dict(id="open-boot-name",
          what="CStep.boot: the startup call's event is at address 0, not at main's address",
          file=OPEN,
-         hunks=[("Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat [] []))", "Step I (init s₀) (some (.callIn 0 [] []))")],
+         hunks=[("Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d top [])) (.run s [.env sv ra] h)",
+                 "Step I (init s₀) (some (.callIn 0 d top [])) (.run s [.env sv ra] h)")],
          test=(OPEN_TESTS, "boot_calls_main")),
     dict(id="open-mainret",
-         what="CStep.mainRet: the return of main is a return event, not a call of exit",
+         what="CStep.mainRet: the exit status is taken from rdi, not from main's result in eax",
          file=OPEN,
-         hunks=[('      CStep I (.run t) (some (.extCall "exit" [r])) (.run (.wait s [exitCtl s] h))',
-                 '      CStep I (.run t) (some (.retOut (some r) sn)) (.run (.wait s [exitCtl s] h))')],
+         hunks=[("(some (.mainExit (d.regs.rax.toBitVec.setWidth 32)))",
+                 "(some (.mainExit (d.regs.rdi.toBitVec.setWidth 32)))")],
          test=(OPEN_TESTS, "mainRet_exits")),
     dict(id="open-exit-returns",
          what="CStep.step: a call of exit may return",
          file=OPEN,
-         hunks=[('      (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →\n',
-                 '      True →\n')],
+         hunks=[("      (∀ d ops s sv ra dest ctl h, l = some (.extRet d ops) → NoReturn I dest →\n        t ≠ .wait s (.ext sv ra dest :: ctl) h) →\n",
+                 "      True →\n")],
          test=(OPEN_TESTS, "exit_never_returns")),
     dict(id="open-foreign-code",
          what="image: the foreign code is every text piece, our units' included",
          file=OPEN,
          hunks=[("(L.pieces.filter fun p => p.foreign && p.kind == .text)", "(L.pieces.filter fun p => p.kind == .text)")],
          test=(OPEN_TESTS, "fixture_open_image")),
-    dict(id="open-local-label",
-         what="entriesOf: a static function's entry is at its bare name, not its unit-qualified label",
-         file=OPEN,
-         hunks=[("{ label := if f.linkage == .external then f.symbol else localLabel tag f.symbol, name := f.symbol, sig }",
-                 "{ label := f.symbol, name := f.symbol, sig }")],
-         test=(OPEN_TESTS, "iface_two_units")),
     dict(id="open-ext-defined",
-         what="extOf: a function another unit defines is foreign",
+         what="extNamesOf: a function another unit defines is foreign",
          file=OPEN,
-         hunks=[("    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&",
-                 "    if f.linkage == .external && f.type.prototyped && !f.type.variadic &&")],
+         hunks=[("    if f.linkage == .external && (S.funDefs ⟨none, f.symbol⟩).isEmpty && (C.usedSyms P).contains f.symbol then",
+                 "    if f.linkage == .external && (C.usedSyms P).contains f.symbol then")],
          test=(OPEN_TESTS, "iface_two_units")),
     dict(id="open-output-writes",
          what="Ops.output: an output operation writes its byte into memory at the descriptor's address",
@@ -1666,28 +1677,20 @@ MUTATIONS += [
     dict(id="open-envstep-any",
          what="Step.envStep: the environment makes operations and keeps control also with no external call pending",
          file=OPEN,
-         hunks=[("  | envStep {s g sv ra w ctl h ops m' h'} : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →\n"
-                 "      Step I (.wait s (.ext g sv ra w :: ctl) h) (some (.envStep ops))\n"
-                 "        (.wait { s with data := { s.data with dmem := m' } } (.ext g sv ra w :: ctl) h')",
-                 "  | envStep {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →\n"
-                 "      Step I (.wait s ctl h) (some (.envStep ops))\n"
-                 "        (.wait { s with data := { s.data with dmem := m' } } ctl h')")],
+         hunks=[("  | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (sv.rsp.toNat + 8) s.data.dmem h ops m' h' →\n      Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops))\n        (.wait { s with data := { s.data with dmem := m' } } (.ext sv ra dest :: ctl) h')",
+                 "  | envStep {s ctl h ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →\n      Step I (.wait s ctl h) (some (.envStep ops))\n        (.wait { s with data := { s.data with dmem := m' } } ctl h')")],
          test=(OPEN_TESTS, "envStep_needs_pending")),
     dict(id="open-envstep-pops",
          what="Step.envStep: the environment's operations end the pending call",
          file=OPEN,
-         hunks=[("        (.wait { s with data := { s.data with dmem := m' } } (.ext g sv ra w :: ctl) h')",
+         hunks=[("        (.wait { s with data := { s.data with dmem := m' } } (.ext sv ra dest :: ctl) h')",
                  "        (.wait { s with data := { s.data with dmem := m' } } ctl h')")],
          test=(OPEN_TESTS, "envStep_stays_pending")),
     dict(id="open-boot-addr",
-         what="CStep.boot: the startup code may call any entry named main (a static one of another unit), not the label main",
+         what="CStep.boot: the startup code may call in anywhere, not at the label main",
          file=OPEN,
-         hunks=[("mainEntry ∈ I.entries → I.base.addr mainEntry.label = some s.pc →", "mainEntry ∈ I.entries →")],
-         test=(OPEN_TESTS, "boot_calls_main")),
-    dict(id="open-boot-int",
-         what="mainEntry: the booted main returns a 64-bit value, not an int",
-         file=OPEN,
-         hunks=[('def mainEntry : Entry := ⟨"main", "main", ⟨[], some (.int 32)⟩⟩', 'def mainEntry : Entry := ⟨"main", "main", ⟨[], some (.int 64)⟩⟩')],
+         hunks=[("  | boot {s₀ s sv ra h d top} : I.base.addr \"main\" = some s.pc →",
+                 "  | boot {s₀ s sv ra h d top} : True →")],
          test=(OPEN_TESTS, "boot_calls_main")),
 ]
 
@@ -2107,191 +2110,32 @@ MUTATIONS += [
 # (docs/design/MUTATIONS.md, *The floats slice: the ABI at the target*).
 OPEN_FLT_TESTS = "VerifiedCC/Target/OpenFloatTests.lean"
 MUTATIONS += [
-    dict(id="fabi-sse-from-gpr",
-         what="argValsIn: an SSE argument is read from the next INTEGER register",
-         file=OPEN,
-         hunks=[("  | .sse w :: ss, rs, x :: xs => sseOf w x :: argValsIn ss rs xs\n",
-                 "  | .sse w :: ss, r :: rs, xs => sseOf w (r.setWidth 512) :: argValsIn ss rs xs\n")],
-         test=(OPEN_FLT_TESTS, "argVals_classes")),
-    dict(id="fabi-shared-count",
-         what="argValsIn: an SSE argument also uses up an INTEGER register (one count for both classes)",
-         file=OPEN,
-         hunks=[("  | .sse w :: ss, rs, x :: xs => sseOf w x :: argValsIn ss rs xs\n",
-                 "  | .sse w :: ss, rs, x :: xs => sseOf w x :: argValsIn ss rs.tail xs\n")],
-         test=(OPEN_FLT_TESTS, "argVals_classes")),
-    dict(id="fabi-sse-class",
-         what="sseOf: an SSE value is an INTEGER-class ABI value",
-         file=OPEN,
-         hunks=[("def sseOf (w : Nat) (x : BitVec 512) : AbiVal := .sse w (x.setWidth w)",
-                 "def sseOf (w : Nat) (x : BitVec 512) : AbiVal := .mk w (x.setWidth w)")],
-         test=(OPEN_FLT_TESTS, "argVals_classes")),
-    dict(id="fabi-sse-high",
-         what="sseOf: an SSE value is not the register's low bits (it is taken from bit 64 on)",
-         file=OPEN,
-         hunks=[("def sseOf (w : Nat) (x : BitVec 512) : AbiVal := .sse w (x.setWidth w)",
-                 "def sseOf (w : Nat) (x : BitVec 512) : AbiVal := .sse w ((x >>> 64).setWidth w)")],
-         test=(OPEN_FLT_TESTS, "argVals_sse_low_bits")),
-    dict(id="fabi-xmm-order",
-         what="xmmArgs: %xmm1 before %xmm0",
-         file=OPEN,
-         hunks=[("[z.zmm0, z.zmm1, z.zmm2,", "[z.zmm1, z.zmm0, z.zmm2,")],
-         test=(OPEN_FLT_TESTS, "argVals_classes")),
-    dict(id="fabi-ret-rax",
-         what="retVal: an SSE result is read from rax",
-         file=OPEN,
-         hunks=[("| .sse w => sseOf w d.zmms.zmm0", "| .sse w => abiOf w d.regs.rax.toBitVec")],
-         test=(OPEN_FLT_TESTS, "retVal_sse")),
-    dict(id="fabi-fits-total",
-         what="AbiSig.fitsRegs: at most six arguments in all, not six INTEGER ones",
-         file=OPEN,
-         hunks=[("  (sig.args.map (·.gprs)).sum ≤ 6 &&", "  sig.args.length ≤ 6 &&")],
-         test=(OPEN_FLT_TESTS, "fitsRegs_counts")),
-    dict(id="fabi-fits-sse",
-         what="AbiSig.fitsRegs: no bound on the SSE arguments",
-         file=OPEN,
-         hunks=[("(sig.args.map (·.xmms)).sum ≤ 8 &&", "true &&")],
-         test=(OPEN_FLT_TESTS, "fitsRegs_counts")),
-    dict(id="fabi-fits-width",
-         what="AbiSig.fitsRegs: an argument or result wider than 64 bits fits",
-         file=OPEN,
-         hunks=[("    (sig.args ++ sig.ret.toList).all (·.ok)", "    true")],
-         test=(OPEN_FLT_TESTS, "fitsRegs_counts")),
-    dict(id="fabi-extcall-fits",
-         what="Step.extCall: a signature that does not fit the registers is called",
-         file=OPEN,
-         hunks=[("I.ext g = some sig → sig.fitsRegs → I.base.addr g = some s.pc →",
-                 "I.ext g = some sig → True → I.base.addr g = some s.pc →")],
-         test=(OPEN_FLT_TESTS, "extCall_needs_fit")),
-    dict(id="fabi-callin-fits",
-         what="Step.callIn: an entry whose signature does not fit the registers is called",
-         file=OPEN,
-         hunks=[("e ∈ I.entries → I.base.addr e.label = some pc → e.sig.fitsRegs →",
-                 "e ∈ I.entries → I.base.addr e.label = some pc → True →")],
-         test=(OPEN_FLT_TESTS, "callIn_needs_fit")),
-    dict(id="fabi-slot-float",
-         what="abiSlot: a floating type is an INTEGER slot",
-         file=OPEN,
-         hunks=[("  | .float k => (C.abiFmt T k).map fun f => .sse (8 * f.bytes)",
-                 "  | .float k => (C.abiFmt T k).map fun f => .int (8 * f.bytes)")],
-         test=(OPEN_FLT_TESTS, "abiSlot_types")),
-    dict(id="fabi-slot-width",
-         what="abiSlot: a float is passed as 64 bits",
-         file=OPEN,
-         hunks=[("  | .float k => (C.abiFmt T k).map fun f => .sse (8 * f.bytes)",
-                 "  | .float k => (C.abiFmt T k).map fun _ => .sse 64")],
-         test=(OPEN_FLT_TESTS, "abiSlot_types")),
-    dict(id="fabi-slot-ldouble",
-         what="abiSlot: long double is an SSE slot",
-         file=OPEN,
-         hunks=[("  | .float k => (C.abiFmt T k).map fun f => .sse (8 * f.bytes)",
-                 "  | .float k => some (.sse (8 * ((C.fltFmt T k).map (·.bytes)).getD 8))")],
-         test=(OPEN_FLT_TESTS, "abiSlot_types")),
-    # Codex round 1 on PR #151.
-    dict(id="fabi-xmm-alias",
-         what="xmmArgs: the eighth SSE argument is read from %xmm6",
-         file=OPEN,
-         hunks=[("z.zmm4, z.zmm5, z.zmm6, z.zmm7]", "z.zmm4, z.zmm5, z.zmm6, z.zmm6]")],
-         test=(OPEN_FLT_TESTS, "argVals_full")),
-    dict(id="fabi-extcall-total",
-         what="Step.extCall: at most six arguments in all",
-         file=OPEN,
-         hunks=[("  | extCall {s ctl h g sig ra} : I.ext g = some sig → sig.fitsRegs → I.base.addr g = some s.pc →\n",
-                 "  | extCall {s ctl h g sig ra} : I.ext g = some sig → sig.fitsRegs → sig.args.length ≤ 6 → I.base.addr g = some s.pc →\n")],
-         test=(OPEN_FLT_TESTS, "extCall_full_banks_steps")),
-    dict(id="fabi-callin-total",
-         what="Step.callIn: at most six arguments in all",
-         file=OPEN,
-         hunks=[("      e ∈ I.entries → I.base.addr e.label = some pc → e.sig.fitsRegs →\n",
-                 "      e ∈ I.entries → I.base.addr e.label = some pc → (e.sig.fitsRegs ∧ e.sig.args.length ≤ 6) →\n")],
-         test=(OPEN_FLT_TESTS, "callIn_full_banks_steps")),
-    dict(id="fabi-extof-variadic",
-         what="extOf: a variadic declaration is intercepted",
-         file=OPEN,
-         hunks=[("f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none", "f.type.prototyped && (S.funDefs ⟨none")],
-         test=(OPEN_FLT_TESTS, "iface_variadic")),
-    dict(id="fabi-entries-variadic",
-         what="entriesOf: a variadic definition is an entry",
-         file=OPEN,
-         hunks=[("    if f.type.variadic then none else f.body.bind fun b =>", "    if false then none else f.body.bind fun b =>")],
-         test=(OPEN_FLT_TESTS, "iface_variadic")),
     dict(id="fabi-typed-variadic",
          what="Typed.check: a used declaration may be variadic",
          file="VerifiedCCSpec/Frontend/Typed.lean",
          hunks=[("f.symbol || (f.type.prototyped && !f.type.variadic)) &&", "f.symbol || (f.type.prototyped && true)) &&")],
          test=("VerifiedCC/IR/Lc/LowerTests.lean", "typed_decl_variadic")),
-    # Codex round 2 on PR #151.
-    dict(id="fabi-entries-fit",
-         what="entriesOf: an entry whose signature does not fit the registers is listed",
-         file=OPEN,
-         hunks=[("        if sig.fitsRegs then\n          some { label", "        if true then\n          some { label")],
-         test=(OPEN_FLT_TESTS, "iface_entries_fit")),
-    dict(id="fabi-agree-xmm-order",
-         what="xmmArgs: %xmm1 before %xmm0 (the agreement proof reads the registers by name)",
-         file=OPEN,
-         hunks=[("[z.zmm0, z.zmm1, z.zmm2,", "[z.zmm1, z.zmm0, z.zmm2,")],
-         test=("VerifiedCC/Target/ClassifyAgree.lean", "xmmReg_read")),
-    # Codex round 3 on PR #151.
-    dict(id="fabi-retval-xmm1",
-         what="retVal: an SSE result is read from %xmm1",
-         file=OPEN,
-         hunks=[("| .sse w => sseOf w d.zmms.zmm0", "| .sse w => sseOf w d.zmms.zmm1")],
-         test=("VerifiedCC/Target/ClassifyAgree.lean", "retVal_agree")),
-    dict(id="fabi-entries-declared",
-         what="entriesOf: an entry's slots are the parameters' declared types, not the types passed",
-         file=OPEN,
-         hunks=[("      (abiSig S.target (b.params.toList.map (·.incoming.ty)) f.type.ret.ty).bind fun sig =>",
-                 "      (abiSig S.target (b.params.toList.map (·.var.type.ty)) f.type.ret.ty).bind fun sig =>")],
-         test=(OPEN_FLT_TESTS, "iface_knr_float")),
-    dict(id="fabi-callin-ret-int",
-         what="Step.callIn: the frame records an INTEGER result slot whatever the entry's",
-         file=OPEN,
-         hunks=[("ra e.sig.ret :: ctl) h')", "ra (e.sig.ret.map fun s => .int s.width) :: ctl) h')")],
-         test=(OPEN_FLT_TESTS, "callIn_sse_ret")),
-    # Codex round 4 on PR #151.
-    dict(id="fabi-sse-ok-width",
-         what="AbiSlot.ok: an SSE slot of any width",
-         file=OPEN,
-         hunks=[("  | .sse w => w == 32 || w == 64", "  | .sse w => w ≤ 64")],
-         test=(OPEN_FLT_TESTS, "fitsRegs_sse_widths")),
     dict(id="fabi-slot-ldbl64",
          what="abiFmt: a binary64 long double has an ABI format (an SSE slot)",
          file="VerifiedCCSpec/C/Float.lean",
          hunks=[("def abiFmt (T : Target) : FloatKind → Option FFmt\n  | .longDouble => none\n",
                  "def abiFmt (T : Target) : FloatKind → Option FFmt\n")],
-         test=(OPEN_FLT_TESTS, "abiSlot_ldouble_ldbl64")),
-    dict(id="fabi-arity-total",
-         what="Boundary.arity: at most six arguments in all",
-         file=OPEN,
-         hunks=[("  arity : ∀ g sig, I.ext g = some sig → sig.fitsRegs\n",
-                 "  arity : ∀ g sig, I.ext g = some sig → sig.fitsRegs ∧ sig.args.length ≤ 6\n")],
-         test=("VerifiedCC/Compile/OpenLoadedTests.lean", "full_loaded")),
-    dict(id="fabi-entryarity-total",
-         what="Boundary.entryArity: at most six arguments in all",
-         file=OPEN,
-         hunks=[("  entryArity : ∀ e ∈ I.entries, e.sig.fitsRegs\n",
-                 "  entryArity : ∀ e ∈ I.entries, e.sig.fitsRegs ∧ e.sig.args.length ≤ 6\n")],
-         test=("VerifiedCC/Compile/OpenLoadedTests.lean", "full_loaded")),
-    dict(id="fabi-entries-total",
-         what="entriesOf: an entry has at most eight arguments in all",
-         file=OPEN,
-         hunks=[("        if sig.fitsRegs then\n          some { label :=",
-                 "        if sig.fitsRegs && sig.args.length ≤ 8 then\n          some { label :=")],
-         test=(OPEN_FLT_TESTS, "iface_entries_mixed")),
+         test=(OPEN_FLT_TESTS, "abiFmt_ldouble_ldbl64")),
 ]
 
 # --- Milestone 3, lane G3 (Open after PR 10 review 4, lane E's findings) ---
 MUTATIONS += [
     dict(id="open-callin-addr",
-         what="Step.callIn: the event carries address 0, not the address of the entry called",
+         what="Step.callIn: the event carries address 0, not the address of our code called",
          file=OPEN,
-         hunks=[("(some (.callIn pc.toBitVec.toNat (argVals e.sig.args d') ops))",
-                 "(some (.callIn 0 (argVals e.sig.args d') ops))")],
-         test=(OPEN_TESTS, "callIn_by_address")),
+         hunks=[("      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' (bound I ctl) ops))",
+                 "      Step I (.wait s ctl h) (some (.callIn 0 d' (bound I ctl) ops))")],
+         test=(OPEN_TESTS, "callIn_ours")),
     dict(id="open-ra-ext",
-         what="ForeignRet: the environment's return address may be a foreign function's address, where extCall also fires",
+         what="ForeignRet: the environment's return address may be a foreign function's address, so a call to that function there is taken for the return (InnerRet disables callOut) or is stuck",
          file=OPEN,
-         hunks=[("  (InRanges I.foreignCode ra.toNat ∨ EnvCode I ra.toNat) ∧ ∀ g sig, I.ext g = some sig → I.base.addr g ≠ some (Int64.ofBitVec ra)",
-                 "  (InRanges I.foreignCode ra.toNat ∨ EnvCode I ra.toNat) ∧ True")],
+         hunks=[("  (InRanges I.foreignCode ra.toNat ∧ ra.toNat ∉ I.foreignFuns ∧ ra.toNat ∉ I.ourRefs) ∨",
+                 "  (InRanges I.foreignCode ra.toNat ∧ ra.toNat ∉ I.ourRefs) ∨")],
          test=(OPEN_TESTS, "callIn_ra_not_ext")),
     dict(id="open-guard-min",
          what="guardMin: no guard below the stack is required",
@@ -2308,12 +2152,6 @@ MUTATIONS += [
          file=OPEN,
          hunks=[("  objsFit : Open.objsFit L F = true\n", "")],
          test=(OPEN_TESTS, "linkLoaded_objsFit")),
-    dict(id="open-ext-proto",
-         what="extOf: an old-style declaration (no prototype) gives a foreign signature with no arguments",
-         file=OPEN,
-         hunks=[("if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs",
-                 "if f.linkage == .external && !f.type.variadic && (S.funDefs")],
-         test=(OPEN_TESTS, "iface_old_decl")),
     dict(id="open-objs-none",
          what="ifaceOf: the declared objects are not listed, so objsFit asks nothing",
          file=OPEN,
@@ -3043,21 +2881,86 @@ MUTATIONS += [
                  "    | some _, some _ => true\n")],
          test=(OPEN_TESTS, "decls_overlap")),
     dict(id="decls-extern",
-         what="declsFit: an external may lie outside foreign code",
+         what="declsFit: a used foreign function may lie in foreign data",
          file=OPEN,
-         hunks=[("    | some a => L.pieces.any fun p => p.foreign && p.kind == .text && decide (p.base ≤ a) && decide (a < p.hi)\n",
-                 "    | some _ => true\n")],
+         hunks=[("p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a)",
+                 "p.foreign && p.labels.contains g && decide (p.base ≤ a)")],
          test=(OPEN_TESTS, "decls_extern_not_text")),
     dict(id="decls-ext",
-         what="declsFit: only the externals, not the interface's declared foreign functions, must lie in foreign code",
+         what="declsFit: only the externals, not the interface's foreign functions, must lie in foreign code",
          file=OPEN,
-         hunks=[("  ((F.ext.map (·.1) ++ L.externs.map (·.1)).all fun g =>", "  ((L.externs.map (·.1)).all fun g =>")],
+         hunks=[("  ((F.extNames ++ L.externs.map (·.1)).all fun g =>",
+                 "  ((L.externs.map (·.1)).all fun g =>")],
          test=(OPEN_TESTS, "decls_ext_not_text")),
     dict(id="decls-loaded",
          what="LinkLoaded: the placement of the declarations' foreign definitions is not assumed",
          file=OPEN,
          hunks=[("  declsFit : Open.declsFit L F = true\n", "")],
          test=(OPEN_TESTS, "linkLoaded_declsFit")),
+    # Decision 50, PR C2c: declsFit (c) and (e).
+    dict(id="c2c-decls-func",
+         what="declsFit (c): a used foreign function's label may be an object symbol's",
+         file=OPEN,
+         hunks=[("      L.symbols.any fun d => d.name == g && d.func\n    | none => false) &&",
+                 "      L.symbols.any fun d => d.name == g\n    | none => false) &&")],
+         test=(IMGTESTS, "declsFit_funs_checked")),
+    dict(id="c2c-decls-label",
+         what="declsFit (c): a used foreign function's address may lie in a foreign piece that does not define its label",
+         file=OPEN,
+         hunks=[("p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a)",
+                 "p.foreign && p.kind == .text && decide (p.base ≤ a)")],
+         test=(IMGTESTS, "declsFit_funs_checked")),
+    dict(id="c2c-decls-mention",
+         what="declsFit (e): a label our placed pieces mention (an instruction operand, a branch target or a data word) need have no address",
+         file=OPEN,
+         hunks=[("  (ourMentionsOf L).all fun l => (addrNat L l).isSome",
+                 "  true")],
+         test=(IMGTESTS, "declsFit_funs_checked")),
+    dict(id="c2c-decls-none",
+         what="declsFit (c): a used foreign function with no address fits",
+         file=OPEN,
+         hunks=[("      L.symbols.any fun d => d.name == g && d.func\n    | none => false) &&",
+                 "      L.symbols.any fun d => d.name == g && d.func\n    | none => true) &&")],
+         test=(IMGTESTS, "declsFit_funs_checked")),
+]
+
+# --- PR C2c, Codex's first review: the xchg tag and a fault's accesses ---
+MUTATIONS += [
+    dict(id="c2c-xchg-never",
+         what="xchgAt: no instruction is a memory xchg, so an xchg's read and write never match one volatile write",
+         file=OPEN,
+         hunks=[("    | .instr (.regular _ _ (.xchg (.mem _) _) _) => true\n    | _ => false",
+                 "    | .instr (.regular _ _ (.xchg (.mem _) _) _) => false\n    | _ => false")],
+         test=("VerifiedCC/Target/OpenVolTests.lean", "xchg_tags")),
+    dict(id="c2c-xchg-always",
+         what="xchgAt: every instruction is tagged as a memory xchg",
+         file=OPEN,
+         hunks=[("    | .instr (.regular _ _ (.xchg (.mem _) _) _) => true\n    | _ => false",
+                 "    | .instr (.regular _ _ (.xchg (.mem _) _) _) => true\n    | _ => true")],
+         test=("VerifiedCC/Target/OpenVolTests.lean", "xchg_tags")),
+    dict(id="c2c-hwfault-silent",
+         what="Step.hwFault: a hardware fault's step is silent, dropping the accesses granted before it",
+         file=OPEN,
+         hunks=[("      Step I (.run s ctl h) (memLabel I s none accs) (.failHw s f)",
+                 "      Step I (.run s ctl h) none (.failHw s f)")],
+         test=("VerifiedCC/Target/OpenVolTests.lean", "hwFault_keeps_read")),
+]
+
+# --- PR C2c, Codex's first review: the open model's two P1 fixes ---
+MUTATIONS += [
+    dict(id="c2c-ourrefs-symmods",
+         what="ourRefsOf: only modified references (symMods) count, so a plain reference of our code to a foreign label is no relocation target",
+         file=OPEN,
+         hunks=[("def ourRefsOf (L : Link.Linked) : List Nat :=\n  (ourMentionsOf L).filterMap (addrNat L)",
+                 "def ourRefsOf (L : Link.Linked) : List Nat :=\n  (L.pieces.filter (!·.foreign)).flatMap fun p => p.dirs.flatMap fun d =>\n"
+                 "    d.directive.symMods.filterMap fun (_, l) => addrNat L l")],
+         test=(OPEN_TESTS, "ourRefs_plain_label")),
+    dict(id="c2c-noreturn-any-exit",
+         what="NoReturn: a call out at the address of any label exit never returns, even when the units do not use exit",
+         file=OPEN,
+         hunks=[("  | .at pc => \"exit\" ∈ I.extNames ∧ I.base.addr \"exit\" = some pc",
+                 "  | .at pc => I.base.addr \"exit\" = some pc")],
+         test=(OPEN_TESTS, "exitAlias_returns")),
 ]
 
 # Integration round 3: the pieces lie above address 0 and apart from the
@@ -3113,15 +3016,11 @@ MUTATIONS += [
 # declaration.
 MUTATIONS += [
     dict(id="extof-unused",
-         what="extOf: an unused declaration is intercepted",
+         what="extNamesOf: an unused declaration is a foreign function of the interface",
          file=OPEN,
-         hunks=[("        (C.usedSyms P).contains f.symbol then", "        true then")],
+         hunks=[("    if f.linkage == .external && (S.funDefs ⟨none, f.symbol⟩).isEmpty && (C.usedSyms P).contains f.symbol then",
+                 "    if f.linkage == .external && (S.funDefs ⟨none, f.symbol⟩).isEmpty && true then")],
          test=(OPEN_TESTS, "iface_two_units")),
-    dict(id="extof-arity",
-         what="extOf: a declaration with more than six parameters is intercepted",
-         file=OPEN,
-         hunks=[("        if sig.fitsRegs then some (f.symbol, sig) else none", "        if true then some (f.symbol, sig) else none")],
-         test=(OPEN_TESTS, "iface_seven_params")),
 ]
 
 # Integration round 3: a function with internal linkage must be defined
@@ -3224,7 +3123,8 @@ MUTATIONS += [
     dict(id="ifaceof-objaligns",
          what="Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := [])",
          file=OPEN,
-         hunks=[("objs := objsOf S, objAligns := objAlignsOf S,\n", "objs := objsOf S, objAligns := [],\n")],
+         hunks=[("objs := objsOf S, objAligns := objAlignsOf S,",
+                 "objs := objsOf S, objAligns := [],")],
          test=(OPEN_TESTS, "iface_incomplete_align")),
 ]
 
@@ -3377,13 +3277,6 @@ MUTATIONS += [
          file=MAIN_CORR,
          hunks=[("  | none => some s.name\n  | some u => units[u]?.map", "  | none => none\n  | some u => units[u]?.map")],
          test=("tests/lean/ImageStartTests.lean", "mU_image")),
-    dict(id="entries-external-local",
-         what="entriesOf: a function of external linkage is entered at its unit-qualified label, which a "
-              "compiled unit does not define",
-         file=OPEN,
-         hunks=[("{ label := if f.linkage == .external then f.symbol else localLabel tag f.symbol,",
-                 "{ label := localLabel tag f.symbol,")],
-         test=("VerifiedCC/Compile/LinkPipelineTests.lean", "id_unit_premises")),
     # --- PR 21, round 3 ---
     dict(id="toplevel-contract",
          what="ContractOK: a top-level response is allowed whatever the top-level caller's contract "
@@ -3407,28 +3300,19 @@ MUTATIONS += [
          hunks=[("if p.base = 0 then some (.pieceAtZero", "if p.base ≤ 0x401000 then some (.pieceAtZero")],
          test=(IMGTESTS, "zero_piece_checked")),
     dict(id="img-arity-zero",
-         what="arityProblems: a declaration of no arguments is refused even when the prototype has none "
-              "(the proof arityProblems_nil rejects the weakening direction)",
+         what="arityProblems: a declaration of no arguments is refused even when the prototype has none (the proof arityProblems_nil rejects the weakening direction)",
          file=IMGCHECK,
-         hunks=[("    if d.arity = sig.args.length then none else", "    if d.arity = sig.args.length ∧ d.arity ≠ 0 then none else")],
+         hunks=[("    if d.arity = n then none else some (.arity g d.arity n)",
+                 "    if d.arity = n ∧ d.arity ≠ 0 then none else some (.arity g d.arity n)")],
          test=(IMGTESTS, "arity_checked")),
     dict(id="img-arity-ignored",
-         what="ifaceProblems: the declared arities are not compared with the prototypes",
+         what="checkFile: the declared arities are not compared with the prototypes",
          file=IMGCHECK,
-         hunks=[("  arityProblems F foreign ++\n", "  arityProblems F [] ++\n"),
-                ("    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
-                 "      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by\n"
-                 "  unfold ifaceProblems at h",
-                 "    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
-                 "      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length := by\n"
-                 "  unfold ifaceProblems at h"),
-                ("      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
-                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) ∧\n"
-                 "      sharedExportProblems L.addr f L units iface = [] := by",
-                 "      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧\n"
-                 "        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = sig.args.length) ∧\n"
-                 "      sharedExportProblems L.addr f L units iface = [] := by")],
-         test=(IMGTESTS, "arity_checked")),
+         hunks=[("imageProblemsFast m f R L start ++ arityProblems protos foreign ++\n",
+                 "imageProblemsFast m f R L start ++ arityProblems protos [] ++\n"),
+                 ("      (∀ g n, (g, n) ∈ protos → ∀ d ∈ foreign, d.name = g → d.arity = n) ∧\n      (∀ F, iface = some F",
+                  "      (∀ g n, (g, n) ∈ protos → ∀ d ∈ ([] : List ForeignFn), d.name = g → d.arity = n) ∧\n      (∀ F, iface = some F")],
+         test=(IMGTESTS, "checkFile_arity")),
     dict(id="s1-static-unused",
          what="Slice.checkStaticDecl: an unused static prototype is rejected too",
          file=SLICE,
@@ -3445,10 +3329,10 @@ MUTATIONS += [
 # --- Lane D: dynamically linked executables (docs/design/LINKING.md) ---
 MUTATIONS += [
     dict(id="open-ra-envcode",
-         what="ForeignRet: the environment's return addresses lie only in the image's foreign code, not in a "
-              "shared library outside the image (the real return of main in a dynamic link is no behaviour)",
+         what="ForeignRet: the environment's return addresses lie only in the image's foreign code, not in a shared library outside the image (the real return of main in a dynamic link is no behaviour)",
          file=OPEN,
-         hunks=[("  (InRanges I.foreignCode ra.toNat ∨ EnvCode I ra.toNat) ∧", "  (InRanges I.foreignCode ra.toNat) ∧")],
+         hunks=[("    (EnvCode I ra.toNat ∧ ¬ InRanges I.pieces ra.toNat)",
+                 "    False")],
          test=(OPEN_TESTS, "fixture_libc_ret")),
     dict(id="open-envcode-code",
          what="EnvCode: the environment's code outside the image may lie in the code range",
@@ -3687,9 +3571,9 @@ MUTATIONS += [
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
     dict(id="r6-exit-frame-rsp",
          what="exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack)",
-         file="VerifiedCCSpec/Target/X64/Open.lean",
-         hunks=[('def exitCtl (s : MachineState) : Ctl := .ext "exit" { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 none',
-                 'def exitCtl (s : MachineState) : Ctl := .ext "exit" (Saved.of s.data.regs) 0 none')],
+         file=OPEN,
+         hunks=[("def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn",
+                 "def exitCtl (s : MachineState) : Ctl := .ext (Saved.of s.data.regs) 0 .noReturn")],
          test=(OPEN_TESTS, "exit_bound")),
     dict(id="r6-boundary-unsat-import",
          what="Open.Boundary: a new requirement no image with an import meets (no foreign function our units call)",
@@ -3698,10 +3582,10 @@ MUTATIONS += [
                  "  guard : I.base.guardLo + guardMin ≤ I.base.stackLo\n  unsat : ∀ g sig, I.ext g = some sig → False\n")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_loaded")),
     dict(id="r6-extcall-no-slot",
-         what="Open.Step.extCall: the return slot need not be in the stack (a call out with rsp at top is accepted)",
-         file="VerifiedCCSpec/Target/X64/Open.lean",
-         hunks=[("      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g",
-                 "      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 16 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.extCall g")],
+         what="Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused",
+         file=OPEN,
+         hunks=[("      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 8 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.callOut",
+                 "      I.base.stackLo ≤ s.data.regs.rsp.toNat → s.data.regs.rsp.toNat + 16 ≤ I.base.top →\n      Step I (.run s ctl h) (some (.callOut")],
          test=("VerifiedCC/Compile/OpenLoadedTests.lean", "tc_call_out")),
 ]
 
@@ -3800,10 +3684,11 @@ MUTATIONS += [
          hunks=[("I.base.codeLo ≤ r.1 ∧ r.2 ≤ I.base.codeHi\n", "I.base.codeLo ≤ r.1 ∧ r.2 < I.base.codeHi\n")],
          test=(CCTESTS, "cc_loaded'")),
     dict(id="r7-cc-iface-ext",
-         what="Open.ifaceOf: the units' interface lists no import",
+         what="Open.ifaceOf: the units' interface lists no foreign function",
          file=OPEN,
-         hunks=[("  { ext := extOf S, entries := entriesOf S tags,", "  { ext := [], entries := entriesOf S tags,")],
-         test=(CCTESTS, "cc_compiled")),
+         hunks=[("  { extNames := extNamesOf S, objs",
+                 "  { extNames := [], objs")],
+         test=(OPEN_TESTS, "iface_two_units")),
     dict(id="r7-cc-linked-foreign",
          what="Main.LinkedFrom: the foreign components must be marked ours",
          file=MAIN_CORR,
@@ -3851,8 +3736,8 @@ MUTATIONS += [
     dict(id="r8-loader-relro",
          what="loaderProblems: --loader-only does not check that PT_GNU_RELRO's pages are mapped",
          file=IMGCHECK,
-         hunks=[("    relroMapProblems f ++ relroExecProblems f\n\n/-- **The loader's view alone**",
-                 "    [] ++ relroExecProblems f\n\n/-- **The loader's view alone**")],
+         hunks=[("    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f\n\n/-- **The loader's view alone**",
+                 "    [] ++ relroExecProblems f ++ sharedLoadProblems f\n\n/-- **The loader's view alone**")],
          test=(ELFTESTS, "loader_relro_unmapped")),
     # --- PR 21's ninth review (R9) ---
     dict(id="r9-elf-rela-layout",
@@ -3889,7 +3774,7 @@ MUTATIONS += [
     dict(id="r9-loader-relro-exec",
          what="loaderFileProblems: --loader-only does not check that PT_GNU_RELRO meets no executable segment",
          file=IMGCHECK,
-         hunks=[("relroMapProblems f ++ relroExecProblems f\n", "relroMapProblems f ++ []\n")],
+         hunks=[("relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f\n", "relroMapProblems f ++ [] ++ sharedLoadProblems f\n")],
          test=(ELFTESTS, "loader_relro_exec")),
     dict(id="r10-elf-phdr-unique",
          what="dynamicErrors: a second loadable segment may map e_phoff (Linux's AT_PHDR is the last one's)",
@@ -4838,8 +4723,8 @@ MUTATIONS += [
     dict(id="m4v-read-stored",
          what="VolStep.load: a volatile read's value is not tied to the value stored",
          file=C_STEP,
-         hunks=[("      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →\n",
-                 "      accessOf L.target e.ty = some (c, al) → (∃ v', m.Load c al p b off m₁ v') →\n")],
+         hunks=[("      accessOf L.target e.ty = some (c, al) → m.LoadV c al p b off m₁ v →\n",
+                 "      accessOf L.target e.ty = some (c, al) → (∃ v', m.LoadV c al p b off m₁ v') →\n")],
          test=(VOL_TESTS, "vol_read_only_stored")),
     dict(id="m4v-read-silent",
          what="Red.load: a volatile lvalue is read silently, without its event",
@@ -5280,7 +5165,8 @@ MUTATIONS += [
     dict(id="m4-trap-open-step",
          what="Open.Step.trap: the invalid-opcode exception is the permitted fault",
          file=OPEN,
-         hunks=[("      Step I (.run s ctl h) none .trap\n", "      Step I (.run s ctl h) none .fault\n")],
+         hunks=[("      Step I (.run s ctl h) (memLabel I s none accs) .trap\n",
+                 "      Step I (.run s ctl h) (memLabel I s none accs) .fault\n")],
          test=(OPEN_TESTS, "ud2_traps")),
     dict(id="m4-trap-open-hw",
          what="Open.Step.hwFault: the invalid-opcode exception is also a recorded hardware fault",
@@ -5697,91 +5583,17 @@ MUTATIONS += [
 OPEN_VOL_TESTS = "VerifiedCC/Target/OpenVolTests.lean"
 MUTATIONS += [
     dict(id="m4vb-ordinary-touch",
-         what="Open.Ordinary: an ordinary instruction may touch a volatile range (the overlap side condition dropped)",
+         what="Step.exec: an instruction's data accesses are not in its event (a volatile access is silent)",
          file=OPEN,
-         hunks=[("def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ NoVolTouch I s\n",
-                 "def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ True\n")],
-         test=(OPEN_VOL_TESTS, "unlisted_touch_no_step")),
-    dict(id="m4vb-ordinary-table",
-         what="Open.Ordinary: an instruction of the table may step silently",
-         file=OPEN,
-         hunks=[("def Ordinary (I : Image) (s : MachineState) : Prop := I.vol s.pc = none ∧ NoVolTouch I s\n",
-                 "def Ordinary (I : Image) (s : MachineState) : Prop := True ∧ NoVolTouch I s\n")],
-         test=(OPEN_VOL_TESTS, "table_no_silent_step")),
+         hunks=[("      Step I (.run s ctl h) (memLabel I s (some s'.data.dmem) accs) (.run s' ctl h)",
+                 "      Step I (.run s ctl h) none (.run s' ctl h)")],
+         test=(OPEN_VOL_TESTS, "exec_lists_accesses")),
     dict(id="m4vb-fault-touch",
-         what="Open.Step fault rules: a faulting instruction may touch a volatile range (FaultOk dropped)",
+         what="Step.guard: the accesses before a stack fault are not in its event",
          file=OPEN,
-         hunks=[("  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →\n",
-                 "  | guard {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → True →\n"),
-                ("  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →\n",
-                 "  | trap {s ctl h} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → True →\n"),
-                ("  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →\n",
-                 "  | hwFault {s ctl h f} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → True →\n"),
-                ("  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → FaultOk I s →\n",
-                 "  | unimpl {s ctl h msg} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → True →\n")],
-         test=(OPEN_VOL_TESTS, "tagged_fault_after_access_no_step")),
-    dict(id="m4vb-faultok-tagged",
-         what="Open.FaultOk: an instruction of the table may fault after an access to no range",
-         file=OPEN,
-         hunks=[("  NoVolTouch I s ∧ (I.vol s.pc = none ∨\n", "  NoVolTouch I s ∧ (True ∨\n")],
-         test=(OPEN_VOL_TESTS, "tagged_fault_after_any_access_no_step")),
-    dict(id="m4vb-touches-edge",
-         what="Open.Touches: an access touches a range it only abuts",
-         file=OPEN,
-         hunks=[("    r.1 < a.span.upper.val ∧ a.span.lower.val < r.2\n",
-                 "    r.1 ≤ a.span.upper.val ∧ a.span.lower.val ≤ r.2\n")],
-         test=(OPEN_VOL_TESTS, "touches_bytes")),
-    dict(id="m4vb-touches-empty",
-         what="Open.Touches: an empty range touches an access around it",
-         file=OPEN,
-         hunks=[("  ∃ r ∈ I.volRanges, r.1 < r.2 ∧ a.span.lower.val", "  ∃ r ∈ I.volRanges, True ∧ a.span.lower.val")],
-         test=(OPEN_VOL_TESTS, "touches_bytes")),
-    dict(id="m4vb-loadle-order",
-         what="Open.loadLE: the bytes are read big-endian",
-         file=OPEN,
-         hunks=[("    pure (b.toNat + 256 * r)\n", "    pure (b.toNat * 256 ^ n + r)\n")],
-         test=(OPEN_VOL_TESTS, "loadLE_bytes")),
-    dict(id="m4vb-vol-entry",
-         what="Open.Step.vol: an instruction outside the table may make a volatile access",
-         file=OPEN,
-         hunks=[("  | vol {s ctl h s' k a n} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → I.vol s.pc = some k →\n",
-                 "  | vol {s ctl h s' k a n} : ¬ Intercepted I ctl s.pc → Fetch I.base s.pc → True →\n")],
-         test=(OPEN_VOL_TESTS, "vol_needs_entry")),
-    dict(id="m4vb-vol-match",
-         what="Open.Step.vol: the access need not be the entry's (VolMatch dropped)",
-         file=OPEN,
-         hunks=[("      VolMatch k a →\n", "      True →\n")],
-         test=(OPEN_VOL_TESTS, "vol_kind_mismatch_no_step")),
-    dict(id="m4vb-volmatch-kind",
-         what="Open.VolMatch: a read matches a write's entry",
-         file=OPEN,
-         hunks=[("  | .read span => k.write = false ∧ span.upper.val = span.lower.val + k.bytes\n",
-                 "  | .read span => True ∧ span.upper.val = span.lower.val + k.bytes\n")],
-         test=(OPEN_VOL_TESTS, "vol_kind_mismatch_no_step")),
-    dict(id="m4vb-volmatch-width",
-         what="Open.VolMatch: a write of any width matches",
-         file=OPEN,
-         hunks=[("  | .write span => k.write = true ∧ span.upper.val = span.lower.val + k.bytes\n",
-                 "  | .write span => k.write = true ∧ True\n")],
-         test=(OPEN_VOL_TESTS, "vol_width_mismatch_no_step")),
-    dict(id="m4vb-vol-single",
-         what="Open.Step.vol: an instruction of the table may make further accesses (a read-modify-write)",
-         file=OPEN,
-         hunks=[("  | vol {s ctl h s' k a n} :", "  | vol {s ctl h s' k a as n} :"),
-                ("(Executable.step I.base.exe s .done) (.next s') [a] →\n",
-                 "(Executable.step I.base.exe s .done) (.next s') (a :: as) →\n")],
-         test=(OPEN_VOL_TESTS, "vol_two_accesses_no_step")),
-    dict(id="m4vb-vol-value",
-         what="Open.Step.vol: a write's event carries the bytes before the step",
-         file=OPEN,
-         hunks=[("loadLE (if k.write then s'.data.dmem else s.data.dmem)", "loadLE s.data.dmem")],
-         test=(OPEN_VOL_TESTS, "vol_write_event")),
-    dict(id="m4vb-image-vol",
-         what="Open.image: the open process's table is empty",
-         file=OPEN,
-         hunks=[("  vol pc := (L.vols.find? fun e => (L.toImage st).addr e.1 == some pc).map (·.2)\n",
-                 "  vol _ := none\n")],
-         test=(OPEN_VOL_TESTS, "image_vol")),
+         hunks=[("      Step I (.run s ctl h) (memLabel I s none accs) .fault",
+                 "      Step I (.run s ctl h) none .fault")],
+         test=(OPEN_VOL_TESTS, "fault_lists_accesses")),
     dict(id="m4vb-range-size",
          what="Open.volRangesOf: an object of no size in the interface has an empty range, not its symbol's",
          file=OPEN,
@@ -6111,9 +5923,9 @@ MUTATIONS += [
          hunks=[("Mem.Resolve m (m.norm s) n.toNat 1 bs os", "Mem.Resolve m (m.norm s) 1 1 bs os")],
          test=(C_TESTS_MC, "memcpy_src_oob_ub")),
     dict(id="m4-mc-zero-commit",
-         what="Red.memcpyZero: an empty copy picks the destination's block (commits an ambiguous pointer)",
+         what="Red.memcpyZero: an extra commit of the raw destination after the checks forces the upper choice when its class is still unchosen (an ambiguous destination valid under both candidates is picked)",
          file=C_EXPR,
-         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m\n", "        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) (m.commit d true)\n")],
+         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂\n", "        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) (m₂.commit d true)\n")],
          test=(C_TESTS_MC, "memcpy_zero_keeps_amb")),
     dict(id="m4-mc-zero-guard",
          what="Red.memcpy: also for 0 bytes, so an empty copy may commit an ambiguous pointer",
@@ -6123,30 +5935,30 @@ MUTATIONS += [
     dict(id="m4-mc-zero-null",
          what="Red.memcpyZero: the destination need not be a valid pointer",
          file=C_EXPR,
-         hunks=[("      Mem.ZeroArg m (m.norm d) bd → Mem.ZeroArg m (m.norm s) bs →\n",
-                 "      (Mem.ZeroArg m (m.norm d) bd ∨ True) → Mem.ZeroArg m (m.norm s) bs →\n")],
+         hunks=[("      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →\n",
+                 "      (Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ ∨ m₁ = m) → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →\n")],
          test=(C_TESTS_MC, "memcpy_zero_null_ub")),
     dict(id="m4-mc-zero-writable",
-         what="Red.memcpyZero: an empty copy into a read-only object is defined",
+         what="Red.memcpyZero: an empty copy into a read-only object is defined (the destination is checked as a source, ZeroArg, not ZeroDst)",
          file=C_EXPR,
-         hunks=[("      m.blocks bd = some blkd → blkd.isWritable →\n",
-                 "      (m.blocks bd = some blkd → blkd.isWritable) ∨ True →\n")],
+         hunks=[("      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →\n",
+                 "      Mem.ZeroPick m (Mem.ZeroArg m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →\n")],
          test=(C_TESTS_MC, "memcpy_zero_readonly_ub")),
     dict(id="m4-mc-zero-null-src",
          what="Red.memcpyZero: the source need not be a valid pointer",
          file=C_EXPR,
-         hunks=[("      Mem.ZeroArg m (m.norm d) bd → Mem.ZeroArg m (m.norm s) bs →\n",
-                 "      Mem.ZeroArg m (m.norm d) bd → (Mem.ZeroArg m (m.norm s) bs ∨ True) →\n")],
+         hunks=[("      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →\n",
+                 "      Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → (Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ ∨ m₂ = m₁) →\n")],
          test=(C_TESTS_MC, "memcpy_zero_null_src_ub")),
     dict(id="m4-mc-zero-value",
          what="Red.memcpyZero: the value is the source pointer",
          file=C_EXPR,
-         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m\n", "        (.val (.ptr s) (fd ++ fs ++ fn).settleCall) m\n")],
+         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂\n", "        (.val (.ptr s) (fd ++ fs ++ fn).settleCall) m₂\n")],
          test=(C_TESTS_MC, "memcpy_zero_result")),
     dict(id="m4-mc-zero-settle",
          what="Red.memcpyZero: the operands' accesses are not settled on return",
          file=C_EXPR,
-         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m\n", "        (.val (.ptr d) (fd ++ fs ++ fn)) m\n")],
+         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂\n", "        (.val (.ptr d) (fd ++ fs ++ fn)) m₂\n")],
          test=(C_TESTS_MC, "memcpy_zero_result")),
     dict(id="m4-mc-zero-amb-lo",
          what="Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block",
@@ -6159,6 +5971,36 @@ MUTATIONS += [
          hunks=[("  | blk {b off blk} : m.blocks b = some blk → blk.alive → blk.isObject → off ≤ blk.size →\n",
                  "  | blk {b off blk} : m.blocks b = some blk → blk.alive → blk.isObject →\n")],
          test=(C_TESTS_MC, "memcpy_zero_beyond_ub")),
+    # memcpyZero picks (`Mem.ZeroPick`): a check valid under only one
+    # candidate of an ambiguous pointer records that pick.
+    dict(id="mz-lo-wrong-side",
+         what="Mem.ZeroPick.lo: a pointer valid only as just past its lower block records the upper choice",
+         file=C_MEM,
+         hunks=[("      ZeroPick m ok (.amb b₁ b₂ i) b₁ (m.commit (.amb b₁ b₂ i) false)\n",
+                 "      ZeroPick m ok (.amb b₁ b₂ i) b₁ (m.commit (.amb b₁ b₂ i) true)\n")],
+         test=(C_TESTS_MC, "memcpy_zero_amb_lo_ok")),
+    dict(id="mz-hi-wrong-side",
+         what="Mem.ZeroPick.hi: a pointer valid only at the start of its upper block records the lower choice",
+         file=C_MEM,
+         hunks=[("      ZeroPick m ok (.amb b₁ b₂ i) b₂ (m.commit (.amb b₁ b₂ i) true)\n",
+                 "      ZeroPick m ok (.amb b₁ b₂ i) b₂ (m.commit (.amb b₁ b₂ i) false)\n")],
+         test=(C_TESTS_MC, "memcpy_zero_amb_hi_commits")),
+    dict(id="mz-both-one-premise",
+         what="Mem.ZeroPick.both: a pointer valid under its lower candidate only may also keep both, leaving the choice unrecorded",
+         file=C_MEM,
+         hunks=[("  | both {b₁ b₂ i b} : ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ → (b = b₁ ∨ b = b₂) →\n",
+                 "  | both {b₁ b₂ i b} : ok (.amb b₁ b₂ i) b₁ → True → (b = b₁ ∨ b = b₂) →\n")],
+         test=(C_TESTS_MC, "memcpy_zero_amb_lo_ok")),
+    dict(id="mz-no-pick",
+         what="Red.memcpyZero: the memory after the copy is the memory before it, so a pick is not recorded",
+         file=C_EXPR,
+         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂\n", "        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m\n")],
+         test=(C_TESTS_MC, "memcpy_zero_amb_hi_commits")),
+    dict(id="mz-src-writable",
+         what="Red.memcpyZero: the source must be writable too (ZeroDst), so a source with one read-only candidate is picked and one with two is rejected",
+         file=C_EXPR,
+         hunks=[("Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →\n      Red X", "Mem.ZeroPick m₁ (Mem.ZeroDst m₁) (m₁.norm s) bs m₂ →\n      Red X")],
+         test=(C_TESTS_MC, "memcpy_zero_src_keeps_amb")),
     dict(id="m4-mc-adjacent-up",
          what="Red.memcpy: a destination just below the source counts as overlapping",
          file=C_EXPR,
@@ -6212,8 +6054,15 @@ def run_env(cmd):
     return None
 
 
-def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run_env(cmd))
+def run(cmd, cwd, tmpdir=None):
+    """CMD's exit status and output (stdout and stderr), run in CWD
+    (run_env), with TMPDIR set to TMPDIR if given. The output is read as
+    UTF-8, an undecodable byte replaced (U+FFFD)."""
+    env = run_env(cmd)
+    if tmpdir:
+        env = dict(env or os.environ, TMPDIR=tmpdir)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                       encoding="utf-8", errors="replace")  # a diagnostic log: an undecodable byte is no failure
     return p.returncode, p.stdout
 
 
@@ -6314,587 +6163,363 @@ def make_copy(dest):
         copy_private(lake, os.path.join(dest, ".lake"))
 
 
-# Declaration spans. Lean ignores indentation between commands, so a
-# declaration ends at the first later line, at top level (outside block
-# comments and string literals), that starts a command at any indentation:
-#
-# * a line in column 0 that is not a continuation of the declaration
-#   (CONTINUATION): whatever command it starts (theorem, opaque, #guard,
-#   @[...], a doc comment, macro, someFutureCommand, ...), so no list of
-#   commands is needed in column 0. The continuations in column 0 are the
-#   clauses of a declaration and closing brackets; a `--` comment or a
-#   plain `/-` comment continues the declaration too (a `/--` or `/-!`
-#   comment does not: it starts the next command);
-# * an indented line whose first token, after any `@[...]` attributes and
-#   modifiers, is a keyword that only starts a command (COMMAND): no term,
-#   tactic or declaration clause begins with one.
-#
-# * (twenty-fourth review) no list of commands can be complete (e.g.
-#   `register_option`, `add_decl_doc`, `run_cmd` were missing), so an
-#   indented line inside the span whose first token is shaped like a
-#   command keyword (WORD_SHAPED: ASCII lowercase letters and `_`,
-#   possibly ending in `!`, `?` or `%`; every command of Lean, its
-#   standard library and this project starts with such a word or with an
-#   AMBIGUOUS token, and the project declares no command syntax) is
-#   refused unless that word is a known term or tactic word (CONT_WORDS,
-#   none of which starts a command), or is followed on the line by an
-#   operator or closing bracket (FOLLOW_INFIX: `x = ...`, `h ▸ ...`,
-#   `lemma_name]`) or by `:=` (a `where` or structure-instance field),
-#   which no command keyword is followed by, so the line continues a term. A word not known is never assumed to continue the
-#   declaration: the span is refused (SpanError, NOSPAN) and the word must
-#   be added to CONT_WORDS (if it is not a command) by hand.
-#
-# A command starting in the middle of a line (after another token on the
-# same line) is not detected; the test files start every command on its
-# own line.
-#
-# A line is judged by its first token after any leading plain block
-# comments (first_token), as if that token began the line (review 23).
-#
-# An indented line whose first token may start either a command or part
-# of the declaration (AMBIGUOUS: `open ... in` and `set_option ... in` are
-# also tactics and terms, a `/--` doc comment, `@[...]` or a modifier may
-# begin a structure field, a `#guard`-like `#` command may also be a
-# tactic; `#[` is an array literal and is not ambiguous) is not decided: if
-# one occurs inside the span, the span is refused (SpanError), as is a
-# name declared more than once or a span running into a block comment
-# never closed. The test files are written so that
-# neither happens (tests/mutation_check_test.py).
-CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|deriving(?=[.'!?]))")
-# A line beginning with `deriving` (in column 0 or indented) is judged
-# alone: the commands `deriving instance` and `deriving noncomputable
-# instance`, with only spaces between the words, end the span; a clause
-# `deriving C, ...` in column 0 continues it (as on main: a class list
-# continued on the next column-0 line is not seen); an indented clause is
-# not decided and is refused (as on main); any other spelling (a comment,
-# a line break or whitespace other than spaces after `deriving` or
-# `noncomputable`) is refused.
-# The keyword boundaries are ASCII (a non-ASCII character after a
-# keyword, which may continue an identifier, is refused).
-DERIVING = re.compile(r"deriving(?![A-Za-z0-9_'!?.])")
-DERIVING_COMMAND = re.compile(r"deriving +(noncomputable +)?instance(?![A-Za-z0-9_'!?.])")
-MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
-NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
-ATTRS = r"(?:@\[[^\]]*\]\s*)*"
-COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
-                     r"local|scoped)\s+)*"
-                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
-                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
-                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
-                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
-AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
-                       r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
-
-
-# The first token of an indented line and the first non-blank character
-# after it. The token is a maximal run of identifier characters: any other
-# character ends it, so a comment delimiter (`/-`, `--`) or an operator
-# directly after a word is not part of it (review 25: `run_cmd/- c -/`
-# was one unknown-shaped token, hence accepted).
-FIRST_WORD = re.compile(r"^\s+([\w'!?%#.]+)\s*(.?)")
-WORD_SHAPED = re.compile(r"#?[a-z_]+[!?%]?")
-FOLLOW_INFIX = set("=≠∧∨→↔≤≥<>∈∉▸+*∘])}⟩,?")
-# Words that start a term, a tactic or a clause, never a command. Keep
-# command keywords out (tests/mutation_check_test.py checks some).
-CONT_WORDS = frozenset("""
-    fun let have show suffices if then else match with do by at from calc return for
-    in unless where some none true false and or not nofun nomatch
-    simp simp_all simpa dsimp simp_arith cases rcases obtain refine refine' rw rwa
-    rewrite erw intro intros rintro exact exacts apply constructor decide native_decide
-    omega rfl subst subst_vars revert unfold induction case next all_goals any_goals
-    first try repeat iterate focus rotate_left rotate_right exfalso split by_cases
-    by_contra contradiction trivial assumption congr ext funext specialize generalize
-    change conv injection left right exists use skip done and_intros bv_decide grind
-    norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
-    truth subobject check c m stk h ha byte resolve run_tac replace
-    """.split())
+# Declaration ranges come from Lean itself. Building a module writes its
+# .ilean (under .lake/build/lib/lean/), whose "decls" map gives the
+# range of each declaration Lean records (most, not all) as the
+# elaborator recorded it (doc comment,
+# attributes, modifiers and any `deriving` clause included), in 0-based
+# lines and UTF-16 columns. The baseline build rewrites them for the
+# named tests' modules (drop_test_metadata); a mutation may not change
+# its test's own file (setup_errors), so they are the baseline's
+# candidate ranges for every mutant: the file's text is the same, but
+# an imported change of syntax could move its command boundaries, which
+# the environment checks (env_errors, env_recheck) guard against, within
+# their documented limits. The
+# format is pinned (ILEAN_VERSION): an ilean of another version is a
+# setup error, so a toolchain bump fails loudly rather than being
+# misread.
+ILEAN_VERSION = 6
 
 
 class SpanError(Exception):
     pass
 
 
-def lex_state(line, depth, in_str, murky=False, ev=None):
-    """The (block-comment depth, inside a string literal, murky) after
-    LINE, given those before it. Nested `/- -/` comments, `--` line
-    comments, string literals with escapes (a quote toggles: neither
-    interpolation nor raw strings are lexed), and character literals such
-    as '"' (so that they open no string) are recognised, as by main's
-    parser before #411.
-
-    MURKY says whether the file so far may hold text that the quote
-    toggling misplaces: an escaped identifier `«`, a syntax quotation
-    `` `( `` or a `⟦` (`raw⟦...⟧`) anywhere (in comments and strings
-    too), or a `{` inside an
-    ordinary string as the toggling reads it (an interpolation), or a word
-    that declares syntax (SYNTAX_WORD: `notation`, `macro`, `elab`, ...)
-    anywhere, which may make a command's spelling a term or a command
-    unknown to the scan. In such a
-    file the span is refereed by main's parser (see decl_span_lines).
-    EV, if a dict (refused_form's), collects events on LINE: "live", the
-    index of each block comment opened on LINE (at any depth) and still
-    open at its end; "raws", the index of each `r`, `r#`, ... followed by a
-    quote outside comments and strings (a raw-string opener, or an
-    identifier ending in `r` before a string: either is refused);
-    "charq", the index of each `'"'` or `'\"'` whose reading (a character literal
-    or an identifier's apostrophe before a string) is uncertain (after
-    anything but a space or one of `( [ { , ; = ⟨`); "interp", the index
-    of each `/-`, `--`, `r#`, `'"'` or `'\"'`, or `r"` after no identifier character, inside an interpolated string (opened by
-    `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
-    interpolation, opens a comment or a raw string, or holds a quote). EV["brace"] carries
-    across lines the open interpolated string's `{` depth (None for an
-    ordinary string)."""
-    if ev is not None:
-        ev.update(live=[], raws=[], interp=[], charq=[])
-    i, n = 0, len(line)
-    while i < n:
-        c = line[i]
-        if in_str:
-            if c == "\\":
-                i += 2
-                continue
-            if ev is not None and ev.get("brace") and (
-                    line.startswith(("/-", "--", "r#"), i) or CHAR_QUOTE.match(line, i)
-                    or (line.startswith('r"', i) and not (i and (line[i - 1].isalnum() or line[i - 1] in "_'.!?")))):
-                ev["interp"].append(i)
-            if c == '"':
-                in_str = False
-            elif c == "{":
-                murky = True
-                if ev is not None and ev.get("brace") is not None:
-                    ev["brace"] += 1
-            elif c == "}" and ev is not None and ev.get("brace"):
-                ev["brace"] -= 1
-        elif depth > 0:
-            if line.startswith("/-", i):
-                if ev is not None:
-                    ev["live"].append(i)
-                depth += 1
-                i += 2
-                continue
-            if line.startswith("-/", i):
-                if ev is not None and ev["live"]:
-                    ev["live"].pop()
-                depth -= 1
-                i += 2
-                continue
-        elif line.startswith("--", i):
-            break
-        elif line.startswith("/-", i):
-            if ev is not None:
-                ev["live"].append(i)
-            depth += 1
-            # a doc comment's opener `/--` or `/-!` is three characters:
-            # in `/--/` the last two do not close it
-            i += 3 if line.startswith(("/--", "/-!"), i) else 2
-            continue
-        elif c == '"':
-            in_str = True
-            if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
-                ev["brace"] = 0 if i and line[i - 1] == "!" and re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
-        elif (c == "'" and ev is not None and i and CHAR_QUOTE.match(line, i)
-              and line[i - 1] not in " \t([{,;=⟨"):
-            # `'"'` after anything but a space or an opening bracket: a
-            # character literal (`!'"'`, `²'"'` after a prefix notation) or
-            # an identifier's apostrophe (`get!'`, `f℀'`, `x'`) before a
-            # string; the toggling cannot tell
-            ev["charq"].append(i)
-            if line[i - 1].isalnum() or line[i - 1] in "_'!?":  # as main toggles it
-                i += 1
-                continue
-            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
-            i += m.end()
-            continue
-        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
-            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
-            if m:
-                i += m.end()
-                continue
-        elif c == "r" and ev is not None and RAW_OPENER.match(line, i):
-            ev["raws"].append(i)
-        i += 1
-    return depth, in_str, murky or "\u00ab" in line or "`(" in line or "\u27e6" in line or (ev is None and bool(SYNTAX_WORD.search(line)))
+def ilean_path(base, tfile):
+    """The .ilean that building TFILE's module writes in the tree BASE."""
+    return os.path.join(base, ".lake", "build", "lib", "lean", *module_of(tfile).split(".")) + ".ilean"
 
 
-RAW_OPENER = re.compile(r'r#*"')
-CHAR_QUOTE = re.compile(r"'\\?\"'")
+def code_point_column(text, units):
+    """The code-point column (as Lean's messages count) of UTF-16 column
+    UNITS (as the ilean counts) in the line TEXT."""
+    n = 0
+    for i, ch in enumerate(text):
+        if n == units:
+            return i
+        n += 2 if ord(ch) > 0xFFFF else 1
+    if n == units:
+        return len(text)
+    raise SpanError(f"UTF-16 column {units} is not a character boundary of its line")
 
 
-# A word that declares notation or syntax, or may register it (see
-# lex_state), anywhere, with no left boundary: a word glued to a
-# literal (`0notation`, `'x'syntax`) or a qualified name's component
-# (`Lean.Parser.parserExtension`) counts, as may a longer word
-# (`denotation`: a false alarm costs only a refusal where the scans
-# differ).
-SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
-                         r"elab(?:_rules)?|declare_syntax_cat|_elab|[a-z_]_parser|binder_predicate|"
-                         r"run_cmd|run_elab|run_meta|run_tac|#eval!?|parserExtension|Parser)"
-                         r"(?![\w'!?])")
+def _ilean_record(r):
+    """An ilean v6 `decls` record: eight natural numbers, the declaration's
+    range then its name's (selection) range, each non-empty. The name need
+    not lie inside the declaration (a `macro_rules` command's auxiliary
+    definitions have the whole command as their name's range); the test's
+    must (decl_range)."""
+    return (isinstance(r, list) and len(r) == 8
+            and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in r)
+            and (r[0], r[1]) < (r[2], r[3]) and (r[4], r[5]) < (r[6], r[7]))
 
 
-# A raw string with hashes, anywhere in a file's text (comments and
-# strings included, where the quote toggling may have put it).
-RAW_TEXT = re.compile(r'r#+"')
+def _letter_like(c):
+    """Lean's isLetterLike (Init/Meta/Defs.lean, at the pinned toolchain)."""
+    v = ord(c)
+    return ((0x3b1 <= v <= 0x3c9 and v != 0x3bb) or (0x391 <= v <= 0x3a9 and v not in (0x3a0, 0x3a3))
+            or 0x3ca <= v <= 0x3fb or 0x1f00 <= v <= 0x1ffe or 0x2100 <= v <= 0x214f
+            or 0x1d49c <= v <= 0x1d59f or (0xc0 <= v <= 0xff and v not in (0xd7, 0xf7))
+            or 0x100 <= v <= 0x17f)
 
 
-def refused_form(lines):
-    """The first form in LINES that the span parser refuses rather than
-    lexes, as (line number, description), or None. The forms: a raw
-    string literal (an `r"`, `r#"`, ... outside comments and strings,
-    whatever precedes the `r`, or an `r#"`, `r##"`, ... anywhere); a block
-    comment still open at the end of the line where it opened, after a
-    token on that line or on a line that began inside a comment or string
-    (at any depth; closed on a later line, it may hide or expose a
-    command: `trivial /- c` then `-/ theorem u`); a `'"'` or `'\"'` whose reading as a character literal is uncertain
-    (after anything but a space or an opening bracket, a comma, a
-    semicolon or `=`); a `/-`, `--`, `r#`, `'"'`, `'\"'` or non-identifier `r"`
-    inside an interpolated string's `{...}` (a conservative text trigger, see
-    lex_state; best effort, #417). The line is the earliest that holds
-    one; on that line the checks run in this order: the `r#"` text, a
-    raw opener in code, the uncertain `'"'`, the interpolation text, a
-    comment left open. Under the
-    accidental threat model a form refused is a loud setup error; no test
-    file uses any (#411, ruling C)."""
-    depth, in_str, ev = 0, False, {}
-    for i, l in enumerate(lines):
-        m = RAW_TEXT.search(l)
-        if m:
-            return i + 1, f'the text `{m.group()}` (a raw string opener, whether in code, a comment or a string)'
-        d0, s0 = depth, in_str
-        depth, in_str, _ = lex_state(l, depth, in_str, False, ev)
-        if ev["raws"]:
-            return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
-        if ev["charq"]:
-            j = ev["charq"][0]
-            q = CHAR_QUOTE.match(l, j).group()
-            return i + 1, (f"a `{q}` after {l[j - 1]!r} (not a space or an opening bracket), which may "
-                           f"be a character literal or an identifier's apostrophe before a string")
-        if ev["interp"]:
-            return i + 1, ("a `/-`, `--`, `r\"`, `r#` or quote character literal (`'\"'`, `'\\\"'`) "
-                           "inside an interpolated string's `{...}` "
-                           "(a conservative text trigger: there it may open a comment or a raw string, "
-                           "or hold a quote, that the quote toggling does not see)")
-        live = ev["live"]
-        if live and (d0 > 0 or s0):
-            return i + 1, ("a block comment opened on a line that began inside a comment or string, "
-                           "and still open at the end of that line")
-        if live:
-            pos, _ = first_token(l, 0)
-            if pos is not None and pos < live[-1]:  # any live opener after the first token
-                return i + 1, "a block comment opened after a token and still open at the end of its line"
-    return None
+def _id_rest(c):
+    """Lean's isIdRest (its isAlphanum is ASCII only, with isLetterLike and
+    isSubScriptAlnum), and `.` and `«»`, which a name's spelling may hold."""
+    v = ord(c)
+    return (c.isascii() and (c.isalnum() or c in "_'!?.")) or c in "«»" or _letter_like(c) or (
+        0x2080 <= v <= 0x2089 or 0x2090 <= v <= 0x209c or 0x1d62 <= v <= 0x1d6a or v == 0x2c7c)
 
 
-def first_token(line, depth):
-    """Skip, from the start of LINE (inside DEPTH open block comments), the
-    rest of those comments, whitespace and any further plain `/- -/`
-    comments (nested, possibly several; a `/--` or `/-!` doc comment is a
-    token). Returns (index of the first token or None, depth at that point
-    or at the end of LINE)."""
-    i, n = 0, len(line)
-    while i < n:
-        if depth > 0:
-            if line.startswith("/-", i):
-                depth, i = depth + 1, i + 2
-            elif line.startswith("-/", i):
-                depth, i = depth - 1, i + 2
-            else:
-                i += 1
-        elif line[i] in " \t":
-            i += 1
-        elif line.startswith("/-", i) and not line.startswith(("/--", "/-!"), i):
-            depth, i = 1, i + 2
+def _unprivate(full, mod):
+    """FULL without the private prefix `_private.<MOD>.<n>.` Lean gives a
+    private name, if it has one."""
+    g = re.match(re.escape(f"_private.{mod}.") + r"\d+\.", full)
+    return full[g.end():] if g else full
+
+
+def _unique_members(pairs):
+    """A JSON object's members, refusing a repeated one (json.load would
+    keep the last, hiding the others)."""
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"the member {k!r} is repeated")
+        out[k] = v
+    return out
+
+
+def _components(name):
+    """NAME's components, a `«»` component whole (`«N.t»` is one, `«N».t`
+    two); None for a component with an unclosed `«`."""
+    out, cur, i = [], "", 0
+    while i < len(name):
+        if name[i] == "«":
+            j = name.find("»", i)
+            if j < 0:
+                return out + [None]
+            cur += name[i + 1:j]  # its `.`s inside the component
+            i = j + 1
+        elif name[i] == ".":
+            out.append(cur)
+            cur, i = "", i + 1
         else:
-            return i, depth
-    return None, depth
+            cur += name[i]
+            i += 1
+    return out + [cur]
 
 
-def unknown_word(eff):
-    """The first token of the indented line EFF if it is shaped like a
-    command keyword, is not a known term or tactic word and is not
-    followed by an operator or closing bracket; otherwise None."""
-    m = FIRST_WORD.match(eff)
-    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
-        return None
-    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
-        return None
-    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
-        return None
-    return m.group(1)
-
-
-# Main's span parser before #411, verbatim but for the names (`_MAIN_`,
-# `_main_`): the referee for files whose text the quote toggling may
-# misplace (see decl_span_lines). It shares MODIFIERS, NAMED, ATTRS,
-# AMBIGUOUS, FIRST_WORD, WORD_SHAPED, FOLLOW_INFIX, CONT_WORDS and
-# first_token, unchanged by #411. #417 replaces both with Lean's parser.
-_MAIN_CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
-_MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
-                     r"local|scoped)\s+)*"
-                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
-                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
-                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
-                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
-
-
-def _main_lex_state(line, depth, in_str):
-    """The (block-comment depth, inside a string literal) after LINE, given
-    those before it. Nested `/- -/` comments, `--` line comments, string
-    literals with escapes, and character literals such as '"' (so that
-    they open no string) are recognised."""
-    i, n = 0, len(line)
-    while i < n:
-        c = line[i]
-        if in_str:
-            if c == "\\":
-                i += 2
-                continue
-            if c == '"':
-                in_str = False
-        elif depth > 0:
-            if line.startswith("/-", i):
-                depth += 1
-                i += 2
-                continue
-            if line.startswith("-/", i):
-                depth -= 1
-                i += 2
-                continue
-        elif line.startswith("--", i):
-            break
-        elif line.startswith("/-", i):
-            depth += 1
-            i += 2
-            continue
-        elif c == '"':
-            in_str = True
-        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
-            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
-            if m:
-                i += m.end()
-                continue
-        i += 1
-    return depth, in_str
-
-
-def _main_unknown_word(eff):
-    """The first token of the indented line EFF if it is shaped like a
-    command keyword, is not a known term or tactic word and is not
-    followed by an operator or closing bracket; otherwise None."""
-    m = FIRST_WORD.match(eff)
-    if not m or not WORD_SHAPED.fullmatch(m.group(1)):
-        return None
-    if m.group(1) in CONT_WORDS or m.group(2) in FOLLOW_INFIX:
-        return None
-    if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
-        return None
-    return m.group(1)
-
-
-def _main_decl_span_lines(lines, name):
-    """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see _MAIN_CONTINUATION, _MAIN_COMMAND), or None if there is none. Raises
-    SpanError if `name` is declared more than once, an AMBIGUOUS line
-    occurs inside its span, or the span runs into a block comment that is
-    never closed. A line that begins with plain block comments is judged
-    by its first token after them (review 23: `/- c -/ opaque o` starts a
-    command), as if that token began the line: in column 0 if the line (or
-    the line where the comments began) does, indented otherwise."""
-    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
-                     + re.escape(name) + r"(?![\w'!?.])")
-    depth, in_str, span, start = 0, False, None, None
-    # Column mode ("0" or "indent") of a leading comment still open at the
-    # end of the previous line, whose first token is still to come.
-    pending = None
-    for i, l in enumerate(lines):
-        eff = None  # the line as judged, or None (nothing to judge)
-        if depth == 0 and not in_str:
-            pos, d = first_token(l, 0)
-            col0 = l[:1] not in ("", " ", "\t")
-            if pos is None:
-                pending = ("0" if col0 else "indent") if d > 0 else None
-            elif pos == 0 or not l[:pos].strip():
-                eff = l
-            else:
-                eff = l[pos:] if col0 else " " + l[pos:]
-        elif pending is not None and not in_str:
-            pos, d = first_token(l, depth)
-            if pos is not None:
-                eff = l[pos:] if pending == "0" else " " + l[pos:]
-                pending = None
-            elif d == 0:
-                pending = None
-        if eff is not None and pat.match(eff):
-            if span is not None or start is not None:
-                raise SpanError(f"{name} is declared more than once (lines "
-                                f"{(span or (start + 1,))[0]} and {i + 1})")
-            start = i
-        elif start is not None and eff is not None:
-            if (eff[:1] not in ("", " ", "\t") and not _MAIN_CONTINUATION.match(eff)) or _MAIN_COMMAND.match(eff):
-                span, start = (start + 1, i + 1), None
-            elif AMBIGUOUS.match(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
-                                f"command; cannot determine where {name} ends")
-            elif _main_unknown_word(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
-                                f"{_main_unknown_word(eff)!r}, which may start a command and is not a "
-                                f"known term or tactic word (CONT_WORDS); cannot determine "
-                                f"where {name} ends")
-        depth, in_str = _main_lex_state(l, depth, in_str)
-    if start is not None:
-        if depth > 0 or in_str:
-            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
-                            f"end of the file; cannot determine where {name} ends")
-        span = (start + 1, len(lines) + 1)
-    return span
-
-
-_REFUSED_FORMS = {}  # refused_form's result by the SHA-256 of a file's text
-
-
-def decl_span_lines(lines, name):
-    """The 1-based line range [start, end) of top-level declaration `name`
-    in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
-    SpanError if `name` is declared more than once, an AMBIGUOUS line
-    occurs inside its span, or the span runs into a block comment that is
-    never closed. A line that begins with plain block comments is judged
-    by its first token after them (review 23: `/- c -/ opaque o` starts a
-    command), as if that token began the line: in column 0 if the line (or
-    the line where the comments began) does, indented otherwise.
-
-    A file holding a form the scan refuses rather than lexes (see
-    refused_form, which lists them: a raw string, a block comment still
-    open at the end of its line after a token or on a line that began
-    inside a comment or string, a `'"'` or `'\"'` whose reading is uncertain, a
-    comment or raw-string opener or a quote character (`'"'`, `'\"'`) in an
-    interpolation's `{...}`) gives a
-    SpanError for every name. Main's
-    parser before #411 (`_main_decl_span_lines`) referees the rest: its
-    refusal of a duplicate declaration stands, and in a file whose text
-    the quote toggling may misplace, or with syntax the scan does not
-    know (see lex_state: an escaped identifier, a syntax quotation, an
-    interpolation, a syntax declaration), a result other than its result
-    is refused. So the `deriving` rules give a span of their own only in
-    files the toggling reads as Lean does, with Lean's own syntax."""
-    key = hashlib.sha256("\n".join(lines).encode("utf-8", "surrogatepass")).digest()
-    if key not in _REFUSED_FORMS:  # reused once published (not locked: concurrent first queries may both scan)
-        _REFUSED_FORMS[key] = refused_form(lines)
-    form = _REFUSED_FORMS[key]
-    if form is not None:
-        raise SpanError(f"line {form[0]} has {form[1]}, which the span parser refuses rather than "
-                        f"lexes (#411); no span in this file is determined, {name}'s included")
+def _location(d, lines):
+    """An ilean v6 reference location that fits the source LINES: four
+    natural numbers (a range, its start not after its end, each end at a
+    character boundary of a line) and an optional parent declaration's
+    name."""
+    if not (isinstance(d, list) and len(d) in (4, 5) and all(type(x) is int and x >= 0 for x in d[:4])
+            and (len(d) == 4 or isinstance(d[4], str)) and (d[0], d[1]) <= (d[2], d[3]) and d[2] < len(lines)):
+        return False
     try:
-        main = ("span", _main_decl_span_lines(lines, name))
-    except SpanError as e:
-        if str(e).startswith(f"{name} is declared more than once (lines "):  # not quoted source text
-            raise
-        main = ("refused", e)
-    murky, span = _head_span_lines(lines, name)  # raises SpanError when refused
-    if murky and main != ("span", span):
-        raise SpanError(f"the file holds text the span parser's quote toggling may misplace, or "
-                        f"syntax the scan does not know (an escaped identifier, a syntax "
-                        f"quotation, an interpolation or a syntax declaration), and #411's scan "
-                        f"gives {name} another span than main's parser "
-                        f"({span} against {main[1] if main[0] == 'span' else 'a refusal'}); cannot "
-                        f"determine where {name} ends")
-    return span
+        code_point_column(lines[d[0]], d[1])
+        code_point_column(lines[d[2]], d[3])
+    except SpanError:
+        return False
+    return True
 
 
-def _head_span_lines(lines, name):
-    """(murky, span) for decl_span_lines: the scan with #411's `deriving`
-    rules, and whether the file holds text the quote toggling may
-    misplace."""
-    pat = re.compile(r"^\s*" + ATTRS + MODIFIERS + NAMED + r"\s+"
-                     + re.escape(name) + r"(?![\w'!?.])")
-    depth, in_str, span, start = 0, False, None, None
-    # Column mode ("0" or "indent") of a leading comment still open at the
-    # end of the previous line, whose first token is still to come.
-    pending = None
-    murky = False  # see lex_state
-    for i, l in enumerate(lines):
-        eff = None  # the line as judged, or None (nothing to judge)
-        if depth == 0 and not in_str:
-            pos, d = first_token(l, 0)
-            col0 = l[:1] not in ("", " ", "\t")
-            if pos is None:
-                pending = ("0" if col0 else "indent") if d > 0 else None
-            elif pos == 0 or not l[:pos].strip():
-                eff = l
-            else:
-                eff = l[pos:] if col0 else " " + l[pos:]
-        elif pending is not None and not in_str:
-            pos, d = first_token(l, depth)
-            if pos is not None:
-                eff = l[pos:] if pending == "0" else " " + l[pos:]
-                pending = None
-            elif d == 0:
-                pending = None
-        if eff is not None and pat.match(eff):
-            if span is not None or start is not None:
-                raise SpanError(f"{name} is declared more than once (lines "
-                                f"{(span or (start + 1,))[0]} and {i + 1})")
-            start = i
-        elif start is not None and eff is not None:
-            tok = eff.lstrip()
-            if DERIVING.match(tok):
-                dc = DERIVING_COMMAND.match(tok)
-                if re.match(r"deriving[^\x00-\x7f]", tok) or (dc and re.match(r"[^\x00-\x7f]", tok[dc.end():])):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a non-ASCII "
-                                    f"character next to a `deriving` keyword, which may continue "
-                                    f"an identifier; cannot determine where {name} ends")
-                if re.match(r"deriving(?: +noncomputable(?![A-Za-z0-9_'!?.]))? *[^\S ]", tok):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has whitespace "
-                                    f"other than spaces after a `deriving` keyword; cannot "
-                                    f"determine where {name} ends")
-                if dc:
-                    span, start = (start + 1, i + 1), None
-                elif eff[:1] not in ("", " ", "\t") and not re.match(
-                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance(?![A-Za-z0-9_])", tok):
-                    pass  # a column-0 clause continues the span, as on main
-                elif re.match(r"deriving *(?:$|/-|--)|deriving +noncomputable *(?:$|/-|--)", tok):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a comment or a "
-                                    f"line break after a `deriving` keyword, so it is neither of the "
-                                    f"two command spellings nor a clause; cannot determine where "
-                                    f"{name} ends")
-                elif eff[:1] in (" ", "\t"):
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "
-                                    f"`deriving` line other than `deriving instance` or `deriving "
-                                    f"noncomputable instance`: an indented clause is not "
-                                    f"supported (as on main); cannot determine where {name} ends")
-                else:
-                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} begins with "
-                                    f"`deriving` not followed on the line by `instance` or "
-                                    f"`noncomputable instance` after spaces, nor by a class; "
-                                    f"cannot determine where {name} ends")
-            elif (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
-                span, start = (start + 1, i + 1), None
-            elif AMBIGUOUS.match(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} may start a "
-                                f"command; cannot determine where {name} ends")
-            elif unknown_word(eff):
-                raise SpanError(f"line {i + 1} ({eff.strip()[:40]!r}) inside {name} starts with "
-                                f"{unknown_word(eff)!r}, which may start a command and is not a "
-                                f"known term or tactic word (CONT_WORDS); cannot determine "
-                                f"where {name} ends")
-        depth, in_str, murky = lex_state(l, depth, in_str, murky)
-    if start is not None:
-        if depth > 0 or in_str:
-            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
-                            f"end of the file; cannot determine where {name} ends")
-        span = (start + 1, len(lines) + 1)
-    return murky, span
+DECL_KEYWORDS = ("theorem", "lemma", "def", "abbrev", "instance", "opaque", "structure", "inductive", "coinductive",
+                 "class", "class inductive", "class abbrev", "axiom", "register_option", "register_builtin_option")
+DECL_MODIFIERS = ("private", "protected", "public", "noncomputable", "partial", "unsafe", "nonrec", "meta")
+DECL_KEYWORD = re.compile(r"(?:" + "|".join(k.replace(" ", r"\s+") for k in DECL_KEYWORDS)
+                          + r")\s*(?:\(priority\s*:=[^()]*\)\s*)?")
 
 
-def decl_span(path, name):
-    """The 1-based line range [start, end) of top-level declaration `name`.
-    Lines are Lean's: a line ends at LF (CRLF counts as one break), not at
-    a lone CR, on which Python's newline translation would also split."""
-    with open(path, encoding="utf-8", newline="") as f:
-        return decl_span_lines(f.read().replace("\r\n", "\n").split("\n"), name)
+def decl_head_ok(text):
+    """TEXT, the source from a declaration's recorded start to its name,
+    is a declaration's own head: an optional doc comment, attributes
+    (`@[...]`), modifiers (DECL_MODIFIERS), then a keyword (DECL_KEYWORDS,
+    an `instance`'s priority allowed), with only white space between. A
+    command macro's invocation (`checkPair theorem t ...`) is not: its
+    declarations' range is the whole invocation's."""
+    i = 0
+
+    def ws(i):
+        while i < len(text) and text[i].isspace():
+            i += 1
+        return i
+    i = ws(i)
+    if text.startswith("/--", i):
+        j = text.find("-/", i + 3)
+        if j < 0:
+            return False
+        i = ws(j + 2)
+    while text.startswith("@[", i):
+        depth, j = 0, i + 1
+        while j < len(text):
+            depth += {"[": 1, "]": -1}.get(text[j], 0)
+            j += 1
+            if depth == 0:
+                break
+        if depth:
+            return False
+        i = ws(j)
+    while True:
+        m = re.match(r"(?:" + "|".join(DECL_MODIFIERS) + r")\s+", text[i:])
+        if not m:
+            break
+        i += m.end()
+    return DECL_KEYWORD.fullmatch(text[i:]) is not None
+
+
+def decl_range(base, tfile, name):
+    """The range ((line, column), (line, column)), start included and end
+    excluded (Lean's ranges are half-open), of the declaration NAME in the
+    test file TFILE of the built tree BASE, from its module's ilean:
+    1-based lines and 0-based code-point columns, as Lean's messages give
+    them. NAME is matched by its last name components (any namespace or
+    private prefix before them), or, spelled `_root_.X`, as exactly X (a
+    private prefix aside), against every declaration the module defines
+    (`references`); one strictly nested in another's range (a `where` or
+    `let rec` helper), or whose reference definition lies inside the range
+    of the declaration it names as its parent (a constructor, a field), is
+    no candidate, as is one naming a parent with no recorded range. None
+    if the only candidate has no
+    recorded range (Lean records most declarations, not all: a
+    literal-only `def` may have none). SpanError if NAME is spelled with
+    `«»` (names that need `«»` are not supported), if the
+    ilean is missing, unreadable, of another version or module, has no
+    `decls` or `references`, or a record that is malformed or does not
+    fit the source, if the name has more than one candidate, or if the
+    source at the recorded name position is not the name (a stale ilean)."""
+    if "«" in name or "»" in name:
+        raise SpanError(f"the test name {name} is spelled with `«»`: spell it as Lean prints it "
+                        f"(names that need `«»` are not supported)")
+    if name in ("", "_root_", "_root_."):
+        raise SpanError(f"the test name {name!r} names no declaration: give one (after `_root_.`, if rooted)")
+    exact = name[len("_root_."):] if name.startswith("_root_.") else None
+    path = ilean_path(base, tfile)
+    rel = os.path.relpath(path, base)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f, object_pairs_hook=_unique_members, parse_constant=_no_constant)
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: not UTF-8, not JSON (NaN, Infinity) or a
+        raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")  # member repeated
+    v = data.get("version", "absent") if isinstance(data, dict) else "absent"
+    if type(v) is not int or v != ILEAN_VERSION:
+        raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
+                        f"so decl_range must be checked against it (ILEAN_VERSION)")
+    mod = module_of(tfile)
+    imports = data.get("directImports")
+    if not isinstance(imports, list) or not all(
+            isinstance(i, list) and len(i) == 4 and isinstance(i[0], str) and all(type(x) is bool for x in i[1:])
+            for i in imports):
+        raise SpanError(f"{rel} has no `directImports` list of [module, isPrivate, isAll, isMeta] entries "
+                        f"(not an ilean of version {ILEAN_VERSION}'s format)")
+    if data.get("module") != mod:
+        raise SpanError(f"{rel} is the ilean of module {data.get('module')!r}, not {mod}")
+    decls, refs = data.get("decls"), data.get("references")
+    if not isinstance(decls, dict) or not isinstance(refs, list) or len(refs) % 2:
+        raise SpanError(f"{rel} has no declaration ranges (`decls`) or no `references`")
+    with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+        lines = f.read().replace("\r\n", "\n").split("\n")  # Lean's lines: a lone CR is no break
+    pos = {}
+    for full, r in decls.items():
+        if not _ilean_record(r):
+            raise SpanError(f"{rel}: the record of {full} is malformed ({r!r})")
+        if max(r[2], r[6]) >= len(lines):
+            raise SpanError(f"{rel}: the range of {full} ends past the end of {tfile} (a stale ilean?)")
+        try:
+            pos[full] = [(r[i] + 1, code_point_column(lines[r[i]], r[i + 1])) for i in (0, 2, 4, 6)]
+        except SpanError as e:
+            raise SpanError(f"{rel}: the record of {full} does not fit {tfile}: {e} (a stale ilean?)")
+    # Every declaration the module defines, with a recorded range or not;
+    # one whose definition names another as its parent (a constructor, a
+    # field) is nested in it.
+    defined, parents, seen = set(decls), {}, set()
+    for key, val in zip(refs[0::2], refs[1::2]):
+        if not (isinstance(key, list) and len(key) == 3 and type(key[0]) is int and key[0] in (0, 1)
+                and all(isinstance(x, str) for x in key[1:]) and isinstance(val, dict) and "definition" in val
+                and isinstance(val.get("usages"), list) and all(_location(u, lines) for u in val["usages"])):
+            raise SpanError(f"{rel}: a reference entry is malformed or does not fit {tfile} ({key!r})")
+        if tuple(key) in seen:  # Lean writes a map: one entry per key
+            raise SpanError(f"{rel}: the reference {key!r} is recorded twice")
+        seen.add(tuple(key))
+        d = val["definition"]
+        if d is not None and not _location(d, lines):
+            raise SpanError(f"{rel}: the definition of the reference {key!r} is malformed or does not fit "
+                            f"{tfile} ({d!r})")
+        if key[0] == 0 and key[1] == mod and d is not None:
+            defined.add(key[2])
+            if len(d) == 5 and d[4] not in ("", key[2]):
+                parents[key[2]] = d
+    # A declaration whose definition names another as its parent is nested
+    # in it if its definition lies inside the parent's range, when the
+    # parent has one, and always when it has none (a `mutual` block's later
+    # declarations name the first as their parent, outside its range). A
+    # parent the module does not define is malformed; only this module's
+    # definitions are checked.
+    inner = set()
+    for child, d in parents.items():
+        if d[4] not in defined:
+            raise SpanError(f"{rel}: the reference {child} names {d[4]}, which {mod} does not define, as its parent")
+        r = decls.get(d[4])
+        if r is None or ((r[0], r[1]) <= (d[0], d[1]) and (d[2], d[3]) <= (r[2], r[3])):
+            inner.add(child)
+
+    def nested(full):  # its parent's, or its range strictly inside another's (an equal one is not)
+        p = pos.get(full)
+        return full in inner or (p is not None and any(q is not p and q[0] <= p[0] and p[1] <= q[1]
+                                                       and (q[0], q[1]) != (p[0], p[1]) for q in pos.values()))
+    # A private name is `_private.<module>.<n>.<name as declared>`, so it
+    # also ends in `.<name>`.
+    hits = sorted(f for f in defined
+                  if (_unprivate(f, mod) == exact if exact is not None else (f == name or f.endswith("." + name)))
+                  and not nested(f))
+    if len(hits) > 1:
+        raise SpanError(f"{name} is declared more than once ({', '.join(hits)})")
+    if not hits or hits[0] not in pos:
+        return None
+    full = hits[0]
+    start, end, sel, sel_end = pos[full]
+    for other, q in pos.items():  # another range: apart from it or inside it (none holds it: not nested)
+        if q is not pos[full] and q[0] < end and start < q[1] and not (start <= q[0] and q[1] <= end):
+            raise SpanError(f"{rel}: the range of {full} crosses that of {other} (a malformed ilean)")
+    line, end_line = lines[sel[0] - 1], lines[sel_end[0] - 1]
+    spelled = (line[sel[1]:sel_end[1]] if sel[0] == sel_end[0] else  # a `«»` component may span lines
+               "\n".join([line[sel[1]:]] + lines[sel[0]:sel_end[0] - 1] + [end_line[:sel_end[1]]]))
+    # The characters either side must end the name: an identifier
+    # character continues it, except that `«` after it and `»` before it
+    # start another token, as does anything beside a `«»` edge but `.`.
+    after = end_line[sel_end[1]] if sel_end[1] < len(end_line) else ""
+    before = line[sel[1] - 1] if sel[1] > 0 else ""
+    runs_on = (after and _id_rest(after) and after != "«" and not (spelled.endswith("»") and after != ".")
+               and not end_line.startswith(".{", sel_end[1]))  # .{u}: universes
+    runs_in = before and _id_rest(before) and before != "»" and not (spelled.startswith("«") and before != ".")
+    if not (start <= sel and sel_end <= end):
+        raise SpanError(f"{rel}: the name of {full} is recorded outside its declaration (a malformed ilean)")
+    plain, word = _components(full), _components(spelled)
+    rooted = word[:1] == ["_root_"]
+    if rooted:  # `_root_.X` declares exactly X
+        plain, word = _components(_unprivate(full, mod)), word[1:]
+    if (not word or None in word or plain[len(plain) - len(word):] != word
+            or (rooted and plain != word) or runs_on or runs_in):
+        raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
+                        f"(a stale ilean?)")
+    # The text from the declaration's start to its name must be its own
+    # head (decl_head_ok): a declaration a command macro emits has the
+    # whole invocation's range, shared with every other command it emits
+    # (a `#guard`, an `example`), whose errors would count for the test.
+    head = (lines[start[0] - 1][start[1]:sel[1]] if start[0] == sel[0] else
+            "\n".join([lines[start[0] - 1][start[1]:]] + lines[start[0]:sel[0] - 1] + [line[:sel[1]]]))
+    if not decl_head_ok(head):
+        raise SpanError(f"{rel}: the source from the start of {full}'s range to its name, {head[-60:]!r}, is not a "
+                        f"declaration's head (a doc comment, attributes, modifiers, then {', '.join(DECL_KEYWORDS)}): "
+                        f"a named test must be declared so (a declaration a command macro emits has the whole "
+                        f"invocation's range, which the other commands it emits share)")
+    return start, end
+
+
+def drop_test_metadata(base, muts):
+    """Remove, in the private baseline copy BASE, the ilean and trace of
+    every named test's module, so that the baseline build rebuilds them
+    and their ranges are the current text's, never an earlier build's.
+
+    Safe under the shared artifact cache: the files are only unlinked,
+    never opened for writing or truncated (in a working tree they may be
+    read-only hardlinks into ~/.cache/lake; in BASE they are make_copy's
+    private copies, files of their own); the rebuild runs, like every
+    lake command here, with LAKE_ARTIFACT_CACHE=false (run_env), so its
+    outputs stay in BASE; and BASE is never the source checkout, whose
+    `.lake` is left alone."""
+    if os.path.realpath(base) == os.path.realpath(ROOT):
+        raise CopyError("drop_test_metadata: refusing to touch the source checkout's .lake")
+    for tfile in sorted({m["test"][0] for m in muts}):
+        stem = ilean_path(base, tfile)[:-len(".ilean")]
+        for ext in (".ilean", ".ilean.hash", ".trace"):
+            try:
+                os.remove(stem + ext)
+            except FileNotFoundError:
+                pass
+
+
+def test_ranges(base, muts):
+    """The named tests' ranges in the built unmutated copy BASE, by
+    (file, name), and the setup errors: a test missing, declared twice,
+    or whose file or ilean cannot be used."""
+    ranges, bad = {}, []
+    for tfile, tdecl in sorted({m["test"] for m in muts}):
+        try:
+            r = decl_range(base, tfile, tdecl)
+        except SpanError as e:
+            bad.append(f"{tfile}: {e}")
+            continue
+        except (OSError, UnicodeDecodeError) as e:
+            bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
+            continue
+        if r is None:
+            bad.append(f"no recorded range for {tdecl} in {tfile}'s ilean (no such declaration, or Lean "
+                       f"recorded none)")
+        else:
+            ranges[(tfile, tdecl)] = r
+    return ranges, bad
 
 
 def in_package(file):
@@ -6907,7 +6532,7 @@ def package_root(file):
     """The directory of the package holding FILE (.lake/packages/P), or
     None."""
     parts = file.split("/")
-    return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[:2] == [".lake", "packages"] else None
 
 
 class SourceError(Exception):
@@ -6927,10 +6552,21 @@ def read_file(base, file):
     if not os.path.isfile(path):
         raise SourceError(f"{file} is not a regular file")
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", newline="") as f:  # as `apply` reads it: no newline translation
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         raise SourceError(f"{file} cannot be read: {e}")
+
+
+def occurrences(s, old):
+    """The number of places OLD starts in S, overlapping ones counted
+    (`aa` starts twice in `aaa`, where str.count finds one); an empty OLD
+    is refused by hunk_errors and apply."""
+    n, i = 0, s.find(old)
+    while i >= 0:
+        n += 1
+        i = s.find(old, i + 1)
+    return n
 
 
 def hunk_errors(base, muts, require_packages=False, source=read_file):
@@ -6955,12 +6591,337 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
             if require_packages or not uninstalled:
                 bad.append(f"{m['id']}: no file {m['file']}")
             continue
+        if "\r" in s:  # as `apply` refuses it
+            bad.append(f"{m['id']}: {m['file']} holds a CR: hunks are written with LF and would not match a "
+                       f"CRLF, so a mutation's file may not")
+            continue
         for old, new in m["hunks"]:
-            n = s.count(old)
+            if not old:
+                bad.append(f"{m['id']}: a hunk of {m['file']} replaces the empty text, which names no place")
+                break
+            n = occurrences(s, old)
             if n != 1:
                 bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
                 break
             s = s.replace(old, new)
+    return bad
+
+
+# What a test is parsed and elaborated with (docs/design/MUTATIONS.md,
+# *How it runs*). A test's module is parsed with the
+# syntax its imports declare and elaborated with their macros and
+# elaborators, whose compiled code runs while it is built: a mutant that
+# changes what that code does could move the test's extent away from the
+# baseline's range (an indented tactic becoming a command of its own).
+# ENV_SCRIPT reads, from the built modules' environment (no initializer or
+# attribute handler runs), what each module adds to the parser and the
+# elaborator, and which modules that code can reach (env_report); a
+# mutation of a module M is refused if such code, in M or in a module of
+# the repository between M and the named test, can reach M, or if the
+# named test's own module declares syntax (env_errors), and a KILLED
+# mutant counts only if those modules' records, with a hash of the code
+# reached, are the baseline's (env_recheck).
+ENV_SCRIPT = "scripts/mutation_env.lean"
+ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
+            "commands": list, "roots": list, "reach": dict}
+# Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
+ENV_CORE = ("Init", "Std", "Lean", "Lake")
+# One environment check holds about 4.6 GB (the imported modules' .olean
+# files, mapped): at most ENV_SLOTS run at once, whatever -j is.
+ENV_SLOTS = threading.BoundedSemaphore(4)
+
+
+class EnvError(Exception):
+    """ENV_SCRIPT failed, or wrote something other than its report."""
+
+
+def _no_constant(c):
+    raise ValueError(f"{c} is not JSON")
+
+
+def env_report(base, modules, mode="test"):
+    """ENV_SCRIPT's report on the import closure of MODULES, built in the
+    tree BASE: module name to its record (ENV_KEYS). MODE `test` (MODULES
+    are test modules; one that is a `module` file is refused) or `imports`
+    (MODULES are a test's imports, for env_recheck, in its header's order,
+    duplicates kept: for a constant two modules declare alike, the order
+    decides which declaration is kept and which module it is attributed
+    to). Run with a TMPDIR of
+    its own, removed afterwards (`lean` leaves a file there). Any failure,
+    to start it included, is an EnvError."""
+    try:
+        tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+    except OSError as e:
+        raise EnvError(f"no scratch directory for {ENV_SCRIPT}: {e}")
+    try:
+        out = os.path.join(tmp, "env.json")
+        with ENV_SLOTS:
+            try:
+                rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, mode, out]
+                              + (list(modules) if mode == "imports" else sorted(set(modules))), base,
+                              tmpdir=tmp)
+            except OSError as e:
+                raise EnvError(f"{ENV_SCRIPT} could not be started: {e}")
+        if rc != 0:
+            raise EnvError(f"{ENV_SCRIPT} failed (exit {rc}): {log.strip()[-1000:]}")
+        try:
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f, object_pairs_hook=_unique_members)  # a number anywhere fails the shape check
+        except (OSError, ValueError, RecursionError, SpanError) as e:
+            raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    mods = data.get("modules") if isinstance(data, dict) else None
+    if not isinstance(mods, dict) or set(data) != {"modules"}:
+        raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
+
+    def strings(x):
+        return isinstance(x, list) and all(isinstance(y, str) for y in x)
+    for name, rec in mods.items():
+        if not (isinstance(rec, dict) and set(rec) == set(ENV_KEYS)
+                and all(strings(rec[k]) for k in ENV_KEYS if k != "reach")
+                and isinstance(rec["reach"], dict)
+                and all(isinstance(v, dict) and set(v) == {"modules", "hash"} and strings(v["modules"])
+                        and isinstance(v["hash"], str) and re.fullmatch(r"0|[1-9][0-9]{0,19}", v["hash"])
+                        and int(v["hash"]) < 2 ** 64 for v in rec["reach"].values())):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} is malformed")
+        if len(rec["import_flags"]) != len(rec["imports"]) or not all(
+                re.fullmatch(re.escape(i) + r" exported=(true|false) all=(true|false) meta=(true|false)", f)
+                for i, f in zip(rec["imports"], rec["import_flags"])):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} does not give each import its flags")
+        if any(len(set(rec[k])) != len(rec[k]) for k in ENV_UNORDERED):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} repeats a name in its syntax constants, parsers or "
+                           f"roots")
+        if not set(rec["parsers"]) <= set(rec["syntax_constants"]) or set(rec["roots"]) != set(rec["reach"]):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
+                           f"with no reach (or a reach of no root)")
+        core = name.split(".")[0] in ENV_CORE
+        if core and (rec["roots"] or rec["parsers"] or rec["commands"]):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name}, a module of Lean's own, gives it roots")
+        if not core and not set(rec["syntax_constants"]) <= set(rec["roots"]):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} gives no reach for "
+                           f"{', '.join(sorted(set(rec['syntax_constants']) - set(rec['roots'])))}")
+    missing = sorted(({i for rec in mods.values() for i in rec["imports"]}
+                      | {m for rec in mods.values() for v in rec["reach"].values() for m in v["modules"]}
+                      | set(modules)) - set(mods))
+    if missing:
+        raise EnvError(f"{ENV_SCRIPT}'s report lacks the modules {', '.join(missing)}")
+    return mods
+
+
+def env_reports(base, tests):
+    """env_report on each test module of TESTS on its own, at most
+    ENV_SLOTS at once: test module to its report. They are kept apart:
+    two tests that do not import each other may declare the same name,
+    which one environment importing both refuses, and a module's record
+    may differ between two tests' reports (for a constant two modules
+    declare alike, the import order decides which declaration is kept
+    and which module it is attributed to)."""
+    tests = sorted(set(tests))
+    with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
+        futs = [ex.submit(env_report, base, [t]) for t in tests]
+    return {t: f.result() for t, f in zip(tests, futs)}  # an EnvError is raised here
+
+
+def source_module(file):
+    """The module of the mutated FILE: a package's (.lake/packages/P/A/B.lean
+    is A.B, its library's source directory being the package's), or the
+    repository's (module_of)."""
+    pkg = package_root(file)
+    return module_of(file[len(pkg) + 1:] if pkg else file)
+
+
+def module_components(mod):
+    """The components of the module name MOD as Lean prints it, an escaped
+    one (`«Pointer-Rules»`) unescaped: `A.«B-C».D` is A, B-C, D."""
+    out, cur, i = [], "", 0
+    while i < len(mod):
+        if mod[i] == "«":
+            e = mod.find("»", i)
+            e = len(mod) if e < 0 else e
+            cur, i = cur + mod[i + 1:e], e + 1
+        elif mod[i] == ".":
+            out, cur, i = out + [cur], "", i + 1
+        else:
+            cur, i = cur + mod[i], i + 1
+    return out + [cur]
+
+
+def root_module(base, mod):
+    """MOD is a module of the repository itself (the root package): its
+    source is in the tree BASE, outside .lake, or under tests/lean (its
+    components, escaped ones unescaped, are the path's)."""
+    p = "/".join(module_components(mod)) + ".lean"
+    return os.path.isfile(os.path.join(base, p)) or os.path.isfile(os.path.join(base, TESTS_SRC, p))
+
+
+def env_closure(mods, tops):
+    """TOPS and every module they import, directly or not, in the report MODS."""
+    seen, todo = set(), list(tops)
+    while todo:
+        m = todo.pop()
+        if m not in seen:
+            seen.add(m)
+            todo += mods[m]["imports"]
+    return seen
+
+
+def env_scope(base, mods, mod, test):
+    """The modules whose parser and elaborator code a mutation of MOD could
+    change for the test module TEST: MOD, and each module of the
+    repository in TEST's import closure (TEST included) that imports MOD,
+    directly or not."""
+    return {mod} | {d for d in env_closure(mods, [test]) if root_module(base, d) and mod in env_closure(mods, [d])}
+
+
+def command_syntax(mods, closure):
+    """The (module, entry) pairs of the modules CLOSURE, outside Lean's
+    own, that add a command or expand one (ENV_SCRIPT's `commands`: a
+    parser of the `command` category, a command elaborator, or a macro
+    whose syntax kind is a command's, or one no parser is registered for
+    at all, Lean's built-in ones included, unless a parser constant of
+    that name exists, a `local syntax` whose registration stayed in its
+    module: a `macro_rules` for `#check` is one).
+    Such a macro can emit a declaration along with a `#guard` or an
+    `example`, every one with the invocation's range."""
+    return [(d, e) for d in sorted(closure) if d.split(".")[0] not in ENV_CORE for e in mods[d]["commands"]]
+
+
+def env_errors(base, reps, muts):
+    """The mutations refused by the baseline's reports REPS (env_reports on
+    their test modules, in the built tree BASE): a mutated module outside
+    its test's import closure; a test whose own module declares syntax;
+    a test whose closure holds compiled parser code outside Lean's own
+    modules (it runs while the test is parsed and can read the mutated
+    module by a name it holds as data, which reach does not follow); a
+    test whose closure adds or expands a command outside Lean's own
+    modules (command_syntax: the declaration it emits shares its range
+    with the other commands it emits); or
+    a mutated module that code in its scope (env_scope: a parser, macro
+    or elaborator, or an initializer) can reach."""
+    bad = []
+    for m in muts:
+        mod, test = source_module(m["file"]), module_of(m["test"][0])
+        mods = reps.get(test, {})
+        if test not in mods or mod not in env_closure(mods, [test]):
+            bad.append(f"{m['id']}: {m['file']} (module {mod}) is not imported by its named test's module {test}")
+            continue
+        own = mods[test]["syntax_constants"] or mods[test]["entries"]
+        if own:
+            bad.append(f"{m['id']}: its named test's module {test} declares syntax ({own[0]}), which could change in "
+                       f"a mutant without being checked (the test's module fails there): move it to a module the test "
+                       f"imports")
+            continue
+        parsers = [(d, p) for d in sorted(env_closure(mods, [test])) for p in mods[d]["parsers"]]
+        if parsers:
+            d, p = parsers[0]
+            bad.append(f"{m['id']}: {p}, compiled parser code of {d}, runs while {test} is parsed and could read the "
+                       f"mutated module by name, which the environment check cannot follow"
+                       f"{f' (and {len(parsers) - 1} more)' if len(parsers) > 1 else ''}: declare it with `syntax`, "
+                       f"or name a test that does not import it")
+            continue
+        cmds = command_syntax(mods, env_closure(mods, [test]))
+        if cmds:
+            d, e = cmds[0]
+            bad.append(f"{m['id']}: {d} adds or expands a command ({e}){f' (and {len(cmds) - 1} more)' if len(cmds) > 1 else ''}, "
+                       f"which {test} could invoke: a declaration it emits shares the invocation's range with the "
+                       f"other commands it emits, so an error in one would be credited to the named test")
+            continue
+        hits = [(d, r) for d in sorted(env_scope(base, mods, mod, test))
+                for r, reached in sorted(mods[d]["reach"].items()) if mod in reached["modules"]]
+        if hits:
+            d, r = hits[0]
+            bad.append(f"{m['id']}: {r}, a parser, macro, elaborator or initializer of {d}, can run code of {mod}, "
+                       f"the mutated module, while {test} is parsed and elaborated"
+                       f"{f' (and {len(hits) - 1} more)' if len(hits) > 1 else ''}: such code may not reach the "
+                       f"mutated module")
+    return bad
+
+
+# A record's fields whose order is no matter: sets of constants, in the
+# order the module's constant table gives them (a hash map's, which an
+# unrelated declaration can reorder). Imports, their flags and the
+# extensions' entries keep their order, which Lean's elaboration follows.
+ENV_UNORDERED = ("syntax_constants", "parsers", "roots")
+
+
+def canon(rec):
+    """REC with its ENV_UNORDERED fields sorted."""
+    return {k: sorted(v) if k in ENV_UNORDERED and isinstance(v, list) else v for k, v in rec.items()}
+
+
+def env_recheck(scratch, m, reps):
+    """For a KILLED mutant (built in SCRATCH), None if the modules between
+    its mutated module and its test (env_scope, the test's own excepted:
+    it failed, so it has no .olean) have the records of the baseline's
+    report on its test (REPS, env_reports): the same imports and flags,
+    entries, constants, commands, roots, reach and hashes; otherwise the status and
+    the reason."""
+    mod, test = source_module(m["file"]), module_of(m["test"][0])
+    mods = reps[test]
+    scope = sorted(env_scope(scratch, mods, mod, test) - {test})
+    try:
+        now = env_report(scratch, mods[test]["imports"], mode="imports")
+    except EnvError as e:
+        return "ENVFAIL", str(e)
+    changed = [(d, [k for k in ENV_KEYS if canon(now.get(d) or {}).get(k) != canon(mods[d])[k]]) for d in scope
+               if d not in now or canon(now[d]) != canon(mods[d])]
+    if changed:
+        return "ENVCHANGED", ("the records of " + ", ".join(f"{d} ({', '.join(ks) if d in now else 'missing'})"
+                                                         for d, ks in changed)
+                              + " differ from the baseline's: what they give the parser or elaborator, or the code "
+                                "it runs, changed (added, removed or altered)")
+    return None
+
+
+# No line of a root-package `.lean` file may hold one of EVAL_WORDS, as
+# a raw substring (comments and strings included), but EVAL_EXEMPT's:
+# such a command evaluates code while the file is built, which could read
+# a mutated definition and add declarations that the static reach of
+# env_errors does not see. EVAL_EXEMPT lists the ones that only check and
+# throw: (file, line, the line's start) and why. `run_tac` is outside this
+# invariant (used throughout the tests; the guard on a test module's own
+# syntax covers what could change its parse; issue #507).
+EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
+EVAL_EXEMPT = {
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 642, "#eval show CoreM _root_.Unit from do"):
+        "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
+    ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
+        "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 697, "#eval checkSlice"):
+        "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 332, "run_meta do"):
+        "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
+        "throws on a mismatch; adds nothing",
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
+        "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
+        "an IO check of one program that throws on a failure; adds no declaration",
+}
+
+
+def eval_errors(base, files):
+    """The lines of the root package's `.lean` FILES (in the tree BASE)
+    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, and
+    the exemptions that match no such line."""
+    bad, used = [], set()
+    for file in sorted(f for f in files if f.endswith(".lean") and not f.startswith(".lake/")):
+        try:
+            with open(os.path.join(base, file), encoding="utf-8", newline="") as f:
+                lines = f.read().split("\n")
+        except (OSError, UnicodeDecodeError) as e:
+            bad.append(f"{file} cannot be read as UTF-8 text: {e}")
+            continue
+        for n, line in enumerate(lines, 1):
+            if any(w in line for w in EVAL_WORDS):
+                key = next((k for k in EVAL_EXEMPT if k[:2] == (file, n) and line.startswith(k[2])), None)
+                if key:
+                    used.add(key)
+                else:
+                    bad.append(f"{file}:{n} evaluates code while it is built ({line.strip()[:60]!r}): move it, or "
+                               f"add it to EVAL_EXEMPT with the reason it adds no declaration")
+    bad += [f"EVAL_EXEMPT lists {k[0]}:{k[1]} ({k[2]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
+            if k not in used]
     return bad
 
 
@@ -7008,8 +6969,8 @@ def pinned_source(pins, skipped, unpinned, copied=None):
     copy would follow but a blob does not: refused rather than resolved). A package the manifest does not pin is
     added to UNPINNED (a stale target); a file the pinned tree does not
     have, or has as a directory or submodule, is missing (None). Blobs
-    are read as UTF-8 with universal newlines, as `read_file` reads the
-    tree."""
+    are read as UTF-8 with no newline translation, as `read_file` reads
+    the tree (a CR is kept, so hunk_errors refuses it)."""
     env = git_env()
     fetch_safe = git_no_fetch_ok()
 
@@ -7078,68 +7039,251 @@ def pinned_source(pins, skipped, unpinned, copied=None):
             text = git(gitdir, "cat-file", "blob", oid).decode("utf-8")
         except UnicodeDecodeError as e:
             raise SourceError(f"{file} at the pin is not UTF-8 text: {e}")
-        return text.replace("\r\n", "\n").replace("\r", "\n")
+        return text  # as `apply` reads the checkout at the pin: no newline translation
     return source
 
 
-def setup_errors(base, muts, built):
-    """The setup errors before the baseline build (`built` false: the
-    hunks outside packages, and the named tests' spans) or after it
-    (`built` true: the packages' hunks, at the pin the build checked
-    out, every target required: `check` opens it)."""
-    if built:
-        return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
-    return hunk_errors(base, [m for m in muts if not in_package(m["file"])]) + test_span_errors(base, muts)
+MODULE_COMPONENT = re.compile(r"[A-Za-z_][A-Za-z0-9_']*")
 
 
-def test_span_errors(base, muts):
-    """The named tests (in the unmutated copy BASE) that are missing or
-    whose span cannot be determined (SpanError)."""
+def lib_roots(base):
+    """The root package's libraries (lakefile.toml in the tree BASE): each
+    one's source directory (`.` by default) and roots (its name by
+    default). Lake builds a module of a library if a root is a prefix of
+    its name, by components."""
+    import tomllib  # Python 3.11
+    with open(os.path.join(base, "lakefile.toml"), "rb") as f:
+        conf = tomllib.load(f)
+    libs = conf.get("lean_lib", [])
+    globbed = [lib["name"] for lib in libs if "globs" in lib]
+    if globbed:  # no library of the repository's has them
+        raise ValueError(f"the library {globbed[0]} sets `globs`, which this check does not support (only roots)")
+    return [(os.path.normpath(lib.get("srcDir", ".")), [r.split(".") for r in lib.get("roots", [lib["name"]])])
+            for lib in libs]
+
+
+def test_module_error(tfile, libs):
+    """Why Lake cannot build the named test file TFILE as module_of(TFILE)
+    of a root-package library LIBS (lib_roots), or None: each component of
+    the module's name must be a plain identifier (`Smoke-Test` or
+    `My Test` would need `«»`, which Lake's target names do not take), and
+    a root of the library whose source directory holds TFILE a prefix of
+    it."""
+    mod = module_of(tfile).split(".")
+    if not all(MODULE_COMPONENT.fullmatch(c) for c in mod):
+        return f"the named test file {tfile} gives the module {'.'.join(mod)}, whose components are not all plain " \
+               f"identifiers (letters, digits, `_` and `'`, not starting with a digit)"
+    src = TESTS_SRC.rstrip("/") if tfile.startswith(TESTS_SRC) else "."
+    other = sorted(d for d, _ in libs if d not in (".", TESTS_SRC.rstrip("/")) and tfile.startswith(d + "/"))
+    if other:
+        return f"the named test file {tfile} is under {other[0]}, a library's source directory: only the " \
+               f"source directories `.` and {TESTS_SRC.rstrip('/')} are supported"
+    if not any(d == src and any(r == mod[:len(r)] for r in roots) for d, roots in libs):
+        return f"the named test file {tfile} is in no library of lakefile.toml (module {'.'.join(mod)}, source " \
+               f"directory {src})"
+    return None
+
+
+def package_prefix_errors(base, tfiles):
+    """The named test files TFILES (in the tree BASE) whose module's first
+    component a package's built modules also have: `lean --run`
+    (env_report) finds a module's .olean by the search-path directory
+    holding its first component, and may look in the package's (its Lean
+    output directory, which Lake puts on the search path; a source file
+    Lake does not build is no matter). It looks in each package's
+    .lake/build/lib/lean for <top> or <top>.olean; setup_errors calls it
+    before the baseline build and again after it."""
     bad = []
-    for tfile, tdecl in sorted({m["test"] for m in muts}):
-        try:
-            if decl_span(os.path.join(base, tfile), tdecl) is None:
-                bad.append(f"no declaration {tdecl} in {tfile}")
-        except SpanError as e:
-            bad.append(f"{tfile}: {e}")
-        except (OSError, UnicodeDecodeError) as e:
-            bad.append(f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})")
+    pkgs = os.path.join(base, ".lake", "packages")
+    out = os.path.join(".lake", "build", "lib", "lean")
+    for tfile in tfiles:
+        top = module_of(tfile).split(".")[0]
+        shared = sorted(p for p in (os.listdir(pkgs) if os.path.isdir(pkgs) else [])
+                        if os.path.exists(os.path.join(pkgs, p, out, top))
+                        or os.path.exists(os.path.join(pkgs, p, out, top + ".olean")))
+        if shared:
+            bad.append(f"the named test file {tfile}'s module begins with {top}, as the package {shared[0]}'s "
+                       f"modules do: name a test whose module's first component is the repository's own")
     return bad
+
+
+# A dynamic quotation ``` `(p| ...) ```: Lean resolves the parser's name p as a
+# global name, at the quotation, through the test file's own `open`,
+# `export` and `namespace` commands, and falls back to a parser alias.
+
+
+def _skip_separators(text, i):
+    """The position after the whitespace and comments at I in TEXT: a
+    line comment `-- ...`, or a block comment `/- ... -/`, nested as
+    Lean nests them (an unclosed one runs to the end)."""
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+        elif text.startswith("--", i):
+            e = text.find("\n", i)
+            i = len(text) if e < 0 else e + 1
+        elif text.startswith("/-", i):
+            depth, i = 1, i + 2
+            while i < len(text) and depth:
+                if text.startswith("/-", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("-/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        else:
+            return i
+    return i
+
+
+def dynamic_quotation(text):
+    """The start and end of the first dynamic quotation's head in TEXT,
+    "`(" NAME "|", with whitespace and comments between the tokens, the
+    name dotted, its components plain or escaped (`«foo bar»`); or None."""
+    for q in re.finditer(r"`\(", text):
+        i = _skip_separators(text, q.end())
+        n = i
+        while i < len(text):
+            if text[i] == "«":
+                e = text.find("»", i)
+                if e < 0:
+                    break
+                i = e + 1
+            elif not (text[i].isspace() or text[i] in "|()`«»/-"):
+                i += 1
+            else:
+                break
+        if i == n:
+            continue
+        i = _skip_separators(text, i)
+        if i < len(text) and text[i] == "|":
+            return q.start(), i + 1
+    return None
+
+
+def quotation_errors(base, tfile):
+    """The named test file TFILE (in the tree BASE) if it holds a dynamic
+    quotation ``` `(p| ...) ``` anywhere, comments and strings included: what p
+    resolves to can change with a declaration of the mutated module that
+    is no syntax (one nearer the quotation, an `open` or `export` that
+    now fails on a deleted name, an alias spelling), and with it where
+    the quotation, and the commands after it, end; no record of the
+    imported modules catches every such resolution. No named test's file
+    holds one."""
+    try:
+        with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+            text = f.read()  # newline="": a lone CR is no line break to Lean, nor here
+    except (OSError, UnicodeDecodeError) as e:
+        return [f"the named test file {tfile} cannot be read for dynamic quotations: {e}"]
+    q = dynamic_quotation(text)
+    if not q:
+        return []
+    line = text.count("\n", 0, q[0]) + 1
+    return [f"the named test file {tfile} holds a dynamic quotation ({' '.join(text[q[0]:q[1]].split())}, line {line}): the "
+            f"parser it names is resolved through the file's own `open` and `export` commands, which a mutation "
+            f"of a declaration can change, moving where the quotation ends; move it to a helper module"]
+
+
+def setup_errors(base, muts, built):
+    """The hunks' setup errors before the baseline build (`built` false:
+    the hunks outside packages) or after it (`built` true: the packages'
+    hunks, at the pin the build checked out, every target required:
+    `check` opens it), and before it, a path not in normal form and a
+    mutation of its named test's own file. The named tests' ranges are
+    checked after the build (test_ranges), since they come from its
+    ileans."""
+    if built:  # the build may have made a package's output the check before it did not see
+        pkg = [m for m in muts if in_package(m["file"])]
+        return (hunk_errors(base, pkg, require_packages=True)
+                + package_prefix_errors(base, sorted({m["test"][0] for m in muts})))
+    # Paths in normal form, as trusted() requires: the same-file rule below
+    # compares the mutation's file with its test's by path.
+    bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
+           for m in muts for p in (m["file"], m["test"][0])
+           if os.path.isabs(p) or any(c in ("", ".", "..") for c in p.split("/"))]
+    # A mutation of its named test's own file is refused: Lean writes no
+    # ilean for the mutant's file, which fails, and any edit there, even
+    # on earlier lines (an unclosed string, say), may move the test's
+    # extent away from the baseline's range.
+    bad += [f"{m['id']} changes its named test's own file {m['file']}: name a test in another file"
+            for m in muts if m["file"] == m["test"][0]]
+    # The mutated file's module is found in the reports by its name, which
+    # Lean escapes (`«Pointer-Rules»`) when a component is no plain
+    # identifier: such a file, or a dotted basename, is refused, as for a
+    # named test's file (test_module_error).
+    for m in muts:
+        f = m["file"]
+        pkg = package_root(f)
+        rel = f[len(pkg) + 1:] if pkg else f
+        comps = rel[:-len(".lean")].split("/") if rel.endswith(".lean") else None
+        if comps is None or not all(MODULE_COMPONENT.fullmatch(c) for c in comps):
+            bad.append(f"{m['id']}: the mutated file {f} is no `.lean` file whose module's components are all "
+                       f"plain identifiers (letters, digits, `_` and `'`, not starting with a digit): Lean would "
+                       f"escape its name, which the environment check does not match")
+    # The named test's file must be the source of the module built for it
+    # (module_of): an existing `.lean` file whose path has no other `.`
+    # (`Spike.SemTests.lean` would name Spike/SemTests's module), and the
+    # only one (module_of maps both `tests/lean/X.lean` and `X.lean` to X,
+    # and Lake builds X from one of them).
+    try:
+        libs = lib_roots(base)
+    except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as e:
+        libs = None
+        bad.append(f"lakefile.toml cannot be read for its libraries, so no named test file can be checked: {e}")
+    for tfile in sorted({m["test"][0] for m in muts}):
+        other = tfile[len(TESTS_SRC):] if tfile.startswith(TESTS_SRC) else TESTS_SRC + tfile
+        if not (tfile.endswith(".lean") and "." not in tfile[:-len(".lean")]
+                and os.path.isfile(os.path.join(base, tfile))):
+            bad.append(f"the named test file {tfile} is not an existing `.lean` source with no other `.` in its "
+                       f"path")
+        elif os.path.lexists(os.path.join(base, other)):
+            bad.append(f"the named test file {tfile} and {other} are both sources of the module "
+                       f"{module_of(tfile)}: name the one Lake builds, and remove the other")
+        elif libs is not None and test_module_error(tfile, libs):
+            bad.append(test_module_error(tfile, libs))
+        else:
+            bad += package_prefix_errors(base, [tfile]) + quotation_errors(base, tfile)
+    repo = [m for m in muts if not in_package(m["file"])]
+    return bad + hunk_errors(base, repo)
 
 
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
 
 
-def classify(scratch, m, rc, out):
+def classify(rng, m, rc, out):
+    """KILLED if an error in the named test's file starts inside its range
+    RNG (half-open; test_ranges, from the baseline build); an error in
+    any other file never counts for the test, as before #417. A failed
+    build with no error inside the range is ELSEWHERE."""
     tfile, tdecl = m["test"]
-    try:
-        span = decl_span(os.path.join(scratch, tfile), tdecl)
-    except SpanError as e:
-        return "NOSPAN", f"{tfile}: {e}"
-    except (OSError, UnicodeDecodeError) as e:
-        return "NOTEST", f"{tfile}: cannot be read ({getattr(e, 'strerror', None) or e})"
-    if span is None:
-        return "NOTEST", f"no declaration {tdecl} in {tfile}"
-    errs = []
+    start, end = rng
     for line in out.split("\n"):
         g = ERR.match(line)
-        if g:
-            errs.append((g.group(1), int(g.group(2))))
-    if any(f == tfile and span[0] <= l < span[1] for f, l in errs):
-        return "KILLED", f"{tfile}:{span[0]} {tdecl}"
+        if g and g.group(1) == tfile and start <= (int(g.group(2)), int(g.group(3))) < end:
+            return "KILLED", f"{tfile}:{start[0]} {tdecl}"
     if rc != 0:
         return "ELSEWHERE", first_errors(out, 3)
     return "SURVIVED", ""
 
 
 def apply(path, hunks):
-    s = open(path, encoding="utf-8").read()
+    """Apply HUNKS to the file PATH, in turn, changing no byte outside
+    them: read and written without newline translation (newline="").
+    A file holding a CR is refused, unchanged (hunk_errors refuses it
+    too): its hunks, written with LF, would not match a CRLF."""
+    with open(path, encoding="utf-8", newline="") as f:
+        s = f.read()
+    if "\r" in s:
+        return f"{path} holds a CR: hunks are written with LF and would not match a CRLF, so a mutation's file may not"
     for old, new in hunks:
-        n = s.count(old)
+        if not old:
+            return "a hunk replaces the empty text, which names no place"
+        n = occurrences(s, old)
         if n != 1:
             return f"pattern occurs {n} times: {old[:60]!r}"
         s = s.replace(old, new)
-    open(path, "w", encoding="utf-8").write(s)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(s)
     return None
 
 
@@ -7148,7 +7292,7 @@ def first_errors(out, n=2):
     return ", ".join(errs[:n]) or "(no located error)"
 
 
-def check(base, work, m, keep, full):
+def check(base, work, m, keep, full, rng, reps):
     t0 = time.time()
     scratch = os.path.join(work, m["id"])
     try:
@@ -7162,7 +7306,9 @@ def check(base, work, m, keep, full):
         rc, out = run(["lake", "build", module_of(m["test"][0])], scratch)
         with open(os.path.join(work, m["id"] + ".log"), "w", encoding="utf-8") as f:
             f.write(out)
-        st, info = classify(scratch, m, rc, out)
+        st, info = classify(rng, m, rc, out)
+        if st == "KILLED":
+            st, info = env_recheck(scratch, m, reps) or (st, info)
         if full:
             rc2, out2 = run(["lake", "build"], scratch)
             with open(os.path.join(work, m["id"] + ".full.log"), "w", encoding="utf-8") as f:
@@ -7787,13 +7933,45 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("if f.loads.any (p.hi ≤ ·.pages.2) then none", "if true then none")],
          test=(ELFTESTS, "pie_beyond_loads")),
-    dict(id="m6-relro-objects",
-         what="dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it",
+    dict(id="relro-foreign-mentioned",
+         what="dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned "
+              "foreign one may (the foreign-RELRO exemption widened to every object)",
          file=IMGCHECK,
-         hunks=[("if unk then a < hi else if dso then false else", "if unk then a < hi else")],
-         test=(ELFTESTS, "relro_empty_object")),
+         hunks=[("if d.func || !used.contains d.name then none else", "if d.func || true then none else")],
+         test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-foreign-unmentioned",
+         what="dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused "
+              "under PT_GNU_RELRO (and one of size 0 below the range), and the Lean runtime's typeinfo and vtables refuse Lake's link",
+         file=IMGCHECK,
+         hunks=[("if d.func || !used.contains d.name then none else", "if d.func then none else")],
+         test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-foreign-funcs",
+         what="dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 "
+              "(no .size) is of unknown extent and refuses a range above it",
+         file=IMGCHECK,
+         hunks=[("if d.func || !used.contains d.name then none else", "if !used.contains d.name then none else")],
+         test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-foreign-last-byte",
+         what="dynamicProblems: an object of positive size our units mention is refused only when it starts before "
+              "the range's last byte, so one at the last protected byte passes",
+         file=IMGCHECK,
+         hunks=[("objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi)", "objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a + 1 < hi)")],
+         test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-unknown-last-byte",
+         what="dynamicProblems: an object of size 0 our units mention is refused only when it starts before the "
+              "range's last byte, so one at the last protected byte passes",
+         file=IMGCHECK,
+         hunks=[("objs.any (fun (a, b, unk) => if unk then a < hi else lo < b && a < hi)", "objs.any (fun (a, b, unk) => if unk then a + 1 < hi else lo < b && a < hi)")],
+         test=(ELFTESTS, "relro_unknown_extent")),
+    dict(id="relro-unknown-size-one",
+         what="dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at "
+              "the range's start is refused",
+         file=IMGCHECK,
+         hunks=[("a.toBitVec.toNat + d.size, d.size == 0)", "a.toBitVec.toNat + d.size, d.size == 0 || d.size == 1)")],
+         test=(ELFTESTS, "relro_foreign_objects")),
     dict(id="m6-relro-unknown",
-         what="dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO",
+         what="dynamicProblems: the below-end rule for an object of size 0 that our units mention removed "
+              "(only one starting strictly inside the range is still refused; one at its start passes)",
          file=IMGCHECK,
          hunks=[("if unk then a < hi else", "if false then a < hi else")],
          test=(ELFTESTS, "relro_unknown_extent")),
@@ -7803,22 +7981,6 @@ MUTATIONS += [
          hunks=[("f.sections.any (fun t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8",
                  "f.sections.any (fun t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then s.size")],
          test=(ELFTESTS, "dso_handle_size")),
-    dict(id="m6-relro-dso-name",
-         what="dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, "
-              "not only __dso_handle",
-         file=IMGCHECK,
-         hunks=[('d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)', 'd.size == 8 && !used.contains d.name)')],
-         test=(ELFTESTS, "relro_empty_object")),
-    dict(id="m6-relro-dso-used",
-         what="dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it",
-         file=IMGCHECK,
-         hunks=[('d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)', 'd.name == "__dso_handle" && d.size == 8)')],
-         test=(ELFTESTS, "relro_empty_object")),
-    dict(id="m6-relro-dso-pie",
-         what="dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too",
-         file=IMGCHECK,
-         hunks=[('f.isPie && d.name == "__dso_handle"', 'd.name == "__dso_handle"')],
-         test=(ELFTESTS, "relro_empty_object")),
 ]
 
 
@@ -7886,19 +8048,33 @@ def main(argv):
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
+        try:
+            drop_test_metadata(base, muts)
+        except (OSError, CopyError) as e:
+            print(f"mutation-check: setup error: cannot remove a named test's earlier ilean or trace: {e}",
+                  file=sys.stderr)
+            return 2
         rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
         if rc != 0:
             print(out[-4000:])
             print("BASELINE FAIL: the unmutated copy does not build the test modules")
             return 1
         bad = setup_errors(base, muts, built=True)
+        ranges, rbad = test_ranges(base, muts)
+        bad += rbad
+        if not bad:
+            try:
+                reps = env_reports(base, [module_of(m["test"][0]) for m in muts])
+                bad += env_errors(base, reps, muts)
+            except EnvError as e:
+                bad.append(str(e))
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full), muts))
+            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts))
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:
@@ -9554,7 +9730,7 @@ MUTATIONS += [
          hunks=[("      cplxConst f re im = some v → Red X", "      (cplxConst .f64 re im = some v ∨ cplxConst .f32 re im = some v) → Red X")],
          test=(C_TESTS_CX, "complexConst_double")),
     dict(id="cx-part-offset",
-         what="Red.complexPartLoc: the imaginary part is at offset 0",
+         what="Red.complexPartLoc: the parts' offsets are swapped (the imaginary part at 0, the real at f.bytes)",
          file=C_EXPR,
          hunks=[("      m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →", "      m.PtrAdd (m.norm p) (if imag then 0 else f.bytes) p' →")],
          test=(C_TESTS_CX, "complexPart_lvalue")),
@@ -9915,8 +10091,8 @@ MUTATIONS += [
     dict(id="fc-read",
          what="Red.fcompound: the read of l is not in the conflict check (d += (d = 3.0, 4.0) is defined)",
          file=C_EXPR,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv",
-                 "NoConflict [f₁, f₂] → m.Load c al p b off m₁ x →\n      Conv")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →\n      Conv",
+                 "NoConflict [f₁, f₂] → m.LoadV c al p b off m₁ x →\n      Conv")],
          test=(C_TESTS_FLTC, "fcompound_read_conflict_ub")),
     dict(id="fc-clash",
          what="Red.fcompound: the store is not checked against unsettled writes of the operands",
@@ -10213,8 +10389,8 @@ MUTATIONS += [
          what="Red.compound: the read of the left operand conflicts with a write a call settled "
               "(x += f(x = 4) is undefined)",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩], f₂] → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩], f₂] → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CC, "assign_call_compound_ok")),
     dict(id="cc-ptrcompound-call-read",
          what="Red.ptrCompound: the read of the left operand conflicts with a write a call settled",
@@ -10238,8 +10414,8 @@ MUTATIONS += [
          what="Red.fcompound: the read of the left operand conflicts with a write a call settled "
               "(d += f(d = 4.0) is undefined)",
          file=C_EXPR,
-         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv",
-                 "NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩], f₂] → m.Load c al p b off m₁ x →\n      Conv")],
+         hunks=[("CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →\n      Conv",
+                 "NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩], f₂] → m.LoadV c al p b off m₁ x →\n      Conv")],
          test=(C_TESTS_FLTC, "fcompound_after_call_ok")),
     dict(id="cc-volrmw-compound-read",
          what="VolRMW.compound: the read of the volatile left operand is not in the conflict check "
@@ -10370,7 +10546,7 @@ MUTATIONS += [
     dict(id="cc-mczero-bycall",
          what="Red.memcpyZero: the builtin's return settles its operands as a sequence point, not as a call's",
          file=C_EXPR,
-         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m\n", "        (.val (.ptr d) (fd ++ fs ++ fn).settle) m\n")],
+         hunks=[("        (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m₂\n", "        (.val (.ptr d) (fd ++ fs ++ fn).settle) m₂\n")],
          test=(C_TESTS_MC, "memcpy_zero_result")),
 ]
 
@@ -10616,17 +10792,17 @@ MUTATIONS += [
          what="Red.intPtrAdd: the read of l is not in the conflict check (i += (i = 0, p) is defined)",
          file=C_EXPR,
          hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →\n"
-                 "      m.Load c al p b off m₁ (.int x)",
+                 "      m.LoadV c al p b off m₁ (.int x)",
                  "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] →\n"
-                 "      m.Load c al p b off m₁ (.int x)")],
+                 "      m.LoadV c al p b off m₁ (.int x)")],
          test=(C_TESTS_SG, "intPtrAdd_read_conflict_ub")),
     dict(id="sg-intptradd-call",
          what="Red.intPtrAdd: the read of l conflicts with a write a call settled (i += g(i = 1) is undefined)",
          file=C_EXPR,
          hunks=[("accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →\n"
-                 "      m.Load c al p b off m₁ (.int x)",
+                 "      m.LoadV c al p b off m₁ (.int x)",
                  "accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁ ++ [⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩], f₂] →\n"
-                 "      m.Load c al p b off m₁ (.int x)")],
+                 "      m.LoadV c al p b off m₁ (.int x)")],
          test=(C_TESTS_SG, "intPtrAdd_after_call")),
 ]
 
@@ -10637,8 +10813,8 @@ MUTATIONS += [
     dict(id="lc-load-clash",
          what="Red.load: the read is not checked against side effects in the designator (a[a[0]++] is defined)",
          file=C_EXPR,
-         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →\n",
-                 "      m.Load c al p b off m' v → True →\n")],
+         hunks=[("      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →\n",
+                 "      m.LoadV c al p b off m' v → True →\n")],
          test=(C_TESTS_LC, "load_clash_ub")),
     dict(id="lc-nullptr-load-clash",
          what="Red.loadNullptr: the read is not checked against side effects in the designator",
@@ -12890,8 +13066,8 @@ MUTATIONS += [
     dict(id="cm-compound-repr",
          what="Red.compound: the implicit read is checked as a member access whatever the lvalue",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CM, "compound_repr_over_wide_ub")),
     dict(id="cm-elemrepr-qualconv",
          what="elemRepr: a qualifier-only pointer conversion of &g.b[1] may be a representation access",
@@ -12929,8 +13105,8 @@ MUTATIONS += [
     dict(id="cm-volrmw-compound-repr",
          what="VolRMW.compound: the implicit read is checked as a member access whatever the lvalue",
          file="VerifiedCCSpec/C/VolRMW.lean",
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ →\n      m.Load c al p b off m₁ x →",
-                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ →\n      m.Load c al p b off m₁ x →")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ →\n      m.LoadV c al p b off m₁ x →",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ →\n      m.LoadV c al p b off m₁ x →")],
          test=(C_TESTS_CM, "vol_compound_repr_over_wide_ub")),
     dict(id="cm-elemrepr-zero",
          what="elemRepr: *(&g.c + 0) may be a representation access",
@@ -12988,8 +13164,8 @@ MUTATIONS += [
     dict(id="cm-compound-read-flagged",
          what="Red.compound: the implicit read is checked as a possible representation access whatever the lvalue",
          file=C_EXPR,
-         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
-                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
+         hunks=[("      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)",
+                 "      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a)")],
          test=(C_TESTS_CM, "compound_member_over_wide_step")),
     dict(id="cm-load-repr",
          what="Red.load: the read is recorded as a member access whatever its lvalue",
@@ -13000,8 +13176,8 @@ MUTATIONS += [
     dict(id="cm-load-clash-repr",
          what="Red.load: the read checked against the designator's side effects is a member access whatever its lvalue, so ((unsigned char *)&x)[x++] is defined",
          file=C_EXPR,
-         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →\n",
-                 "      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, false, touchKind c e⟩ →\n")],
+         hunks=[("      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →\n",
+                 "      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, false, touchKind c e⟩ →\n")],
          test=(C_TESTS_LC, "load_byte_clash_ub")),
     dict(id="cm-volrmw-result-repr",
          what="VolRMW.compound: the update's read and write are recorded as member accesses whatever the lvalue",
@@ -13012,8 +13188,8 @@ MUTATIONS += [
     dict(id="cm-load-clash-member",
          what="Red.load: the read checked against the designator's side effects is a representation access whatever its lvalue, so g.b[g.i++] is undefined",
          file=C_EXPR,
-         hunks=[("      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →\n",
-                 "      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, true, touchKind c e⟩ →\n")],
+         hunks=[("      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →\n",
+                 "      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, true, touchKind c e⟩ →\n")],
          test=(C_TESTS_CM, "load_member_pending_wide_ok")),
     dict(id="cm-volstep-load-clash-repr",
          what="VolStep.load: the read checked against the designator's side effects is a member access whatever its lvalue",
@@ -13166,7 +13342,7 @@ MUTATIONS += [
     dict(id="cm-fcompound-read-member",
          what="Red.fcompound: the implicit read is checked as a member access whatever the lvalue",
          file=C_EXPR,
-         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →')],
+         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, false, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →')],
          test=(C_TESTS_CM, "fcompound_repr_pending_wide_ub")),
     dict(id="cm-fcompound-store-member",
          what="Red.fcompound: the store is checked as a member access whatever the lvalue",
@@ -13176,7 +13352,7 @@ MUTATIONS += [
     dict(id="cm-volrmw-compound-read-flagged",
          what="VolRMW.compound: the implicit read is checked as a representation access whatever the lvalue",
          file="VerifiedCCSpec/C/VolRMW.lean",
-         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ →\n      m.Load c al p b off m₁ x →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true, touchKind c l⟩ f₂ →\n      m.Load c al p b off m₁ x →')],
+         hunks=[('      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ →\n      m.LoadV c al p b off m₁ x →', '      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, true, touchKind c l⟩ f₂ →\n      m.LoadV c al p b off m₁ x →')],
          test=("VerifiedCC/C/SemTestsVolRMW.lean", "vol_add_events")),
     dict(id="cm-volrmw-incdec-clash-member",
          what="VolRMW.incDec: the store is checked as a representation access whatever the lvalue",
@@ -13271,8 +13447,8 @@ MUTATIONS += [
     dict(id="eo-compoundread-call",
          what="Red.compoundRead: the early-read eligibility check (RExpr.earlyOk true) is bypassed, so a compound may read before a builtin in its right operand (the ready-call check stays)",
          file=C_EXPR,
-         hunks=[("      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x",
-                 "      r.done = none → (r.earlyOk true || true) = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x")],
+         hunks=[("      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.LoadV c al p b off m₁ x",
+                 "      r.done = none → (r.earlyOk true || true) = true → ¬ CallReadyIn r → m.LoadV c al p b off m₁ x")],
          test=("VerifiedCC/C/SemTestsCompoundCall.lean", "popcount_after_seq_no_unmarked_step")),
     dict(id="eo-earlyok-src",
          what="RExpr.earlyOk: an unevaluated operand counts as builtin- and call-free",
@@ -13299,8 +13475,8 @@ MUTATIONS += [
     dict(id="eo-compoundread-noexpose",
          what="Red.compoundRead: a read that would expose an object is made early, its exposure left to the compound",
          file=C_EXPR,
-         hunks=[("m.Load c al p b off m₁ x → m₁ = m →\n",
-                 "m.Load c al p b off m₁ x → m₁ = m₁ →\n")],
+         hunks=[("m.LoadV c al p b off m₁ x → m₁ = m →\n",
+                 "m.LoadV c al p b off m₁ x → m₁ = m₁ →\n")],
          test=(C_TESTS_EO, "compound_read_expose_refused")),
     dict(id="eo-compoundread-wholeptr",
          what="heldBytes: bytes read as a pointer are held early when they are an integer's",
@@ -13471,11 +13647,21 @@ MUTATIONS += [
                  '  | .align _ .explicit => some (Link.blank 0)\n')],
          test=(OBJ_MODELS_TESTS, 'align_pad')),
     dict(id='m53-itemdir-other',
-         what='itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one',
+         what='itemDir: an item with no model directive (a comment, `.loc`) is an empty one',
          file=OBJ,
          hunks=[('  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => none\n',
                  '  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => some (Link.blank 0)\n')],
          test=(OBJ_MODELS_TESTS, 'comment_none')),
+    dict(id='m247-items-cfi-refused',
+         what='itemsModel: a CFI directive is an item with no model directive, so a program with CFI has no model',
+         file=OBJ,
+         hunks=[('  | pos, .cfi _ :: its => itemsModel pos its\n', '')],
+         test=(OBJ_MODELS_TESTS, 'cfi_skipped')),
+    dict(id='m247-items-cfi-bytes',
+         what='itemsModel: a CFI directive moves the offset by a byte',
+         file=OBJ,
+         hunks=[('  | pos, .cfi _ :: its => itemsModel pos its\n', '  | pos, .cfi _ :: its => itemsModel (pos + 1) its\n')],
+         test=(OBJ_MODELS_TESTS, 'cfi_no_bytes')),
     dict(id='m53-alignof',
          what='alignOf: alignment items are ignored, so every section has alignment 1',
          file=OBJ,
@@ -14193,8 +14379,8 @@ MUTATIONS += [
     dict(id="m4vc1-alloc-locals",
          what="AllocLocals: a volatile local's block has no volatile bytes",
          file=C_STEP,
-         hunks=[("        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 xs a' m' bs →",
-                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) [] (localKind lv.type)).1 xs a' m' bs →")],
+         hunks=[("        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 xs a' m' bs →",
+                 "        (m.alloc n (localAlign L.target (L.comps a.unit) lv) [] (localKind lv.type) (regLike := regLikeIn a.body lv)).1 xs a' m' bs →")],
          test=(VOL_TESTS, "allocLocals_volatile")),
     dict(id="m4vc1-bind-params",
          what="BindParams: a volatile parameter's block has no volatile bytes",
@@ -15342,11 +15528,6 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[("      (∀ d ∈ Q.strings.toList, d.symbol ≠ ch.copy u f.symbol)", "      (∀ d ∈ Q.strings.toList, True)")],
          test=(C_TESTS_LA, "inline_fresh_string_refused")),
-    dict(id="la-section-decls",
-         what="sectionUses: a declaration counts as a section's contents",
-         file=C_LINK_ATTRS,
-         hunks=[("  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ deadStaticIn P live g then none else", "  P.globals.toList.filterMap (fun g => if deadStaticIn P live g then none else")],
-         test=(C_LINK_ATTRS, "resolveOK_plain")),
     dict(id="la-gone-tls",
          what="ResolveOK.goneDecls: a removed symbol's declarations may disagree on _Thread_local",
          file=C_LINK_ATTRS,
@@ -18117,25 +18298,17 @@ MUTATIONS += [
          hunks=[("    ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w",
                  "    ∀ v, s a = some v → ∀ w, intByte m (blk.contents (a - base)) = some w → v = w")],
          test=(TLS_TESTS, "main_return_snapshot")),
-    dict(id="snap-open-label",
-         what="Step.retOut (target): the return's snapshot is empty, not the data memory",
-         file=OPEN,
-         hunks=[("(some (.retOut (retVal w s.data) (byte s.data.dmem)))",
-                 "(some (.retOut (retVal w s.data) (fun _ => none)))")],
-         test=(OPEN_TESTS, "retOut_at_ra")),
     dict(id="open-retout-df",
-         what="Step.retOut (target): the direction flag need not be clear (the premise "
-              "s.data.df = false becomes True, same arity)",
+         what="Step.retOut (target): the direction flag need not be clear (the premise s.data.df = false becomes True, same arity)",
          file=OPEN,
-         hunks=[("  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
-                 "  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → True →")],
+         hunks=[("  | retOut {s sv ra ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
+                 "  | retOut {s sv ra ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → True →")],
          test=(OPEN_TESTS, "retOut_needs_df_clear")),
     dict(id="open-retout-saved",
-         what="Step.retOut (target): the saved registers need not be restored (the premise "
-              "sv.Holds s.data.regs becomes True, same arity)",
+         what="Step.retOut (target): the saved registers need not be restored (the premise sv.Holds s.data.regs becomes True, same arity)",
          file=OPEN,
-         hunks=[("  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
-                 "  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → True → s.data.df = false →")],
+         hunks=[("  | retOut {s sv ra ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
+                 "  | retOut {s sv ra ctl h} : s.pc.toBitVec = ra → True → s.data.df = false →")],
          test=(OPEN_TESTS, "retOut_needs_saved")),
     dict(id="m50-retout-mem",
          what="AbiMatch: a return out's snapshot need not be the data memory",
@@ -18279,7 +18452,8 @@ MUTATIONS += [
     dict(id="so-soname-once",
          what="dynamicErrors: DT_SONAME may occur twice",
          file=ELF,
-         hunks=[("  for t in DT_SONAME :: readTags do", "  for t in readTags do")],
+         hunks=[("  for t in DT_SONAME :: readTags ++ (if f.isShared then initFiniTags else []) do",
+                 "  for t in readTags ++ (if f.isShared then initFiniTags else []) do")],
          test=(ELFTESTS, "shared_reader")),
     dict(id="so-soname-string",
          what="dynamicErrors: DT_SONAME's offset need name no string",
@@ -18488,12 +18662,8 @@ MUTATIONS += [
     dict(id="so-entry-def",
          what="sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes)",
          file=IMGCHECK,
-         hunks=[("  let isEntry (n : Label) : Bool := defs.contains n &&", "  let isEntry (n : Label) : Bool := true &&")],
-         test=(IMGTESTS, "shared_exports")),
-    dict(id="so-entry-iface",
-         what="sharedExportProblems: with C units, an export need not be an entry of the interface",
-         file=IMGCHECK,
-         hunks=[("defs.contains n && (admitted.map (·.contains n)).getD true", "defs.contains n && true")],
+         hunks=[("        else if !defs.contains d.name then some",
+                 "        else if false then some")],
          test=(IMGTESTS, "shared_exports")),
     dict(id="so-addr",
          what="sharedExportProblems: an export need not be at its definition's checked address",
@@ -18660,6 +18830,1290 @@ MUTATIONS += [
          hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
                  "        if s.ty != .void && !(s.ty matches .function _) && false then")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
+]
+
+C_TESTS_IX = "VerifiedCC/C/SemTestsIndet.lean"
+C_ADDRTAKEN = "VerifiedCCSpec/C/AddrTaken.lean"
+
+# The indeterminate-read fix, C1 (#267): a character read of a
+# never-written byte picks it (`Mem.LoadChar`), outside the 6.3.2.1p2 case
+# (`Block.regLike`, `regLikeIn`); `RedUB.picked` at the redex's own read.
+MUTATIONS += [
+    dict(id="ix-pick-reglike",
+         what="LoadChar.pick: a register-like object's never-written byte is picked too",
+         file=C_MEM,
+         hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update",
+                 "      blk.regLike = blk.regLike → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update")],
+         test=(C_TESTS_IX, "regLike_read_only")),
+    dict(id="ix-pick-written",
+         what="LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included",
+         file=C_MEM,
+         hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update",
+                 "      blk.regLike = false → blk.contents off = blk.contents off →\n      LoadChar m s al p b off (m'.update")],
+         test=(C_TESTS_IX, "frag_read_only")),
+    dict(id="ix-pick-writeback",
+         what="LoadChar.pick: the picked byte is not written back, so a later read may differ",
+         file=C_MEM,
+         hunks=[("LoadChar m s al p b off (m'.update b (setBytes blk off [.int x])) (.int (intOfBytes s [x]))",
+                 "LoadChar m s al p b off m' (.int (intOfBytes s [x]))")],
+         test=(C_TESTS_IX, "pick_read")),
+    dict(id="ix-reglike-any",
+         what="LoadChar.regLike: any object's never-written character byte may read as undef",
+         file=C_MEM,
+         hunks=[("m.blocks b = some blk → blk.regLike →\n", "m.blocks b = some blk → (blk.regLike || true) →\n")],
+         test=(C_TESTS_IX, "read_is_pick")),
+    dict(id="ix-undef-any",
+         what="LoadChar.undef: a never-written character byte may read as undef",
+         file=C_MEM,
+         hunks=[("      blk.contents off ≠ .undef → LoadChar m s al p b off m' .undef",
+                 "      True → LoadChar m s al p b off m' .undef")],
+         test=(C_TESTS_IX, "read_is_pick")),
+    dict(id="ix-readschar-any",
+         what="RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte",
+         file=C_EXPR,
+         hunks=[("accessOf T t = some (.int 1 s, al) ∧ m.Resolve (m.norm p) 1 al b off",
+                 "(accessOf T t = some (.int 1 s, al) ∨ accessOf T t = some (.bool, al)) ∧ m.Resolve (m.norm p) 1 al b off")],
+         test=(C_TESTS_IX, "bR_not_ub")),
+    dict(id="ix-readtarget-compound",
+         what="readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined",
+         file=C_EXPR,
+         hunks=[("  | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)\n", "")],
+         test=(C_TESTS_IX, "caR_picked_ub")),
+    dict(id="ix-readtarget-intptradd",
+         what="readTarget: a GNU integer-plus-pointer assignment's read is not the redex's own, so a pick putting the pointer out of its object is not judged",
+         file=C_EXPR,
+         hunks=[("  | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)\n  | _ => none", "  | _ => none")],
+         test=(C_TESTS_SG, "intPtrAdd_char_picked_ub")),
+    dict(id="ix-pick-writable",
+         what="LoadChar.pick: only a writable object's byte is picked, so a const object's never-written byte is not",
+         file=C_MEM,
+         hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update b (setBytes blk off [.int x]))",
+                 "      blk.regLike = false → blk.contents off = .undef → blk.kind = .object true →\n      LoadChar m s al p b off (m'.update b (setBytes blk off [.int x]))")],
+         test=(C_TESTS_IX, "const_pick")),
+    dict(id="ix-picked-before",
+         what="RedUB.picked: the redex is judged in the memory before the pick",
+         file=C_EXPR,
+         hunks=[("Mem.PickAt m₀ b off x m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m",
+                 "Mem.PickAt m₀ b off x m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₀ r' m') → RedUB X r m")],
+         test=(C_TESTS_IX, "caR_picked_ub")),
+    dict(id="ix-reglikein-addr",
+         what="regLikeIn: a local whose address is taken is register-like",
+         file=C_ADDRTAKEN,
+         hunks=[("!fb.params.any (·.var.name == lv.name) && !(Stmt.addrTaken fb.body).contains lv.name",
+                 "!fb.params.any (·.var.name == lv.name)")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-addrtaken-decay",
+         what="ExprNode.addrTaken: an array's decay takes no address",
+         file=C_ADDRTAKEN,
+         hunks=[("  | .conv .arrayDecay e _ _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e\n", "")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-addrtaken-addrof",
+         what="ExprNode.addrTaken: & takes no address of its operand's object",
+         file=C_ADDRTAKEN,
+         hunks=[("  | .addrOf e => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e", "  | .addrOf e => Expr.addrTaken e")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-baselocal-member",
+         what="Expr.baseLocalOf: a member's address is not its object's",
+         file=C_ADDRTAKEN,
+         hunks=[("  | .mk (.member e _ _) _ _ _ => Expr.baseLocalOf e\n", "")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-asm-conv",
+         what="Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object",
+         file=C_ADDRTAKEN,
+         hunks=[("  | e :: es => (Expr.asmBaseLocalOf e).toList ++ Expr.addrTaken e ++ Expr.asmAddrTaken es",
+                 "  | e :: es => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e ++ Expr.asmAddrTaken es")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-baselocal-stmtexpr",
+         what="Expr.baseLocalOf: a statement expression's result designates no object",
+         file=C_ADDRTAKEN,
+         hunks=[("  | .mk (.stmtExpr _ _ (some e)) _ _ _ => Expr.baseLocalOf e\n", "")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-reglikein-align",
+         what="regLikeIn: an object declared with an alignment is register-like",
+         file=C_ADDRTAKEN,
+         hunks=[("lv.source != \"\" && lv.explicitAlign.isNone && ", "lv.source != \"\" && ")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-alloclocals-reglike",
+         what="AllocLocals: no local's block is register-like",
+         file=C_STEP,
+         hunks=[("  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 pl) →\n      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2)\n        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 xs a' m' bs →\n      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2 :: bs)", "  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).1 pl) →\n      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).2)\n        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).1 xs a' m' bs →\n      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).2 :: bs)")],
+         test=(C_TESTS_IX, "allocLocals_regLike")),
+    dict(id="ix-compoundread-load",
+         what="Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick",
+         file=C_EXPR,
+         hunks=[("¬ CallReadyIn r → m.LoadV c al p b off m₁ x → m₁ = m →", "¬ CallReadyIn r → m.Load c al p b off m₁ x → m₁ = m →")],
+         test=(C_TESTS_IX, "early_read_not_held")),
+    dict(id="ix-readschar-anybyte",
+         what="RedReadsChar: a redex's character read may be judged over any byte",
+         file=C_EXPR,
+         hunks=[("accessOf T t = some (.int 1 s, al) ∧ m.Resolve (m.norm p) 1 al b off", "accessOf T t = some (.int 1 s, al) ∧ True")],
+         test=(C_TESTS_IX, "caR_reads_only")),
+    dict(id="ix-incdec-load",
+         what="Red.incDec: the read is a Load, so ++ on a never-written character has no step",
+         file=C_EXPR,
+         hunks=[("      m.LoadV c al p b off m₁ (.int x) → intArith (if inc", "      m.Load c al p b off m₁ (.int x) → intArith (if inc")],
+         test=(C_TESTS_IX, "preIncR_steps")),
+    dict(id="ix-fcompound-load",
+         what="Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step",
+         file=C_EXPR,
+         hunks=[("f₂ → m.LoadV c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →",
+                 "f₂ → m.Load c al p b off m₁ x →\n      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a →")],
+         test=(C_TESTS_FLTC, "fcompound_pick_ok")),
+    dict(id="ix-volload-load",
+         what="VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value",
+         file=C_STEP,
+         hunks=[("accessOf L.target e.ty = some (c, al) → m.LoadV c al p b off m₁ v →", "accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →")],
+         test=(VOL_TESTS, "vol_char_pick")),
+    dict(id="ix-earlyvolobj-loadv",
+         what="RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early",
+         file=C_EXPR,
+         hunks=[("r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →", "r.earlyOk false = true → m.LoadV c al p b off m x → m.blocks b = some blk →")],
+         test=(C_TESTS_EO, "early_read_vol_pick_ub")),
+    dict(id="ix-revealpick-nopick",
+         what="RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined",
+         file=C_EXPR,
+         hunks=[("RedReadsChar T m₀ r b off → Mem.PickAt m₀ b off x m₁ →\n      RevealPick T r m m₁", "RedReadsChar T m₀ r b off → Mem.PickAt m₀ b off x m₁ → False →\n      RevealPick T r m m₁")],
+         test=(C_TESTS_RMW, "sadd_pick_ub")),
+    dict(id="ix-addrtaken-assign",
+         what="ExprNode.addrTaken: an assignment's object stays register-like",
+         file=C_ADDRTAKEN,
+         hunks=[("    (Expr.baseLocalOf a).toList ++ Expr.addrTaken a ++ Expr.addrTaken b\n", "    Expr.addrTaken a ++ Expr.addrTaken b\n")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-addrtaken-incdec",
+         what="ExprNode.addrTaken: an incremented object stays register-like",
+         file=C_ADDRTAKEN,
+         hunks=[("  | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e", "  | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => Expr.addrTaken e")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-addrtaken-init",
+         what="Stmt.addrTaken: an object declared with an initialiser stays register-like",
+         file=C_ADDRTAKEN,
+         hunks=[("  | .init x steps => (if steps.isEmpty then [] else [x]) ++ InitStep.arrAddrTaken steps", "  | .init x steps => InitStep.arrAddrTaken steps")],
+         test=(C_TESTS_IX, "frontend_regLike")),
+    dict(id="ix-initmem-reglike",
+         what="InitMem: a startup block may be register-like (drops notRegLike's content)",
+         file=C_PROG,
+         hunks=[("  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false",
+                 "  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = blk.regLike")],
+         test=(TLS_TESTS, "regLike_not_init")),
+    dict(id="ix-initmem-reglike-pick",
+         what="InitMem: a startup block may be register-like, so a never-written byte need not pick",
+         file=C_PROG,
+         hunks=[("  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false",
+                 "  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = blk.regLike")],
+         test=(TLS_TESTS, "init_copy_read_picks")),
+    dict(id="ix-tlsinstance-reglike",
+         what="TlsInstance: a later thread's instance may be register-like (drops regLike's content)",
+         file=C_TLS,
+         hunks=[("  regLike : blk.regLike = false", "  regLike : blk.regLike = blk.regLike")],
+         test=(TLS_TESTS, "regLike_not_instance")),
+    dict(id="ix-volrmw-compound-load",
+         what="VolRMW.compound: the read is a Load, so c += 1 on a never-written volatile character has no step",
+         file=C_VOLRMW,
+         hunks=[("      m.LoadV c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty x m₃ av₁ →",
+                 "      m.Load c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty x m₃ av₁ →")],
+         test=(C_TESTS_RMW, "uadd_pick_steps")),
+    dict(id="ix-volrmw-incdec-load",
+         what="VolRMW.incDec: the read is a Load, so c++ on a never-written volatile character has no step",
+         file=C_VOLRMW,
+         hunks=[("      m.LoadV c al p b off m₁ (.int x) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.int x) m₃ av₁ →",
+                 "      m.Load c al p b off m₁ (.int x) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.int x) m₃ av₁ →")],
+         test=(C_TESTS_RMW, "uinc_pick_steps")),
+    dict(id="ix-volrmwread-load",
+         what="VolRMWRead: the read is a Load, so c /= 0 on a never-written volatile character goes wrong with no read event",
+         file=C_VOLRMW,
+         hunks=[("      m.LoadV c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ lt.ty x m₃ av →",
+                 "      m.Load c al p b off m₁ x → m₁.Reveal b m₂ base → VolAbi T m₂ lt.ty x m₃ av →")],
+         test=(C_TESTS_RMW, "udiv_not_empty")),
+    dict(id="ix-fcompoundback-load",
+         what="RedUB.fcompoundBack: the read is a Load, so a picked character's NaN result is not judged",
+         file=C_EXPR,
+         hunks=[("      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.LoadV c al p b off m₁ x →",
+                 "      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.Load c al p b off m₁ x →")],
+         test=(C_TESTS_FLTC, "fcompound_pick_snan_ub")),
+    dict(id="ix-intptradd-load",
+         what="Red.intPtrAdd: the read is a Load, so GNU c += p on a never-written character has no step",
+         file=C_EXPR,
+         hunks=[("      m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →",
+                 "      m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →")],
+         test=(C_TESTS_SG, "intPtrAdd_char_pick")),
+    dict(id="ix-chunkof-bits",
+         what="chunkOf: a bit-field width type has its storage chunk, so a character read of one picks 255 at a 3-bit type",
+         file=C_VAL,
+         hunks=[("  | .int (.bits ..) => none\n", "")],
+         test=(C_TESTS_IX, "bits_no_access")),
+    dict(id="ix-volrmwub-evs-orig",
+         what="Step.volRMWUB: the read event is taken in the original memory, so c += INT_MAX may emit read 0 before wrong",
+         file=C_STEP,
+         hunks=[("      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →",
+                 "      VolRMWReadEvs L.target r m evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →")],
+         test=(C_TESTS_RMW, "sadd_no_read0_ub")),
+]
+
+# Milestone 6, PIC PR 4b: a shared object's relocation rules (Target/Elf.lean),
+# its slots on the PT_GNU_RELRO pages, its loader metadata there or on no
+# writable load's pages, and its initialiser and
+# finaliser targets (Target/ImageCheck.lean; docs/design/CODE-MODELS.md, section 10).
+# At least one mutation per rule, `Elf.File.BiasOk` (a Prop, which PieTransfer's proof
+# uses) included: ImageTests.shared_bias_ok decides it (docs/design/MUTATIONS.md).
+MUTATIONS += [
+    dict(id='sb-copy',
+         what='dynRelocErrors: an R_X86_64_COPY passes in a shared object',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")\n',
+                 '')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-defined',
+         what="dynRelocErrors: a shared object's R_X86_64_JUMP_SLOT may name a definition of its own",
+         file=ELF,
+         hunks=[('          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then',
+                 '          (match syms[r.sym]? with | some _ => false | none => false) then')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-self-objects',
+         what="selfObjects: a shared object's R_X86_64_64 naming its own object is a bias relocation",
+         file=ELF,
+         hunks=[('  if !f.isPie || f.isShared then return {}',
+                 '  if !f.isPie then return {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-initfini-once',
+         what="dynamicErrors: a shared object's initialiser and finaliser tags may repeat",
+         file=ELF,
+         hunks=[('  for t in DT_SONAME :: readTags ++ (if f.isShared then initFiniTags else []) do',
+                 '  for t in DT_SONAME :: readTags do')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-relro',
+         what='sharedLoadProblems: a JUMP_SLOT slot need not be on the protected pages',
+         file=IMGCHECK,
+         hunks=[('    if r.type == 7 && !onProt r.offset (r.offset + 8) then',
+                 '    if false && r.type == 7 && !onProt r.offset (r.offset + 8) then')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slot-end',
+         what='sharedLoadProblems: a slot, or a metadata range, need only start on the protected pages (onProt)',
+         file=IMGCHECK,
+         hunks=[('    | some (a, b) => a ≤ lo && hi ≤ b',
+                 '    | some (a, b) => a ≤ lo && lo < b')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slot-norelro',
+         what='sharedLoadProblems: with no PT_GNU_RELRO range, every slot and every metadata range counts as protected (onProt)',
+         file=IMGCHECK,
+         hunks=[('    | some (a, b) => a ≤ lo && hi ≤ b\n    | none => false',
+                 '    | some (a, b) => a ≤ lo && hi ≤ b\n    | none => true')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-load-wired',
+         what="dynamicProblemsWith: a shared object's slots and metadata are not checked",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-load-loader',
+         what="loaderFileProblems: the loader's view does not check a shared object's slots and metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f\n',
+                 '    relroMapProblems f ++ relroExecProblems f\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta',
+         what='sharedLoadProblems: the loader metadata may be in a writable segment',
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none',
+                 '    if false then some (.metaWritable nm lo hi) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-relro',
+         what='sharedLoadProblems: initially writable loader metadata is refused even on the protected pages',
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none',
+                 '    if writable.any (fun (a, b) => lo < b && a < hi) then some (.metaWritable nm lo hi) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-strtab',
+         what="sharedLoadProblems: .dynsym's string table is not lookup metadata",
+         file=IMGCHECK,
+         hunks=[('      s.type == Elf.SHT_STRTAB && (dsym.map (·.link == s.index)).getD false)',
+                 '      false)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-strtab-any',
+         what='sharedLoadProblems: every allocated string table is lookup metadata',
+         file=IMGCHECK,
+         hunks=[('      s.type == Elf.SHT_STRTAB && (dsym.map (·.link == s.index)).getD false)',
+                 '      s.type == Elf.SHT_STRTAB)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-hash',
+         what='sharedLoadProblems: .gnu.hash is not lookup metadata',
+         file=IMGCHECK,
+         hunks=[('    ([Elf.SHT_DYNSYM, Elf.SHT_HASH, Elf.SHT_GNU_HASH, Elf.SHT_GNU_VERSYM,',
+                 '    ([Elf.SHT_DYNSYM, Elf.SHT_HASH, Elf.SHT_GNU_VERSYM,')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-init-ours',
+         what='initFiniProblems: an initialiser or finaliser may be our code',
+         file=IMGCHECK,
+         hunks=[('    else if meetsOurs a (a + 1) then [.initFini what s!"its target {Elf.hex a} is in our pieces"]',
+                 '    else if false then [.initFini what s!"its target {Elf.hex a} is in our pieces"]')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code',
+         what='initFiniProblems: an initialiser or finaliser need not be in an executable section',
+         file=IMGCHECK,
+         hunks=[('    if !code a then [.initFini what s!"its target {Elf.hex a} is in no allocated executable section with file contents"]',
+                 '    if false then [.initFini what s!"its target {Elf.hex a} is in no allocated executable section with file contents"]')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-reloc',
+         what='initFiniProblems: a table entry without one relative relocation passes',
+         file=IMGCHECK,
+         hunks=[('        | _ => [.initFini what "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)"]',
+                 '        | _ => []')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-size',
+         what='initFiniProblems: a table size need not be a multiple of 8',
+         file=IMGCHECK,
+         hunks=[('      else if n % 8 != 0 then [.initFini nm s!"its size {n} is not a multiple of 8"]',
+                 '      else if false then [.initFini nm s!"its size {n} is not a multiple of 8"]')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-section',
+         what='initFiniProblems: a table need not lie inside one section',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if false then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-table-ours',
+         what='initFiniProblems: a table may meet our pieces',
+         file=IMGCHECK,
+         hunks=[('      else if meetsOurs a (a + n) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]',
+                 '      else if false then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-pair',
+         what='initFiniProblems: a table without its size tag (or the reverse) passes',
+         file=IMGCHECK,
+         hunks=[('    | _, _ => [.initFini nm "a table without its size tag, or a size tag without its table"]',
+                 '    | _, _ => []')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-fini',
+         what='initFiniProblems: DT_FINI is not checked',
+         file=IMGCHECK,
+         hunks=[(' ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"',
+                 ' ++ table 26 28 "DT_FINI_ARRAY"')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-finiarray',
+         what='initFiniProblems: DT_FINI_ARRAY is not checked',
+         file=IMGCHECK,
+         hunks=[(' ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"',
+                 ' ++ single 13 "DT_FINI"')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-slot-name',
+         what='dynRelocErrors: a JUMP_SLOT is checked by its own symbol, not by name',
+         file=ELF,
+         hunks=[('          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then',
+                 '          (match syms[r.sym]? with | some d => d.defined | none => false) then')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-lower',
+         what='sharedLoadProblems: a slot, or a metadata range, may start below the protected pages (onProt)',
+         file=IMGCHECK,
+         hunks=[('    | some (a, b) => a ≤ lo && hi ≤ b',
+                 '    | some (_, b) => hi ≤ b')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slot-first',
+         what='sharedLoadProblems: only the first slot is checked',
+         file=IMGCHECK,
+         hunks=[('  let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>',
+                 '  let slots := ((f.dynRelocs.flatMap (·.relocs)).filter (·.type == 7)).take 1 |>.filterMap fun r =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-sysv-hash',
+         what='sharedLoadProblems: .hash is not loader metadata',
+         file=IMGCHECK,
+         hunks=[('    ([Elf.SHT_DYNSYM, Elf.SHT_HASH, Elf.SHT_GNU_HASH,',
+                 '    ([Elf.SHT_DYNSYM, Elf.SHT_GNU_HASH,')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-versym',
+         what='sharedLoadProblems: .gnu.version is not loader metadata',
+         file=IMGCHECK,
+         hunks=[('Elf.SHT_GNU_HASH, Elf.SHT_GNU_VERSYM, Elf.SHT_GNU_VERDEF,',
+                 'Elf.SHT_GNU_HASH, Elf.SHT_GNU_VERDEF,')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-verdef',
+         what='sharedLoadProblems: .gnu.version_d is not loader metadata',
+         file=IMGCHECK,
+         hunks=[('Elf.SHT_GNU_VERSYM, Elf.SHT_GNU_VERDEF, Elf.SHT_GNU_VERNEED,',
+                 'Elf.SHT_GNU_VERSYM, Elf.SHT_GNU_VERNEED,')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-verneed',
+         what='sharedLoadProblems: .gnu.version_r is not loader metadata',
+         file=IMGCHECK,
+         hunks=[('Elf.SHT_GNU_VERDEF, Elf.SHT_GNU_VERNEED,\n      Elf.SHT_DYNAMIC]',
+                 'Elf.SHT_GNU_VERDEF,\n      Elf.SHT_DYNAMIC]')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-dynamic',
+         what='sharedLoadProblems: the dynamic section is not loader metadata',
+         file=IMGCHECK,
+         hunks=[('Elf.SHT_GNU_VERNEED,\n      Elf.SHT_DYNAMIC].contains s.type',
+                 'Elf.SHT_GNU_VERNEED].contains s.type')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-dynseg',
+         what='sharedLoadProblems: PT_DYNAMIC is not loader metadata',
+         file=IMGCHECK,
+         hunks=[('  let dynSeg := (f.segments.filter fun g => g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>',
+                 '  let dynSeg := (f.segments.filter fun g => false && g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arrays',
+         what='sharedLoadProblems: the initialiser and finaliser tables are not loader metadata',
+         file=IMGCHECK,
+         hunks=[('  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>',
+                 '  slots ++ (tables ++ dynSeg).filterMap fun (nm, lo, hi) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arrays-empty',
+         what='sharedLoadProblems: an empty initialiser or finaliser table is loader metadata too',
+         file=IMGCHECK,
+         hunks=[('    | some a, some n => if n > 0 then some (nm, a, a + n) else none',
+                 '    | some a, some n => some (nm, a, a + n)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-init-empty',
+         what='initFiniProblems: a table of size 0 must lie inside a section',
+         file=IMGCHECK,
+         hunks=[('      if n == 0 then []\n      else if n % 8',
+                 '      if false then []\n      else if n % 8')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code-alloc',
+         what='initFiniProblems: an executable section need not be allocated to hold a target',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := f.sections.any fun s => s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-meta-empty-load',
+         what='sharedLoadProblems: an empty writable load maps no page, even at an unaligned address',
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := ((f.loads.filter fun g => g.write && g.memsz > 0).map (·.pages)).filter fun (a, b) => a < b')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-empty-pages',
+         what='sharedLoadProblems: an aligned empty writable load counts as writable pages',
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := (f.loads.filter (·.write)).map (·.pages)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-bias-ok',
+         what='BiasOk: a shared object\'s bias must be a multiple of loadAlign',
+         file=ELF,
+         hunks=[('  if f.isPie then β % f.biasAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0',
+                 '  if f.isPie then β % f.loadAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0')],
+         test=(IMGTESTS, 'shared_bias_ok')),
+    dict(id='sb-init-wired',
+         what="dynamicProblemsWith: a shared object's initialisers and finalisers are not checked",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems f\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    # The narrowing sweep (ruling 7): single-edit narrowings of each guard above
+    # (first-only, last-only, one-type-only, one-section-only, a dropped conjunct).
+    dict(id='sb-copy-weak',
+         what='dynRelocErrors: only a COPY of a weak symbol is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && ((syms[r.sym]?).map (·.bind == 2)).getD false then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-name',
+         what='dynRelocErrors: only a COPY in .rela.dyn is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && rs.name == ".rela.dyn" then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-first',
+         what='dynRelocErrors: only a COPY first in its table is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && i == 0 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-bss',
+         what='dynRelocErrors: only a COPY into file-backed storage is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && !nobits.any (fun (lo, hi) => lo ≤ r.offset && r.offset < hi) then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-relname',
+         what='dynRelocErrors: the defined-name slot rule only in .rela.plt',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && rs.name == ".rela.plt" &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-first-i',
+         what="dynRelocErrors: the defined-name slot rule only for a table's first slot",
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && i == 0 &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-ref-func',
+         what='dynRelocErrors: the defined-name slot rule only for an STT_FUNC slot symbol',
+         file=ELF,
+         hunks=[('          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then',
+                 '          (match syms[r.sym]? with | some d => d.type == 2 && defNames.contains d.name | none => false) then')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-ref-strong',
+         what='dynRelocErrors: the defined-name slot rule only for a non-weak slot symbol',
+         file=ELF,
+         hunks=[('          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then',
+                 '          (match syms[r.sym]? with | some d => d.bind != 2 && defNames.contains d.name | none => false) then')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-ref-object',
+         what='dynRelocErrors: the defined-name slot rule only for a non-object slot symbol',
+         file=ELF,
+         hunks=[('          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then',
+                 '          (match syms[r.sym]? with | some d => d.type != 1 && defNames.contains d.name | none => false) then')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-ref-default',
+         what='dynRelocErrors: the defined-name slot rule only for a default-visibility slot symbol',
+         file=ELF,
+         hunks=[('          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then',
+                 '          (match syms[r.sym]? with | some d => d.other == 0 && defNames.contains d.name | none => false) then')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-global',
+         what='dynRelocErrors: only global definitions name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && d.bind == 1).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-func',
+         what='dynRelocErrors: only function definitions name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && d.type == 2).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-default',
+         what='dynRelocErrors: only default-visibility definitions name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && d.other == 0).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-nonzero',
+         what='dynRelocErrors: only nonzero-valued definitions name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && d.value != 0).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-notabs',
+         what='dynRelocErrors: an SHN_ABS definition does not name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && d.shndx != SHN_ABS).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-notcommon',
+         what='dynRelocErrors: an STT_COMMON definition does not name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && d.type != 5).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-last',
+         what="dynRelocErrors: a name's last .dynsym entry decides",
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && (f.dynsyms.filter (·.name == d.name)).getLast?.map (·.index) == some d.index).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-once-two',
+         what='dynamicErrors: a callback tag is refused only when it occurs exactly twice',
+         file=ELF,
+         hunks=[('    if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")',
+                 '    if (f.dynamic.filter (·.1 == t)).length == 2 then throw (.dynamic s!"dynamic tag {hex t} more than once")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-once-nonzero',
+         what='dynamicErrors: only nonzero entries of a repeated tag count',
+         file=ELF,
+         hunks=[('    if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")',
+                 '    if (f.dynamic.filter fun (t\', v) => t\' == t && v != 0).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-once-sizes',
+         what='dynamicErrors: the two size tags may repeat in a shared object',
+         file=ELF,
+         hunks=[('def initFiniTags : List Nat := [12, 13, 25, 26, 27, 28]',
+                 'def initFiniTags : List Nat := [12, 13, 25, 26]')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-once-fini',
+         what='dynamicErrors: DT_FINI may repeat in a shared object',
+         file=ELF,
+         hunks=[('def initFiniTags : List Nat := [12, 13, 25, 26, 27, 28]',
+                 'def initFiniTags : List Nat := [12, 25, 26, 27, 28]')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-once-jmprel',
+         what='dynamicErrors: the callback tags are checked only with a DT_JMPREL table',
+         file=ELF,
+         hunks=[('  for t in DT_SONAME :: readTags ++ (if f.isShared then initFiniTags else []) do',
+                 '  for t in DT_SONAME :: readTags ++ (if f.isShared && (f.tag 23).isSome then initFiniTags else []) do')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-relacount-shared',
+         what='relaCountOk: any DT_RELACOUNT passes in a shared object',
+         file=ELF,
+         hunks=[('  | some n => f.isPie &&\n',
+                 '  | some n => f.isShared || f.isPie &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-bias-first',
+         what="BiasOk: only the first load's end bounds the bias",
+         file=ELF,
+         hunks=[('  if f.isPie then β % f.biasAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0',
+                 '  if f.isPie then β % f.biasAlign = 0 ∧ ∀ g ∈ f.loads.take 1, g.pages.2 + β ≤ 2 ^ 47 else β = 0')],
+         test=(IMGTESTS, 'shared_bias_ok')),
+    dict(id='sb-prot-first',
+         what='sharedLoadProblems: the first PT_GNU_RELRO range protects',
+         file=IMGCHECK,
+         hunks=[('  let prot := (relroRanges f).getLast?',
+                 '  let prot := (relroRanges f).head?')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-prot-empty',
+         what='sharedLoadProblems: an empty protected range protects everything',
+         file=IMGCHECK,
+         hunks=[('    | some (a, b) => a ≤ lo && hi ≤ b',
+                 '    | some (a, b) => a == b || (a ≤ lo && hi ≤ b)')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slots-name',
+         what="sharedLoadProblems: only .rela.plt's slots are checked",
+         file=IMGCHECK,
+         hunks=[('  let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>',
+                 '  let slots := ((f.dynRelocs.filter (·.name == ".rela.plt")).flatMap (·.relocs)).filterMap fun r =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slots-lastsec',
+         what="sharedLoadProblems: only the last relocation section's slots are checked",
+         file=IMGCHECK,
+         hunks=[('  let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>',
+                 '  let slots := (f.dynRelocs.getLast?.toList.flatMap (·.relocs)).filterMap fun r =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slots-last',
+         what='sharedLoadProblems: only the last slot is checked',
+         file=IMGCHECK,
+         hunks=[('  let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>',
+                 '  let slots := ((f.dynRelocs.flatMap (·.relocs)).filter (·.type == 7)).reverse.take 1 |>.filterMap fun r =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-load-early',
+         what='sharedLoadProblems: nothing is checked with no PT_GNU_RELRO and no slot',
+         file=IMGCHECK,
+         hunks=[('  if !f.isShared then [] else\n  let prot := (relroRanges f).getLast?',
+                 '  if !f.isShared || (relroRanges f).isEmpty && !(f.dynRelocs.any (·.relocs.any (·.type == 7))) then [] else\n  let prot := (relroRanges f).getLast?')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-name',
+         what='sharedLoadProblems: the tables by their conventional names',
+         file=IMGCHECK,
+         hunks=[('  let tables := (f.sections.filter fun s => s.alloc && s.size > 0 &&',
+                 '  let tables := (f.sections.filter fun s => s.alloc && s.size > 0 && [".dynsym", ".dynstr", ".hash", ".gnu.hash", ".gnu.version", ".gnu.version_d", ".gnu.version_r", ".dynamic"].contains s.name &&')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-alloc',
+         what='sharedLoadProblems: unallocated table sections count',
+         file=IMGCHECK,
+         hunks=[('  let tables := (f.sections.filter fun s => s.alloc && s.size > 0 &&',
+                 '  let tables := (f.sections.filter fun s => s.size > 0 &&')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-size',
+         what='sharedLoadProblems: empty table sections count',
+         file=IMGCHECK,
+         hunks=[('  let tables := (f.sections.filter fun s => s.alloc && s.size > 0 &&',
+                 '  let tables := (f.sections.filter fun s => s.alloc &&')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-dynseg-file',
+         what='sharedLoadProblems: PT_DYNAMIC by its file size',
+         file=IMGCHECK,
+         hunks=[('    ("PT_DYNAMIC", g.vaddr, g.vaddr + g.memsz)',
+                 '    ("PT_DYNAMIC", g.vaddr, g.vaddr + g.filesz)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arrays-init',
+         what='sharedLoadProblems: only the initialiser table is metadata',
+         file=IMGCHECK,
+         hunks=[('  let arrays := [(25, 27, "DT_INIT_ARRAY"), (26, 28, "DT_FINI_ARRAY")].filterMap fun (t, tsz, nm) =>',
+                 '  let arrays := [(25, 27, "DT_INIT_ARRAY")].filterMap fun (t, tsz, nm) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arrays-first',
+         what='sharedLoadProblems: only the first present table is metadata',
+         file=IMGCHECK,
+         hunks=[('  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>',
+                 '  slots ++ (tables ++ dynSeg ++ arrays.take 1).filterMap fun (nm, lo, hi) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-wr-last',
+         what='sharedLoadProblems: only the last writable load counts',
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := (((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b).reverse.take 1')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-wr-first',
+         what='sharedLoadProblems: only the first writable load counts',
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := (((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b).take 1')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-wr-segments',
+         what='sharedLoadProblems: every writable program header counts as a load',
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := ((f.segments.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-wr-file',
+         what="sharedLoadProblems: a writable load's file extent, not its memory extent",
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := ((f.loads.filter (·.write)).map fun g => (g.vaddr / 4096 * 4096, (g.vaddr + g.filesz + 4095) / 4096 * 4096)).filter fun (a, b) => a < b')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-start',
+         what="sharedLoadProblems: only a range's first byte is tested against the writable pages",
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none',
+                 '    if writable.any (fun (a, b) => a ≤ lo && lo < b) && !onProt lo hi then some (.metaWritable nm lo hi) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-init-ours-first',
+         what='initFiniProblems: only the first piece of ours counts',
+         file=IMGCHECK,
+         hunks=[("  let ours := L.pieces.filter (!·.foreign)\n  -- A nonempty interval (every caller's: a target's byte, a nonempty",
+                 "  let ours := (L.pieces.filter (!·.foreign)).take 1\n  -- A nonempty interval (every caller's: a target's byte, a nonempty")],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-ours-last',
+         what='initFiniProblems: only the last piece of ours counts',
+         file=IMGCHECK,
+         hunks=[("  let ours := L.pieces.filter (!·.foreign)\n  -- A nonempty interval (every caller's: a target's byte, a nonempty",
+                 "  let ours := (L.pieces.filter (!·.foreign)).reverse.take 1\n  -- A nonempty interval (every caller's: a target's byte, a nonempty")],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-ours-text',
+         what='initFiniProblems: only text pieces of ours count',
+         file=IMGCHECK,
+         hunks=[("  let ours := L.pieces.filter (!·.foreign)\n  -- A nonempty interval (every caller's: a target's byte, a nonempty",
+                 "  let ours := L.pieces.filter fun p => !p.foreign && p.kind == .text\n  -- A nonempty interval (every caller's: a target's byte, a nonempty")],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code-pf',
+         what='initFiniProblems: code by an executable load, not an executable section',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := f.loads.any fun g => g.exec && g.vaddr ≤ a && a < g.vaddr + g.memsz')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code-nobits',
+         what='initFiniProblems: an executable section without file contents is code',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && s.addr ≤ a && a < s.addr + s.size')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code-first',
+         what='initFiniProblems: only the first executable section is code',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := ((f.sections.filter (·.exec)).take 1).any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-sec-nobits',
+         what='initFiniProblems: a table may lie in a section without file contents',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if !f.sections.any (fun s => s.alloc && s.addr ≤ a && a + n ≤ s.addr + s.size) then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-sec-alloc',
+         what='initFiniProblems: a table may lie in an unallocated section',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if !f.sections.any (fun s => !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-meets-start',
+         what="initFiniProblems: only a table's first byte is tested against our pieces",
+         file=IMGCHECK,
+         hunks=[('      else if meetsOurs a (a + n) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]',
+                 '      else if meetsOurs a (a + 1) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-entry-first',
+         what="initFiniProblems: only a table's first entry is checked",
+         file=IMGCHECK,
+         hunks=[('      else (List.range (n / 8)).flatMap fun k =>',
+                 '      else (List.range (min 1 (n / 8))).flatMap fun k =>')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-entry-last',
+         what="initFiniProblems: only a table's last entry is checked",
+         file=IMGCHECK,
+         hunks=[('      else (List.range (n / 8)).flatMap fun k =>',
+                 '      else [n / 8 - 1].flatMap fun k =>')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-reloc-any',
+         what='initFiniProblems: the first of several relative relocations at an entry decides',
+         file=IMGCHECK,
+         hunks=[('        | [v] => if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat',
+                 '        | v :: _ => if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-negative',
+         what='initFiniProblems: a negative target is not refused',
+         file=IMGCHECK,
+         hunks=[('        | [v] => if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat',
+                 '        | [v] => if false then [.initFini what s!"a negative target {v}"] else target what v.toNat')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-orphan-zero',
+         what='initFiniProblems: a size tag of 0 without its table passes',
+         file=IMGCHECK,
+         hunks=[('    | none, none => []\n',
+                 '    | none, none => []\n    | none, some 0 => []\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-addr-zero',
+         what='initFiniProblems: a table at address 0 is no table',
+         file=IMGCHECK,
+         hunks=[('      if n == 0 then []\n',
+                 '      if n == 0 || a == 0 then []\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-init',
+         what='initFiniProblems: DT_INIT is not checked',
+         file=IMGCHECK,
+         hunks=[('  single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"',
+                 '  table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-initarray',
+         what='initFiniProblems: DT_INIT_ARRAY is not checked',
+         file=IMGCHECK,
+         hunks=[('  single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"',
+                 '  single 12 "DT_INIT" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-wired-tags',
+         what='dynamicProblemsWith: callbacks are checked only with a direct tag',
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems f ++ (if (f.tag 12).isSome || (f.tag 13).isSome then initFiniProblems f L else [])\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-wired-relocs',
+         what='dynamicProblemsWith: callbacks are checked only with dynamic relocations',
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems f ++ (if f.dynRelocs.isEmpty then [] else initFiniProblems f L)\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-copy-last',
+         what='dynRelocErrors: only a COPY last in its table is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && i + 1 == rs.relocs.length then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-object',
+         what='dynRelocErrors: only a COPY of an STT_OBJECT symbol is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && ((syms[r.sym]?).map (·.type == 1)).getD false then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-size8',
+         what='dynRelocErrors: only a COPY of an 8-byte symbol is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && ((syms[r.sym]?).map (·.size == 8)).getD false then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-last-i',
+         what="dynRelocErrors: the defined-name slot rule only for a table's last slot",
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && i + 1 == rs.relocs.length &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slots-firstsec',
+         what="sharedLoadProblems: only the first relocation section's slots are checked",
+         file=IMGCHECK,
+         hunks=[('  let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>',
+                 '  let slots := (f.dynRelocs.head?.toList.flatMap (·.relocs)).filterMap fun r =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-end',
+         what="sharedLoadProblems: only a range's last byte is tested against the writable pages",
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none',
+                 '    if writable.any (fun (a, b) => a ≤ hi - 1 && hi - 1 < b) && !onProt lo hi then some (.metaWritable nm lo hi) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arrays-last',
+         what='sharedLoadProblems: only the last present table is metadata',
+         file=IMGCHECK,
+         hunks=[('  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>',
+                 '  slots ++ (tables ++ dynSeg ++ arrays.reverse.take 1).filterMap fun (nm, lo, hi) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-tables-first',
+         what='sharedLoadProblems: only the first lookup table section is metadata',
+         file=IMGCHECK,
+         hunks=[('  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>',
+                 '  slots ++ (tables.take 1 ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-tables-last',
+         what='sharedLoadProblems: only the last lookup table section is metadata',
+         file=IMGCHECK,
+         hunks=[('  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>',
+                 '  slots ++ (tables.reverse.take 1 ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-init-code-last',
+         what='initFiniProblems: only the last executable section is code',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := ((f.sections.filter (·.exec)).reverse.take 1).any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-sec-first',
+         what='initFiniProblems: a table must lie in the first allocated section',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if !((f.sections.filter (·.alloc)).take 1).any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-sec-last',
+         what='initFiniProblems: a table must lie in the last allocated section',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if !((f.sections.filter (·.alloc)).reverse.take 1).any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-copy-hdrname',
+         what='dynRelocErrors: only a COPY in a section headed .rela.dyn is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && (f.sections[rs.index]?).map (·.name) == some ".rela.dyn" then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-hdrname',
+         what='dynRelocErrors: the defined-name slot rule only in a section headed .rela.plt',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && (f.sections[rs.index]?).map (·.name) == some ".rela.plt" &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-symtab-name',
+         what='dynRelocErrors: defined names only from a section named .dynsym',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared && (f.dynsymSection.map (·.name)) == some ".dynsym" then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-target0',
+         what='dynRelocErrors: only a COPY in a table with sh_info 0 is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && rs.target == 0 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-target',
+         what='dynRelocErrors: the defined-name slot rule only in a table with a nonzero sh_info',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && rs.target != 0 &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-version',
+         what='dynRelocErrors: only definitions of version index 0 or 1 name a defined slot',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined && ((f.tagSection 0x6ffffff0 SHT_GNU_VERSYM).map (fun s => decide (f.secWord s (2 * d.index) 2 % 0x8000 ≤ 1))).getD true).map (·.name)) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-jmprel',
+         what='dynRelocErrors: a COPY is refused only with a DT_JMPREL table',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && jmp != 0 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-rela',
+         what='dynRelocErrors: the defined-name slot rule only with a DT_RELA table',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && (f.tag 7).isSome &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slots-func',
+         what='sharedLoadProblems: only slots of STT_FUNC symbols are checked',
+         file=IMGCHECK,
+         hunks=[('    if r.type == 7 && !onProt r.offset (r.offset + 8) then',
+                 '    if r.type == 7 && ((syms[r.sym]?).map (·.type == 2)).getD false && !onProt r.offset (r.offset + 8) then')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-slots-ends',
+         what='sharedLoadProblems: only the first and last slots are checked',
+         file=IMGCHECK,
+         hunks=[('  let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>',
+                 '  let slots := (let l := (f.dynRelocs.flatMap (·.relocs)).filter (·.type == 7); l.take 1 ++ (l.drop 1).reverse.take 1).filterMap fun r =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-tables-ends',
+         what='sharedLoadProblems: only the first and last lookup table sections are metadata',
+         file=IMGCHECK,
+         hunks=[('  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>',
+                 '  slots ++ (tables.take 1 ++ (tables.drop 1).reverse.take 1 ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-wr-ends',
+         what='sharedLoadProblems: only the first and last writable loads count',
+         file=IMGCHECK,
+         hunks=[('  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b',
+                 '  let writable := (let l := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b; l.take 1 ++ (l.drop 1).reverse.take 1)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-init-walk-type',
+         what='initFiniProblems: entries are checked only in an SHT_INIT_ARRAY or SHT_FINI_ARRAY section',
+         file=IMGCHECK,
+         hunks=[('      else (List.range (n / 8)).flatMap fun k =>',
+                 '      else if !f.sections.any (fun s => (s.type == 14 || s.type == 15) && s.addr ≤ a && a + n ≤ s.addr + s.size) then [] else (List.range (n / 8)).flatMap fun k =>')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-zero-target',
+         what='initFiniProblems: an entry relocated to 0 is an empty callback',
+         file=IMGCHECK,
+         hunks=[('        | [v] => if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat',
+                 '        | [v] => if v == 0 then [] else if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-entry-ends',
+         what="initFiniProblems: only a table's first and last entries are checked",
+         file=IMGCHECK,
+         hunks=[('      else (List.range (n / 8)).flatMap fun k =>',
+                 '      else (if n / 8 ≤ 1 then [0] else [0, n / 8 - 1]).flatMap fun k =>')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-wired-noinitarray',
+         what='dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or DT_FINI_ARRAY',
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems f ++ (if (f.tag 12).isSome || (f.tag 13).isSome || (f.tag 26).isSome then initFiniProblems f L else [])\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-short',
+         what='initFiniProblems: a table shorter than one entry is empty',
+         file=IMGCHECK,
+         hunks=[('      if n == 0 then []\n',
+                 '      if n < 8 then []\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-copy-ends',
+         what='dynRelocErrors: only a COPY first or last in its table is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && (i == 0 || i + 1 == rs.relocs.length) then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-ends',
+         what="dynRelocErrors: the defined-name slot rule only for a table's first or last record",
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && (i == 0 || i + 1 == rs.relocs.length) &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-sec-ends',
+         what='dynRelocErrors: only a COPY in the first or last relocation section is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && (f.dynRelocs.head?.map (·.index) == some rs.index || f.dynRelocs.getLast?.map (·.index) == some rs.index) then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slot-sec-ends',
+         what='dynRelocErrors: the defined-name slot rule only in the first or last relocation section',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 7 &&\n',
+                 '      if f.isShared && r.type == 7 && (f.dynRelocs.head?.map (·.index) == some rs.index || f.dynRelocs.getLast?.map (·.index) == some rs.index) &&\n')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-defn-ends',
+         what='dynRelocErrors: defined names only from the first and last definitions',
+         file=ELF,
+         hunks=[('    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}',
+                 '    if f.isShared then (let l := f.dynsyms.filter fun d => d.index != 0 && d.defined; Std.HashSet.ofList ((l.take 1 ++ (l.drop 1).reverse.take 1).map (·.name))) else {}')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-copy-le8',
+         what='dynRelocErrors: only a COPY of at most 8 bytes is refused',
+         file=ELF,
+         hunks=[('      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")',
+                 '      if f.isShared && r.type == 5 && ((syms[r.sym]?).map (fun d => decide (d.size ≤ 8))).getD true then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-slots-functype',
+         what='sharedLoadProblems: only slots of STT_FUNC or STT_NOTYPE symbols are checked',
+         file=IMGCHECK,
+         hunks=[('    if r.type == 7 && !onProt r.offset (r.offset + 8) then',
+                 '    if r.type == 7 && ((syms[r.sym]?).map (fun d => d.type == 2 || d.type == 0)).getD false && !onProt r.offset (r.offset + 8) then')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-wr-endpoints',
+         what='sharedLoadProblems: a range meets a writable load only if an end byte is on it',
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then',
+                 '    if writable.any (fun (a, b) => (a ≤ lo && lo < b) || (a < hi && hi ≤ b)) && !onProt lo hi then')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arr-round8',
+         what="sharedLoadProblems: an array's range rounded down to whole entries",
+         file=IMGCHECK,
+         hunks=[('    | some a, some n => if n > 0 then some (nm, a, a + n) else none',
+                 '    | some a, some n => if n > 0 then some (nm, a, a + 8 * (n / 8)) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-loader-noarr',
+         what="loaderFileProblems: the arrays are not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with dynamic := f.dynamic.filter fun (t, _) => t != 25 && t != 26 }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-init-wired-pairs',
+         what='dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or a size tag',
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems f ++ (if [12, 13, 27, 28].any (fun t => (f.tag t).isSome) then initFiniProblems f L else [])\n')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-fini0',
+         what='initFiniProblems: a DT_FINI of 0 is no finaliser',
+         file=IMGCHECK,
+         hunks=[('    | some a => target nm a',
+                 '    | some a => if t == 13 && a == 0 then [] else target nm a')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-meets-ends',
+         what="initFiniProblems: only a table's first and last bytes are tested against our pieces",
+         file=IMGCHECK,
+         hunks=[('      else if meetsOurs a (a + n) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]',
+                 '      else if (meetsOurs a (a + 1) || meetsOurs (a + n - 1) (a + n)) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-meta-dynseg-last',
+         what='sharedLoadProblems: only the last program header is looked at for PT_DYNAMIC',
+         file=IMGCHECK,
+         hunks=[('  let dynSeg := (f.segments.filter fun g => g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>',
+                 '  let dynSeg := (f.segments.getLast?.toList.filter fun g => g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-noarr',
+         what="dynamicProblemsWith: the arrays are not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with dynamic := f.dynamic.filter fun (t, _) => t != 25 && t != 26 } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-prot-lo-by1',
+         what="sharedLoadProblems: the protected range's lower bound one byte lower",
+         file=IMGCHECK,
+         hunks=[('    | some (a, b) => a ≤ lo && hi ≤ b',
+                 '    | some (a, b) => a ≤ lo + 1 && hi ≤ b')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-prot-hi-by1',
+         what="sharedLoadProblems: the protected range's upper bound one byte higher",
+         file=IMGCHECK,
+         hunks=[('    | some (a, b) => a ≤ lo && hi ≤ b',
+                 '    | some (a, b) => a ≤ lo && hi ≤ b + 1')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-meta-tab-size1',
+         what='sharedLoadProblems: a one-byte lookup table is not metadata',
+         file=IMGCHECK,
+         hunks=[('  let tables := (f.sections.filter fun s => s.alloc && s.size > 0 &&',
+                 '  let tables := (f.sections.filter fun s => s.alloc && s.size > 1 &&')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-dynseg-by1',
+         what="sharedLoadProblems: PT_DYNAMIC's range one byte short",
+         file=IMGCHECK,
+         hunks=[('    ("PT_DYNAMIC", g.vaddr, g.vaddr + g.memsz)',
+                 '    ("PT_DYNAMIC", g.vaddr, g.vaddr + g.memsz - 1)')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-arr-size1',
+         what='sharedLoadProblems: a one-byte array is not metadata',
+         file=IMGCHECK,
+         hunks=[('    | some a, some n => if n > 0 then some (nm, a, a + n) else none',
+                 '    | some a, some n => if n > 1 then some (nm, a, a + n) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-wr-lo-by1',
+         what="sharedLoadProblems: a range starting on a writable load's last byte does not meet it",
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none',
+                 '    if writable.any (fun (a, b) => lo + 1 < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-meta-wr-hi-by1',
+         what="sharedLoadProblems: a range ending on a writable load's first byte does not meet it",
+         file=IMGCHECK,
+         hunks=[('    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none',
+                 '    if writable.any (fun (a, b) => lo < b && a + 1 < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none')],
+         test=(IMGTESTS, 'shared_meta')),
+    dict(id='sb-init-ours-size1',
+         what='initFiniProblems: a one-byte piece of ours does not count',
+         file=IMGCHECK,
+         hunks=[('  let meetsOurs (lo hi : Nat) := ours.any fun p => p.base < p.hi && lo < p.hi && p.base < hi',
+                 '  let meetsOurs (lo hi : Nat) := ours.any fun p => p.base + 1 < p.hi && lo < p.hi && p.base < hi')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-code-lo-by1',
+         what='initFiniProblems: the byte before an executable section is code',
+         file=IMGCHECK,
+         hunks=[('  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size',
+                 '  let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a + 1 && a < s.addr + s.size')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-neg-by1',
+         what='initFiniProblems: a target of -1 is not negative',
+         file=IMGCHECK,
+         hunks=[('        | [v] => if v < 0 then [.initFini what s!"a negative target {v}"] else target what v.toNat',
+                 '        | [v] => if v < -1 then [.initFini what s!"a negative target {v}"] else target what v.toNat')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-sec-lo-by1',
+         what='initFiniProblems: a table may start one byte before its section',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a + 1 && a + n ≤ s.addr + s.size) then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-init-sec-hi-by1',
+         what='initFiniProblems: a table may end one byte past its section',
+         file=IMGCHECK,
+         hunks=[('      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then',
+                 '      else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size + 1) then')],
+         test=(IMGTESTS, 'shared_init_fini')),
+    dict(id='sb-full-nodynseg',
+         what="dynamicProblemsWith: PT_DYNAMIC is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with segments := f.segments.filter (·.type != Elf.PT_DYNAMIC) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-nodynseg',
+         what="loaderFileProblems: PT_DYNAMIC is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with segments := f.segments.filter (·.type != Elf.PT_DYNAMIC) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-nodynsym',
+         what="dynamicProblemsWith: .dynsym is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_DYNSYM) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-nodynsym',
+         what="loaderFileProblems: .dynsym is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_DYNSYM) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-nostrtab',
+         what="dynamicProblemsWith: the string table is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_STRTAB) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-nostrtab',
+         what="loaderFileProblems: the string table is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_STRTAB) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-nohash',
+         what="dynamicProblemsWith: .hash is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_HASH) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-nohash',
+         what="loaderFileProblems: .hash is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_HASH) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-nognuhash',
+         what="dynamicProblemsWith: .gnu.hash is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_HASH) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-nognuhash',
+         what="loaderFileProblems: .gnu.hash is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_HASH) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-noversym',
+         what="dynamicProblemsWith: .gnu.version is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_VERSYM) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-noversym',
+         what="loaderFileProblems: .gnu.version is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_VERSYM) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-noverdef',
+         what="dynamicProblemsWith: .gnu.version_d is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_VERDEF) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-noverdef',
+         what="loaderFileProblems: .gnu.version_d is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_VERDEF) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-noverneed',
+         what="dynamicProblemsWith: .gnu.version_r is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_VERNEED) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-noverneed',
+         what="loaderFileProblems: .gnu.version_r is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_GNU_VERNEED) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-full-nodynamic',
+         what="dynamicProblemsWith: .dynamic is not the full check's protected metadata",
+         file=IMGCHECK,
+         hunks=[('  sharedLoadProblems f ++ initFiniProblems f L\n',
+                 '  sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_DYNAMIC) } ++ initFiniProblems f L\n')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-loader-nodynamic',
+         what="loaderFileProblems: .dynamic is not the loader's metadata",
+         file=IMGCHECK,
+         hunks=[('    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems f',
+                 '    relroMapProblems f ++ relroExecProblems f ++ sharedLoadProblems { f with sections := f.sections.filter (·.type != Elf.SHT_DYNAMIC) }')],
+         test=(IMGTESTS, 'shared_slots')),
+    dict(id='sb-once-drop1',
+         what='dynamicErrors: the tag-once count skips the first dynamic record',
+         file=ELF,
+         hunks=[('    if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")',
+                 '    if ((f.dynamic.drop 1).filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")')],
+         test=(ELFTESTS, 'shared_relocs')),
+    dict(id='sb-init-ours-empty',
+         what='initFiniProblems: an empty piece of ours meets a table around it',
+         file=IMGCHECK,
+         hunks=[('  let meetsOurs (lo hi : Nat) := ours.any fun p => p.base < p.hi && lo < p.hi && p.base < hi',
+                 '  let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi')],
+         test=(IMGTESTS, 'shared_init_fini')),
 ]
 
 # --- lld's .relro_padding (issue #244; docs/TRUST.md, Elf.File.relroPadding) ---
@@ -18851,6 +20305,7 @@ MUTATIONS += [
 C_CALLSPEC = "VerifiedCCSpec/C/CallSpec.lean"
 SEM_PROGRESS = "VerifiedCCSpec/Sem/Progress.lean"
 C_TESTS_CS = "VerifiedCC/C/SemTestsCallSpec.lean"
+PROOF_CS = "VerifiedCC/Proof/CallSpec/EnvClosed.lean"
 MUTATIONS += [
     dict(id="cs-invdepth-flat",
          what="invDepth: a callIn opens no invocation, so a callback's retOut closes the call",
@@ -18973,7 +20428,7 @@ MUTATIONS += [
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    invDepth 0 t = some 0 → c.1 = .wait stk' m' → True\n")],
          test=(C_TESTS_CS, "h_breaks_priv")),
     dict(id="cs-keepsinv-ret-depth",
-         what="KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant",
+         what="KeepsInv.ret: without the depth guard, every retOut that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (h_keeps_of, the kill site, excludes it by the depth guard; h_keeps_flag's second call of h is that scenario); an extRet stays outside",
          file=C_CALLSPEC,
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    c.1 = .wait stk' m' → Inv m'\n")],
          test=(C_TESTS_CS, "h_keeps_of")),
@@ -19160,6 +20615,148 @@ MUTATIONS += [
          file=C_CALLSPEC,
          hunks=[("spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →", "spec.pre ⟨log, args, ops, m.envView⟩ → True →")],
          test=(C_TESTS_CS, "p_admits_used")),
+    dict(id="cs-yields-asm",
+         what="Yields: an asm event with asmMemory = false is classified as yielding",
+         file=C_CALLSPEC,
+         hunks=[("  | .asm info _ => asmMemory info = true\n", "  | .asm _ _ => True\n")],
+         test=(PROOF_CS, "yields_admissible")),
+    dict(id="cs-keepsinv-yield",
+         what="KeepsInv.yield: the call need not keep the invariant where it yields",
+         file=C_CALLSPEC,
+         hunks=[("    Yields ev → c.1 = .wait stk' m' → Inv m'\n", "    Yields ev → c.1 = .wait stk' m' → True\n")],
+         test=(C_TESTS_CS, "y_breaks_priv")),
+    dict(id="cs-envclosed-exposed",
+         what="Mem.EnvClosed: what the environment reaches is exposed, not shared",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true\n",
+                 "  ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.exposed = true\n")],
+         test=(PROOF_CS, "envClosed_of_exposeClosure")),
+    dict(id="cs-startup-noinit",
+         what="StartupEstablishes: every memory with defined initialisers, not only startup memories",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, StartupOK L m → Inv m\n")],
+         test=(PROOF_CS, "startupEstablishes_envClosed")),
+    dict(id="cs-startup-nook",
+         what="StartupEstablishes: every startup memory, not only one passing the startup checks",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, InitMem L m → Inv m\n")],
+         test=(C_TESTS_CS, "startup_needs_ok")),
+]
+
+# Milestone 14, 2a″: callbacks, environment turns and specifications
+# that observe the entry, memory and trace. The callback tests import
+# only the shared fixtures, so a mutant that breaks `h_total` still
+# reaches them.
+C_TESTS_CB = "VerifiedCC/C/SemTestsCallSpecCb.lean"
+C_TESTS_OBS = "VerifiedCC/C/SemTestsCallSpecObs.lean"
+MUTATIONS += [
+    dict(id="cs-ret-nested",
+         what="CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's",
+         file=C_CALLSPEC,
+         hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post", "    True → c.1 = .wait stk' m' → spec.post")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-safe-entry",
+         what="CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked",
+         file=C_CALLSPEC,
+         hunks=[("(∃ t', t ++ l.toList = .callIn fa args ops :: t' ∧ InCall t')",
+                 "(∃ t', t ++ l.toList = .callIn fa args ops :: t' ∧ t' ≠ [] ∧ InCall t')")],
+         test=(C_TESTS_CB, "k_entry_unsafe")),
+    dict(id="cs-safe-nested",
+         what="CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked",
+         file=C_CALLSPEC,
+         hunks=[("(∃ t', t ++ l.toList = .callIn fa args ops :: t' ∧ InCall t')",
+                 "(∃ t', t ++ l.toList = .callIn fa args ops :: t' ∧ invDepth 0 t' = some 0)")],
+         test=(C_TESTS_CB, "pqN_unsafe")),
+    dict(id="cs-ret-mem-entry",
+         what="CallInTotal.ret: post receives the entry memory, not the memory after the return",
+         file=C_CALLSPEC,
+         hunks=[("r m'.envView (t ++ [.retOut r sn])", "r m.envView (t ++ [.retOut r sn])")],
+         test=(C_TESTS_OBS, "flag_observed")),
+    dict(id="cs-ret-trace-drop",
+         what="CallInTotal.ret: post's trace drops the matching retOut",
+         file=C_CALLSPEC,
+         hunks=[("r m'.envView (t ++ [.retOut r sn])", "r m'.envView t")],
+         test=(C_TESTS_OBS, "flag_observed")),
+    dict(id="cs-ret-entry-log",
+         what="CallInTotal.ret: post's entry has an empty trace before the call",
+         file=C_CALLSPEC,
+         hunks=[("spec.post ⟨log, args, ops, m.envView⟩", "spec.post ⟨[], args, ops, m.envView⟩")],
+         test=(C_TESTS_OBS, "flag_observed")),
+    dict(id="cs-ret-entry-ops",
+         what="CallInTotal.ret: post's entry drops the callIn's operations",
+         file=C_CALLSPEC,
+         hunks=[("spec.post ⟨log, args, ops, m.envView⟩", "spec.post ⟨log, args, [], m.envView⟩")],
+         test=(C_TESTS_OBS, "flag_observed")),
+    dict(id="cs-ret-entry-mem",
+         what="CallInTotal.ret: post's entry memory is the memory after the return",
+         file=C_CALLSPEC,
+         hunks=[("spec.post ⟨log, args, ops, m.envView⟩", "spec.post ⟨log, args, ops, m'.envView⟩")],
+         test=(C_TESTS_OBS, "flag_observed")),
+    dict(id="cs-halt-trace-drop",
+         what="CallInTotal.halt: ends receives no trace",
+         file=C_CALLSPEC,
+         hunks=[("    spec.ends ⟨log, args, ops, m.envView⟩ t", "    spec.ends ⟨log, args, ops, m.envView⟩ []")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-halt-entry-log",
+         what="CallInTotal.halt: ends receives an empty trace before the call",
+         file=C_CALLSPEC,
+         hunks=[("    spec.ends ⟨log, args, ops, m.envView⟩ t", "    spec.ends ⟨[], args, ops, m.envView⟩ t")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-halt-entry-ops",
+         what="CallInTotal.halt: ends receives no operations of the call in",
+         file=C_CALLSPEC,
+         hunks=[("    spec.ends ⟨log, args, ops, m.envView⟩ t", "    spec.ends ⟨log, args, [], m.envView⟩ t")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-trap-trace-drop",
+         what="CallInTotal.trap: trap receives no trace",
+         file=C_CALLSPEC,
+         hunks=[("    spec.trap ⟨log, args, ops, m.envView⟩ t", "    spec.trap ⟨log, args, ops, m.envView⟩ []")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-trap-entry-log",
+         what="CallInTotal.trap: trap receives an empty trace before the call",
+         file=C_CALLSPEC,
+         hunks=[("    spec.trap ⟨log, args, ops, m.envView⟩ t", "    spec.trap ⟨[], args, ops, m.envView⟩ t")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-trap-entry-ops",
+         what="CallInTotal.trap: trap receives no operations of the call in",
+         file=C_CALLSPEC,
+         hunks=[("    spec.trap ⟨log, args, ops, m.envView⟩ t", "    spec.trap ⟨log, args, [], m.envView⟩ t")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-envplace-toplevel",
+         what="EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call",
+         file=C_CALLSPEC,
+         hunks=[("∃ stk m ev ops, c₀.1 = .wait stk m ∧", "∃ m ev ops, c₀.1 = .wait [] m ∧")],
+         test=(C_TESTS_CB, "ep_nested")),
+    dict(id="cs-keepsinv-yield-incall",
+         what="KeepsInv.yield: yields after the invocation has closed are asked about too",
+         file=C_CALLSPEC,
+         hunks=[("(.callIn fa args ops :: t ++ [ev]) c → InCall t →\n", "(.callIn fa args ops :: t ++ [ev]) c →\n")],
+         test=(C_TESTS_CB, "pq_keeps")),
+    dict(id="cs-total-turn-none",
+         what="CallInTotal.total: the progress premise counts no state as the environment's turn",
+         file=C_CALLSPEC,
+         hunks=[("¬ x.Progress (·.1.depth) (·.1.IsWait)", "¬ x.Progress (·.1.depth) (fun _ => False)")],
+         test=(C_TESTS_CB, "pq_nested")),
+    dict(id="cs-progress-nodrop",
+         what="InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them",
+         file=SEM_PROGRESS,
+         hunks=[("(∀ k, i ≤ k → D ≤ depth (x.st k)) → ∃ n,", "(∀ k, i ≤ k → D ≤ depth (x.st k) ∨ True) → ∃ n,")],
+         test=(C_TESTS_CB, "w_loops_rejected")),
+    dict(id="cs-progress-strict",
+         what="InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution",
+         file=SEM_PROGRESS,
+         hunks=[("¬ (turn (x.st k) ∧ depth (x.st k) = D)", "¬ (turn (x.st k) ∧ depth (x.st k) < D)")],
+         test=(C_TESTS_CB, "idle_excused")),
+    dict(id="cs-progress-consecutive",
+         what="InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress",
+         file=SEM_PROGRESS,
+         hunks=[("∃ n, ∀ k, n ≤ k → ¬ (turn (x.st k) ∧ depth (x.st k) = D)", "∃ n, i ≤ n ∧ ¬ (turn (x.st n) ∧ depth (x.st n) = D)")],
+         test=(C_TESTS_CB, "cb_forever_excused")),
+    dict(id="cs-progress-turn",
+         what="InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused",
+         file=SEM_PROGRESS,
+         hunks=[("¬ (turn (x.st k) ∧ depth (x.st k) = D)", "¬ (depth (x.st k) = D)")],
+         test=(C_TESTS_CB, "g_cb_progress")),
 ]
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ jobs:
     # (ubuntu-latest, 26.04: GCC 15, binutils 2.45) part of the failures
     # were toolchain drift (as -s, CMake 4's ctest summary); ubuntu:22.04
     # (binutils 2.38, meson 0.61, clang 14) fell short of the pin in turn.
+    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows).
     runs-on: ubuntu-latest
     container:
       image: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
@@ -43,8 +44,9 @@ jobs:
       run:
         shell: bash /usr/local/bin/as-ci {0}
     steps:
-      # As root. Everything the job runs comes from the image's apt
-      # archive, at the versions of the pinned image's release: the
+      # As root. Every package this step installs comes from the image's
+      # apt archive (elan and Lean come from elan's installer later), at the
+      # versions of the pinned image's release: the
       # toolchain; the build tools whose compiler detection
       # tests/driver/probes.sh runs with CC=lean-cc, and with which
       # tests/build-systems/run.sh builds its toy projects; and
@@ -65,11 +67,15 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd jq \
             autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
-          # GCC 11 under the plain names every test and lean-cc itself use
-          # (/usr/local/bin comes first on PATH); the image has no other gcc.
-          for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
+          # GCC 11 under the plain names every test and lean-cc itself use;
+          # the image has no other gcc. gcc, its tools and cpp go in /usr/bin,
+          # which has none of them, so that with PATH unset lean-cc's
+          # launcher (the Lean runtime's, libuv's: /usr/bin:/bin;
+          # Driver/CUnit.lean) finds GCC 11 too (tests/run.sh, separate
+          # link, PATH unset). /usr/bin/cc is clang (the image's
+          # alternatives), so cc goes in /usr/local/bin, first on PATH.
+          for t in gcc gcc-ar gcc-nm gcc-ranlib cpp; do ln -s "/usr/bin/$t-11" "/usr/bin/$t"; done
           ln -s /usr/bin/gcc-11 /usr/local/bin/cc
-          ln -s /usr/bin/cpp-11 /usr/local/bin/cpp
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
           # A supplementary group, so that the delivery tests can check that
@@ -93,6 +99,7 @@ jobs:
           printf 'int main(void) { return 0; }\n' > /tmp/san.c
           clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan
           /tmp/san-asan
+    # <<< The pinned container (end).
 
       - uses: actions/checkout@v4
 

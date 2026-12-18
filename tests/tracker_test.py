@@ -516,6 +516,20 @@ try:
           all(os.path.isfile(os.path.join(ROOT, p["root"], s))
               for p in progs if p.get("record") == "repo" for s in p["srcs"]))
     check("programs.toml: includes hello world", "hello" in names)
+    # fib and hanoi are classics and bench/run.py workloads: built as the
+    # workload is (its sources and defines), still run and checked as
+    # classics, with this repository as their only root.
+    wl_ = {w["name"]: w for w in br.WORKLOADS}
+    cl_ = {p["name"]: collect.Program(p, br, "/c/bench") for p in progs if p["name"] in ("fib", "hanoi")}
+    check("programs.toml: the classics fib and hanoi take their build from bench/run.py and are still run",
+          set(cl_) == {"fib", "hanoi"}
+          and all(cl_[n].spec["kind"] == "classic" and cl_[n].spec["bench"] == [n] and cl_[n].run and cl_[n].link
+                  and cl_[n].srcs == [br.resolve(s) for s in wl_[n]["srcs"]] and cl_[n].defs == wl_[n]["defs"]
+                  and cl_[n].record == "repo" and cl_[n].roots == [(collect.REPO, "")]
+                  and not any(k in cl_[n].spec for k in ("srcs", "defs", "root", "record"))
+                  for n in cl_)
+          and cl_["fib"].defs == ["-DFIB_MAX=38"] and cl_["hanoi"].defs == ["-DDISCS=27"]
+          and not wl_["fib"]["targets"] and not wl_["hanoi"]["targets"])
     # The classics' size knobs: an expression-valued override out of range
     # is rejected at compile time (the macro parenthesised at each use).
     with open(os.path.join(ROOT, "scripts", "tracker", "classics", "hanoi.c"), encoding="utf-8") as f:
@@ -594,11 +608,11 @@ try:
                                   + [os.path.join(ROOT, src)], capture_output=True).returncode == 0
         check("classics: the defaults and valid boundary overrides compile as strict C17 (-std=c17 -pedantic-errors)",
               all(strict("scripts/tracker/classics/fib.c", d) for d in (None, "-DFIB_MAX=0", "-DFIB_MAX=46",
-                                                                        "-DFIB_MAX=36"))
+                                                                        "-DFIB_MAX=38"))
               and all(strict("scripts/tracker/classics/hanoi.c", d) for d in (None, "-DDISCS=0", "-DDISCS=40",
-                                                                            "-DDISCS=26")))
+                                                                            "-DDISCS=27")))
         check("classics: FIB_MAX and DISCS out of range (also as conditional expressions) are rejected",
-              compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=36")
+              compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=38")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=46")
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=-1")
@@ -607,7 +621,7 @@ try:
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=40")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=41")
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0 ? 0 : 47")
-              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=26")
+              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=27")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=-1")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0 ? 0 : -1")
               # Zero in C's unsigned int, nonzero in #if's uintmax_t (C17 6.10.1p4).
@@ -1840,7 +1854,37 @@ try:
     rpath = os.path.join(work, "r.json")
     with open(rpath, "w") as f:
         json.dump(results, f)
-    benchfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "*.json")))
+    # The committed baselines only: the cases below add their own lean-cc
+    # files (the committed lean-cc results are checked at the end).
+    benchfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "gcc-*.json")))
+    leanfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "lean-cc-*.json")))
+    blive = gen.load_bench(benchfiles + leanfiles)
+    with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
+        g1_ = json.load(f)
+    with open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")) as f:
+        l1_ = json.load(f)
+    def num_(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+    lv_ = {}
+    for lv in ("-O0", "-O1", "-O2", "-O3"):
+        with open(os.path.join(ROOT, "bench", "results", f"gcc-{lv[1:]}.json")) as f:
+            lv_[lv] = json.load(f)
+    with open(os.path.join(ROOT, "bench", "results", "gcc-Os-size.json")) as f:
+        os_ = json.load(f)
+    want_ = {(n, lv): l1_["workloads"][n]["runtime"]["median"] / lv_[lv]["workloads"][n]["runtime"]["median"]
+             for n in ("fib", "hanoi") for lv in lv_}
+    wants_ = {(n, b): l1_["workloads"][n]["size"]["exe"]["load_memsz"] / f_["workloads"][n]["size"]["exe"]["load_memsz"]
+              for n in ("fib", "hanoi") for b, f_ in (("-O1", g1_), ("-Os", os_))}
+    got_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", k[1]), k[0], True) for k in want_}
+    gots_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", k[1]), k[0], False) for k in wants_}
+    with_ratio_ = {w["name"] for w in br.WORKLOADS for lv in ("-O0", "-O1", "-O2", "-O3")
+                   if gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", lv), w["name"], True) is not None}
+    bad_ = ([k for k in want_ if not num_(got_[k]) or abs(got_[k] - want_[k]) > 1e-9]
+            + [k for k in wants_ if not num_(gots_[k]) or abs(gots_[k] - wants_[k]) > 1e-9])
+    check("bench/results: the committed lean-cc -O1 and gcc results give the classics' runtime ratios against "
+          "gcc -O0 to -O3 and size ratios against -O1 and -Os, each the quotient of the files' values, and no "
+          f"other workload a runtime ratio (wrong or missing: {bad_}; with ratios: {sorted(with_ratio_)})",
+          bool(leanfiles) and not bad_ and with_ratio_ == {"fib", "hanoi"})
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)
