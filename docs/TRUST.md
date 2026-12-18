@@ -2294,11 +2294,34 @@ where it can be decided from the options, `Driver.linkRefusal`; after it,
 from the units the image carries, `Driver/Main.lean`), so with it every
 executable `lean-cc` produces from C is checked, or the build fails.
 
+A recorded unit a `--gc-sections` link discarded whole is no unit of the
+checked program: once the discard is established (with a retained local
+anchor as the witness that the image's local anchors were not all
+stripped, `-x`; a link that strips only some local symbols is not
+excluded by it, docs/DRIVER.md), it is named on standard
+output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
+docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
+of is refused (the units established as discarded are still listed). A
+link whose recorded units all seem discarded, or some with no witness,
+is refused too (whatever `-fvcc-require-image-check` says), and that
+refusal names the units on standard error and none on standard
+output. The classification is not a
+premise of any theorem: a unit it calls discarded has no claim made
+about it, and any of its bytes still in the image would be foreign: code
+the model never runs, or data whose contents the model leaves open
+(foreign data, which our units read only as the interface's premises
+allow).
+
 PLAN.md (*Testing*, item 6) asks the linked-image check for every
 compiled program, with `lean-cc` failing if the image does not match.
 The driver (`Driver/Main.lean`, `Driver/Build.lean`) runs it, mandatory,
-after every link of C compiled in the same invocation (`CheckImage.postLink`,
-against the units compiled for the link, the foreign functions their
+after every link of C compiled in the same invocation (the post-link
+gate in `Driver/Main.lean`, which reads the map and the records, replays
+them, lists the discards and may refuse first, then the image comparison
+`CheckImage.postLink`,
+against the units compiled for the link that it kept (a unit a
+`--gc-sections` link discarded whole is listed instead; docs/DRIVER.md,
+*Units the link discarded*), the foreign functions their
 prototyped declarations name, `CUnit.foreignOf`, and their source
 interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code
@@ -2400,8 +2423,11 @@ invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
 with the check's flags), recompiles each recorded unit from its source,
-and checks the image against those units. The records are never trusted
-for soundness: a unit is recompiled and the image must match it, and a
+and checks the image against those of them the link kept (a unit a
+`--gc-sections` link discarded whole is listed and not compared; *Units
+the link discarded* in docs/DRIVER.md). The records are never trusted
+for soundness: a unit is recompiled, and the image must match each one
+the link kept, and a
 record that the link put into the image but the pre-scan did not find
 fails the link, as does an input the link included (by its map) whose
 record is not in the image (the map read by the columns GNU ld prints;

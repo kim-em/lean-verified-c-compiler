@@ -6246,6 +6246,31 @@ was run once and killed by its named test.
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
 
+## Issue #244: units the link discarded
+
+A `--gc-sections` link can discard a recorded unit whole
+(`ImageCheck.unitDiscarded`, `discardsOf`; docs/DRIVER.md, *Units the
+link discarded*). `tests/link-image.sh` also checks these on GNU ld's
+links and lean-cc's own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-discard-partial` | ImageCheck | unitDiscarded: a unit the link kept part of is taken as discarded whole | ImageTests `discard_partial` | not measured |
+| `img-discard-defined` | ImageCheck | unitDiscarded: a unit with no anchor in the image but one of its external names there is taken as discarded | ImageTests `discard_defined` | not measured |
+| `img-discard-dynsym` | ImageCheck | SymIndex.of: the dynamic symbol table is not read, so a name of the unit only in .dynsym is no evidence | ImageTests `discard_defined` | not measured |
+| `img-discard-binding` | ImageCheck | SymIndex.globalDef: a symbol of any binding counts as one of the unit's external names, so another file's static of that name refuses the discard | ImageTests `discard_whole` | not measured |
+| `img-discard-local` | ImageCheck | unitDiscarded: a local symbol of one of the unit's labels is no evidence that the unit was kept | ImageTests `discard_local_kept` | not measured |
+| `img-discard-no-anchor` | ImageCheck | unitDiscarded: a piece without an anchor no longer keeps its unit, so a unit whose other anchors are gone is taken as discarded | ImageTests `discard_no_anchor` | not measured |
+| `img-discard-symtab` | ImageCheck | discardsOf: an image without a symbol table is classified like one with an empty table (every unit seems discarded) | ImageTests `discards_no_symtab` | not measured |
+| `img-discard-all` | ImageCheck | discardsOf: a link whose units all seem discarded is refused only through the fallback, as unwitnessed (discardUnwitnessed), not as allDiscarded | ImageTests `discards_all` | not measured |
+| `img-discard-witness` | ImageCheck | discardsOf: a discard needs no unit's retained local anchor to witness that the local symbols were not stripped | ImageTests `discards_unwitnessed` | not measured |
+| `img-discard-listed` | ImageCheck | discardsOf: a link with a unit's classification problem (a partial discard, say) flags no discard, so the units it discarded whole are not listed | ImageTests `discards_listed_on_refusal` | not measured |
+| `img-discard-defined-only` | ImageCheck | SymIndex.globalDef: an undefined symbol of one of the unit's names counts as evidence that the unit was kept | ImageTests `discard_undefined_weak` | not measured |
+| `img-discard-undefined-anchor` | ImageCheck | SymIndex.of: an undefined symbol of an anchor's name counts as the anchor | ImageTests `discard_undefined_anchor` | not measured |
+| `img-discard-dynsym-file` | ImageCheck | discards: the file's dynamic symbol table is not passed on, so a name of the unit only in .dynsym is no evidence | ImageTests `discards_dynsym_file` | not measured |
+| `img-discard-copies` | ImageCheck | copiesProblem: a unit the image carries two identical records of, with one copy's anchors, passes as kept | ImageTests `discards_copies` | not measured |
+| `img-discard-copies-anchorless` | ImageCheck | copiesProblem: a unit carried twice with a piece that has no anchor is refused as kept in part, not left to place | ImageTests `discards_copies` | not measured |
+
 ## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
 
 | Mutation | File | Change | Killed by | Also rejected by |
