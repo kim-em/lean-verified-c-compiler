@@ -432,21 +432,13 @@ structure Chain where
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
-`ifaceOf .x86_64_linux units`. Its entries (`Open.entriesOf`: every function a unit
-defines, at its label, with its parameters' widths as passed,
-`Param.incoming`, and its result's) are the selected units' functions
-(`Lower.func` keeps the name, the parameters as slots `0, 1, …` with
-`styOf?` of their types, and `sigOf?` of the function type; linearisation, SSA construction,
-selection, register allocation and SSA destruction keep all three, allocation the
-parameters' widths); every external function a selected unit
-declares and no unit defines (`Lower.unit`'s `decls`, `sigOf?` of its
-type) is in `Open.extOf` with the declaration's widths (`abiSig` and
-`sigOf?` agree on the slice's types; every used declaration has a
-prototype, `Typed`); a direct external call has its declaration's widths
-(emission's `callDeclared`); and the lowered globals, the objects a unit
-defines or declares and uses, satisfy `C.Linked.WF`'s declaration
-consistency. Gives `EmitGaps.entry`, with the functions' placement, and
-`ExtIntercepted.direct`'s interface half. -/
+`ifaceOf .x86_64_linux units`. Every external function a selected unit
+declares and no unit defines (`Lower.unit`'s `decls`, the used
+declarations) is in `Open.extNamesOf`; a direct external call has a
+declaration in its unit (emission's `callDeclared`); and the lowered
+globals, the objects a unit defines or declares and uses, satisfy
+`C.Linked.WF`'s declaration consistency. Gives `EmitGaps.extDirect` and
+`.extIndirect` their interface half (`IfaceFacts`). -/
 theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf .x86_64_linux units).WF →
     Proof.Emit.IfaceMx (units.map (·.1)) (((lcs.map middle).map X64.select).map X64.prepare)
       (ifaceOf .x86_64_linux units) := by

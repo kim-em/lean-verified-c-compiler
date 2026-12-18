@@ -300,7 +300,7 @@ theorem for_decl_functions : True := by
   trivial
 
 /-- The foreign functions of the units, with their contracts' arities
-(`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
+(`CUnit.foreignOf`, from `ImageCheck.protosOf`): `putchar` called with one
 argument; `bump`, defined by the other unit, is not foreign. -/
 def foreignUnits : List LeanCFrontend.Ast.Program :=
   ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",

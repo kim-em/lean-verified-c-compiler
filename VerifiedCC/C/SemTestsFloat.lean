@@ -1066,8 +1066,8 @@ theorem toAbi_ldouble (m m' : Mem) (v : Val) (a : AbiVal) : ¬ ToAbi T #[] #[] m
 
 /-- On a target whose `long double` has the format of a `double`
 (`x86_64_linux_ldbl64`), a `long double` still has no ABI value: it is a
-distinct type of class X87 (`abiFmt`), as the target's slots have it
-(`Target.Open.abiSlot`). -/
+distinct type of class X87 (`abiFmt`), with no ABI shape
+(`C.tyShape`). -/
 theorem toAbi_ldouble_ldbl64 (m m' : Mem) (v : Val) (a : AbiVal) (b : BitVec 64) :
     fltFmt LeanCFrontend.Target.x86_64_linux_ldbl64 .longDouble = some .f64 ∧
       ¬ ToAbi LeanCFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) v m' a ∧

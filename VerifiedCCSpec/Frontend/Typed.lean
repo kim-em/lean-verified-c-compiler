@@ -822,7 +822,7 @@ semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
 declaration the unit uses is prototyped and not variadic (as `Slice`
 checks; the lowering's `decls`, `Lower.unit`, are those declarations;
-`Target.Open.extOf` intercepts only those), with a
+`Target.Open.extNamesOf` lists only used ones), with a
 signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
 `Lower.unit` keeps them: the objects that get a startup block or reach

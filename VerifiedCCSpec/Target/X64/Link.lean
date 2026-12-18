@@ -294,7 +294,7 @@ structure Linked where
   definitions), checked against the produced image. -/
   symbols : List SymDef := []
   /-- The table of our units' volatile accesses (`Component.ownVols`, in
-  link order): the open process's `Open.Image.vol`. -/
+  link order). -/
   vols : List (Label × VolAcc) := []
   /-- The candidate ranges the link keeps; see `Linked.relroKept`. -/
   relro : List (Nat × Nat)
