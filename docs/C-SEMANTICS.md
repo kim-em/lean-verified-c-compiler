@@ -617,7 +617,9 @@ x` that keeps the bytes (`saved_copy`), and the two uses
 `slice.ptr-bytes`, the copy can also go through a union holding a
 pointer, `union U { unsigned n; int *p; } u = {0}; u.n = x; return u.n
 + 1u;`, which the intake admits (the copy into `u.n` keeps the bytes,
-and `u.n + 1u` has no step, as `saved + 1u`). #574's own program, whose
+and `u.n + 1u` has no step, as `saved + 1u`). Both spellings, the plain
+one and the one through a union, stay admitted until #574 lands
+(ledger 104, option a). #574's own program, whose
 `p[0] += (saved = x, 0)` precedes `return saved`, reaches the return
 since the indeterminate-read fix's C1: the compound assignment's
 character read of the never-written `p[0]` (of `x`, whose address is
@@ -780,7 +782,9 @@ objects of one type (`__builtin_memcpy(&dst, &src, sizeof src)`):
 decision (b) for #514 adds no refusal by a pointer's origin, as whether
 such a copy reads pointer storage, and whether the pointee then dies
 before the copy is used, depends on the execution; these forms stay
-admitted until C2 lands. The exact rule is the operand check
+admitted until C2 lands. So do the plain spellings above, the copies
+that name the pointer object (ledger 104, option a: no narrow guard
+on them). The exact rule is the operand check
 `Slice.checkMemcpyPtr` with the count check `Slice.memcpyLen?`;
 tests/lean/StructsTests.lean's `c17-143` guards pin each operand form
 above with its diagnostics, and tests/lean/IntakeTests.lean's
@@ -828,7 +832,9 @@ U { int *p; unsigned char bytes[sizeof(int *)]; } u = {0};`, `u.p =
 &local` and `return u.bytes[0];` after `local` dies, the read gives
 `undef`, whose conversion to `int` for the return has no step, so the
 expression goes `wrong` (`Step.exprUB`), where C17 gives an unspecified
-byte. A wider read through a union member does the same as a wider
+byte. These plain spellings, through a union member and through a
+direct copy, stay admitted until C2 lands, as the read through a
+character pointer held in a variable does (ledger 104, option a). A wider read through a union member does the same as a wider
 read of a copy: with `union U { int *p; unsigned n; } u = {0};`, `u.p =
 &local` and `u.n + 1u` after `local` dies, the four bytes are dead
 fragments, `Decode.indet` gives `mixed`, and the addition has no step,
