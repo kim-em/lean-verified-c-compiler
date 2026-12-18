@@ -4,10 +4,10 @@
 
 `leanprover/lean4:v4.38.0-rc1`, recorded in `lean-toolchain`.
 
-The revisions this repository pins of the four repositories
-(`lean-hardware-float`, `lean-c-frontend`, `lean-verified-asm`,
-`lean-verified-c-compiler`) and Kraken build together on this toolchain,
-in one Lake process. Producer branches can be ahead of these pins, so an
+This checkout and the revisions it pins of the other three
+repositories (`lean-hardware-float`, `lean-c-frontend`,
+`lean-verified-asm`) and of Kraken build together on this toolchain, in
+one Lake process. Producer branches can be ahead of these pins, so an
 interface a producer publishes later is adopted by a separate repin. The
 CFrontend repin moved the frontend to its `main` (the rename to
 `LeanCFrontend`, the pinned environment and the freeze); the rest of the
