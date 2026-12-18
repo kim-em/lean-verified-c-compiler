@@ -1328,7 +1328,7 @@ with the concurrency statements.
 - **Mappings change only by whole pages, and permissions are fixed after
   loading** (CONCURRENCY.md 2.4, 5.2): the environment maps and unmaps
   whole pages, checked at start by `Tso.PageMapped`, and changes no
-  mapped page's protection (`mprotect` is outside the model). A new
+  mapped page's protection (`mprotect` is outside the model); a `PROT_NONE` page counts as unmapped throughout, so the pinned allocator's `mprotect` of part of a `PROT_NONE` arena reservation to read-write, in any thread that allocates, is a whole-page mapping. A new
   thread's stack and guard, which the pinned glibc maps and protects
   before the thread exists, enter the model at `spawn` as 2.4's
   completed layout, the inaccessible guard as unmapped; the premise
