@@ -28,7 +28,7 @@ area_list=(
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
@@ -4138,6 +4138,53 @@ mkdir -p "$out/sc-dir"; wc_rc=0; rm -f "$out/al.args"
 ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/sc-dir" PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
 if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLCHECK that is a directory is refused"
 else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
+# The nightly long job runs in ci.yml's container, set up by the same step
+# (issue #573, docs/TOOLCHAIN.md). The lines from runs-on: through the
+# setup step are one block between two marker comments in each file. The
+# check's contract: the two marked blocks (the bytes between the markers)
+# are the same bytes, and it fails if they differ (or if a file does not
+# have exactly one pair of markers).
+cat > "$out/same-setup.py" <<'PY'
+import sys
+B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+E = b"    # <<< The pinned container (end)."
+def block(path):
+    lines = open(path, "rb").read().split(b"\n")
+    b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
+    e = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == E]
+    if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
+        print("%s: no single pair of markers" % path.rsplit("/", 1)[-1]); sys.exit(1)
+    return lines[b[0] + 1:e[0]]
+if block(sys.argv[1]) != block(sys.argv[2]):
+    print("the marked blocks differ"); sys.exit(1)
+PY
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the pinned-container blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the pinned-container blocks (exit $wf_rc): $wf_out"; fi
+# The check fails when nightly.yml's block differs (a changed line, an
+# added line, one line's CRLF ending) or loses a marker, and passes after the same edit to both
+# (a comment, CRLF line endings).
+wf_mut() { # both-edit nightly-edit (sed scripts)
+  sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
+  sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
+  cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml" && { echo "the edit changed nothing"; return 2; }
+  python3 -I "$out/same-setup.py" "$out/ci-edited.yml" "$out/nightly-edited.yml"
+}
+open='^    # >>> The pinned container'; close='^    # <<< The pinned container'
+for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
+         "the marked blocks differ||/$close/i\\          # an added last line" \
+         "the marked blocks differ||/$open/{n;s/\$/\\r/;}" \
+         "no single pair of markers||/$close/d" \
+         "|/$open/a\\    # a comment in both|" \
+         "|s/\$/\\r/|"; do
+  want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
+  wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
+  if [ -n "$want" ]; then
+    if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the edit '$edit' to nightly.yml is caught ($wf_out)"
+    else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
+  elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
+  else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
 fi # workflows
 
 if area lake; then

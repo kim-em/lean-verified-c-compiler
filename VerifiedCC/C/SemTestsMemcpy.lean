@@ -1079,6 +1079,7 @@ theorem memcpy_volatile_zero_ok (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0 0) 0) (m
     ∃ m₁, Mem.RevealMore (mcVolMem false) m₁ ∧ ¬ ∃ r' m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0) m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
@@ -1159,6 +1160,7 @@ theorem memcpy_volatile_zero_amb :
     | volAgg ha _ _ hc => cases ha <;> cases hc
     | volObj ha => simp [accessed, mcR] at ha
     | volCopy hn => simp at hn
+    | picked _ hr => obtain ⟨_, _, _, _, ht, -⟩ := hr; cases ht
 
 /-- `mcMem` with bytes 4 to 16 of the source volatile (an object with a
 volatile member after an ordinary one). -/
@@ -1171,6 +1173,7 @@ theorem memcpy_ordinary_part_not_volCopy (h : RedUB ctxA (mcR (.blk 1 0) (.blk 0
     ∃ m₁, Mem.RevealMore mcPartMem m₁ ∧ ¬ ∃ r' m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4) m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha

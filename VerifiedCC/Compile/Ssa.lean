@@ -107,7 +107,7 @@ def renT (d : ATemp → Nat) {t : Sty} (x : Temp t) : Temp t := ⟨d ⟨t, x⟩�
 /-- Rename an instruction: its operands by `u`, its destination by `d`. -/
 def renI (u d : ATemp → Nat) : Instr → Instr
   | .set x e => .set (renT d x) (renE u e)
-  | .load x p al => .load (renT d x) (renE u p) al
+  | .load x p al ch => .load (renT d x) (renE u p) al ch
   | .store p v al => .store (renE u p) (renE u v) al
   | .init p v al => .init (renE u p) (renE u v) al
   | .ptrAdd x p k sc wh => .ptrAdd (renT d x) (renE u p) (renE u k) sc wh

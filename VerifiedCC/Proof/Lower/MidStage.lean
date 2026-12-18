@@ -45,7 +45,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
       CompTy Target.x86_64_linux ak lv ct tc fc wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
       C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr lv, C.touchKind (Cfg.chunkOf (.int wl sl)) lv⟩ f₂ →
-      m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
+      m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ → ReadsBelow n₂ vr.2 →
       vr.2.eval G ρ₀ = some (.int y) → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →
       CompStage G ρ₀ n₂ a al er x (wl := wl) (sl := sl) cs ρ → MemEq m₁ mL →
@@ -53,7 +53,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
   | incDec {fl pre inc lv ak ct fe ty p fp n₀ a al n₁ wl sl wc sc kl kc b off m₁ x cs ρ mL} :
       IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf (.int wl sl), al) →
-      m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
+      m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x →
       a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₁ a → n₀ ≤ n₁ →
       CompStage G ρ₀ n₁ a al (incEr inc n₁ wc sc) x (wl := wl) (sl := sl) cs ρ → MemEq m₁ mL →
       MidHAt fl (incRedex pre inc lv ak ct fe ty p fp) n₀ ρ mL cs
@@ -80,7 +80,7 @@ inductive MidHAt : Bool → C.RExpr → Nat → Cfg.Temps → C.Mem → List St 
       FCompTy Target.x86_64_linux ak op lv ct tc fc tl f fo → lv.ty.quals.volatile = false →
       C.accessOf Target.x86_64_linux lv.ty = some (Cfg.chunkOf tl, al) →
       C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf tl).size, false, false, C.lvRepr lv, C.touchKind (Cfg.chunkOf tl) lv⟩ f₂ →
-      m.Load (Cfg.chunkOf tl) al p b off m₁ x →
+      m.LoadV (Cfg.chunkOf tl) al p b off m₁ x →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz →
       ReadsBelow n₂ er → er.eval G ρ₀ = some yv → a.eval G ρ₀ = some (.ptr p) → ReadsBelow n₂ a → n₀ ≤ n₂ →
       FCompStage ρ₀ n₂ a al tl fo er cy cz yv x cs ρ → MemEq m₁ mL →
