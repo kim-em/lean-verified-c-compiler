@@ -555,6 +555,7 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
       (allI_zext _ _)).append (allI_stV _ _ _)
   | call => exact absurd rfl (hc _ _ _)
   | callInd => exact absurd rfl (hci _ _ _)
+  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest => exact AllI.nil
 
 
 /-! ## A straight-line instruction at a body position -/

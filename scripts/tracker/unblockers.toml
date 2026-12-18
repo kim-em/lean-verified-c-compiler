@@ -113,7 +113,7 @@ order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = [216]
-issues = []
+issues = [692]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
