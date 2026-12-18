@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Lean
 import VerifiedCC.C.SemTestsR2
+import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCCSpec.C.CallSpec
 
 /-!
@@ -12,8 +13,10 @@ import VerifiedCCSpec.C.CallSpec
 Tests of `C.CallInTotal`, `C.CImplements` and their parts
 (`VerifiedCCSpec/C/CallSpec.lean`), on the function `int h() { return 7; }`
 of `SemTestsR2` (`LH`, shared at 64 in `hMem`), and on small variants of
-it. `scripts/mutation-check.sh` checks that each rejects its mutation
-(docs/design/MUTATIONS.md, *Milestone 14: function specifications*).
+it. docs/design/MUTATIONS.md (*Milestone 14: function specifications*)
+names the test that kills each mutation (`scripts/mutation-check.sh`);
+some tests here kill none (`admits_no_target` shows where `CallAdmits`
+holds either way).
 
 * the invocation's extent: `invDepth_cases`;
 * a wrong implementation is rejected: `h_not_eight` (`h` returns 7, not 8:
@@ -32,10 +35,13 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
 * the invariant is assumed after the call's operations:
   `h_flag_not_eight` (the operations make it true), and the
   precondition is assumed: `h_pre_false`;
-* the symbol's address: `fn_symAddr`, and `hg_not_h_at_64` (another
-  function's block at the address);
+* the symbol's address: `fn_symAddr`, `hg_not_h_at_64` (another
+  function's callable block at the address), `h_not_at_80` (no target
+  there), `hh_not_symAddr` (two definitions), and `no_h_vacuous` (it is
+  a premise of `CImplementsFrom`);
 * the admission condition is conditional: `h_admits_any`,
-  `admits_no_target`;
+  `admits_no_target`, and skips an uncovered definition:
+  `admits_uncovered`;
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
   with no waiting state, so the environment makes progress:
   `CallInTotal.total`);
@@ -47,11 +53,11 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
   from.
 
 Callbacks, executions with environment turns, specifications that
-observe the entry, memory and trace, and undefined behaviour at entry
-or in a nested callback are tested with the callback fixtures, which
-build on the proofs that the semantics keeps the baseline invariant.
-This module does not import those proofs; their uses are in
-`SemTestsCallSpecInv`.
+observe the prior trace, the memory after a return and the invocation's
+trace, and undefined behaviour at entry or in a nested callback are
+tested with the callback fixtures, which build on the proofs that the
+semantics keeps the baseline invariant. This module does not import
+those proofs; their uses are in `SemTestsCallSpecInv`.
 -/
 
 namespace VerifiedCC.C.SemTestsCallSpec
@@ -619,8 +625,8 @@ theorem hMem2_block {b₁ : Block} {b : BlockId} {blk : Block} (h : (hMem2 b₁)
 theorem hMem2_target (b₁ : Block) : CallInTarget LH (hMem2 b₁) 64 0 hF hBody :=
   ⟨0, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- Wherever a call in may start `h`, it calls `h`: `LH` defines no other
-function. -/
+/-- Wherever a call in at 64 may start `h`, it calls `h`: `LH` defines
+no other function. -/
 theorem h_symAddr_of {m} (ht : CallInTarget LH m 64 0 hF hBody) : SymAddr LH m hSym 64 :=
   ⟨0, hF, hBody, rfl, ht, fun _ _ _ ht' => target_LH ht'⟩
 
@@ -642,8 +648,8 @@ theorem admits_no_target : CallAdmits LH EnvSpec.any hMem 80 [] [] := by
   cases ha
 
 /-- The steps of a call of `h` at 64 with operations `ops`, from the
-waiting state `(.wait [] m, log)` to `h`'s return statement, in the memory
-after the operations. -/
+waiting state `(.wait [] m, log)` to the pending return of 7 (`.ret`),
+in the memory after the operations. -/
 theorem h_to_ret {m m₁ ops} (log : List Event) (ht : CallInTarget LH m 64 0 hF hBody)
     (hops : m.EnvOps EnvSpec.any.imageArea ops m₁) :
     Star S (.wait [] m, log) [.callIn 64 [] ops]
@@ -805,6 +811,75 @@ not 8, but implements `noCallSpec`, which is about no call. -/
 theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
   fun _ _ _ _ _ _ _ _ _ _ hpre _ => hpre.elim
 
+/-! ### An uncovered definition
+
+`void cb(enum u x)` (`SemTestsEnumAbi.cbDecl`): a definition with a
+parameter of enumerated type is outside the ABI relation's domain
+(`DefCovered`), so a call in to it is `callInUncovered`, the
+environment's violation, and `CallAdmits` checks no binding for it. -/
+
+open SemTestsEnumAbi in
+/-- `cb`, alone in a unit with `enum u`. -/
+def LUc : Linked := { SemTestsEnumAbi.LE with units := [{ SemTestsEnumAbi.unitE with functions := #[cbDecl] }] }
+
+/-- A private block as large as the address space, unplaced: no
+placement of a memory holding it exists (`Mem.Consistent`). -/
+def unplacedBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
+
+/-- `cb`'s block at 64 and the unplaced block 1. -/
+def ucMem : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cb") .unit (some 64) true)
+      else if b = 1 then some unplacedBlk else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+open SemTestsEnumAbi in
+theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 0 ∧ d = cbDecl ∧ body = cbBody := by
+  obtain ⟨b, blk, f, hb, -, -, ha, hk, hdef, -⟩ := ht
+  by_cases h0 : b = 0
+  · subst h0; simp [ucMem] at hb; rw [← hb] at hk; cases hk
+    have h' : LUc.funDefIn 0 "cb" = some (cbDecl, cbBody) := rfl
+    rw [h'] at hdef; cases hdef; exact ⟨rfl, rfl, rfl⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp [ucMem] at hb; rw [← hb] at ha; cases ha
+    · simp [ucMem, h0, h1] at hb
+
+open SemTestsEnumAbi in
+/-- In `ucMem`, the argument 7 decodes as `cb`'s parameter, but no
+binding of it exists: allocating the parameter's object needs a
+placement, and none exists. A call in there would be undefined, were
+`cb` covered (`Step.callInUB`). -/
+theorem uc_decodes_no_bind :
+    OfAbiList LUc.target (LUc.comps 0) (LUc.enums 0) ucMem
+        (cbBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 32 7] ucMem [.int 7] ∧
+      ∀ a vs a' m₃ bs, ¬ BindParams LUc a ucMem cbBody.params.toList vs a' m₃ bs := by
+  refine ⟨.cons (.enum rfl rfl (OfAbi.int (k := .uint) (n := 4) (v := 7) (by decide) rfl rfl)) .nil, ?_⟩
+  intro a vs a' m₃ bs h
+  cases h with
+  | cons _ _ hpl _ _ =>
+    obtain ⟨pl, hc, -⟩ := hpl
+    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, ucMem])
+    simp only [unplacedBlk, blk0] at this
+    omega
+  | consFlt _ _ hpl _ _ _ =>
+    obtain ⟨pl, hc, -⟩ := hpl
+    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, ucMem])
+    simp only [unplacedBlk, blk0] at this
+    omega
+  | consAgg _ _ _ _ hpl _ _ _ =>
+    obtain ⟨pl, hc, -⟩ := hpl
+    have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, ucMem])
+    simp only [unplacedBlk, blk0] at this
+    omega
+
+open SemTestsEnumAbi in
+/-- **`CallAdmits` skips an uncovered definition** (its `DefCovered`
+premise): it holds of a call in to `cb` in `ucMem`, although the
+argument decodes and no binding exists (`uc_decodes_no_bind`). -/
+theorem admits_uncovered : CallAdmits LUc EnvSpec.any ucMem 64 [.mk 32 7] [] := by
+  intro u d body m₁ m₂ vs ht hcov _ _
+  obtain ⟨rfl, rfl, rfl⟩ := ucMem_target ht
+  exact absurd hcov (by decide +kernel)
+
 /-! ### `_Noreturn int h() { return 7; }` -/
 
 /-- `h`, declared `_Noreturn`. -/
@@ -958,6 +1033,38 @@ theorem hg_h_at_80 : SymAddr LHG hgMem hSym 80 := by
       have h' : LHG.funDefIn 0 "h" = some (hF, hBody) := rfl
       rw [h'] at hdef; cases hdef; exact ⟨rfl, rfl, rfl⟩
     · simp [hgMem, h0, h1] at hb
+
+/-- **A symbol with no call-in target at the address has no address
+there** (`SymAddr`'s target clause): nothing is at 80 in `hMem`. -/
+theorem h_not_at_80 : ¬ SymAddr LH hMem hSym 80 := by
+  rintro ⟨u, d, body, -, ht, -⟩
+  obtain ⟨b, blk, f, hb, -, -, ha, -⟩ := ht
+  obtain ⟨rfl, rfl⟩ := hMem_block hb
+  cases ha
+
+/-- Two units that both define an external `h`: no `Linked.WF`, which
+`CImplementsFrom` does not assume. -/
+def LHH : Linked := { LH with units := [unitH, unitH] }
+
+/-- **A symbol with two definitions has no address** (`SymAddr`'s
+one-definition clause), even where only one of them is a call-in target
+(only unit 0's block is at 64 in `hMem`). -/
+theorem hh_not_symAddr : ¬ SymAddr LHH hMem hSym 64 := by
+  rintro ⟨u, d, body, hdefs, -, -⟩
+  have hd : LHH.funDefs hSym = [(0, hF, hBody), (1, hF, hBody)] := rfl
+  rw [hd] at hdefs
+  simp at hdefs
+
+/-- **The symbol's address is a premise** (`CImplementsFrom`): `LGd`
+defines no `h`, so no call is a call of `h`, and the units implement
+`retSpec seven` for `h` vacuously; the call in at 64 to `g`, which
+diverges, is not one of them. -/
+theorem no_h_vacuous : CImplements LGd EnvSpec.any hSym (retSpec seven) := by
+  intro _ _ _ _ _ _ _ _ hsym
+  obtain ⟨u, d, body, hdefs, -⟩ := hsym
+  have hd : LGd.funDefs hSym = [] := rfl
+  rw [hd] at hdefs
+  cases hdefs
 
 /-! ### A trap, and a process end, during the call -/
 

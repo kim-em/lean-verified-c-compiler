@@ -6196,9 +6196,12 @@ The C-level function specifications (#239; `C/CallSpec.lean`, and the
 environment-progress premise in `Sem/Progress.lean`): the invocation's
 extent (`invDepth`, `InCall`), the fields of `CallInTotal`,
 `KeepsInv.ret`, the premises of `CImplementsFrom` (`CallerStack`,
-`SymAddr` and its uniqueness clause, `CallAdmits`, the precondition, the
-invariant after the call's operations; not `ContractOK`, which the
-`callIn` steps check anyway, so dropping it changes no execution), the
+`SymAddr` and each of its three clauses, `CallAdmits` and its
+`DefCovered` premise, the precondition, the
+invariant after the call's operations; not `ContractOK`: the `callIn`
+steps check it, and a response it refuses reaches `.envWrong` by
+`Step.envBad`, which has no further step, so the obligations hold of it
+vacuously and dropping the premise changes no conclusion), the
 turns and progress of `total`. Each is
 killed by a test of `VerifiedCC/C/SemTestsCallSpec.lean` that shows the
 bug: a rejection (a wrong result, a `_Noreturn` return, a stuck return,
@@ -6209,14 +6212,17 @@ a positive fixture (`fn_symAddr`, `h_admits_any`), or, for the stack,
 the step inversion that needs it (`stepOut`). `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
-(`admits_no_target`). `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and
+(`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
+premise: `admits_uncovered` is a call in to `void cb(enum u x)`, whose
+argument decodes in a memory with no placement, so no binding exists
+(`uc_decodes_no_bind`). `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and
 `StartupEstablishes` are mutated with the proofs that the semantics
 keeps the baseline invariant (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`,
-below), which are their tests; the return
+below) and a user-invariant test of `KeepsInv.yield` (`y_breaks_priv`); the return
 of a nested callback (`CallInTotal.ret`'s `invDepth` premise) with the
-callback fixtures stacked on it. The 17 identifiers of the table were
+callback fixtures stacked on it. The 21 identifiers of the table were
 run together (`python3 scripts/mutation_check.py -j 4` followed by the
-17 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the
+21 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the
 named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -6234,7 +6240,11 @@ named test.
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
+| `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |
+| `cs-symaddr-onedef` | C/CallSpec | SymAddr: one of several definitions of the symbol will do | C/SemTestsCallSpec `hh_not_symAddr` | not measured |
+| `cs-cimpl-symaddr-drop` | C/CallSpec | CImplementsFrom: every call in is taken for a call of the symbol | C/SemTestsCallSpec `no_h_vacuous` | not measured |
 | `cs-admits-none` | C/CallSpec | CallAdmits: no call whose arguments decode for a covered target is admitted, so CImplements says nothing of them | C/SemTestsCallSpec `h_admits_any` | not measured |
+| `cs-admits-uncovered` | C/CallSpec | CallAdmits: the binding is checked for an uncovered definition too, whose call in is the environment's violation | C/SemTestsCallSpec `admits_uncovered` | not measured |
 | `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
 | `cs-cimpl-pre-drop` | C/CallSpec | CImplementsFrom: the precondition is not assumed | C/SemTestsCallSpec `h_pre_false` | not measured |
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |

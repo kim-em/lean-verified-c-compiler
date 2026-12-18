@@ -860,8 +860,10 @@ are written to be read.
     definition, that it be a call-in target at the address
     (`CallInTarget`), and that it be the only definition eligible there
     (in an arbitrary memory another function's callable block may be at
-    the address too); ABI coverage, decoding, the operations and the
-    contract are checked after it;
+    the address too); it is a premise of `CImplementsFrom`, not a
+    step's check (`Step.callIn` may start any `CallInTarget`, and its
+    entry checks and their precedence are `Step.callIn`'s and
+    `EnvViolation`'s);
   - the specification sees memory as a contract's precondition does
     (`Mem.envView`): the whole source memory but the definitions
     external calls bound (`extDefs`), private blocks included,
@@ -874,8 +876,9 @@ are written to be read.
     `Inv`, not only reachable ones. So a function that reads or writes
     memory needs a real `Inv` that describes it: with only
     `Mem.EnvClosed`, the private state it reads may hold anything.
-    `KeepsInv` asks for `Inv` at each handoff inside the invocation
-    (nested callbacks' included, even where the contract forbids
+    `KeepsInv` asks for `Inv` at each `Yields` event inside the
+    invocation (an external call, or an `asm` block with `asmMemory`;
+    not one with only memory operands; nested callbacks' included, even where the contract forbids
     callbacks) and at the invocation's own return (a nested callback's
     return is its own specification's); the environment's operations
     after a handoff may change memory, and a callback's `Inv` premise is
@@ -910,7 +913,8 @@ are written to be read.
     divergence. The premise is
     stated over any LTS, with the depth of a state and its turns, so the
     target can state it the same way;
-  - there is no source configuration parameter: the statements are
+  - there is no separate visibility configuration parameter (the
+    per-unit profile is part of `Linked`): the statements are
     about a supplied `Linked` under `openLTS`, with no `Linked.WF`
     premise; the plain link `srcOf` takes no configuration and needs the
     plain-link conditions (`Linked.WF`'s `noFunAttrs`), and units with
