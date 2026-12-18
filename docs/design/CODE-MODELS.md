@@ -998,17 +998,13 @@ names another, and that PR may refine, merge or replace them.
   fill one of our import slots, even when the library itself has no
   IFUNC symbol. A resolver that called one of our exports then would
   run before the modelled start, against relocations not yet complete.
-  The guarantee therefore assumes, as a premise PR 5's statement takes
-  (docs/TRUST.md, *Shared objects*, *Relocations, protection and
-  initialisers*, records it, ending after both relocation and the
-  `PT_GNU_RELRO` protection, with the preservation
-  of the checked state during relocation, which an IFUNC resolver could
-  break without calling us), stated in docs/TRUST.md beside the executable's
-  premises in *What the open target semantics assumes of the
-  environment*, that the environment makes no call into our
-  units until `ld.so` has relocated the library and applied its
-  `PT_GNU_RELRO` protection. The initialiser rule above covers only the
-  phase after that. Early environment code must also leave the checked
+  The guarantee therefore assumes that the environment makes no call
+  into our units until `ld.so` has relocated the library and applied its
+  `PT_GNU_RELRO` protection: a premise for D4's future statement (PR 5),
+  which docs/TRUST.md, *Shared objects*, *Relocations, protection and
+  initialisers*, records with the preservation of the checked state
+  during relocation (which an IFUNC resolver could break without calling
+  us). The initialiser rule above covers only the phase after that. Early environment code must also leave the checked
   state alone. A resolver that runs while the library's relocation
   targets and metadata are still writable must not change a byte of our
   pieces, an already-filled slot, or the relocated metadata, before the
@@ -1516,7 +1512,11 @@ exception or keeps the old interception rule alive.
   symbol by its address in the range, a mentioned one, of unknown
   extent, whenever it starts below the range's end, and a PIE's
   unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
-  dynamic loader*; and every page is mapped); the header is optional:
+  dynamic loader*; and every page is mapped); the header is optional
+  in the general RELRO model (an executable may have none), though a
+  shared object passing either check needs a nonempty protected range
+  covering its dynamic section, which the reader requires in a writable
+  load:
   the shared-object check (PR 4b) requires the
   protection its rules ask for: every `JUMP_SLOT` slot wholly on
   `PT_GNU_RELRO` pages (the coordinator's ruling: every slot, not only
@@ -1722,7 +1722,8 @@ Each PR is reported before it starts.
 
    It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
    only for names the library does not define (D1), and
-   `R_X86_64_GLOB_DAT` and a foreign symbolic `R_X86_64_64` only for
+   `R_X86_64_GLOB_DAT` and symbolic `R_X86_64_64` relocations (whatever
+   definition they name, the library's own included) only with their
    fields outside our pieces.
    
    Eager binding carries over from the PIE check. The driver links with
@@ -1868,7 +1869,8 @@ Each PR is reported before it starts.
    segment (`ImageCheck.sharedLoadProblems`; every slot, the
    coordinator's ruling, so a layout that leaves a slot unprotected, as
    `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser
-   targets in foreign code outside our pieces
+   targets in foreign code outside our pieces, with the table and size
+   pairing (the full check only; `--loader-only` checks neither)
    (`ImageCheck.initFiniProblems`, each tag at most once), the bias
    transfer of a library (`Elf.File.BiasOk` a multiple of `biasAlign`,
    the page for a shared object, and `PieTransfer.checkFile_nil_at` for

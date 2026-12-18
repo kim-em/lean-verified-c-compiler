@@ -2250,10 +2250,12 @@ def sharedG : Elf.File :=
 def defSlotSyms : List Elf.Symbol :=
   dynSyms.map fun d => if d.index == 1 then { d with shndx := 2, value := 0x400050 } else d
 
-/-- `dynSyms` with a second entry for `labs` (index 3), defined: the
-slot's own symbol stays undefined. -/
+/-- `dynSyms` with its third entry (index 2, `environ`, which
+`sharedF`'s relative relocation does not use) a second, defined `labs`:
+the slot's own symbol stays undefined, and the table keeps the three
+entries its 72 bytes hold. -/
 def twinSlotSyms : List Elf.Symbol :=
-  dynSyms ++ [{ index := 3, name := "labs", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 }]
+  dynSyms.map fun d => if d.index == 2 then { d with name := "labs", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
 
 /-- **A shared object's relocations**: an `R_X86_64_64` naming an object
 the library defines is not a bias relocation (the executable's object
@@ -2266,8 +2268,8 @@ name is refused too. -/
 theorem shared_relocs : True := by
   run_tac expectEq ((sharedG).isShared, (sharedG).biasRelocs, (pieG).biasRelocs) (true, [], [(0x400180, 0x400184)])
   run_tac expectEq ((sharedG).selfObjects.size, (pieG).selfObjects.size) (0, 1)
-  -- It is symbolic instead: the reader accepts it, and its field is a
-  -- symbolic target (which the image check keeps off our pieces).
+  -- It is symbolic instead: the dynamic checks (`dynamicErrors`) accept
+  -- it, and its field is a symbolic target (which the image check keeps off our pieces).
   run_tac expectEq (dynErr sharedG) none
   run_tac expectEq (((sharedG).symbolicTargets.contains (0x400180, 0x400188)), ((pieG).symbolicTargets.contains (0x400180, 0x400188))) (true, false)
   run_tac expectEq (dynErr (sharedF (dynRel := copy5))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))

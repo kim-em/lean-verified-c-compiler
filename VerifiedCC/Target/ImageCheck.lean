@@ -1000,7 +1000,10 @@ def relroCountProblems (f : Elf.File) : List Problem :=
 the loadable segments' pages (`Segment.pages`, as the kernel maps them),
 in order of their starts, cover each of `relroRanges` without a gap
 (`relroCovered`): glibc's `mprotect` of an unmapped page fails, and at
-startup the loader aborts before `e_entry`. It depends on the file alone, so the
+startup the loader aborts before `e_entry`. For a shared object this is
+a conservative restriction of the checker: glibc reserves the whole
+span, so a gap between loadable segments stays mapped `PROT_NONE`, but
+the check still asks the declared segments to cover the range. It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
 `dynamicProblems` (PR 21's eighth review). The count check
 (`relroCountProblems`) runs here too. -/
@@ -1092,8 +1095,9 @@ def sharedLoadProblems (f : Elf.File) : List Problem :=
 
 /-- **A shared object's initialisers and finalisers are foreign code**
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10). `ld.so` calls
-`DT_INIT`, each entry of `DT_INIT_ARRAY`, and at unload `DT_FINI_ARRAY`'s
-entries and `DT_FINI`, outside any call in, so none may be our code:
+`DT_INIT`, each entry of `DT_INIT_ARRAY`, and at unload or at normal
+process exit `DT_FINI_ARRAY`'s entries and `DT_FINI`, outside any call
+in, so none may be our code:
 each target is in an allocated executable section with file contents
 and outside our pieces. A tag's target is its value (glibc adds the
 bias); a table entry's is the addend of the one `R_X86_64_RELATIVE` at
@@ -1114,7 +1118,7 @@ def initFiniProblems (f : Elf.File) (L : Linked) : List Problem :=
   let meetsOurs (lo hi : Nat) := ours.any fun p => p.base < p.hi && lo < p.hi && p.base < hi
   let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size
   let target (what : String) (a : Nat) : List Problem :=
-    if !code a then [.initFini what s!"its target {Elf.hex a} is in no executable section"]
+    if !code a then [.initFini what s!"its target {Elf.hex a} is in no allocated executable section with file contents"]
     else if meetsOurs a (a + 1) then [.initFini what s!"its target {Elf.hex a} is in our pieces"]
     else []
   let rels : Std.HashMap Nat (List Int) :=

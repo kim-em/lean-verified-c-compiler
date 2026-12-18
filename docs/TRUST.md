@@ -1985,11 +1985,13 @@ facts it trusts, are recorded here for that statement.
     section (`dynRelocErrors`). So for an image the full check accepts,
     `.dynamic` and the nonempty arrays are on the protected pages, and
     only the lookup tables can be in an initially read-only segment.
-  - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`):
+  - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`, in
+    the full check only: `--loader-only` checks neither the targets nor
+    the table and size pairing, only that each tag occurs at most once):
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
-    the one `R_X86_64_RELATIVE` at it) are in executable sections
-    outside our pieces: `ld.so` runs them outside any call in, so none
+    the one `R_X86_64_RELATIVE` at it) are in allocated executable
+    sections with file contents, outside our pieces: `ld.so` runs them outside any call in, so none
     is our code. Each of those tags and the two size tags occurs at most
     once (`Elf.File.initFiniTags`; glibc reads the last), and a table
     comes with its size. A table of size 0 has no entry and passes; a
@@ -2079,7 +2081,12 @@ facts it trusts, are recorded here for that statement.
     `Open.Scribble` preserve, and are reserved against announcements
     (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
-    run.
+    run;
+  - the import destinations: each modelled import's slot resolves to
+    callable environment code outside our pieces (not one of our
+    exports, as a dependency's IFUNC resolver could return), which stays
+    mapped and executable at each use (docs/design/CODE-MODELS.md,
+    section 10).
 - **Not yet checked**: the refusal of a foreign object other than
   GCC's authenticated CRT objects (`link.shared.foreign`), which also
   authenticates the initialiser and finaliser targets, is the

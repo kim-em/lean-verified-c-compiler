@@ -1839,15 +1839,15 @@ theorem shared_init_fini : True := by
   run_tac expectEq (soInitWhy (soInitF [(12, 0x401010), (13, 0x401011)])) []
   run_tac expectEq (soInitWhy (soInitF [(12, 0x401000)])) (soInitMsg "DT_INIT" "its target 0x401000 is in our pieces")
   run_tac expectEq (soInitWhy (soInitF [(13, 0x401000)])) (soInitMsg "DT_FINI" "its target 0x401000 is in our pieces")
-  run_tac expectEq (soInitWhy (soInitF [(12, 0x2000)])) (soInitMsg "DT_INIT" "its target 0x2000 is in no executable section")
+  run_tac expectEq (soInitWhy (soInitF [(12, 0x2000)])) (soInitMsg "DT_INIT" "its target 0x2000 is in no allocated executable section with file contents")
   -- An executable section that is not allocated is not mapped: no code.
   run_tac (expectEq (soInitWhy (soInitF [(12, 0x5000)] (more := [soNoAllocExec])))
-    (soInitMsg "DT_INIT" "its target 0x5000 is in no executable section"))
+    (soInitMsg "DT_INIT" "its target 0x5000 is in no allocated executable section with file contents"))
   run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 8)] [(0x3000, 0x5000)] (more := [soNoAllocExec])))
-    (soInitMsg "DT_INIT_ARRAY entry 0" "its target 0x5000 is in no executable section"))
+    (soInitMsg "DT_INIT_ARRAY entry 0" "its target 0x5000 is in no allocated executable section with file contents"))
   -- The first byte past `.text` (`[0x401000, 0x401020)`).
   run_tac expectEq (soInitWhy (soInitF [(13, 0x40101f)])) []
-  run_tac expectEq (soInitWhy (soInitF [(13, 0x401020)])) (soInitMsg "DT_FINI" "its target 0x401020 is in no executable section")
+  run_tac expectEq (soInitWhy (soInitF [(13, 0x401020)])) (soInitMsg "DT_FINI" "its target 0x401020 is in no allocated executable section with file contents")
   run_tac expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 16)] [(0x3000, 0x401010), (0x3008, 0x401012)])) []
   run_tac expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 16)] [(0x3000, 0x401010), (0x3008, 0x401012)])) []
   run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 16)] [(0x3000, 0x401010), (0x3008, 0x401000)]))
@@ -1859,7 +1859,7 @@ theorem shared_init_fini : True := by
   run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x401000)]))
     (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x401000 is in our pieces"))
   run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x3008)]))
-    (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x3008 is in no executable section"))
+    (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x3008 is in no allocated executable section with file contents"))
   run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, -8)]))
     (soInitMsg "DT_FINI_ARRAY entry 0" "a negative target -8"))
   -- A table of size 0 holds no entry: inside our pieces, it passes.
@@ -1882,11 +1882,11 @@ theorem shared_init_fini : True := by
   run_tac do
     for (t, tsz, nm) in [(25, 27, "DT_INIT_ARRAY"), (26, 28, "DT_FINI_ARRAY")] do
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401000)])) (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
-      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x3008)])) (soInitMsg s!"{nm} entry 0" "its target 0x3008 is in no executable section")
+      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x3008)])) (soInitMsg s!"{nm} entry 0" "its target 0x3008 is in no allocated executable section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, -8)])) (soInitMsg s!"{nm} entry 0" "a negative target -8")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] (sym := [(0x3000, 0)]))) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
-      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401020)])) (soInitMsg s!"{nm} entry 0" "its target 0x401020 is in no executable section")
+      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401020)])) (soInitMsg s!"{nm} entry 0" "its target 0x401020 is in no allocated executable section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 12)] [(0x3000, 0x401010)])) (soInitMsg nm "its size 12 is not a multiple of 8")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 24)] [(0x3000, 0x401010), (0x3008, 0x401010), (0x3010, 0x401010)])) (soInitMsg nm "the table at 0x3000 of 24 bytes is not inside one allocated section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x401000), (tsz, 8)])) (soInitMsg nm "the table at 0x401000 meets our pieces")

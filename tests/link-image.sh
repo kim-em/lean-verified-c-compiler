@@ -1135,7 +1135,9 @@ outside_loads() {  # e_entry of SO.so is 0x12345678 and in no PT_LOAD
   done <<< "$l"
   [ "$n" -gt 0 ]
 }
+entry_ok=0 ptr_ok=0
 if solink lib entry $B -Wl,-e,0x12345678 && premise "entry.so: e_entry 0x12345678 outside every PT_LOAD" outside_loads entry; then
+  entry_ok=1
   acceptso "e_entry outside every loadable segment is not validated as a startup address" entry lib
 fi
 if solink lib hide $B -Wl,--version-script="$so/hide.map" && sosyms hide --dyn-syms "$so/hide.dyn" \
@@ -1226,6 +1228,7 @@ relative_at() {  # a R_X86_64_RELATIVE at p whose addend is c's address
   return 1
 }
 if solink ptr ptr $B && relocs ptr && premise "ptr.so: a R_X86_64_RELATIVE at p holding &c" relative_at ptr; then
+  ptr_ok=1
   acceptso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr
   # The loader writes the bias plus the addend: the file's word is not
   # read (0 there passes), and another addend is refused.
@@ -1374,6 +1377,12 @@ if [ -e "$so/plain.so" ]; then
     && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
     reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not on the pages the shared object's PT_GNU_RELRO range protects" \
       checkso norelro lib
+    # The loader's view alone (`--loader-only`) refuses the slot and the
+    # writable metadata too.
+    reject "shared object: --loader-only, a JUMP_SLOT slot not protected (-z norelro)" \
+      "is not on the pages the shared object's PT_GNU_RELRO range protects" "$cc" --check-image="$so/norelro.so" --loader-only
+    reject "shared object: --loader-only, .dynamic not protected (-z norelro)" \
+      "the dynamic loader's metadata .dynamic at" "$cc" --check-image="$so/norelro.so" --loader-only
   fi
   # The initialiser and finaliser targets: GNU ld's -init and -fini name
   # an export of ours, or CRT data (__dso_handle); DT_INIT at 0 is no
@@ -1387,15 +1396,15 @@ if [ -e "$so/plain.so" ]; then
   if solink lib initdso $B -Wl,-init,__dso_handle && premise "initdso.so: DT_INIT at __dso_handle" tag_at initdso INIT __dso_handle \
     && premise "initdso.so: __dso_handle in a non-executable section" sym_noexec initdso __dso_handle; then
     reject "shared object: DT_INIT at CRT data (-init __dso_handle)" \
-      "DT_INIT: its target 0x$(symhex initdso __dso_handle) is in no executable section" checkso initdso lib
+      "DT_INIT: its target 0x$(symhex initdso __dso_handle) is in no allocated executable section with file contents" checkso initdso lib
   fi
   python3 -I "$src/corrupt.py" "$so/plain.so" "$so/init0.so" dyntag 12 0 2>"$so/corrupt-err" \
-    && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no executable section" checkso init0 lib \
+    && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no allocated executable section with file contents" checkso init0 lib \
     || fail "shared object: fixture init0: $(head -3 "$so/corrupt-err")"
   tw=$(symhex plain twice) || fail "shared object: plain.so: twice has no value"
-  # `relative_at SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
+  # `relative_entry SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
   # (hex, no leading zeros) is an R_X86_64_RELATIVE of addend ADDEND.
-  relative_at() {
+  relative_entry() {
     relocs "$1" || return 1
     awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x) } x == o { n++; t = $3; v = $NF; sub(/^0+/, "", v) }
       END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && v == a) }' "$so/$1.rel"
@@ -1406,9 +1415,13 @@ if [ -e "$so/plain.so" ]; then
       fail "shared object: fixture ${arr}arr: $(head -3 "$so/corrupt-err")"
     elif ent=$(dyntagval ${arr}arr ${up}_ARRAY) || { fail "shared object: ${arr}arr.so: no DT_${up}_ARRAY"; false; }; then
       if premise "${arr}arr.so: DT_${up}_ARRAY at .${arr}_array" test "$ent" = "$(secrange ${arr}arr .${arr}_array | awk '{ sub(/^0+/, "", $1); print $1 }')" \
-        && premise "${arr}arr.so: entry 0 one R_X86_64_RELATIVE to twice" relative_at ${arr}arr "$ent" "$tw"; then
+        && premise "${arr}arr.so: entry 0 one R_X86_64_RELATIVE to twice" relative_entry ${arr}arr "$ent" "$tw"; then
         reject "shared object: a .${arr}_array entry relocated to an export" "DT_${up}_ARRAY entry 0: its target 0x$tw is in our pieces" \
           checkso ${arr}arr lib
+        # The targets are the full check's: the loader's view passes it.
+        if "$cc" --check-image="$so/${arr}arr.so" --loader-only 2>"$so/err"; then
+          pass "shared object: --loader-only does not check the .${arr}_array targets (the full check's)"
+        else fail "shared object: --loader-only on ${arr}arr.so must pass: $(head -3 "$so/err")"; fi
       fi
     fi
   done
@@ -1416,7 +1429,7 @@ fi
 # An R_X86_64_64 naming an object the library defines is not taken for a
 # bias relocation (the file alone does not fix where it resolves): our
 # address word of counter has no bias relocation.
-# `ptr_word SO`: SO's one dynamic relocation naming counter is an
+# `ptr_word SO`: SO has one dynamic relocation naming counter, an
 # R_X86_64_64 + 0 at the address of our `p` (.symtab, `<unit>.p`), and
 # counter is a defined, global, default-visibility .dynsym object at the
 # value the relocation names.
@@ -1427,7 +1440,7 @@ ptr_word() {
   cv=$(soval "$1" counter .dynsym) && read -r cv _ cb ct cx <<< "$cv" && [ "$cb" = GLOBAL ] && [ "$ct" = OBJECT ] && [[ $cx =~ ^[0-9]+$ ]] || return 1
   cv=$(sed 's/^0*//' <<< "$cv")
   [ "$(awk '/^Symbol table/ { t = $3 } t == "'"'"'.dynsym'"'"'" && $8 == "counter" && $7 ~ /^[0-9]+$/ { print $6 }' <<< "$o")" = DEFAULT ] || return 1
-  awk -v o="$pa" -v c="$cv" 'NF >= 3 && $NF == "0" && $(NF-2) == "counter" { n++; x = $1; sub(/^0+/, "", x); v = $4; sub(/^0+/, "", v); ok = (x == o && $3 == "R_X86_64_64" && v == c) }
+  awk -v o="$pa" -v c="$cv" 'NF >= 3 && ($(NF-2) == "counter" || $(NF-2) ~ /^counter@/) { n++; x = $1; sub(/^0+/, "", x); v = $4; sub(/^0+/, "", v); ok = (x == o && $3 == "R_X86_64_64" && v == c && $(NF-1) == "+" && $NF == "0") }
     END { exit !(n == 1 && ok) }' "$so/$1.rel"
 }
 printf 'int counter;\nstatic int *p = &counter;\nint get(void) { return *p; }\n' > "$so/ptrext.c"
@@ -1517,11 +1530,11 @@ if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
       else fail "shared object: loaded run of nodeplazy.so must load: $got"; fi
     fi
   else fail "shared object: fixture usedep: $(head -3 "$so/link-err")"; fi
-  if [ -e "$so/ptr.so" ] && acceptedso "ptr.so, before its loaded run" ptr ptr; then
+  if [ "$ptr_ok" = 1 ] && acceptedso "ptr.so, before its loaded run" ptr ptr; then
     if got=$(runso ptr bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relocated R_X86_64_RELATIVE word (bump, bump)"
     else fail "shared object: loaded run of ptr.so: want 1 and 2, got: $got"; fi
   fi
-  if [ -e "$so/entry.so" ] && acceptedso "entry.so, before its loaded run" entry lib; then
+  if [ "$entry_ok" = 1 ] && acceptedso "entry.so, before its loaded run" entry lib; then
     if got=$(runso entry twice i5 1 2>&1) && [ "$got" = 10 ]; then pass "shared object: loaded run with e_entry outside every PT_LOAD (twice)"
     else fail "shared object: loaded run of entry.so: want 10, got: $got"; fi
   fi
