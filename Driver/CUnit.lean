@@ -40,15 +40,16 @@ def sanitizeTag (s : String) : String :=
   if !t.isEmpty && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_" then t else "u_" ++ t
 
 /-- The unit tag of the C file `path`, resolved (`canonical`): its stem,
-sanitized (`sanitizeTag`), then `_` and the hash of the whole path in
-hexadecimal (PR 21's third review), so that `a/io.c` and `b/io.c` get
+then `_` and the hash of the whole path in hexadecimal, the whole
+sanitized (`sanitizeTag`, so that the stem `__vcc` gives `u___vcc_...`,
+not the reserved prefix) (PR 21's third review), so that `a/io.c` and `b/io.c` get
 different tags, and so different labels (`Open.localLabel`, the section
 anchors), also when compiled by separate invocations (`lean-cc -c`).
 Emission and the check derive it from the same resolved path. The
 driver also makes the tags of one invocation distinct (`uniqueTag`: one
 file given twice). -/
 def tagOf (path : String) : String :=
-  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit") ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat)
+  sanitizeTag ((System.FilePath.mk path).fileStem.getD "unit" ++ "_" ++ String.ofList (Nat.toDigits 16 (hash path).toNat))
 
 /-- The path as the tag is derived from: resolved (`IO.FS.realPath`), so
 that two spellings of one file (`a/io.c`, `./a/io.c`) give one tag; the

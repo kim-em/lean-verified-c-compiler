@@ -393,11 +393,12 @@ function its library semantics. So:
 **Unit tags.** `compileUnit` qualifies the labels of internal-linkage
 symbols with a unit tag (`Opts.unitTag`), which must be a plain label
 (`Opts.TagOk`, a premise of totality). The driver derives it from the
-file's stem, with every character but ASCII letters, digits and `_`
-replaced by `_`, and `u_` in front of one that does not start with a
-letter or `_` (`CUnit.sanitizeTag`: `d-x.c` gives `d_x`, `9x.c` gives
-`u_9x`), then `_` and the hash of the resolved path in hexadecimal
-(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), so that
+file's stem, then `_` and the hash of the resolved path in hexadecimal
+(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), the whole
+with every character but ASCII letters, digits and `_` replaced by `_`,
+and `u_` in front of one that does not start with a letter or `_` or
+that starts with the reserved `__vcc_` (`CUnit.sanitizeTag`: `d-x.c`
+gives `d_x_…`, `9x.c` gives `u_9x_…`, `__vcc.c` gives `u___vcc_…`), so that
 `a/io.c` and `b/io.c` get different tags, also when compiled by separate
 invocations (`-c`). Within one invocation the tags are also made
 distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).

@@ -246,7 +246,8 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
   | .error _ => false
 -- The checker runs after the pruning too: a unit it rejects once an
 -- unused system-header object is pruned (a `_Bool` initialised from its
--- address, which the flattened initializer does not show as a reference)
+-- address, which the flattened initializer does not show as a reference,
+-- #503)
 -- is refused by the second diagnostic.
 #guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
   | .error e => (e.splitOn "without its unused system-header definitions").length == 2

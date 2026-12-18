@@ -228,9 +228,12 @@ theorem tag_sanitized : True := by
   run_tac expectEq (CUnit.sanitizeTag "") "u_"
   run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
   run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
-  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
+  -- The stem `__vcc` (or one sanitized to it) with the hash appended does
+  -- not give the reserved prefix: the whole tag is sanitized.
+  run_tac expectEq ((CUnit.tagOf "src/__vcc.c").startsWith "u___vcc_") true
+  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c", "__vcc.c", "?_vcc.c"].map fun f =>
     let t := CUnit.tagOf f
-    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true, true, true]
   run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
