@@ -254,7 +254,13 @@ is gone: *Totality's link conjunct*, below):
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
-    padding are `Link.blank`. A branch whose encoding depends on the
+    padding are `Link.blank`. A CFI directive (`.cfi_startproc`,
+    `.cfi_def_cfa_offset`, ...) has no model directive and moves no
+    offset (`itemsModel` passes over it): the statements take it to put
+    no bytes in its section, which is what GNU `as` does (it writes the
+    call frame information into `.eh_frame`, a section the model does
+    not describe, so nothing the theorems state depends on what that
+    information says). A branch whose encoding depends on the
     layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
     the assembler relaxes, and a `jrcxz`, which has only a short form),
     an instruction at the 32-bit address size (`addr64`: the printer
