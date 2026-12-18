@@ -624,6 +624,16 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
   (p.globals.toList.map (·.init.map (·.flexCount)),
     let ids := (check p).toList.map (·.id); ids.contains "slice.init" && ids.contains "slice.type"))
   == some ([some 1], true)
+-- Elements of no bytes (a GNU empty structure): the count, not the extent,
+-- decides (`Slice.checkGlobal`), so the initialiser is refused although
+-- the object's data is `sizeof` the structure, 4 bytes.
+#guard (elab? "struct E {}; struct S { int n; struct E a[]; }; struct S s = {1, {{}}};").map (fun p =>
+  (p.globals.toList.map (·.init.map fun i => (i.flexCount, i.flat.foldl (· + LeanCFrontend.Check.itemSize ·) 0)),
+    ((check p).toList.filter (·.id == "slice.init")).map (·.message),
+    ((check p).toList.map (·.id)).contains "slice.type"))
+  == some ([some (1, 4)],
+    ["the initialiser of the global 's' gives its flexible array member elements (a GNU extension), outside the slice"],
+    true)
 -- No elements, the member omitted or given an explicitly empty GNU
 -- initialiser: the type's refusal alone.
 #guard (elab? "struct S { int n; int a[]; }; struct S s = {2, {}};").map (fun p =>
@@ -1470,11 +1480,25 @@ private def has (id : String) (src : String) : Bool :=
 #guard ((elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map fun p => (check p).toList.map
   (fun r => (r.id, r.message))) == some [("slice.atomic",
     "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")]
--- The flag alone decides: the same call node unflagged is not refused as
--- generated, flagged it is.
-#guard ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) default .rvalue default) #[] default false) == none
-#guard (ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) default .rvalue default) #[] default true)).map (·.1)
-  == some "slice.atomic"
+-- The flag alone decides: the frontend's own generated call of the generic
+-- `__atomic_load` (the first operand of the `return`'s comma), with its
+-- flag cleared, is not refused (a handwritten call of the helper is an
+-- ordinary call); with the flag kept, it is.
+private def genCallNode? : Option ExprNode :=
+  (elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").bind fun p =>
+    (p.functions[0]?.bind (·.body)).bind fun b => match b.body with
+      | .block _ ss => match (ss[0]? : Option Stmt) with
+        | some (.ret (some (.mk (.comma c _) ..))) => some c.node
+        | _ => none
+      | _ => none
+private def withGen : ExprNode → Bool → ExprNode
+  | .call f a t _, g => .call f a t g
+  | n, _ => n
+#guard genCallNode?.map (fun n => match n with
+  | .call (.mk (.conv .functionDecay (.mk (.var (.global "__atomic_load" none)) ..) ..) ..) _ _ true => true
+  | _ => false) == some true
+#guard genCallNode?.map (fun n => ExprNode.forbidden? (withGen n false)) == some none
+#guard genCallNode?.map (fun n => (ExprNode.forbidden? (withGen n true)).map (·.1)) == some (some "slice.atomic")
 -- A statement expression around the value form, whose write before it the
 -- semantics does not settle as a call would (decision 72; *Known
 -- imprecisions*, tests/intake/reject/atomic-stmtexpr-value.c): refused for
@@ -1852,7 +1876,8 @@ private def floatsOnly (src : String) : Bool :=
 -- refusal and no other.
 #guard idsAt? true "float f(float x) { return __builtin_fabsf(x); }" == some ["slice.expr"]
 #guard (elab? "long double f(long double x) { return __builtin_fabsl(x); }").map (fun p =>
-  (checkAt true p).toList.any (·.id == "slice.expr")) == some true
+  (checkAt true p).toList.any (fun r => r.id == "slice.expr" && r.message == "the floating builtins are outside the slice"))
+  == some true
 -- The builtins with nodes the semantics has no rule for: the roundings to
 -- an integral value, `copysign` and Clang's elementwise minimum and
 -- maximum (`slice.builtin`; tests/intake/reject/builtin-rounding.c and
@@ -1874,15 +1899,20 @@ private def floatsOnly (src : String) : Bool :=
 
 /-- The refusals of the lean-c-frontend#228, #230 and #195 nodes, on the
 nodes themselves: a call flagged as generated (`slice.atomic`; the same
-call unflagged is not refused), and the roundings to an integral value,
-`copysign` and the elementwise minimum and maximum (`slice.builtin`). -/
+call unflagged is not refused), and every rounding to an integral value,
+`copysign` and every elementwise minimum and maximum (`slice.builtin`),
+also in the scope of `FENV_ACCESS` (the node's flag: `slice.builtin`
+comes before `slice.fenv`). -/
 theorem new_nodes_forbidden :
-    ((ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) intQ .rvalue (at_ "t.c")) #[] default false)).map (·.1),
-      (ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) intQ .rvalue (at_ "t.c")) #[] default true)).map (·.1),
-      (ExprNode.forbidden? (.builtin (.toIntegral .floor) #[] "__builtin_floor" false)).map (·.1),
-      (ExprNode.forbidden? (.builtin .copysign #[] "__builtin_copysign" false)).map (·.1),
-      (ExprNode.forbidden? (.builtin (.elementwise .maximum) #[] "__builtin_elementwise_maximum" false)).map (·.1)) =
-    (none, some "slice.atomic", some "slice.builtin", some "slice.builtin", some "slice.builtin") := by
+    ((ExprNode.forbidden? (.call (.mk (.var (.global "__atomic_load" none)) intQ .rvalue (at_ "t.c")) #[] default false)).map (·.1),
+      (ExprNode.forbidden? (.call (.mk (.var (.global "__atomic_load" none)) intQ .rvalue (at_ "t.c")) #[] default true)).map (·.1),
+      ([IntegralOp.floor, .ceil, .trunc, .round, .rint].flatMap fun o => [false, true].map fun fe =>
+        (ExprNode.forbidden? (.builtin (.toIntegral o) #[] "" fe)).map (·.1)),
+      ([false, true].map fun fe => (ExprNode.forbidden? (.builtin .copysign #[] "__builtin_copysign" fe)).map (·.1)),
+      ([MinMaxOp.minimum, .maximum, .minimumNumber, .maximumNumber].flatMap fun o => [false, true].map fun fe =>
+        (ExprNode.forbidden? (.builtin (.elementwise o) #[] "" fe)).map (·.1))) =
+    (none, some "slice.atomic", List.replicate 10 (some "slice.builtin"), List.replicate 2 (some "slice.builtin"),
+      List.replicate 8 (some "slice.builtin")) := by
   decide +kernel
 
 /-- An isolated `checkGlobal` input, not a C object: a global `int g`

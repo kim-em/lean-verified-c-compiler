@@ -792,6 +792,25 @@ theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
        | volVa ha => simp [vaAccessed] at ha
        | volAgg ha => simp [accessed] at ha)
 
+/-- The operand boundary at the level of `Step`. Under a `fabsf` whose
+operand has been unfolded, an undefined operand redex (in the slice, with
+no step; for `__builtin_fabsf(*(float *)0)`, the load through the null
+pointer, C17 6.5.3.2p4) makes the execution undefined (`Step.exprUB`
+through `Plug.kid`) before the builtin is reached. Under a source
+`copysign`, no position but the node itself is evaluable: `Plug` reaches
+nothing inside, so an operand's undefinedness is never reached there. -/
+theorem nodes_without_rule_operand_boundary (L : Linked) (E : EnvSpec) (log : List Event) (c : ExprCont)
+    (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (r : RExpr)
+    (hs : RedInSlice L.target r) (hn : ¬ ∃ r' m', Red ⟨L, a⟩ r m r' m')
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) :
+    Step L E log (.expr (.op fabsfN (.mk (.float .float) {} none) [r]) c k a stk m) none .wrong ∧
+      ∀ r₀ r' e', Plug (.src (.mk (.builtin .copysign args nm fe) ty cat loc)) r₀ r' e' →
+        r₀ = .src (.mk (.builtin .copysign args nm fe) ty cat loc) := by
+  refine ⟨.exprUB (r' := .val .void []) (.kid (i := 0) rfl .here) hs hn, ?_⟩
+  intro r₀ r' e' h
+  cases h
+  rfl
+
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/
 theorem fltb_kids :
@@ -835,6 +854,24 @@ theorem frontend_float_builtins : True := by
       unless e.ty.ty == .float .float && args.size == 1 && (args[0]!).ty.ty == .float .float do
         throwError m!"types {repr e}"
     | _ => throwError m!"not fabsf: {repr e}"
+    -- `fabsl` (C17 7.12.7.2p1): the `fabs` node at `long double`, with a
+    -- `long double` operand, also on the target whose `long double` is
+    -- binary64 (`fabslN`'s shape; the type stays distinct there).
+    for tgt in [Target.x86_64_linux, Target.x86_64_linux_ldbl64] do
+      let src := "long double f(long double x) { return __builtin_fabsl(x); }"
+      let opts : LeanCFrontend.Options := { target := tgt }
+      let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+      if ds.any (·.severity == .error) then throwError "fabsl: parse"
+      let (p, ds) := Elab.elaborate opts sys tu
+      if ds.any (·.severity == .error) then throwError "fabsl: elaboration"
+      match p.functions.toList.find? (·.name == "f") with
+      | some { body := some { body := .block _ #[.ret (some e)], .. }, .. } =>
+        match (strip e).node with
+        | .builtin .fabs args _ _ =>
+          unless (strip e).ty.ty == .float .longDouble && args.size == 1 && (args[0]!).ty.ty == .float .longDouble do
+            throwError m!"fabsl types {repr e}"
+        | _ => throwError m!"not fabsl: {repr e}"
+      | _ => throwError "fabsl: no return"
     let e ← firstExpr "double f(double x, double y) { return __builtin_copysign(x, y); }"
     match e.node with
     | .builtin .copysign _ _ _ => pure ()

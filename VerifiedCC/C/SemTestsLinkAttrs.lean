@@ -327,8 +327,10 @@ def LCallW : Linked := LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .e
 def calleeNull : Ast.Expr :=
   .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW .rvalue default
 
-/-- `callW`, flagged as a call the frontend generates (`ExprNode.call`'s
-`generated`, lean-c-frontend#228). -/
+/-- `callW`, a synthetic node with `ExprNode.call`'s `generated` flag set
+(lean-c-frontend#228), to check that the link rewrite keeps it. The
+frontend itself would not flag a call of `w` (its `GeneratedCallOK` asks a
+libatomic helper). -/
 def callWGen : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
     default) #[] voidFty true)
