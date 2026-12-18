@@ -286,7 +286,8 @@ token patterns below, which cover the generator's output for the
 feature mixes the self-tests generate (not a unit whose headers are
 another feature's, `+fnptr`'s say) and some sources it never writes
 (`char a[9999] = "\000";` say), matched token by
-token (`check_slice.strinit_ok`), and nothing it would have to parse:
+token (see `check_slice.strinit_ok`; for what that admits in contexts
+the intake refuses, and reduction, see `difftest.Config.lexical_unreducible`):
 - `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
   after `;`, `{` or `}` or at the file's start, `static` before it
   at file scope only, with `N` a positive decimal constant of at most

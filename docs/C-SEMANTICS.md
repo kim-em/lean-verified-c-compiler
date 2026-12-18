@@ -8232,10 +8232,9 @@ startup memory holds them like any other static initialiser.
   `slice.type` for the volatile object itself. A static one (`static
   volatile char a[3] = "ab";`, or a file-scope volatile structure with
   such a member) takes no string step: its bytes are flattened startup
-  data, and of the slice check only `slice.type` refuses it (no
-  `slice.init`; tests/lean/IntakeTests.lean; for which checks refuse
-  it see `Slice.checkObjTy`, `Slice.checkCompObj` and
-  `Bounds.checkGlobal`). An
+  data, with no `slice.init` (tests/lean/IntakeTests.lean); for which
+  checks refuse it see `Slice.checkGlobal`, `Slice.checkCompObj` and
+  `Bounds.checkGlobal`. An
   automatic volatile object with a designated initialiser (`volatile
   struct S x = { .s = "ab" };`) is refused first by
   `slice.volatile-designator`, in layout order or not

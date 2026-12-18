@@ -707,7 +707,7 @@ theorem string_init_rows :
     (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
-   ["a string initialiser reaching its subobject through an array of arrays is outside the slice"])
+   ["a string initialiser into or through an array of arrays is outside the slice"])
 
 /-- A static array's typed string initialiser node (`StaticInit.string`)
 is accepted. -/

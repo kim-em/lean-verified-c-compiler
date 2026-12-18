@@ -581,6 +581,15 @@ def run(d):
       and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
       and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
+    def reduce_status(case):
+        import contextlib as cl, io as sio  # both are locals of run, imported later
+        e = sio.StringIO()
+        with cl.redirect_stderr(e):
+            r = difftest.cmd_reduce(type("A", (), {"case": case, "reducer": None})())
+        return r, e.getvalue()
+    rs, rerr = reduce_status(cds)
+    t("reducer: difftest.py reduce refuses a lexical +strinit case with status 2, no traceback",
+      rs == 2 and "not reduced" in rerr)
     cfgvr = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d,
                             slice_argv=["lean-cc"])
     t("reducer: a +voidptr case under the real slice check is reducible", cfgvr.lexical_unreducible() is None)

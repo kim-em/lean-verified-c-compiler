@@ -20,7 +20,8 @@ void ext_poke(char *s);
    initialisers. */
 struct S4 { char a[4]; };
 struct S4 gso = { .a = "ab", .a[2] = 'x' };
-/* sizeof of a literal at file scope, folded: no literal object left. */
+/* sizeof of a literal at file scope: for its literal object see
+   Slice.prune. */
 int gsz = sizeof "abc" + sizeof u"\U0001F600";
 char gsa[sizeof "ab"] = "ab";
 /* A wide member at a nonzero offset, with a zero-filled tail. */

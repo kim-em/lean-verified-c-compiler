@@ -2564,7 +2564,7 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
     match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
     | some (off, sty) =>
         if rowsOnPath cs ty path.toList then
-          reject "slice.init" loc "a string initialiser reaching its subobject through an array of arrays is outside the slice"
+          reject "slice.init" loc "a string initialiser into or through an array of arrays is outside the slice"
         else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
         reject "slice.init" loc (strWhy cs ty path off sty units count)
     | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"

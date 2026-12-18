@@ -1044,7 +1044,13 @@ def cmd_reduce(a):
         print(f"difftest: reduce: a {c} case is a failure of a tool, not of the program; not reduced",
               file=sys.stderr)
         return 2
-    return 0 if reduce_with(os.path.abspath(a.case), a.reducer) else 1
+    try:
+        ok = reduce_with(os.path.abspath(a.case), a.reducer)
+    except ValueError as e:
+        # No interestingness test (see `make_checker`): not reduced.
+        print(f"difftest: reduce: {e}; not reduced", file=sys.stderr)
+        return 2
+    return 0 if ok else 1
 
 
 def cmd_probe(a):
