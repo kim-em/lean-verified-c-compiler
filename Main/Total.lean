@@ -14,7 +14,7 @@ import VerifiedCC.Proof.Asm.CheckSpec
 
 `total_of_passes` (`Main/Compose.lean`) with every premise discharged:
 the lowering's totality (`Proof.Lower.total`, from the first slice,
-`Bounds`, `Names` and `Typed`), the middle end's and selection's
+`Bounds`, `Names`, `Typed` and `Scoped`), the middle end's and selection's
 (`middle_ok`: `Linearise.ok` and `Ssa.ssa_ok`; `Select.ok_of_cfgOk`), the
 checks after the middle end (`lin_checks_of_slice`, with
 `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
@@ -60,8 +60,8 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hr
     exact ⟨⟨hr.1.1, ht, hs⟩, hr.1.2, hr.2⟩
   · rintro ⟨⟨h1, ht, hs⟩, h2, hn⟩
-    refine Proof.Lower.sourceCheck_of ?_ ht hs
-    unfold sourceRejections
+    refine Proof.Lower.sourceCheckAt_of (fl := false) ?_ ht hs
+    unfold Proof.Lower.sourceRejectionsAt
     rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append]
     exact ⟨⟨h1, h2⟩, hn⟩
 

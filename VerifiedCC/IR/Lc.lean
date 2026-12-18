@@ -291,12 +291,12 @@ def ExtSigOK (decls : List (List FuncDecl)) (sym : String) (sig : Sig) : Prop :=
 structure Unit where
   /-- The frontend's target name (`LeanCFrontend.Target.name`). -/
   target : String
-  /-- Every symbol the C unit declares or defines, in the C semantics'
-  order (its globals, then its functions: `C.unitSyms`), including
-  declarations outside the slice that the unit does not use. The
-  symbols of linked `Lc` units are therefore those of the C units, in the
-  same order, and block `i` of the startup memory is the same symbol for
-  both (`C.InitMem`). -/
+  /-- The symbols of the C unit, in the C semantics' order (its globals,
+  then its functions: `C.unitSyms`, `Lower.unitRefs`): those it defines,
+  and those it declares and uses (`C.usedSyms`). A declaration the unit
+  does not use is none. The symbols of linked `Lc` units are therefore
+  those of the C units, in the same order, and block `i` of the startup
+  memory is the same symbol for both (`C.InitMem`). -/
   syms : List SymRef := []
   /-- The symbols of the unit's string literals (`.str.N`, the C unit's
   `strings`, in order), each also a read-only global of the unit with
@@ -319,12 +319,15 @@ structure Unit where
 
 What is not structural, stated and decided (PLAN.md, *Typed intermediate
 languages*: invariants that are not structural are stated explicitly and
-checked): every `exit` leaves only enclosing constructs; every slot used
-is declared, with a positive alignment, and is bound once (by the
-parameters or by one `scope`), so that a slot has at most one live
-instance (which lets the memory bridge give it a static frame offset);
-each temporary has one type; calls and returns agree with their
-signatures. -/
+checked): every `exit` leaves only enclosing constructs; every slot
+declaration has a positive alignment, and every slot the parameters or a
+`scope` bind is declared and is bound once, so that a slot has at most
+one live instance (which lets the memory bridge give it a static frame
+offset); calls and returns agree with their signatures. A slot an
+expression names is not checked here (naming an undeclared one is the
+instruction's undefined behaviour; after linearisation,
+`ShapeExtra.check` asks every slot a block names to be declared), and a temporary is identified with its type
+(`ATemp`), so one number at two types is two temporaries (`Func.check`). -/
 
 /-- The slots an expression names. -/
 def _root_.VerifiedCC.IR.Expr.slotRefs : {t : Sty} → Expr t → List SlotId

@@ -199,7 +199,7 @@ theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     · obtain ⟨U, -, hlow⟩ := lower_get_left hl hP
       have ht := (lower_ok hlow).2.1
       obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1
-        (Option.isSome_of_any (ht.globalSize g hg hk))
+        (Option.isSome_of_any (VerifiedCC.Frontend.TypedAt.globalSize (fl := false) ht g hg hk))
       rw [hsizes _ (mem_objDecls hP hg) n (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hn)]
       exact global_symsOf hl hP hg hk hn
     · exfalso
