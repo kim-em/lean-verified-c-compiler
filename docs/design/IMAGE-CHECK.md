@@ -231,7 +231,13 @@ has two parts:
   kind that `asmRespOK` lets call back. The premise
   is that every contract that permits a callback into a proved symbol
   requires that proof's precondition, and that none permits a callback
-  into an unproved one. Until both milestone 9's inline-assembly
+  into an unproved one. For any block `toImage` admits, it also
+  carries the main theorems' premise that the assembled code behaves as
+  the block's contract says (`docs/C-SEMANTICS.md`, *Inline assembly*:
+  a trap the contract rules out is no source behaviour, so it is not
+  excused by an `envBad`). Today the slice refuses every `asm` statement
+  (`slice.asm`), so the scalar theorem has no block and needs no such
+  premise. Until both milestone 9's inline-assembly
   lowering has its boundary cases and #237 extends `AsmContract.allowed`
   with the shared state, `toImage` rejects bound units with a block for
   which `asmMemory` holds (a hypothesis that the units have none).
@@ -492,7 +498,12 @@ record it replays compilation from the recorded AST and intake inputs,
 never by re-elaborating source: it recomputes the post-intake unit as
 `intake ast inputs`, checks it is the unit the record embeds, and
 compiles it with `compileProgram` under the recorded configuration.
-In the frozen-certificate mode, the check takes inventory of every unit
+Each visible note is bound to its replay: the selected sidecar's
+replay must give the note's tag and assembly hash, as today's record
+replay checks (`Driver.AstRecord.checkWith`, `CUnit.compileRecorded`).
+So a stale sidecar that still agrees with the certificate is refused,
+and a rebuilt unit's new definitions are not modelled as foreign. In
+the frozen-certificate mode, the check takes inventory of every unit
 note in the image, including those of ordinary `lean-cc -c` objects
 with no AST record. It refuses any note the certificate does not cover,
 without taking today's source-replay path for it
@@ -795,3 +806,21 @@ settles it.
 - Docs (round 11): describe the volatile-designator guard (the GCC
   profile) and the `atomic_is_lock_free` guard (C17's argument
   evaluation) separately.
+- Wording (round 12, ruling 9): both prefix guarantees (with no
+  progress premise, and at a stack fault) come from the call-local
+  theorem, in `SafeAt`'s form but not from `SafeAt`. The decision
+  reference should be public (the 79:b ruling as stated on #290 and on
+  this PR).
+- PR 7 (round 12): the fixture exhibits the target call, discharges
+  `toImage`'s actual premises and takes its source entry pair from
+  entry coverage. It tests a function that calls back into itself, with
+  the outer snapshot taken at the second `retOut`, and tests each of
+  the two progress conditions failing alone.
+- PR 3 and PR 6 (round 12): a joint-`BindParams` admission test; a
+  stale sidecar that agrees with the certificate; a target-comparison
+  test with the same name and other plain-`char` signedness. The
+  placement adapter's `Object.vols`: prove equality from the empty-table
+  lemma, keep the field, or depend on ABI-MATCH's PR E.
+- PR 5 (round 12): the frozen API checks codec acceptance (decode of
+  its own encoding) before it returns, since `WellTyped` does not
+  imply it (`Spelling.params := #[none]`).
