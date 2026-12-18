@@ -236,31 +236,32 @@ issues = [54]
 
 [[unblocker]]
 id = "d72-ptr-bytes"
-title = "Pointers rebuilt from bytes (decision 72: unions holding pointers, copies onto pointers)"
+title = "Pointer storage read or copied as bytes (decision 72: unions holding pointers, copies to or from storage holding a pointer)"
 order = 33
-plan = "the-compiler"
+plan = "the-source-semantics"
 milestone = ""
 prs = []
 issues = [440]
-note = "slice.ptr-bytes keeps out programs whose ambiguous pointers the semantics relates less than TS 6010 does; #440 adds the Mem.SameObj rule and lifts it"
+note = "slice.ptr-bytes keeps out pointers rebuilt from bytes, whose ambiguous provenance the semantics relates less than TS 6010 does; #440 tracks that comparison gap"
 
 [[unblocker]]
 id = "d72-unions"
-title = "Union members reached through pointers (decision 72: member-aware accesses)"
+title = "Distinguish overlapping union members in access tracking (decision 72: member accesses, and members reached through pointers)"
 order = 34
-plan = "the-compiler"
+plan = "the-source-semantics"
 milestone = ""
 prs = []
 issues = [455, 435]
 
 [[unblocker]]
 id = "d72-sequencing"
-title = "Builtins and calls unsequenced with other accesses (decision 72: callee accesses as indeterminately sequenced)"
+title = "Calls and builtins against the accesses around them (decision 72: a call's body orders accesses the semantics takes as unsequenced; a builtin runs inside a read-modify-write)"
 order = 35
-plan = "the-compiler"
+plan = "the-source-semantics"
 milestone = ""
 prs = []
-issues = []
+issues = [319]
+note = "#319 is the builtin inside a read-modify-write (slice.builtin-rmw); slice.call-order has no issue yet"
 
 [[unblocker]]
 id = "bounds"

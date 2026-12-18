@@ -335,6 +335,33 @@ check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart
       and gen.norm("'x' has type 'double'") == "'…' has type 'double'"
       and gen.norm("'x' has type 'double'") != gen.norm("'x' has type 'float_t'"))
 
+# The decision-72 refusals (#279) reach their own unblockers, with no
+# earlier rule shadowing them: one message of each, both of slice.ptr-bytes.
+d72_msgs = [
+    ("slice.ptr-bytes", "a member access to a union of two or more members that holds a pointer: a pointer "
+     "could be read from bytes that are not a pointer's (docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
+    ("slice.ptr-bytes", "a __builtin_memcpy that copies to or from an object holding a pointer, other than between "
+     "objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the "
+     "member within a structure or union holding a pointer: a pointer's bytes could come from an integer's "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
+    ("slice.union-addr", "the address of a member of a union, or of a subobject of one: the semantics cannot tell "
+     "an access through it from one to the representation of the union's other members, where C17 has distinct "
+     "objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
+     "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
+     "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
+     "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
+     "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+    ("slice.call-order", "an expression with a call, and a write inside it with another access that may be to the "
+     "same object: the semantics treats the two as unsequenced even when the call's body orders them, where C17 "
+     "does not (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+]
+for code_, msg_, want_ in d72_msgs:
+    got_ = gen.classify(code_, msg_, rules)
+    check(f"classify: {code_} ({msg_[:40]}...) is {want_}" + ("" if got_ == want_ else f" (got {got_})"),
+          got_ == want_)
+
 # Every intake diagnostic code of this repository has a rule without a
 # match (its catch-all), so no reason of ours is left unclassified.
 codes = set()
