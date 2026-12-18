@@ -23,38 +23,60 @@ attribute handlers run here. scripts/mutation_check.py refuses a mutation of a m
 (docs/design/MUTATIONS.md, *How it runs*).
 -/
 
-/-- Types whose constants are parsers, macros or elaborators. -/
+/-- Types whose constants are parsers, macros or elaborators (a `local` handler is found
+by its type: it leaves no exported entry). -/
 def syntaxTypes : List Name := [
   ``Lean.ParserDescr, ``Lean.TrailingParserDescr, ``Lean.Parser.Parser,
   ``Lean.Parser.TrailingParser, ``Lean.Macro, ``Lean.Elab.Term.TermElab,
-  ``Lean.Elab.Command.CommandElab, ``Lean.Elab.Tactic.Tactic]
+  ``Lean.Elab.Command.CommandElab, ``Lean.Elab.Tactic.Tactic, ``Lean.Elab.Do.DoElab,
+  ``Lean.Elab.Do.ControlInfoHandler, ``Lean.Elab.Term.Quotation.Precheck,
+  ``Lean.Elab.Command.InductiveElabDescr, ``Lean.Elab.Tactic.Try.TryTactic,
+  ``Lean.Elab.Tactic.Grind.GrindTactic, ``Lean.Elab.Tactic.Grind.SymSimprocElab,
+  ``Lean.Elab.Tactic.Grind.SymDischargerElab, ``Lean.Elab.Tactic.Grind.SymDSimprocElab]
 
-def parserEntry : Parser.ParserExtension.OLeanEntry → String
-  | .token t => s!"token {t}"
-  | .kind k => s!"kind {k}"
-  | .category c d _ => s!"category {c} {d}"
-  | .parser c d leading ft prio => s!"parser {c} {d} {leading} {prio} {ft}"
+def behavior : Parser.LeadingIdentBehavior → String
+  | .default => "default"
+  | .symbol => "symbol"
+  | .both => "both"
 
+/-- A parser-extension entry, and the declaration it names, if any. -/
+def parserEntry : Parser.ParserExtension.OLeanEntry → String × Option Name
+  | .token t => (s!"token {t}", none)
+  | .kind k => (s!"kind {k}", none)
+  | .category c d b => (s!"category {c} {d} {behavior b}", some d)
+  | .parser c d leading ft prio => (s!"parser {c} {d} {leading} {prio} {ft}", some d)
+
+/-- A keyed attribute's entries in module `i`, and their handlers. -/
 def keyedEntries {γ : Type} (label : String) (a : KeyedDeclsAttribute γ) (env : Environment)
-    (i : ModuleIdx) : Array String :=
+    (i : ModuleIdx) : Array (String × Option Name) :=
   (a.ext.ext.getModuleEntries env i).map fun
-    | .global e => s!"{label} {e.key} {e.declName}"
-    | .scoped ns e => s!"{label} scoped {ns} {e.key} {e.declName}"
+    | .global e => (s!"{label} {e.key} {e.declName}", some e.declName)
+    | .scoped ns e => (s!"{label} scoped {ns} {e.key} {e.declName}", some e.declName)
 
 /-- The module's entries in each extension that can change how a later file parses or
-elaborates, one string each. -/
-def entries (env : Environment) (i : ModuleIdx) : Array String :=
+elaborates, one string each, with the declarations they name (handlers, parsers,
+initializers). -/
+def entries (env : Environment) (i : ModuleIdx) : Array (String × Option Name) :=
   (Parser.parserExtension.ext.getModuleEntries env i).map (fun
     | .global e => parserEntry e
-    | .scoped ns e => s!"scoped {ns} {parserEntry e}")
+    | .scoped ns e => let (s, d) := parserEntry e; (s!"scoped {ns} {s}", d))
   ++ keyedEntries "macro" Elab.macroAttribute env i
   ++ keyedEntries "term_elab" Elab.Term.termElabAttribute env i
   ++ keyedEntries "command_elab" Elab.Command.commandElabAttribute env i
   ++ keyedEntries "tactic" Elab.Tactic.tacticElabAttribute env i
   ++ keyedEntries "doElem_elab" Elab.Do.doElemElabAttribute env i
-  ++ keyedEntries "precheck" Elab.Term.Quotation.precheckAttribute env i
-  ++ (regularInitAttr.ext.getModuleEntries env i).map (fun (f, g) => s!"init {f} {g}")
-  ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (f, g) => s!"builtin_init {f} {g}")
+  ++ keyedEntries "doElem_control_info" Elab.Do.controlInfoElemAttribute env i
+  ++ keyedEntries "quot_precheck" Elab.Term.Quotation.precheckAttribute env i
+  ++ keyedEntries "inductive_elab" Elab.Command.inductiveElabAttr env i
+  ++ keyedEntries "try_tactic" Elab.Tactic.Try.tryTacticElabAttribute env i
+  ++ keyedEntries "grind_tactic" Elab.Tactic.Grind.grindTacElabAttribute env i
+  ++ keyedEntries "sym_simproc" Elab.Tactic.Grind.symSimprocElabAttribute env i
+  ++ keyedEntries "sym_discharger" Elab.Tactic.Grind.symDischargerElabAttribute env i
+  ++ keyedEntries "sym_dsimproc" Elab.Tactic.Grind.symDSimprocElabAttribute env i
+  ++ (regularInitAttr.ext.getModuleEntries env i).map (fun (f, g) => (s!"init {f} {g}", some f))
+  ++ (regularInitAttr.ext.getModuleEntries env i).map (fun (_, g) => ("", some g))
+  ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (f, g) => (s!"builtin_init {f} {g}", some f))
+  ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (_, g) => ("", some g))
 
 /-- Lean's own modules, which no module of the repository or its packages can change. -/
 def isCore (n : Name) : Bool :=
@@ -62,10 +84,14 @@ def isCore (n : Name) : Bool :=
 
 /-- The modules holding a constant that the code of `n` can reach: `n`'s value, and
 what that value uses, transitively, stopping at Lean's own modules. A `partial`
-definition's `_unsafe_rec` and an `implemented_by` target are followed too. -/
-def reach (env : Environment) (n : Name) : NameSet := Id.run do
+definition's `_unsafe_rec` and an `implemented_by` target are followed too. With them,
+a hash of every reached constant's name and value, so that a mutant whose elaboration
+gives one of them another value (a parser chosen by a tactic, say) is seen even when no
+reference changes. -/
+def reach (env : Environment) (n : Name) : NameSet × UInt64 := Id.run do
   let mut seen : NameSet := {}
   let mut mods : NameSet := {}
+  let mut vals : Array (Name × UInt64) := #[]
   let mut todo := #[n]
   while h : todo.size > 0 do
     let c := todo.back
@@ -77,11 +103,13 @@ def reach (env : Environment) (n : Name) : NameSet := Id.run do
     if isCore m then continue
     mods := mods.insert m
     let some ci := env.find? c | continue
+    vals := vals.push (c, mixHash (hash ci.type) ((ci.value? (allowOpaque := true)).map hash |>.getD 0))
     if let some v := ci.value? (allowOpaque := true) then
       todo := todo ++ v.getUsedConstants
     todo := todo.push (c ++ `_unsafe_rec)
     if let some t := Compiler.getImplementedBy? env c then todo := todo.push t
-  return mods
+  let sorted := vals.qsort (fun a b => a.1.quickLt b.1)
+  return (mods, sorted.foldl (fun h (c, v) => mixHash h (mixHash (hash c) v)) 7)
 
 def strs (a : Array String) : Json := Json.arr (a.map Json.str)
 
@@ -95,14 +123,17 @@ def main (args : List String) : IO UInt32 := do
     let d := env.header.moduleData[i]!
     let cs := d.constants.filterMap fun c =>
       if syntaxTypes.contains c.type.getAppFn.constName then some c.name else none
-    let inits := (regularInitAttr.ext.getModuleEntries env i ++ builtinInitAttr.ext.getModuleEntries env i)
-      |>.foldl (fun a (f, g) => (a.push f).push g) #[] |>.filter (!·.isAnonymous)
-    let roots := if isCore name then #[] else cs ++ inits
+    let es := entries env i
+    let named := es.filterMap (·.2) |>.filter (!·.isAnonymous)
+    let roots := if isCore name then #[] else
+      (cs ++ named).foldl (fun (a : Array Name) r => if a.contains r then a else a.push r) #[]
     let rs := roots.map fun r =>
-      (r.toString, strs ((reach env r).toList.toArray.map (·.toString)))
+      let (ms, hv) := reach env r
+      (r.toString, Json.mkObj [("modules", strs (ms.toList.toArray.map (·.toString))), ("hash", Json.str (toString hv))])
     res := res.push (name.toString, Json.mkObj [
       ("imports", strs (d.imports.map (·.module.toString))),
-      ("entries", strs (entries env i)),
+      ("import_flags", strs (d.imports.map fun im => s!"{im.module} exported={im.isExported} all={im.importAll} meta={im.isMeta}")),
+      ("entries", strs (es.filterMap fun (s, _) => if s.isEmpty then none else some s)),
       ("syntax_constants", strs (cs.map (·.toString))),
       ("reach", Json.mkObj rs.toList)])
   IO.FS.writeFile out (Json.mkObj [("modules", Json.mkObj res.toList)]).compress

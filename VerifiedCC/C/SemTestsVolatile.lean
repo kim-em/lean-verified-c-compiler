@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsVolatileTactics
 
 /-!
 # Semantics tests of volatile accesses (milestone 4)
@@ -21,27 +22,6 @@ the event is the block's plus the offset.
 namespace VerifiedCC.C.SemTestsVolatile
 
 open LeanCFrontend LeanCFrontend.Ast
-
-/-- `decide` by evaluation, for a goal whose free variables (an
-activation's, say) its value does not depend on. -/
-macro "vdecide" : tactic => `(tactic| ((try dsimp only [Act.start, Act.bind]) <;> decide))
-
-/-- A redex the semantics covers (`RedInSlice`), as `RedUB.volVa` asks:
-its operands are values and its node is of the slice (`NodeInSlice`). -/
-macro "vinslice" : tactic => `(tactic| first
-  | exact ⟨by vdecide, rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
-  | (refine ⟨?_, ?_⟩; vdecide; simp only [NodeInSlice]; first
-    | vdecide
-    | exact ⟨rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩
-    | exact ⟨_, _, rfl, rfl, rfl⟩))
-
-/-- A redex the semantics covers or a `nullptr_t` access
-(`NullptrRedex`), as `RedUB.volObj` asks. -/
-macro "vslice" : tactic => `(tactic| first
-  | exact Or.inr ⟨rfl, rfl⟩
-  | (refine Or.inl ?_; vinslice)
-  | vinslice
-  | trivial)
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -758,12 +738,6 @@ theorem vol_init_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
     cases hc <;> simp at hs
 
 def arrTy : QualType := .mk (.array vintTy (.fixed 2)) {} none
-
-/-- Closes each premise of `Step.initZeroVol` for the tests below, by
-premise rather than by position, so that a mutant adding or removing a
-premise still fails in the test that names it. -/
-macro "zeroVol_tac" : tactic =>
-  `(tactic| first | rfl | exact id | decide | exact .known rfl rfl rfl | exact fun h => by cases h)
 
 
 /-- **The zero initialisation of an element of a volatile array is a

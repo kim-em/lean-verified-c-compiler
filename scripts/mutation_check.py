@@ -39,9 +39,11 @@ because the mutant parses and elaborates the test's file as the
 baseline did, which two checked restrictions keep: a mutation may not
 change its named test's own file (a setup error before the build), and
 no parser, macro, elaborator or initializer that runs while the test is
-built may reach the mutated module (env_errors, a setup error after
-the build; env_recheck for each KILLED mutant; and, on the merge path,
-no `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's).
+built may reach the mutated module, nor may the test's own module
+declare syntax (env_errors, a setup error after the build; env_recheck
+for each KILLED mutant; and, on the merge path, no line holding
+`run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
+`run_tac` is outside this, issue #507).
 An error in the test's file counts for the test if it starts inside
 that range, by line and column; an error in another file never does.
 After a baseline build that passes, a named test with no recorded range
@@ -6580,11 +6582,14 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # attribute handler runs), what each module adds to the parser and the
 # elaborator, and which modules that code can reach (env_report); a
 # mutation of a module M is refused if such code, in M or in a module of
-# the repository between M and the named test, can reach M (env_errors),
-# and a KILLED mutant counts only if those modules' records are the
-# baseline's (env_recheck).
+# the repository between M and the named test, can reach M, or if the
+# named test's own module declares syntax (env_errors), and a KILLED
+# mutant counts only if those modules' records, with a hash of the code
+# reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
-ENV_KEYS = {"imports": list, "entries": list, "syntax_constants": list, "reach": dict}
+ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "reach": dict}
+# Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
+ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
 # files, mapped): at most ENV_SLOTS run at once, whatever -j is.
 ENV_SLOTS = threading.BoundedSemaphore(4)
@@ -6601,12 +6606,20 @@ def _no_constant(c):
 def env_report(base, modules):
     """ENV_SCRIPT's report on the import closure of MODULES, built in the
     tree BASE: module name to its record (ENV_KEYS). Run with a TMPDIR of
-    its own, removed afterwards (`lean` leaves a file there)."""
-    tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+    its own, removed afterwards (`lean` leaves a file there). Any failure,
+    to start it included, is an EnvError."""
+    try:
+        tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+    except OSError as e:
+        raise EnvError(f"no scratch directory for {ENV_SCRIPT}: {e}")
     try:
         out = os.path.join(tmp, "env.json")
         with ENV_SLOTS:
-            rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, out] + sorted(set(modules)), base, tmpdir=tmp)
+            try:
+                rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, out] + sorted(set(modules)), base,
+                              tmpdir=tmp)
+            except OSError as e:
+                raise EnvError(f"{ENV_SCRIPT} could not be started: {e}")
         if rc != 0:
             raise EnvError(f"{ENV_SCRIPT} failed (exit {rc}): {log.strip()[-1000:]}")
         try:
@@ -6619,16 +6632,41 @@ def env_report(base, modules):
     mods = data.get("modules") if isinstance(data, dict) else None
     if not isinstance(mods, dict) or set(data) != {"modules"}:
         raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
+
+    def strings(x):
+        return isinstance(x, list) and all(isinstance(y, str) for y in x)
     for name, rec in mods.items():
         if not (isinstance(rec, dict) and set(rec) == set(ENV_KEYS)
-                and all(isinstance(rec[k], t) for k, t in ENV_KEYS.items())
-                and all(isinstance(x, str) for k in ("imports", "entries", "syntax_constants") for x in rec[k])
-                and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in rec["reach"].values())):
+                and all(strings(rec[k]) for k in ("imports", "import_flags", "entries", "syntax_constants"))
+                and isinstance(rec["reach"], dict)
+                and all(isinstance(v, dict) and set(v) == {"modules", "hash"} and strings(v["modules"])
+                        and isinstance(v["hash"], str) for v in rec["reach"].values())):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} is malformed")
-    missing = sorted({i for rec in mods.values() for i in rec["imports"]} - set(mods))
-    if missing or not set(modules) <= set(mods):
-        raise EnvError(f"{ENV_SCRIPT}'s report lacks the modules {', '.join(missing or sorted(set(modules) - set(mods)))}")
+        if name.split(".")[0] not in ENV_CORE and not set(rec["syntax_constants"]) <= set(rec["reach"]):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} gives no reach for "
+                           f"{', '.join(sorted(set(rec['syntax_constants']) - set(rec['reach'])))}")
+    missing = sorted(({i for rec in mods.values() for i in rec["imports"]}
+                      | {m for rec in mods.values() for v in rec["reach"].values() for m in v["modules"]}
+                      | set(modules)) - set(mods))
+    if missing:
+        raise EnvError(f"{ENV_SCRIPT}'s report lacks the modules {', '.join(missing)}")
     return mods
+
+
+def env_reports(base, tests):
+    """env_report on each test module of TESTS on its own (two tests that
+    do not import each other may declare the same name, which one
+    environment importing both refuses), at most ENV_SLOTS at once, the
+    records merged: a module's is the same in every report."""
+    tests = sorted(set(tests))
+    with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
+        futs = [ex.submit(env_report, base, [t]) for t in tests]
+    merged = {}
+    for t, f in zip(tests, futs):
+        for name, rec in f.result().items():  # an EnvError is raised here
+            if merged.setdefault(name, rec) != rec:
+                raise EnvError(f"{ENV_SCRIPT} reports {name} differently for {t} than for another test module")
+    return merged
 
 
 def source_module(file):
@@ -6676,14 +6714,20 @@ def env_errors(base, mods, muts):
         if test not in mods or mod not in env_closure(mods, [test]):
             bad.append(f"{m['id']}: {m['file']} (module {mod}) is not imported by its named test's module {test}")
             continue
+        own = mods[test]["syntax_constants"] or mods[test]["entries"]
+        if own:
+            bad.append(f"{m['id']}: its named test's module {test} declares syntax ({own[0]}), which could change in "
+                       f"a mutant without being checked (the test's module fails there): move it to a module the test "
+                       f"imports")
+            continue
         hits = [(d, r) for d in sorted(env_scope(base, mods, mod, test))
-                for r, reached in sorted(mods[d]["reach"].items()) if mod in reached]
+                for r, reached in sorted(mods[d]["reach"].items()) if mod in reached["modules"]]
         if hits:
             d, r = hits[0]
             bad.append(f"{m['id']}: {r}, a parser, macro, elaborator or initializer of {d}, can run code of {mod}, "
                        f"the mutated module, while {test} is parsed and elaborated"
-                       f"{f' (and {len(hits) - 1} more)' if len(hits) > 1 else ''}: a mutation's module may not "
-                       f"reach such code")
+                       f"{f' (and {len(hits) - 1} more)' if len(hits) > 1 else ''}: such code may not reach the "
+                       f"mutated module")
     return bad
 
 
@@ -6706,11 +6750,14 @@ def env_recheck(scratch, m, mods):
     return None
 
 
-# A root-package `.lean` file may not evaluate code while it is built
-# (`run_cmd`, `run_elab`, `run_meta`, `#eval`, as raw substrings): such
-# code could read a mutated definition and add declarations, which the
-# static reach of env_errors does not see. EVAL_EXEMPT lists the ones
-# that only check and print: (file, line, the line's start) and why.
+# No line of a root-package `.lean` file may hold one of EVAL_WORDS, as
+# a raw substring (comments and strings included), but EVAL_EXEMPT's:
+# such a command evaluates code while the file is built, which could read
+# a mutated definition and add declarations that the static reach of
+# env_errors does not see. EVAL_EXEMPT lists the ones that only check and
+# throw: (file, line, the line's start) and why. `run_tac` is outside this
+# invariant (used throughout the tests; the guard on a test module's own
+# syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
     ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 642, "#eval show CoreM _root_.Unit from do"):
@@ -6876,8 +6923,12 @@ def lib_roots(base):
     import tomllib  # Python 3.11
     with open(os.path.join(base, "lakefile.toml"), "rb") as f:
         conf = tomllib.load(f)
+    libs = conf.get("lean_lib", [])
+    globbed = [lib["name"] for lib in libs if "globs" in lib]
+    if globbed:  # no library of the repository's has them
+        raise ValueError(f"the library {globbed[0]} sets `globs`, which this check does not support (only roots)")
     return [(os.path.normpath(lib.get("srcDir", ".")), [r.split(".") for r in lib.get("roots", [lib["name"]])])
-            for lib in conf.get("lean_lib", [])]
+            for lib in libs]
 
 
 def test_module_error(tfile, libs):
@@ -7746,7 +7797,7 @@ def main(argv):
         bad += rbad
         if not bad:
             try:
-                mods = env_report(base, [module_of(m["test"][0]) for m in muts])
+                mods = env_reports(base, [module_of(m["test"][0]) for m in muts])
                 bad += env_errors(base, mods, muts)
             except EnvError as e:
                 bad.append(str(e))

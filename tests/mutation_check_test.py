@@ -371,8 +371,11 @@ try:
         with open(os.path.join(envt, f), "w", encoding="utf-8") as fh:
             fh.write("\n")
 
-    def rec(imports, reach=None, entries=(), consts=()):
-        return dict(imports=list(imports), entries=list(entries), syntax_constants=list(consts), reach=reach or {})
+    def rec(imports, reach=None, entries=(), consts=(), flags=None):
+        """A module's record: REACH maps a root to the modules it reaches (its hash 0)."""
+        return dict(imports=list(imports), import_flags=list(flags if flags is not None else imports),
+                    entries=list(entries), syntax_constants=list(consts),
+                    reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
 
     def report(mid_reach=None, m_reach=None, side_reach=None, pkg_reach=None):
         return {"Init": rec([]), "Pkg": rec(["Init"], pkg_reach), "M": rec(["Init", "Pkg"], m_reach),
@@ -388,6 +391,10 @@ try:
     e = mc.env_errors(envt, report(m_reach={"M.mark": ["M"], "M.init": ["M"]}), [em])
     check("env_errors: syntax of the mutated module itself is refused (it reaches its own module)",
           len(e) == 1 and "M.init, a parser" in e[0] and "(and 1 more)" in e[0])
+    e = mc.env_errors(envt, dict(report(), Tst=rec(["Mid", "Side"], {"Tst.mac": ["Tst"]}, ["macro k Tst.mac"],
+                                                     ["Tst.mac"])), [em])
+    check("env_errors: a named test's module declaring syntax itself is refused (r10's P1-1 guard), whatever it "
+          "reaches", len(e) == 1 and "its named test's module Tst declares syntax" in e[0])
     check("env_errors: a module the mutated one does not reach the test through (Side) is outside the scope",
           mc.env_errors(envt, report(side_reach={"s": ["M"]}), [em]) == [])
     check("env_scope: the mutated module and the repository's modules between it and the test, the test included "
@@ -414,7 +421,13 @@ try:
                                                           M=rec(["Init", "Pkg"], {"n": ["M"]}, ["token z"], ["n"])),
                  "ENVCHANGED"),
                 ("the test's own record missing (it failed)", {k: v for k, v in report(mid_reach={"mac": ["Mid"]}).items()
-                                                               if k != "Tst"}, None)]:
+                                                               if k != "Tst"}, None),
+                ("the mutated module's import no longer public (r10's P1-2)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init", "Pkg private"])),
+                 "ENVCHANGED"),
+                ("a reached constant's value changed, no reference (r10's P1-1)",
+                 dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
+                 "ENVCHANGED")]:
             mc.env_report = lambda base, mods, now=now: seen_env.append(sorted(mods)) or now
             r = mc.env_recheck(envt, em, base_rep)
             check(f"env_recheck: {label}: {want or 'counts'}", (r and r[0]) == want)
@@ -439,7 +452,11 @@ try:
                 ("another member", '{"modules": {}, "x": 1}'),
                 ("a malformed record", '{"modules": {"X": {"imports": []}}}'),
                 ("a record whose imports are a number", json.dumps({"modules": {"X": dict(rec([]), imports=5)}})),
+                ("a record whose import flags are numbers", json.dumps({"modules": {"X": dict(rec([]), import_flags=[1])}})),
                 ("an import with no record", json.dumps({"modules": {"X": rec(["Y"])}})),
+                ("a syntax constant with no reach (r10's P2-6)", json.dumps({"modules": {"X": rec([], consts=["X.p"])}})),
+                ("a reach naming an unknown module (r10's P2-6)",
+                 json.dumps({"modules": {"X": rec([], {"X.p": ["Typo"]}, consts=["X.p"])}})),
                 ("the asked module missing", json.dumps({"modules": {}}))]:
             def fake(cmd, cwd, tmpdir=None, text=text):
                 with open(cmd[5], "w", encoding="utf-8") as fh:
@@ -471,6 +488,47 @@ try:
         except mc.EnvError as e:
             ok = "exit 1" in str(e) and "boom" in str(e)
         check("env_report: a script that fails is refused, with its output", ok)
+
+        def no_start(cmd, cwd, tmpdir=None):
+            raise FileNotFoundError(2, "No such file or directory", "lake")
+        mc.run = no_start
+        try:
+            mc.env_report(envt, ["X"])
+            ok = False
+        except mc.EnvError as e:
+            ok = "could not be started" in str(e)
+        check("env_report: a script that cannot be started is an EnvError (r10's P2-7)", ok)
+        saved_mk = mc.tempfile.mkdtemp
+        mc.tempfile.mkdtemp = lambda **kw: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        try:
+            mc.env_report(envt, ["X"])
+            ok = False
+        except mc.EnvError as e:
+            ok = "No space left" in str(e)
+        finally:
+            mc.tempfile.mkdtemp = saved_mk
+        check("env_report: no scratch directory is an EnvError (r10's P2-7)", ok)
+        per = {"A": {"modules": {"A": rec(["I"]), "I": rec([]), "N": rec([])}},
+               "B": {"modules": {"B": rec(["I"]), "I": rec([])}}}
+        asked = []
+
+        def per_test(cmd, cwd, tmpdir=None):
+            asked.append(cmd[6:])
+            with open(cmd[5], "w", encoding="utf-8") as fh:
+                json.dump(per[cmd[6]], fh)
+            return 0, ""
+        mc.run = per_test
+        r = mc.env_reports(envt, ["B", "A", "A"])
+        check("env_reports: one report per test module (r10's P2-3: two tests may declare the same name), merged",
+              sorted(asked) == [["A"], ["B"]] and sorted(r) == ["A", "B", "I", "N"])
+        per["B"]["modules"]["I"] = rec(["N"])
+        per["B"]["modules"]["N"] = rec([])
+        try:
+            mc.env_reports(envt, ["A", "B"])
+            ok = False
+        except mc.EnvError as e:
+            ok = "reports I differently" in str(e)
+        check("env_reports: a module reported differently by two reports is an EnvError", ok)
         live, peak, lock = [0], [0], threading.Lock()
 
         def slow(cmd, cwd, tmpdir=None):
@@ -608,7 +666,10 @@ try:
     envsrc = {"A": 'def markName : String := "mark"\n',
               "B": 'import Lean\nimport A\nopen Lean Elab Tactic\nelab "mk" : tactic => do\n'
                    '  unless markName == "mark" do throwError "renamed"\n',
-              "C": 'import Lean\nimport B\nmacro "q" : tactic => `(tactic| done)\ninitialize pure ()\n',
+              "C": 'import Lean\nimport B\nmacro "q" : tactic => `(tactic| done)\ninitialize pure ()\n'
+                   'syntax (name := chooseBodyK) "chooseBody" : doElem\nopen Lean Elab Do in\n'
+                   '@[doElem_elab chooseBodyK] def chooseBodyImpl : DoElab := fun _ _ => do\n'
+                   '  unless markName == "mark" do throwError "disabled"\n  throwError "unused"\n',
               "D": "import C\ntheorem t : True := by trivial\n"}
     eenv = dict(lenv, LEAN_PATH=os.path.join(envl, "out"))
     built = have_lean
@@ -632,15 +693,20 @@ try:
             print(p.stdout + p.stderr)
     b_roots = erep.get("B", {}).get("reach", {})
     check("mutation_env.lean: B's elaborator reaches A (the definition it reads); its parser only B",
-          any(set(v) == {"A", "B"} for v in b_roots.values())
-          and erep.get("B", {}).get("reach", {}).get("tacticMk") == ["B"])
+          any(set(v["modules"]) == {"A", "B"} for v in b_roots.values())
+          and b_roots.get("tacticMk", {}).get("modules") == ["B"])
     check("mutation_env.lean: B's entries are its kind, its parser with its first token, and its elaborator",
           erep.get("B", {}).get("entries", [None])[:2] == ["kind tacticMk", "parser tactic tacticMk true 1000 [mk]"]
           and len(erep["B"]["entries"]) == 3 and erep["B"]["entries"][2].startswith("tactic tacticMk "))
-    check("mutation_env.lean: C's quoting macro and its initializer reach C only; A and D add nothing",
-          len(erep.get("C", {}).get("reach", {})) == 3 and all(v == ["C"] for v in erep["C"]["reach"].values())
+    c_reach = {k: sorted(v["modules"]) for k, v in erep.get("C", {}).get("reach", {}).items()}
+    check("mutation_env.lean: C's doElem elaborator reaches A (r10's P2-4), its quoting macro, syntax and "
+          "initializer C only; A and D add nothing",
+          len(c_reach) == 5 and c_reach.get("chooseBodyImpl") == ["A", "C"]
+          and all(v == ["C"] for k, v in c_reach.items() if k != "chooseBodyImpl")
+          and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
-          and erep["A"] == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], reach={})
+          and {k: v for k, v in erep["A"].items() if k != "import_flags"}
+          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
     ea = mc.env_errors(envl, erep, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
                                     dict(id="c", file="C.lean", hunks=[], test=("D.lean", "t"))]) if erep else None
@@ -649,6 +715,85 @@ try:
           ea is not None and len(ea) == 2 and ea[0].startswith("a: _aux_B___elabRules_tacticMk_1, a parser, macro, "
                                                                "elaborator or initializer of B, can run code of A")
           and ea[1].startswith("c: ") and "of C, can run code of C" in ea[1])
+
+    # --- End to end, a real recheck (r10's P1-1 in a module between):
+    #     P's parser is chosen by a tactic reading G's `tok`, so its value
+    #     names nothing of G and the baseline accepts a mutation of G; the
+    #     mutant's P (tok false) has another parser, with the same entries
+    #     (another precedence), which only the hash shows: the recheck sees
+    #     it (ENVCHANGED), while a rebuild of the unchanged G gives the
+    #     baseline's records (the KILLED counts).
+    env2 = os.path.join(work, "envlean2")
+    src2 = {"P": "import Lean\nimport G\nopen Lean Parser\n@[term_parser] def pivotSuffix : TrailingParser := by\n"
+                 "  first\n  | (guard_expr G.tok =~ true; exact trailingNode `pivotSuffix 100 100 (symbol \"pivot\"))\n"
+                 "  | exact trailingNode `pivotSuffix 100 90 (symbol \"pivot\")\n",
+            "T": "import P\ntheorem t : True := trivial\n"}
+    built2 = have_lean
+    for out, tok in (("b1", "true"), ("b2", "true"), ("mut", "false")):
+        os.makedirs(os.path.join(env2, out), exist_ok=True)
+        for n, text in [("G", f"def G.tok : Bool := {tok}\n")] + list(src2.items()):
+            with open(os.path.join(env2, n + ".lean"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            if built2:
+                p = subprocess.run(["lean", "-R", env2, "-o", os.path.join(env2, out, n + ".olean"),
+                                    os.path.join(env2, n + ".lean")], cwd=ROOT, capture_output=True, text=True,
+                                   env=dict(lenv, LEAN_PATH=os.path.join(env2, out)))
+                built2 = p.returncode == 0
+                if not built2:
+                    print(p.stdout + p.stderr)
+    with open(os.path.join(env2, "G.lean"), "w", encoding="utf-8") as fh:
+        fh.write("def G.tok : Bool := true\n")
+    lp = {}
+    saved_run2 = mc.run
+
+    def lean_env(cmd, cwd, tmpdir=None):  # `lake env lean --run SCRIPT OUT M...` on the fixture's build lp["dir"]
+        p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
+                           capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env2, lp["dir"])))
+        return p.returncode, p.stdout + p.stderr
+    gm = dict(id="g", file="G.lean", hunks=[], test=("T.lean", "t"))
+    res2 = None
+    if built2:
+        try:
+            mc.run = lean_env
+            lp["dir"] = "b1"
+            base2 = mc.env_reports(env2, ["T"])
+            res2 = [mc.env_errors(env2, base2, [gm])]
+            for d in ("b2", "mut"):
+                lp["dir"] = d
+                res2.append(mc.env_recheck(env2, gm, base2))
+        except mc.EnvError as e:
+            print(e)
+        finally:
+            mc.run = saved_run2
+    check("end to end: a parser chosen by a tactic reading the mutated module is accepted on the baseline (no "
+          "reference), the same build again counts, and the mutant's other parser (same entries, another value) is "
+          "ENVCHANGED",
+          res2 is not None and res2[0] == [] and res2[1] is None and res2[2] is not None and res2[2][0] == "ENVCHANGED"
+          and "P" in res2[2][1])
+    # The import flags: `public import K` and `import K` in a `module`
+    #     file differ in the report (r10's P1-2: the private one hides K's
+    #     syntax from M's importers).
+    env3 = os.path.join(work, "envlean3")
+    flags3 = []
+    for out, head in (("pub", "public import K"), ("priv", "import K")):
+        os.makedirs(os.path.join(env3, out), exist_ok=True)
+        for n, text in (("K", "module\npublic def k : Nat := 1\n"), ("M", f"module\n{head}\n")):
+            with open(os.path.join(env3, n + ".lean"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            if have_lean:
+                subprocess.run(["lean", "-R", env3, "-o", os.path.join(env3, out, n + ".olean"),
+                                os.path.join(env3, n + ".lean")], cwd=ROOT, capture_output=True,
+                               env=dict(lenv, LEAN_PATH=os.path.join(env3, out)))
+        if have_lean:
+            subprocess.run(["lean", "--run", mc.ENV_SCRIPT, os.path.join(env3, out + ".json"), "M"], cwd=ROOT,
+                           capture_output=True, env=dict(lenv, LEAN_PATH=os.path.join(env3, out)))
+        try:
+            with open(os.path.join(env3, out + ".json"), encoding="utf-8") as fh:
+                flags3.append([f for f in json.load(fh)["modules"]["M"]["import_flags"] if f.startswith("K ")])
+        except (OSError, ValueError, KeyError):
+            flags3.append(None)
+    check("mutation_env.lean: an import's flags are recorded (`public import K` exported, `import K` not)",
+          flags3 == [["K exported=true all=false meta=false"], ["K exported=false all=false meta=false"]])
 
     e2e = os.path.join(work, "e2e")
     os.makedirs(os.path.join(e2e, "T"))
@@ -1126,6 +1271,13 @@ try:
                      ("T/A/B.lean", None), ("tests/lean/DriverTests.lean", None), ("MainX.lean", "in no library")]:
         e = mc.test_module_error(tf, libs)
         check(f"test_module_error: {tf}: {want or 'a module Lake builds'}", e is None if want is None else want in (e or ""))
+    globt = os.path.join(work, "globt")
+    os.makedirs(globt, exist_ok=True)
+    with open(os.path.join(globt, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "g"\n[[lean_lib]]\nname = "T"\nglobs = ["T.Other"]\n')
+    e = mc.setup_errors(globt, [dict(id="gl", file="T/F.lean", hunks=[], test=("T/Test.lean", "t"))], built=False)
+    check("setup_errors: a library with `globs` (r10's P2-8; none of the repository's has them) is a setup error",
+          any("sets `globs`, which this check does not support" in x for x in e))
     check("lib_roots: the repository's libraries, Tests from tests/lean",
           ("tests/lean", [["DriverTests"], ["DriverPlanTests"], ["IntakeTests"], ["ImageStartTests"],
                           ["CompiledLoadedTests"], ["IntsTests"], ["BoolTests"], ["StructsTests"],
@@ -1552,7 +1704,9 @@ try:
         if cmd[:2] == ["lake", "env"]:  # env_report: T.H and T.G import T.F, which imports the package's X
             r = {"X": [], "T.F": ["X"], "T.H": ["T.F"], "T.G": ["T.F"]}
             with open(cmd[5], "w", encoding="utf-8") as f:
-                json.dump({"modules": {m: dict(imports=i, entries=[], syntax_constants=[], reach=stub["reach"].get(m, {}))
+                json.dump({"modules": {m: dict(imports=i, import_flags=i, entries=[], syntax_constants=[],
+                                               reach={k: {"modules": v, "hash": "0"}
+                                                      for k, v in stub["reach"].get(m, {}).items()})
                                        for m, i in r.items()}}, f)
             return 0, ""
         if cmd[:2] == ["lake", "build"]:
@@ -1781,8 +1935,8 @@ try:
     evbad = mc.eval_errors(ROOT, rcopied if rcopied is not None else
                            [os.path.relpath(os.path.join(d, f), ROOT) for d, _, fs in os.walk(ROOT)
                             if not os.path.relpath(d, ROOT).split(os.sep)[0] in (".lake", ".git") for f in fs])
-    check(f"eval_errors: no `.lean` file evaluates code while it is built but the {len(mc.EVAL_EXEMPT)} listed "
-          f"in EVAL_EXEMPT", evbad == [])
+    check(f"eval_errors: no line of a `.lean` file holds {', '.join(mc.EVAL_WORDS)} (raw substrings; `run_tac` is "
+          f"not checked, #507) but the {len(mc.EVAL_EXEMPT)} listed in EVAL_EXEMPT", evbad == [])
     for e in evbad:
         check("eval_errors: " + e, False)
 

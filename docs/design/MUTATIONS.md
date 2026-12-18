@@ -134,51 +134,75 @@ of its own.
 
 `scripts/mutation_env.lean`, run with `lake env lean --run` (`env_report`),
 imports the built modules without running their initializers or
-attribute handlers. For every module in the closure it reads:
+attribute handlers, once per named test's module (`env_reports`: two
+tests that do not import each other may declare the same name, which
+one environment importing both refuses). For every module in the
+closure it reads:
 
-- what the module adds to the parser extension (tokens, kinds,
-  categories, parsers), to the macro and elaborator attributes, and to
-  the `initialize` registrations;
-- its constants whose type is a parser, macro or elaborator (a `local`
-  one leaves no exported entry);
-- for each of those constants and each initializer, the modules its code
-  can reach. Reach follows the value's constants transitively, plus a
-  `partial` definition's `_unsafe_rec` and an `implemented_by` target,
-  and stops at `Init`, `Std`, `Lean` and `Lake`.
+- its direct imports, with their flags (public or private, `all`,
+  `meta`), which decide what syntax an importer receives;
+- what it adds to the parser extension (tokens, kinds, categories with
+  their leading-identifier behaviour, parsers with their first tokens),
+  to the macro and elaborator attributes (`macro`, `term_elab`,
+  `command_elab`, `tactic`, `doElem_elab`, `doElem_control_info`,
+  `quot_precheck`, `inductive_elab`, `try_tactic`, `grind_tactic` and the
+  `sym` simproc, dsimproc and discharger elaborators), and to the
+  `initialize` registrations;
+- its constants whose type is one of those handlers' (a `local` one
+  leaves no exported entry);
+- for each of those constants, each handler an entry names, and each
+  initializer (the roots), the modules its code can reach, and a hash of
+  every reached constant's name, type and value. Reach follows the
+  value's constants transitively, plus a `partial` definition's
+  `_unsafe_rec` and an `implemented_by` target, and stops at `Init`,
+  `Std`, `Lean` and `Lake`.
 
 A mutation of module M is refused (`env_errors`, a setup error after the
-baseline build) if such code reaches M from M itself or from a module of
+baseline build) if a root reaches M from M itself or from a module of
 the repository in the test's import closure that imports M. A mutation
-whose module the test does not import is refused too. Code that only
-quotes syntax (`macro "vdecide" : tactic => ...`) reaches its own module
-only, and is not refused.
+whose module the test does not import is refused too. So is any mutation
+whose named test's own module declares syntax (an entry or a syntax
+constant): that module fails in a `KILLED` mutant, so its parse cannot be
+checked there. The repository's test-only macros therefore live in
+helper modules the tests import (`VerifiedCC/C/SemTestsVolatileTactics.lean`
+and four others). A root that only quotes syntax
+(`macro "vdecide" : tactic => ...`) reaches its own module, so a
+mutation of that module is refused, and a mutation of another module is
+not.
 
 A `KILLED` mutant counts only if the same report on the mutant's build
 (`env_recheck`, importing the test's imports: the test failed, so it has
-no `.olean`) gives those modules the baseline's records: imports,
-entries, constants and reach. Otherwise the mutant is `ENVCHANGED`, or
-`ENVFAIL` if the report fails. The named test's own module is checked
-on the baseline only.
+no `.olean`) gives the modules between M and the test the baseline's
+records: imports and their flags, entries, constants, reach and hashes.
+The hashes catch a root whose value changes with no reference to M (a
+parser chosen by a tactic reading M's definition). Otherwise the mutant
+is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 
 On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
 (`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2815 today; 42
-constants of the repository are such code, all quoting macros.
+constants of the repository are roots, all quoting macros.
 
 The static reach cannot see code that evaluates a mutated definition by
 name or by reduction at elaboration time and adds declarations. So, as a
-checked restriction, no root-package `.lean` file may contain `run_cmd`,
-`run_elab`, `run_meta` or `#eval` as a raw substring (`eval_errors`, on
-the merge path), except at the lines `EVAL_EXEMPT` lists, each with its
-reason. Today it lists five `#eval`s that only check and throw. A new
-one fails the merge path until it is listed or moved.
+checked restriction, `eval_errors` (on the merge path) refuses every line
+of a root-package `.lean` file that holds one of the raw substrings
+`run_cmd`, `run_elab`, `run_meta` or `#eval`, comments and strings
+included, except the lines `EVAL_EXEMPT` lists, each with its reason.
+Today it lists five `#eval`s that only check and throw. A new one fails
+the merge path until it is listed or moved. `run_tac`, which also
+evaluates a term while its proof elaborates, is outside this invariant:
+it is used throughout the tests, and the guard above already covers
+syntax registered in the test's own module, which is how a tactic block
+could change the test's parse. Other elaboration-time changes to the
+environment from tactic blocks are issue #507.
 
 Recorded restrictions (P3, over-refusal): a mutation whose module such
-code does reach is refused even if the code would not change, and a
-comment or string holding one of those words needs an exemption. The
-way out of both this check and the same-file rule is to read the
-mutant's own ranges (#497).
+code does reach is refused even if the code would not change, a test
+module may not declare its own syntax, and a comment or string holding
+one of those words needs an exemption. The way out of all of these and
+the same-file rule is to read the mutant's own ranges (#497).
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -239,8 +263,10 @@ it: `Spike.SemTests.lean` would name `Spike/SemTests`'s module), or
 whose module has another source (`X.lean` beside `tests/lean/X.lean`,
 both module `X`), or that is in no library of `lakefile.toml` (a root
 of the library whose source directory holds it must be a prefix of its
-module, whose components must be plain identifiers: `Smoke-Test.lean`
-would need `«»`), a mutation of its named test's own file, and a stale
+module, whose components must be plain ASCII identifiers, letters,
+digits, `_` and `'`, not starting with a digit: `Smoke-Test.lean` would
+need `«»`, and `Check!.lean`, which Lake would accept, is refused too; a
+library that sets `globs` is refused, none of the repository's does), a mutation of its named test's own file, and a stale
 hunk in a repository file: one whose text occurs other than exactly
 once, overlapping occurrences counted, or that replaces the empty text
 (exit 2), and so does a named test's earlier ilean or trace that cannot
@@ -266,8 +292,10 @@ with Lean's messages for a copy with errors placed after another
 declaration's end on the same line; the environment check
 (`env_errors`, `env_recheck` and `env_report` on synthetic reports, and,
 end to end, `scripts/mutation_env.lean` on fixtures built with
-`lean -o`: a tactic elaborator reading another module's definition, r9's
-case, is refused, a quoting macro is not) and `eval_errors`; and the
+`lean -o`: a mutation of a module that a tactic elaborator reads, r9's
+case, is refused, as is one of a quoting macro's own module; and a real
+recheck of a parser chosen by a tactic, rebuilt unchanged, which counts,
+and rebuilt for the mutant, which is `ENVCHANGED`) and `eval_errors`; and the
 private copies (a symlinked `.lake/build`, a dangling symlink). The
 end-to-end checks need
 `lean` on PATH, and it must be lean-toolchain's version (through elan;
@@ -296,8 +324,9 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list, about 2,700 mutations at
-about 40 s per mutant per core, takes about 7.6 hours of four cores, so
+It is not part of `tests/run.sh`. The whole list, about 2,800 mutations at
+about 40 s per mutant per core (with each `KILLED` mutant's `env_recheck`,
+about 4 s, on top), takes about 7.8 hours of four cores, so
 locally one runs the mutations of the definitions one changed (by
 identifier) or a shard.
 
@@ -310,7 +339,7 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 340 of the about 2,700 mutations takes about 57 minutes on a hosted
+about 350 of the about 2,800 mutations takes about 59 minutes on a hosted
 runner's four cores, after a `lake build` of about 15 minutes with a
 warm cache: more than the timeout, so at that rate a shard does not
 finish (the shard count was sized for about 710 mutations; #476).
