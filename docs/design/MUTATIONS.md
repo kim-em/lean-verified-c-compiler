@@ -77,9 +77,10 @@ replaces a short distinctive piece of text in one definition, runs
   locally edited package);
 * `ENVCHANGED`: the build fails inside the named test, but a module
   between the mutated one and the test adds something different to the
-  parser or elaborator than in the baseline, or its code reaches
-  something different, or code it already reached has changed (its
-  hash; `env_recheck`, below);
+  parser or elaborator than in the baseline (an entry or constant added
+  or removed, an import's flags changed), or its code reaches something
+  different, or code it already reached has changed (its hash;
+  `env_recheck`, below);
 * `ENVFAIL`: that check could not be run on the mutant's build;
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below).
@@ -139,9 +140,12 @@ of its own.
 
 `scripts/mutation_env.lean`, run with `lake env lean --run` (`env_report`),
 imports the built modules without running their initializers or
-attribute handlers, once per named test's module (`env_reports`: two
-tests that do not import each other may declare the same name, which
-one environment importing both refuses). It imports a test's whole
+attribute handlers, once per named test's module (`env_reports`; each
+mutation is checked against its own test's report: two tests that do
+not import each other may declare the same name, which one environment
+importing both refuses, and a module's record can differ between two
+tests' reports, since a constant two modules declare alike is taken
+from the first one imported). It imports a test's whole
 closure, as Lean does for a file that is not a `module` file, and so
 refuses a test module that is one (a setup error; none of the
 repository's is): Lean elaborates such a file over only what its
@@ -158,7 +162,8 @@ For every module in the closure it reads:
   `sym` simproc, dsimproc and discharger elaborators), and to the
   `initialize` registrations;
 - its constants whose type is one of those handlers' (a `local` one
-  leaves no exported entry);
+  leaves no exported entry), and which of them are compiled parser code
+  (type `Parser` or `TrailingParser`, not a `ParserDescr`);
 - for each of those constants, each handler an entry names, and each
   initializer (the roots), the modules its code can reach, and a hash of
   every reached constant's name, type and value. Reach follows the
@@ -172,7 +177,12 @@ the repository in the test's import closure that imports M. A mutation
 whose module the test does not import is refused too. So is any mutation
 whose named test's own module declares syntax (an entry or a syntax
 constant): that module fails in a `KILLED` mutant, so its parse cannot be
-checked there. The repository's test-only macros therefore live in
+checked there. So is any mutation whose test's closure holds compiled
+parser code outside Lean's own modules: it runs while the test is
+parsed and can read the environment by a name it holds as data
+(`ctx.env.contains `M.x`), which reach does not follow; `syntax` and
+`macro` declare a `ParserDescr`, which Lean's own code interprets. None
+of the repository's or its packages' modules holds such code. The repository's test-only macros therefore live in
 helper modules the tests import (`VerifiedCC/C/SemTestsVolatileTactics.lean`
 and six others). A root that only quotes syntax
 (`macro "vdecide" : tactic => ...`) reaches its own module, so a
@@ -180,9 +190,11 @@ mutation of that module is refused, and a mutation of another module is
 not.
 
 A `KILLED` mutant counts only if the same report on the mutant's build
-(`env_recheck`, importing the test's imports: the test failed, so it has
-no `.olean`) gives the modules between M and the test the baseline's
-records: imports and their flags, entries, constants, reach and hashes.
+(`env_recheck`, importing the test's imports in its header's order: the
+test failed, so it has no `.olean`) gives the modules between M and the
+test the baseline's records: imports and their flags, entries,
+constants, roots, reach and hashes. Any difference counts, an addition,
+a removal or a changed flag alike.
 The hashes catch a root whose value changes with no reference to M (a
 parser chosen by a tactic reading M's definition). Otherwise the mutant
 is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
@@ -278,7 +290,13 @@ of the library whose source directory holds it must be a prefix of its
 module, whose components must be plain ASCII identifiers, letters,
 digits, `_` and `'`, not starting with a digit: `Smoke-Test.lean` would
 need `«»`, and `Check!.lean`, which Lake would accept, is refused too; a
-library that sets `globs` is refused, none of the repository's does), a mutation of its named test's own file, and a stale
+library that sets `globs` is refused, none of the repository's does;
+only the source directories `.` and `tests/lean` are supported, and a
+file under another library's source directory is refused), or whose
+module's first component is also a package's (`lean --run` finds a
+module's `.olean` by the search-path directory holding its first
+component, so the report could look in the package's), a mutation of
+its named test's own file, and a stale
 hunk in a repository file: one whose text occurs other than exactly
 once, overlapping occurrences counted, or that replaces the empty text
 (exit 2), and so does a named test's earlier ilean or trace that cannot

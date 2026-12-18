@@ -20,10 +20,11 @@ test's module, and reports
   setup error before the mutants run, see hunk_errors, which
   tests/mutation_check_test.py also runs on every mutation);
 * `ENVCHANGED` the build fails inside the named test, but a module
-  between the mutated one and the test adds something else to the
-  parser or elaborator than in the baseline, or its code reaches
-  something else, or code it already reached is now different (its
-  hash; env_recheck);
+  between the mutated one and the test gives the parser or elaborator
+  something else than in the baseline (an entry or constant added or
+  removed, an import's flags changed), or its code reaches something
+  else, or code it already reached is now different (its hash;
+  env_recheck);
 * `ENVFAIL`  that check could not be run on the mutant's build;
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private).
@@ -42,7 +43,8 @@ baseline did, which two checked restrictions keep: a mutation may not
 change its named test's own file (a setup error before the build), and
 no parser, macro, elaborator or initializer that runs while the test is
 built may reach the mutated module, nor may the test's own module
-declare syntax (env_errors, a setup error after the build; env_recheck
+declare syntax, nor may its closure hold compiled parser code outside
+Lean's own modules (env_errors, a setup error after the build; env_recheck
 for each KILLED mutant; and, on the merge path, no line holding
 `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
 `run_tac` is outside this, issue #507).
@@ -6085,11 +6087,13 @@ def run_env(cmd):
 
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
-    (run_env), with TMPDIR set to TMPDIR if given."""
+    (run_env), with TMPDIR set to TMPDIR if given. The output is read as
+    UTF-8, a byte that is not replaced."""
     env = run_env(cmd)
     if tmpdir:
         env = dict(env or os.environ, TMPDIR=tmpdir)
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+                       encoding="utf-8", errors="replace")  # a diagnostic log: an undecodable byte is no failure
     return p.returncode, p.stdout
 
 
@@ -6501,7 +6505,7 @@ def package_root(file):
     """The directory of the package holding FILE (.lake/packages/P), or
     None."""
     parts = file.split("/")
-    return "/".join(parts[:3]) if len(parts) > 3 and parts[1] == "packages" else None
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[:2] == [".lake", "packages"] else None
 
 
 class SourceError(Exception):
@@ -6591,7 +6595,8 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # mutant counts only if those modules' records, with a hash of the code
 # reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
-ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "reach": dict}
+ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
+            "roots": list, "reach": dict}
 # Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
 ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
@@ -6611,7 +6616,9 @@ def env_report(base, modules, mode="test"):
     """ENV_SCRIPT's report on the import closure of MODULES, built in the
     tree BASE: module name to its record (ENV_KEYS). MODE `test` (MODULES
     are test modules; one that is a `module` file is refused) or `imports`
-    (MODULES are a test's imports, for env_recheck). Run with a TMPDIR of
+    (MODULES are a test's imports, for env_recheck, in its header's order,
+    duplicates kept: the order decides which module a constant two
+    modules declare alike is taken from). Run with a TMPDIR of
     its own, removed afterwards (`lean` leaves a file there). Any failure,
     to start it included, is an EnvError."""
     try:
@@ -6622,7 +6629,8 @@ def env_report(base, modules, mode="test"):
         out = os.path.join(tmp, "env.json")
         with ENV_SLOTS:
             try:
-                rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, mode, out] + sorted(set(modules)), base,
+                rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, mode, out]
+                              + (list(modules) if mode == "imports" else sorted(set(modules))), base,
                               tmpdir=tmp)
             except OSError as e:
                 raise EnvError(f"{ENV_SCRIPT} could not be started: {e}")
@@ -6643,14 +6651,23 @@ def env_report(base, modules, mode="test"):
         return isinstance(x, list) and all(isinstance(y, str) for y in x)
     for name, rec in mods.items():
         if not (isinstance(rec, dict) and set(rec) == set(ENV_KEYS)
-                and all(strings(rec[k]) for k in ("imports", "import_flags", "entries", "syntax_constants"))
+                and all(strings(rec[k]) for k in ENV_KEYS if k != "reach")
                 and isinstance(rec["reach"], dict)
                 and all(isinstance(v, dict) and set(v) == {"modules", "hash"} and strings(v["modules"])
                         and isinstance(v["hash"], str) for v in rec["reach"].values())):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} is malformed")
-        if name.split(".")[0] not in ENV_CORE and not set(rec["syntax_constants"]) <= set(rec["reach"]):
+        if len(rec["import_flags"]) != len(rec["imports"]) or not all(
+                f.startswith(i + " ") for i, f in zip(rec["imports"], rec["import_flags"])):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} does not give each import its flags")
+        if not set(rec["parsers"]) <= set(rec["syntax_constants"]) or set(rec["roots"]) != set(rec["reach"]):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
+                           f"with no reach (or a reach of no root)")
+        core = name.split(".")[0] in ENV_CORE
+        if core and (rec["roots"] or rec["parsers"]):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name}, a module of Lean's own, gives it roots")
+        if not core and not set(rec["syntax_constants"]) <= set(rec["roots"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} gives no reach for "
-                           f"{', '.join(sorted(set(rec['syntax_constants']) - set(rec['reach'])))}")
+                           f"{', '.join(sorted(set(rec['syntax_constants']) - set(rec['roots'])))}")
     missing = sorted(({i for rec in mods.values() for i in rec["imports"]}
                       | {m for rec in mods.values() for v in rec["reach"].values() for m in v["modules"]}
                       | set(modules)) - set(mods))
@@ -6660,19 +6677,16 @@ def env_report(base, modules, mode="test"):
 
 
 def env_reports(base, tests):
-    """env_report on each test module of TESTS on its own (two tests that
-    do not import each other may declare the same name, which one
-    environment importing both refuses), at most ENV_SLOTS at once, the
-    records merged: a module's is the same in every report."""
+    """env_report on each test module of TESTS on its own, at most
+    ENV_SLOTS at once: test module to its report. They are kept apart:
+    two tests that do not import each other may declare the same name,
+    which one environment importing both refuses, and a module's record
+    may differ between two tests' reports (a constant two modules declare
+    alike is taken from the first one imported)."""
     tests = sorted(set(tests))
     with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
         futs = [ex.submit(env_report, base, [t]) for t in tests]
-    merged = {}
-    for t, f in zip(tests, futs):
-        for name, rec in f.result().items():  # an EnvError is raised here
-            if merged.setdefault(name, rec) != rec:
-                raise EnvError(f"{ENV_SCRIPT} reports {name} differently for {t} than for another test module")
-    return merged
+    return {t: f.result() for t, f in zip(tests, futs)}  # an EnvError is raised here
 
 
 def source_module(file):
@@ -6709,14 +6723,19 @@ def env_scope(base, mods, mod, test):
     return {mod} | {d for d in env_closure(mods, [test]) if root_module(base, d) and mod in env_closure(mods, [d])}
 
 
-def env_errors(base, mods, muts):
-    """The mutations refused by the baseline's report MODS (env_report on
+def env_errors(base, reps, muts):
+    """The mutations refused by the baseline's reports REPS (env_reports on
     their test modules, in the built tree BASE): a mutated module outside
-    its test's import closure, or one that code in its scope (env_scope:
-    a parser, macro or elaborator, or an initializer) can reach."""
+    its test's import closure; a test whose own module declares syntax;
+    a test whose closure holds compiled parser code outside Lean's own
+    modules (it runs while the test is parsed and can read the mutated
+    module by a name it holds as data, which reach does not follow); or
+    a mutated module that code in its scope (env_scope: a parser, macro
+    or elaborator, or an initializer) can reach."""
     bad = []
     for m in muts:
         mod, test = source_module(m["file"]), module_of(m["test"][0])
+        mods = reps.get(test, {})
         if test not in mods or mod not in env_closure(mods, [test]):
             bad.append(f"{m['id']}: {m['file']} (module {mod}) is not imported by its named test's module {test}")
             continue
@@ -6725,6 +6744,14 @@ def env_errors(base, mods, muts):
             bad.append(f"{m['id']}: its named test's module {test} declares syntax ({own[0]}), which could change in "
                        f"a mutant without being checked (the test's module fails there): move it to a module the test "
                        f"imports")
+            continue
+        parsers = [(d, p) for d in sorted(env_closure(mods, [test])) for p in mods[d]["parsers"]]
+        if parsers:
+            d, p = parsers[0]
+            bad.append(f"{m['id']}: {p}, compiled parser code of {d}, runs while {test} is parsed and could read the "
+                       f"mutated module by name, which the environment check cannot follow"
+                       f"{f' (and {len(parsers) - 1} more)' if len(parsers) > 1 else ''}: declare it with `syntax`, "
+                       f"or name a test that does not import it")
             continue
         hits = [(d, r) for d in sorted(env_scope(base, mods, mod, test))
                 for r, reached in sorted(mods[d]["reach"].items()) if mod in reached["modules"]]
@@ -6737,22 +6764,27 @@ def env_errors(base, mods, muts):
     return bad
 
 
-def env_recheck(scratch, m, mods):
+def env_recheck(scratch, m, reps):
     """For a KILLED mutant (built in SCRATCH), None if the modules between
     its mutated module and its test (env_scope, the test's own excepted:
-    it failed, so it has no .olean) add the same to the parser and the
-    elaborator as in the baseline's report MODS, with the same imports and
-    reach; otherwise the status and the reason."""
+    it failed, so it has no .olean) have the records of the baseline's
+    report on its test (REPS, env_reports): the same imports and flags,
+    entries, constants, roots, reach and hashes; otherwise the status and
+    the reason."""
     mod, test = source_module(m["file"]), module_of(m["test"][0])
+    mods = reps[test]
     scope = sorted(env_scope(scratch, mods, mod, test) - {test})
     try:
         now = env_report(scratch, mods[test]["imports"], mode="imports")
     except EnvError as e:
         return "ENVFAIL", str(e)
-    changed = [d for d in scope if now.get(d) != mods[d]]
+    changed = [(d, [k for k in ENV_KEYS if (now.get(d) or {}).get(k) != mods[d][k]]) for d in scope
+               if now.get(d) != mods[d]]
     if changed:
-        return "ENVCHANGED", (f"{', '.join(changed)} {'adds' if len(changed) == 1 else 'add'} to the parser or "
-                              f"elaborator, or reach{'es' if len(changed) == 1 else ''}, what the baseline's did not")
+        return "ENVCHANGED", ("the records of " + ", ".join(f"{d} ({', '.join(ks) if d in now else 'missing'})"
+                                                         for d, ks in changed)
+                              + " differ from the baseline's: what they give the parser or elaborator, or the code "
+                                "it runs, changed (added, removed or altered)")
     return None
 
 
@@ -6956,6 +6988,10 @@ def test_module_error(tfile, libs):
         return f"the named test file {tfile} gives the module {'.'.join(mod)}, whose components are not all plain " \
                f"identifiers (letters, digits, `_` and `'`, not starting with a digit)"
     src = TESTS_SRC.rstrip("/") if tfile.startswith(TESTS_SRC) else "."
+    other = sorted(d for d, _ in libs if d not in (".", TESTS_SRC.rstrip("/")) and tfile.startswith(d + "/"))
+    if other:
+        return f"the named test file {tfile} is under {other[0]}, a library's source directory: only the " \
+               f"source directories `.` and {TESTS_SRC.rstrip('/')} are supported"
     if not any(d == src and any(r == mod[:len(r)] for r in roots) for d, roots in libs):
         return f"the named test file {tfile} is in no library of lakefile.toml (module {'.'.join(mod)}, source " \
                f"directory {src})"
@@ -7005,6 +7041,18 @@ def setup_errors(base, muts, built):
                        f"{module_of(tfile)}: name the one Lake builds, and remove the other")
         elif libs is not None and test_module_error(tfile, libs):
             bad.append(test_module_error(tfile, libs))
+        else:
+            # `lean --run` (env_report) finds a module's .olean by the
+            # search-path directory holding its first component; one a
+            # package's modules also use may be found in the package's.
+            top = module_of(tfile).split(".")[0]
+            pkgs = os.path.join(base, ".lake", "packages")
+            shared = sorted(p for p in (os.listdir(pkgs) if os.path.isdir(pkgs) else [])
+                            if os.path.exists(os.path.join(pkgs, p, top))
+                            or os.path.exists(os.path.join(pkgs, p, top + ".lean")))
+            if shared:
+                bad.append(f"the named test file {tfile}'s module begins with {top}, as the package {shared[0]}'s "
+                           f"modules do: name a test whose module's first component is the repository's own")
     repo = [m for m in muts if not in_package(m["file"])]
     return bad + hunk_errors(base, repo)
 
@@ -7054,7 +7102,7 @@ def first_errors(out, n=2):
     return ", ".join(errs[:n]) or "(no located error)"
 
 
-def check(base, work, m, keep, full, rng, mods):
+def check(base, work, m, keep, full, rng, reps):
     t0 = time.time()
     scratch = os.path.join(work, m["id"])
     try:
@@ -7070,7 +7118,7 @@ def check(base, work, m, keep, full, rng, mods):
             f.write(out)
         st, info = classify(rng, m, rc, out)
         if st == "KILLED":
-            st, info = env_recheck(scratch, m, mods) or (st, info)
+            st, info = env_recheck(scratch, m, reps) or (st, info)
         if full:
             rc2, out2 = run(["lake", "build"], scratch)
             with open(os.path.join(work, m["id"] + ".full.log"), "w", encoding="utf-8") as f:
@@ -7810,8 +7858,8 @@ def main(argv):
         bad += rbad
         if not bad:
             try:
-                mods = env_reports(base, [module_of(m["test"][0]) for m in muts])
-                bad += env_errors(base, mods, muts)
+                reps = env_reports(base, [module_of(m["test"][0]) for m in muts])
+                bad += env_errors(base, reps, muts)
             except EnvError as e:
                 bad.append(str(e))
         if bad:
@@ -7820,7 +7868,7 @@ def main(argv):
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], mods), muts))
+            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts))
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:

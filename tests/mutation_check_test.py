@@ -378,49 +378,67 @@ try:
         with open(os.path.join(envt, f), "w", encoding="utf-8") as fh:
             fh.write("\n")
 
-    def rec(imports, reach=None, entries=(), consts=(), flags=None):
+    def rec(imports, reach=None, entries=(), consts=(), flags=None, parsers=()):
         """A module's record: REACH maps a root to the modules it reaches (its hash 0)."""
-        return dict(imports=list(imports), import_flags=list(flags if flags is not None else imports),
-                    entries=list(entries), syntax_constants=list(consts),
+        return dict(imports=list(imports), import_flags=list(flags if flags is not None else
+                                                             [f"{i} exported=false all=false meta=false"
+                                                              for i in imports]),
+                    entries=list(entries), syntax_constants=list(consts), parsers=list(parsers),
+                    roots=list(reach or {}),
                     reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
+
+    def errs(rep, muts):
+        """env_errors on REP as the report of each mutation's test."""
+        return mc.env_errors(envt, {mc.module_of(m["test"][0]): rep for m in muts}, muts)
 
     def report(mid_reach=None, m_reach=None, side_reach=None, pkg_reach=None):
         return {"Init": rec([]), "Pkg": rec(["Init"], pkg_reach), "M": rec(["Init", "Pkg"], m_reach),
                 "Mid": rec(["M"], mid_reach), "Side": rec(["Init"], side_reach), "Tst": rec(["Mid", "Side"])}
     em = dict(id="e", file="M.lean", hunks=[], test=("tests/lean/Tst.lean", "t"))
     check("env_errors: no parser, macro or elaborator code reaching the mutated module: not refused",
-          mc.env_errors(envt, report(mid_reach={"mac": ["Mid"]}, side_reach={"s": ["Side", "M"]}), [em]) == [])
-    e = mc.env_errors(envt, report(mid_reach={"Mid.markTac": ["Mid", "M"]}), [em])
+          errs(report(mid_reach={"mac": ["Mid"]}, side_reach={"s": ["Side", "M"]}), [em]) == [])
+    e = errs(report(mid_reach={"Mid.markTac": ["Mid", "M"]}), [em])
     check("env_errors: a parser in a module between the mutated one and the test, whose code reaches the mutated "
           "module (r9's P1-4), is refused, naming both",
           len(e) == 1 and e[0].startswith("e: Mid.markTac, a parser, macro, elaborator or initializer of Mid, can run "
                                           "code of M, the mutated module, while Tst is parsed"))
-    e = mc.env_errors(envt, report(m_reach={"M.mark": ["M"], "M.init": ["M"]}), [em])
+    e = errs(report(m_reach={"M.mark": ["M"], "M.init": ["M"]}), [em])
     check("env_errors: syntax of the mutated module itself is refused (it reaches its own module)",
           len(e) == 1 and "M.init, a parser" in e[0] and "(and 1 more)" in e[0])
-    e = mc.env_errors(envt, dict(report(), Tst=rec(["Mid", "Side"], {"Tst.mac": ["Tst"]}, ["macro k Tst.mac"],
+    e = errs(dict(report(), Tst=rec(["Mid", "Side"], {"Tst.mac": ["Tst"]}, ["macro k Tst.mac"],
                                                      ["Tst.mac"])), [em])
     check("env_errors: a named test's module declaring syntax itself is refused (r10's P1-1 guard), whatever it "
           "reaches", len(e) == 1 and "its named test's module Tst declares syntax" in e[0])
     check("env_errors: a module the mutated one does not reach the test through (Side) is outside the scope",
-          mc.env_errors(envt, report(side_reach={"s": ["M"]}), [em]) == [])
+          errs(report(side_reach={"s": ["M"]}), [em]) == [])
     check("env_scope: the mutated module and the repository's modules between it and the test, the test included "
           "(Pkg, with no source in the tree, and Side, which does not import M, are not)",
           mc.env_scope(envt, report(), "M", "Tst") == {"M", "Mid", "Tst"})
-    e = mc.env_errors(envt, report(), [dict(em, file="Side2.lean")])
+    e = errs(report(), [dict(em, file="Side2.lean")])
     check("env_errors: a mutated module its test does not import is refused",
           e == ["e: Side2.lean (module Side2) is not imported by its named test's module Tst"])
     pk = dict(report(), Pk=rec(["Init"], {"Pk.mac": ["Pk"]}))
     pk["Mid"] = rec(["M", "Pk"])
-    e = mc.env_errors(envt, pk, [dict(em, file=".lake/packages/P/Pk.lean")])
+    e = errs(pk, [dict(em, file=".lake/packages/P/Pk.lean")])
     check("env_errors: syntax of a mutated package module (not the repository's) reaching itself is refused",
           len(e) == 1 and "Pk.mac, a parser, macro, elaborator or initializer of Pk, can run code of Pk" in e[0])
     check("source_module: a package's file is its library's module", mc.source_module(".lake/packages/P/A/B.lean") == "A.B")
+    check("source_module: a repository file under a `packages` directory is the repository's module (r12's P2-4)",
+          mc.source_module("VerifiedCCSpec/packages/P/Semantics.lean") == "VerifiedCCSpec.packages.P.Semantics")
+    for label, where in [("a module between them", "Side"), ("a package's module", "Pkg")]:
+        cp = report()
+        cp[where] = dict(rec(cp[where]["imports"], {f"{where}.p": [where]}, consts=[f"{where}.p"],
+                             parsers=[f"{where}.p"]))
+        e = errs(cp, [em])
+        check(f"env_errors: compiled parser code in {label} of the test's closure, reaching only its own module, is "
+              f"refused (r12's P1-1: it may read the mutated module by name)",
+              len(e) == 1 and f"{where}.p, compiled parser code of {where}, runs while Tst is parsed" in e[0])
 
     saved_er = mc.env_report
     try:
         base_rep = report(mid_reach={"mac": ["Mid"]})
-        seen_env = []
+        base_rep["Tst"] = rec(["Side", "Mid", "Side"])  # the header's order, a duplicate kept (r12's P1-2)
+        seen_env, msgs = [], []
         for label, now, want in [
                 ("the same records", report(mid_reach={"mac": ["Mid"]}), None),
                 ("a module between them reaching M now", report(mid_reach={"mac": ["Mid", "M"]}), "ENVCHANGED"),
@@ -435,16 +453,20 @@ try:
                 ("a reached constant's value changed, no reference (r10's P1-1)",
                  dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
                  "ENVCHANGED")]:
-            mc.env_report = lambda base, mods, mode="test", now=now: seen_env.append((sorted(mods), mode)) or now
-            r = mc.env_recheck(envt, em, base_rep)
+            mc.env_report = lambda base, mods, mode="test", now=now: seen_env.append((list(mods), mode)) or now
+            r = mc.env_recheck(envt, em, {"Tst": base_rep})
+            msgs.append(r and r[1])
             check(f"env_recheck: {label}: {want or 'counts'}", (r and r[0]) == want)
-        check("env_recheck: imports the test's imports (the test failed, so it has no .olean)",
-              seen_env[0] == (["Mid", "Side"], "imports"))
+        check("env_recheck: imports the test's imports in its header's order, duplicates kept (the test failed, so "
+              "it has no .olean; r12's P1-2)", seen_env[0] == (["Side", "Mid", "Side"], "imports"))
+        check("env_recheck: the reason names the module and the fields that differ (r12's P3: a flag-only change)",
+              msgs[4] is not None and "M (import_flags)" in msgs[4] and "added, removed or altered" in msgs[4])
 
         def env_fail(base, mods, mode="test"):
             raise mc.EnvError("no olean")
         mc.env_report = env_fail
-        check("env_recheck: a report that fails is ENVFAIL", mc.env_recheck(envt, em, base_rep) == ("ENVFAIL", "no olean"))
+        check("env_recheck: a report that fails is ENVFAIL",
+              mc.env_recheck(envt, em, {"Tst": base_rep}) == ("ENVFAIL", "no olean"))
     finally:
         mc.env_report = saved_er
 
@@ -464,7 +486,17 @@ try:
                 ("a syntax constant with no reach (r10's P2-6)", json.dumps({"modules": {"X": rec([], consts=["X.p"])}})),
                 ("a reach naming an unknown module (r10's P2-6)",
                  json.dumps({"modules": {"X": rec([], {"X.p": ["Typo"]}, consts=["X.p"])}})),
-                ("the asked module missing", json.dumps({"modules": {}}))]:
+                ("the asked module missing", json.dumps({"modules": {}})),
+                ("an import with no flags (r12's P3)", json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=[]),
+                                                                              "Init": rec([])}})),
+                ("an import's flags naming another module",
+                 json.dumps({"modules": {"X": dict(rec(["Init"]), import_flags=["Std exported=false"]),
+                                         "Init": rec([])}})),
+                ("a root with no reach (r12's P3: a handler an entry names)",
+                 json.dumps({"modules": {"X": dict(rec([]), entries=["parser term X.p false 1000 [p]"], roots=["X.p"])}})),
+                ("a parser that is no syntax constant", json.dumps({"modules": {"X": dict(rec([]), parsers=["X.p"])}})),
+                ("a core module with roots",
+                 json.dumps({"modules": {"X": rec(["Lean.A"]), "Lean.A": rec([], {"Lean.A.p": ["Lean.A"]})}}))]:
             def fake(cmd, cwd, tmpdir=None, text=text):
                 with open(cmd[6], "w", encoding="utf-8") as fh:
                     fh.write(text)
@@ -488,6 +520,18 @@ try:
         check("env_report: runs `lake env lean --run` on the script, its output in a TMPDIR of its own, removed after",
               r == {"X": rec([])} and runs[0][0][:5] == ["lake", "env", "lean", "--run", mc.ENV_SCRIPT]
               and runs[0][0][5] == "test" and runs[0][0][7:] == ["X"] and runs[0][2] and not os.path.exists(runs[0][1]))
+        order = []
+
+        def fake_order(cmd, cwd, tmpdir=None):
+            order.append(cmd[5:6] + cmd[7:])
+            with open(cmd[6], "w", encoding="utf-8") as fh:
+                json.dump({"modules": {"X": rec([]), "A": rec([])}}, fh)
+            return 0, ""
+        mc.run = fake_order
+        mc.env_report(envt, ["X", "A", "X"], mode="imports")
+        mc.env_report(envt, ["X", "A", "X"])
+        check("env_report: a test's imports are passed in their order, duplicates kept (r12's P1-2); test modules "
+              "sorted", order == [["imports", "X", "A", "X"], ["test", "A", "X"]])
         mc.run = lambda cmd, cwd, tmpdir=None: (1, "boom")
         try:
             mc.env_report(envt, ["X"])
@@ -526,16 +570,14 @@ try:
             return 0, ""
         mc.run = per_test
         r = mc.env_reports(envt, ["B", "A", "A"])
-        check("env_reports: one report per test module (r10's P2-3: two tests may declare the same name), merged",
-              sorted(asked) == [["A"], ["B"]] and sorted(r) == ["A", "B", "I", "N"])
+        check("env_reports: one report per test module (r10's P2-3: two tests may declare the same name), kept apart",
+              sorted(asked) == [["A"], ["B"]] and sorted(r) == ["A", "B"] and sorted(r["A"]) == ["A", "I", "N"]
+              and sorted(r["B"]) == ["B", "I"])
         per["B"]["modules"]["I"] = rec(["N"])
         per["B"]["modules"]["N"] = rec([])
-        try:
-            mc.env_reports(envt, ["A", "B"])
-            ok = False
-        except mc.EnvError as e:
-            ok = "reports I differently" in str(e)
-        check("env_reports: a module reported differently by two reports is an EnvError", ok)
+        r = mc.env_reports(envt, ["A", "B"])
+        check("env_reports: a module reported differently for two tests is kept in each (r12's P2-3)",
+              r["A"]["I"] == rec([]) and r["B"]["I"] == rec(["N"]))
         live, peak, lock = [0], [0], threading.Lock()
 
         def slow(cmd, cwd, tmpdir=None):
@@ -600,7 +642,7 @@ try:
             r = mc.check(os.path.join(ckw, "base"), ckw, dict(id="c", file="T/F.lean", hunks=[("f := 1", "f := 2")],
                                                               test=("T/H.lean", "t")), False, False,
                          ((1, 0), (2, 0)), {"rep": 1})
-            check(f"check: {label}: {want}", r[1] == want and (rechecked == [{"rep": 1}]) == want.startswith(("KILLED", "ENV")))
+            check(f"check: {label}: {want}", r[1] == want and rechecked == ([{"rep": 1}] if want != "ELSEWHERE" else []))
     finally:
         mc.run, mc.env_recheck = saved_ck
 
@@ -722,9 +764,9 @@ try:
           and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
           and {k: v for k, v in erep["A"].items() if k != "import_flags"}
-          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], reach={})
+          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], roots=[], reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
-    ea = mc.env_errors(envl, erep, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
+    ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
                                     dict(id="c", file="C.lean", hunks=[], test=("D.lean", "t"))]) if erep else None
     check("mutation_env.lean, env_errors: a mutation of A (r9's P1-4) is refused for B's elaborator, one of C for "
           "its own macro",
@@ -734,7 +776,8 @@ try:
 
     # --- End to end, a real recheck (r10's P1-1 in a module between):
     #     P's parser is chosen by a tactic reading G's `tok`, so its value
-    #     names nothing of G and the baseline accepts a mutation of G; the
+    #     names nothing of G (the baseline refuses it all the same, as
+    #     compiled parser code: r12's P1-1); the
     #     mutant's P (tok false) has another parser, with the same entries
     #     (another precedence), which only the hash shows: the recheck sees
     #     it (ENVCHANGED), while a rebuild of the unchanged G gives the
@@ -781,10 +824,11 @@ try:
             print(e)
         finally:
             mc.run = saved_run2
-    check("end to end: a parser chosen by a tactic reading the mutated module is accepted on the baseline (no "
-          "reference), the same build again counts, and the mutant's other parser (same entries, another value) is "
+    check("end to end: a compiled parser in the test's closure is refused on the baseline (r12's P1-1); the recheck "
+          "of the same build again counts, and of the mutant's other parser (same entries, another value) is "
           "ENVCHANGED",
-          res2 is not None and res2[0] == [] and res2[1] is None and res2[2] is not None and res2[2][0] == "ENVCHANGED"
+          res2 is not None and len(res2[0]) == 1 and "pivotSuffix, compiled parser code of P" in res2[0][0]
+          and res2[1] is None and res2[2] is not None and res2[2][0] == "ENVCHANGED"
           and "P" in res2[2][1])
     # The import flags: `public import K` and `import K` in a `module`
     #     file differ in the report (r10's P1-2: the private one hides K's
@@ -861,7 +905,7 @@ try:
     if built5:
         mc.run = lean_env5
         try:
-            apart5 = sorted(mc.env_reports(env5, ["T1", "T2"]))
+            apart5 = mc.env_reports(env5, ["T1", "T2"])
         except mc.EnvError as e:
             apart5 = str(e)
         try:
@@ -871,7 +915,8 @@ try:
             together5 = str(e)
         mc.run = saved_run5
     check("env_reports: two test modules declaring `t` with different types are reported apart (r11's P2-2), "
-          "one report of both is refused", isinstance(apart5, list) and {"T1", "T2"} <= set(apart5)
+          "one report of both is refused", isinstance(apart5, dict) and sorted(apart5) == ["T1", "T2"]
+          and "T1" in apart5["T1"] and "T2" in apart5["T2"]
           and together5 not in (None, "accepted"))
 
     e2e = os.path.join(work, "e2e")
@@ -1344,8 +1389,8 @@ try:
           and os.path.getsize(os.path.join(hdir, "T", "Z.lean")) == 0)
     check("occurrences: counts overlapping starts", [mc.occurrences(*a) for a in [("aaa", "aa"), ("abab", "ab"), ("x", "y")]]
           == [2, 2, 0])
-    libs = [(".", [["T"], ["Main"]]), ("tests/lean", [["DriverTests"]])]
-    for tf, want in [("T/Smoke-Test.lean", "not all plain identifiers"), ("T/My Test.lean", "not all plain identifiers"),
+    libs = [(".", [["T"], ["Main"]]), ("tests/lean", [["DriverTests"]]), ("fixtures", [["Regression"]])]
+    for tf, want in [("fixtures/Regression/Checks.lean", "only the source directories `.` and tests/lean"),("T/Smoke-Test.lean", "not all plain identifiers"), ("T/My Test.lean", "not all plain identifiers"),
                      ("tests/lean/Smoke.lean", "in no library of lakefile.toml"), ("U/X.lean", "in no library"),
                      ("T/A/B.lean", None), ("tests/lean/DriverTests.lean", None), ("MainX.lean", "in no library")]:
         e = mc.test_module_error(tf, libs)
@@ -1357,6 +1402,17 @@ try:
     e = mc.setup_errors(globt, [dict(id="gl", file="T/F.lean", hunks=[], test=("T/Test.lean", "t"))], built=False)
     check("setup_errors: a library with `globs` (r10's P2-8; none of the repository's has them) is a setup error",
           any("sets `globs`, which this check does not support" in x for x in e))
+    sharet = os.path.join(work, "sharet")
+    os.makedirs(os.path.join(sharet, ".lake", "packages", "Front", "LeanX"), exist_ok=True)
+    os.makedirs(os.path.join(sharet, "LeanX"), exist_ok=True)
+    with open(os.path.join(sharet, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "s"\n[[lean_lib]]\nname = "LeanX"\n')
+    with open(os.path.join(sharet, "LeanX", "Test.lean"), "w", encoding="utf-8") as f:
+        f.write("theorem t : True := trivial\n")
+    e = mc.setup_errors(sharet, [dict(id="sh", file="LeanX/F.lean", hunks=[], test=("LeanX/Test.lean", "t"))],
+                        built=False)
+    check("setup_errors: a named test whose module's first component is also a package's is a setup error "
+          "(r12's P2-6)", any("as the package Front's modules do" in x for x in e))
     libt = os.path.join(work, "libt")
     os.makedirs(libt, exist_ok=True)
     with open(os.path.join(libt, "lakefile.toml"), "w", encoding="utf-8") as f:
@@ -1789,7 +1845,9 @@ try:
         if cmd[:2] == ["lake", "env"]:  # env_report: T.H and T.G import T.F, which imports the package's X
             r = {"X": [], "T.F": ["X"], "T.H": ["T.F"], "T.G": ["T.F"]}
             with open(cmd[6], "w", encoding="utf-8") as f:
-                json.dump({"modules": {m: dict(imports=i, import_flags=i, entries=[], syntax_constants=[],
+                json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false" for x in i], entries=[],
+                                               syntax_constants=[], parsers=[],
+                                               roots=list(stub["reach"].get(m, {})),
                                                reach={k: {"modules": v, "hash": "0"}
                                                       for k, v in stub["reach"].get(m, {}).items()})
                                        for m, i in r.items()}}, f)
@@ -2042,11 +2100,16 @@ try:
         rb_rc, rb_out = None, f"`lake` could not be started: {e}"
     check(f"env_errors: the {len(tmods)} test modules are built, their .olean files in .lake/build"
           f"{'' if rb_rc == 0 else ': ' + rb_out[-2000:]}", rb_rc == 0)
-    try:
-        envrep = mc.env_reports(ROOT, tmods)
-        envbad = mc.env_errors(ROOT, envrep, mc.MUTATIONS)
-    except mc.EnvError as e:
-        envrep, envbad = {}, [str(e)]
+    envrep = {}
+    if rb_rc != 0:  # r12's P3: the modules on disk may be an older build's
+        envbad = ["not checked: the test modules could not be built"]
+    else:
+        try:
+            reps = mc.env_reports(ROOT, tmods)
+            envbad = mc.env_errors(ROOT, reps, mc.MUTATIONS)
+            envrep = {m: r for rep in reps.values() for m, r in rep.items()}
+        except mc.EnvError as e:
+            envbad = [str(e)]
     nroots = sum(len(r["reach"]) for m, r in envrep.items() if mc.root_module(ROOT, m))
     check(f"env_errors: no registered mutation's module is reached by parser, macro, elaborator or initializer "
           f"code between it and its test ({len(mc.MUTATIONS)} mutations, {len(envrep)} modules, {nroots} such "

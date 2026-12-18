@@ -16,14 +16,18 @@ their import closure, an object with
   registrations;
 * `syntax_constants`: its constants whose type is a parser, a macro or an elaborator
   (a `local` one leaves no exported entry, but its constant is still in the module);
-* `reach`: for each of those constants and each declaration an entry names, an object
+* `parsers`: those of them that are compiled parser code (`compiledParserTypes`);
+* `roots`: those constants and the declarations its entries name (none for Lean's own
+  modules);
+* `reach`: for each root, an object
   with `modules`, the modules holding a constant its code can reach, and `hash`, a hash
   of those constants' names, types and values (`reach`).
 
 MODE `test` names test modules, built: it refuses one that is a `module` file, since
 Lean elaborates such a file over only what its imports export, not over the whole
-closure imported here. MODE `imports` names a test's imports (the recheck of a mutant,
-whose test has no `.olean`).
+closure imported here. MODE `imports` names a test's imports, in its header's order (the
+recheck of a mutant, whose test has no `.olean`). The modules are imported in the order
+given.
 
 The environment is imported without `loadExts`, so no module's initializers or
 attribute handlers run here. scripts/mutation_check.py refuses a mutation of a module
@@ -41,6 +45,11 @@ def syntaxTypes : List Name := [
   ``Lean.Elab.Command.InductiveElabDescr, ``Lean.Elab.Tactic.Try.TryTactic,
   ``Lean.Elab.Tactic.Grind.GrindTactic, ``Lean.Elab.Tactic.Grind.SymSimprocElab,
   ``Lean.Elab.Tactic.Grind.SymDischargerElab, ``Lean.Elab.Tactic.Grind.SymDSimprocElab]
+
+/-- Types of compiled parser code (not a `ParserDescr`, which is data Lean's own code
+interprets): such code runs while a later file is parsed and can read the environment by
+a name it holds as data, which `reach` does not follow. -/
+def compiledParserTypes : List Name := [``Lean.Parser.Parser, ``Lean.Parser.TrailingParser]
 
 def behavior : Parser.LeadingIdentBehavior → String
   | .default => "default"
@@ -135,6 +144,8 @@ def main (args : List String) : IO UInt32 := do
       if d.isModule then
         throw (IO.userError s!"the test module {m} is a `module` file: this check imports a test's closure as \
           Lean does for a file that is not one (docs/design/MUTATIONS.md, *How it runs*)")
+  -- In the order given, duplicates kept: the order decides which module a constant
+  -- that two modules declare alike is taken from.
   let env ← importModules (mods.toArray.map fun a => ({ module := a.toName } : Import)) {}
   let mut res : Array (String × Json) := #[]
   for h : i in [0:env.header.moduleNames.size] do
@@ -146,6 +157,8 @@ def main (args : List String) : IO UInt32 := do
     let named := es.filterMap (·.2) |>.filter (!·.isAnonymous)
     let roots := if isCore name then #[] else
       (cs ++ named).foldl (fun (a : Array Name) r => if a.contains r then a else a.push r) #[]
+    let parsers := if isCore name then #[] else d.constants.filterMap fun c =>
+      if compiledParserTypes.contains c.type.getAppFn.constName then some c.name else none
     let rs := roots.map fun r =>
       let (ms, hv) := reach env r
       (r.toString, Json.mkObj [("modules", strs (ms.toList.toArray.map (·.toString))), ("hash", Json.str (toString hv))])
@@ -154,6 +167,8 @@ def main (args : List String) : IO UInt32 := do
       ("import_flags", strs (d.imports.map fun im => s!"{im.module} exported={im.isExported} all={im.importAll} meta={im.isMeta}")),
       ("entries", strs (es.filterMap fun (s, _) => if s.isEmpty then none else some s)),
       ("syntax_constants", strs (cs.map (·.toString))),
+      ("parsers", strs (parsers.map (·.toString))),
+      ("roots", strs (roots.map (·.toString))),
       ("reach", Json.mkObj rs.toList)])
   IO.FS.writeFile out (Json.mkObj [("modules", Json.mkObj res.toList)]).compress
   return 0
