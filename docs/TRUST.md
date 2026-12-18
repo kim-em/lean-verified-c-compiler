@@ -2989,11 +2989,13 @@ recorded here.
   - each nonempty input section a file with records gives to an
     allocated output section is exactly pieces of the checked image's
     units in the model (found by address), one after another, but for
-    call frame information (`.eh_frame`, `.eh_frame_hdr`) in a read-only,
-    non-executable output section, which is opaque foreign bytes as in
-    *Call frame information*: the link places no other bytes of such a file
-    in the image (a partial link with a foreign object, a common
-    symbol alone, are refused), though the file may hold more in
+    an input section `.eh_frame` or `.eh_frame_hdr` in the output
+    section of its name, wholly within a section the image reader keeps
+    and the loader maps neither writable nor executable, which is
+    opaque foreign bytes as in *Call frame information*: the link places
+    no other bytes of such a file in the image (a partial link with a
+    foreign object's bytes outside that exception, a common symbol
+    alone, are refused), though the file may hold more in
     sections the image does not load (debug information, say);
   - each of GCC's four CRT objects gives the link input sections and is
     in it once (by real path); the output `.init` and `.fini` are

@@ -776,11 +776,34 @@ printf '__attribute__((visibility("default"))) int vd(int x) { return x + 1; }\n
 if shared_ok "-fvisibility=hidden, a default export" "$shd/libvd.so" -fPIC -shared -fvisibility=hidden "$shd/vd.c"; then
   pass "shared: -fvisibility=hidden with a default-visibility export links a checked library"
 fi
-# Call frame information is read as foreign bytes, but not in an
-# executable .eh_frame: a partial link adding code there is refused.
+# Call frame information is read as foreign bytes when the loader maps
+# it neither writable nor executable, in a section the image reader
+# keeps; otherwise the provenance check's tiling rule refuses its rows
+# (the refusal names the row and the rule: shtile).
+shtile() { # NAME ROW ARGS...: refused, by the tiling rule, for ROW
+  local name=$1 row=$2; shift 2
+  rm -f "$shd/r.so"
+  if ! scc "$@" -o "$shd/r.so" 2>"$shd/err" && grep -F -- "$row" "$shd/err" | grep -qF "is not exactly the pieces of the lean-cc units" \
+      && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ]; then
+    pass "shared: refused: $name"
+  else fail "shared: $name: $(head -3 "$shd/err")"; fi
+}
+# An executable .eh_frame (code) in a partial link: gcc's link maps it
+# executable (the host control), and lean-cc refuses it.
 printf '\t.section\t.eh_frame,"ax",@progbits\n\tret\n' > "$shd/efx.s"
 as "$shd/efx.s" -o "$shd/efx.o" && ld -r "$shd/d1g.o" "$shd/efx.o" -o "$shd/mixefx.o" 2>/dev/null || fail "shared: ld -r of an executable .eh_frame (test setup)"
-shref "an executable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefx.o'" -shared "$shd/mixefx.o"
+if gcc -shared "$shd/mixefx.o" -o "$shd/hefx.so" 2>/dev/null && readelf -SW "$shd/hefx.so" | grep -E ' \.eh_frame +PROGBITS' | grep -qE ' AX '; then
+  pass "shared: host control: an executable .eh_frame stays executable"
+else fail "shared: host control: an executable .eh_frame is not AX in gcc's link"; fi
+shtile "an executable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefx.o'" -shared "$shd/mixefx.o"
+# -z noseparate-code maps a read-only .eh_frame with the code (R E):
+# the units' call frame information is not exempt there.
+shtile "-z noseparate-code" "the input section .eh_frame of '$shd/d1g.o'" -shared -Wl,-z,noseparate-code "$shd/d1g.o"
+# A read-only note named .eh_frame_hdr, which the image reader drops,
+# kept by --no-eh-frame-hdr in the output .eh_frame_hdr: not exempt.
+printf '\t.section\t.eh_frame_hdr,"a",@note\n\t.long 1, 2, 3\n' > "$shd/ehn.s"
+as "$shd/ehn.s" -o "$shd/ehn.o" && ld -r "$shd/d1g.o" "$shd/ehn.o" -o "$shd/mixehn.o" || fail "shared: ld -r of a note named .eh_frame_hdr (test setup)"
+shtile "a note named .eh_frame_hdr" "the input section .eh_frame_hdr of '$shd/mixehn.o'" -shared -Wl,--no-eh-frame-hdr "$shd/mixehn.o"
 shref "-fuse-ld=gold" "'-fuse-ld=gold' is not supported: a checked shared object is linked by GNU ld (bfd)" -fPIC -shared -fuse-ld=gold "$shd/d1g.c"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
   r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then

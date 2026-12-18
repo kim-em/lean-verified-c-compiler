@@ -334,7 +334,8 @@ def initFiniTargets (f : VerifiedCC.Target.Elf.File) : List (String × Nat) :=
 
 /-- **What a checked shared object is made of** (`link.shared.foreign`,
 milestone 6, PIC PR 6b; docs/design/CODE-MODELS.md, section 10, D1), of
-the image `f` the check passed, its model `L` with our units, and the
+the image `f` the check passed, the sections `raw` its reader keeps
+(`Elf.File.rawSections`), its model `L` with our units, and the
 rows of its link map (`UnitRecord.mapRows`), where `recorded` holds of
 the files with unit records and `crt` of GCC's authenticated CRT objects
 (every other file the driver has refused already). The problems:
@@ -345,14 +346,16 @@ the files with unit records and `crt` of GCC's authenticated CRT objects
   exactly, piece after piece from its first byte to its last: the file
   holds more than its recorded units (a partial link with a foreign
   object, a common symbol), or a partial link of our units with padding
-  between them;
+  between them; but for call frame information (`.eh_frame`,
+  `.eh_frame_hdr`) in a kept section of its name mapped neither writable
+  nor executable, which the image check reads as opaque foreign bytes;
 * an initialiser's or finaliser's target (`initFiniTargets`) is not in a
   nonempty input section of a CRT object placed in an executable output
   section;
 * the output `.init` or `.fini` is not `crti.o`'s part then `crtn.o`'s
   right after it, alone, with `DT_INIT` or `DT_FINI` at its start. -/
-def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Target.Link.Linked)
-    (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : List String :=
+def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (raw : List VerifiedCC.Target.LinkCheck.RawSection)
+    (L : VerifiedCC.Target.Link.Linked) (rows : Array UnitRecord.MapRow) (recorded : String → Bool) (crt : String → Option String) : List String :=
   if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
   -- The allocated output section of a kept row. The map's name of a
   -- short output section is its column, trimmed, so a name ending in a
@@ -393,12 +396,19 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
   -- from the CFI directives the backend emits, and the linker's
   -- `.eh_frame_hdr`) is not one of its pieces: the image check reads it
   -- as opaque foreign bytes (docs/TRUST.md, *Call frame information*),
-  -- here too, in an output section neither writable nor executable.
+  -- here too, when the row lies in a section the image reader keeps
+  -- (`raw`), of the row's name, that the loader maps neither writable
+  -- nor executable. The reader takes the permissions from the segment,
+  -- not the section's flags (with `-z noseparate-code` a read-only
+  -- `.eh_frame` is mapped with the code), and drops a read-only note
+  -- (Codex round 10 on PR #667).
   let unwind (r : UnitRecord.MapRow) : Bool :=
     (r.name == ".eh_frame" || r.name == ".eh_frame_hdr") &&
-      match outSec r with
-      | some s => (s.name == ".eh_frame" || s.name == ".eh_frame_hdr") && !s.write && !s.exec
-      | none => false
+      (match outSec r with
+       | some s => s.name == r.name
+       | none => false) &&
+      raw.any fun s => s.name == r.name && !s.write && !s.exec && !s.nobits &&
+        s.addr ≤ r.addr && r.addr + r.size ≤ s.addr + s.size
   let cover := rows.toList.filterMap fun r =>
     if r.size > 0 && recorded r.owner && (outSec r).isSome && !unwind r && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
       some s!"link.shared.foreign: the input section {r.name} of '{r.owner}', at {VerifiedCC.Target.Elf.hex r.addr} of {r.size} bytes, is not exactly the pieces of the lean-cc units the file records: the file holds more than its units (a partial link with another object, a common symbol), which a checked shared object may not"
@@ -440,7 +450,7 @@ def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List
   | .ok (f, R) =>
     match modelFast f R units foreign sharedEnvRet with
     | .error _ => return ["the image has no model of our units"]
-    | .ok (_, L) => return sharedProvenanceProblems f L rows recorded crt
+    | .ok (_, L) => return sharedProvenanceProblems f R.sections L rows recorded crt
 
 /-- **The units the link discarded** (`--gc-sections`;
 `ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,

@@ -985,11 +985,15 @@ the link map (`link.shared.foreign`):
   model, one after another from its first byte to its last
   (`CheckImage.sharedProvenanceProblems`; the pieces are the checked
   image's, found by address, which the image comparison attributes to
-  their units). The exception is call frame information (`.eh_frame`,
-  and the linker's `.eh_frame_hdr`) in an output section neither
-  writable nor executable: the image check reads it as opaque foreign
-  bytes, a unit's own included (docs/TRUST.md, *Call frame
-  information*). So a partial link (`-r`) of a
+  their units). The exception is an input section `.eh_frame` or
+  `.eh_frame_hdr` (call frame information) in the output section of
+  its name, wholly within a section the image reader keeps and the
+  loader maps neither writable nor executable: the image check reads
+  those bytes as opaque foreign bytes, a unit's own included
+  (docs/TRUST.md, *Call frame information*). So a link with
+  `-z noseparate-code`, which maps `.eh_frame` with the code, is refused
+  for its units' call frame information, and a note named
+  `.eh_frame_hdr` is not exempt. Otherwise a partial link (`-r`) of a
   lean-cc unit with another object's bytes that the link places in the
   image, or with a common symbol's storage, is refused; one whose other
   bytes the link does not place (a unit of typedefs, a section
