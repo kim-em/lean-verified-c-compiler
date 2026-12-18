@@ -60,11 +60,13 @@ inductive EnvOp where
   deriving DecidableEq, Repr
 
 /-- **A snapshot of memory at a return to the environment** (#36's
-snapshot part, decision 61:a): for each address, its byte, or `none`
-for an unmapped one. It is the environment's view of the memory when
-control returns to it, as bytes: `Mem.SnapOK` says how it agrees with
-the units' memory, and on the target it is the machine's data memory
-at the return. -/
+snapshot part, decision 61:a): for each address, a byte or `none`. On
+the target it is the machine's data memory at the return (`X64.byte`,
+`none` for an unmapped address). In the C semantics only the bytes of
+live objects shared with the environment are constrained
+(`Mem.SnapOK`): each is mapped, to its integer value where that is
+defined. Elsewhere a source snapshot may hold any byte or `none`, so
+`none` there is no evidence that the address is unmapped. -/
 abbrev Snapshot := Nat → Option (BitVec 8)
 
 /-- Trace events. `none` values are the results of `void` functions. -/

@@ -152,9 +152,10 @@ def stkReserved : List Frame → Nat → Bool
 
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`,
 as `Cfg.SnapAt`): `s` holds the memory `m` the environment resumes with
-at every byte outside the free stack (below `sp`) and the reserved bytes
-of the suspended frames `stk`, where emission keeps the bytes of `Mx`'s
-memory (`Proof.Emit.WaitAgree`). Elsewhere it may hold anything. -/
+at every byte outside the free stack `[FL.stackLo, sp)` and the reserved
+bytes of the suspended frames `stk`, where emission keeps the bytes of
+`Mx`'s memory (`Proof.Emit.WaitAgree`). There it may agree with `m` or
+not. -/
 def SnapAt (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
   ∀ x, stkReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
 

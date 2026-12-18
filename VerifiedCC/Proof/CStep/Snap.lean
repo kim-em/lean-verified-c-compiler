@@ -15,7 +15,8 @@ invariant (`MInv`: live blocks are placed disjointly), one exists:
 Two live shared objects never hold one address (`sharedAt_unique`), so
 the choice is the object's.
 
-Used by the progress proofs (`C.progress_units`, `Lc`'s) and the tests.
+Used by the C progress proof (`SInvAt.progress`); `Lc`'s progress
+takes its witness from the matching C step.
 -/
 
 namespace VerifiedCC.Proof.CStep
@@ -62,8 +63,7 @@ theorem snapOK_snapOf {m : Mem} (hw : MInv m) : m.SnapOK (snapOf m) := by
     rintro _ _ rfl rfl; rw [hw']; rfl
   exact key _ _ hblk hbase
 
-/-- With no live shared object, every snapshot is one (for the tests'
-small memories). -/
+/-- With no live shared object, every snapshot is one. -/
 theorem snapOK_of_noShared {m : Mem} (h : ∀ x b blk base, ¬ SharedAt m x b blk base) (s : Snapshot) :
     m.SnapOK s :=
   fun x b blk base hs => absurd hs (h x b blk base)

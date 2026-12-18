@@ -580,6 +580,30 @@ theorem not_abiMatch_retOut_snapshot :
   have h0 := congrFun h 0
   revert h0; decide +kernel
 
+/-- The machine data of a return of `1` in `%rax`, with `0x5A` at
+address 16. -/
+def dRax1m : MachineData := { regs := { rax := 1 }, dmem := (∅ : DataMem).insert (16 : BitVec 64) (0x5A : UInt8) }
+
+theorem byte_dRax1m : X64.byte dRax1m.dmem 16 = some 0x5A := by
+  simp [X64.byte, dRax1m]
+
+/-- A mapped nonzero byte is in the matching snapshot. -/
+theorem abiMatch_retOut_byte :
+    AbiMatch X (.retOut (some (.mk 64 1)) (X64.byte dRax1m.dmem)) (.retOut dRax1m) ∧ X64.byte dRax1m.dmem 16 = some 0x5A := by
+  refine ⟨⟨⟨_, rfl, ?_⟩, rfl⟩, byte_dRax1m⟩
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
+  decide
+
+/-- A snapshot with the same addresses mapped and one byte different is
+no match. -/
+theorem not_abiMatch_retOut_value :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun a => if a = 16 then some 0x5B else X64.byte dRax1m.dmem a)
+      (.retOut dRax1m) := by
+  rintro ⟨-, h⟩
+  have h16 := congrFun h 16
+  simp only [ite_true, byte_dRax1m] at h16
+  revert h16; decide
+
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :
     ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by

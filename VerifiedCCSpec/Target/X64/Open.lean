@@ -51,9 +51,10 @@ failure rules), with the boundary steps labelled by `C.Event`.
   is gone.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
-  environment left them. The event carries the data memory at the
-  return (`C.Event.retOut`'s snapshot, which `C.Mem.SnapOK` relates to
-  the source's shared objects).
+  environment left them. The event records the data memory at the
+  return (`byte s.data.dmem`, `C.Event.retOut`'s snapshot); a matching
+  source return's snapshot satisfies `C.Mem.SnapOK`, which relates it
+  to the source's shared objects.
 * **Termination** (`exit`, `abort`): while it has control, the
   environment may end the process (`halted`, final), after its operations
   (the output of flushing the streams, the reads of the buffers it

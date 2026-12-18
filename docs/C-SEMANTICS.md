@@ -5061,7 +5061,9 @@ Returning to the environment converts the value to an ABI value while
 the activation's objects are alive, then frees them, then takes the
 sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
 the address of a local is defined, and the environment receives a
-dangling address.
+dangling address. The return's event carries a snapshot of the memory
+after that closure (`Mem.SnapOK`: the bytes of the live shared objects,
+so a returned `&x` brings `x`'s bytes; #36's snapshot part).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -10630,14 +10632,17 @@ justified*):
    the behaviour the theorems relate ends at the last top-level return
    (`Beh.term`), and they say nothing about the later reads, writes and
    output. Interactions at the top level are covered only when a call
-   in, `exit` or `abort` follows and carries them. What such reads see
-   is constrained, though: a return to the environment carries the
-   memory at the return (`Event.retOut`'s snapshot, `Mem.SnapOK`; #36's
-   snapshot part, decision 61:a). For each byte of a live object shared
-   with the environment, the machine's byte at the return is the
-   source's where that is defined; the target's event carries its whole
-   data memory. Until the environment next acts, its reads see those
-   bytes, though the reads themselves are in no trace. TODO: top-level
+   in, `exit` or `abort` follows and carries them. The memory such
+   reads start from is constrained, though: a return to the environment
+   carries the memory at the return (`Event.retOut`'s snapshot,
+   `Mem.SnapOK`; #36's snapshot part, decision 61:a). For a `retOut`
+   in the matched part of a trace (before any environment violation,
+   `envBad`, after which the theorems relate nothing), each byte of a
+   live object shared with the environment is, in the machine's data
+   memory at the return, the source's byte where that is defined; the
+   target's event carries its whole data memory. That fixes the bytes
+   at the boundary only: what the environment reads afterwards, and
+   anything it writes before reading, is in no trace. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
 11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's

@@ -60,7 +60,11 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
   `store_heap_over_rodata_wrong`;
 * pointer subtraction is the distance from the second operand to the
-  first (`ptrDiff_dist`).
+  first (`ptrDiff_dist`);
+* the snapshot at a return to the environment (`SnapAt`) agrees with
+  the memory outside the free stack `[stackLo, sp)` and the reserved
+  bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
 -/
 
 namespace VerifiedCC.Bridge.FlatTests
@@ -676,5 +680,36 @@ theorem flat_trap {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {stk : List 
     (flatLTS gs FL).step (.run a [] .trap stk m) none .trapped ∧ (flatLTS gs FL).trap .trapped ∧
       ¬ (flatLTS gs FL).final .trapped :=
   ⟨.trap, trivial, fun h => h⟩
+
+
+/-! ### The snapshot at a return (`SnapAt`, #36's snapshot part) -/
+
+/-- A disagreement exactly at `sp`, outside the reserved bytes, is no
+snapshot: the free stack is `[stackLo, sp)`. -/
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (s : C.Snapshot)
+    (hr : stackReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h sp hr (by omega))
+
+/-- Nor is one at a byte below the stack's low end (not free stack,
+though below `sp`). -/
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List FFrame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stackReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h x hr (by omega))
+
+/-- A disagreement just below `sp`, in the free stack, is allowed. -/
+theorem snapAt_free_any (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+  intro x _ hfs
+  by_cases hx : x = sp - 1
+  · exact absurd ⟨by omega, by omega⟩ hfs
+  · simp [hx]
+
+/-- So is one at a reserved byte of a suspended frame. -/
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hx : stackReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+  intro x hr _
+  by_cases h : x = x₀
+  · subst h; rw [hx] at hr; cases hr
+  · simp [h]
 
 end VerifiedCC.Bridge.FlatTests

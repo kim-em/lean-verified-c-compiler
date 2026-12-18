@@ -404,9 +404,10 @@ def EnvSP (FL : FlatLayout) (stk : List FFrame) (sp sp' : Nat) : Prop :=
 
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`):
 `s` holds the memory `m` the environment resumes with at every byte
-outside the free stack (below `sp`, the environment's) and the reserved
-bytes of the suspended frames `stk`. Elsewhere it may hold anything:
-the target's bytes there are not the flat memory's (`Mx.SnapAt`). -/
+outside the free stack `[FL.stackLo, sp)` (the environment's) and the
+reserved bytes of the suspended frames `stk`. There it may agree with
+`m` or not: the target's bytes there need not be the flat memory's
+(`Mx.SnapAt`). -/
 def SnapAt (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
   ∀ x, stackReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
 

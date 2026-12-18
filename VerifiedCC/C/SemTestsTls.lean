@@ -70,9 +70,10 @@ pinned frontend):
   thread (`tls_exit_not_main`), whose instances outlive the return from
   `main` (`main_return_keeps_tls`, also when the return frees an
   automatic object, `main_return_frees_local_keeps_tls`), so that an `atexit` handler reads
-  what `main` left there (`atexit_reads_main_tls`, closed), and the
-  return's snapshot holds their bytes (`main_return_snapshot`,
-  `Mem.SnapOK`); they must be alive (`tls_exit_needs_alive`);
+  what `main` left there (`atexit_reads_main_tls`, closed), and every
+  return's snapshot holds the low byte of the shared instance of `x`
+  (`main_return_snapshot`, `Mem.SnapOK`, at the open `Step`); they must
+  be alive (`tls_exit_needs_alive`);
 * the environment: a thread start is a contract violation
   (`thread_start_bad`, `thread_start_after_ops_bad`,
   `thread_start_not_permitted`, `thread_start_envWrong`,
@@ -1094,10 +1095,10 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : 
       · cases hb; simp [xBlk] at hsh
       · cases hb
 
-/-- **The environment's view at the return is the memory**
-(`Mem.SnapOK`, #36's snapshot part): returning from `main` with the
-main thread's instance of `x` (at 16) shared and holding `3`, every
-return's snapshot maps 16 to `3`. -/
+/-- **The snapshot at the return holds the shared byte** (`Mem.SnapOK`,
+#36's snapshot part): returning from `main` with the main thread's
+instance of `x` (at 16) already shared and holding `3`, every return's
+snapshot maps 16, its low byte, to `3`. -/
 theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : Snapshot) (s' : State)
     (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r sn)) s') : sn 16 = some 3 := by
   cases h with
@@ -1237,8 +1238,9 @@ def xBlk7 : Block := Mem.setBytes xBlk 0 bytes7
 /-- The memory after `x = 7;` (the store, `Mem.Store`). -/
 def mH7 : Mem := mH3.update 0 xBlk7
 
-/-- The bytes of `mH7` as the environment sees them at `main`'s return:
-`x`'s instance (at 16) holds `7`. -/
+/-- A snapshot for `mH7` at `main`'s return (a witness of `Mem.SnapOK`):
+`7` at 16, the low byte of `x`'s instance, and `0` at every other
+address. -/
 def snap7 : Snapshot := fun y => if y = 16 then some 7 else some 0
 
 /-- A call `atexit(&h)` and its successful return, `0` (7.22.4.2p3). -/

@@ -47,7 +47,11 @@ definition is checked here even when it also breaks a proof downstream.
   (a live allocation of the environment is not private to it),
   `retOut_heap` (the environment resumes with the live allocations), `callInt_fault` (a frame below the stack's
   lowest address faults), `edge_simultaneous` (block parameters are
-  assigned simultaneously).
+  assigned simultaneously);
+* the snapshot at a return to the environment (`SnapAt`) agrees with
+  the memory outside the free stack `[stackLo, sp)` and the reserved
+  bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
 -/
 
 namespace VerifiedCC.Backend.X64.Mx.SemTests
@@ -498,5 +502,36 @@ theorem mx_trap {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {stk : List Frame
     (Mx.lts P FL).step (.run a [] .trap stk m) none .trapped ∧ (Mx.lts P FL).trap .trapped ∧
       ¬ (Mx.lts P FL).final .trapped :=
   ⟨.trap, trivial, fun h => h⟩
+
+
+/-! ### The snapshot at a return (`SnapAt`, #36's snapshot part) -/
+
+/-- A disagreement exactly at `sp`, outside the reserved bytes, is no
+snapshot: the free stack is `[stackLo, sp)`. -/
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot)
+    (hr : stkReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h sp hr (by omega))
+
+/-- Nor is one at a byte below the stack's low end (not free stack,
+though below `sp`). -/
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List Frame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stkReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h x hr (by omega))
+
+/-- A disagreement just below `sp`, in the free stack, is allowed. -/
+theorem snapAt_free_any (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+  intro x _ hfs
+  by_cases hx : x = sp - 1
+  · exact absurd ⟨by omega, by omega⟩ hfs
+  · simp [hx]
+
+/-- So is one at a reserved byte of a suspended frame. -/
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List Frame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hx : stkReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+  intro x hr _
+  by_cases h : x = x₀
+  · subst h; rw [hx] at hr; cases hr
+  · simp [h]
 
 end VerifiedCC.Backend.X64.Mx.SemTests

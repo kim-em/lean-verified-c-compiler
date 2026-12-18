@@ -19,7 +19,8 @@ the compiler emits decides them.
   stack arguments and the `va_list` a call may pass.
 * A return (`extRet`, `retOut`) carries the machine data at the return:
   of it, `Abi.AbiMatch` reads the result registers (`%rax`, then `%rdx`,
-  or `%xmm0`).
+  or `%xmm0`), and for `retOut` also the data memory, which the source
+  event's snapshot must be (#36's snapshot part).
 * Every data access of an instruction of our code (`mem`): its address
   and the bytes it read or wrote, taken when that access was made (an
   instruction may make several, as `rep movsb` does).

@@ -1016,12 +1016,15 @@ its boundary assumes of the other code in the process:
   units' exported state, or writing output, for ever after the last
   return) has those operations in no trace, so the theorems say nothing
   about them; the behaviour they relate ends at that return
-  (docs/C-SEMANTICS.md, *Restrictions*, 10). What those reads see is
-  constrained, though: the return carries the data memory at the
-  return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), which the
-  source's return matches only with a snapshot of its own memory
-  (`C.Mem.SnapOK`: each byte of a live shared object, its value where
-  defined; #36's snapshot part, decision 61:a).
+  (docs/C-SEMANTICS.md, *Restrictions*, 10). The memory those reads
+  start from is constrained, though: the return carries the data memory
+  at the return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), and
+  a matched return (one in the part of the trace the theorems relate,
+  before any environment violation) has a source return whose snapshot
+  satisfies `C.Mem.SnapOK` (each byte of a live shared object, its
+  value where defined; #36's snapshot part, decision 61:a). That fixes
+  the bytes at the boundary; later environment activity, reads and
+  writes alike, stays outside the traces.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`; the closed C semantics boots that form and `int

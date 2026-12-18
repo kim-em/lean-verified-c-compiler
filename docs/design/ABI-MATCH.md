@@ -52,6 +52,7 @@ structure ArgState where
 structure RetState where
   rax rdx : BitVec 64
   xmm0 xmm1 : BitVec 128
+  dmem : DataMem            -- the data memory at the return (the snapshot, #36; IMAGE-CHECK.md, PR 1)
 
 inductive Access where
   | read  (addr width : Nat) (bytes : Option (List UInt8))   -- the bytes this access read, when it was made
