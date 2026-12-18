@@ -86,7 +86,7 @@ def pBlk : Block :=
 def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
@@ -209,8 +209,9 @@ def noZeroExit : EnvSpec :=
 undefined, as the explicit call is. -/
 theorem main_ret_pre_ub :
     CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none (.run .wrong log) :=
-  .mainRetUB (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)) (by simp [noZeroExit])
+  .mainRetUB (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit])
 
 /-- ... and it does not terminate normally through that `exit`. -/
 theorem main_ret_pre_checked (s' : CState) :
@@ -524,7 +525,7 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :
@@ -765,8 +766,9 @@ def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
 theorem main_ret_pre_blind :
     ∃ s', CStep L2 unboundSpec (.run (.ret (.int 0) .stop actA [] boundMem) log)
       (some (.extCall "exit" [.mk 32 0])) s' :=
-  ⟨_, .mainRet (r := .mk 32 0) (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb))
+  ⟨_, .mainRet (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, boundMem, Mem.bindExt, Mem.empty] at hb)
     (by simp [unboundSpec, Mem.envView])⟩
 
 end VerifiedCC.C.SemTestsR4

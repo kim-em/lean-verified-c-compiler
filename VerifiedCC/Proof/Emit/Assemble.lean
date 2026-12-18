@@ -112,7 +112,7 @@ def CallBodySim (E : ECtx) : Prop :=
 /-- **Every body position simulates** (`BodySim`): the instructions
 (`simAt_instr_bodyM`), the calls, and the terminators. -/
 theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced E) (hN : SlotsNodup E)
-    (hSW : StoreWritable E) (hC : CallBodySim E) : BodySim E := by
+    (hSW : StoreWritable E) (hlo : E.FL.stackLo = E.I.base.stackLo) (hC : CallBodySim E) : BodySim E := by
   intro s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   subst hcode hterm
   cases hd : b.body.drop k with
@@ -122,7 +122,7 @@ theorem bodySim_of {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPlaced
     cases ht : b.term with
     | jmp e => exact (simAt_jmp_body hP hI hhp hdf hMA hb ht hbody hi.1).toI
     | br w cc x y t f => exact (simAt_br_body hP hI hT hhp hdf hMA hb ht hbody hi.1).toI
-    | ret v => exact (simAt_ret_body hP hhp hdf hMA hi hb ht hbody).toI
+    | ret v => exact (simAt_ret_body hP hlo hhp hdf hMA hi hb ht hbody).toI
     | trap => exact (simAt_trap_body hP hb ht hbody).toI
   | cons i is =>
     by_cases hcall : (∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret
@@ -154,7 +154,7 @@ structure EmitHyps (E : ECtx) : Prop where
 
 theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCont E :=
   entryCont_of_body hP H.term H.paramsFit H.shape
-    (bodySim_of hP H.term H.tramp H.slots H.store H.callBody)
+    (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody)
 
 /-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
 or after a call. -/
@@ -164,7 +164,7 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
   intro s ctl h a code term stk m hi hm
   obtain ⟨hhp, hdf, hMA, l, b, k, hb, hcode, hterm, hk, hpos⟩ := hm
   rcases hpos with hbody | hec
-  · exact bodySim_of hP H.term H.tramp H.slots H.store H.callBody
+  · exact bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody
       s ctl h a code term stk m l b k hb hcode hterm hk hhp hdf hMA hi hbody
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 

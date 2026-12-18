@@ -57,7 +57,11 @@ the volatile accesses (`Abi.AccsMatch`).
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
-  environment left them and the direction flag clear.
+  environment left them and the direction flag clear. The event carries
+  the machine data, the data memory at the return included: the snapshot
+  that `Abi.AbiMatch` matches `C.Event.retOut`'s with, and that a
+  matching source return's `C.Mem.SnapOK` relates to the source's shared
+  objects.
 * **Termination** (`exit`, `abort`): while it has control, the
   environment may end the process (`halted`, final), after its operations
   (the output of flushing the streams, the reads of the buffers it
