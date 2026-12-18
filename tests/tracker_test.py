@@ -4009,6 +4009,8 @@ check("tracker.yml: checkout, every `newer` check and the deploy job's URL use t
           and "          GH_TOKEN: ${{ github.token }}\n" in newer_steps[k][0]
           and "          REPO: ${{ github.repository }}\n" in newer_steps[k][0]
           and len(re.findall(r"(?m)^ +(GH_TOKEN|REPO):", newer_steps[k][0])) == 2
+          # No condition of its own: it runs whenever its job does.
+          and not re.search(r"(?m)^ +if:", newer_steps[k][0])
           for k in ("current", "build", "ready", "deploy") if newer_steps.get(k))
       and re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
                     rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get("build", ""))
@@ -4039,7 +4041,24 @@ check("tracker.yml: a `ready` job checks again after the upload, outside the dep
       # verdict: deploy runs only in the attempt in which ready ran.
       and "      attempt: ${{ github.run_attempt }}\n" in ready_
       and list(job_text) == ["current", "build", "ready", "deploy"])
+
+
+def job_perms(text):
+    """A job's own `permissions:` block, whole: every line after it up to
+    the next line indented no deeper than it that is not blank or a
+    comment (YAML lets a comment sit at any indentation), blank lines and
+    comments left out, each as (scope, level), or the raw line if it is
+    not one."""
+    m = re.search(r"(?m)^    permissions:[ \t]*\n((?:(?:[ \t]*(?:#.*)?|      .*)\n)*)", text)
+    if not m:
+        return []
+    return [(lambda p_: (p_.group(1), p_.group(2)) if p_ else ln.strip())(
+                re.fullmatch(r"      ([a-z-]+): (read|write|none)(?:[ \t]+#.*)?", ln))
+            for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
 deploy_steps = job_text.get("deploy", "")
+perms_deploy_ = job_perms(deploy_steps)
 # The last check is the step immediately before deploy-pages: no other
 # step (configure-pages's API call among them) comes between.
 dsteps_ = re.findall(r"(?m)^      - (.*)$", deploy_steps)
@@ -4050,8 +4069,7 @@ check("tracker.yml: the deploy job checks inside its slot, configure-pages first
       and dsteps_[1] == "id: newer" and dsteps_[2] == "id: deployment"
       and re.search(r"- id: deployment\n\s+if: steps\.newer\.outputs\.publish == 'true'\n\s+"
                     r"uses: actions/deploy-pages@", deploy_steps)
-      and re.search(r"permissions:\n\s+contents: read\n\s+deployments: read\n\s+pages: write\n\s+id-token: write\n",
-                    deploy_steps))
+      and perms_deploy_ == [("contents", "read"), ("deployments", "read"), ("pages", "write"), ("id-token", "write")])
 # The deploy job's environment URL is the record the `newer` check reads
 # the page's revision from: the collected revision, and only when
 # deploy-pages ran (no page URL otherwise: a skipped deploy step leaves a record with an empty URL, a no-op).
@@ -4059,7 +4077,8 @@ check("tracker.yml: the deploy job's environment URL carries the collected revis
       "      url: ${{ steps.deployment.outputs.page_url && format('{0}?revision={1}', "
       "steps.deployment.outputs.page_url, github.event.workflow_run.head_sha || github.sha) || '' }}\n"
       in deploy_steps and len(re.findall(r"(?m)^ +url:", deploy_steps)) == 1
-      and "    environment:\n      name: github-pages\n" in deploy_steps
+      # The URL is a child of the environment mapping, beside its name.
+      and "    environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url" in deploy_steps
       and wf.count("environment=github-pages&per_page=100") == 4)
 
 # The `newer` script itself, run with a stand-in gh that answers each
@@ -4205,13 +4224,16 @@ try:
          [world(head=B_, on_main=None, deps=None, rels={})]),
         ("in the early jobs, an ancestor of main's head, whatever the history", T_, EARLY_,
          [world(deps=None, rels={}), world(rels={A_: "behind"})]),
-        ("an ancestor that follows the page's revision", T_, DEPLOY_, [world()]),
+        ("an ancestor that follows the page's revision (rows after the decisive one unread, even malformed)",
+         T_, DEPLOY_, [world(), deps_([dict(id=7, sha=A_, environment="github-pages"), 22])]),
         ("the page's own revision again (equal, read from the record, not from compare)", T_, DEPLOY_,
          [world(deps=((7, C_, deployed(B_)),), rels={})]),
         ("past no-op successes and the newest record when it is this run's own and unfinished", T_, DEPLOY_,
          [world(deps=((9, C_, SELF_), (8, C_, NOOP_), (6, C_, [st("inactive")] + NOOP_),
                       (5, C_, deployed(A_)))),
-          world(deps=((9, C_, [st("pending", "", RUN_, "10")]), (5, C_, deployed(A_))))]),
+          world(deps=((9, C_, [st("pending", "", RUN_, "10")]), (5, C_, deployed(A_)))),
+          world(deps=((9, C_, [st("queued", "", RUN_, "10")]), (5, C_, deployed(A_)))),
+          world(deps=((9, C_, [st("waiting", "", RUN_, "10")]), (5, C_, deployed(A_))))]),
         ("a real deployment marked inactive since (the status under the inactive one decides)", T_, DEPLOY_,
          [world(deps=((7, C_, [st("inactive"), st("inactive")] + deployed(A_)),))]),
         ("a deployment from before the URL carried the revision (the page URL alone): its sha", T_, DEPLOY_,
@@ -4284,7 +4306,13 @@ try:
           world(deps=((8, C_, [dict(st("in_progress", "", RUN_), state="weird")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("inactive")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, []), (7, C_, deployed(A_)))),
-          world(deps=((8, C_, {"state": "success"}), (7, C_, deployed(A_)))),
+          # A status object, not a list, otherwise a valid success.
+          stat7_(dict(st("success", PAGE_ + "?revision=" + A_),
+                      deployment_url="https://api.github.com/repos/o/r/deployments/7")),
+          # A failure between an inactive status and an older success.
+          world(deps=((8, C_, [st("inactive"), st("failure")] + deployed(D_)), (7, C_, deployed(A_))),
+                rels={A_: "ahead", D_: "ahead"}),
+
           world(deps=((8, C_, [{k_: v_ for k_, v_ in st("success").items() if k_ != "environment_url"}]),
                       (7, C_, deployed(A_)))),
           world(deps=((8, C_, [{k_: v_ for k_, v_ in st("success", PAGE_ + "?revision=" + D_).items()
@@ -4392,22 +4420,8 @@ check("tracker.yml: uses the Pages actions",
 # not blank or a comment (a comment may sit at any indentation).
 top = re.search(r"(?m)^permissions:[ \t]*\n((?:(?:[ \t]*(?:#.*)?| +.*)\n)*)", wf)
 check("tracker.yml: workflow permissions are contents: read only",
-      top and [ln.strip() for ln in top.group(1).splitlines()
+      top and [re.sub(r"[ \t]+#.*", "", ln).strip() for ln in top.group(1).splitlines()
                if ln.strip() and not ln.strip().startswith("#")] == ["contents: read"])
-
-def job_perms(text):
-    """A job's own `permissions:` block, whole: every line after it up to
-    the next line indented no deeper than it that is not blank or a
-    comment (YAML lets a comment sit at any indentation), blank lines and
-    comments left out, each as (scope, level), or the raw line if it is
-    not one."""
-    m = re.search(r"(?m)^    permissions:[ \t]*\n((?:(?:[ \t]*(?:#.*)?|      .*)\n)*)", text)
-    if not m:
-        return []
-    return [(lambda p_: (p_.group(1), p_.group(2)) if p_ else ln.strip())(
-                re.fullmatch(r"      ([a-z-]+): (read|write|none)", ln))
-            for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
-
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
 check("tracker.yml: only the deploy job has permissions of its own (contents and deployments read, pages and "

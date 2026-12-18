@@ -551,8 +551,9 @@ replaced; below).
 The `newer` check reads, through the API (`gh api`), validating in jq,
 before the shell sees them, the answers that decide its verdict (a
 malformed one reads as an API error, and an API error never publishes;
-deployment rows after the first decisive one, and a record's older
-statuses beyond the shape check, are not used):
+deployment rows after the first decisive one are not used, each row being
+checked on its own, and a record's older statuses are not used beyond the
+shape check):
 - `main`'s head (`repos/{owner}/{repo}/git/ref/heads/main`: the ref
   `refs/heads/main`, a commit, a 40-hex SHA). The run's revision equal to
   it publishes, and nothing more is read;
@@ -566,8 +567,11 @@ statuses beyond the shape check, are not used):
   each the newest 100 statuses), newest first: a row must name the
   `github-pages` environment and a 40-hex SHA, and each status its own
   deployment (`deployment_url`). A record is read by its
-  latest status, or, when that is `inactive` (GitHub marks a deployment
-  inactive once a later one succeeds), by its newest status that is not.
+  latest status, or, when that is `inactive` (GitHub can mark an earlier
+  deployment of the environment inactive when a later one succeeds, unless
+  that one was created with `auto_inactive` false), by its newest status
+  that is not: that status decides, and one other than a success makes
+  the revision unknown.
   A success whose environment URL is this repository's page URL with
   `?revision=` and a 40-hex SHA deployed that revision: the deploy job
   sets the URL so, and only when `deploy-pages` ran. A success whose URL
@@ -609,8 +613,9 @@ check runs inside the deploy job, and `deploy-pages` waits for its
 deployment to finish, after which GitHub records the job's success, with
 its URL. So a job that passes the check and deploys R has deployed R
 before any later deploy job starts and makes its own check. The premise
-is that the later job reads that record as final; if it reads it as
-still unfinished (or as anything but a success), the page's revision is
+is that the later job reads that record as final; if its deciding status
+(the latest, past any `inactive` ones) is still unfinished, or anything
+but a success, the page's revision is
 unknown to it, and only `main`'s head publishes. The argument also
 assumes that the deployments list is complete and newest first (GitHub
 lists them by creation, and each deploy job creates its record when it
@@ -652,7 +657,9 @@ no query, so its `sha` is read as its revision; above). A run of a
 version from before the `pages` group (a re-run of an old run, which
 uses the workflow of its own commit) has neither the group nor the final
 check, and could publish an older revision: do not re-run such runs, and
-let any such run already in flight settle before relying on the page.
+let any such run already in flight settle, and with it any Pages
+deployment it started (the Pages deployment status, not only the
+environment job's), before relying on the page.
 
 It restores CI's Lake cache (`.lake` alone: ci.yml caches elan apart, and
 this runner installs elan itself), under CI's key, which names the pinned
