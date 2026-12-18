@@ -250,7 +250,8 @@ def failure_in(lines):
     return any(failure_line(x) for x in lines)
 
 
-# The codes of the driver's own refusals (Driver/Frontend.lean,
+# The codes of the driver's own refusals that say "outside the verified
+# subset" (Driver/Frontend.lean,
 # Driver/CUnit.lean: "lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]";
 # each built by Driver.subsetRefusal, Driver/Refusal.lean, whose codes
 # tests/tracker_test.py checks are these).

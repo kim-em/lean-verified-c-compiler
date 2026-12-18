@@ -6,10 +6,11 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 /-! # The driver's own refusals
 
 Each refusal of the driver's own checks (`Driver/Frontend.lean`,
-`Driver/CUnit.lean`) says that the unit is outside the verified subset,
-and ends in its code, `[driver.CODE]`, which the software tracker
+`Driver/CUnit.lean`) that says the unit is outside the verified subset
+ends in its code, `[driver.CODE]`, which the software tracker
 (`scripts/tracker/collect.py`, `DRIVER_REFUSAL_CODES`) reads to classify
-the refusal. `subsetRefusal` builds every one of them, so none can be
+the refusal (the driver's other refusals, of an option or of a C99
+unit's `<threads.h>`, are not these). `subsetRefusal` builds every one of them, so none can be
 printed without its code (`tests/tracker_test.py` checks that the phrase
 appears in `Driver/` only here). -/
 
@@ -21,19 +22,24 @@ inductive RefusalCode where
   | overflow
   /-- The check for overflowing constant expressions could not be completed. -/
   | overflowCheck
-  /-- A `%` the frontend folded, which the program does not evaluate at run time. -/
+  /-- A `%` or `%=` the program does not evaluate at run time: one the frontend
+  folds in a constant expression, or one in an operand that is never evaluated
+  (C17 6.5.3.4p2). -/
   | foldedRem
   /-- A static initialiser that could convert a pointer to `_Bool`. -/
   | boolInit
   /-- A visibility attribute `Driver.VisAttr` does not admit. -/
   | visibility
-  /-- A hidden name of the C library. -/
+  /-- A hidden name the C library or the toolchain may define
+  (`ImageCheck.libraryName`: reserved names, startup and linker symbols). -/
   | hiddenLibrary
-  /-- An unused system-header definition `Slice.prune` leaves out. -/
+  /-- An unused system-header definition `Slice.prune` leaves out that refers to
+  a name this unit declares hidden and does not define, or that GCC at -O0 may
+  emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
   deriving DecidableEq, Repr
 
-/-- The code as printed, `driver.NAME`. -/
+/-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
 def RefusalCode.name : RefusalCode → String
   | .overflow => "overflow"
   | .overflowCheck => "overflow-check"

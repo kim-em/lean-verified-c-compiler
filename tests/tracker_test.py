@@ -4434,7 +4434,11 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
-      not codeless_ and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
+      not codeless_ and code_names_ == {"overflow": "overflow", "overflowCheck": "overflow-check",
+                                        "foldedRem": "folded-rem", "boolInit": "bool-init",
+                                        "visibility": "visibility", "hiddenLibrary": "hidden-library",
+                                        "hiddenSysdef": "hidden-sysdef"}
+      and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
 ub_rules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]
