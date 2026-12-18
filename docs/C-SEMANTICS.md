@@ -11170,11 +11170,16 @@ behaviour lets the target do anything after the trace prefix of a source
 execution that reaches it, which constrains nothing when the prefix is
 empty (PLAN.md, *Refinement*). An outcome C17 excludes lets a wrong
 result count as correct. Documenting such an
-entry is not enough: the intake keeps its programs out (the slice
-check with the driver's frontend profile, `frontendProfile`, which
-refuses some sources, such as a folded `__atomic_is_lock_free`, before
-the tree the check sees; a client of the tree alone does not get
-those refusals). Entries above
+entry is not enough: the goal is that the intake keeps its programs
+out (the slice check with the driver's frontend profile,
+`frontendProfile`, which refuses some sources, such as a folded
+`__atomic_is_lock_free`, before the tree the check sees; a client of the
+tree alone does not get those refusals). Not all are kept out yet: the
+open exceptions are the entries under *Not yet kept out* below (*Using
+an indeterminate value* among them), and the blocking entries of *The
+profile and its costs*' less-defined table, whose programs stay
+admitted until their refusal PR or semantic fix lands (`c17-129`,
+`c17-143`, `c17-144`, for example). Entries above
 and elsewhere in this document that are less defined than C17 say so in
 a sentence of the form "*Less defined than C17 (clause): kept out by*
 the refusal (its test)", "*blocking*" a named refusal PR or semantic

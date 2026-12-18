@@ -44,8 +44,12 @@ is a later task that builds on this one (section 8).
 
 The C semantics is **exactly as defined as C17, within an explicit
 profile**. An execution of the supported domain that C17 defines stays
-defined (the intake's documented refusals, such as PR 5's atomic
-aggregates, keep the rest out), with one of the
+defined (the goal is that the intake's documented refusals, such as
+PR 5's atomic aggregates, keep the rest out; the open exceptions are
+docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
+indeterminate value* among them, and the blocking rows of its
+less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
+programs stay admitted until their fix lands), with one of the
 outcomes C17 allows where it leaves the result unspecified (a character
 read of unspecified padding gives some byte, never `wrong`). Everything
 C17 leaves undefined, and every choice among unspecified outcomes, is
