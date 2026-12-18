@@ -302,7 +302,7 @@ def fTy : FunType := .mk intTy [intTy] false true
 
 def voidFty : FunType := .mk intTy [] false true
 
-def callF : ExprNode := .call (ex (.var (.global "f"))) #[] voidFty
+def callF : ExprNode := .call (ex (.var (.global "f"))) #[] voidFty false
 
 def unitF : Program where
   target := "x86_64-linux"
@@ -477,7 +477,7 @@ def dangMem : Mem :=
       else if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
     next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy
+def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
 
 /-- After `{ int x; p = &x; }`, `add(p, 1)` passes an indeterminate pointer
 (C11 6.2.4p2): undefined, as at the environment boundary, even though
@@ -655,7 +655,7 @@ def m2 : Mem := (m1.alloc 4 4 []).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesO
 
 /-- `add(40, 2)` written through the typedef `I f(I, I)` that spells the
 definition's type differently (C11 6.2.7: the same type). -/
-def callNodeI : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTyI
+def callNodeI : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTyI false
 
 /-- The positive half of `call_add_silent`: unit 0's call of `add`,
 which unit 1 defines, steps silently into unit 1's body, with the

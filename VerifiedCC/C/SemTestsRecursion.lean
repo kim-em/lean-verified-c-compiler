@@ -42,7 +42,7 @@ def fVar : Ast.Expr := .mk (.var (.global "f")) fnQ .lvalue default
 def fDec : Ast.Expr := .mk (.conv .functionDecay fVar false false) fPtrQ .rvalue default
 
 /-- `f(n + 1u)`. -/
-def callN : ExprNode := .call fDec #[succE] fTy
+def callN : ExprNode := .call fDec #[succE] fTy false
 def callE : Ast.Expr := .mk callN uTy .rvalue default
 
 def pN : Param := ⟨{ name := "n", type := uTy, align := 4, loc := default }, uTy, false, none⟩

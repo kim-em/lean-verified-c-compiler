@@ -58,8 +58,13 @@ instance (signed : Bool) (width : Nat) (x : Int) : Decidable (FitsBits signed wi
 /-! ### Floating builtins -/
 
 /-- The C view's unary operation of a floating builtin: `__builtin_fabs`
-and `__builtin_sqrt`, on `double` (the frontend's only floating builtins
-with a node; it converts the operand to `double`). -/
+and `__builtin_sqrt`, on `double` (for which the frontend converts the
+operand to `double`; `Red.fltBuiltin` steps only a node of type `double`
+on a `double` operand, so `fabsf` and `fabsl`, the `fabs` node at `float`
+and `long double`, have no step once their operand is a value, a `long
+double` of `double`'s format included, and are outside `NodeInSlice`;
+their operand is still evaluated first, and may itself step or be
+undefined). -/
 def fltBuiltinOp : Builtin → Option IEEEFloat.C.UnOp
   | .fabs => some .fabs
   | .sqrt => some .sqrt

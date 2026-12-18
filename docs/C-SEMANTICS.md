@@ -108,7 +108,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `521a0a90` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `f8a2f9da` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -914,11 +914,28 @@ too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
 operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
-(`__builtin_va_arg_pack` and the embedder's) are outside the slice
-(`slice.builtin`), and outside the semantics
-too: `kidsOf` does not unfold them, so their operands are not evaluated
-and an execution that reaches one is stuck, not undefined in an operand
-(`unsupported_builtin_stuck`). The same holds for a byte swap or bit
+(`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`, the
+embedder's other than a `__builtin_alloca` that the embedder declares
+exactly as `allocaDecl` (`IsAlloca`), which has rules of its own,
+`Red.allocaUnfold` and `Step.alloca`, and `__builtin_copysign`, the
+roundings to an integral value and Clang's elementwise minimum and maximum,
+lean-c-frontend#230, #195; the elementwise ones are nodes only with the
+frontend's `Options.elementwiseBuiltins`, which the driver does not set,
+so from the driver a direct call of the undeclared name is the frontend's
+`unsupported.builtin`, another use of the undeclared name, such as
+`sizeof __builtin_elementwise_minimum`, is `expr.undeclared`, and a call
+of one the program declares as a function is an ordinary call) are
+outside the slice (`slice.builtin`), and outside the semantics
+too: `kidsOf` does not unfold them, so their operands are not evaluated.
+At the builtin's own position the execution is stuck, not undefined in an
+operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
+elementwise builtins, `nodes_without_rule_stuck`). An operand of the
+enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
+still be evaluated, and can be undefined: in
+`__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
+indirection is (6.5.3.2p4). One sequenced after it is never reached: in
+`(__builtin_copysign(1.0, 1.0), *(double *)0)` the comma's right operand
+(6.5.17p2) is not, as `kidsOf` exposes only its left operand first. The same holds for a byte swap or bit
 count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
@@ -975,7 +992,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, and the embedder's builtins
+`__builtin_va_arg_pack_len`, and the embedder's builtins other than a
+`__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
+`Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
@@ -1127,8 +1146,10 @@ or from the width of its bit-field. Nothing is stored.
     permitted response is an abort after output alone (`ChkAbort`: the
     diagnostic, whose text and stream are the library's; no memory is
     read or written). It may not diverge (`Contract.diverge`). This
-    constrains the responses only: as for any pending external call, the
-    environment may also stay idle forever (`Step.envIdle`), which is
+    constrains the responses only: as for any pending external call at
+    the head of the waiting stack, the
+    environment may also stay idle forever (`Step.envIdle`; for an `asm`
+    block at the head, `Step.asmIdle`), which is
     not a response, so a trace that is silent after the call remains
     possible. When `os ≥ n`, the size check
     does not fire, and the call has the unchecked function's
@@ -2891,11 +2912,12 @@ values (`frontend_refused`).
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
-`Builtin.sqrt`) are the frontend's only floating builtins with a node.
-The frontend converts the operand to `double`, and the result is a
+`Builtin.sqrt`) are the real floating builtins with a node and a rule,
+`Red.fltBuiltin` (`__builtin_complex` has its own, *Complex types*). For
+them the frontend converts the operand to `double`, and the result is a
 `double`. GCC's manual (*Other Builtins*) gives them the meaning of the
 library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
-`double` operand, `Red.fltBuiltin` gives a result the C view permits
+`double` operand, and with the node at type `double`, `Red.fltBuiltin` gives a result the C view permits
 (`X86Float.C.Double.UnPermitted`, with `fltBuiltinOp`). The NaN and
 signed-zero rules are docs/PROFILE.md's (*NaN results*):
 
@@ -2947,14 +2969,64 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   positive. They are `floatConst` nodes, which `Red.floatConst`
   evaluates. A `__builtin_nan` with a non-empty payload string is
   refused by the frontend.
-- **Refused by the frontend** (`unsupported.builtin`), so they have no
-  rule: `__builtin_sqrtf`, `__builtin_fmin`, `__builtin_fmax` and
-  `__builtin_copysign`. The C view already has their operations
-  (`IEEEFloat.C.BinOp.fmin`, `fmax`, and `copysign`, which is exact), for
-  when the frontend gives them nodes.
-- The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
+- **No node of their own**: `__builtin_sqrtf`, `__builtin_fmin` and
+  `__builtin_fmax`. The frontend refuses a direct call of one of them with
+  no visible declaration (`unsupported.builtin`), and with a visible
+  function prototype elaborates an ordinary call. So they have no rule as
+  builtins. The C view already has their operations
+  (`IEEEFloat.C.UnOp.sqrt`, `IEEEFloat.C.BinOp.fmin`, `fmax`), for when the frontend gives them
+  nodes.
+- **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
+  and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
+  `__builtin_copysign`, `__builtin_copysignf` and `__builtin_copysignl`
+  (`Builtin.copysign`; the library's `copysign`, `copysignf` and
+  `copysignl`, C17 7.12.11.1, called through a declaration, are ordinary
+  calls); the roundings to an integral value, `__builtin_floor`,
+  `__builtin_ceil`, `__builtin_trunc`, `__builtin_round` and
+  `__builtin_rint` with their `f` and `l` forms (`__builtin_floorf`,
+  `__builtin_floorl`, ...; `Builtin.toIntegral`; the library's are C17
+  7.12.9); and Clang's elementwise minimum and maximum,
+  `__builtin_elementwise_minimum`, `__builtin_elementwise_maximum`,
+  `__builtin_elementwise_minimumnum` and `__builtin_elementwise_maximumnum`
+  (`Builtin.elementwise`), which
+  are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
+  only with the frontend's `Options.elementwiseBuiltins`, which the driver
+  does not set (from the driver a direct call of the undeclared name is
+  `unsupported.builtin`, another use of it, such as
+  `(void)&__builtin_elementwise_maximum`, is `expr.undeclared`, and a call
+  of one the program declares as a function is an ordinary call). Where each one
+  gets stuck (outside the semantics, not undefined) differs:
+  - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
+    (`nodes_without_rule_kids`), so the operand is evaluated first, and
+    that evaluation can itself be undefined or stuck, as
+    `__builtin_fabsf(*(float *)0)` is undefined in its operand (C17
+    6.5.3.2p4; `nodes_without_rule_operand_boundary` shows it for any
+    operand redex in the slice with no step, which the null load
+    illustrates). Once the operand is a value, the node is stuck.
+    `Red.fltBuiltin` asks for the node's type to be `double`, so
+    `fabsf` and `fabsl` have no step on any operand value, a `.f64`
+    included. Such a value is a `long double` of `double`'s format
+    (`Target.x86_64_linux_ldbl64`), where `fabsl` of a `.f64` would
+    compute the right value. So the rule is more conservative, not more
+    correct: it is restricted to `double` until a `long double` `fabs` is
+    admitted. They also have no `RedUB` rule of their own, and
+    `NodeInSlice` has `fabs` only at `double` (`fabs_off_double_stuck`,
+    `fabsf_fabsl_stuck`).
+  - The others are stuck as source expressions, at their own position,
+    before any of their operands is evaluated: `kidsOf` does not unfold
+    them, `Plug` reaches nothing inside them, no rule steps them, there
+    is no `RedUB`, and they are not in `NodeInSlice` at any type
+    (`nodes_without_rule_kids`, `nodes_without_rule_stuck`,
+    `nodes_without_rule_operand_boundary`).
+- **The intake** (`Frontend/Slice`, `ExprNode.forbidden?`) refuses
+  `__builtin_fabs`, at every type (`fabsf` and `fabsl` included), and
+  `__builtin_sqrt` under `slice.expr`, and the other nodes without a rule
+  under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
+  builtin-rounding.c, builtin-copysign.c).
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
+  `fabs_off_double_stuck`, `fabsf_fabsl_stuck`, `nodes_without_rule_kids`,
+  `nodes_without_rule_stuck`, `nodes_without_rule_operand_boundary`,
   `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
@@ -5583,8 +5655,11 @@ which is also recorded in the history of the innermost pending frame
 (an external call or an `asm` block), past the frames of internal calls
 above it (an access in a
 callback, or in a function a callback calls, happens during the
-external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
-only the nearest pending call records it, `vol_step_event_nearest`).
+external call or block: `recordEv`; the tests use external calls:
+`vol_step_event` the recording, `vol_step_event_internal` the walk past
+an internal frame, and `vol_step_event_nearest` that only the nearest
+pending frame records it; `asm_record`
+shows `recordEv` giving an event to a block's frame).
 `Red` has no rule for them (`Red.load` and `Red.assign` ask a
 non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 `vol_store_not_silent`).
@@ -5607,12 +5682,21 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   pointing to it cannot write it (`vol_ptr_init_private`,
   `vol_ptr_store_private`, `vol_ptr_load_private`,
   `private_ext_no_write`). The access joins the footprint as a read, for
-  the unsequenced-access checks. A read sees the object's bytes in the
-  modelled memory: the last value stored by the units or by the
-  environment's modelled writes (`EnvOp.write` to a shared object, in
-  its responses during an external call or in the operations of the
-  event that ends its turn at the top level: a call in, `callIn fa args
-  ops`, `exit` or `abort`). Changes outside the modelled steps (6.7.3p7: a
+  the unsequenced-access checks. A read decodes the object's current
+  bytes in the modelled memory, each the last one written there: by the
+  units' stores and initialisations, or by the environment's modelled
+  byte writes (so a write of one byte of an `unsigned int` changes only
+  that byte of the value read). Bytes an `asm` block's start made
+  indeterminate stay so until written (`asmKill`: the bytes a write-only
+  memory output covers that no memory input or read-write memory output
+  covers). The modelled writes are an `EnvOp.write` to a shared object
+  (`Mem.EnvOps`) in its responses during an external call, or in the
+  operations of the event that ends its turn at the top level (a call
+  in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
+  block, a write in the block's own `asmStep` or `asmRet` to memory the
+  block may write (`Mem.AsmOps`: its memory output operands, shared or
+  not, and with `asmMemory` the writable shared objects), since the block's callbacks,
+  `exit` and `abort` carry input and output only (`asmRespOK`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
   handler) are outside the model for now (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md): a program that relies on them has no guarantee about
@@ -6043,7 +6127,8 @@ has), and such a step is made in two parts:
   order C makes the accesses, are pending, before the state `s` the step
   reached. Its events are recorded in `s`'s frames at once, in the same
   order (`evs.foldl recordEv stk`, as `Step.vol` records one), for the
-  contract of a pending external call.
+  contract of the innermost pending external call or `asm` block, if
+  any.
 * **The drain.** `Step.emitCons` makes the next pending event, one per
   step, and `Step.emitNil` resumes `s` once none is left
   (`emit_drain`). These are the only steps of a state with pending
@@ -6060,12 +6145,13 @@ has them in the order the step lists them, which is the order of the
 accesses (the read, then the write). Their recording in the frames is
 made at the step, but no step looks at the frames of `s` before the
 drain ends (the drain's are the only steps of `.emit evs s`), and by
-then the trace has every event. The events are recorded in the
-innermost pending external call's frame (`recordEv`), the history its
-contract sees, in the same order as the trace has them
-(`vol_add_step_trace`). That history is not the global trace: it has
-only the events made during that call, while the trace also has every
-earlier one, those of enclosing calls included.
+then the trace has every event. The events are recorded in the frame
+of the innermost pending external call or `asm` block, if any
+(`evs.foldl recordEv stk`), the history its contract sees, in the same
+order as the trace has them (`vol_add_step_trace`, with an external
+call's frame). That history is not the global trace: it has
+only the events recorded for that frame, while the trace also has every
+earlier one, those of enclosing calls and blocks included.
 
 **Undefined behaviour after some events.** A step that is undefined
 after some of its accesses reaches `.emit evs .wrong`, with the events
@@ -7108,7 +7194,8 @@ is the main thread's instance: an exported thread-local object is
 shared, exposed and revealed at startup as any exported object
 (`ExportReach.sym`; `exported_tls_shared`), and the environment reads and
 writes it with its ordinary operations (`EnvOp.read`, `EnvOp.write`),
-during a call as before. The instance's address is the main thread's: in
+as any shared object (during an external call, during an `asm` block
+that may access it, or in the operations of a top-level response). The instance's address is the main thread's: in
 the loaded image it is inside the static TLS block that the loader places
 next to the thread control block, not at a link-time address. The
 semantics chooses it at run time and asserts nothing more about it:
@@ -7221,11 +7308,14 @@ contains a thread start or the end of the main thread.
 The units are open from the start (PLAN.md, *Open semantics*). While the
 environment has control (`State.wait`), it may:
 
-* return from the innermost pending external call (`extRet v ops`);
+* return from the pending external call at the head of the waiting
+  stack (`extRet v ops`);
 * call any function shared with it (`callIn fa args ops`), by its
   address `fa`, as the ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
-  callback during an external call (`CallInTarget`: the shared live
+  callback during an external call or an `asm` block, from a block only
+  if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is
+  found by address (`CallInTarget`: the shared live
   function block revealed at `fa`; two units' `static` functions of one
   name are two addresses, `callIn_by_address`; for the memory it is
   judged in, see `EnvViolation`, `EnvRespOK` and `Step.callIn`, issue
@@ -7239,7 +7329,8 @@ environment has control (`State.wait`), it may:
   theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
-* compute silently during an external call, for a while or for ever
+* compute silently during an external call at the head of the waiting
+  stack, for a while or for ever
   (`envIdle`), so that a call that never returns is a divergence,
   whatever the call's contract says (`exit_idle_stays`). Computing for
   a while before responding breaks no contract; computing for ever where
@@ -7250,22 +7341,41 @@ environment has control (`State.wait`), it may:
   review). Its behaviour is the silent divergence `Beh.diverge tr`,
   which permits only a target that diverges silently after the same
   trace (`forbidden_idle_immediate_return`, `exit_contract_no_idle`);
-* make operations during an external call and keep control
+* make operations during an external call at the head of the waiting
+  stack and keep control
   (`envStep ops`, an event; the call stays pending), as the call's
   contract allows: a function that writes a byte and then computes for
   ever has the byte in its trace before it diverges
   (`output_then_diverge`; an `envStep` the contract forbids is a
   violation, `envStep_contract_checked`).
 
+When the environment has control with an `asm` block at the head of
+the waiting stack (`State.wait` with a `Frame.asm` first), the block's
+own responses (`asmRet`, which ends it, and `asmStep`, which makes
+operations) take the place of the successful `extRet` and `envStep`,
+and its silent steps (`asmIdle`, and `asmTrap` when its contract allows
+a trap, `AsmContract.trap`) those of `envIdle`; a callback, `exit` or
+`abort` is checked against the block's contract and permissions
+(*Inline assembly*). An `extRet` or `envStep` there is no response to
+a call, and an `asmRet` or `asmStep` with an external call or nothing
+at the head none to a block; which of them are violations and which
+have no step is `EnvViolation`'s and `AsmViolation`'s.
+
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
-environment's state across calls, which the contracts see
-(`Contract.allowed`, `Contract.diverge`), so a completed call (an
+environment's state across calls and blocks, which the rules give the
+contracts (`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
+and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
+obligations no rule checks), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the
 handler; `exit_sees_atexit`, `open_step_logs`, `closed_step_logs`).
 
 Its memory operations (`EnvOp`) are part of its responses, in order, so
-what it observes and changes is in the trace: reads and writes of live
+what it observes and changes is in the trace. Outside an `asm` block's
+own responses (`asmStep`, `asmRet`, whose operations are checked
+against the block's permissions instead, `Mem.AsmOps`: its memory
+operands, and with `asmMemory` also what `Mem.EnvOps` permits;
+*Inline assembly*) they are checked as `Mem.EnvOps` has it: reads and writes of live
 shared objects (writes to writable ones only), allocations of objects of
 its own (shared and exposed from the start; the units reach them only
 through the addresses they are given), and frees of objects it allocated
@@ -7369,8 +7479,11 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
-  call returns `none`. For a return with no pending call, see `RetShape`,
-  `EnvViolation` and `EnvRespOK`.
+  call returns `none`. For a return with no pending external call at the
+  head of the waiting stack (nothing pending, or an `asm` block there,
+  even one above a suspended external call, where `extRet none []` for
+  an `int` call passes the shape check and is a violation), see
+  `RetShape`, `EnvViolation` and `EnvRespOK`.
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
@@ -7738,13 +7851,17 @@ divergence is allowed, `diverge`). A function with no specific contract
 has `Contract.any`, which allows any response and divergence.
 
 **The top-level caller's contract** (`EnvSpec.topLevel`, PR 21's third
-review). While no external call is pending, the environment's responses
+review). While nothing is pending (no external call and no `asm`
+block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
 `EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
-the responses during a call are against the call's `allowed`: a response
-it forbids is the environment's contract violation (`Step.envBad`, to
-`envWrong`, so `Beh.envBad`), never undefined behaviour of the units and
-never a stuck state. The default allows everything, so `EnvSpec.any` is
+the responses during a call are against the call's `allowed` and those
+during a block against the block's: a response
+it forbids is the environment's contract violation (`Step.envBad`, or
+`Step.asmBad` for a block's own `asmStep` or `asmRet`, to `envWrong`, so
+`Beh.envBad`), never undefined behaviour of the units (for which
+responses are violations and which have no step, see `EnvViolation`
+and `AsmViolation`). The default allows everything, so `EnvSpec.any` is
 unchanged. So an exported `int f(int x) { return 1 / x; }` is safe in an
 environment whose top-level caller never passes `0`
 (`SemTestsR5.toplevel_zero_envBad`: the call `f(0)` steps only to
@@ -7856,7 +7973,12 @@ keeps a file-scope `asm` in `Program.fileAsms`
 variables and file-scope `asm`. This section is the semantics
 of that future feature (semantics first). No proof covers it yet: the
 invariants of the existing proofs exclude `asm` states, because the
-units they hold of are in the slice.
+units they hold of are in the slice. For the same reason the
+correctness statements' documentation (`VerifiedCCSpec/Correctness.lean`,
+*What the traces cover* and `SafeAt`) names only external calls where
+this document names a pending external call or `asm` block: compiled
+units have no `asm` frame, so that wording is accurate, and it is to be
+extended when the intake accepts `asm`.
 
 **Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
 `Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each
@@ -8140,12 +8262,17 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   address). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
-  (in a callback) is recorded in that call's history. Only the nearest
+  or another block (in a callback) is recorded in that call's or
+  block's history. Only the nearest
   pending frame records an event: if an external call's callback starts
   block A, and A's callback starts block B, then A's history gets B's
-  start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
-  `callIn` and `retOut` and the volatile accesses made outside B, but
-  not B's operations (`Event.asmStep`, in B's own history only), and the
+  start (`Event.asm`, recorded before B's frame is pushed) and its
+  successful end (`Event.asmRet`, with the operations it carries,
+  recorded after the pop; an end that is undefined, `Step.asmStoreUB` or
+  `Step.asmRetVolUB`, has its event in the trace but updates no frame's
+  history), with the callback's `callIn` and `retOut` and the volatile
+  accesses made outside B, but not B's intermediate `asmStep` events
+  (in B's own history only), and the
   external call's history gets none of them. An external call made in a
   callback is not recorded in the block's history either: neither its
   start (`Event.extCall`, `CallStep.external`) nor its return
@@ -10097,7 +10224,11 @@ rest of the process:
   (`exit_never_returns`);
 * the remaining external functions (the C library) behave as their
   contracts allow, and never violate them; nothing else calls into the
-  units, other than as callbacks during an external call.
+  units, other than as callbacks during an external call or during an
+  `asm` block for which `asmMemory` holds: a callback the open semantics
+  allows (by the call's or block's contract and, for a block, its
+  permissions, `asmRespOK`) is kept, and `CStep.step` drops a call in
+  only with nothing pending, besides every contract violation.
 
 The start state of the closed program is the startup memory with the
 program's arguments (`CState.start m args`); `closedInit` allows every
@@ -10912,9 +11043,12 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops`), `exit` or `abort`; during an external call
-   also `envStep` and `extRet`; in the source, during a pending C `asm`
-   block, also its assembly responses `asmStep` and `asmRet`. With nothing pending
+   (`callIn fa args ops`), `exit` or `abort` (with a C `asm` block at
+   the head of the waiting stack, with input and output only, and a
+   call in only from a block with `asmMemory`, `asmRespOK`); with an external call at the head of the
+   waiting stack also `envStep` and `extRet`; in the source, with a C
+   `asm` block at the head, also its assembly responses `asmStep` and
+   `asmRet`, which carry its memory operations. With nothing pending
    (before the first call in, between top-level calls, after the last
    return) there is no allowed `envStep`, and the state is final
    (`Open.lts`, `C.openLTS`). The source also labels a violation with
@@ -10949,8 +11083,12 @@ justified*):
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`; with an external call pending, `envStep`
-   or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
+   call in, `exit` or `abort`, which with an `asm` block at the head of
+   the waiting stack carry only I/O, a call in then coming only from a
+   block with `asmMemory`; with an
+   external call at the head of the waiting stack, `envStep` or
+   `extRet`; with an `asm` block at the head, its `asmStep` or
+   `asmRet`);
    successful top-level activity that no such event follows is in no
    trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
@@ -11116,8 +11254,9 @@ justified*):
    checklist covers indirect effects too: a helper that touches only the
    foreign component's private state is still observable, and must be
    announced, if that state decides any response the units see (whether
-   or when a pending external call returns, the value it returns, the
-   operations before it, whether it calls back into the units) or the
+   or when a pending external call returns or a pending `asm` block
+   ends, the value or outputs it returns, the operations before it,
+   whether it calls back into the units) or the
    termination of the process. TODO (concurrency milestone): threads, with their own instances
    (`TlsInstance`, `Linked.resolveIn`, `TlsExit`).
 
@@ -11815,9 +11954,7 @@ the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
 them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each),
-`return e;` with a `void` `e` (`[slice.return-void]`; a constraint
-violation in a `void` function, C17 6.8.6.4p1, which the frontend
-refuses), a `__builtin_memcpy` size that converts an integer constant
+a `__builtin_memcpy` size that converts an integer constant
 whose type is not an integer type of the slice, `const` or not (an
 enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
@@ -11843,6 +11980,13 @@ without a layout in the semantics or of size 0, or two register outputs
 whose objects overlap (*Inline assembly*: stuck, not undefined), and
 `asm goto` (refused by the frontend);
 constructs outside the slice.
+
+The slice also refuses `return e;` with a `void` `e` as a raw node
+(`[slice.return-void]`). This one is not in the list above: the
+judgement refuses it too (`StmtWT.retSome` asks a non-`void` return
+type), so the check is defensive. From source the frontend lowers the GNU
+form to `e; return;` and diagnoses the strict form, a constraint
+violation in a `void` function (C17 6.8.6.4p1, `stmt.return-value`).
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are
@@ -13409,7 +13553,8 @@ the event, pointer accesses that expose nothing, misaligned accesses,
 placement-dependent undefined behaviour, indeterminate stores, conflicts
 and the comma's order, initialisation (in list order, and of a whole
 array by `= {}`), the trace of parameter entry, and events in callbacks
-and the functions they call (the nearest pending call only), and the
+and the functions they call (the nearest pending frame only, tested
+with two external calls; a block's frame is the same `recordEv`), and the
 undefined non-volatile access to a volatile object (a read that `Red` would
 make, a write, a character read; not the volatile access, nor the entry
 read of a volatile parameter, an access to a volatile member's bytes but
@@ -13476,7 +13621,9 @@ receives (register and memory operands, a block without operands), its
 precondition, the stores of its register outputs, output values that
 are not of their types, labels, memory permissions with and without
 `"memory"` (callbacks included), input and output, its operations and
-silent steps, the events recorded for a pending call, its contract, and
+silent steps, the events recorded in the block's history (a callback's
+return) and the block's own start in an enclosing external call's,
+the block's contract, and
 undefined behaviour at its start and after its end;
 `SemTestsAsmFrontend.lean` checks the AST the frontend gives a block:
 register and memory operands, read-write outputs, clobbers, basic and

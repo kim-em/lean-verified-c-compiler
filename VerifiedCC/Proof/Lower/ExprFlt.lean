@@ -462,7 +462,7 @@ theorem head_fneg {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hka : C.arithFltOf L.target ak = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl (fun ρ' m' hi => step_fneg hka hcu (hb.2.2 _ rfl) hi) (rb_temp (by omega)) (by omega)
     (step_fneg_stuck hn hka hcu)
@@ -476,7 +476,7 @@ theorem head_farith {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
   have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hka : C.arithFltOf L.target ak = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl
     (fun ρ' m' hi => step_farith hn hka ho hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
@@ -491,7 +491,7 @@ theorem head_fcmp {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
   have hca := MRAt.catchUp (m := m) hA ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hck : C.cmpFltOf L.target ck = some f := by rw [hA.LT, ← hA.T]; exact hk
   exact HeadOKAt.instr rfl
     (fun ρ' m' hi => step_fcmp hn hck hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
@@ -505,7 +505,7 @@ theorem head_fltConv {cf fe : Bool} {ck e ty k n v n₁ t st}
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
-  have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+  have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hs' : styOf? L.target ty.ty true = some t := by rw [hA.LT, ← hA.T]; exact hs
   cases hst with
   | itof =>
