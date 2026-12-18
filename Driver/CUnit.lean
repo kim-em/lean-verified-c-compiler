@@ -141,10 +141,24 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
       o.pieLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, with the driver options `o` (`compileCSrc`), or say why it
-cannot be. -/
-def compileC (path : String) (o : Options := {}) : IO (Except String Backend.X64.Obj) :=
-  return (← compileCSrc path o).map (·.2)
+pipeline, with the driver options `o` (`frontendOptions`,
+`frontendSlice`, then `emitText`, as `compileCSrc` but for its text): on
+success, the object and its assembly text as `emitText` returns it,
+which the driver emits before the unit record's note (issue #110);
+otherwise why it cannot be. It is the text to which `-S` and `-c`
+append the note, before `-S` writes it and `-c` assembles it, for a compile of the one
+unit with the options `o`, and the unit's own tag, not one `uniqueTag`
+gives a repeated input (Codex round 9 on PR #206), for the same
+elaborated program: each command elaborates the file afresh, so a unit
+whose text depends on the translation (`__TIME__`, C17 6.10.8.1p1) can
+differ between two (Codex round 45 on PR #206). -/
+def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X64.Obj × String)) := do
+  let fo ← match frontendOptions o with
+    | .ok fo => pure fo
+    | .error e => return .error e
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
+  | .error e => return .error e
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) VerifiedCC.C.Profile.base o.pieLevel p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 

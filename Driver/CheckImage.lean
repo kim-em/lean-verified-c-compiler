@@ -296,11 +296,14 @@ def emitC (hostPieLevel : Options → IO Nat)
     | .error e => return ← fail e
   let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
   match ← CUnit.compileC path o with
-  | .ok o =>
+  | .ok (_, s) =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
-    -- review).
-    (match out with | some f => if f == "-" then CUnit.writeStdoutChecked o.asm.print.toUTF8 else CUnit.writeFileChecked f o.asm.print.toUTF8
-                    | none => CUnit.writeStdoutChecked o.asm.print.toUTF8)
+    -- review). The text is `emitText`'s, which `-S` writes followed by
+    -- the unit's record note (`.note.vcc.unit`; #110): this output has no
+    -- note, so an object assembled from it carries no record for a
+    -- separate link's replay. Written checked (#385, a2).
+    (match out with | some f => if f == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked f s.toUTF8
+                    | none => CUnit.writeStdoutChecked s.toUTF8)
     return 0
   | .error e => fail e
 
