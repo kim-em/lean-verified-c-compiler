@@ -6392,7 +6392,8 @@ obligation is satisfied or vacuous there and dropping the premise
 changes no conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the three `cs-minv-`
-mutations, `VerifiedCC/C/SemTestsMInv.lean`) that shows the bug: a rejection (a
+mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
+in `VerifiedCC/Proof/CallSpec/EnvClosed.lean`, a proof there) that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
 stuck at a pragma (`q_stuck_rejected`), a return breaking
 an invariant, a trap, a process end, a diverging loop, an invariant the
@@ -6485,7 +6486,7 @@ its own fixture and mutant in #519.
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
-| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: without the depth guard, every `retOut` that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (the case `h_keeps_of` exercises); an `extRet` stays outside | C/SemTestsCallSpec `h_keeps_of` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: without the depth guard, every `retOut` that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (`h_keeps_of`, the kill site, excludes it by the depth guard; `h_keeps_flag`'s second call of `h` is that scenario); an `extRet` stays outside | C/SemTestsCallSpec `h_keeps_of` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |

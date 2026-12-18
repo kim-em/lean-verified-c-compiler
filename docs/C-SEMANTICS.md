@@ -98,6 +98,7 @@ summarised here, not re-argued.
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
+| `SemTestsCallSpecInv.lean` | function specifications from the invariant proofs: `CImplements` from `CallInTotal` alone, and startups establishing `Mem.EnvClosed` |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -7805,9 +7806,10 @@ keeps a file-scope `asm` in `Program.fileAsms`
 (`frontend_file_asm`). The compiler's intake still refuses every `asm`
 (`slice.asm`, `Frontend/Slice.lean`), together with explicit register
 variables and file-scope `asm`. This section is the semantics
-of that future feature (semantics first). No proof covers it yet: the
-invariants of the existing proofs exclude `asm` states, because the
-units they hold of are in the slice.
+of that future feature (semantics first). No compiler-correctness proof
+covers it yet: the invariants of those proofs exclude `asm` states,
+because the units they hold of are in the slice (the function
+specifications' `keepsInv_envClosed` does step through `asm` states).
 
 **Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
 `Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each

@@ -20,8 +20,9 @@ specifications*).
   `KeepsInv`;
 * `lv_envClosed`: a startup of real units (`SemTestsTls.LV`, booting to
   the waiting memory `mV`) satisfies the baseline invariant
-  (`envClosed_of_init`), and so do the startups of any units
-  (`StartupEstablishes`).
+  (`envClosed_of_init`);
+* `startup_envClosed`: the `StartupEstablishes` result, that the
+  startups of any units `L` do.
 -/
 
 namespace VerifiedCC.C.SemTestsCallSpecInv

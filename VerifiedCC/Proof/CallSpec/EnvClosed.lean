@@ -136,7 +136,10 @@ theorem envClosed_setInt {m : Mem} {b : BlockId} {blk : Block} {off : Nat} {v : 
   · subst e; simp [Mem.update] at hb₀; subst hb₀; exact h _ blk key hb
   · simp [Mem.update, e] at hb₀; exact h _ _ key hb₀
 
-/-- The blocks an unresolved ambiguous pointer designates. -/
+/-- The block IDs the normalized form of an unresolved ambiguous pointer
+names (`Mem.PtrBlock`; with both candidates dead it names the lower
+one, `Mem.norm`'s structural fallback, though it designates no live
+object: `Mem.Reachable` asks for liveness separately). -/
 theorem ptrBlock_amb {m : Mem} {b₁ b₂ b₀ : BlockId} {i : Nat} (hci : m.choiceOf i = none) :
     Mem.PtrBlock (m.norm (.amb b₁ b₂ i)) b₀ ↔
       (b₀ = b₂ ∧ m.aliveB b₂ = true) ∨ (b₀ = b₁ ∧ (m.aliveB b₁ = true ∨ m.aliveB b₂ = false)) := by
@@ -445,8 +448,9 @@ theorem star_split_last {c c' : State × List Event} {t : List Event} {ev : Even
         exact ⟨d₁, d₂, by simpa using Star.step hs h₁, h₂, h₃⟩
 
 /-- An execution from a waiting state whose trace starts with `ev`:
-silent steps stay at the state, so it is a step of `ev` from it, then
-the rest. -/
+silent steps stay at the state, so it is a state transition of `ev`
+from it (a `Step` under the log `log`), then a continuation witness
+from some `c₁` (whose log the result does not relate to `log`). -/
 theorem star_wait_first {stk : List Frame} {m : Mem} {log : List Event} {c : State × List Event} {ev : Event}
     {t : List Event} (h : Star (openLTS L E) (.wait stk m, log) (ev :: t) c) :
     ∃ c₁, Step L E log (.wait stk m) (some ev) c₁.1 ∧ Star (openLTS L E) c₁ t c := by
@@ -503,8 +507,8 @@ function may break it in between: a pointer-to-integer conversion of a
 private block's address (`Conv.ptrToInt`, `(uintptr_t)&x`; not a
 conversion to `_Bool`, which compares and exposes nothing) exposes the
 block, and a later boundary's closure shares
-it if it is still live (a return frees the callee's own blocks before
-its closure, and the closure skips a block once its lifetime has
+it if it is still live (a return frees the blocks of the activation's scopes,
+`k.scopes`, before its closure, not a block-scope `static`, and the closure skips a block once its lifetime has
 ended). -/
 theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal)
     (ops : List EnvOp) : KeepsInv L E Mem.EnvClosed stk m log fa args ops :=
