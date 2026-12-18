@@ -811,7 +811,10 @@ traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
 ### The linked-image check (`Target/LinkCheck.lean`)
 
 `check L R` compares a produced image `R` (`RawImage`: allocated
-sections with their flags and bytes, global and weak symbols) with `L`:
+sections with their flags and bytes, global and weak symbols, and the
+localised definitions of a shared object or a dynamically linked
+executable, and the dynamic definitions and PLT entries the reader adds,
+`Elf.File.rawSymbols`) with `L`:
 no overlapping sections, none writable and executable, no data mapped in
 the code range, each nonempty section inside the hull of its
 `RawSection.kind` (`check` sees no program header, and a page
