@@ -195,23 +195,19 @@ full lift, of which `toImage` needs only the snapshot part.
 - `Open.LinkLoaded`, the loader assumption, which stays trusted.
 
 The guarantee is about the target semantics `Open.lts` as decision 50's
-switchover delivers it (`docs/design/ABI-MATCH.md`, section 3,
-`callIn`), so it carries that model's assumptions of the environment
-(`docs/TRUST.md`, *What the open target semantics assumes of the
-environment*), and they stay trusted. A call in at an address that is
-not a callable definition's (the middle of a function, say) is
-modelled there: it is a matched violation (`EnvViolation`), so entry
-coverage counts it as an `envBad`. A call out of compiled code is
-modelled too (`callOut` in that model, `docs/design/ABI-MATCH.md`), so
-an unmatched `callOut` on a covered prefix is ruled out by the proof,
-not assumed. A return to the innermost return address is the separate
-`retOut` rule, not a `callOut`. A foreign transfer into compiled code is
-modelled only as a `callIn` that satisfies the retained guards
-(`ForeignRet` among them). Any other transfer is outside the model and
-so outside the guarantee. Examples are a foreign sibling call (`jmp
-leaf` to a compiled entry, keeping a compiled caller's return address,
-as GCC emits at `-O2`), a foreign jump to any other compiled address,
-and a `longjmp` past a compiled activation.
+switchover delivers it (`docs/design/ABI-MATCH.md`, section 3), so it
+carries that model's assumptions of the environment (`docs/TRUST.md`,
+*What the open target semantics assumes of the environment*), and they
+stay trusted. Which transfers between compiled and foreign code that
+model represents, as which event (`callIn`, `extRet`, `callOut`,
+`retOut`), and how the source classifies each event (an `envBad`, or no
+source step) are that model's and the C semantics' definitions, not
+this note's (see those rules, and `C.EnvViolation` and `Mem.EnvBadOps`
+for the source). Events that compiled code produces on a covered prefix
+are related by the proof, not assumed. A transfer the model does not
+represent is outside the guarantee. Examples are a foreign sibling
+call (`jmp leaf`) that keeps a compiled caller's return address, which
+GCC emits at `-O2`, and a `longjmp` past a compiled activation.
 
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
