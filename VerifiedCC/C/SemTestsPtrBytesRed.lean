@@ -45,13 +45,18 @@ about the step itself, with every result where it says *every*.
   candidate, either already committed, are not related by the crossed
   rules (`sameObj_crossed_committed_none`).
 * The environment's returns (`OfAbi.ptr`): two returns of `&x`'s address
-  are distinct ambiguities, related by a link; a third, after a use
-  picked `x`, is a fresh one, its own representative with no choice,
-  while the first two still normalise to `&x`, and it can pick `y` on its
-  own (`abi_returns`). The environment's free of `x` after the link
-  keeps the class: unchosen, both normalise to one past `y` and compare
-  there; committed to `x`, they have no step, also with a fresh block at
-  `x`'s old address (`free_upper`).
+  are distinct ambiguities, related by a link; a third, after the class
+  is committed to `x` (by a direct `Mem.commit`, standing for a use: how
+  uses commit is `link_load_then_sub`, `link_sub_then_load`), is a fresh
+  one, its own representative with no choice, while the first two still
+  normalise to `&x`, and a commit of it to `y` leaves them there
+  (`abi_returns`). The environment's free of `x` after the link keeps the
+  class: unchosen, both normalise to one past `y` and compare there
+  (`free_upper`); committed to `x`, they have no step right after the
+  free (`free_other_branches`), nor with a block inserted at `x`'s old
+  address (`free_upper`, a synthetic `Mem.update`, not an allocation);
+  with `y` freed instead they compare at `&x`, and with both freed they
+  have no step (`free_other_branches`).
 -/
 
 namespace VerifiedCC.C.SemTestsPtrBytesRed
@@ -473,14 +478,16 @@ theorem rel_disjoint_none (m m' : Mem) (p q : Ptr) (a b c d i j : Nat) (hp : m.n
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | ptrDiff _ hs => rw [hp, hq] at hs; exact sameObj_disjoint_none _ _ _ _ _ _ _ _ hc hd _ _ _ hs
 
-/-- **Empty provenance, at the consumers**: an operand with empty
-provenance (a reconstruction with no candidate, `Mem.IntToPtr.none`, or
-null, `.addr 0`), against anything, in either order, has no step of `<`
-or `-` (6.3.2.3p3, 6.5.8p5, 6.5.6p9). -/
+/-- No relation has an operand with empty provenance, in either order:
+`Mem.SameObj` has no rule for `.addr`. -/
 theorem sameObj_addr_none (m m' : Mem) (a : BitVec 64) (q : Ptr) (bk : BlockId) (o₁ o₂ : Nat) :
     ¬ Mem.SameObj m (.addr a) q m' bk o₁ o₂ ∧ ¬ Mem.SameObj m q (.addr a) m' bk o₁ o₂ :=
   ⟨fun h => (by cases h), fun h => (by cases h)⟩
 
+/-- **Empty provenance, at the consumers**: an operand with empty
+provenance (a reconstruction with no candidate, `Mem.IntToPtr.none`, or
+null, `.addr 0`), against anything, in either order, has no step of `<`
+or `-` (6.3.2.3p3, 6.5.8p5, 6.5.6p9). -/
 theorem rel_addr_none (m m' : Mem) (a : BitVec 64) (q : Ptr) (r' : RExpr) :
     ¬ Red ctxA (cmpR .lt (.addr a) q) m r' m' ∧ ¬ Red ctxA (cmpR .lt q (.addr a)) m r' m' ∧
       ¬ Red ctxA (subR (.addr a) q) m r' m' ∧ ¬ Red ctxA (subR q (.addr a)) m r' m' := by
@@ -505,10 +512,11 @@ theorem rel_addr_none (m m' : Mem) (a : BitVec 64) (q : Ptr) (r' : RExpr) :
 /-! ### The environment's returns and lifetimes -/
 
 /-- **Two returns of `&x`'s address** from the environment (`OfAbi.ptr`)
-are the ambiguities 0 and 1, which `<` links; a third, after a use of
-the second picked `x`, is the fresh identifier 2, its own representative,
-with no recorded choice, while 0 and 1 still normalise to `&x`; and 2
-can then pick `y` on its own, leaving 0 at `&x`. -/
+are the ambiguities 0 and 1, which `<` links; a third, after the class is
+committed to `x` through the second (a direct `Mem.commit`, standing for
+a use such as a load, `link_load_then_sub`), is the fresh identifier 2,
+its own representative, with no recorded choice, while 0 and 1 still
+normalise to `&x`; and a direct commit of 2 to `y` leaves 0 at `&x`. -/
 theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c : Nat → AByte) :
     OfAbi T cs es (qm true 0 c) (.pointer intTy) (.mk 64 0x1000) (qm true 1 c) (.ptr (.amb 2 0 0)) ∧
       OfAbi T cs es (qm true 1 c) (.pointer intTy) (.mk 64 0x1000) (M2 c) (.ptr (.amb 2 0 1)) ∧
@@ -548,8 +556,10 @@ def ME (c : Nat → AByte) : Mem :=
 The free keeps the class: the two linked, uncommitted pointers then
 normalise to one past `y`, the surviving candidate, and `<` on them is 0
 in `y`. Had a use committed the class to `x`, both normalise to `&x`,
-which is dead, and `<` has no step, also with a fresh block at `x`'s old
-address (block 7: provenance is the block, not the address). -/
+which is dead, and `<` has no step, also with a block at `x`'s old address
+(block 7, inserted by a synthetic `Mem.update`, not by an allocation:
+provenance is the block, not the address). Right after the free, with no
+such block, the same holds: `free_other_branches`. -/
 theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem) :
     Mem.EnvOps A ((ME c).link 0 1) [.free 0x1000] (((ME c).link 0 1).free 0 xE) ∧
       (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 0) = .blk 2 16 ∧

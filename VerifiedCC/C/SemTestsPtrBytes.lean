@@ -66,9 +66,10 @@ need the byte lemmas of the address encoding, out of this file's scope).
   later uses of either pick alike (`boundary_two_loads_ints`,
   `boundary_two_loads_stored`, `boundary_stored_chain` from the read of
   `v[7]` on, `sameObj_distinct_amb`, `link_picks_alike`): these pin the
-  memory premise of `Red.ptrRel` after its operands are evaluated, so
-  `*slot < *slot` is 0 and `p <= p` is 1 there, as under either
-  interpretation of TS 6010 (#440). Two ambiguities that share exactly
+  memory premise of `Red.ptrRel` after its operands are evaluated; the
+  steps, `*slot < *slot` 0 and `p <= p` 1, as under either
+  interpretation of TS 6010, are VerifiedCC/C/SemTestsPtrBytesRed.lean
+  `boundary_rel` (#440). Two ambiguities that share exactly
   one candidate are both in it, in either order, and both record it
   (`sameObj_shared_amb`). With either raw operand of the same two
   candidates already committed, no rule applies
@@ -922,9 +923,12 @@ theorem boundary_load_every (n : Nat) (c : Nat → AByte)
     · exact absurd h₁ (by decide)
 
 /-- Two distinct ambiguities with the same candidates, neither with a
-recorded choice, are in one object at equal offsets under either common
-interpretation, so neither is picked: they are linked (`Mem.SameObj.ambLink`,
-`Mem.link`), and every result is that one. `Red.ptrRel` and `Red.ptrDiff`
+recorded choice, the upper candidate live, are related only by a link at
+equal offsets (`Mem.SameObj.ambLink`, `Mem.link`), and every result is
+that one. With both candidates live, as after normalisation, they are in
+one object at equal offsets under either common interpretation, so
+neither is picked; with the lower dead, normalisation has already made
+both `&b₂`, compared by the block rule. `Red.ptrRel` and `Red.ptrDiff`
 apply `Mem.norm` to their operands first, so this is the case of operands
 that are still distinct unresolved ambiguities after normalisation. -/
 theorem sameObj_distinct_amb (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (hi : m.choiceOf i = none)
@@ -939,9 +943,11 @@ theorem sameObj_distinct_amb (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (hi
   | ambUpLow hac => exact absurd rfl hac
   | ambLowUp hac => exact absurd rfl hac
 
-/-- With one of the two already committed (a raw pointer, before
-normalisation), no rule relates them: a link would make the other inherit
-that choice while the rule reports the upper block. -/
+/-- With one of two distinct identifiers already committed (a raw
+pointer, before normalisation), no rule relates them, in either order:
+`link i j` would make the unresolved `j` inherit `i`'s choice while the
+rule reports the upper block, and `link j i` would make `i` follow `j`'s
+class, discarding `i`'s choice. -/
 theorem sameObj_amb_committed_none (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (s : Bool)
     (hi : m.choiceOf i = some s) (m' : Mem) (b : BlockId) (o₁ o₂ : Nat) :
     ¬ Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m' b o₁ o₂ ∧
@@ -1015,10 +1021,12 @@ theorem link_picks_alike (c : Nat → AByte) :
       ((qm true 2 c).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .amb 2 0 0 := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, qm, Mem.aliveB, xBlk, yBlk]
 
-/-- **`*slot < *slot` at the boundary**: `p` holding the integer bytes of
-`0x1000`. Every load is the ambiguity with the next identifier
-(`boundary_load_every_ints`), and the comparison links them, at equal
-offsets, so `*slot < *slot` is 0 and `*slot <= *slot` is 1 (#440;
+/-- **The memory premise of `*slot < *slot` at the boundary**: `p`
+holding the integer bytes of `0x1000`. The two loads give the
+ambiguities with successive identifiers (`boundary_load_every_ints`),
+`Mem.norm` keeps them, and `Mem.SameObj` relates them only by linking
+them, at equal offsets; the comparison steps themselves, `<` 0 and `<=`
+1, are VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` (#440;
 subtraction only in the semantics: the intake refuses the `int *`
 subtraction by `slice.expr`, and one of variably modified pointers by
 `slice.vla`). -/
@@ -1038,8 +1046,9 @@ theorem boundary_load_every_ints (n : Nat) (b : BlockId) (off : Nat) (m' : Mem) 
       m' = qm true (n + 1) pInts ∧ v = .ptr (.amb 2 0 n) :=
   boundary_load_every n pInts (fun _ h => revealFrags_id h (ints_frags _)) rfl (by decide) b off m' v
 
-/-- **`p <= p` after `v[7] = v[7]` at the boundary**: the same, for the
-bytes the character copy leaves. -/
+/-- **The memory premise of `p <= p` after `v[7] = v[7]` at the
+boundary**: the same, for the bytes the character copy leaves (the
+comparison step: `boundary_rel`). -/
 theorem boundary_two_loads_stored :
     (qm true 0 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 pStored) (.ptr (.amb 2 0 0)) ∧
       (qm true 1 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm true 2 pStored) (.ptr (.amb 2 0 1)) ∧

@@ -10668,11 +10668,12 @@ justified*):
    ambiguous pointers with no common candidate** (`Mem.SameObj`). Kept:
    it is undefined under every disambiguation (TS 6010's user
    disambiguation resolves an ambiguous value by its use, and no
-   interpretation puts the two in one object), and so is a pair sharing a
-   candidate in the same position (`(a, b)` against `(a, c)`, or `(a, c)`
-   against `(b, c)`), which needs a zero-size block that no program the
-   intake accepts reaches (it refuses zero-length arrays, and
-   `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that
+   interpretation puts the two in one object). A pair sharing a candidate
+   in the same position (`(a, b)` against `(a, c)`, or `(a, c)` against
+   `(b, c)`) has a common interpretation (both one past `a`, say), but
+   the model has no rule for it: it needs a zero-size block that no
+   program the intake accepts reaches (the intake refuses zero-length
+   arrays, and `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that
    share a candidate are compared as TS 6010 does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs): with the same two
    candidates, at equal offsets, linked so that later uses pick alike
    (`Mem.SameObj.ambLink`, `Mem.link`), and with exactly one shared,
@@ -11140,8 +11141,10 @@ out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate, which the semantics now
 defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
-refuses the direct forms by `slice.ptr-bytes` until #440 PR 3 lifts
-those refusals; the first, from the environment, has no such refusal.
+refuses the direct union-member reads of pointer storage and the direct
+byte copies into it by `slice.ptr-bytes` until #440 PR 3 lifts those
+refusals (`slice.pun` and `slice.conv` refuse the inline type-changing
+views and the integer-to-pointer conversions, and stay); the first, from the environment, has no such refusal.
 
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
@@ -11243,8 +11246,9 @@ those refusals; the first, from the environment, has no such refusal.
   interpretation of TS 6010's user disambiguation, which the comparison
   does not tell apart, so it picks neither and links the two identifiers
   (`Mem.link`, `Mem.choiceOf`), so that later uses of either pick alike
-  (`boundary_two_loads_ints`, `boundary_load_every_ints`,
-  `sameObj_distinct_amb`, `link_picks_alike`). The same holds of `p <= p`
+  (the steps: VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel`; the
+  loads and the memory premise: `boundary_two_loads_ints`,
+  `boundary_load_every_ints`, `sameObj_distinct_amb`, `link_picks_alike`). The same holds of `p <= p`
   for a pointer one of whose fragments was replaced by an integer byte
   through a converted pointer: after `p = &x` and `v[7] = v[7]` with
   `unsigned char *v = (unsigned char *)&p` at such a boundary, `y`
@@ -11281,15 +11285,20 @@ those refusals; the first, from the environment, has no such refusal.
   (`sameObj_amb_committed_none` for the same candidates,
   `sameObj_crossed_committed_none` for the crossed rules). The rules supply the common block and
   the two offsets at the model's block granularity, which `Red.ptrRel`
-  compares; C17's own condition for subobjects (6.5.8p4–5: two scalar
-  members of one structure `B` share its block, but only member order
-  applies) is `Mem.SameObj`'s existing approximation for block pointers
-  too. Pairs that share a candidate in the same position, `(a, b)`
-  against `(a, c)` or `(a, c)` against `(b, c)`, need a zero-size block,
-  which no program the intake accepts reaches, and stay undefined. *Not less defined than TS 6010's user
+  compares: as the existing block rule compares any two offsets in one
+  storage block (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s`,
+  which C17 6.5.8p5 does not order), the new rules compare offsets in the
+  shared block, the same deliberate *more defined than C17* approximation
+  ([Structures and unions](#c17-14)). Pairs that share a candidate in
+  the same position, `(a, b)` against `(a, c)` or `(a, c)` against
+  `(b, c)`, need a zero-size block, which no program the intake accepts
+  reaches, and have no rule. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined)* since #440 PR 2; the intake still refuses the
-  direct forms by `slice.ptr-bytes` until #440 PR 3. The
+  direct union-member reads of pointer storage and the direct byte copies
+  into it by `slice.ptr-bytes` until #440 PR 3 (the inline type-changing
+  views are `slice.pun`'s, and the integer-to-pointer conversions
+  `slice.conv`'s, which stay). The
   control: two loads of the intact fragments of an ambiguous pointer
   keep that pointer and its identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
   (`whole_amb_control`).

@@ -338,7 +338,8 @@ def norm (m : Mem) : Ptr → Ptr
   | p => p
 
 /-- Record that a use of `p` picked the second block (`second = true`)
-or the first, for `p`'s identifier and every one linked to it. -/
+or the first, for `p`'s identifier and every one linked to it, if its
+class has no recorded choice yet; otherwise the earlier choice stays. -/
 def commit (m : Mem) (p : Ptr) (second : Bool) : Mem :=
   match p with
   | .amb _ _ i => if m.choiceOf i = none then
@@ -537,8 +538,11 @@ pointer into `b₁` is one past the end of `b₁`, with one into `b₂` the
 start of `b₂`: the use tells the candidates apart, and `commit` records
 the pick (TS 6010 user disambiguation). Two copies of one ambiguous value
 are equal whichever is picked. Two distinct unresolved ambiguities with
-the same candidates compare alike under either interpretation, so neither
-is picked, and `link` makes later uses of either pick alike (`ambLink`);
+the same candidates, normalised with both candidates live, compare alike
+under either interpretation, so neither is picked, and `link` makes later
+uses of either pick alike (`ambLink`; the rule itself asks only that the
+upper candidate be live, since normalisation has already turned an
+ambiguity with a dead candidate into a block pointer);
 two that share exactly one candidate `b`, the upper of one and the lower
 of the other, are both in `b`, and both record it (`ambUpLow`,
 `ambLowUp`). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
