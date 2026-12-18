@@ -20,26 +20,33 @@ name another visibility than the one GCC gives a symbol, and a
 it, or sit on a declaration the intake does not look at.
 
 Until the frontend keeps the visibilities it merges, the driver checks
-the unit's tokens (as the frontend lexes the preprocessed unit) in one
-pass, without attributing an attribute to a declarator: that would mean
-repeating the parser's and the elaborator's rules for declarators,
-scopes and assembler names. A visibility attribute is an entry
-`visibility` (or `__visibility__`) of the attribute list of a GNU
-`__attribute__((...))` (`__attribute`), or an entry `gnu::visibility`
-(or `__gnu__::`) of a C23 `[[...]]` (another namespace's, or none, is
-not GCC's, and GCC and the frontend ignore it); an identifier inside an
-entry's argument, or outside every attribute, is none. Its value is its
-argument: adjacent string literals, concatenated, in any number of
-enclosing parentheses (as the frontend's `strOfExpr?` reads it). The
-check (`visAttrsIn`) refuses:
+the unit's tokens in one pass: the tokens the parser reads (the
+preprocessed unit as the frontend lexes it, with the pragmas the parser
+lifts out of the grammar taken out, `Syntax.liftPragmas`), without
+attributing an attribute to a declarator: that would mean repeating the
+parser's and the elaborator's rules for declarators, scopes and
+assembler names. A visibility attribute is an entry `visibility` (or
+`__visibility__`) of the attribute list of a GNU `__attribute__((...))`
+(`__attribute`), or an entry `gnu::visibility` (or `__gnu__::`) of a C23
+`[[...]]` (another namespace's, or none, is not GCC's, and GCC and the
+frontend ignore it); an identifier inside an entry's argument, or
+outside every attribute, is none. Its value is its argument: adjacent
+string literals, concatenated, in any number of enclosing parentheses
+(as the frontend's `strOfExpr?` reads it). The check (`visAttrsIn`) is
+an allowlist; it refuses:
 
-* an attribute where GCC takes it as a type's, which it ignores, and the
-  frontend gives it to the declared entity: a GNU attribute inside a
-  parenthesis or bracket of the code (a parenthesised declarator,
-  `int (__attribute__((visibility("hidden"))) x);`, a parameter list, a
-  cast) or after a `*`, and a C23 attribute anywhere but at the start
-  of a declaration (`int [[gnu::visibility("hidden")]] x;` is in the
-  type position);
+* an attribute outside the positions it admits (`visAttrsOf`): it
+  admits a GNU attribute at file scope, outside every parenthesis and
+  bracket of the code, not after a `*`, not on a tag and not in a
+  `typedef`, and a C23 attribute at file scope at the start of a
+  declaration. So it refuses every position where GCC takes the
+  attribute as a type's and ignores it, while the frontend could give
+  it to the entity (`int (__attribute__((visibility("hidden"))) x);`,
+  `int [[gnu::visibility("hidden")]] x;`), and some where GCC honours
+  it (`int x [[gnu::visibility("hidden")]];`, a block-scope
+  declaration); also one nested in another attribute, a GNU and a C23
+  specifier side by side, and a specifier with a pragma the parser
+  keeps;
 * an attribute with no argument, or an argument that is not one string;
 * a value other than `default` or `hidden` (the visibilities the slice
   admits, decision 4 of #245), wherever it is written, on a declaration
@@ -50,7 +57,8 @@ check (`visAttrsIn`) refuses:
   redeclarations and assembler names.
 
 The first and the last are restrictions, not semantic rules
-(docs/COMPLETENESS.md, *Current behaviour*; ruling 9 of PR #469): `int a
+(docs/COMPLETENESS.md, *Current behaviour*, with GCC's meaning of each
+refused shape; rulings 9 and 10 of PR #469): `int a
 __attribute__((visibility("hidden"))), b
 __attribute__((visibility("default")));` is refused, though GCC
 compiles it, and so is `int x [[gnu::visibility("hidden")]];`. Every
@@ -172,55 +180,134 @@ def qualifier : TokKind → Bool
   | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic => true
   | _ => false
 
-/-- A token after which a C23 attribute specifier starts a declaration
-(or a statement): its attributes appertain to what the declaration
-declares, as GCC's and the frontend's do. -/
-def declStart : Option TokKind → Bool
-  | none | some (.punct .semi) | some (.punct .lbrace) | some (.punct .rbrace) => true
+/-- A tag keyword. -/
+def tagKw : Option TokKind → Bool
+  | some (.kw .struct) | some (.kw .union) | some (.kw .enum) => true
   | _ => false
 
-/-- The visibility attributes of the unit, each with whether its
-position is one the check admits (`false`: refused). Admitted: a GNU
-`__attribute__` outside every parenthesis and bracket of the code (so
-not in a parenthesised declarator, `int (__attribute__((...)) x);`, a
-parameter list or a cast, where GCC takes it as a type's attribute and
-ignores it, while the frontend gives it to the entity) and not after a
-`*` (a pointer type's attribute; qualifiers and other attribute
-specifiers between are looked through); a C23 `[[gnu::...]]` at the
-start of a declaration (`[[gnu::visibility("hidden")]] int x;`), not in
-the type position (`int [[gnu::...]] x;`, which GCC ignores) or after
-a declarator. `[[` opens an attribute only under C23 (`c23`), as the
-frontend's parser reads it. -/
-def visAttrsOf (c23 : Bool) (toks : Array Token) : Array (SrcPos × Option String × Bool) := Id.run do
+/-- An identifier. -/
+def isIdent : Option TokKind → Bool
+  | some (.ident _) => true
+  | _ => false
+
+/-- The outermost brace of the unit's file scope: a tag's member list, an
+initialiser's braces, or a function body. -/
+inductive Brace | tag | init | body
+  deriving BEq, Inhabited
+
+/-- The visibility attributes of the attribute specifiers among the
+tokens from `lo` to `hi` (exclusive), at any depth: those nested in
+another attribute's argument (`aligned(sizeof(int
+__attribute__((visibility("hidden")))))`), all refused. -/
+def nestedVis (c23 : Bool) (toks : Array Token) (lo hi : Nat) : Array (SrcPos × Option String) := Id.run do
   let mut out := #[]
+  for j in [lo:hi] do
+    match kindAt toks j with
+    | some (.kw .attribute) =>
+      if kindAt toks (j + 1) == some (.punct .lparen) then out := out ++ gnuAttrs toks (j + 1)
+    | some (.punct .lbracket) =>
+      if c23 && kindAt toks (j + 1) == some (.punct .lbracket) then out := out ++ c23Attrs toks j
+    | _ => pure ()
+  return out
+
+/-- The visibility attributes of the unit (the tokens the parser reads,
+pragmas lifted), each with whether the check admits it (`false`:
+refused). An allowlist: admitted only
+
+* a GNU `__attribute__` at file scope (outside every brace), outside
+  every parenthesis and bracket of the code (not in a parenthesised
+  declarator, a parameter list, a cast, a `sizeof` or `typeof`), not
+  after a `*` (qualifiers and other attribute specifiers between are
+  looked through), not after a tag keyword, a tag's name or a tag's
+  closing brace, and not in a `typedef` declaration;
+* a C23 `[[gnu::visibility(...)]]` at file scope at the start of a
+  declaration (the unit's start, or after a `;` or a function body;
+  `__extension__`, a positional pragma and other C23 attribute
+  specifiers between are looked through), not in a `typedef`
+  declaration.
+
+Refused besides: an attribute nested in another attribute's argument
+(`nestedVis`), and a GNU specifier and a C23 one adjacent, in either
+order. `[[` opens an attribute only under C23 (`c23`), as the parser
+reads it. -/
+def visAttrsOf (c23 : Bool) (toks : Array Token) : Array (SrcPos × Option String × Bool) := Id.run do
+  let mut out : Array (SrcPos × Option String × Bool) := #[]
   let mut depth := 0
-  -- The last token that is no qualifier and no attribute specifier.
+  -- The last token that is no qualifier, no attribute specifier, no
+  -- `__extension__` and no pragma, and the one before it.
   let mut last : Option TokKind := none
-  -- The last token that is no attribute specifier (for C23 positions).
-  let mut prev : Option TokKind := none
+  let mut last2 : Option TokKind := none
+  -- `last` is a tag's closing brace.
+  let mut afterTag := false
+  -- At the start of a declaration (for C23 attributes).
+  let mut atStart := true
+  -- The open braces; the outermost's kind.
+  let mut braces := 0
+  let mut outer : Brace := .body
+  -- The current file-scope declaration's attributes (indices in `out`),
+  -- and whether it is a `typedef`.
+  let mut decl : Array Nat := #[]
+  let mut typedefDecl := false
+  -- The token before is an attribute specifier: whether GNU, and its
+  -- entries (indices in `out`).
+  let mut adj : Option (Bool × Array Nat) := none
   let mut i := 0
   while i < toks.size do
     let k := toks[i]!.kind
-    match k with
-    | .kw .attribute =>
-      if kindAt toks (i + 1) == some (.punct .lparen) then
-        let ok := depth == 0 && last != some (.punct .star)
-        out := out ++ (gnuAttrs toks (i + 1)).map fun (p, v) => (p, v, ok)
-        i := closeOf toks (i + 1) + 1
-      else
-        i := i + 1
-    | .punct .lbracket =>
-      if c23 && kindAt toks (i + 1) == some (.punct .lbracket) then
-        let ok := depth == 0 && declStart prev
-        out := out ++ (c23Attrs toks i).map fun (p, v) => (p, v, ok)
-        i := closeOf toks i + 1
-      else
-        depth := depth + 1; last := some k; prev := some k; i := i + 1
-    | _ =>
-      if k == .punct .lparen then depth := depth + 1
-      else if (k == .punct .rparen || k == .punct .rbracket) && depth > 0 then depth := depth - 1
-      if !qualifier k then last := some k
-      prev := some k
+    let gnu := k == .kw .attribute && kindAt toks (i + 1) == some (.punct .lparen)
+    let std := c23 && k == .punct .lbracket && kindAt toks (i + 1) == some (.punct .lbracket)
+    if gnu || std then
+      let c := if gnu then closeOf toks (i + 1) else closeOf toks i
+      let here := if gnu then gnuAttrs toks (i + 1) else c23Attrs toks i
+      let ok := braces == 0 && depth == 0 && !typedefDecl &&
+        if gnu then
+          last != some (.punct .star) && !tagKw last && !(isIdent last && tagKw last2) && !afterTag
+        else atStart
+      let start := out.size
+      out := out ++ here.map fun (p, v) => (p, v, ok)
+      let mine := (List.range here.size).toArray.map (start + ·)
+      -- A pragma the parser does not lift, inside the specifier: refused.
+      if (List.range (c - i)).any (fun d => match kindAt toks (i + d) with | some (.pragma _) => true | _ => false) then
+        out := out.push (toks[i]!.pos, none, false)
+      -- Nested attributes: refused.
+      out := out ++ (nestedVis c23 toks (i + 1) c).map fun (p, v) => (p, v, false)
+      -- A GNU specifier next to a C23 one: both refused.
+      if let some (g, prevIdx) := adj then
+        if g != gnu then
+          for j in prevIdx ++ mine do
+            out := out.modify j fun (p, v, _) => (p, v, false)
+      adj := some (gnu, mine)
+      if braces == 0 then decl := decl ++ mine
+      if gnu then atStart := false
+      i := c + 1
+    else
+      adj := none
+      match k with
+      | .pragma _ | .kw .extension => pure ()
+      | _ =>
+        if k == .kw .typedef && braces == 0 then
+          typedefDecl := true
+          for j in decl do
+            out := out.modify j fun (p, v, _) => (p, v, false)
+        if k == .punct .lparen || k == .punct .lbracket then depth := depth + 1
+        else if (k == .punct .rparen || k == .punct .rbracket) && depth > 0 then depth := depth - 1
+        let mut closedTag := false
+        if k == .punct .lbrace then
+          if braces == 0 then
+            outer := if tagKw last || (isIdent last && tagKw last2) then .tag
+              else if last == some (.punct .assign) then .init else .body
+          braces := braces + 1
+        else if k == .punct .rbrace && braces > 0 then
+          braces := braces - 1
+          if braces == 0 then closedTag := outer == .tag
+        -- Where the next C23 attribute would be.
+        atStart :=
+          (k == .punct .semi && depth == 0) ||
+          (k == .punct .rbrace && braces == 0 && outer == .body)
+        if braces == 0 && depth == 0 && atStart then
+          decl := #[]; typedefDecl := false
+        if !qualifier k then
+          last2 := last; last := some k; afterTag := closedTag
       i := i + 1
   return out
 
@@ -245,6 +332,6 @@ def visAttrs (c23 : Bool) (toks : Array Token) : List SrcPos := Id.run do
 /-- `visAttrs` of the tokens of the preprocessed `text` of `file` (as the
 frontend lexes it). -/
 def visAttrsIn (d : Dialect) (file text : String) : List SrcPos :=
-  visAttrs (d.std == .c23) (Syntax.lex d file text).1
+  visAttrs (d.std == .c23) (Syntax.liftPragmas (Syntax.lex d file text).1).1
 
 end Driver.VisAttr

@@ -328,7 +328,7 @@ instance : ToString Problem where
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link, to one of our units' definitions)"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
+      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -523,8 +523,9 @@ Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image
 is `LinkCheck.symErrors`'s, not this check's. A hidden definition
-must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so in a non-PIE
-executable without `--export-dynamic`, and in a PIE when no
+must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so in a static
+executable, and in a dynamically linked non-PIE one without
+`--export-dynamic`, and in a PIE when no
 `R_X86_64_PLT32` relocation refers to it; otherwise it, and lld, make it
 local, which `hiddenLocalized` refuses); a hidden one is never in
 `.dynsym`, which `dynamicProblemsWith` checks of every definition in our

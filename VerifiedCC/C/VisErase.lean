@@ -26,8 +26,9 @@ plain unit with an inert attributed declaration keeps the attribute):
   environment where `Linked.nullSym` is false of every name: one that
   marks no name undefined (`LinkEnv.undefined`) unless it overrides it
   or a unit defines it, whether or not a unit refers to the name. The
-  semantics' own environment is one (`nullSym_plain`); one that marks an
-  unrelated name undefined is not, and the theorem says nothing of it.
+  semantics' own environment is one (`nullSym_plain`); one that marks undefined
+  a name it does not override and no unit defines is not, and the theorem
+  says nothing of it.
   That `resolveWith` computes the erasure does not make it a resolution:
   `Linked.Resolves` also needs `ResolveOK`, which reads the environment
   (`envStrong`, say: an environment overriding a strong definition of

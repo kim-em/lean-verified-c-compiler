@@ -387,8 +387,9 @@ stays local and default) or a `visibility("hidden")` attribute (also on
 a declaration, whose undefined symbol is then hidden when the emitted
 code or data refers to it; issue #245). A checked link of hidden code
 needs a linker that keeps the hidden definitions global in `.symtab`:
-GNU ld without `--export-dynamic` (which makes every hidden definition
-local), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
+GNU ld without `--export-dynamic` in a dynamically linked executable
+(where it makes every hidden definition local; a static, freestanding
+link keeps them global, `--export-dynamic` or not), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
 or a tail call's branch) refers to a hidden definition (GNU ld makes such a one local; lld
 makes every one local); the
 check refuses a localised one for now, by name
@@ -397,8 +398,9 @@ check refuses a localised one for now, by name
 definition `GLOBAL HIDDEN`; a PIE makes `LOCAL DEFAULT` one that an
 `R_X86_64_PLT32` relocation (a call's or a tail call's branch) refers to and keeps `GLOBAL HIDDEN` one that is
 unreferenced or referred to only by address (RIP-relative or in data);
-`--export-dynamic`, PIE or not, makes every hidden definition `LOCAL
-DEFAULT`; lld makes every one `LOCAL HIDDEN`. Accepting localised hidden
+in a dynamically linked executable, `--export-dynamic`, PIE or not,
+makes every hidden definition `LOCAL DEFAULT` (a static non-PIE link
+keeps them `GLOBAL HIDDEN`); lld makes every one `LOCAL HIDDEN`. Accepting localised hidden
 definitions is #245's second part (coordinator ruling on PR #469). It emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:
@@ -1040,7 +1042,8 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   `-U__PIE__` still undefines it), and whose code model it
   compiles under, whatever the host's default at the check (#187's first
   review);
-* `hidden` when the compile had `-fvisibility=hidden` (empty otherwise),
+* `hidden` when the compile's effective visibility was hidden (the last
+  `-fvisibility=` was `hidden`; empty otherwise),
   which the replay compiles under (`Opts.hiddenDefault`; issue #245);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's

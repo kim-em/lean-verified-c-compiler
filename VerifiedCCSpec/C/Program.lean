@@ -393,9 +393,10 @@ default or hidden (`-fvisibility=hidden` and `LEAN_EXPORT`'s
 def _root_.LeanCFrontend.Ast.SymbolAttrs.visOnly (a : SymbolAttrs) : Bool :=
   decide (a = {}) || decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden })
 
-/-- Unit `u` refers to the symbol named `n` (`usedSyms`): GCC emits a
-symbol, and with it a declaration's visibility, only for a name its unit
-refers to. -/
+/-- Unit `u` refers to the symbol named `n` (`usedSyms`): for an
+external declaration, GCC emits an undefined symbol, and with it the
+declaration's visibility, only when its unit refers to the name (a
+definition's symbol is emitted whether or not it is used). -/
 def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
   match L.units[u]? with
   | some P => (usedSyms P).contains n

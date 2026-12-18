@@ -11,9 +11,11 @@ import VerifiedCCSpec.C.Closed
 linkage, which may not be spelt in Lean source.
 
 The semantics of linked units (`Linked.WF`, `InitMem`, `openLTS`,
-`closedLTS`) is defined for units without symbol attributes, but for a
-default or hidden visibility (`SymbolAttrs.visOnly`, with
-`Linked.WF.visDef`; #245), and without inline-only definitions. This file gives a meaning to units that have
+`closedLTS`) is defined for units without symbol attributes on the
+entries of the link's symbols (`Linked.syms`; an attribute on a
+declaration of no symbol of the link is inert, and `Linked.plain` keeps
+it), but for a default or hidden visibility (`SymbolAttrs.visOnly`,
+with `Linked.WF.visDef`; #245), and without inline-only definitions. This file gives a meaning to units that have
 them, as the static linker does: by *symbol resolution*
 (`Linked.Resolves`), which maps them to attribute-free units, whose
 semantics is then the existing one. The semantics of `L` is the union,

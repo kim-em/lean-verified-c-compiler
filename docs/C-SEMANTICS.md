@@ -8753,9 +8753,15 @@ too), so they have no semantics.
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
 (weak, alias, section, used, and the visibilities `protected` and
-`internal`) and inline-only definitions: units with them have their
-semantics through symbol resolution (*Linkage attributes and inline
-definitions*), whose result has none. It admits a `visibility` of
+`internal`) on the entries of the link's symbols (`Linked.syms`) and
+inline-only definitions: units with them have their semantics through
+symbol resolution (*Linkage attributes and inline definitions*), whose
+result has none but on inert entries. An attribute on a declaration of
+no symbol of the link (an unused external declaration, which 6.9p5
+lets go undefined) is inert: `Linked.WF` does not read it, and a plain
+link (`Linked.plain`) resolves to itself and keeps it; the driver
+refuses `protected` and `internal` wherever they are written
+(`Driver.VisAttr`). It admits a `visibility` of
 `default` or `hidden` (`SymbolAttrs.visOnly`; `-fvisibility=hidden` and
 Lean's `LEAN_EXPORT`). Visibility decides whether a link is admitted,
 and nothing after: an external symbol a unit declares hidden and refers

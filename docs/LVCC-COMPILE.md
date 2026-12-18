@@ -156,7 +156,7 @@ config.codegen.visibility is "hidden">}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
 record holds the PIE level itself (`config.codegen.pie`); the identity
 holds only its code model, so the `-fpie` and `-fPIE` records of one
-unit document, tag and profile have one identity. The
+unit document, tag, profile and effective visibility have one identity. The
 profile is rendered in its canonical form whatever the order of the
 record's members: today the one profile,
 `{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"}`.
@@ -237,9 +237,16 @@ naming the first check that failed (`AstRecord.checkWith`):
    could hide a folded pointer-to-`_Bool` conversion (through casts and
    aggregate initialisers too), designators in initialisers of automatic objects with a volatile
    part, and visibility attributes the elaborated unit cannot show
-   (more than one explicit visibility in the unit, or one other than
-   default or hidden, `Driver.VisAttr`: the merged AST keeps only the
-   last visibility of each symbol)
+   (more than one explicit visibility in the unit, one other than
+   default or hidden, one whose argument is not one string, and one
+   outside the positions `Driver.VisAttr` admits: in a parenthesis,
+   after a `*`, on a tag or a typedef, in a block, nested in another
+   attribute, a C23 one not at a declaration's start, a GNU and a C23
+   specifier adjacent; the merged AST keeps only the last visibility of
+   each symbol, and does not say where an attribute was written, so a
+   record cannot show which spelling the source used: a parenthesised
+   `int (__attribute__((visibility("hidden"))) x);` and a leading one
+   give the same AST)
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile`, the
    code model of `config.codegen.pie` and the visibility of

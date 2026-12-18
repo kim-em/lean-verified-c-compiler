@@ -94,9 +94,16 @@ if "$cc" -fvisibility=hidden -c "$src/discard.c" -o "$out/discard.o" && globals 
   if [ "$rc" = 1 ]; then pass "discard.c: no hidden undefined symbol for a discarded address"
   elif [ "$rc" = 0 ]; then fail "discard.c: a hidden undefined symbol: $(tr '\n' ' ' < "$out/discard.g")"
   else fail "discard.c: grep failed ($rc)"; fi
+  # A toolchain probe, not a C program (x and y are defined nowhere):
+  # GNU ld accepts the default undefined symbols, with no relocation.
   gcc -no-pie "$out/discard.o" -o "$out/discard" 2>"$out/discard.err" && [ "$(runrc "$out/discard")" = 0 ] \
-    && pass "discard.c: lean-cc's object links with gcc, as gcc's does" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
+    && pass "discard.c: GNU ld links lean-cc's object (default undefined symbols, no relocation to them)" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
 else fail "discard.c: compile"; fi
+# gcc's reference: no symbol for x or y at all, and none hidden undefined.
+if gcc -fvisibility=hidden -c "$src/discard.c" -o "$out/gcc-discard.o" && globals "$out/gcc-discard.o" > "$out/gcc-discard.g"; then
+  if grep -q -e "^x " -e "^y " -e "HIDDEN UND" "$out/gcc-discard.g"; then fail "discard.c: gcc gave $(tr '\n' ' ' < "$out/gcc-discard.g")"
+  else pass "discard.c: gcc emits no symbol for x or y (lean-cc's are default undefined, so neither is hidden)"; fi
+else fail "discard.c: gcc compile"; fi
 if "$cc" -no-pie "$src/discard.c" -o "$out/discard2" 2>"$out/discard2.err"; then
   fail "discard.c: the lean-cc link must refuse a hidden declaration used and defined nowhere"
 else has "is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/discard2.err" \
@@ -208,6 +215,12 @@ else has "'hx' is declared with hidden visibility and referred to, but no C unit
 "$cc" -nostdlib -fvcc-require-image-check -fvisibility=hidden "$src/hidmain.c" "$src/lib.c" -o "$out/free" 2>"$out/free.err" \
   && [ ! -s "$out/free.err" ] && [ "$(runrc "$out/free")" = 5 ] \
   && pass "a freestanding checked link of hidden units runs (5)" || fail "freestanding: $(head -3 "$out/free.err")"
+# A static, freestanding link keeps hidden definitions GLOBAL HIDDEN under
+# --export-dynamic too (no dynamic symbol table): checked, and runs.
+"$cc" -nostdlib -fvcc-require-image-check -fvisibility=hidden -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/freexd" 2>"$out/freexd.err" \
+  && [ ! -s "$out/freexd.err" ] && [ "$(runrc "$out/freexd")" = 5 ] \
+  && pass "a freestanding static link with --export-dynamic keeps the hidden definitions global, checked (5)" \
+  || fail "freestanding --export-dynamic: $(head -3 "$out/freexd.err")"
 # --export-dynamic: GNU ld exports no hidden definition, and makes each
 # local (refused for now, as for -pie); a default one is exported and
 # refused (dynExport), as before.
@@ -279,6 +292,17 @@ if "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=hidden -o "$out/emh.s" \
     && pass "--emit-c-unit: -fvisibility=hidden hides the unannotated definitions; =default is the default" \
     || fail "--emit-c-unit: hidden: $(tr '\n' ' ' < "$out/emh.h") default: $(tr '\n' ' ' < "$out/emd.h")"
 else fail "--emit-c-unit hexp.c"; fi
+# The standalone modes refuse the visibilities the backend does not carry
+# out (their own allowlist, visArgs), as -c does.
+for v in protected internal; do
+  if "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=$v -o "$out/emv.s" 2>"$out/emv.err"; then fail "--emit-c-unit -fvisibility=$v must be refused"
+  else has "takes only -o OUT, -fpie, -fPIE or -fno-pie, and -fvisibility=hidden or -fvisibility=default" < "$out/emv.err" \
+    && pass "--emit-c-unit -fvisibility=$v is refused" || fail "--emit-c-unit -fvisibility=$v: $(head -2 "$out/emv.err")"; fi
+  if "$cc" --check-image="$out/sep" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 -fvisibility=$v 2>"$out/civ.err"; then
+    fail "--check-image --c-unit -fvisibility=$v must be refused"
+  else has "'-fvisibility=$v' is not an option of --check-image" < "$out/civ.err" \
+    && pass "--check-image --c-unit -fvisibility=$v is refused" || fail "--check-image -fvisibility=$v: $(head -2 "$out/civ.err")"; fi
+done
 # --check-image --c-unit with an explicit -fvisibility=default: refuses
 # the hidden image, and passes the default one.
 if "$cc" --check-image="$out/sep" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 -fvisibility=default 2>"$out/sepx.err"; then
@@ -349,6 +373,21 @@ for c in t-par t-pard t-ptr; do
   else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
     && pass "$c.c: a type-position attribute is refused (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
 done
+# Pragmas inside a specifier (round 5): the parser lifts _Pragma("clang
+# ...") out of the grammar, and the check reads the same tokens, so the
+# default it hides is seen (and the conflict refused); one it keeps
+# (GCC diagnostic) inside a specifier is refused.
+printf '%s\n' 'int x __attribute__((_Pragma("clang diagnostic push") visibility("default")));' 'int x __attribute__((visibility("hidden"))) = 1;' 'int main(void) { return x; }' > "$out/p-hid.c"
+printf '%s\n' 'int x __attribute__((visibility(_Pragma("clang diagnostic push") "hidden"))) = 1;' 'int main(void) { return x; }' > "$out/p-arg.c"
+if "$cc" -c "$out/p-hid.c" -o "$out/p-hid.o" 2>"$out/p-hid.err"; then fail "p-hid.c must be refused"
+else has "this visibility attribute is outside the verified subset" < "$out/p-hid.err" \
+  && pass "p-hid.c: a pragma inside the specifier hides nothing (Driver.VisAttr)" || fail "p-hid.c: $(head -2 "$out/p-hid.err")"; fi
+if "$cc" -c "$out/p-arg.c" -o "$out/p-arg.o" 2>"$out/p-arg.err" && globals "$out/p-arg.o" > "$out/p-arg.g" \
+   && gcc -c "$out/p-arg.c" -o "$out/gcc-p-arg.o" 2>/dev/null && globals "$out/gcc-p-arg.o" > "$out/gcc-p-arg.g"; then
+  has -x "x GLOBAL HIDDEN DEF" < "$out/p-arg.g" && cmp -s "$out/p-arg.g" "$out/gcc-p-arg.g" \
+    && pass "p-arg.c: a lifted pragma in the argument is looked through, x hidden as under gcc" \
+    || fail "p-arg.c: lean-cc $(tr '\n' ' ' < "$out/p-arg.g"), gcc $(tr '\n' ' ' < "$out/gcc-p-arg.g")"
+else fail "p-arg.c: $(head -2 "$out/p-arg.err")"; fi
 # C23 (-std=c2x): a leading [[gnu::visibility("hidden")]] hides the
 # object, as under gcc; a conflict and the type position are refused.
 printf '%s\n' '[[gnu::visibility("hidden")]] int x = 3;' 'int y = 4;' 'int main(void) { return x + y; }' > "$out/c23-h.c"
@@ -370,6 +409,12 @@ for c in c23-hd c23-t; do
   else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
     && pass "$c.c: refused under -std=c2x (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
 done
+# typed-only.c: a hidden declaration whose only use is a typed
+# initialiser (DriverTests.visibility_typed_only's source): refused by
+# Driver.BoolInit.
+if "$cc" -c "$src/typed-only.c" -o "$out/typed-only.o" 2>"$out/typed-only.err"; then fail "typed-only.c must be refused"
+else has "could convert a pointer to _Bool" < "$out/typed-only.err" \
+  && pass "typed-only.c: refused (Driver.BoolInit)" || fail "typed-only.c: $(head -2 "$out/typed-only.err")"; fi
 if "$cc" "$src/undef-hidden.c" "$out/foreign.o" -o "$out/uh" 2>"$out/uh.err"; then
   fail "a hidden reference to a foreign definition must be refused"
 else has "'foreign_call' is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/uh.err" \

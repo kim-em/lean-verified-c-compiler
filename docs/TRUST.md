@@ -1617,7 +1617,8 @@ written, `Driver.VisAttr`, below). What is trusted:
   every definition of ours in `.dynsym`. The ELF reader's visibility
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
   by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
-  in `.symtab` (lld always; GNU ld under `--export-dynamic`, and in a
+  in `.symtab` (lld always; GNU ld under `--export-dynamic` in a dynamically linked
+  executable (a static link keeps them global), and in a
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
   tail call's branch; measured with the executables of tests/visibility) is refused for now
   (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
@@ -1627,18 +1628,23 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
   GCC keeps the first or refuses the conflict. `Driver.VisAttr` refuses,
   from the unit's tokens, any visibility attribute (in a GNU
-  `__attribute__` or a C23 `[[...]]`) whose argument is not string
-  literals, whose value is not default or hidden (wherever it is
+  `__attribute__` or a C23 `[[...]]`, read from the tokens the parser
+  sees, the pragmas it lifts taken out) whose argument is not one
+  string, whose value is not default or hidden (wherever it is
   written, an unused declaration's too), or whose value is not the
   unit's first: a unit gives at most one visibility explicitly, so no
-  symbol has two. It also refuses one where GCC takes the attribute as a
-  type's and ignores it, while the frontend merges it into the entity
-  (inside a parenthesis or bracket of the code, after a `*`, a C23
-  attribute other than at the start of a declaration), and counts only
-  entries of an attribute list (in C23, of the `gnu` namespace). So the
-  elaborated unit's visibility is GCC's for every unit compiled. A
-  restriction (two declarators with different visibilities, and the
-  type positions, are refused); Lean's generated C passes, with
+  symbol has two. It is an allowlist of positions: it admits a GNU
+  attribute at file scope outside every parenthesis, not after a `*`,
+  not on a tag and not in a `typedef`, and a C23 one at file scope at
+  the start of a declaration, and refuses every other (where GCC takes
+  the attribute as a type's and ignores it, while the frontend could
+  give it to the entity, and some where GCC honours it; nested in
+  another attribute; a GNU and a C23 specifier side by side). It counts
+  only entries of an attribute list (in C23, of the `gnu` namespace).
+  So the elaborated unit's visibility is GCC's for every unit compiled.
+  A restriction (two declarators with different visibilities, and the
+  positions outside the allowlist, are refused; docs/COMPLETENESS.md
+  lists them with GCC's meaning); Lean's generated C passes, with
   `LEAN_EXPORT`'s default only. The check is the driver's, not the
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses

@@ -1743,7 +1743,17 @@ private def visConflictSrcs : List String := [
   "int f(int a __attribute__((visibility(\"hidden\"))));\nint (*g)(void) __attribute__((visibility(\"hidden\")));\nint h(void) { return (int __attribute__((visibility(\"hidden\"))))0; }",
   "int visibility(int);\nint x __attribute__((aligned(sizeof(visibility(0)))));\n__attribute__((visibility(\"hidden\"))) int y;",
   "int main(void) { label: __attribute__((visibility)); return 0; }\nint g(void) { l2: __attribute__((visibility((\"hid\")(\"den\")))); return 0; }",
-  "__attribute__((aligned(4), visibility(\"hidden\"))) int b;\nint c __attribute__((visibility(\"hidden\")));"]
+  "__attribute__((aligned(4), visibility(\"hidden\"))) int b;\nint c __attribute__((visibility(\"hidden\")));",
+  -- Round 5: pragmas the parser lifts are looked through; one it keeps inside a specifier is refused.
+  "int x __attribute__((\n#pragma clang diagnostic push\nvisibility(\"default\")));\nint x __attribute__((visibility(\"hidden\"))) = 1;",
+  "int x __attribute__((\n#pragma GCC diagnostic push\nvisibility(\"hidden\")));",
+  "int x __attribute__((visibility(\n#pragma clang diagnostic push\n\"hidden\")));",
+  -- Nested in another attribute's argument, a tag's, a typedef's, block scope: refused.
+  "int x __attribute__((aligned(sizeof(int __attribute__((visibility(\"hidden\")))))));",
+  "struct __attribute__((visibility(\"hidden\"))) S { int m; };\nstruct T { int m; } __attribute__((visibility(\"hidden\")));\ntypedef int U __attribute__((visibility(\"hidden\")));\n__attribute__((visibility(\"hidden\"))) typedef int V;",
+  "int f(void) { static int y __attribute__((visibility(\"hidden\"))); return y; }\nstruct S __attribute__((visibility(\"hidden\"))) *p;",
+  -- After a function body, a tag's declaration and an initialiser: admitted.
+  "int f(void) { return 1; }\n__attribute__((visibility(\"hidden\"))) int g(void);\nstruct S { int m; };\nstruct S s __attribute__((visibility(\"hidden\")));\nint a[1] = {0}, b __attribute__((visibility(\"hidden\")));"]
 
 /-- C23 sources (`[[...]]` opens an attribute only under C23). -/
 private def visC23Srcs : List String := [
@@ -1751,7 +1761,14 @@ private def visC23Srcs : List String := [
   "int [[gnu::visibility(\"hidden\")]] x;\nint y [[gnu::visibility(\"hidden\")]];\nint z(int a [[gnu::visibility(\"hidden\")]]);",
   "[[vendor::visibility(\"internal\")]] int a;\n[[visibility(\"internal\")]] int b;\n[[vendor::hint(visibility(0))]] int c;\n[[gnu::visibility(\"hidden\")]] int d;",
   "[[gnu::aligned(4), __gnu__::__visibility__((\"hidden\"))]] int a;\n__attribute__((visibility(\"hidden\"))) int b;\nstruct S { int m; };\n[[gnu::visibility(\"hidden\")]] int c;",
-  "[[gnu::visibility]] int a;\n[[gnu::visibility(\"hidden\" + 0)]] int b;"]
+  "[[gnu::visibility]] int a;\n[[gnu::visibility(\"hidden\" + 0)]] int b;",
+  -- Round 5: a GNU and a C23 specifier adjacent, either order; a C23 one after a tag's braces.
+  "__attribute__((aligned(4))) [[gnu::visibility(\"hidden\")]] int x;\n[[gnu::visibility(\"hidden\")]] __attribute__((aligned(4))) int y;\nenum E { A } [[gnu::visibility(\"hidden\")]];",
+  -- Pragmas: lifted ones looked through (a conflict found, a string argument read); at a declaration's start, with __extension__, admitted.
+  "[[\n#pragma clang diagnostic push\ngnu::visibility(\"default\")]] int x;\n[[gnu::visibility(\"hidden\")]] int y;",
+  "[[gnu::visibility(\n#pragma clang diagnostic push\n\"hidden\")]] int q;\n__extension__ [[gnu::visibility(\"hidden\")]] int z;\n#pragma GCC diagnostic push\n[[gnu::visibility(\"hidden\")]] int w;",
+  -- Nested, typedef, block scope: refused.
+  "[[gnu::aligned(sizeof(int [[gnu::visibility(\"hidden\")]]))]] int a;\n[[gnu::visibility(\"hidden\")]] typedef int T;\nint f(void) { [[gnu::visibility(\"hidden\")]] static int y; return y; }"]
 
 /-- **`Driver.VisAttr`** (#245): the frontend keeps a symbol's last
 visibility, GCC its first, so the driver admits one explicit visibility
@@ -1768,13 +1785,19 @@ qualifier, C23 after the specifiers or the declarator, a parameter's).
 Passing: one visibility repeated, a function named `visibility` called
 with a string or inside another attribute's argument, other
 namespaces' C23 attributes, several entries in one list, and `default`
-throughout (as Lean's generated C). -/
+throughout (as Lean's generated C). Round 5 (an allowlist of positions,
+over the tokens the parser reads): lifted pragmas looked through,
+inside a specifier and in an argument, a kept one refused; refused
+nested in another attribute, on a tag, a typedef, in a block, after a
+tag's braces, a GNU and a C23 specifier side by side; admitted after a
+function body, a tag's declaration, an initialiser, `__extension__` and
+a pragma at a declaration's start. -/
 theorem visibility_attr_guard : True := by
   run_tac (expectEq (visConflictSrcs.map visAttrLines)
-    [[1], [2], [3], [1], [], [2], [2], [2], [2], [2, 3], [], [], [1, 2, 3], [1, 3], [], [1, 2], []])
+    [[1], [2], [3], [1], [], [2], [2], [2], [2], [2, 3], [], [], [1, 2, 3], [1, 3], [], [1, 2], [], [4], [1], [], [1], [1, 2, 3, 4], [1, 2], []])
   run_tac (expectEq (visC23Srcs.map fun src =>
       (VisAttr.visAttrsIn { std := .c23, gnu := false } "test.c" src).map (·.line))
-    [[2], [1, 2, 3], [], [], [1, 2]])
+    [[2], [1, 2, 3], [], [], [1, 2], [1, 2, 3], [4], [], [1, 2, 3]])
   trivial
 
 /-- A unit as a `Linked` program may give it (the frontend refuses the
@@ -1863,11 +1886,12 @@ initialiser's), so it admits the link (`wfCore`), while resolution's
 `visDef` (`Linked.visOK`) reads typed initialisers too and refuses it:
 such a link has no resolution. The driver never makes one: it refuses
 every initialiser that could convert a pointer to `_Bool`
-(`Driver.BoolInit`), and the frontend refuses this source. -/
+(`Driver.BoolInit`). The source of this AST, with `t` declared and not
+defined, is tests/visibility/typed-only.c, which elaborates and which
+the driver refuses there (`Driver.BoolInit`). -/
 theorem visibility_typed_only : True := by
   run_tac expectEq (CLinkCheck.wfCore hidTypedLinked) true
   run_tac expectEq (VerifiedCC.C.Linked.visOK hidTypedLinked 0 hidTypedUnit) false
-  run_tac expectEq (boolInitCols "int t __attribute__((visibility(\"hidden\"))); _Bool b = &t;") (some [(1, 57)])
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
@@ -1995,6 +2019,7 @@ theorem problem_core_once (progs : List LeanCFrontend.Ast.Program)
     CLinkCheck.problem progs =
       if CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
       else some (CLinkCheck.enumProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
+  simp only [CLinkCheck.wfCore] at h
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit

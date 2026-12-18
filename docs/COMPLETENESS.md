@@ -120,6 +120,34 @@ Lifted by per-declaration tracking of visibility attributes in a later
 PR (a frontend that keeps each declaration's attributes, or the driver
 checking per declaration).
 
+**Refused: a visibility attribute outside the admitted positions** (#245,
+`Driver.VisAttr`, settled ruling 10 of PR #469). The check is an
+allowlist, read from the tokens the parser sees (pragmas it lifts looked
+through): a GNU `__attribute__((visibility(...)))` at file scope, outside
+every parenthesis, not after a `*`, not on a tag and not in a `typedef`;
+a C23 `[[gnu::visibility(...)]]` at file scope at the start of a
+declaration. Every other occurrence is refused, where GCC ignores it
+(and the frontend could give it to the entity) and where GCC honours it
+alike. GCC 11's meaning, measured:
+
+| Refused shape | GCC 11 | Workaround |
+|---|---|---|
+| `int (__attribute__((visibility("hidden"))) x);` (parenthesised declarator) | ignored, warning; `x` default | the attribute at the declaration's start |
+| `int *__attribute__((visibility("hidden"))) p;` (after a `*`) | ignored, warning; `p` default | the attribute at the declaration's start |
+| `struct __attribute__((visibility("hidden"))) S {...} s;`, `struct S {...} __attribute__((visibility("hidden"))) s;` (on a tag) | ignored on types, warning | the attribute at the declaration's start, or after the declarator |
+| `typedef int T __attribute__((visibility("hidden")));` | ignored, warning | the attribute on the declarations of objects and functions |
+| a parameter's, a cast's, one in `sizeof` or `typeof` | ignored, warning | remove it |
+| nested in another attribute, `aligned(sizeof(int __attribute__((visibility("hidden")))))` | ignored, warning | remove it |
+| in a block, `{ EXT int y __attribute__((visibility("hidden"))); }` (`EXT` the storage-class keyword for external linkage) | honoured: `y` hidden | a file-scope declaration |
+| C23 after a declarator's name, `int x [[gnu::visibility("hidden")]];` | honoured: `x` hidden | the C23 attribute at the declaration's start |
+| C23 in the type position, `int [[gnu::visibility("hidden")]] x;` | ignored, warning; `x` default | the C23 attribute at the declaration's start |
+| a GNU and a C23 specifier side by side, either order | `__attribute__((aligned(4))) [[gnu::visibility("hidden")]] int x;` is an error; the other order honoured | one syntax per declaration |
+| a pragma the parser keeps (`GCC diagnostic`) inside a specifier | honoured | the pragma outside the attribute |
+
+`#pragma GCC visibility` is refused by the frontend, so it is no
+workaround here. Lean's generated C passes. Lifted with the one-value
+rule above, by per-declaration tracking.
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry

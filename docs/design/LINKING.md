@@ -155,12 +155,15 @@ not, and GCC emits none. `protected` and `internal` are refused, as a
 flag (`Build.verifiedUnhonoured`) and as an attribute: by the intake on
 the declarations it reads (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`),
 and by the driver wherever one is written (`Driver.VisAttr`, which also
-refuses a second explicit visibility in a unit, a restriction: the
+refuses a second distinct explicit visibility in a unit (the same
+value written twice passes), a restriction: the
 frontend keeps a symbol's last and GCC its first, and with one per unit
-they agree; and one in a position where GCC takes it as a type's and
-ignores it, which the frontend gives to the entity: a parenthesised
-declarator, a parameter, a cast, after a `*`, and a C23 attribute other
-than at the start of a declaration).
+they agree; and, as an allowlist of positions, one anywhere but a
+file-scope GNU attribute outside every parenthesis, not after a `*`, not
+on a tag and not in a `typedef`, or a file-scope C23 attribute at the
+start of a declaration: so every position where GCC takes it as a
+type's and ignores it, which the frontend could give to the entity, is
+refused, with some GCC honours, docs/COMPLETENESS.md).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
 executables checked (non-PIE and PIE; `-shared` is refused) no name of
