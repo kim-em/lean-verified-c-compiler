@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.SemTestsCallInMem
 
 /-!
 # Regression tests of the C semantics: structures and unions as values
@@ -1342,11 +1343,14 @@ theorem callIn_agg_target : CallInTarget L2u gMem 64 1 gF gBody :=
 outside the ABI relation's domain** (`DefCovered`: the passed type is no
 scalar of the slice): its event is `callInUncovered`, the environment's
 violation, with operations it keeps, and a `callIn` there is impossible,
-of any arguments (`CallInShape`), not even the environment's violation. -/
+of any arguments (`CallInShape`), not even the environment's violation.
+The target is asked for in each memory it is judged in (`CallInMem`,
+issue #487). -/
 theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame) {m m₁ : Mem} {f : Nat}
     {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L2u m f 1 d body)
-    (huniq : ∀ u' d' body', CallInTarget L2u m f u' d' body' → u' = 1 ∧ d' = d ∧ body' = body)
+    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2u m' f 1 d body)
+    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
+      ∀ u' d' body', CallInTarget L2u m' f u' d' body' → u' = 1 ∧ d' = d ∧ body' = body)
     (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) :
     EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops) := by
   have hnc : DefCovered L2u.target (L2u.comps 1) (L2u.enums 1) d.type body = false := by
@@ -1355,11 +1359,15 @@ theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame)
       simpa using this
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by simp [hq', abiScalar, CType.nonAtomic]⟩
-  refine ⟨⟨⟨1, d, body, ht, hnc⟩, .inr ⟨m₁, hops⟩⟩, ?_⟩
-  rintro ⟨hn | ⟨u', d', body', h, hc, -⟩, -⟩
-  · exact hn ⟨_, _, _, ht⟩
-  · obtain ⟨rfl, rfl, rfl⟩ := huniq u' d' body' h
-    rw [hnc] at hc; cases hc
+  refine ⟨.inr ⟨m₁, hops, 1, d, body, ht m₁ (.inr hops), hnc⟩, ?_⟩
+  have key : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L2u m' f args := by
+    rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht m' hm'⟩
+    · obtain ⟨rfl, rfl, rfl⟩ := huniq m' hm' u' d' body' h
+      rw [hnc] at hc; cases hc
+  rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
+  · exact key m (.inl rfl) h
+  · exact key m' (.inr h') h
 
 /-- An external call made from unit 1 with a result of its composite 0,
 `union u` (4 bytes), reads the result with unit 1's table: 16 bytes do
@@ -1449,7 +1457,12 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       exact ⟨rfl, rfl, rfl⟩
     · simp [gMem, mem1, h0] at hb
   have hnc : DefCovered L2u.target (L2u.comps 1) (L2u.enums 1) gF.type gBody = false := by decide
-  refine ⟨(callIn_agg_uncovered E log stk .nil callIn_agg_target huniq rfl []).1, _, _, _, hb, ?_, fun s h => ?_⟩
+  have hm : ∀ {P : Mem → Prop}, P gMem → ∀ m', CallInMem E.imageArea gMem [] m' → P m' := by
+    rintro P hP m' (rfl | h)
+    · exact hP
+    · cases h; exact hP
+  have hagg := callIn_agg_uncovered E log stk (args := []) .nil (hm callIn_agg_target) (hm huniq) rfl
+  refine ⟨hagg.1, _, _, _, hb, ?_, fun s h => ?_⟩
   · simp [Mem.alloc, Mem.update, Mem.commit, gMem, mem1, Mem.setBytes, List.range_succ]
   · have hn : ∀ u d body, CallInTarget L2u gMem 64 u d body →
         DefCovered L2u.target (L2u.comps u) (L2u.enums u) d.type body = false := by
@@ -1457,10 +1470,10 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       obtain ⟨rfl, rfl, rfl⟩ := huniq u d body h
       exact hnc
     cases h with
-    | callIn _ h hc => rw [hn _ _ _ h] at hc; cases hc
-    | callInVol _ h hc => rw [hn _ _ _ h] at hc; cases hc
-    | callInUB _ h hc => rw [hn _ _ _ h] at hc; cases hc
-    | envBad h => exact (callIn_agg_uncovered E log stk .nil callIn_agg_target huniq rfl _).2 h
+    | callIn _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
+    | callInVol _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
+    | callInUB _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
+    | envBad h => exact (callIn_agg_uncovered E log stk .nil (hm callIn_agg_target) (hm huniq) rfl _).2 h
     | asmBad h => cases h
     | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hn _ _ _ h] at hc; cases hc
 
@@ -2131,19 +2144,20 @@ theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kid
 behaviour: it is outside the domain, as the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs). -/
 theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops}
-    (hv : ∀ u d body, CallInTarget L m f u d body → VolAggParams (L.comps u) body) :
+    (hv : ∀ m', CallInMem E.imageArea m ops m' →
+      ∀ u d body, CallInTarget L m' f u d body → VolAggParams (L.comps u) body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
-  have key : ∀ u d body, CallInTarget L m f u d body →
+  have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
-    intro u d body ht hc
-    obtain ⟨q, hq, -, ⟨c, hc'⟩, -⟩ := hv _ _ _ ht
+    intro m' hm' u d body ht hc
+    obtain ⟨q, hq, -, ⟨c, hc'⟩, -⟩ := hv m' hm' _ _ _ ht
     simp only [DefCovered, Bool.and_eq_true, List.all_eq_true] at hc
     have := hc.2 q hq
     simp [hc', abiScalar, CType.nonAtomic] at this
   cases h with
-  | callInUB _ ht hc _ _ _ => exact key _ _ _ ht hc
-  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact key _ _ _ ht hc
+  | callInUB _ ht hc hops _ _ => exact key _ (.inr hops) _ _ _ ht hc
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact key _ (.inl rfl) _ _ _ ht hc
 
 /-! ### The missing value into a structure of unknown layout -/
 

@@ -257,14 +257,12 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
         cases hf with
         | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
-    obtain ⟨hsh, h⟩ := h
-    refine ⟨callInShape.1 hsh, ?_⟩
-    rcases h with h | ⟨m₁, hm, h | h | ⟨u, fn, h1, h3⟩⟩
-    · exact .inl h
-    · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
-    · exact .inr ⟨m₁, hm, .inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩)⟩
+    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, fn, h1, h3⟩⟩
+    · exact .inl ⟨callInShape.1 hsh, h⟩
+    · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inl fun h' => h ((contractOK_iff hs).2 h')⟩
+    · exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inl fun ⟨u, lf, h'⟩ => h ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h'⟩⟩)⟩
     · obtain ⟨lf, rfl, h1'⟩ := callInTarget_iff.1 h1
-      exact .inr ⟨m₁, hm, .inr (.inr ⟨u, lf, h1', h3⟩)⟩
+      exact .inr ⟨m₁, hm, callInShape.1 hsh, .inr (.inr ⟨u, lf, h1', h3⟩)⟩
   | exit s ops =>
     rcases h with h | ⟨m₁, hm, h⟩
     · exact .inl h
@@ -303,14 +301,12 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
         cases hf with
         | pending => exact .inr ⟨m₁, hm, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, h2⟩)⟩
   | callIn f args ops =>
-    obtain ⟨hsh, h⟩ := h
-    refine ⟨callInShape.2 hsh, ?_⟩
-    rcases h with h | ⟨m₁, hm, h | h | ⟨u, lf, h1, h3⟩⟩
-    · exact .inl h
-    · exact .inr ⟨m₁, hm, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
-    · exact .inr ⟨m₁, hm, .inr (.inl fun ⟨u, fn, h'⟩ => by
+    rcases h with ⟨hsh, h⟩ | ⟨m₁, hm, hsh, h | h | ⟨u, lf, h1, h3⟩⟩
+    · exact .inl ⟨callInShape.2 hsh, h⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inl fun h' => h ((contractOK_iff hs).1 h')⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inl fun ⟨u, fn, h'⟩ => by
         obtain ⟨lf, -, h''⟩ := callInTarget_iff.1 h'; exact h ⟨u, lf, h''⟩)⟩
-    · exact .inr ⟨m₁, hm, .inr (.inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩)⟩
+    · exact .inr ⟨m₁, hm, callInShape.2 hsh, .inr (.inr ⟨u, _, callInTarget_iff.2 ⟨lf, rfl, h1⟩, h3⟩)⟩
   | exit s ops =>
     rcases h with h | ⟨m₁, hm, h⟩
     · exact .inl h
