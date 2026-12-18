@@ -753,15 +753,44 @@ theorem fabsf_fabsl_stuck (X : Ctx) (v : Val) (fp : Footprint) (m : Mem) :
     ⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩⟩
 
 /-- The operand-evaluation boundary of the nodes without a rule: `kidsOf`
-unfolds `fabs`'s operand at every type (`fabsf`'s is evaluated, then the
-node is stuck), but not the operands of `__builtin_copysign`, the
-roundings to an integral value or the elementwise minimum and maximum. -/
+unfolds `fabs`'s operand at every type, `fabsf`'s and `fabsl`'s included
+(it is evaluated first, and may itself be undefined or stuck; only once it
+is a value is the node stuck, `fabs_off_double_stuck`), but not the operands
+of `__builtin_copysign`, the roundings to an integral value or the
+elementwise minimum and maximum. -/
 theorem nodes_without_rule_kids :
     kidsOf fabsfN = some [.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default] ∧
+      kidsOf fabslN = some [.mk (.var (.local "x")) (.mk (.float .longDouble) {} none) .rvalue default] ∧
       (∀ args nm fe, kidsOf (.builtin .copysign args nm fe) = none) ∧
       (∀ o args nm fe, kidsOf (.builtin (.toIntegral o) args nm fe) = none) ∧
       (∀ o args nm fe, kidsOf (.builtin (.elementwise o) args nm fe) = none) := by
-  refine ⟨rfl, ?_, ?_, ?_⟩ <;> intros <;> rfl
+  refine ⟨rfl, rfl, ?_, ?_, ?_⟩ <;> intros <;> rfl
+
+/-- `__builtin_copysign`, the roundings to an integral value and the
+elementwise minimum and maximum (lean-c-frontend#230, #195) are stuck as
+source expressions, before any operand is evaluated: no `Red` step, no
+`RedUB`, and the node is not in `NodeInSlice` (at any type). -/
+theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
+    (hb : b = .copysign ∨ (∃ o, b = .toIntegral o) ∨ ∃ o, b = .elementwise o)
+    (args : Array Ast.Expr) (nm : String) (fe : Bool) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    ¬ NodeInSlice X.L.target (.builtin b args nm fe) ty ∧
+      (¬ ∃ r m', Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m r m') ∧
+      ¬ RedUB X (.src (.mk (.builtin b args nm fe) ty cat loc)) m := by
+  rcases hb with rfl | ⟨o, rfl⟩ | ⟨o, rfl⟩ <;> refine ⟨fun h => by simp [NodeInSlice, bitWidthOk] at h, ?_, ?_⟩ <;>
+    first
+    | (rintro ⟨r, m', h⟩
+       cases h with
+       | unfold hk => cases hk
+       | vmUnfold hk => cases hk)
+    | (intro h
+       cases h with
+       | placed _ hs _ => exact hs
+       | nullptrAccess hn _ _ => exact hn
+       | bitField _ hb _ => cases hb
+       | volObj ha => simp [accessed] at ha
+       | volBitField ha => simp [bfAccessed] at ha
+       | volVa ha => simp [vaAccessed] at ha
+       | volAgg ha => simp [accessed] at ha)
 
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/

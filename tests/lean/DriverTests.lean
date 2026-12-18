@@ -3218,7 +3218,8 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.5,\"pic\":0}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
--- The record's identity is its documents' encoding (`identity`,
+-- The record's identity takes its AST component from `unit.document`'s
+-- encoding, alongside the selected compilation options (`identity`,
 -- `checkWith`), so it names one program only if the codec is lossless on
 -- the program (#480, item 1). The pinned codec keeps the width of a
 -- `bits` integer kind outside the type table (lean-c-frontend#276): the

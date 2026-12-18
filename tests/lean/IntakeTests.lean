@@ -624,14 +624,16 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
   (p.globals.toList.map (·.init.map (·.flexCount)),
     let ids := (check p).toList.map (·.id); ids.contains "slice.init" && ids.contains "slice.type"))
   == some ([some 1], true)
--- No elements: the type's refusal alone.
+-- No elements, the member omitted or given an explicitly empty GNU
+-- initialiser: the type's refusal alone.
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {2, {}};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)),
+    let ids := (check p).toList.map (·.id); (ids.contains "slice.init", ids.contains "slice.type")))
+  == some ([some 0], (false, true))
 #guard (elab? "struct S { int n; int a[]; }; struct S s = {1};").map (fun p =>
   (p.globals.toList.map (·.init.map (·.flexCount)),
     let ids := (check p).toList.map (·.id); (ids.contains "slice.init", ids.contains "slice.type")))
   == some ([some 0], (false, true))
-#guard (elab? "struct S { int n; int a[]; }; struct S s = {2};").map (fun p =>
-  (p.globals.toList.map (·.init.map (·.flexCount)), ((check p).toList.map (·.id)).contains "slice.init"))
-  == some ([some 0], false)
 -- The wide case (C17 6.7.9p15): the same refusal.
 #guard (ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }").map
   (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
@@ -1461,8 +1463,9 @@ private def has (id : String) (src : String) : Bool :=
 -- a call of the generic `__atomic_load` that it flags as generated
 -- (`ExprNode.call`'s `generated`, lean-c-frontend#228, one helper site),
 -- the only node of the body outside the slice; the slice refuses the
--- flagged call itself (`ExprNode.forbidden?`; tests/intake/reject/atomic-generated-call.c,
--- which the driver's profile refuses before the slice check).
+-- flagged call itself (`ExprNode.forbidden?`). The source string is a copy
+-- of tests/intake/reject/atomic-generated-call.c's code, kept in step by
+-- hand; the driver's profile refuses that file before the slice check.
 #guard (elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map (·.helperSites.size) == some 1
 #guard ((elab? "int x; int f(int o) { return __atomic_load_n(&x, o); }").map fun p => (check p).toList.map
   (fun r => (r.id, r.message))) == some [("slice.atomic",
@@ -1878,8 +1881,10 @@ theorem new_nodes_forbidden :
     (none, some "slice.atomic", some "slice.builtin", some "slice.builtin", some "slice.builtin") := by
   decide +kernel
 
-/-- A global `int g` whose initialiser gives `n` elements of a flexible
-array member (`GlobalInit.flexCount`). -/
+/-- An isolated `checkGlobal` input, not a C object: a global `int g`
+whose initialiser records `n` elements of a flexible array member
+(`GlobalInit.flexCount`; an `int` has no such member, C17 6.7.2.1p18).
+The elaborated-source guards above cover real structures. -/
 private def flexG (n : Nat) : GlobalVar :=
   { name := "g", symbol := "g", type := intQ, linkage := .external, status := .definition, threadLocal := false,
     align := 4, loc := at_ "t.c", init := some { typed := .string #[104, 105, 0], flat := #[], flexCount := n } }

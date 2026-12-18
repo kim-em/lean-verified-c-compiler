@@ -8,9 +8,9 @@
    no atomics (Driver/Frontend.lean, frontendProfile), so the driver
    refuses the builtin during elaboration, before the slice check. This
    file is the driver-profile check. The slice's own refusal is checked
-   by tests/lean/IntakeTests.lean, on this source elaborated without the
-   profile: exactly one generated call, and exactly that slice.atomic
-   diagnostic. (VerifiedCC/IR/Lc/LowerTests.lean, checkSlice, asks only
+   by tests/lean/IntakeTests.lean on a separate source string, a copy of
+   this file's code kept in step by hand, elaborated without the profile:
+   exactly one generated call, and exactly that slice.atomic diagnostic. (VerifiedCC/IR/Lc/LowerTests.lean, checkSlice, asks only
    that this file's unprofiled tree be refused somehow.)
    expect: profile.atomics (frontend) */
 int x;

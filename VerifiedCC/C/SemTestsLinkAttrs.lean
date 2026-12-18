@@ -333,9 +333,10 @@ def callWGen : Ast.Expr :=
   ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
     default) #[] voidFty true)
 
-/-- Resolution rewrites the callee and keeps the flag: the intake's
-refusal of a generated call (`slice.atomic`) still sees it after the
-rewrite. -/
+/-- Link resolution (`Linked.resolveWith`) rewrites the callee of a
+flagged call to an undefined weak function and keeps the flag. (The
+intake's `slice.atomic` refusal runs on the elaborated unit, before any
+resolution; this checks only that the rewrite does not erase the flag.) -/
 theorem weak_call_resolved_keeps_generated :
     mainBodyOf ((LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .expr callWGen }]]).resolveWith
       (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty true))) :=
