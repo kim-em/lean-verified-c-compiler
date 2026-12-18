@@ -6047,7 +6047,12 @@ value (`AbiVal`, whose width is the access's). What constitutes an access
 is implementation-defined (6.7.3p7); the profile's choice
 (docs/PROFILE.md, *Volatile*) is one access of the object's full width
 per lvalue conversion of a volatile-qualified lvalue and per simple
-assignment to one, as GCC does for scalars. The frontend gives a
+assignment to one. That granularity is the model's choice, which C17
+6.7.3p7 permits, not a description of GCC: GCC makes one access for an
+integer or pointer of up to 8 bytes, but splits a `volatile __int128` into two
+8-byte moves (GCC 11 at `-O2`), which the boundary relation does not
+match to the model's one 16-byte access (docs/TARGET-SEMANTICS.md,
+*Known gaps*). The frontend gives a
 discarded volatile lvalue (`v;`, `(void)v;`, the first operand of a
 comma) an lvalue conversion, so it is read
 (`SemTestsVolatileFrontend.frontend_discarded_volatile_read`).
@@ -6514,9 +6519,10 @@ read-modify-write* below). Accesses to volatile bit-fields have no
 rules yet: they are stuck, outside the semantics, as constructs outside
 the slice are (*Bit-fields*, with GCC's access widths for the change
 that adds them). The target's events for
-these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
-*Volatile accesses*: `Open.Step.vol` for an instruction of the link's
-table of volatile accesses). The intake does not accept volatile yet,
+these accesses are the instruction's data accesses, matched to them in
+order by the boundary relation (docs/TARGET-SEMANTICS.md, *Volatile
+accesses*: `Abi.AccsMatch`, since decision 50's PR C2c; a
+read-modify-write instruction may make both events). The intake does not accept volatile yet,
 and the compiler lists no access: the intake and the lowering come with
 part (c).
 
@@ -7895,14 +7901,30 @@ counted against safety (`Sem.Safe`), as in the spike.
 
 ### The ABI relation's C side (decision 50, `CallInShape`, `RetShape`, `callInUncovered`)
 
-From PR C2 of decision 50, the theorems compare the source's events with
-the machine's through one relation, `Abi.AbiMatch`
-(docs/design/ABI-MATCH.md); until then `RefinesAt` compares them by
-equality, and the target reads a call's arguments with its signature.
-`AbiMatch` reads the shapes of a call's values (their count, class and
-width) from the C event, and the machine state will have no signatures. So the C side must make the event
-unique given the machine event, and give a matchable event for every
-machine call. Four rules do it (ABI-MATCH.md, section 4).
+Since PR C2c of decision 50, the theorems compare the source's events
+with the machine's through one relation, `Abi.EvMatch`, whose boundary
+cases are `Abi.AbiMatch` (docs/design/ABI-MATCH.md); before it,
+`RefinesAt` compared them by equality, and the target read a call's
+arguments with its signature. `AbiMatch` reads the shapes of a call's
+values (their count, class and width) from the C event, and the machine
+state has no signatures. So the C side must say which event a machine
+event matches. For a fixed covered callee and incoming shape (or a
+fixed outcome of the call's operations, which determines them), the
+event's shapes fix which locations the relation reads, so two events
+that match one machine event do not differ in what they claim about it;
+and a covered call whose operations are admissible has a matching
+event. The source state before the operations alone need not fix the
+callee: when the environment's operations read the representation of a
+function pointer a byte at a time (C17 6.2.6.1p4, 6.5p7; the #487
+fragmented-pointer fixture, `SemTestsCallInVis`), the same bytes can
+admit two placements of unrevealed static functions, `f(int)` at one
+address and `g(long)` at it in the other placement, so one machine call
+there has a covered 32-bit response and a covered 64-bit one from the
+same state. Four rules do it
+(ABI-MATCH.md, section 4), with exceptions: a no-target call in matches
+several argument lists, and a machine call the compiler never makes may
+match no event (a call out with `%al` above 8 matches no `extCall`,
+`Abi.AlOk`).
 
 * **The shape rule** (`CallInShape`, `RetShape`, with `AbiShape`,
   `AbiVal.shape` and `tyShape` in `C/AbiDomain.lean`). A response whose
@@ -7923,8 +7945,19 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
-  the environment's violation (a call in at a non-exported entry,
-  removed by C2 via `AbiMatch`). A value of the right shape that is no value of its
+  the environment's violation. That is by design (the coordinator's
+  ruling Q3:a during PR C2's planning; docs/TRUST.md): the environment
+  cannot have obtained such an address from our units by name (C17
+  6.2.2p2–3), and a static function whose address escaped is a
+  `CallInTarget` if it is not variadic (the model's restriction, not
+  C17's: a variadic definition is no call target). Every argument list
+  fits there, so a machine call in there whose operations are admissible
+  (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
+  by a violation, by `callIn fa [] ops` for one (the matching event is
+  not unique there; follow-up #518). One whose operations include a read
+  that disagrees with memory before any violation has no matching event:
+  such a response is impossible, whatever its arguments, and no violation
+  (*The environment* above, `impossible_read_not_envbad`). A value of the right shape that is no value of its
   type, a `_Bool` of 2, is still the environment's violation
   (`callIn_no_target`, `callIn_arity_impossible`, `callIn_dbl_readable`,
   `extRet_missing_impossible`, `extRet_void_violation`,
@@ -7955,10 +7988,12 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   has an argument of the slot's class and width and no value, so its
   shape is the parameter's (`callIn_ptr_unread`, `callIn_float_unread`).
   `OfAbi` reads no value from it, so the call is the environment's
-  violation, never undefined behaviour. No C step makes one: no
-  conversion to an ABI value does (`ToAbi`, `VolAbi`), and
-  `Proof/CStep/AbiEvents.lean` proves that no event carries one but in a
-  call in's arguments (`Step.abiEvents`, `openLTS_abiEvents`). The
+  violation, never undefined behaviour. No conversion to an ABI value
+  produces one (`ToAbi`, `VolAbi`), so the units never pass, return or
+  access one, and `Proof/CStep/AbiEvents.lean` proves that no event on a
+  trace from startup carries one but in a call in's arguments, which the
+  environment chooses (`Step.abiEvents`, `openLTS_abiEvents`): a call in
+  carrying one is a violation's label (`Step.envBad`). The
   results `AbiMatch` covers come in registers, which are always readable;
   the C semantics also models results it does not cover (an aggregate
   `extRet`, which SysV may return through memory the caller provides),
@@ -7967,10 +8002,12 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   impossible (`RetShape`, `AsmViolation`; `extRet_unread_impossible`,
   `asmRet_unread_impossible`).
 * **A forbidden access** (`Event.forbidden`). A machine access matched by
-  no source event that touches a static volatile object must chop into a
+  no source event that touches a static volatile range must chop into a
   block of source events that ends there, keeping the prefix of matched
-  accesses before it. No C step makes this event, so no execution of the
-  source has it (`openLTS_abiEvents`). It only ends a block.
+  accesses before it. No C step on a trace from startup makes this event
+  (`openLTS_abiEvents`; for one step, from a state whose pending events
+  are the units', `State.EmitsOK`, `Step.abiEvents`), so no execution of
+  the source from its initial states has it. It only ends a block.
 
 `openLTS_abiEvents` states the last three for every finite execution from
 an initial state: no event is `forbidden`, no value in an event but a
@@ -8139,8 +8176,11 @@ E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
 enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
 WIDE = 4294967296UL };`). It also keeps a
 declaration of a function with an enumerated signature that the program
-never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The target's foreign-function
-signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.
+never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
+relation takes an enumerated value as its compatible integer type's ABI
+value (`tyShape`, `abiScalar`, `C/AbiDomain.lean`); a definition with a
+parameter of enumerated type is not covered for a call in (`DefCovered`:
+no rule binds one).
 
 ## External contracts (`Env.lean`, `Contract`)
 

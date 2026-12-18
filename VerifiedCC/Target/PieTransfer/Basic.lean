@@ -63,6 +63,7 @@ variable (β : Nat)
 @[simp] theorem piece_hi (p : Piece) : (p.rebase β).hi = p.hi + β := by
   simp only [Piece.hi, piece_base, piece_size]; omega
 @[simp] theorem piece_labels (p : Piece) : (p.rebase β).labels = p.labels := rfl
+@[simp] theorem piece_mentions (p : Piece) : (p.rebase β).mentions = p.mentions := rfl
 @[simp] theorem comp_pieces (c : Component) : (c.rebase β).pieces = c.pieces.map (·.rebase β) := rfl
 @[simp] theorem comp_defs (c : Component) : (c.rebase β).defs = c.defs := rfl
 @[simp] theorem comp_foreign (c : Component) : (c.rebase β).foreign = c.foreign := rfl

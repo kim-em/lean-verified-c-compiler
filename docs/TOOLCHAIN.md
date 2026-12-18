@@ -116,7 +116,7 @@ runs on `ubuntu-latest` in a container of the official Docker Hub
 `sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
 (the build of 2026-12-14, read from the registry on 2026-12-17), with
 everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
-(symbolic links in `/usr/local/bin`; the image has no other gcc),
+(symbolic links: `gcc`, its tools and `cpp` in `/usr/bin`, so that with `PATH` unset lean-cc's launcher (libuv's `/usr/bin:/bin`) finds GCC 11 too, and `cc` in `/usr/local/bin`, since the image's `/usr/bin/cc` is clang; the image has no other gcc),
 binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
 (`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
 link and run; the harness runs without MSan there, through
@@ -142,6 +142,13 @@ The images tried before: the runner's own (`ubuntu-latest`, 26.04: GCC 15,
 binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
 summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
 `ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
-kernel's mmap randomisation). The hosted nightly jobs (`nightly.yml`)
-still run on `ubuntu-latest` itself; its `pinned` job runs on the
+kernel's mmap randomisation). Of the hosted nightly jobs (`nightly.yml`),
+`long`, which runs every area of `tests/run.sh` (with the pinned real
+projects required; without MSan, as `ci.yml`'s job, and with actionlint
+only if present), runs in the same container, set up as `ci.yml`'s
+job is (on `ubuntu-latest` itself it failed on the same drift: `as -s`, and
+GCC 15.2 accepting a function declared in a `for` clause 1 under `-std=c17`
+and not mapping `__FILE__` in an `#include` under `-fmacro-prefix-map`, as
+GCC 14.2 does too; issue #573). `cerberus`, `kernel` and `difftest`
+still run on `ubuntu-latest` itself, and its `pinned` job runs on the
 self-hosted benchmark machine (`docs/BENCHMARKS.md`).

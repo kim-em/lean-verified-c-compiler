@@ -195,8 +195,8 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
 /-! ## Runs through a jump into more code -/
 
 theorem ev_of_seqJump_then {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
-    {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
-    {J Q : MachineState → Prop} {k : Nat} (hG : ExeGood I.base)
+    {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
+    {J Q : MachineState → Prop} {k : Nat} (hq : ∀ {l}, Quiet l → LblBy EM l []) (hG : ExeGood I.base)
     (c0 : Kraken.Sized Directive) {i0 : _root_.Instr} (hi0 : c0.directive = .instr i0)
     (rest : List (Kraken.Sized Directive)) (c : Kraken.Sized Directive) {i : _root_.Instr} (hi : c.directive = .instr i)
     (j : Nat) (s : MachineState) (hP : PlacedAt I.base j (c0 :: rest ++ [c]))
@@ -206,7 +206,7 @@ theorem ev_of_seqJump_then {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap
       (I.base.exe.addrOf j) (c0 :: rest) s.data)
     (hK : ∀ t, J t → OReach I ctl h Q k t)
     (hQ : ∀ t, Q t → ∃ s', Plus S s₀ [] s' ∧ M (.run t ctl h) s') :
-    ∃ n, Ev (Open.lts I) S M s₀ n (.run s ctl h) := by
+    ∃ n, Ev EM (Open.lts I) S M s₀ n (.run s ctl h) := by
   rw [List.cons_append] at hP hR
   obtain ⟨hc0, hP'⟩ := hP.cons
   obtain ⟨hk0, hR'⟩ := hR.cons
@@ -217,7 +217,7 @@ theorem ev_of_seqJump_then {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap
   have hnext := addrOf_succ_eq hc0
   simp only [SeqWp, Step1] at hw
   rw [hnext] at hw
-  refine ⟨_, ev_of_osteps (n := rest.length + 1 + k) hQ
+  refine ⟨_, ev_of_osteps hq (n := rest.length + 1 + k) hQ
     (OSteps.instr (h := h) (P := OReach I ctl h Q (rest.length + 1 + k)) (F := fun _ => False) hG hk hpc
       (fun f hf => hf.elim) ?_)⟩
   rw [← hi0, hpc]
@@ -352,7 +352,7 @@ theorem simAt_br_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hT : TrampPla
   let J : MachineState → Prop := fun t' => ∃ d, RegEffect s.data d [.r11, .r10, .rax, .rcx, .rdx] ∧
         t' = ⟨d, if cnd then @Kraken.label! E.I.base.exe.labels (c.edgeLabel t n)
           else @Kraken.label! E.I.base.exe.labels (c.edgeLabel f (n + 1))⟩
-  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) hP.good c0 hi0 rest
+  refine Or.inr (ev_of_seqJump_then (J := J) (Q := Q) (k := (c.edge t).length + (c.edge f).length) (fun h => ECtx.quiet h) hP.good c0 hi0 rest
     ⟨jmpR .r11, dirSize (jmpR .r11)⟩ rfl j s hplj hrunj hpc ?_ ?_ fun t' ht' => ⟨_, hstep, ht'⟩)
   · rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS
