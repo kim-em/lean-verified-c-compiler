@@ -822,15 +822,22 @@ whose upper block died is just past the live lower one), with both candidates
 read-only the copy has no step (`memcpy_zero_amb_none_writable`), an
 unpicked pointer whose lower block died is the upper one and one whose
 blocks both died is invalid in either position
-(`memcpy_zero_dead_candidates`), the recorded pick reaches the next
+(`memcpy_zero_dead_candidates`; with the writable upper one dead the
+destination is just past the read-only lower one and invalid,
+`memcpy_zero_dst_upper_died`), a recorded upper choice is not revisited
+when it is read-only (`memcpy_zero_committed_upper_ro`), a pick through
+one identifier leaves an unlinked one at the same address ambiguous
+(`memcpy_zero_unlinked_kept`), a function pointer is no valid source
+(`memcpy_zero_fn_src_ub`), a source whose candidates are both read-only
+is kept in every step (`memcpy_zero_src_two_ro`), the recorded pick reaches the next
 state (`memcpy_zero_pick_step`), and in
 `memcpy(p, p, 0)` the destination's pick comes first and the source,
 normalised after it, is then the picked block
 (`memcpy_zero_same_amb`; IR `InstrStep.copyZero` takes the same picks in
 the same order, by its premises, and records the same choice,
-`lc_copyZero_pick`, and a read-only source candidate is
-kept, `lc_copyZero_src_keeps`, as is one with two,
-`lc_copyZero_src_readonly`). A volatile candidate is picked the same
+`lc_copyZero_pick`; a source with one read-only candidate keeps both
+interpretations, `lc_copyZero_src_keeps`, and so does one whose two
+candidates are read-only, `lc_copyZero_src_readonly`). A volatile candidate is picked the same
 way, with no volatile access (`memcpy_volatile_zero_amb`). The value is
 `d` with the operands settled (`memcpy_zero_result`; on a step that
 records a pick, `memcpy_zero_pick_result`), and conflicting operands

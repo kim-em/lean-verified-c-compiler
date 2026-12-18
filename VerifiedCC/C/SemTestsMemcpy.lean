@@ -45,7 +45,9 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   pick), `memcpy_zero_pick_conflict_ub` and
   `memcpy_zero_pick_src_count_conflict_ub`, `memcpy_zero_dead_candidates`
   (an unpicked pointer with a dead candidate), `memcpy_zero_pick_step`
-  (the pick reaches the next state);
+  (the pick reaches the next state), `memcpy_zero_fn_src_ub`,
+  `memcpy_zero_unlinked_kept`, `memcpy_zero_committed_upper_ro`,
+  `memcpy_zero_src_two_ro` and `memcpy_zero_dst_upper_died`;
 * ambiguous pointers: `chain_casts` (the integer-to-pointer casts that
   give two ambiguous pointers along three adjacent objects) and
   `memcpy_commits_amb` (a copy picks the upper block of each);
@@ -453,8 +455,9 @@ theorem memcpy_zero_committed :
 
 /-- **`memcpy(p, p, 0)` with one ambiguous `p`**: the destination's pick
 (the upper block, the only writable one) is recorded first, and the
-source, normalised in the memory after it, is then `&b2[0]`, taken as it
-is: every step records exactly the upper choice. -/
+rule's premises normalise the source in the memory after it
+(`Red.memcpyZero`); the theorem shows that the copy steps and that every
+step records exactly the upper choice. -/
 theorem memcpy_zero_same_amb :
     (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.amb 1 2 0) 0) mcHi r m') ∧
       ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.amb 1 2 0) 0) mcHi r m' → m' = mcHi.commit (.amb 1 2 0) true := by
@@ -719,6 +722,122 @@ theorem memcpy_zero_pick_step (E : EnvSpec) (log : List Event) (c : ExprCont) (k
     have hk' := List.mem_of_getElem? hk
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at hk'
     rcases hk' with rfl | rfl | rfl <;> cases hp'
+
+/-- `mcMem` with a live function block 3 (size 1, an environment
+function `f`). -/
+def mcFn : Mem :=
+  { mcMem with
+    blocks := fun b => if b = 3 then some { obj16 (fun _ => .undef) with size := 1, kind := .function none "f" }
+      else mcMem.blocks b,
+    next := 4 }
+
+/-- **A function pointer is no valid source**: `.blk 3 0`, a live block
+with provenance and in bounds, designates a function, not an object, so
+`memcpy(d, f, 0)` has no step (C17 6.2.5p1; 7.24.1p2, 7.24.2.1p2). -/
+theorem memcpy_zero_fn_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 3 0) 0) mcFn r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    cases hd
+    cases hs with
+    | blk h =>
+      cases h with
+      | blk hb _ ho => simp [mcFn] at hb; subst hb; simp [Block.isObject] at ho
+
+/-- **An unlinked identifier at the same address is not picked**: in
+`mcHi`, with identifiers 0 and 1 unlinked (two separate casts of the
+same address), the copy through `.amb 1 2 1` records the upper choice
+for 1 only: `.amb 1 2 0` stays ambiguous, and `p - 1` through it is
+still defined into block 1 (C17 6.5.6p8; TS 6010 user disambiguation),
+in every step. The control of `memcpy_zero_linked_alias`. -/
+theorem memcpy_zero_unlinked_kept :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 1) (.blk 0 0) 0) mcHi r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 1) (.blk 0 0) 0) mcHi r m' →
+        m'.norm (.amb 1 2 1) = .blk 2 0 ∧ m'.norm (.amb 1 2 0) = .amb 1 2 0 ∧
+          Mem.PtrAdd m' (m'.norm (.amb 1 2 0)) (-1) (.blk 1 15) := by
+  have hn : mcHi.norm (.amb 1 2 1) = .amb 1 2 1 := by
+    simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [hn]; exact .hi (mcHi_lo_bad mcHi rfl _) ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩)
+    (zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [hn] at hd
+    cases hd with
+    | both h₁ => exact absurd h₁ (mcHi_lo_bad mcHi rfl _)
+    | lo h₁ => exact absurd h₁ (mcHi_lo_bad mcHi rfl _)
+    | hi =>
+      cases hs with
+      | blk =>
+        have h0 : (mcHi.commit (.amb 1 2 1) true).norm (.amb 1 2 0) = .amb 1 2 0 := by
+          simp [Mem.norm, Mem.commit, Mem.choiceOf, Mem.aliveB, mcMem, obj16]
+        refine ⟨by simp [Mem.norm, Mem.commit, Mem.choiceOf, mcMem], h0, ?_⟩
+        rw [h0]
+        exact .ambDown (blk := { obj16 (fun _ => .int 0) false with alive := true }) rfl rfl (by decide) (by decide)
+
+/-- **A recorded upper choice is not revisited either**: block 1
+writable, block 2 read-only, and an earlier use having picked the upper
+block for `p`: `p` is `&b2[0]`, read-only, and `memcpy(p, s, 0)` has no
+step, although the lower interpretation would be a valid destination
+(C17 7.1.4p1, 7.24.1p2; the earlier choice stands). -/
+theorem memcpy_zero_committed_upper_ro :
+    ¬ ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0)
+      { mcMem true true false with ambChoice := fun k => if k = 0 then some true else none } r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd =>
+    simp only [Mem.norm, Mem.choiceOf, mcMem] at hd
+    cases hd with
+    | blk h =>
+      obtain ⟨-, _, hb, hw⟩ := h
+      simp at hb; subst hb; simp [obj16, Block.isWritable] at hw
+
+/-- **A source with two read-only candidates is kept, in every step**:
+the copy from `p` between the read-only blocks 1 and 2, to `&b0[0]`,
+leaves the memory as it is, so `p` stays ambiguous (C17 7.24.2.1p1,
+7.24.1p2: writability is no part of the source's check). -/
+theorem memcpy_zero_src_two_ro :
+    ∀ r m', Red ctxA (mcR (.blk 0 0) (.amb 1 2 0) 0) (mcMem false true false) r m' →
+      m' = mcMem false true false := by
+  intro r m' h
+  have hn2 : (mcMem false true false).norm (.amb 1 2 0) = .amb 1 2 0 := by
+    simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    cases hd
+    rw [hn2] at hs
+    cases hs with
+    | both => rfl
+    | lo _ h => exact absurd (.ambHi rfl rfl rfl) h
+    | hi h _ => exact absurd (.ambLo rfl rfl rfl) h
+
+/-- **A destination whose writable candidate died before the copy**:
+block 1 read-only and block 2 writable (as an environment allocation
+freed by a call in an operand would leave it), with block 2 freed before
+any pick, `p` is just past the read-only block 1, and `memcpy(p, s, 0)`
+has no step (C17 6.2.4p2, 7.1.4p1, 7.24.1p2). -/
+theorem memcpy_zero_dst_upper_died :
+    ¬ ∃ r m', Red ctxA (mcR (.amb 1 2 0) (.blk 0 0) 0) (mcHi.free 2 blk2) r m' := by
+  rintro ⟨r, m', h⟩
+  have hD : (mcHi.free 2 blk2).norm (.amb 1 2 0) = .blk 1 16 := by
+    simp [Mem.norm, Mem.free, Mem.update, Mem.choiceOf, Mem.aliveB, Mem.blockSize, mcMem, blk2, obj16]
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd =>
+    rw [hD] at hd
+    cases hd with
+    | blk h =>
+      obtain ⟨-, _, hb, hw⟩ := h
+      simp [Mem.free, Mem.update, mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
 
 /-! ### Ambiguous pointers -/
 

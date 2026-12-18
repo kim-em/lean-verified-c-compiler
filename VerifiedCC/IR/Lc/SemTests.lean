@@ -500,8 +500,9 @@ abbrev irZ : Mem :=
 /-- **`copyZero` takes the pick `Red.memcpyZero` takes**, in every step:
 `*p := *p` for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the
 read-only block 0 and the writable block 1 records the upper choice for
-the destination (`Mem.ZeroPick.hi`), and the source, normalised after it,
-is then `&b1[0]`, taken as it is. -/
+the destination (`Mem.ZeroPick.hi`), and the rule's premises normalise
+the source after it (`InstrStep.copyZero`); the theorem shows that the
+copy steps and that every step records exactly the upper choice. -/
 theorem lc_copyZero_pick :
     InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
       ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρ' m' →

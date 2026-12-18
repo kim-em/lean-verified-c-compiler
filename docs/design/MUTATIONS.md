@@ -2482,9 +2482,11 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 Two changes to the empty copy's picks have no mutation. Giving the
 source's pick, still run in `m₁` after the destination's, the pointer
 `m.norm s` rather than `m₁.norm s` is equivalent: a destination pick is
-valid for the source too (`ZeroDst` implies `ZeroArg`), and `Mem.commit`
-keeps an existing choice, so both record the same choices and have the
-same steps (`memcpy_zero_same_amb` checks the result). Running the
+valid for the source too (`ZeroDst` implies `ZeroArg`; a source linked
+to the destination has the same ordered pair of candidates, since a link
+joins only ambiguities at the same boundary, `SameObj.ambLink`), and
+`Mem.commit` keeps an existing choice, so both record the same choices
+and have the same steps (`memcpy_zero_same_amb` checks the result). Running the
 source's pick itself in `m` drops the destination's pick, and is
 `mz-src-in-m`. And `InstrStep.copyZero`
 (`IR/Instr/Sem.lean`) is not trusted code: that it takes the same picks

@@ -12,8 +12,9 @@ code has run (`CopyHeadAt.start`): C catches up on the operands
 (`MArgsAt.catchUp`). If the first two are not pointers, `Red.memcpy` has
 no rule and C goes wrong. Otherwise the lowered `copy` of the constant
 size `v` is C's `Red.memcpy` (`InstrStep.copy`, more than 0 bytes) or
-`Red.memcpyZero` (`InstrStep.copyZero`), on the same conditions; operands
-whose accesses conflict, or a `copy` with no step, make C go wrong.
+`Red.memcpyZero` (`InstrStep.copyZero`), on the same pointer checks and
+picks; operands whose accesses conflict (a check the IR, with no
+footprints, does not make), or a `copy` with no step, make C go wrong.
 
 Owner: lane A (`Lower.correct`).
 -/
