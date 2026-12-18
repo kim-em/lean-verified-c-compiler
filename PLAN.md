@@ -130,16 +130,15 @@ repository:
   from one, and agent context from other projects are never inputs.
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
-  - **Toolchain: `leanprover/lean4:v4.37.0-rc2`.** All four repositories
+  - **Toolchain: the one in `lean-toolchain`.** All four repositories
     (`lean-c-frontend`, `lean-verified-asm`, `lean-x86-float`,
     `lean-verified-c-compiler`) and Kraken use this same toolchain, so
     everything builds in one process.
-    - Upstream Kraken `main` is on an older nightly. Until it moves, take
-      Kraken from the `bump/v4.37.0-rc2` branch of `kim-em/kraken`. That
-      branch is an upstream toolchain-bump PR, with one commit per release
-      step. Once
-      upstream Kraken `main` is on `v4.37.0-rc2` or later, switch back to
-      upstream `main`.
+    (2026-12-18: corrected per ledger 81.)
+    - Take Kraken from the `kim-em/kraken` fork at the commit pinned in
+      `lake-manifest.json`. Once upstream Kraken `main` is on this
+      toolchain or later, switch back to upstream `main`.
+      (2026-12-18: corrected per ledger 81.)
     - Bump the toolchain only for all four repositories and Kraken at
       once.
     - Record the pin in `docs/TOOLCHAIN.md`, and pin the whole dependency
@@ -190,8 +189,10 @@ repository:
   - **Retained test cases:** keep the provenance of minimised regression
     cases derived from third-party programs.
 - **CI.** Set it up in milestone 1, before other work:
-  - `.github/workflows/ci.yml` runs on every push and PR, on
-    `ubuntu-latest` (x86-64). It installs elan from `lean-toolchain`,
+  - `.github/workflows/ci.yml` runs on pushes to `main` and on manual
+    dispatch, not on PR branches; PRs are gated locally before merge. It
+    runs on `ubuntu-latest` (x86-64).
+    (2026-12-18: corrected per ledger 81.) It installs elan from `lean-toolchain`,
     caches `~/.elan` and `.lake` keyed on the toolchain and
     `lake-manifest.json`, runs `lake build` and the whole test suite, and
     runs the audit for forbidden constructs (`sorry`, `axiom`, `@[extern]`,
@@ -946,10 +947,11 @@ Read another repository's status with
   consumers`, adapt to it in that same kind of separate PR.
 
 **Kraken.**
-- `lean-verified-asm` and `lean-verified-c-compiler` build against the
-  `bump/v4.37.0-rc2` branch of `kim-em/kraken`, which the human prepares
-  outside this process. If that branch doesn't exist yet or doesn't build,
+- `lean-verified-asm` and `lean-verified-c-compiler` build against
+  `kim-em/kraken` at the commit pinned in each repository's
+  `lake-manifest.json`. If that pin doesn't exist yet or doesn't build,
   treat Kraken as a dependency that isn't ready, as above.
+  (2026-12-18: corrected per ledger 81.)
 - After that, Kraken is the `lean-verified-asm` agent's responsibility (see
   its *Working with Kraken*).
 
