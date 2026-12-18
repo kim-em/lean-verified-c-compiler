@@ -1463,8 +1463,9 @@ included (with the exceptions of *The pre-scan*: a member not for the
 target, a thin member whose file is gone, an input a linker script
 brings in, which the checks after the link catch within the reach
 *Inputs* states); only the units the
-link included are replayed (and every `-fvcc-frozen-record=` given, when
-the image carries a frozen note: *Frozen units*). The files the replay reads are not
+link included are replayed (and, in a checked link, every
+`-fvcc-frozen-record=` given, when the image carries a frozen note:
+*Frozen units*). The files the replay reads are not
 protected from the build's own writes: a write before the replay that
 clobbers one (a dependency file named over a recorded unit's header,
 say) and so stops its recompilation or changes its assembly refuses the
@@ -1868,7 +1869,8 @@ refused (unlike `--check-image`, which
 refuses an `--ast-record=` of a unit the image does not have: there the
 records are of one image's units, here of the link's inputs). The replayed frozen units are then checked with
 the link's source units, as source units are: one tag per unit (two
-frozen units of one package name, manifest and path have one tag, so
+distinct frozen notes of one tag are refused, identical ones following
+the copy rules; two frozen units of one package name, manifest and path have one tag, so
 two packages' units of one path link only under distinct package names
 or manifests), the
 discards (a frozen unit's line is the frozen form above), the C units'

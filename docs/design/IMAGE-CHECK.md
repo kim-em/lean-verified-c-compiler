@@ -771,11 +771,13 @@ boundary states, not a kernel proof of the concrete link premise. It
 links through `lean-cc`'s checked link path, which `Driver/Main.lean`
 selects for C input or a recognised unit note, an object's frozen unit
 note (section 5) among them; PR 6's second part adds the replay of a
-frozen note in a checked link (not a hosted `-Wl,-z,lazy` or `-static`
-one, which `-fvcc-require-image-check` refuses). The chosen profile
-supplies its own flags; of the startup, the driver checks only the
-freestanding startup's call of the checked `main` (`checkStartCall`),
-and a hosted startup stays the trusted premise of docs/TRUST.md, which
+frozen note in a checked link (not a hosted one with effective lazy
+binding or `-static`, which `-fvcc-require-image-check` refuses). The
+chosen profile supplies its own flags; of the startup, the image check
+requires in both profiles the entry to be `_start`, in executable code
+outside the checked units, and the freestanding driver also checks its
+startup's bytes and call of the checked `main` (`checkStartCall`), while
+a hosted startup's behaviour stays the trusted premise of docs/TRUST.md, which
 the fixture states. The driver hands the frozen note to AST replay from its record
 (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*); a plain
 successful link is not the checked delivery path.
