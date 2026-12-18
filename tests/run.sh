@@ -4007,7 +4007,9 @@ grep -E '^(PASS|FAIL) ' "$out/daily-main-test.log"
 passes=$((passes + $(grep -c '^PASS ' "$out/daily-main-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/daily-main-test.log")))
 if [ "$drc" -ne 0 ] && ! grep -q '^FAIL ' "$out/daily-main-test.log"; then
-  fail "daily-main unit tests exited $drc: $(tail -3 "$out/daily-main-test.log")"; fi
+  fail "daily-main unit tests exited $drc: $(tail -3 "$out/daily-main-test.log")"
+elif ! grep -q '^PASS ' "$out/daily-main-test.log"; then
+  fail "daily-main unit tests: no test ran: $(tail -3 "$out/daily-main-test.log")"; fi
 fi # scripts
 
 if area tracker; then

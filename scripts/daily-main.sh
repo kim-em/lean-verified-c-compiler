@@ -6,35 +6,39 @@
 #
 # 1. Fetches origin/main into the repository at $DAILY_MAIN_REPO and makes
 #    or refreshes a dedicated detached worktree at it, $DAILY_MAIN_STATE/wt.
-#    A new worktree's .lake is seeded from the warm tree ($VCC_WARM, by
-#    vcc-newwt's reflink copy) only if the two trees' sources match
-#    (*.lean, lakefile*, lake-manifest.json, lean-toolchain); otherwise it
-#    starts without one and the shared Lake artifact cache fills it.
+#    A new worktree's .lake is seeded from the warm tree ($VCC_WARM, a
+#    worktree of the same repository, by vcc-newwt's reflink copy) only if
+#    the two trees' sources match (*.lean, lakefile*, lake-manifest.json,
+#    lean-toolchain); otherwise it starts without one and the shared Lake
+#    artifact cache fills it.
 # 2. Runs the full local suite there, in one user scope capped at
 #    MemoryMax=64G (no swap) and 32 CPUs (CPUQuota; LEAN_NUM_THREADS=32,
-#    as this Lake has no -j), each step under a timeout: lake build, the
-#    checks of /var/tmp/gate.sh (statement-deps, check-axioms, audit,
-#    spec-imports, pipefail-lint, the mutation-check and tracker unit
-#    tests) and tests/run.sh with every area, with c-testsuite and
-#    actionlint fetched into $DAILY_MAIN_STATE/bench-cache as CI fetches
-#    them. A failed build skips the rest.
+#    as this Lake has no -j), with a clean environment, files of at most
+#    10 GiB and each step under a timeout: c-testsuite and actionlint
+#    fetched as CI fetches them, lake build, the checks of /var/tmp/gate.sh
+#    (statement-deps, check-axioms, audit, spec-imports, pipefail-lint, the
+#    mutation-check and tracker unit tests) and tests/run.sh with every
+#    area. A failed build skips the rest. The scope is stopped afterwards,
+#    so nothing it started outlives the run.
 # 3. Compares the failures with the earlier runs under
 #    $DAILY_MAIN_STATE/runs and, for new ones, files one issue on
 #    kim-em/lean-verified-c-compiler ("Daily main run DATE AEDT: N new
 #    failures"), unless an open issue of this script's already lists them
 #    all (scripts/daily_main.py; --no-issue files none and leaves them for
-#    the next run).
+#    the next run). A run left unreported (the host stopped) is reported by
+#    the next one first. If the report step itself fails, one issue says so.
 #
 # Run by cron, from the installed copy in $DAILY_MAIN_BIN (outside
 # /var/tmp, whose idle entries are cleaned), which replaces itself with
 # main's version of this script and scripts/daily_main.py whenever main's
-# differ. One run at a time (flock); a run that finds
-# another still going exits. Exit status: 0 no failures, 1 failures, 2 a
-# usage error or no report.
+# differ and pass a syntax check. One run at a time (flock); a run that
+# finds another still going exits, and the next run reports that. Exit
+# status: 0 no failures, 1 failures, 2 a usage error or no report.
 set -uo pipefail
 slug=kim-em/lean-verified-c-compiler
-repo=${DAILY_MAIN_REPO:-/local/home/kmorrsn/lean-verified-c-compiler}
-state=${DAILY_MAIN_STATE:-/var/tmp/daily-main}
+repo=$(readlink -f "${DAILY_MAIN_REPO:-/local/home/kmorrsn/lean-verified-c-compiler}")
+mkdir -p "${DAILY_MAIN_STATE:-/var/tmp/daily-main}" || exit 2
+state=$(readlink -f "${DAILY_MAIN_STATE:-/var/tmp/daily-main}")
 warm=${VCC_WARM:-/var/tmp/vcc-warm}
 wt=$state/wt
 bin=${DAILY_MAIN_BIN:-$HOME/.local/share/vcc-daily-main}
@@ -42,25 +46,29 @@ self=$(readlink -f "$0"); here=$(dirname "$self"); helper=$here/daily_main.py
 export LAKE_ARTIFACT_CACHE=${LAKE_ARTIFACT_CACHE:-true} LAKE_CACHE_DIR=${LAKE_CACHE_DIR:-$HOME/.cache/lake}
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
-# --- The suite, inside the scope: scripts/daily-main.sh --suite WT RUN.
+# --- The suite, inside the scope: scripts/daily-main.sh --suite WT RUN CACHE.
 if [ "${1:-}" = --suite ]; then
-  [ $# = 3 ] || { echo "daily-main: --suite WT RUN" >&2; exit 2; }
-  wt=$2; run=$3
-  cd "$wt" || exit 2
-  export TMPDIR=$run/tmp LEAN_NUM_THREADS=32 BENCH_CACHE=$state/bench-cache
-  [ -x "$BENCH_CACHE/actionlint/unpacked/actionlint" ] && export ACTIONLINT="$BENCH_CACHE/actionlint/unpacked/actionlint"
-  mkdir -p "$TMPDIR" "$run/logs"
-  names=(build statement-deps check-axioms audit spec-imports pipefail-lint mutation-check-test tracker-test tests)
-  printf '%s\n' "${names[@]}" > "$run/plan.txt"
+  [ $# = 4 ] || { echo "daily-main: --suite WT RUN CACHE" >&2; exit 2; }
+  wt=$2; run=$3; cache=$4
+  cd "$wt" || exit 3
+  mkdir -p "$run/tmp" "$cache" && [ -w "$run/tmp" ] || { echo "daily-main: no scratch directory $run/tmp" >&2; exit 3; }
+  export TMPDIR=$run/tmp LEAN_NUM_THREADS=32 BENCH_CACHE=$cache
+  ulimit -f $((10 * 1024 * 1024))  # KiB: no file over 10 GiB
+  names=(fetch build statement-deps check-axioms audit spec-imports pipefail-lint mutation-check-test tracker-test tests)
+  printf '%s\n' "${names[@]}" > "$run/plan.txt" || exit 3
   # step NAME LIMIT CMD...: run CMD under `timeout LIMIT`, its output in
   # logs/NAME.log, and record its exit status in checks.tsv.
   step() {
     local name=$1 limit=$2 rc; shift 2
-    echo "daily-main: $(date -u +%H:%M) UTC: $name"
+    echo "daily-main: $(TZ=Australia/Sydney date +'%H:%M %Z'): $name"
     timeout -k 5m "$limit" "$@" > "$run/logs/$name.log" 2>&1; rc=$?
-    printf '%s\t%s\t%s\n' "$name" "$rc" "$*" >> "$run/checks.tsv"
+    printf '%s\t%s\t%s\n' "$name" "$rc" "$*" >> "$run/checks.tsv" || exit 3
     return "$rc"
   }
+  # Staging left by an interrupted fetch goes first.
+  find "$cache" -mindepth 1 -maxdepth 1 -name '.tmp*' -exec rm -rf {} +
+  step fetch 30m bench/fetch.sh c-testsuite actionlint
+  [ -x "$cache/actionlint/unpacked/actionlint" ] && export ACTIONLINT="$cache/actionlint/unpacked/actionlint"
   if step build 4h lake build; then
     step statement-deps 1h bash scripts/statement-deps.sh
     step check-axioms 1h bash scripts/check-axioms.sh
@@ -71,17 +79,16 @@ if [ "${1:-}" = --suite ]; then
     step tracker-test 1h python3 -I tests/tracker_test.py
     step tests 8h tests/run.sh
   else
-    for n in "${names[@]:1}"; do printf '%s\tskip\t(the build failed)\n' "$n" >> "$run/checks.tsv"; done
+    for n in "${names[@]:2}"; do printf '%s\tskip\t(the build failed)\n' "$n" >> "$run/checks.tsv" || exit 3; done
   fi
   exit 0
 fi
 
 no_issue=
-case "${1:-}" in
-  "") ;;
-  --no-issue) [ $# = 1 ] || { echo "usage: scripts/daily-main.sh [--no-issue]" >&2; exit 2; }; no_issue=--no-issue ;;
-  *) echo "usage: scripts/daily-main.sh [--no-issue]" >&2; exit 2 ;;
-esac
+if [ $# -gt 0 ]; then
+  [ $# = 1 ] && [ "$1" = --no-issue ] || { echo "usage: scripts/daily-main.sh [--no-issue]" >&2; exit 2; }
+  no_issue=--no-issue
+fi
 
 mkdir -p "$state/runs" "$bin" || exit 2
 # One run at a time: the rest of this script runs under flock(1), which
@@ -93,101 +100,145 @@ if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
     # Recorded, so that the next run reports it rather than a day passing
     # unseen.
     echo "daily-main: $(date -u) another run holds $state/lock; not running"
-    echo "a run at $(date -u '+%Y-%m-%d %H:%M UTC') did not start: the previous run was still going" >> "$state/skipped.txt"
+    echo "a run at $(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z') did not start: the previous run was still going" \
+      > "$state/skipped.$(date -u +%Y%m%dT%H%M%S).$$"
     exit 0
   fi
   exit "$rc"
 fi
 errs=()
 err() { errs+=("$*"); echo "daily-main: setup: $*" >&2; }
-if [ -s "$state/skipped.txt" ]; then
-  while IFS= read -r l; do err "$l"; done < "$state/skipped.txt"
-  rm -f "$state/skipped.txt"
-fi
-for t in git lake python3 gh systemd-run timeout flock; do
+for t in git lake python3 gh systemd-run systemctl timeout flock; do
   command -v "$t" > /dev/null || err "$t is not on PATH ($PATH)"
 done
+
+# rmtree DIR: remove a tree whose .lake files are read-only hardlinks into
+# the Lake cache: only its directories are made writable.
+rmtree() { find "$1" -type d -exec chmod u+w {} +; rm -rf "$1"; }
 
 # --- origin/main, and the worktree at it.
 fetched=0
 for i in 1 2 3; do
-  if git -C "$repo" fetch -q origin main; then fetched=1; break; fi
+  if timeout -k 1m 10m git -C "$repo" fetch -q origin main; then fetched=1; break; fi
   sleep 60
 done
 [ "$fetched" = 1 ] || err "git fetch origin main failed three times (testing the last fetched origin/main)"
 rev=$(git -C "$repo" rev-parse --verify -q 'origin/main^{commit}') || { echo "daily-main: no origin/main in $repo" >&2; exit 2; }
+common=$(readlink -f "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
 
-if [ -e "$wt" ] && [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" != "$(readlink -f "$wt")" ]; then
-  # Not a worktree any more (pruned, or half made): remake it. Its .lake's
-  # files are read-only hardlinks into the Lake cache, so only directories
-  # are made writable.
-  echo "daily-main: $wt is not a worktree; removing it"
-  find "$wt" -type d -exec chmod u+w {} +
-  rm -rf "$wt"
+if [ -e "$wt" ] && { [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" != "$wt" ] \
+     || [ "$(readlink -f "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")" != "$common" ]; }; then
+  # Not a worktree of $repo any more (pruned, half made, another clone's): remake it.
+  echo "daily-main: $wt is not a worktree of $repo; removing it"
+  rmtree "$wt"
 fi
 if [ ! -e "$wt" ]; then
   git -C "$repo" worktree prune
-  made=0
   if [ -d "$warm/.lake" ] && wrev=$(git -C "$warm" rev-parse --verify -q HEAD) \
-     && git -C "$repo" diff --quiet "$wrev" "$rev" -- '*.lean' 'lakefile*' lake-manifest.json lean-toolchain \
-     && command -v vcc-newwt > /dev/null; then
-    if vcc-newwt "$wt" "$rev" --detach; then made=1; else echo "daily-main: vcc-newwt refused; a worktree without .lake"; fi
+     && [ "$(readlink -f "$(git -C "$warm" rev-parse --path-format=absolute --git-common-dir)")" = "$common" ] \
+     && command -v vcc-newwt > /dev/null \
+     && git -C "$repo" diff --quiet "$wrev" "$rev" -- '*.lean' 'lakefile*' lake-manifest.json lean-toolchain; then
+    if ! vcc-newwt "$wt" "$rev" --detach; then
+      # A refusal, or a copy that failed part way: no partial seed is kept.
+      echo "daily-main: vcc-newwt failed; a worktree without .lake"
+      if [ -e "$wt" ]; then git -C "$repo" worktree remove --force "$wt" 2>/dev/null; [ ! -e "$wt" ] || rmtree "$wt"; git -C "$repo" worktree prune; fi
+    fi
   fi
-  if [ "$made" = 0 ] && [ ! -e "$wt" ]; then
-    git -C "$repo" worktree add -q --detach "$wt" "$rev" && made=1
-  fi
-  [ "$made" = 1 ] || err "could not make the worktree $wt at $rev"
+  [ -e "$wt" ] || git -C "$repo" worktree add -q --detach "$wt" "$rev" || err "could not make the worktree $wt at $rev"
 fi
+have=
 if [ -d "$wt" ]; then
   # Exactly main's files: tracked files restored (also any that /var/tmp's
-  # 30-day cleaning removed), untracked and ignored ones removed, except
-  # .lake.
-  { git -C "$wt" checkout -q -f --detach "$rev" && git -C "$wt" reset -q --hard "$rev" \
-      && git -C "$wt" clean -q -ffdx -e /.lake; } || err "could not refresh $wt to $rev"
+  # cleaning removed), untracked and ignored ones removed, except .lake.
+  if git -C "$wt" checkout -q -f --detach "$rev" && git -C "$wt" reset -q --hard "$rev" \
+     && git -C "$wt" clean -q -ffdx -e /.lake && [ -z "$(git -C "$wt" status --porcelain --untracked-files=all)" ] \
+     && [ "$(git -C "$wt" rev-parse --verify -q HEAD)" = "$rev" ]; then have=$rev
+  else err "could not refresh $wt to $rev: the suite is not run"; fi
 fi
-have=$(git -C "$wt" rev-parse --verify -q HEAD 2>/dev/null)
-[ "$have" = "$rev" ] || { err "the worktree $wt is at '${have:-nothing}', not $rev"; have=; }
 
 # --- Main's version of this script, if it has one that differs from the
-#     running one: installed and run instead (once).
+#     running one and passes a syntax check: installed and run instead.
 if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/daily-main.sh" ] && [ -f "$wt/scripts/daily_main.py" ] \
    && ! { cmp -s "$wt/scripts/daily-main.sh" "$self" && cmp -s "$wt/scripts/daily_main.py" "$helper"; }; then
-  for f in daily-main.sh daily_main.py; do
-    cp "$wt/scripts/$f" "$bin/$f.new" && chmod +x "$bin/$f.new" && mv -f "$bin/$f.new" "$bin/$f" \
-      || { echo "daily-main: could not install main's $f" >&2; exit 2; }
-  done
-  echo "daily-main: running main's version of this script"
-  exec env DAILY_MAIN_FROM_MAIN=1 bash "$bin/daily-main.sh" "$@"
+  if bash -n "$wt/scripts/daily-main.sh" && python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$wt/scripts/daily_main.py"; then
+    new=$bin/new.$$; rm -rf "$new"; mkdir -p "$new" \
+      && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$new/" && chmod +x "$new/daily-main.sh" "$new/daily_main.py" \
+      && mv -f "$new/daily_main.py" "$bin/daily_main.py" && mv -f "$new/daily-main.sh" "$bin/daily-main.sh" \
+      || { echo "daily-main: could not install main's version" >&2; exit 2; }
+    rmdir "$new"
+    echo "daily-main: running main's version of this script"
+    exec env DAILY_MAIN_FROM_MAIN=1 bash "$bin/daily-main.sh" "$@"
+  fi
+  err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; running the installed version"
 fi
 
-# --- The run directory.
+# --- Lock skips recorded since the last run.
+for f in "$state"/skipped.*; do
+  [ -f "$f" ] || continue
+  while IFS= read -r l; do err "$l"; done < "$f"
+  rm -f "$f"
+done
+
+# --- Runs left unreported (the host stopped part way), oldest first.
+for d in "$state"/runs/2*; do
+  [ -d "$d" ] && [ -f "$d/meta.json" ] && [ ! -f "$d/report.json" ] || continue
+  echo "daily-main: reporting the earlier run $(basename "$d"), left unreported"
+  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue
+done
+
+# --- The run directory, made afresh.
 id=$(date -u +%Y%m%dT%H%M%SZ)-${rev:0:12}
-run=$state/runs/$id
-mkdir -p "$run/logs" || exit 2
+run=$state/runs/$id; i=1
+while ! mkdir "$run" 2> /dev/null; do i=$((i+1)); [ "$i" -le 9 ] || exit 2; run=$state/runs/$id-$i; done
+id=$(basename "$run")
+mkdir "$run/logs" || exit 2
 date_aedt=$(python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
 subject=$(git -C "$repo" log -1 --format=%s "$rev")
 python3 -I -c 'import json,sys; json.dump(dict(rev=sys.argv[1], subject=sys.argv[2], date=sys.argv[3], wt=sys.argv[4], state=sys.argv[5]), open(sys.argv[6], "w"))' \
-  "$rev" "$subject" "$date_aedt" "$(readlink -f "$wt")" "$(readlink -f "$state")" "$run/meta.json" || exit 2
+  "$rev" "$subject" "$date_aedt" "$wt" "$state" "$run/meta.json" || exit 2
 echo "daily-main: $(date -u) run $id ($date_aedt), main at $rev"
 
-# --- The suite, unless the worktree is not at main.
+# --- The suite, unless the worktree is not at main. Its environment is
+#     only what it needs (no inherited CC_UNDER_TEST, seed ranges or the
+#     like), and its cache directory is keyed by tests/MANIFEST, so a pin
+#     change starts a fresh one.
 if [ -n "$have" ]; then
-  (cd "$wt" && BENCH_CACHE="$state/bench-cache" timeout 30m bench/fetch.sh c-testsuite actionlint) > "$run/logs/fetch.log" 2>&1 \
-    || err "bench/fetch.sh c-testsuite actionlint failed: $(tail -1 "$run/logs/fetch.log")"
-  systemd-run --user --scope --quiet --collect -p MemoryMax=64G -p MemorySwapMax=0 -p CPUQuota=3200% \
-    -- bash "$self" --suite "$wt" "$run"
+  mh=$(sha256sum "$wt/tests/MANIFEST" | cut -c1-16)
+  find "$state" -mindepth 1 -maxdepth 1 -name 'bench-cache*' ! -name "bench-cache-$mh" -exec rm -rf {} +
+  unit=daily-main-$id
+  envs=(HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"
+        LAKE_ARTIFACT_CACHE="$LAKE_ARTIFACT_CACHE" LAKE_CACHE_DIR="$LAKE_CACHE_DIR")
+  [ -n "${LANG:-}" ] && envs+=(LANG="$LANG")
+  trap 'systemctl --user stop "$unit.scope" 2> /dev/null; exit 2' INT TERM HUP
+  systemd-run --user --scope --quiet --collect --unit="$unit" -p MemoryMax=64G -p MemorySwapMax=0 -p CPUQuota=3200% \
+    -- env -i "${envs[@]}" bash "$self" --suite "$wt" "$run" "$state/bench-cache-$mh"
   src=$?
-  [ -f "$run/plan.txt" ] || err "the suite did not start (systemd-run exited $src)"
-  [ "$src" = 0 ] || [ ! -f "$run/plan.txt" ] || err "the suite's scope exited $src (killed?)"
-  if [ -d "$run/tmp" ]; then find "$run/tmp" -type d -exec chmod u+w {} +; rm -rf "$run/tmp"; fi
+  systemctl --user stop "$unit.scope" 2> /dev/null
+  trap - INT TERM HUP
+  [ -s "$run/plan.txt" ] || err "the suite did not start (systemd-run exited $src)"
+  [ "$src" = 0 ] || [ ! -s "$run/plan.txt" ] || err "the suite's scope exited $src"
+  [ ! -d "$run/tmp" ] || rmtree "$run/tmp"
 fi
-[ "${#errs[@]}" = 0 ] || printf '%s\n' "${errs[@]}" > "$run/setup.txt"
+if [ "${#errs[@]}" -gt 0 ]; then printf '%s\n' "${errs[@]}" > "$run/setup.txt" || echo "daily-main: cannot write $run/setup.txt" >&2; fi
 
 python3 -I "$helper" report --state "$state" --run "$run" --slug "$slug" $no_issue; rrc=$?
-[ -f "$run/report.json" ] || { echo "daily-main: no report (daily_main.py exited $rrc)" >&2; exit 2; }
 
-# --- Keep the newest 30 runs.
+# --- Keep the newest 30 runs, whatever the report did.
 mapfile -t old < <(find "$state/runs" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | head -n -30)
-for d in "${old[@]}"; do find "$d" -type d -exec chmod u+w {} +; rm -rf "$d"; done
+for d in "${old[@]}"; do rmtree "$d"; done
+
+if [ ! -f "$run/report.json" ]; then
+  # The report step failed: one issue says so, unless one is open.
+  echo "daily-main: no report (daily_main.py exited $rrc)" >&2
+  if [ -z "$no_issue" ]; then
+    t="Daily main run $date_aedt: the report step failed"
+    if titles=$(timeout 5m gh -R "$slug" issue list --state open --limit 5000 --json title --jq '.[].title') \
+       && ! grep -q -- ': the report step failed$' <<< "$titles"; then
+      timeout 5m gh -R "$slug" issue create --title "$t" \
+        --body "scripts/daily-main.sh's report step (scripts/daily_main.py) exited $rrc without writing report.json for run $id (main at \`$rev\`), so the daily run of main reports nothing until it is fixed. The run's logs are in \`$run\` on the dev host."
+    fi
+  fi
+  exit 2
+fi
 echo "daily-main: $(date -u) done"
 exit "$rrc"

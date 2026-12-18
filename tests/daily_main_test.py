@@ -2,7 +2,8 @@
 scripts/daily-main.sh (run by tests/run.sh, area scripts): which failures a
 run has, which are new against the earlier runs, and when an issue is filed,
 with a stand-in for gh. Needs no Lean build and no network. Prints one
-PASS/FAIL line per test; exits non-zero if any fails.
+PASS/FAIL line per test, then "daily-main: N tests"; exits non-zero if any
+fails. Scratch goes to $TMPDIR, else /var/tmp (/tmp is RAM on the dev host).
 Usage: python3 -I tests/daily_main_test.py"""
 import json
 import os
@@ -14,23 +15,28 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELPER = os.path.join(ROOT, "scripts", "daily_main.py")
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import daily_main as dm  # noqa: E402
+
 fails = 0
+count = 0
 
 
 def check(name, ok, why=""):
-    global fails
-    print(("PASS " if ok else "FAIL ") + "daily-main: " + name + ("" if ok else f" ({why})"))
+    global fails, count
+    count += 1
+    print(("PASS " if ok else "FAIL ") + "daily-main: " + name + ("" if ok else f" ({str(why)[:2000]})"))
     if not ok:
         fails += 1
 
 
-work = tempfile.mkdtemp(prefix="vcc-daily-main-test-")
+work = tempfile.mkdtemp(prefix="vcc-daily-main-test-", dir=os.environ.get("TMPDIR") or "/var/tmp")
 state = os.path.join(work, "state")
 wt = os.path.join(state, "wt")
 os.makedirs(os.path.join(state, "runs"))
-# The stand-in for gh: `issue list` prints $GH_DIR/open.json; `issue create`
-# records its arguments and the body in $GH_DIR/created.jsonl and prints a
-# URL, or fails when $GH_DIR/fail-create exists.
+# The stand-in for gh: `issue list` (only of o/r's open issues, with their
+# bodies) prints $GH_DIR/open.json; `issue create` records its title and body
+# in created.jsonl and prints a URL. fail-list and fail-create make them fail.
 gh_dir = os.path.join(work, "gh")
 os.makedirs(gh_dir)
 gh = os.path.join(work, "gh-stub")
@@ -39,17 +45,22 @@ with open(gh, "w") as f:
 import json, os, sys
 d = {gh_dir!r}
 a = sys.argv[1:]
-if "list" in a:
-    if os.path.exists(os.path.join(d, "fail-list")):
-        sys.exit("list failed")
+if a[:2] != ["-R", "o/r"]:
+    sys.exit("wrong repository: " + " ".join(a))
+if a[2:4] == ["issue", "list"]:
+    if os.path.exists(os.path.join(d, "fail-list")) or "--state" not in a or a[a.index("--state") + 1] != "open" \\
+       or "body" not in a[a.index("--json") + 1].split(","):
+        sys.exit("list failed: " + " ".join(a))
     print(open(os.path.join(d, "open.json")).read() if os.path.exists(os.path.join(d, "open.json")) else "[]")
-elif "create" in a:
+elif a[2:4] == ["issue", "create"]:
     if os.path.exists(os.path.join(d, "fail-create")):
         sys.exit("create failed")
     body = open(a[a.index("--body-file") + 1]).read()
+    if len(body) > 65536:
+        sys.exit("body is too long")
     title = a[a.index("--title") + 1]
     with open(os.path.join(d, "created.jsonl"), "a") as f:
-        f.write(json.dumps(dict(args=a, title=title, body=body)) + "\\n")
+        f.write(json.dumps(dict(title=title, body=body)) + "\\n")
     n = sum(1 for _ in open(os.path.join(d, "created.jsonl")))
     print(f"https://github.com/o/r/issues/{{1000 + n}}")
 else:
@@ -57,7 +68,7 @@ else:
 """)
 os.chmod(gh, 0o755)
 env = dict(os.environ, DAILY_MAIN_GH=gh)
-CHECKS = ["build", "statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-lint",
+CHECKS = ["fetch", "build", "statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-lint",
           "mutation-check-test", "tracker-test", "tests"]
 counter = [0]
 
@@ -67,15 +78,25 @@ def created():
     return [json.loads(l) for l in open(p)] if os.path.exists(p) else []
 
 
+def flag(name, on):
+    p = os.path.join(gh_dir, name)
+    if on:
+        open(p, "w").close()
+    elif os.path.exists(p):
+        os.remove(p)
+
+
 def open_issues(*issues):
     with open(os.path.join(gh_dir, "open.json"), "w") as f:
         json.dump([dict(number=n, title=t, body=b) for n, t, b in issues], f)
 
 
-def make_run(tests=None, failing=(), skip_after_build=False, setup=(), plan=True, missing=(),
-             rc_tests=None, tmp="tmp.AbC123xyz0"):
-    """A run directory: `tests` the lines of tests/run.sh's output (None: it
-    passed), `failing` the other checks that failed."""
+def make_run(tests=None, failing=(), logs=None, skip_after_build=False, setup=(), plan=True, missing=(),
+             rc=None, tmp="tmp.AbC123xyz0"):
+    """A run directory. `tests`: tests/run.sh's output lines (None: it passed;
+    TMP stands for a scratch path); `failing`: other checks that failed;
+    `logs`: {check: lines} for their logs; `rc`: {check: status}; `missing`:
+    checks with no status row."""
     counter[0] += 1
     run = os.path.join(state, "runs", f"2026{counter[0]:04d}T160000Z-abcdef012345")
     os.makedirs(os.path.join(run, "logs"))
@@ -88,31 +109,33 @@ def make_run(tests=None, failing=(), skip_after_build=False, setup=(), plan=True
     if plan:
         with open(os.path.join(run, "plan.txt"), "w") as f:
             f.write("\n".join(CHECKS) + "\n")
-    lines = []
+    rows, rc = [], rc or {}
     for c in CHECKS:
-        if c in missing:
-            continue
-        if skip_after_build and c != "build":
-            lines.append(f"{c}\tskip\t(the build failed)")
+        if skip_after_build and c not in ("fetch", "build"):
+            rows.append(f"{c}\tskip\t(the build failed)")
             continue
         if c == "tests":
             out = tests if tests is not None else ["PASS a", "PASS b", "---", "2 passed, 0 failed"]
-            rc = rc_tests if rc_tests is not None else (1 if any(l.startswith("FAIL ") for l in out) else 0)
-            with open(os.path.join(run, "logs", "tests.log"), "w") as f:
-                f.write("\n".join(l.replace("TMP", f"{wt}/tests/out/{tmp}") for l in out) + "\n")
+            st = rc.get(c, 1 if any(l.startswith("FAIL ") for l in out) else 0)
+            text = "\n".join(l.replace("TMP", f"{wt}/tests/out/{tmp}") for l in out) + "\n"
         else:
-            rc = 1 if c in failing else 0
-            with open(os.path.join(run, "logs", f"{c}.log"), "w") as f:
-                f.write(f"working\nerror: {c} broke\n" if rc else "ok\n")
-        lines.append(f"{c}\t{rc}\tcmd {c}")
+            st = rc.get(c, 1 if c in failing else 0)
+            text = "\n".join((logs or {}).get(c, ["working", f"error: {c} broke"] if st else ["ok"])) + "\n"
+        with open(os.path.join(run, "logs", f"{c}.log"), "w") as f:
+            f.write(text)
+        if c not in missing:
+            rows.append(f"{c}\t{st}\tcmd {c}")
     with open(os.path.join(run, "checks.tsv"), "w") as f:
-        f.write("".join(l + "\n" for l in lines))
+        f.write("".join(l + "\n" for l in rows))
     return run
 
 
 def report(run, *extra):
-    r = subprocess.run([sys.executable, "-I", HELPER, "report", "--state", state, "--run", run,
-                        "--slug", "o/r", *extra], capture_output=True, text=True, env=env)
+    try:
+        r = subprocess.run([sys.executable, "-I", HELPER, "report", "--state", state, "--run", run,
+                            "--slug", "o/r", *extra], capture_output=True, text=True, env=env, timeout=120)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess([], 124, "", "timed out")
     try:
         rep = json.load(open(os.path.join(run, "report.json")))
     except (OSError, ValueError):
@@ -123,6 +146,10 @@ def report(run, *extra):
 def tests_out(*fails_, passed=5):
     return [f"PASS p{i}" for i in range(passed)] + [f"FAIL {x}" for x in fails_] + \
         ["---", f"{passed} passed, {len(fails_)} failed"]
+
+
+def new(rep):
+    return rep["new"] if rep else None
 
 
 try:
@@ -137,31 +164,41 @@ try:
           cs and "fx: a by lean (rc=3)" in cs[0]["body"] and "FAIL fx: driver link:" in cs[0]["body"]
           and "abcdef0123456789abcdef0123456789abcdefgh" in cs[0]["body"])
     check("the body records the failures' key hashes",
-          cs and re.search(r"<!-- daily-main keys: [0-9a-f]{16} [0-9a-f]{16} -->", cs[0]["body"]))
+          cs and re.search(r"<!-- daily-main keys: [0-9a-f]{12} [0-9a-f]{12} -->", cs[0]["body"]))
+    check("the worktree path in a key is normalised",
+          rep and "tests: fx: driver link: <wt>/tests/out/tmp.XXXXXX/err" in rep["failures"], rep and list(rep["failures"]))
     first_body = cs[0]["body"] if cs else ""
+
+    # --- Normalisation itself.
+    n = dm.Normaliser({"wt": wt, "state": state}, os.path.join(state, "runs", "R"))
+    cases = [(f"{state}/runs/R/tmp/lean-cc.q8ZzP1/a.o", "<run>/tmp/lean-cc.XXXXXX/a.o"),
+             (f"{state}/runs/R/x", "<run>/x"), (f"{wt}/tests/out/f", "<wt>/tests/out/f"), (f"{state}/lock", "<state>/lock"),
+             ("in /var/tmp/vcc-lake.Ab12Cd/pkg/Fx.lean:3", "in /var/tmp/vcc-lake.XXXXXX/pkg/Fx.lean:3"),
+             ("at 0x7ffd12345678 got 0x12345678", "at 0xADDR got 0x12345678"), ("seed 13: differs", "seed 13: differs")]
+    for a, b in cases:
+        check(f"normalised: {b}", n(a) == b, n(a))
 
     # --- The same failures the next day (the mktemp name differs): nothing new.
     r, rep = report(make_run(tests=tests_out("fx: a by lean (rc=3)", "fx: driver link: TMP/err"), tmp="tmp.ZZZ999qqq1"))
     check("the same failures again (another mktemp suffix): none new, no issue",
-          rep and rep["new"] == [] and len(created()) == 1, rep and rep["new"])
+          rep and rep["new"] == [] and len(created()) == 1, new(rep))
 
     # --- One more failure: one new, filed alone.
     r, rep = report(make_run(tests=tests_out("fx: a by lean (rc=3)", "fx: driver link: TMP/err", "seed 13: differs")))
     cs = created()
     check("a new failure among old ones: one issue for it alone",
-          rep and rep["new"] == ["tests: seed 13: differs"] and len(cs) == 2 and "1 new failure" in cs[1]["title"]
-          and "fx: a by lean" not in cs[1]["body"].split("## New failures")[1], rep and rep["new"])
+          rep and rep["new"] == ["tests: seed 13: differs"] and len(cs) == 2
+          and "fx: a by lean" not in cs[1]["body"].split("## New failures")[1], new(rep))
     check("singular title", cs and cs[-1]["title"].endswith(": 1 new failure"), cs and cs[-1]["title"])
 
     # --- It passes, then fails again while the first issue is open: covered.
     report(make_run())
-    open_issues((1001, "Daily main run 2026-12-11 03:00 AEDT: 2 new failures", first_body),
-                (7, "Unrelated", "<!-- daily-main keys: " + "0" * 16 + " -->"))
+    open_issues((1001, "Daily main run run 1 03:00 AEDT: 2 new failures", first_body),
+                (7, "Unrelated", "<!-- daily-main keys: " + "0" * 12 + " -->"))
     r, rep = report(make_run(tests=tests_out("fx: a by lean (rc=3)")))
     check("a failure an open issue already lists: no issue filed",
           rep and rep["new"] == ["tests: fx: a by lean (rc=3)"] and len(created()) == 2 and "#1001" in (rep["issue"] or ""),
           rep and rep["issue"])
-    # Not covered when only part of them is listed, or the issue is not one of ours.
     report(make_run())
     r, rep = report(make_run(tests=tests_out("fx: a by lean (rc=3)", "other: broke")))
     check("failures an open issue lists only some of: filed", len(created()) == 3, rep and rep["issue"])
@@ -171,90 +208,160 @@ try:
     check("an open issue with another title does not cover", len(created()) == 4, rep and rep["issue"])
     open_issues()
 
-    # --- Filing fails: the failures are carried forward and filed by the next run.
+    # --- Filing fails: carried forward and filed by the next run.
     report(make_run())
-    open(os.path.join(gh_dir, "fail-create"), "w").close()
+    flag("fail-create", True)
     r, rep = report(make_run(tests=tests_out("late: broke")))
     check("gh issue create fails: the new failure is kept as unfiled",
-          rep and rep["unfiled"] == ["tests: late: broke"] and len(created()) == 4, rep and rep)
-    os.remove(os.path.join(gh_dir, "fail-create"))
+          rep and list(rep["unfiled"]) == ["tests: late: broke"] and len(created()) == 4, rep)
+    flag("fail-create", False)
     r, rep = report(make_run(tests=tests_out("late: broke")))
     check("the next run files the unfiled failure that still fails",
-          rep and rep["new"] == ["tests: late: broke"] and len(created()) == 5, rep and rep)
+          rep and rep["unfiled"] == {} and len(created()) == 5 and "late: broke" in created()[-1]["body"]
+          and "not filed then; still failing" in created()[-1]["body"], rep)
     r, rep = report(make_run(tests=tests_out("late: broke")))
-    check("and once filed it is not new", rep and rep["new"] == [] and len(created()) == 5, rep and rep)
-    open(os.path.join(gh_dir, "fail-list"), "w").close()
+    check("and once filed it is not new", rep and rep["new"] == [] and len(created()) == 5, rep)
+    flag("fail-list", True)
     r, rep = report(make_run(tests=tests_out("late: broke", "listless: broke")))
     check("gh issue list fails: unfiled, not filed blind",
-          rep and rep["unfiled"] == ["tests: listless: broke"] and len(created()) == 5, rep and rep)
-    os.remove(os.path.join(gh_dir, "fail-list"))
+          rep and list(rep["unfiled"]) == ["tests: listless: broke"] and len(created()) == 5, rep)
+    flag("fail-list", False)
     r, rep = report(make_run(tests=tests_out("late: broke", "listless: broke")), "--no-issue")
-    check("--no-issue: still unfiled", rep and rep["unfiled"] == ["tests: listless: broke"] and len(created()) == 5,
-          rep and rep)
+    check("--no-issue: still unfiled", rep and list(rep["unfiled"]) == ["tests: listless: broke"] and len(created()) == 5, rep)
     r, rep = report(make_run(tests=tests_out("late: broke", "listless: broke")))
-    check("then filed", len(created()) == 6 and rep["new"] == ["tests: listless: broke"], rep and rep)
+    check("then filed", len(created()) == 6 and rep and rep["unfiled"] == {}, rep)
+
+    # --- A failure seen only on a day GitHub was down is filed by the next
+    #     run even though it passes then; also across a skipped source.
+    report(make_run())
+    flag("fail-create", True)
+    r, rep = report(make_run(tests=tests_out("once: broke")))
+    flag("fail-create", False)
+    r, rep = report(make_run())
+    check("a failure unfiled during an outage is filed by the next (clean) run",
+          len(created()) == 7 and "once: broke" in created()[-1]["body"]
+          and "not failing in this run" in created()[-1]["body"], rep)
+    flag("fail-create", True)
+    r, rep = report(make_run(tests=tests_out("twice: broke")))
+    flag("fail-create", False)
+    r, rep = report(make_run(failing=["build"], skip_after_build=True), "--no-issue")
+    r, rep = report(make_run(tests=tests_out("twice: broke")))
+    check("an unfiled failure survives a run that skipped its source",
+          rep and len(created()) == 8 and "twice: broke" in created()[-1]["body"], rep)
 
     # --- A failed build skips the rest: the next day's old test failures are
-    #     not new against the run that skipped them.
-    r, rep = report(make_run(failing=["build"], skip_after_build=True))
-    check("a failed build is a failure (one issue)", rep and rep["new"] == ["build: cmd build failed"]
-          and len(created()) == 7, rep and rep)
-    check("its body has the build log's error lines", "error: build broke" in created()[-1]["body"])
+    #     not new against the run that skipped them. Its failing modules are
+    #     the keys, so another module failing is new.
+    report(make_run(tests=tests_out("late: broke", "listless: broke")))
+    blog = ["⚠ [1/9] Built A", "✖ [5/9] Building VerifiedCC.Foo (2.3s)", "error: VerifiedCC/Foo.lean:3:1: bad", "error: build failed"]
+    r, rep = report(make_run(failing=["build"], logs={"build": blog}, skip_after_build=True))
+    check("a failed build: its failing module is the failure",
+          rep and rep["new"] == ["build: VerifiedCC.Foo failed"]
+          and "build: VerifiedCC.Foo failed" in created()[-1]["body"], new(rep))
+    check("its body has the build log's error lines", "VerifiedCC/Foo.lean:3:1: bad" in created()[-1]["body"])
+    blog2 = [l.replace("Foo", "Bar").replace("2.3s", "9ms") for l in blog]
+    r, rep = report(make_run(failing=["build"], logs={"build": blog2}, skip_after_build=True))
+    check("the build still failing, in another module: new", rep and rep["new"] == ["build: VerifiedCC.Bar failed"], new(rep))
+    r, rep = report(make_run(failing=["build"], logs={"build": ["something odd"]}, skip_after_build=True))
+    check("a failed build with no failing module named: the build is the failure",
+          rep and rep["new"] == ["build: cmd build failed"], new(rep))
     r, rep = report(make_run(tests=tests_out("late: broke", "listless: broke")))
     check("after it, the old test failures are not new (baseline: the last run that ran the tests)",
-          rep and rep["new"] == [] and len(created()) == 7, rep and rep)
+          rep and rep["new"] == [], new(rep))
 
-    # --- tests/run.sh without FAIL lines, cut short, or passing nothing.
-    r, rep = report(make_run(tests=["lean-cc not built; run lake build"], rc_tests=1))
-    check("tests/run.sh stopping before its summary is a failure",
-          rep and "tests: tests/run.sh did not finish (no summary line)" in rep["new"], rep and rep["new"])
-    r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed"], rc_tests=2))
+    # --- A cut-short tests/run.sh: its FAIL lines count, and it is no baseline.
+    r, rep = report(make_run(tests=["PASS a", "FAIL cut: x"], rc={"tests": 124}))
+    check("a timed-out tests/run.sh: its FAIL lines and the cut are failures",
+          rep and set(rep["new"]) == {"tests: cut: x", "tests: did not run to the end (exit status 124)"}, new(rep))
+    check("and it is not a complete observation of the tests", rep and "tests" not in rep["complete"], rep and rep["complete"])
+    r, rep = report(make_run(tests=["PASS a", "FAIL cut2: x"], missing=["tests"]))
+    check("no status row (the suite killed): its FAIL lines and the cut are failures",
+          rep and {"tests: cut2: x", "tests: did not run to the end (the suite stopped before it finished)"} <= set(rep["new"]),
+          new(rep))
+    r, rep = report(make_run(tests=tests_out("late: broke", "listless: broke")))
+    check("after cut-short runs, the old failures are still not new", rep and rep["new"] == [], new(rep))
+
+    # --- tests/run.sh without FAIL lines, or with a summary that disagrees.
+    r, rep = report(make_run(tests=["lean-cc not built; run lake build"], rc={"tests": 1}))
+    check("tests/run.sh stopping before its summary is a failure, keyed by its last line",
+          rep and "tests: tests/run.sh stopped before its summary: lean-cc not built; run lake build" in rep["new"], new(rep))
+    r, rep = report(make_run(tests=["lean-cc is not up to date with the sources"], rc={"tests": 1}))
+    check("another reason to stop is another failure",
+          rep and "tests: tests/run.sh stopped before its summary: lean-cc is not up to date with the sources" in rep["new"], new(rep))
+    r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed"], rc={"tests": 2}))
     check("tests/run.sh failing without a FAIL line is a failure",
-          rep and "tests: tests/run.sh failed without a FAIL line" in rep["new"], rep and rep["new"])
-    r, rep = report(make_run(tests=["---", "0 passed, 0 failed"], rc_tests=0))
-    check("tests/run.sh passing no test is a failure",
-          rep and "tests: tests/run.sh passed no test" in rep["new"], rep and rep["new"])
-    r, rep = report(make_run(tests=["PASS a", "FAIL x", "PASS b"], rc_tests=137))
-    check("a FAIL line and no summary (killed): both reported",
-          rep and {"tests: x", "tests: tests/run.sh did not finish (no summary line)"} <= set(rep["new"]), rep and rep["new"])
+          rep and "tests: tests/run.sh failed without a FAIL line: 1 passed, 0 failed" in rep["new"], new(rep))
+    r, rep = report(make_run(tests=["---", "0 passed, 0 failed"]))
+    check("tests/run.sh passing no test is a failure", rep and "tests: tests/run.sh passed no test" in rep["new"], new(rep))
+    r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 2 failed"], rc={"tests": 0}))
+    check("a summary counting failures there are no FAIL lines for is a failure",
+          rep and "tests: the summary counts more failures than there are FAIL lines" in rep["new"]
+          and "tests: tests/run.sh exited 0 with failures counted" in rep["new"], new(rep))
+    r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed", "PASS late"], rc={"tests": 0}))
+    check("a summary that is not the last line is no summary",
+          rep and any(k.startswith("tests: tests/run.sh failed") or "stopped before its summary" in k for k in rep["new"]),
+          new(rep))
+    r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed"], rc={"tests": 139}))
+    check("a crash after the summary is a failure",
+          rep and "tests: tests/run.sh exited 139 after its summary" in rep["new"], new(rep))
 
-    # --- A suite that stopped part way, setup errors, a gate check, repeats.
+    # --- Setup, a gate check, a suite that stopped part way, repeats.
     r, rep = report(make_run(missing=["audit", "spec-imports", "pipefail-lint", "mutation-check-test", "tracker-test", "tests"]))
     check("checks the plan names but the run never recorded are failures",
           rep and "audit: did not run to the end (the suite stopped before it finished)" in rep["new"]
-          and "tests: did not run to the end (the suite stopped before it finished)" in rep["new"], rep and rep["new"])
+          and "tests: did not run to the end (the suite stopped before it finished)" in rep["new"], new(rep))
     r, rep = report(make_run(setup=["could not make the worktree"], plan=False, missing=CHECKS))
-    check("a setup error is a failure, and no check is counted as run",
-          rep and rep["new"] == ["setup: could not make the worktree"] and rep["ran"] == ["setup"], rep and rep)
+    check("a setup error is a failure, and no check is counted as observed",
+          rep and rep["new"] == ["setup: could not make the worktree"] and rep["complete"] == ["setup"], rep)
     r, rep = report(make_run(failing=["check-axioms"]))
-    check("a failing gate check is a failure", rep and rep["new"] == ["check-axioms: cmd check-axioms failed"], rep and rep["new"])
+    check("a failing gate check is a failure", rep and rep["new"] == ["check-axioms: cmd check-axioms failed"], new(rep))
+    r, rep = report(make_run(failing=["spec-imports"], logs={"spec-imports": ["FAIL spec-imports: a", "FAIL spec-imports: b"]}))
+    check("a gate check's FAIL lines are its failures",
+          rep and set(rep["new"]) == {"spec-imports: spec-imports: a", "spec-imports: spec-imports: b"}, new(rep))
     r, rep = report(make_run(tests=tests_out("dup", "dup")))
-    check("the same FAIL line twice: two failures",
-          rep and set(rep["new"]) == {"tests: dup", "tests: dup [2]"}, rep and rep["new"])
+    check("the same FAIL line twice: two failures", rep and set(rep["new"]) == {"tests: dup", "tests: dup [2]"}, new(rep))
     r, rep = report(make_run(tests=tests_out("dup", "dup", "dup")))
-    check("and a third occurrence is new", rep and rep["new"] == ["tests: dup [3]"], rep and rep["new"])
-    r, rep = report(make_run(tests=tests_out("addr 0x7ffd12345678 bad")))
-    r, rep = report(make_run(tests=tests_out("addr 0x7ffe87654321 bad")))
-    check("long hexadecimal addresses do not make a failure new", rep and rep["new"] == [], rep and rep["new"])
+    check("and a third occurrence is new", rep and rep["new"] == ["tests: dup [3]"], new(rep))
     r, rep = report(make_run(tests=tests_out("seed 14: differs")))
     r, rep = report(make_run(tests=tests_out("seed 15: differs")))
-    check("numbers are kept: another seed failing is new", rep and rep["new"] == ["tests: seed 15: differs"], rep and rep["new"])
+    check("numbers are kept: another seed failing is new", rep and rep["new"] == ["tests: seed 15: differs"], new(rep))
     r, rep = report(make_run())
     check("a clean run: exit 0, no failures", r.returncode == 0 and rep and rep["failures"] == {}, r.stdout)
 
-    # --- Incomplete runs are no baseline.
-    inc = make_run(tests=tests_out("only-in-incomplete"))  # never reported: no report.json
-    r, rep = report(make_run(tests=tests_out("only-in-incomplete")))
-    check("a run without report.json is not a baseline", rep and rep["new"] == ["tests: only-in-incomplete"], rep and rep["new"])
+    # --- Only reported runs before this one are baselines.
+    report(make_run(tests=tests_out("only-in-unreported")))  # its report.json removed below
+    unrep = sorted(os.listdir(os.path.join(state, "runs")))[-1]
+    os.remove(os.path.join(state, "runs", unrep, "report.json"))
+    r, rep = report(make_run(tests=tests_out("only-in-unreported")))
+    check("a run without report.json is not a baseline", rep and rep["new"] == ["tests: only-in-unreported"], new(rep))
+    r, rep = report(os.path.join(state, "runs", unrep))
+    check("reporting an earlier run late compares it with the runs before it only",
+          rep and rep["new"] == ["tests: only-in-unreported"], new(rep))
 
-    # --- A huge failure list stays within GitHub's body limit, keys intact.
+    # --- Large failure lists stay within GitHub's body limit, fences closed;
+    #     what does not fit is left for the next run's issue.
+    report(make_run())
     many = [f"case {i}: " + "x" * 300 for i in range(400)]
     r, rep = report(make_run(tests=tests_out(*many)))
-    b = created()[-1]["body"]
+    b = created()[-1]["body"] if created() else ""
     m = re.search(r"<!-- daily-main keys: ([0-9a-f ]*) -->", b)
-    check("400 new failures: the body is under 65536 characters and lists every key hash",
-          len(b) < 65536 and m and len(m.group(1).split()) == 400, len(b))
+    check("400 new failures: one body under 65536 characters with every key hash",
+          len(b) < 65536 and m and len(m.group(1).split()) == 400 and rep["unfiled"] == {}, len(b))
+    check("and every fence in it is closed", len(re.findall(r"^`{3,}", b, re.M)) % 2 == 0)
+    report(make_run())
+    huge = [f"huge {i}: " + "y" * 300 for i in range(4800)]
+    before = len(created())
+    r, rep = report(make_run(tests=tests_out(*huge)))
+    b = created()[-1]["body"] if len(created()) > before else ""
+    m = re.search(r"<!-- daily-main keys: ([0-9a-f ]*) -->", b)
+    k = len(m.group(1).split()) if m else 0
+    check("4800 new failures: an issue with as many as fit, the rest unfiled",
+          0 < k < 4800 and len(rep["unfiled"]) == 4800 - k and len(b) <= 65536, (k, len(rep["unfiled"]), len(b)))
+    r, rep = report(make_run(tests=tests_out(*huge)))
+    check("and the next run files the rest", len(created()) == before + 2 and rep["unfiled"] == {} if rep else False,
+          rep and len(rep["unfiled"]))
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
-sys.exit(1 if fails else 0)
+print(f"daily-main: {count} tests")
+sys.exit(1 if fails or count == 0 else 0)
