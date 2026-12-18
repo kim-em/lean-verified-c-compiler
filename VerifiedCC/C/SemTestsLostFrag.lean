@@ -64,17 +64,20 @@ times are not those of an execution).
   are not vacuous;
 * `wide_dead`: with an `unsigned u = 0` as the copy's destination, the
   load of `u` once `local` is dead gives a `mixed` value, and nothing
+  else;
+* `bool_dead`: with a `_Bool flag` holding a copy of `p`'s byte 7 (0),
+  the load of `flag` once `local` is dead gives `undef`, and nothing
   else.
 
 These pin today's behaviour. The fix is C2 of #267's indeterminate-read
 fix (docs/design/CHOICE-ORACLE.md, section 9: an integer read of a
 pointer-fragment byte, at any width, live or dead, yields that byte of
 the pointer's address under the run's placement). When C2 lands,
-`own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
+`own_bytes_dead`, `own_copy_dead`, `wide_dead`, `bool_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison, of the boundary's agreement (a foreign read of `saved`
-accepts `0x34` and rejects `0x35`) and of the wider load. The replacements of `own_bytes_dead`
+accepts `0x34` and rejects `0x35`) and of the wider and `_Bool` loads. The replacements of `own_bytes_dead`
 and `own_copy_dead` should also cover a pointee that had no address
 when it died (`localBlk0` here has one).
 -/
@@ -662,6 +665,77 @@ theorem wide_dead :
     rw [hbytes] at hd'
     obtain ⟨bs, rfl⟩ := hdec _ _ hd'
     exact ⟨_, _, rfl⟩
+  | _ => first | contradiction | simp_all
+
+/-! ### A `_Bool` load of the copy (`c17-143`)
+
+`_Bool flag = 0; { int local = 0; int *p = &local; unsigned char *q =
+(unsigned char *)&p; __builtin_memcpy(&flag, q + 7, 1); } return flag;`:
+byte 7 of the pointer is 0 (every address is below `Mem.addrBound`), a
+valid `_Bool` representation, so C17 returns 0 (6.2.5p6, 6.2.6.1p4,
+7.24.2.1p2). Here, once `local` is dead, the load of `flag` gives
+`undef`. In the fixture, block 1 is `flag`, holding `p`'s fragment 7. -/
+
+/-- `flag` after the copy: `p`'s fragment 7. -/
+def flagBlk : Block := objN 1 1 fun _ => .frag (.blk 2 0) 7
+
+/-- The memory after the inner block's exit, with `flag` as block 1. -/
+def boolDead : Mem := lfDead.update 1 flagBlk
+
+/-- `_Bool`. -/
+def boolQT : QualType := .mk (.int .bool) {} none
+
+/-- `flag` as an lvalue. -/
+def flagL : Ast.Expr := .mk (.var (.local "flag")) boolQT .lvalue default
+
+/-- The lvalue conversion of `flag`, its designator evaluated. -/
+def boolR : RExpr := .op (.conv .lvalue flagL false false) boolQT [.loc (.blk 1 0) []]
+
+/-- **A `_Bool` load once `local` is dead** gives `undef`, and nothing
+else, where C17 gives `flag` the value 0. This flips when C2 of #267's
+indeterminate-read fix lands (C2 resolves the byte, then `Decode.bool`
+checks it). -/
+theorem bool_dead :
+    (∃ r m', Red ctxA boolR boolDead r m') ∧
+      ∀ r m', Red ctxA boolR boolDead r m' → ∃ fp, r = .val .undef fp := by
+  have hnl : ¬ Mem.LivePtr boolDead (boolDead.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [boolDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  have hbytes : Mem.getBytes flagBlk 0 1 = [.frag (.blk 2 0) 7] := by
+    simp [flagBlk, objN, Mem.getBytes, List.range, List.range.loop]
+  have hnone : boolDead.intBytes [.frag (.blk 2 0) 7] = none := by decide +kernel
+  have hdec : ∀ m' v, Mem.Decode boolDead .bool [.frag (.blk 2 0) 7] m' v → v = .undef := by
+    intro m' v hd
+    cases hd with
+    | bool he hi _ =>
+      cases he with
+      | fragLive hl _ _ => exact absurd hl hnl
+      | fragDead _ he => cases he; simp [hnone] at hi
+      | other hne _ => exact absurd rfl (hne _ _)
+    | indet _ _ _ _ => simp [Chunk.isByte, Chunk.size]
+  have hd : Mem.Decode boolDead .bool [.frag (.blk 2 0) 7] boolDead .undef := by
+    have h := Mem.Decode.indet (c := .bool) (by decide) (by decide) (.fragDead (i := 7) hnl .nil) hnone
+    simpa [Chunk.isByte, Chunk.size] using h
+  have hblk : boolDead.blocks 1 = some flagBlk := by simp [boolDead, Mem.update]
+  have hl : Mem.Load boolDead .bool 1 (.blk 1 0) 1 0 boolDead .undef :=
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_one _ _)) hblk (by
+        show Mem.Decode boolDead .bool (Mem.getBytes flagBlk 0 1) _ _
+        rw [hbytes]; exact hd)
+  refine ⟨⟨_, _, .load (c := .bool) (al := 1) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  intro r m' h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hc hl _ =>
+    simp [accessOf, chunkOf, alignOf, boolQT, flagL] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    obtain ⟨hr, hb, hd'⟩ := hl
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    rw [hblk] at hb; cases hb
+    change Mem.Decode boolDead _ (Mem.getBytes flagBlk 0 1) _ _ at hd'
+    rw [hbytes] at hd'
+    obtain rfl := hdec _ _ hd'
+    exact ⟨_, rfl⟩
   | _ => first | contradiction | simp_all
 
 end VerifiedCC.C.SemTestsLostFrag
