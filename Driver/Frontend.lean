@@ -9,6 +9,7 @@ import Driver.VolInit
 import Driver.CaseRange
 import Driver.PlacementAttr
 import Driver.Overflow
+import Driver.DepFile
 import LeanCFrontend.Frontend
 import LeanCFrontend.Check.Checker
 import LeanCFrontend.Syntax.Print
@@ -74,11 +75,13 @@ or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. The dependency
-options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
-out by the host preprocessor in a step of their own (`Driver/Build.lean`),
-the frontend still reading the C source; with `-fsyntax-only`, which
-writes nothing, the dependency options and `-save-temps` are refused
-(`Driver/Main.lean`).
+file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
+preprocessing reads (`Intake.reads`, `Intake.sysReads`;
+`Driver/DepFile.lean`, issue #540); `-save-temps`' `.i` and `-H`'s
+include tree come from the host preprocessor, in a side pass of their own
+(`Driver/Build.lean`), the frontend still reading the C source; with
+`-fsyntax-only`, which writes nothing, the dependency options and
+`-save-temps` are refused (`Driver/Main.lean`).
 
 A `for` clause 1 may declare only objects with storage class `auto` or
 `register` (C17 6.8.5p3). The frontend rejects an explicit other storage
@@ -767,6 +770,12 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
+  /-- The files of `reads` that the built-in preprocessor entered as
+  system headers (`DepFile.systemEntries` of its output: by the line
+  marker that first entered each), which `-MMD` leaves out of the
+  dependency file (`Driver/DepFile.lean`); empty with the host
+  preprocessor. -/
+  sysReads : Std.HashSet String
 
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
@@ -942,7 +951,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
     let rs := rs ++ pa
-    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
+    if rs.isEmpty then
+      return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?,
+                   sysReads := if reads?.isSome then DepFile.systemEntries (text?.getD "") else {} }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)

@@ -191,8 +191,9 @@ described under *Forwarded options*); the output options `-dM`, `-dD`,
 `-dN`, `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`, with `-E`, and, as with GCC,
 wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
-compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
-preprocessing pass, while the dumps (`-d…`), which GCC ignores when
+compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its host
+side pass (*Dependency files*; the frontend's own preprocessing does not
+read them), while the dumps (`-d…`), which GCC ignores when
 compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
 `-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
 of `-D` or `-U` with a newline or carriage return is refused: gcc's
@@ -228,12 +229,38 @@ these read the options with their operands (`-MT -MFx` is the target
 `-MFx`, not a file). A `-MF`,
 `-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
 user's own, so no default is added beside it. Under `-E`, standard
-input's default target is `-`, as GCC's. For compiled C with a dependency
-file or `-save-temps`, the input is read once: one preprocessing pass
-writes the preprocessed source (kept as `AUX.i` under `-save-temps`, as
-GCC keeps it) and, if asked for, the dependency file, and the backend
-compiles that preprocessed source, so the dependencies are those of what
-is compiled, also for standard input. The dependency file is written
+input's default target is `-`, as GCC's. For compiled C, the dependency file
+is written from the files that lean-c-frontend's built-in preprocessor
+read when it preprocessed the unit that is compiled (`Intake.reads`;
+`Driver/DepFile.lean`), so it names exactly the headers (and `#embed`
+resources) the compiled unit read, in the order of their first read
+(issue #540). A host `gcc -E` pass would choose its own: it predefines
+`__OPTIMIZE__` under `-O1` and above, GCC 11's version macros where the
+frontend presents GNU C 4.2.1, and answers `__has_attribute` otherwise,
+and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
+`<float.h>`, `<math.h>`, `<complex.h>` and `<tgmath.h>` and the implicit
+`<stdc-predef.h>`, where the frontend reads its own copies
+(`LeanCFrontend.Headers`, in `~/.cache/cfrontend/include-…`) and no
+`<stdc-predef.h>`. The rule is GCC's: the `-MT` targets as given, then
+the `-MQ` targets and the default target quoted for Make, each without a
+leading `./`; then the main file and each file read, quoted, wrapped after
+column 72; with `-MP`, a rule of its own for each but the main file. With
+`-MMD` (which wins over `-MD` in either order, as GCC's driver orders
+them) a header the frontend entered as a system header is left out, and
+so is one entered from such a header; a file read but never entered (an
+`#embed` resource) is always listed. `-MD` therefore names the
+frontend's own copies of those headers in its cache directory, as gcc's
+rule names gcc's own `<stddef.h>`; if that directory is removed, Make
+stops for the missing prerequisite unless the rule was written with
+`-MP` (then the object is rebuilt, and the compilation writes the headers
+again). Where gcc and the frontend read the
+same files the two rules are byte for byte the same (`tests/driver/flags.sh`).
+`-MG` with `-MD` or `-MMD` is refused, as GCC's preprocessor refuses it.
+Under `-save-temps` or `-H` a host `gcc -E` side pass runs beside the
+compilation: it writes the `.i` that `-save-temps` keeps (as `AUX.i`, as
+GCC keeps it) and prints `-H`'s include tree, and writes no dependency
+file. That `.i` and that tree are the host preprocessor's, which can
+differ from what the frontend compiled, as above. The dependency file is written
 privately and copied to its place after a successful compilation only, as
 GCC leaves none after a failure. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
@@ -1498,10 +1525,10 @@ then runs it (`execute`), or prints it for `-###`.
 
 | Step | Carried out by |
 |---|---|
-| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
+| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD` or `-MMD`, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
 | publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
-| preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
+| preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
@@ -1516,9 +1543,11 @@ baseline target whatever the host gcc's own default `-march` is.
 else in the driver depends on it. When C goes through `lean-c-frontend`,
 its preprocessor command (which has its own predefined macros,
 `docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
-`-E`, `-E -dM` and the dependency files of compiled C describe exactly
+`-E`, `-E -dM`, `-M`, `-MM`, `-save-temps`' `.i` and `-H` describe exactly
 what is compiled. Until then `hostCpp` is used for those, and the
-frontend preprocesses the C it compiles itself.
+frontend preprocesses the C it compiles itself. The dependency file of
+compiled C already follows the frontend: it is written from the files its
+preprocessing read (issue #540).
 
 ## Configure-time probes
 

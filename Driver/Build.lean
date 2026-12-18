@@ -4,15 +4,19 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.CheckImage
+import Driver.DepFile
 
 /-!
 # `lean-cc`: planning and running the build steps
 
 The driver turns the parsed `Options` into a `Plan`: an ordered list of
 steps, each either an in-process compilation of one input to assembly
-text (`Step.compile`, done by the backend) or a command for the host
-toolchain (`Step.host`: preprocessing, assembling the user's assembly,
-assembling generated assembly, writing dependency files, linking).
+text (`Step.compile`, done by the backend, which also writes the
+dependency file of compiled C from the files its preprocessing read,
+`Driver/DepFile.lean`), a command for the host toolchain (`Step.host`:
+preprocessing, assembling the user's assembly, assembling generated
+assembly, which writes its own dependency file, linking), or the copy of a
+private file to its place (`Step.copy`).
 
 The planner (`plan`) is a pure function, so that its decisions (output
 names, `-save-temps` names, dependency-file names and targets, link
@@ -21,11 +25,11 @@ order) are unit-tested (`tests/lean/DriverPlanTests.lean`). The executor
 
 **The backend slots in here.** Everything that turns a compilable input
 into assembly text is the `compile` function passed to `build`; the
-command that preprocesses C (for `-E`, `-M`/`-MM` and the dependency files
-of compiled C) is the `CppCommand` passed to `preprocess` and `build`,
-which defaults to the host `gcc` (`hostCpp`). When the frontend's own
-preprocessor command is used for C, it replaces `hostCpp`, and every C
-preprocessing step follows it.
+command that preprocesses C (for `-E`, `-M`/`-MM`, and the side pass of
+`-save-temps` and `-H` beside a compilation) is the `CppCommand` passed to
+`preprocess` and `build`, which defaults to the host `gcc` (`hostCpp`).
+When the frontend's own preprocessor command is used for C, it replaces
+`hostCpp`, and every C preprocessing step follows it.
 -/
 
 namespace Driver
@@ -158,20 +162,35 @@ def hostCpp : CppCommand := fun o i extra =>
   ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then defaultCStd o ++ profileCppArgs else #[]) ++ cppUser o ++ extra ++
     #["-x", langFlag i.lang, i.path])
 
+/-- The dependency file of a compiled C input (`-MD`, `-MMD`), which the
+compilation writes from the files lean-c-frontend's preprocessor read
+(`Driver/DepFile.lean`). -/
+structure DepSpec where
+  /-- The private file it is written to (published by a later `copy`). -/
+  file : String
+  /-- The targets, each with whether it is quoted for Make (`-MQ`, and the
+  default target) or given as it is (`-MT`), in the user's order
+  (`DepFile.orderTargets` puts them in GCC's). -/
+  targets : Array (String × Bool)
+  /-- `-MMD`: system headers are left out. -/
+  userOnly : Bool
+  /-- `-MP`: a rule of its own for each header. -/
+  phony : Bool
+  deriving Repr, BEq, Inhabited
+
 /-- One step of a build. -/
 inductive Step where
-  /-- Compile a compilable input to assembly text, written to `out`
-  (`-` is standard output). `source` is the user's input the step comes
-  from: `i` itself, or the C source that an earlier step preprocessed to
-  `i` (for a dependency file, `-save-temps` or `-H`). The backend is given
-  `source`: C goes through `lean-c-frontend`, which preprocesses it itself
-  (`Driver/Frontend.lean`), so the host's `.i` is then only a by-product. -/
-  | compile (i : Input) (out : String) (source : Input)
+  /-- Compile the compilable input `source` (the user's own: C goes
+  through `lean-c-frontend`, which preprocesses it itself,
+  `Driver/Frontend.lean`) to assembly text, written to `out` (`-` is
+  standard output), and, with `deps`, write its dependency file from the
+  files that preprocessing read. -/
+  | compile (source : Input) (out : String) (deps : Option DepSpec)
   /-- Run a host program (`stage` names it in the time report). With
   `sidePass`, the program runs without the environment variables that
   ask GCC for an implicit dependency file (`DEPENDENCIES_OUTPUT`,
-  `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C, whose
-  dependency file, if any, is the driver's own. -/
+  `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C under
+  `-save-temps` or `-H`, which writes no dependency file. -/
   | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
   /-- Copy a private file to its final place (`-` is standard output):
   a dependency file, published once the compilation has succeeded (none
@@ -363,9 +382,10 @@ def forwardedDepOutput (o : Options) : Option String :=
   ((cppFwdArgs o).find? fun a => ["-M", "-MM", "-MD", "-MMD", "-MF"].contains (a.name?.getD "")).bind
     (·.name?)
 
-/-- The preprocessor-output options that reach the one preprocessing pass
-of compiled C (`-dM` and the other dumps would replace the source the
-backend reads; GCC ignores them when compiling). -/
+/-- The preprocessor-output options that reach the host side pass of
+compiled C under `-save-temps` or `-H` (`compileSteps`; `-dM` and the
+other dumps would replace the `.i` it writes; GCC ignores them when
+compiling). -/
 def cppOutForCompile (o : Options) : Array String :=
   o.cppOutArgs.filter (["-H", "-P", "-C", "-CC"].contains ·)
 
@@ -427,44 +447,83 @@ before the PIE probe). -/
 def forwardedDepMsg (w : String) : String :=
   rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)"
 
+/-- A `-MG` with `-MD` or `-MMD`, which GCC's preprocessor refuses ("-MG
+may only be used with -M or -MM"): the driver writes the dependency file
+of compiled C itself (`DepSpec`), so it refuses it as GCC would, before any
+step runs. -/
+def mgWithDepFile (o : Options) : Bool :=
+  hasDepFile o && (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
+
+/-- The refusal of `mgWithDepFile`. Not under `-###`, which runs no
+preprocessor (as with GCC). -/
+def mgDepMsg : String :=
+  "lean-cc: '-MG': -MG may only be used with -M or -MM (as GCC's preprocessor refuses it)"
+
+/-- The targets of the dependency file of compiled C: each `-MT` and
+`-MQ` (with whether it is quoted, `-MQ`), given directly or through
+`-Wp,`/`-Xpreprocessor`, in order, else the default target, quoted
+(`depTargetDefault`). -/
+def depTargets (o : Options) (i : Input) : Array (String × Bool) :=
+  let user := ((cppFwdArgs o ++ depArgsParsed o).filterMap fun a =>
+    match a.name?, a.value? with
+    | some "-MT", some v => some (v, false)
+    | some "-MQ", some v => some (v, true)
+    | _, _ => none).toArray
+  if !user.isEmpty then user else
+    match (depTargetDefault o i).toList with
+    | [_, t] => #[(t, true)]
+    | _ => #[]
+
+/-- The dependency file of compiled C, written to the private `file`
+(`DepSpec`): `-MMD` leaves system headers out (GCC's driver gives `-MMD`
+the last word whatever the order, as `gcc -MMD -MD` and `gcc -MD -MMD`
+both leave them out), and `-MP` adds a rule for each header. -/
+def depSpec (o : Options) (i : Input) (file : String) : DepSpec :=
+  { file, targets := depTargets o i,
+    userOnly := (depArgsParsed o).any (·.name? == some "-MMD"),
+    phony := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MP") }
+
 /-- Steps that compile one compilable input to assembly in `asmFile`, and
 then, unless `obj` is `none` (`-S`), assemble it to `obj`. `scratch` is a
 private base name for this input's temporary files.
 
-A C input with a dependency file, or under `-save-temps`, is read once:
-one preprocessing pass writes the preprocessed source (kept as `AUX.i`
-under `-save-temps`) and the dependency file, if one is asked for, and the
-backend compiles that preprocessed source. So the dependencies are those of exactly what is compiled, also
-for standard input. The dependency file is written privately and copied
-to its place only after the compilation (and the assembly) succeeded, as
-GCC leaves none after a failed compilation; with `-c`, GCC's object
-replaces a dependency file of the same name, so none is copied then. -/
+C is preprocessed by lean-c-frontend's built-in preprocessor as part of
+its compilation (`Step.compile`), and its dependency file, if one is asked
+for, is written from the files that preprocessing read (`DepSpec`,
+`Driver/DepFile.lean`), so the dependencies are those of exactly what is
+compiled (issue #540). Under `-save-temps` or `-H` a host `gcc -E` pass
+runs beside it, a side pass that writes the `.i` that `-save-temps` keeps
+(as `AUX.i`) and the include listing of `-H`, and nothing else: the host's
+predefined macros and headers are not the frontend's, so its `.i` and
+listing can differ from what is compiled. The dependency file is written
+privately and copied to its place only after the compilation (and the
+assembly) succeeded, as GCC leaves none after a failed compilation; with
+`-c`, GCC's object replaces a dependency file of the same name, so none is
+copied then. -/
 def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile : String)
     (obj : Option String) (staged : Bool := false) : Except String (Array Step) := do
   let mut s : Array Step := #[]
-  let mut src := i
+  let mut deps : Option DepSpec := none
   let mut publish : Array Step := #[]
   if i.lang == .c then
     if let some w := forwardedDepOutput o then
       throw (forwardedDepMsg w)
     if let some w := bareDepOption o then
       unless o.dryRun do throw (bareDepMsg w)
-  if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
+    if mgWithDepFile o then
+      unless o.dryRun do throw mgDepMsg
+  if i.lang == .c && (o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
-    if hasDepFile o then
-      let depTmp := scratch ++ ".d"
-      let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
-        (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
-      s := s.push (.host "preprocess" cmd args true)
-      -- `-MF -` is standard output, never the object's file, `./-` say
-      -- (#385, a6).
-      if (depFile o i == "-" || obj.map normPath != some (normPath (depFile o i))) && !depNamesLinkOutput o i staged then
-        publish := #[.copy depTmp (depFile o i)]
-    else
-      let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
-      s := s.push (.host "preprocess" cmd args true)
-    src := ⟨pp, .cpp_output⟩
-  s := s.push (.compile src asmFile i)
+    let (cmd, args) := cpp { o with depArgs := #[] } i (cppOutForCompile o ++ #["-o", pp])
+    s := s.push (.host "preprocess" cmd args true)
+  if i.lang == .c && hasDepFile o then
+    let depTmp := scratch ++ ".d"
+    deps := some (depSpec o i depTmp)
+    -- `-MF -` is standard output, never the object's file, `./-` say
+    -- (#385, a6).
+    if (depFile o i == "-" || obj.map normPath != some (normPath (depFile o i))) && !depNamesLinkOutput o i staged then
+      publish := #[.copy depTmp (depFile o i)]
+  s := s.push (.compile i asmFile deps)
   if let some ob := obj then
     let gen ← generatedAsmArgs o
     s := s.push (.host "assemble" "gcc"
@@ -583,10 +642,18 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
 def quoteWord (s : String) : String :=
   "\"" ++ s.foldl (fun acc c => if c == '"' || c == '\\' then acc.push '\\' |>.push c else acc.push c) "" ++ "\""
 
+/-- The dependency options a compilation step carries out, as `-###`
+shows them: `-MD` or `-MMD`, `-MF` and the private file, `-MP`, and the
+targets in GCC's order (`DepFile.orderTargets`). -/
+def depWords : Option DepSpec → List String
+  | none => []
+  | some d => [if d.userOnly then "-MMD" else "-MD", "-MF", d.file] ++ (if d.phony then ["-MP"] else []) ++
+    (DepFile.orderTargets d.targets).toList.flatMap fun (t, q) => [if q then "-MQ" else "-MT", t]
+
 /-- A step as `-###` and `-v` print it. The in-process compilation is shown
 as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
-  | .compile i out _ => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
+  | .compile i out d => " " ++ " ".intercalate ((["lean-cc", "-cc1", i.path, "-o", out] ++ depWords d).map quoteWord)
   | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
   | .copy src dst => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
@@ -688,11 +755,21 @@ output for `-o -` (`CUnit.writeStdoutChecked`). -/
 def writeOut (path : String) (s : String) : IO Unit :=
   if path == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked path s.toUTF8
 
+/-- What the backend's compilation of one input gives (the `compile`
+function of `build`): its assembly text and, for C, the files its
+preprocessing read (headers and `#embed` resources, in the order of their
+first read, each with whether it was entered as a system header; not the
+main file), from which a dependency file is written (`Step.compile`);
+`none` if the preprocessor did not report them. -/
+structure CompileOut where
+  asm : String
+  reads : Option (Array (String × Bool))
+
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
 details (include search list, the linker command line) are reported as
 GCC reports them. -/
-def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) (p : Plan) : IO Unit := do
+def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileOut) (p : Plan) : IO Unit := do
   for w in p.warnings do IO.eprintln w
   if o.dryRun then
     for s in p.steps do IO.eprintln (showStep s)
@@ -700,7 +777,15 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
   for s in p.steps do
     if o.verbose then IO.eprintln (showStep s)
     match s with
-    | .compile _ out source => writeOut out (← compile source)
+    | .compile source out deps =>
+      let r ← compile source
+      writeOut out r.asm
+      if let some d := deps then
+        -- The files the compilation's preprocessing read (issue #540).
+        let some reads := r.reads |
+          die s!"lean-cc: {source.path}: the dependency file cannot be written: the preprocessor did not report the files it read"
+        let text := DepFile.rule (DepFile.orderTargets d.targets) (DepFile.deps source.path reads d.userOnly) d.phony
+        CUnit.writeFileChecked d.file text.toUTF8
     | .copy src dst =>
       let b ← IO.FS.readBinFile src
       if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b
@@ -834,7 +919,7 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
   unless o.dryRun do checkInputsExist o
   match planPreprocess o cpp with
   | .error e => die e
-  | .ok p => execute ref o (fun _ => pure "") p
+  | .ok p => execute ref o (fun _ => pure { asm := "", reads := none }) p
 
 /-- The scratch directory `-###` shows: it prints the plan without
 creating one. -/
@@ -1130,7 +1215,7 @@ one to another non-regular file is refused (`publishMode`; PR 21's fifth
 review). `beforePublish` runs after the checks, before the output is
 published. `privateMap` is the driver's own `-Map` operand, which
 `checkStagedLink` does not take for the user's. -/
-def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
+def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO CompileOut)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
     (preflight : IO Unit := pure ())
     (postLink : String → String → IO Unit := fun _ _ => pure ())

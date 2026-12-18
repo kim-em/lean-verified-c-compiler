@@ -3277,7 +3277,7 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 -- levels' (`AstRecord.toJson`), and takes theirs.
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none⟩
+  let ik : Driver.Intake := ⟨p, ∅, p, none, {}⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
   let cg : Driver.Codegen := {}
   return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
@@ -3454,16 +3454,16 @@ private def ppArgs (args : List String) : Option (Array (Array String)) :=
 #guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-Wp,-std=c99" && !a.contains "-std=gnu17") == some #[true]
 #guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
 #guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
--- The same in a compile's own host preprocessing (`planBuild`: a
--- dependency file, `-save-temps`), with and without a dialect.
+-- The same in a compile's own host preprocessing (`planBuild`: the side
+-- pass of `-save-temps` and `-H`), with and without a dialect.
 private def buildHostArgs (args : List String) : Option (Array (Array String)) :=
   match parse args with
   | .error _ => none
   | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
 -- (the host preprocessing step is the one with `-E`).
-#guard (buildHostArgs ["-c", "-MD", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-c", "-H", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
-#guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
+#guard (buildHostArgs ["-std=c99", "-c", "-save-temps", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
 -- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): a file read whose
 -- identity is that of `threads.h` in a system include directory, in a C99
@@ -3662,3 +3662,56 @@ private def threadsRefusedAt (args : List String) : Option Bool :=
   Driver.AstRecord.profileOf? (Driver.AstRecord.profileJson (VerifiedCC.C.Profile.ofStd e)) == some (VerifiedCC.C.Profile.ofStd e)
 #guard Driver.AstRecord.profileOf? (.obj #[("aliasing", .str "unchecked"), ("restrict", .str "ignored"),
   ("fpContract", .str "off"), ("loops", .str "preserved"), ("overflow", .str "undefined")]) == none
+
+/-! ## The dependency file of compiled C (`Driver/DepFile.lean`, issue #540)
+
+The expected texts are the host gcc 11's, for the same targets and files
+(`gcc -ffreestanding -c -MD -MP -MT 'ta rg$t#:x' -MQ 'q a$r#:\ y%' -MT b`
+of a unit that includes them, in this order). -/
+
+open Driver.DepFile in
+#guard munge "sp ace/h.h" == "sp\\ ace/h.h" && munge "d$r" == "d$$r" && munge "h#sh" == "h\\#sh" &&
+  munge "co:lon%" == "co:lon%" && munge "b\\sl" == "b\\sl" && munge "bs\\ .h" == "bs\\\\\\ .h" &&
+  munge "bs2\\\\ .h" == "bs2\\\\\\\\\\ .h" && munge "tab\th" == "tab\\\th"
+open Driver.DepFile in
+#guard stripDot "./x.c" == "x.c" && stripDot ".//./x.c" == "x.c" && stripDot "../x.c" == "../x.c" && stripDot "/a/./b" == "/a/./b"
+open Driver.DepFile in
+#guard rule (orderTargets #[("ta rg$t#:x", false), ("q a$r#:\\ y%", true), ("b", false)])
+    #["x.c", "sp ace/h.h", "d$r/h.h", "h#sh/h.h", "co:lon/h.h", "b\\sl/h.h", "tab\th.h", "bs\\ .h", "bs2\\\\ .h",
+      "pct%.h", "./sp ace/../d$r/h.h", String.ofList (List.replicate 107 'a') ++ ".h"] true ==
+  "ta rg$t#:x b q\\ a$$r\\#:\\\\\\ y%: x.c sp\\ ace/h.h d$$r/h.h h\\#sh/h.h \\\n" ++
+  " co:lon/h.h b\\sl/h.h tab\\\th.h bs\\\\\\ .h bs2\\\\\\\\\\ .h pct%.h \\\n" ++
+  " sp\\ ace/../d$$r/h.h \\\n" ++
+  " " ++ String.ofList (List.replicate 107 'a') ++ ".h\n" ++
+  "sp\\ ace/h.h:\nd$$r/h.h:\nh\\#sh/h.h:\nco:lon/h.h:\nb\\sl/h.h:\ntab\\\th.h:\nbs\\\\\\ .h:\nbs2\\\\\\\\\\ .h:\n" ++
+  "pct%.h:\nsp\\ ace/../d$$r/h.h:\n" ++ String.ofList (List.replicate 107 'a') ++ ".h:\n"
+-- Targets that do not fit on one line (`-MT T -MT U -MQ T`, 40 letters each).
+open Driver.DepFile in
+#guard let t := String.ofList (List.replicate 40 'T'); let u := String.ofList (List.replicate 40 'U')
+  rule (orderTargets #[(t, false), (u, false), (t, true)]) #["s.c"] false ==
+    t ++ " \\\n " ++ u ++ " \\\n " ++ t ++ ": s.c\n"
+-- `-MQ a -MT b -MQ c -MT d`: the -MT targets first; a leading `./` dropped.
+open Driver.DepFile in
+#guard rule (orderTargets #[("a", true), ("b", false), ("c", true), ("d", false)]) #["s.c"] false == "b d a c: s.c\n" &&
+  rule (orderTargets #[("./t.o", false), ("./u.o", true)]) #["./s.c"] false == "t.o u.o: s.c\n"
+-- The dependencies: the main file, then each read once, in order; -MMD
+-- leaves out the system ones.
+open Driver.DepFile in
+#guard deps "x.c" #[("a.h", false), ("/s/b.h", true), ("a.h", false), ("x.c", false), ("e.bin", false)] false ==
+    #["x.c", "a.h", "/s/b.h", "e.bin"] &&
+  deps "x.c" #[("a.h", false), ("/s/b.h", true), ("a.h", false), ("x.c", false), ("e.bin", false)] true ==
+    #["x.c", "a.h", "e.bin"]
+-- The system entries of the built-in preprocessor's output: flag 3 at the
+-- first entry, or entered from such a file; a return (flag 2) pops; a
+-- marker without flag 1 or 2 (`#line`, a change inside a file) enters
+-- nothing; escapes in the name are undone.
+open Driver.DepFile in
+#guard let text := "# 1 \"x.c\"\n# 1 \"u.h\" 1\nint a;\n# 1 \"/s/s.h\" 1 3\n# 1 \"inc/n.h\" 1\n# 2 \"/s/s.h\" 2 3\n" ++
+    "# 3 \"u.h\" 2\n# 1 \"inc/n.h\" 1\n# 1 \"w.h\" 1\n# 5 \"other.h\" 3\n# 2 \"inc/n.h\" 2\n# 4 \"u.h\" 2\n" ++
+    "# 1 \"sp\\\\ \\\"q\\\".h\" 1 3\n# 2 \"x.c\" 2\n"
+  let s := systemEntries text
+  s.contains "/s/s.h" && s.contains "inc/n.h" && !s.contains "u.h" && !s.contains "w.h" && !s.contains "x.c" &&
+    !s.contains "other.h" && s.contains "sp\\ \"q\".h" && s.size == 3
+open Driver.DepFile in
+#guard parseMarker "# 12 \"a\\101b\" 1 3" == some ("aAb", ["1", "3"]) && parseMarker "#pragma once" == none &&
+  parseMarker "# x" == none && parseMarker "# 1 \"unterminated" == none

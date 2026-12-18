@@ -324,9 +324,10 @@ else fail "code model: the -no-pie fallback for &environ: $(head -3 "$out/fakepi
 #     -fsyntax-only with a code-model flag (no probe is needed).
 printf 'int main(void) {\n#ifdef __PIE__\n  return 3;\n#else\n  return 4;\n#endif\n}\n' > "$out/fakepie/pm.c"
 fp() { PATH="$out/fakepie:$PATH" FAKE_PIE=$1 "${@:2}"; }
-#     Under a PIE compile default the host preprocessing step (-MD)
-#     follows it too: the program and its dependency file take the PIE
-#     branch, with and without -MD (#187's twenty-eighth review).
+#     Under a PIE compile default the dependency file (-MD, written from
+#     the frontend's own preprocessing, issue #540) follows it too: the
+#     program and its dependency file take the PIE branch, with and
+#     without -MD (#187's twenty-eighth review).
 mkdir -p "$out/fakepie/pd"
 printf '#if __PIE__ == 2\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pd/pd.c"
 printf '#define V 2\n' > "$out/fakepie/pd/two.h"; printf '#define V 7\n' > "$out/fakepie/pd/none.h"
@@ -527,8 +528,9 @@ if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c"
    && [ "$(cat "$out/fakepie/probes.log")" = level ]; then
   pass "code model: -fPIC (a compile, --c-unit, --emit-c-unit) and the record-only check probe no compile default; a bare compile probes once"
 else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' 2>/dev/null < "$out/fakepie/probes.log")"; fi
-# The host preprocessing pass (-MD) follows the last code-model flag
-# and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
+# The dependency file (-MD) follows the last code-model flag and the
+# user's -U, as the frontend's preprocessing does (it is written from
+# that preprocessing, issue #540): -fPIE -fpic is PIC level 1,
 # and -fPIC -U__PIC__ leaves __PIC__ undefined and __pic__ 2 (still PIC,
 # no PIE macro: any other combination is an #error), in either order (the
 # macros are seeded before every -U, wherever it is); the dependency file
@@ -1822,12 +1824,14 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 #     A rebuild of C with -MD over its earlier outputs (with a recorded
 #     archive member) asks gcc for no plan and no -M read either (#378's
-#     eighth review: no pre-pass comes back for rebuilds).
+#     eighth review: no pre-pass comes back for rebuilds), and gcc
+#     preprocesses nothing for the dependency file (issue #540: the
+#     compilation writes it).
 rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
 [ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
-  && grep -F -- " -MD " "$sl/cnt/log" | has -F "mm.c" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+  && ! grep -qF -- " -MD " "$sl/cnt/log" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
   || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
