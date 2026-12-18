@@ -135,7 +135,7 @@ theorem mapNode_triv {r : RefMap} (hr : r.Triv) (loc : SrcPos) : ∀ n : ExprNod
   | .intPtrAddAssign a b n k => by simp only [mapNode, mapExpr_triv hr a, mapExpr_triv hr b]
   | .incDec p i e k t f => by simp only [mapNode, mapExpr_triv hr e]
   | .ptrIncDec p i e n => by simp only [mapNode, mapExpr_triv hr e]
-  | .call fn args fty => by
+  | .call fn args fty gen => by
       cases hd : directCallee fn <;>
         simp only [mapNode, hd, Option.bind_none, Option.bind_some, hr.callee, mapExpr_triv hr fn, mapExprs_triv hr args]
   | .builtin b args n f => by simp only [mapNode, mapExprs_triv hr args]
