@@ -19,10 +19,11 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`frontendSlice`: the frontend's `preprocessFile`, then the driver's scan
-of the preprocessed text for a GNU case range, which refuses the unit
-before parsing, `[slice.case-range]`, then `Syntax.parseTextFull` and
-`Elab.elaborate`, after which the driver's other checks run on the
+(`frontendSlice`: the frontend's `preprocessFile`, then
+`Syntax.parseTextFull`, then the driver's refusal of a C99 unit that
+read the system `<threads.h>` (`threadsHeaderIn`) and its scan of the
+preprocessed text for a GNU case range, `[slice.case-range]`, both
+before elaboration, then `Elab.elaborate`, after which the driver's other checks run on the
 syntax tree and the elaborated program; with its built-in
 preprocessor, its default;
 the host `gcc` is the frontend's probe of the host compiler, and does the
@@ -647,10 +648,11 @@ supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
 *Edition-indexed library clauses*). Asked of the file read, however it
 was included and spelled (`#include <threads.h>`, a wrapper header,
 `-include`, an absolute or relative path, through a symbolic link) and
-whatever conditional inclusion then keeps of it; a user's own
-`threads.h` outside the system directories (through `-I`, or beside
-the source) is another file and is not refused, whatever its contents
-say of themselves (`#pragma GCC system_header`, `#line`). -/
+whatever conditional inclusion then keeps of it; a file whose identity
+is that of no probed `threads.h` (a user's own `threads.h`, through
+`-I` or beside the source) is not refused, whatever its contents say of
+themselves (`#pragma GCC system_header`, `#line`), and one whose
+identity is that of a probed one is, wherever it was found. -/
 def threadsHeaderIn (d : LeanCFrontend.Dialect) (sysHeaders : List String)
     (files : List (String × String)) : Option String :=
   if d.std != .c99 then none else
@@ -670,6 +672,23 @@ def threadsSysHeaders (d : LeanCFrontend.Dialect) (sysDirs : Array String) : IO 
   if d.std != .c99 then return []
   sysDirs.toList.filterMapM fun dir =>
     fileIdentity (if dir.endsWith "/" then dir ++ "threads.h" else dir ++ "/threads.h")
+
+/-- The built-in preprocessor's `readFile` (`base`) for the
+`<threads.h>` check: when `sysThreads` (the probed headers' identities,
+`threadsSysHeaders`) is not empty, each read that returns contents is
+pushed to `ids` with the identity (`fileIdentity`) of its path taken
+just before and just after the read, both if they differ (a path
+retargeted during its read counts as either file); a read that returns
+none is not pushed. -/
+def threadsReadHook (sysThreads : List String) (ids : IO.Ref (Array (String × String)))
+    (base : String → IO (Option ByteArray)) (p : String) : IO (Option ByteArray) := do
+  if sysThreads.isEmpty then return ← base p
+  let i0 := (← fileIdentity p).getD p
+  let c ← base p
+  if c.isSome then
+    let i1 := (← fileIdentity p).getD p
+    ids.modify fun a => if i0 == i1 then a.push (p, i0) else (a.push (p, i0)).push (p, i1)
+  pure c
 
 /-- The refusal of a C99 unit that reads the system header `h`
 (`threadsHeaderIn`). -/
@@ -714,15 +733,15 @@ unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Intake) := do
-  if let some m := macroMaps.head? then
-    return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
-  if let some v ← depEnvSet getEnv then
-    return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
   -- The host preprocessor does not report the files it reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
   -- `threadsUnknownRefusal`): neither the unit's tokens' presumed files
   -- nor GCC's system-header flags tell which files it read.
   if fo.cpp != .internal && fo.dialect.std == .c99 then return .error (threadsUnknownRefusal path)
+  if let some m := macroMaps.head? then
+    return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+  if let some v ← depEnvSet getEnv then
+    return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
   let checked ← match ← ExternalCpp.probeChecked fo with
     | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c
@@ -757,11 +776,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         let host : InternalCpp.Host IO.RealWorld :=
           { base with readFile := fun p => do
               readsRef.modify (·.push p)
-              let c ← base.readFile p
-              if c.isSome && !sysThreads.isEmpty then
-                let i ← fileIdentity p
-                idsRef.modify (·.push (p, i.getD p))
-              pure c }
+              threadsReadHook sysThreads idsRef base.readFile p }
         let (r, _) ← InternalCpp.runCore host (env.config (track := false) (collect := false) {}) env.predefined env.macros
           env.preIncludes path (← InternalCpp.readMain path)
         pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList)
@@ -775,8 +790,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
   -- `<threads.h>` read by a C99 unit, before elaboration and before the
   -- case-range refusal (decision 70(b)). The diagnostics so far (the
-  -- preprocessor's and the parser's) are shown first, as on every other
-  -- refusal after them.
+  -- preprocessor's and the parser's) are shown first.
   if let some h := threadsHeaderIn fo'.dialect sysThreads (← idsRef.get).toList then
     for d in shownDiagnostics fo.noWarnings r.diagnostics do IO.eprintln d.render
     return .error (threadsRefusal path h)

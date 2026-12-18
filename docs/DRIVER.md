@@ -880,16 +880,21 @@ path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
 not have, so C99 supplies no ISO contract of its functions
 (docs/C-SEMANTICS.md, *Edition-indexed library clauses*). The question
 is asked of the files whose contents the built-in preprocessor read
-while preprocessing the primary input (not that input itself: `-x c
-/usr/include/threads.h` is not refused), by identity (the resolved
-path, taken when the read returned, so through a symbolic link, `.` or
-`..`, or a relative spelling too), however the header is included (`#include
-<threads.h>`, through another header, `-include`, a path) and whatever
-conditional inclusion keeps of it; a header only named in a skipped
-group, or only looked up (`__has_include`), is not read. A user's own
-`threads.h` outside the system directories (through `-I`, or beside
-the source) is another file and is not refused, whatever it says of
-itself (`#pragma GCC system_header`, `#line`); compilation refuses
+while preprocessing the primary input (not that input itself: with the
+header as the primary input, `-std=c99 -fsyntax-only -x c
+/usr/include/threads.h`, this check does not apply), by identity (the resolved
+path, taken just before and just after the read, a path retargeted
+during it counting as either file; so through a symbolic link, `.` or
+`..`, or a relative spelling too), however the header is read (`#include
+<threads.h>`, through another header, `-include`, a path; in a GNU
+dialect also `#embed` and `__has_embed`, which read the file's contents
+whatever their `limit`) and whatever conditional inclusion keeps of it;
+a header only named in a skipped group, or only looked up
+(`__has_include`), is not read. A file whose identity is that of no
+probed `threads.h` (a user's own `threads.h`, through `-I` or beside
+the source) is not refused, whatever it says of itself (`#pragma GCC
+system_header`, `#line`), and a file whose identity is that of a probed
+one is refused wherever it was found (through `-I` too); compilation refuses
 `-isystem` with C input. The host preprocessor (`--cpp=external`, for
 frontend API callers; lean-cc uses the built-in one) does not report
 the files it reads, so a C99 unit it would preprocess is refused

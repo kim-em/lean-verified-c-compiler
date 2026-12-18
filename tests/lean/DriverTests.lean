@@ -3345,28 +3345,82 @@ theorem threads_identity : True := by
   run_tac do expectEq (← threadsIdentity) [true, true, true, true, false, false, false]
   trivial
 
+/-- The read hook (`threadsReadHook`; Codex's fourth and fifth reviews of
+PR #500), in a scratch directory with a system directory `sys` and a
+user directory `user`, each with a `threads.h`, and a symbolic link
+`alias.h`: whether the check refuses (1) the alias to the user header,
+read unchanged; (2) the alias retargeted from the system header to the
+user one during its read, and (3) the reverse; (4) whether a lookup
+after the read of (2) would name the user header (so that (2) tells the
+snapshot from a late lookup); (5) whether a read that returns none is
+pushed; (6) whether the probed identities stay those taken before the
+pass after the probed entry is retargeted. -/
+def threadsHook : IO (List Bool) := do
+  let d ← scratchDir "thrhk"
+  try
+    IO.FS.createDirAll (d ++ "/sys"); IO.FS.createDirAll (d ++ "/user"); IO.FS.createDirAll (d ++ "/sys2")
+    IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
+    IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
+    let ln (t l : String) := discard <| IO.Process.output { cmd := "ln", args := #["-sfn", t, l] }
+    let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
+    let alias := d ++ "/alias.h"
+    ln (d ++ "/sys/threads.h") (d ++ "/sys2/threads.h")
+    let sys ← threadsSysHeaders c99 #[d ++ "/sys2"]
+    let readThen (after? : Option String) (p : String) : IO (Option ByteArray) := do
+      let c ← IO.FS.readBinFile p
+      if let some t := after? then ln t alias
+      pure (some c)
+    let run (before : String) (after? : Option String) : IO Bool := do
+      ln before alias
+      let ids ← IO.mkRef #[]
+      discard <| threadsReadHook sys ids (readThen after?) alias
+      return (threadsHeaderIn c99 sys (← ids.get).toList).isSome
+    let r1 ← run (d ++ "/user/threads.h") none
+    let r2 ← run (d ++ "/sys/threads.h") (some (d ++ "/user/threads.h"))
+    let late := !sys.contains ((← fileIdentity alias).getD alias)
+    let r3 ← run (d ++ "/user/threads.h") (some (d ++ "/sys/threads.h"))
+    let ids ← IO.mkRef #[]
+    discard <| threadsReadHook sys ids (fun _ => pure none) (d ++ "/sys/threads.h")
+    let pushed := !(← ids.get).isEmpty
+    ln (d ++ "/user/threads.h") (d ++ "/sys2/threads.h")
+    let kept := (threadsHeaderIn c99 sys [("x", (← fileIdentity (d ++ "/sys/threads.h")).getD "")]).isSome
+    return [r1, r2, r3, late, pushed, kept]
+  finally
+    IO.FS.removeDirAll d
+
+theorem threads_hook : True := by
+  run_tac do expectEq (← threadsHook) [false, true, true, true, false, true]
+  trivial
+
 /-- The intake under the host preprocessor (`--cpp=external`), which
-reports no files read: in a C99 dialect refused before any
-preprocessing (`threadsUnknownRefusal`; the input does not exist, and
-the refusal is still the one given), and a unit with no include accepted
-in C17 (`dep` if a variable of `depEnvVars` is set, which the intake
-then refuses first). -/
-def externalThreads (dl : LeanCFrontend.Dialect) : IO String := do
+reports no files read, of an include-free unit, with no dependency
+variable (the environment given is empty) and a host compiler that
+does not exist (`hostCC`): in a C99 dialect refused before any probe
+(`threadsUnknownRefusal`); in C17 the probe of that compiler fails.
+With a host compiler that runs `gcc` with the dependency variables
+unset, accepted in C17. -/
+def externalThreads (dl : LeanCFrontend.Dialect) (realCc : Bool) : IO String := do
   let d ← scratchDir "thrx"
   try
-    let f := if dl.std == .c99 then d ++ "/none.c" else d ++ "/m.c"
-    IO.FS.writeFile (d ++ "/m.c") "int main(void) { return 0; }\n"
-    if dl.std != .c99 && (← depEnvSet).isSome then return "dep"
-    match ← frontendSlice { dialect := dl, cpp := .external } f with
+    let f := d ++ "/m.c"
+    IO.FS.writeFile f "int main(void) { return 0; }\n"
+    let cc := d ++ "/cc"
+    IO.FS.writeFile cc "#!/bin/sh\nexec env -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES gcc \"$@\"\n"
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", cc] }
+    let hostCC := if realCc then cc else d ++ "/no-such-cc"
+    match ← frontendSlice { dialect := dl, cpp := .external, hostCC } f (fun _ => pure none) with
     | .ok _ => return "ok"
-    | .error e => return if e == threadsUnknownRefusal f then "unknown" else s!"other: {e}"
+    | .error e => return if e == threadsUnknownRefusal f then "unknown"
+        else if e.contains "probe failed" then "probe" else s!"other: {e}"
   finally
     IO.FS.removeDirAll d
 
 theorem external_threads : True := by
-  run_tac do expectEq (← externalThreads ⟨.c99, false⟩) "unknown"
-  run_tac do expectEq (← externalThreads ⟨.c17, false⟩) (if (← depEnvSet).isSome then "dep" else "ok")
+  run_tac do expectEq (← externalThreads ⟨.c99, false⟩ false) "unknown"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩ false) "probe"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩ true) "ok"
   trivial
+
 -- Through the options of each accepted spelling (`frontendOptions`), and
 -- the default: refused exactly when `editionOf` gives C99.
 private def threadsRefusedAt (args : List String) : Option Bool :=
