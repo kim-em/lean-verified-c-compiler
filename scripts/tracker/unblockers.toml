@@ -389,18 +389,20 @@ order = 92
 plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
-issues = []
+issues = [537]
 frontend_issues = [214]
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and the intake refuses it (slice.init, lvcc's semantics: #537); the frontend's unsupported.flexible-init still refuses its other forms"
 
 [[unblocker]]
 id = "math-builtins"
-title = "Math builtins (__builtin_floor, __builtin_ceil, __builtin_copysign)"
+title = "Math builtins (__builtin_floor, __builtin_ceil, __builtin_copysign, and the other roundings and elementwise min/max)"
 order = 93
 plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
-issues = []
+issues = [536]
 frontend_issues = [230]
+note = "since lean-c-frontend f8a2f9da these are nodes, which the intake refuses (slice.builtin) until the semantics has rules for them (#536); the frontend's unsupported.builtin rule stays for older pins and the forms it still refuses"
 
 [[unblocker]]
 id = "return-void-expr"
@@ -610,6 +612,13 @@ unblocker = "volatile"
 code = "slice.expr"
 unblocker = "aggregates"
 
+# GCC's static flexible-member initialiser (GlobalInit.flexCount), which
+# lean-c-frontend f8a2f9da elaborates and the intake refuses (#537).
+[[rule]]
+code = "slice.init"
+match = "flexible array member elements"
+unblocker = "flexible-init"
+
 [[rule]]
 code = "slice.init"
 match = "string initialisers"
@@ -646,10 +655,11 @@ unblocker = "aggregates"
 code = "slice.discarded-lvalue"
 unblocker = "aggregates"
 
-# lean-c-frontend's stmt.return-value refuses any return with an
-# expression in a void function (C17 6.8.6.4p1); the GNU C extension,
-# returning a void expression, is what #231 would admit, and the intake's
-# slice.return-void then refuses it too: two checks, one unblocker.
+# lean-c-frontend's stmt.return-value refuses a return with an expression
+# in a void function where C17 6.8.6.4p1 forbids it. Since f8a2f9da (#231)
+# a GNU dialect elaborates returning a void expression to `e; return;`,
+# which the intake admits; slice.return-void refuses the raw node, which
+# the frontend no longer gives (defensive): two checks, one unblocker.
 [[rule]]
 code = "slice.return-void"
 unblocker = "return-void-expr"
@@ -674,6 +684,13 @@ unblocker = "attributes"
 [[rule]]
 code = "slice.align"
 unblocker = "attributes"
+
+# The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
+# semantics has no rule for (#536).
+[[rule]]
+code = "slice.builtin"
+match = "__builtin_floor, |__builtin_copysign|elementwise minimum and maximum"
+unblocker = "math-builtins"
 
 [[rule]]
 code = "slice.builtin"

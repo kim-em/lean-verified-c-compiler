@@ -413,9 +413,26 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `unsupported.label-address`), `flexible-init`
 (`unsupported.flexible-init`), `math-builtins` (`unsupported.builtin` for
 `__builtin_floor`, `__builtin_ceil` and `__builtin_copysign`) and
-`return-void-expr` (`stmt.return-value`, any return with an expression
-in a `void` function; the intake's `slice.return-void` refuses the GNU C
-extension, a `void` expression, once the frontend admits it). A lean-c-frontend diagnostic that no more
+`return-void-expr` (`stmt.return-value`). Since lean-c-frontend
+`f8a2f9da` (#526), three of them are no longer blocked by the frontend:
+- `math-builtins`: `copysign`, the roundings to an integral value and
+  Clang's elementwise minimum and maximum are now nodes, which the intake
+  refuses (`slice.builtin`) until lvcc's semantics has rules for them
+  (#536). Their `slice.builtin` messages go to the same unblocker.
+- `flexible-init`: GCC's static initialiser of a flexible array member now
+  elaborates, and the intake refuses it (`slice.init`, `GlobalInit.flexCount`)
+  until lvcc's semantics models its extent (#537). The frontend's
+  `unsupported.flexible-init` still refuses its other forms.
+- `return-void-expr`: a GNU dialect elaborates returning a `void`
+  expression to `e; return;` (lean-c-frontend#231), which the intake
+  admits. `stmt.return-value` now refuses only what C17 6.8.6.4p1 forbids
+  (an ISO dialect, or a non-`void` value), and the intake's
+  `slice.return-void`, on the raw node the frontend no longer gives, is
+  defensive.
+
+The rows stay.
+
+A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
 `atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).
