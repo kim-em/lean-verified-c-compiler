@@ -729,8 +729,8 @@ theorem hMem2_block {b₁ : Block} {b : BlockId} {blk : Block} (h : (hMem2 b₁)
     · subst h1; simp [hMem2] at h; exact .inr ⟨rfl, h.symm⟩
     · simp [hMem2, h0, h1] at h
 
-/-- A two-block memory whose second block is one byte placed at 128 is
-well formed. -/
+/-- A two-block memory whose second block is one byte, of alignment 1,
+with recorded address 128 and no recorded death, is well formed. -/
 theorem hMem2_minv {b₁ : Block} (hs : b₁.size = 1) (ha : b₁.align = 1) (hp : b₁.addr = some 128)
     (hd : b₁.died = none) : MInv (hMem2 b₁) := by
   refine ⟨fun b hb => ?_, fun b blk hb _ => ?_,
@@ -945,7 +945,8 @@ theorem mFrI_read_fails : mFrI.EnvPlaceFail ({} : EnvSpec).imageArea [.read (Mem
     | other h => exact h _ _ rfl
 
 /-- ... and has an outcome, through block 3: nothing the environment
-reaches is private (block 2 is reached only through one fragment). -/
+reaches is private (only one isolated fragment refers to block 2, so it
+is not reachable). -/
 theorem mFrI_read_outcome : ∃ m₁, mFrI.EnvOps ({} : EnvSpec).imageArea [.read (Mem.addrBound - 8) 0] m₁ := by
   refine ⟨_, .read ⟨3, intSh, Mem.addrBound - 8, mFrI, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _,
     by simp [intSh, Mem.addrBound]⟩, .other (by simp [intSh]) .nil, .inl (by simp [intSh, Mem.intByte]),
@@ -1304,8 +1305,9 @@ theorem pU_callInUB (log : List Event) :
 
 /-- **Binding is from the memory after the operations** (`CallAdmits`
 decodes in `m₁`): in `pUMem`, the environment's allocation of one byte
-at 65 takes block 1 there, so `n`'s object is block 2, placed at 68, and
-the call binds; from `pUMem` itself it would not (`pU_no_bind`). -/
+at 65 takes block 1 there, so `n`'s object is block 2, which can be
+placed at 68 (one witness; its address stays unrevealed), and the call
+binds; from `pUMem` itself it would not (`pU_no_bind`). -/
 theorem p_admits_alloc : CallAdmits LP EnvSpec.any pUMem 64 [.mk 32 7] [.alloc 65 1] := by
   intro u d body m₁ m₂ vs ht _ hops ha
   obtain ⟨rfl, rfl, rfl⟩ := fn_target p_def ht

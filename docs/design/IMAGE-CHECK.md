@@ -300,9 +300,11 @@ every external call and every assembly block it makes that may read
 and write memory other than its operands' (`asmMemory`: a `"memory"`
 clobber, or a basic `asm` with a non-empty template, whether or not the
 code accesses memory; #236, *the first exit*). This holds whether or not a callback is
-admissible at once, so a callback that the contract admits only later
-in the same foreign turn also starts from `Inv`, even while an outer
-call has it broken. And it needs either a
+admissible at once. It alone does not make a callback that the
+contract admits only later in the same foreign turn start from `Inv`
+(the environment's steps in between may break it); with the next
+premise, which covers those steps, such a callback also starts from
+`Inv`, even while an outer call has it broken. And it needs either a
 proof that `Inv` is determined by a private-state projection that
 environment transitions leave unchanged (an unescaped address alone is
 not enough: a permitted `EnvOp.alloc` can rule out a placement of an

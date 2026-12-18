@@ -82,8 +82,8 @@ side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
 (docs/design/IMAGE-CHECK.md, the invariant-relative handoff). It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
-and whose memory is well formed (`MInv`, which every memory reachable
-from startup has), and every memory after whose call operations satisfies `Inv` (every
+and whose memory is well formed (`MInv`, which every state reachable
+from startup has in a program whose units meet `UnitsAt`, `SInvAt.star`), and every memory after whose call operations satisfies `Inv` (every
 outcome `EnvOps` permits), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
@@ -225,15 +225,15 @@ body). It is vacuous at a target `u d body` unless that target is a
 have an outcome `m₁` (`Mem.EnvOps`), and the arguments decode in `m₁`
 (`OfAbiList`); it constrains such a target whether or not a call in is
 taken there (the environment's contract may forbid it). `m₁` is the
-memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in,
-and it differs from `m`: decoding is the `OfAbiList` derivation, which
-need not exist (a `_Bool` argument other than 0 or 1, a missing
-argument, or a pointer encoding with no unique candidate), and the
-call's operations change what binds (`p_admits_alloc` in
-`VerifiedCC/C/SemTestsCallSpec.lean`: a recorded address no parameter
-block can take before the environment's allocation is taken by that
-allocation, so the condition holds there and fails with `m` in place
-of `m₁`). The binding depends on the whole
+memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in:
+the outcome of the operations, which is `m` when they change nothing
+(no operations, `EnvOps.nil`) and can differ from it. Decoding is the
+`OfAbiList` derivation, which need not exist (a `_Bool` argument other
+than 0 or 1, or a missing argument), and the operations can change what
+binds (`p_admits_alloc` in `VerifiedCC/C/SemTestsCallSpec.lean`: a
+recorded address no parameter block can take before the environment's
+allocation is taken by that allocation, so the condition holds there
+and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`) receives no `Mem` argument for. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
