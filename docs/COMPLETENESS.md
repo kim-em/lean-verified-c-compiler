@@ -170,8 +170,10 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   (gcc/ld, lld) take the record-based path instead: `--check-image=FILE`
   reads the image's records with no map (docs/DRIVER.md, *Units the link
   discarded*). That path still refuses what the image check refuses, for
-  example an lld layout the model cannot describe, or Lake's link of a
-  Lean executable (docs/DRIVER.md, *Lean's Lake*);
+  example an lld layout the model cannot describe, or Lake's default
+  (lazy) link of a Lean executable; its eager link
+  (`moreLinkArgs := #["-Wl,-z,now"]`) is checked (docs/DRIVER.md,
+  *Lean's Lake*);
 * host resource limits.
 
 ## Current behaviour

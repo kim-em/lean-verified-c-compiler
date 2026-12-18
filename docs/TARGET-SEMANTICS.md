@@ -1384,8 +1384,10 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   them in an eagerly bound executable: a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
   executables*), and the pages `PT_GNU_RELRO` protects are checked to meet none of our
-  pieces, no code and no object symbol's extent under the dynamic
-  check's rules (docs/TRUST.md, *The dynamic loader*; it may cover
+  pieces, no code and no object our units mention (its extent, or, of
+  modeled size 0, its start below the range's end; an object our units
+  do not mention may lie there) under the dynamic check's rules
+  (docs/TRUST.md, *The dynamic loader*; it may cover
   mapped padding no piece holds), and modeled as read-only ranges
   (`Linked.relro`), not as its own section kind (#169's fourteenth
   review; D5). Reading `.text` as data is refused
