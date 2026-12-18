@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+#
+# scripts/tracker/theorems.toml: the tracker's sample theorems
+# (docs/TRACKER.md, Theorems; issue #698), one row per program.
+#
+# [[theorem]]
+#   program     a programs.toml name, built from one bench/run.py
+#               workload of one source of this repository
+#   namespace   the Lean namespace of the program and its theorems
+#   ast         the generated module holding the program
+#               (scripts/tracker/theorem-ast.py writes it)
+#   file        the Lean file with the theorem statements
+#   statements  the statements the page links to, in that file, each a
+#               definition in `namespace`: the C theorem's, then the machine-code
+#               corollary's (each proved in the same directory's Proof.lean)
+#
+# The page's Theorem column links each name to its lines of `file` at
+# the revision published; a program with no row shows nothing.
+
+[[theorem]]
+program = "fib"
+namespace = "TrackerTheorems.Fib"
+ast = "TrackerTheorems/Fib/Program.lean"
+file = "TrackerTheorems/Fib/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
