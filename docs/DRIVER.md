@@ -35,6 +35,7 @@ Rejections have one of these reasons, each with its own message:
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
+| C23, with C input (*Dialect* below) | `-std=c2x`, `-std=c23`, `-std=gnu2x`, `-std=gnu23`, directly or forwarded (`-Wp,-std=c23`, `-Xpreprocessor -std=c23`) |
 | unknown | any other option: *rejected because it may change semantics* |
 
 The requests for what the compiler already does are accepted: for
@@ -63,11 +64,14 @@ neither (`tests/driver/flags.sh`).
 
 ### The profile
 
-Each unit is compiled under a profile of the choices C17 leaves to the
-implementation that GCC makes selectable by flags (`C.Profile`,
-`Compile.Opts.profile`, set from `Codegen.profile`; docs/C-SEMANTICS.md,
-*Linking*, *The profile of each unit*). The main theorems relate each unit to its
-source semantics under that profile (`Main.srcOf`). Each field has one
+Each unit is compiled under a profile: its edition of C, and the choices
+the standard leaves to the implementation that GCC makes selectable by
+flags (`C.Profile`, `Compile.Opts.profile`, set from `Codegen.profile`;
+docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
+theorems relate each unit to its source semantics under that profile
+(`Main.srcOf`). The edition (`std`) is the one `-std=` selects
+(*Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
+C18 modes and without `-std=`. Each choice field has one
 value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
 compiler meets by refinement: the output is one of the behaviours the
@@ -95,9 +99,11 @@ has no object); it selects no profile field.
 
 `restrict` has no flag: GCC always exploits it, and the semantics
 ignores it (`Restrict.ignored`), which is more defined. The standalone
-check and the replay of a unit record compile under `C.Profile.base`,
-the one profile there is; the unit record will carry the profile once a
-field has a second value.
+check and the replay of a unit record compile under the profile of their
+dialect: the standalone check's `-std=`, and the dialect the unit record
+carries (`CUnit.replayDriverOptions`); the choice fields need no record,
+each having one value. An AST record's profile names the edition too,
+and its check refuses one that is not its dialect's.
 
 The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
 the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
@@ -564,11 +570,12 @@ code-model flags: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
 `-fPIC` likewise, the last of them winning (`CheckImage.pieArgs`). It
 elaborates the source afresh and prints its assembly, which is the text an
 earlier compile wrote before its unit note whenever both compile the same
-post-intake unit with the same `Compile.Opts` (its code model and unit
-tag; other units or models can happen to give the same text, such as an
+post-intake unit with the same `Compile.Opts` (its profile, code model
+and unit tag; other units or models can happen to give the same text, such as an
 alias-free unit under `pie` and `nonPic`). Inputs that can change the
-unit or the tag include a `-D` the compile
-had (`--emit-c-unit` takes none), other headers or include-path
+unit, the profile or the tag include a `-D` or a
+`-std=` the compile had (`--emit-c-unit` takes neither, and compiles
+under C17's profile, `C.Profile.base`), other headers or include-path
 variables (`CPATH`, `C_INCLUDE_PATH`), another spelling of the source
 path (`__FILE__`, C17 6.10.8.1), any other translation-time input
 (*Determinism*, docs/LVCC-COMPILE.md), or a suffixed tag (the second of a
@@ -815,12 +822,10 @@ other option of the invocation, or a header gcc's preprocessor alone
 includes (its implicit `stdc-predef.h`) that defines, redefines or
 `#undef`s one of the four macros, is not supported**: the probe sees neither, so lean-cc's macros follow the bare default while gcc's
 preprocessor may not (the coordinator, on #187's twelfth review; #324).
-A known restriction, and a follow-up: the checks of a `-U` operand's
-line (an unterminated comment, a forbidden universal character name)
-take C23's digit separators from the dialect, `-std=c23` or
-`-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x` does
-not lex them, so a contrived operand such as `-U "X 1'a /*"` can be
-judged otherwise than gcc judges it (#187's twenty-ninth review). The
+The checks of a `-U` operand's line (an unterminated comment, a
+forbidden universal character name) can read C23's digit separators
+(`openComment`, `badUcn`), but no C23 mode reaches them: C23 is refused
+with C input (*Dialect*). The
 probe runs once per invocation whose frontend compiles or checks a C
 input given directly without a code-model flag (`Driver.pieLevelOf`):
 not for `-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's
@@ -874,8 +879,26 @@ it, `-fprofile-update=prefer-atomic`, needs profiling, which is refused).
 baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other
 defaults.
 
-**Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
-forms (the frontend decides which it accepts).
+**Dialect.** `-std=` with the C99, C11, C17, C18 and C23 names, their
+GNU forms, and `iso9899:1999`, `iso9899:2011`, `iso9899:2017` and
+`iso9899:2018`. With C input (`.c`, `.i`, `-x c`,
+`-x cpp-output`) the dialect is checked (`cEdition`), and when C source
+is compiled it selects the unit's edition of C (`editionOf`). Preprocessed
+input (`.i`) is checked in the preprocessing modes (`-E`, `-M`, `-MM`),
+where lean-cc checks the dialect and delegates to the host's GCC, which
+skips preprocessing of this input (its output is empty); compiling it is refused as not
+supported yet, when the compile runs (a `-###` dry run prints its plan
+without that refusal, as for any `.i`): `c99`, `gnu99` and `iso9899:1999` are C99;
+`c11`, `c17`, `c18`, `gnu11`, `gnu17`, `gnu18` and `iso9899:2011`,
+`:2017`, `:2018` are C17, and so is no `-std=` (the frontend's default,
+`gnu17`, which the host's preprocessing of C is then given too when no
+dialect is forwarded either, `defaultCStd`: GCC 11's default is GNU17, GCC 15's GNU23). The C23 modes (`c2x`, `c23`, `gnu2x`, `gnu23`) are refused
+with C input, on every path that reads its dialect: compilation, the
+replay of a unit record, `-E`, `-M` and `-MM`, and a dialect forwarded
+through `-Wp,` or `-Xpreprocessor` (which `-E` and `-M` pass to the host's
+preprocessor; a compile of C refuses forwarding). With assembly to
+preprocess (`.S`, `-x assembler-with-cpp`) the dialect is the host
+preprocessor's, and every accepted one is passed on.
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,

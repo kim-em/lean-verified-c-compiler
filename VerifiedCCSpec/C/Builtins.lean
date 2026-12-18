@@ -260,14 +260,15 @@ so that a contract that reads the call it answers finds it.
 
 With `os` equal to `(size_t)-1` and `flag` 0 the check never fires, and
 the contract is the unchecked function's on `baseArgs` and the projected
-trace. -/
+trace. Each clause reads the unchecked function's at the caller's
+edition (`std`). -/
 def Contract.chk (c : Contract) (k : ChkSpec) (ty : Nat × FunType) : Contract where
   type := some ty
-  pre log vs m := k.FiresV vs ∨ c.pre (chkProjLog log) (k.baseArgs vs) m
-  allowed log args hist ev :=
+  pre std log vs m := k.FiresV vs ∨ c.pre std (chkProjLog log) (k.baseArgs vs) m
+  allowed std log args hist ev :=
     (k.Fires args → ChkAbort ev) ∧
-      (¬ k.Fires args → c.allowed (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
+      (¬ k.Fires args → c.allowed std (chkProjLog log) (k.baseArgs args) (chkProjLog hist) ev ∨
         (k.MayFire args ∧ ChkLate ev))
-  diverge log args hist := ¬ k.Fires args ∧ c.diverge (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
+  diverge std log args hist := ¬ k.Fires args ∧ c.diverge std (chkProjLog log) (k.baseArgs args) (chkProjLog hist)
 
 end VerifiedCC.C
