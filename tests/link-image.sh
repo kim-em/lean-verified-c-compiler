@@ -1131,6 +1131,7 @@ bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/np" \
   && bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-static.o" "$gc/gone2.o" -o "$gc/gone2" \
   && bfd -no-pie "$gc/gc-vmain.o" "$gc/gc-static.o" "$gc/var-live.o" "$gc/var-dead.o" -o "$gc/variants2" \
   && bfd -no-pie "$gc/agg.o" "$gc/gc-static.o" -o "$gc/copies" \
+  && bfd -no-pie "$gc/agg.o" "$gc/gc-static.o" "$gc/gc-unused.o" -o "$gc/copies3" \
   && bfd -no-pie "$gc/agg2.o" -o "$gc/copies2" \
   && bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/agg3.o" -o "$gc/agg3" \
   && bfd -no-pie "$gc/gc-dmain.o" "$gc/gc-decl1.o" "$gc/gc-decl2.o" "$gc/gc-unused.o" -o "$gc/decls" \
@@ -1215,6 +1216,12 @@ for c in "copies|unit $src/gc-static.c: the image carries 2 identical records of
     pass "--gc-sections: $img (two identical records): refused ($want), nothing listed"
   else fail "--gc-sections: $img (status $r): $(head -3 "$out/err") $(head -3 "$gc/cp.out")"; fi
 done
+# A copy-count refusal beside a discard established whole: listed.
+"$cc" --check-image="$gc/copies3" > "$gc/cp.out" 2>"$out/err"; r=$?
+if [ $r = 1 ] && grep -qF "the image carries 2 identical records of it but fewer copies" "$out/err" \
+   && listed "$gc/cp.out" "$gc/copies3" "" gc-unused; then
+  pass "--gc-sections: copies3 refused for its copies, gc-unused listed"
+else fail "--gc-sections: copies3 (status $r): $(head -3 "$out/err") $(head -3 "$gc/cp.out")"; fi
 # The kept units' data and source interface are checked after the
 # discards are read: a changed initializer of a kept unit (bias), and
 # two kept units whose declarations of one object do not agree (C17
@@ -1274,14 +1281,22 @@ else fail "--gc-sections: an explicit --c-unit the link discarded (status $r): $
 own() { "$cc" -fno-pie -fuse-ld=bfd -fvcc-require-image-check "$@" -Wl,--gc-sections; }
 free() { "$cc" -nostdlib -fno-pie -fuse-ld=bfd "$@" -Wl,--gc-sections; }
 freewrap() { free "$@" -Wl,--wrap=main; }
-# A unit compiled in the invocation whose note a linker script drops (and
-# no map row of the discard): refused, not listed.
-dropnote() { own "$src/gc-unused.c" "$@" "$src/gc-drop-note.ld" -Wl,--no-print-map-discarded; }
+# A unit compiled in the invocation whose note a linker script drops:
+# refused, not listed.
+dropnote() { own "$src/gc-unused.c" "$@" "$src/gc-drop-note.ld"; }
 # Two identical records, one of whose notes a linker script drops (the
 # copy's name matches the script's pattern): the image carries fewer
 # than the included inputs do; refused.
 cp "$gc/gc-static.o" "$gc/gc-unused-copy.o"
 dropcopy() { own "$@" "$src/gc-drop-note.ld"; }
+# The same with the map's discarded inputs hidden: refused for that.
+dropcopyx() { dropcopy "$@" -Wl,--no-print-map-discarded; }
+# A C file compiled in the invocation (its object's name matches the
+# script's pattern) whose record an earlier object of the same compile
+# also carries: one note dropped, refused.
+cp "$src/gc-static.c" "$gc/gc-unused-static.c"
+"$cc" -c -fno-pie "$gc/gc-unused-static.c" -o "$gc/saved.o" || fail "lean-cc -c gc-unused-static.c"
+dropsaved() { own "$gc/gc-unused-static.c" "$@" "$src/gc-drop-note.ld"; }
 if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own" > "$gc/own.out" 2>"$out/err" \
    && listed "$gc/own.out" "$gc/own" "" gc-unused && { "$gc/own"; [ $? = 6 ]; }; then
   pass "lean-cc's link with -Wl,--gc-sections: the discarded unit is listed, the kept ones checked"
@@ -1331,8 +1346,11 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
          "free|own-free-witness|a freestanding link (-nostdlib) must define 'int main(void)'|gc-foreign-umain gc-used gc-unused|" \
          "freewrap|own-free-wrap|the startup code calls|gc-main gc-used gc-unused gc-wrap|gc-unused" \
          "freewrap|own-free-wrap2|the model has no main|gc-main gc-used gc-unused gc-wrap2|gc-main gc-unused" \
-         "dropnote|own-dropnote|compiled in this invocation, is linked but its unit record is not in the image|gc-main gc-used|" \
-         "dropcopy|own-dropcopy|inputs that carry the unit record of|gc-main gc-used gc-static gc-unused-copy|"; do
+         "dropnote|own-dropnote|its unit record is not in the image|gc-main gc-used|" \
+         "dropcopy|own-dropcopy|the inputs the link included carry the unit record of|gc-main gc-used gc-static gc-unused-copy|" \
+         "dropcopyx|own-dropcopyx|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-static gc-unused-copy|" \
+         "dropsaved|own-dropsaved|the inputs the link included carry the unit record of|gc-main gc-used saved|" \
+         "own|own-copies-listed|the image carries 2 identical records of it but fewer copies|agg gc-static gc-unused|gc-unused"; do
   IFS='|' read -r how img want ins lst <<< "$c"; want=${want//@GONE@/"$gone"}
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
   printf 'old\n' > "$gc/$img"; cp "$gc/$img" "$gc/seed"

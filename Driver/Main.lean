@@ -497,6 +497,16 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if readsMap then
     if ld.any (fun a => ["-M", "-print-map", "--print-map"].contains (a.name?.getD "")) || userMap == some "-" then
       die "lean-cc: a checked link reads the linker's map to know which inputs it included; a map printed on standard output (-Wl,-M, --print-map, -Map=-) is not supported with it; name a map file (-Wl,-Map=FILE)"
+    -- The map must name every input the link included, those it
+    -- discarded whole too, for the records to be counted against them
+    -- (#467's seventh review): `--no-print-map-discarded` (the last of
+    -- it and `--print-map-discarded` wins) hides them.
+    let pmd := ld.filterMap fun a => match a.name? with
+      | some n => if ["-no-print-map-discarded", "--no-print-map-discarded"].contains n then some false
+        else if ["-print-map-discarded", "--print-map-discarded"].contains n then some true else none
+      | none => none
+    if pmd.getLast? == some false then
+      die "lean-cc: a checked link reads the inputs the link discarded from the linker's map; --no-print-map-discarded, which leaves them out, is not supported with it"
     -- ld 2.39 reads no `%` in a map's name, newer ones replace it by the
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
@@ -631,7 +641,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             let what := match UnitRecord.decode r with
               | .ok d => d.path
               | .error e => e
-            die s!"lean-cc: {out}: the link included {k} inputs that carry the unit record of {what} ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one?), so a unit would not be checked; not supported"
+            die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one?), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
         -- of the image: one with records is refused, as when it is named
@@ -686,7 +696,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- A unit the link kept part of, or a link that seems to have
         -- discarded every unit, is refused, after the established
         -- discards are listed (`ImageCheck.discards`).
-        let copies : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, n) => m.insert r n) {}
+        let copies := outCounts
         -- A unit compiled in the invocation whose record is not in the
         -- image (a linker script discarded its note) is refused, as for a
         -- recorded input (#467's fifth review): its discard could not be

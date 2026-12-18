@@ -524,8 +524,8 @@ those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
 inputs and no C compiled in the invocation gets a note, and is refused
 under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
-`--check-image=FILE` without `--unit` or `--c-unit` checks an image
-from its records the same way, and `--check-image --c-unit=FILE.c...`
+`--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
+from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
 from the given sources.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]

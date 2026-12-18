@@ -1141,10 +1141,13 @@ that garbage-collects sections (GNU ld or lld with `--gc-sections`, which
 Lake's default link passes) can drop a recorded unit nobody refers to.
 Its record stays: the notes are not allocated, and unless a linker script
 discards them (*The check after the link* refuses that for the driver's
-own links, when it discards every note of a recorded input; the driver
-checks that each record is in the image, not how many times, so a script
-that drops one of two identical notes is not caught), the linker copies
-them whatever it discards. Before the
+own links: from its map, the driver counts how many times the inputs
+the link included carry each record, those it discarded whole too, and
+the image must carry it as many times, so a script that drops one of
+two identical notes is refused; `--no-print-map-discarded`, which would
+leave the discarded inputs out of the map, is refused with a checked
+link; the standalone check has only the image's notes and cannot tell),
+the linker copies them whatever it discards. Before the
 check, the image's symbol tables are read against each recorded unit
 (`ImageCheck.discards`, `unitDiscarded`, `discardsOf`):
 
@@ -1230,8 +1233,10 @@ main(void)` among the units the link carries (*The check after the
 link*), before the discards are read. An image without a symbol table is refused by
 the reader, as before. The reading assumes the symbol tables are the
 linker's own: a link that edits them unit by unit (GNU ld's
-`--retain-symbols-file` keeping one unit's anchors and not another's) is
-outside what the check defends against (*The threat model*); whatever
+`--retain-symbols-file` keeping one unit's anchors and not another's),
+or an earlier link of its inputs that did (an `ld -r -x` that stripped
+one recorded unit's anchors in an aggregate whose code the final link
+keeps), is outside what the check defends against (*The threat model*); whatever
 it makes the check call discarded is foreign code to the model, of which
 no theorem says anything, as for an object whose note was removed
 (*Foreign code*). Units given with `--unit` or `--c-unit` are not read
@@ -1272,7 +1277,8 @@ is.
 * the link discarded part of a unit, or its discards cannot be
   established (*Units the link discarded*);
 * the link put a unit into the output that the pre-scan did not find,
-  or included a recorded input whose record is not in the output, or a
+  or included a recorded input whose record is not in the output, or
+  inputs that carry a record more times than the output does, or a
   member of a name that two members of a recorded archive have, or a
   member the map names that several archives have, or no archive has,
   or one that is also an object file of that name; or loaded a shared

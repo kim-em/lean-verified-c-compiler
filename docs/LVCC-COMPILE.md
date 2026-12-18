@@ -364,7 +364,9 @@ user.
    two distinct records with one tag being refused), but do not identify
    the consumer's object: two compiles from one path and directory whose
    options change nothing in the assembly share them all, so the consumer compares its object's
-   `.note.vcc.unit` descriptor with the image's records; with `--c-unit`, every piece of
+   `.note.vcc.unit` descriptor with the image's records (which names the
+   note; that the note's replay is the consumer's theorem input, its AST
+   and options, is item 2 above); with `--c-unit`, every piece of
    each given unit must be placed in the image, and nothing is listed;
    docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
