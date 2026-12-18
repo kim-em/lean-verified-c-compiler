@@ -37,8 +37,9 @@ namespace VerifiedCC.C
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
 /-- **Progress** of linked units of the first slice, at either flag of
-the floats slice. -/
-theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl L) {m₀ : Mem} (h₀ : InitMem L m₀) (tr : List Event) :
+the floats slice, from a startup memory up to recorded placement facts
+(`InitMemUpTo`, the statements' pinned initial memory). -/
+theorem progress {fl : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt fl L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with
@@ -59,7 +60,7 @@ profiles to the units (`profile`; the composition gives the units' own,
 so that a link of units of different editions is covered). -/
 theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (profile : Nat → Profile) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2)
-    (h₀ : InitMem { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
+    (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress (fl := false) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP

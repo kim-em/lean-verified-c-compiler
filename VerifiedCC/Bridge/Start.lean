@@ -102,11 +102,14 @@ units' or the environment's static storage). -/
   object : ∀ w, blk.kind = .object w → ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s
 
 /-- A startup memory of the units: one block per symbol, as `StartBlock`
-describes; nothing else; no comparison recorded yet. -/
+describes; nothing else; the only comparisons recorded put a symbol's
+block at its address in the layout (the image's placement,
+`Main.pin`). -/
 structure StartMem (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem) : Prop where
   next : m₀.next = (IR.Cfg.syms gs).length
   clock : m₀.clock = 1
-  constraints : m₀.constraints = []
+  constraints : ∀ c ∈ m₀.constraints, ∃ b a, c = ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩ ∧
+    startTa gs FL b = some a ∧ a < 2 ^ 64
   blocks : ∀ b s, symAt gs b = some s → ∃ blk, m₀.blocks b = some blk ∧ StartBlock gs FL s blk
   noOther : ∀ b, (IR.Cfg.syms gs).length ≤ b → m₀.blocks b = none
 
@@ -194,7 +197,14 @@ theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage
   aliveIff b blk hb := by
     obtain ⟨s, -, hS⟩ := symAt_of_block hm hb
     simp [hS.alive, hS.died]
-  cons c hc := by rw [hm.constraints] at hc; cases hc
+  cons c hc := by
+    obtain ⟨b, a, rfl, hta, hlt⟩ := hm.constraints c hc
+    obtain ⟨s, hs⟩ : ∃ s, symAt gs b = some s := by
+      cases h : symAt gs b with
+      | none => simp [startTa, h] at hta
+      | some s => exact ⟨s, rfl⟩
+    obtain ⟨blk, hb, -⟩ := hm.blocks b s hs
+    exact ⟨a, a, ⟨blk, a, hb, hta, Nat.zero_le _, rfl⟩, by simp [PtrTgt, Nat.mod_eq_of_lt hlt], by simp⟩
 
 /-- **`Bridge.init`**: the startup memories are related. -/
 theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀)
