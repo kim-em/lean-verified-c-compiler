@@ -6434,7 +6434,7 @@ each killed by the named test.
 
 ### Callbacks, environment turns and observing specifications
 
-The callback fixtures (#239, 2a″) add 19 mutants. Their tests are in
+The callback fixtures (#239, 2a″) add 20 mutants. Their tests are in
 two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
 fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
 mutants break `h_total` or `g_diverges` there first, which
@@ -6450,6 +6450,9 @@ every named test be reached. Its tests are:
   of the block's `exit` and traps with that entry (trace before the
   call, operations, memory) and the invocation's trace, and under which
   the block may idle for ever, which `total` must excuse;
+* an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
+  (`pq_keeps`), while a later top-level call of `p` writes the byte and
+  yields (`pq_later_breaks`): only the invocation's own yields count;
 * undefined behaviour at entry (an unplaceable parameter) and inside the
   callback (a `_Noreturn` `q`);
 * executions with environment turns, against `Progress`: a loop of fresh
@@ -6461,8 +6464,8 @@ every named test be reached. Its tests are:
 `VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
 which none of its mutants breaks. It checks the entry's trace,
 operations and memory, the memory after the return and the trace that
-`post` receives. The 19 identifiers were run together
-(`python3 scripts/mutation_check.py -j 4` followed by the 19
+`post` receives. The 20 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 20
 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the named
 test.
 
@@ -6482,6 +6485,7 @@ test.
 | `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
 | `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
 | `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |

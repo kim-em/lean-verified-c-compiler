@@ -10133,7 +10133,9 @@ calls `q` back, which returns 8, totally correct, called after an
 earlier call and with an output operation: its `post` holds only of the
 invocation's own return, its `ends` and `trap` only of the block's
 `exit` and traps with that entry and trace, and the block may idle for
-ever, which `total` excuses. `k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
+ever, which `total` excuses; `pq_keeps` proves that `p`'s invocation keeps
+an invariant that a later top-level call breaks before it yields.
+`k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
 (`k_entry_ub`, `pqN_runs`) reach undefined behaviour at the entry
 (`callInUB`) and inside a callback (`safe`), `w_loops_rejected`
 rejects `while (1) asm ("nop");` (fresh operations at a reused depth:

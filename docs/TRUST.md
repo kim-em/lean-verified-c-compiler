@@ -968,7 +968,8 @@ are written to be read.
   `VerifiedCC/C/SemTestsCallSpecCb.lean` (a call with a callback is
   totally correct: a nested callback's return is not the invocation's,
   a process end and a trap are checked with the entry and trace, and a
-  block idling for ever is excused; undefined behaviour at entry and inside a
+  block idling for ever is excused; an invariant is asked of the
+  invocation's own yields, not a later call's; undefined behaviour at entry and inside a
   callback is rejected; fresh operations at a reused depth and a
   callback looping in the units are not excused, an operation idling or
   calling back for ever, and a callback waiting for ever deeper, are),
