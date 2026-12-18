@@ -48,7 +48,13 @@ NOISY_SPREAD = 0.05
 
 # The pinned protocol (docs/BENCHMARKS.md).
 PROTOCOL_VERSION = bench_run.PROTOCOL_VERSION
-PINNED_GCC = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
+# The baseline compilers (protocol version 5): GCC 14, run as gcc14-gcc
+# (plain gcc is the machine's GCC 11.5, the host toolchain, not a
+# baseline), and Clang 20, run as clang-20 --no-default-config. The
+# targets' BASE must be PINNED_GCC; PINNED_CLANG is the Clang every
+# committed clang results file records (tests/bench-smoke.sh).
+PINNED_GCC = "gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)"
+PINNED_CLANG = "clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)"
 PINNED_CPU = "AMD EPYC 9R14"
 PINNED_CPU_NUMBER = 8
 PINNED_ONLINE_CPUS = 192
