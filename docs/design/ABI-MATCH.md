@@ -1233,8 +1233,14 @@ as made before C2c; C2c's commits record what it changed (it kept
   - the Spike, which uses `Machine.lean`'s own LTS.
 - **Tests:**
   - `OpenTests` (610), `OpenFloatTests` (371) and `OpenVolTests` (923):
-    rewritten against machine events and `EvMatch` (`AbiMatch` for the
-    boundary events, `AccsMatch` for the memory events).
+    rewritten against machine events; they check machine steps, or parts
+    of the relation (`AbiMatch` for the boundary events, `AccsMatch` for
+    the memory events), separately. The composition is
+    `OpenLoadedTests`': `id_call_return_chop` chops a concrete loaded
+    call/return trace through `Abi.EvMatch` in the statements' context
+    (the call in, the `ret`'s stack read matching no C event, and the
+    return with its memory snapshot), and `id_retOut_snapshot` refuses
+    another snapshot.
   - `Target/OpenIface.lean` and `Target/ClassifyAgree.lean`: deleted in
     C2c (their checks are `AbiTests`', B's, and `Proof/Iface/Mx.lean`'s).
   - `OpenLoadedTests`, `CompiledLoadedTests`, `Foreign{Private,Static}Tests`,
