@@ -6724,6 +6724,7 @@ on that path it is equivalent.
 | `vis-img-local-any` | ImageCheck | visProblems: a hidden definition the image has as a local symbol only passes whether or not the reader kept it as a localised definition (#245) | ImageTests `visibility_checked` | not measured |
 | `vis-img-local-shared` | ImageCheck | visProblems: a shared object's localised hidden definition passes (#245: refused for now) | ImageTests `visibility_checked` | not measured |
 | `vis-img-local-ref` | ImageCheck | visProblems: a localised definition of a name only another unit's reference makes hidden passes (#245) | ImageTests `visibility_checked` | not measured |
+| `vis-img-default-local` | ImageCheck | visProblems: in an executable, a default definition of ours the linker made local, kept as a localised definition, passes (#677 round 1) | ImageTests `visibility_checked` | not measured |
 | `img-localised-foreign` | ImageCheck | ImageCheck.modelWith: in an executable, a foreign localised definition binds our references (#245) | ImageTests `foreign_localised_unbound` | not measured |
 | `img-witness-def` | ImageCheck | localWitness: a unit's anchor that is a name it defines, made local by the linker, witnesses its local symbols (#245) | ImageTests `discards_unwitnessed` | not measured |
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |

@@ -480,12 +480,15 @@ scope (a hosted `-static`, or an effective `-z lazy`: the unchecked-link note) h
 check either, and its symbols' final binding or visibility can differ
 from GCC's (#569). A checked link of hidden code
 needs every hidden definition `GLOBAL HIDDEN` in `.symtab`, or, in a
-dynamically linked executable (a PIE or not), a local symbol of its name
-that no other symbol of either table has, which the check compares at
-the definition's address (a localised definition; docs/design/LINKING.md,
-*Symbol visibility*). It refuses a localised one in a static executable,
-beside another symbol of its name, or in a shared object, for now, by
-name. GNU ld 2.41 keeps one global, in the links
+dynamically linked executable (a PIE or not), a local function or object
+of its name, of nonzero size inside an allocated, non-thread-local
+section, whose name no other local symbol (section and file symbols
+aside), no non-local symbol and no dynamic symbol has, which the check
+compares at the definition's address (a localised definition;
+docs/design/LINKING.md, *Symbol visibility*). It refuses a localised one
+in a static executable, beside another symbol of its name, or in a
+shared object, for now, by name, and in an executable a default
+definition of ours made local (`defaultLocalized`). GNU ld 2.41 keeps one global, in the links
 measured, in a static non-PIE executable, and in a dynamically linked
 one when no `--export-dynamic`, no export selection and no
 localisation rule naming it (`--export-dynamic-symbol`,

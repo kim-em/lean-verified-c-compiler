@@ -2265,8 +2265,9 @@ def dsoHandleSize (s : Symbol) : Nat :=
       f.sections.any (fun t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
   else s.size
 
-/-- A local symbol of a shared object's `.symtab` that may stand for a
-definition made local (`rawSymbols`): a function or object of nonzero
+/-- A local symbol of the `.symtab` of a shared object or a dynamically
+linked executable that may stand for a definition made local
+(`rawSymbols`): a function or object of nonzero
 size whose section index is an ordinary one (not `SHN_UNDEF`, nor a
 reserved index such as `SHN_ABS`, whatever the number of sections) and
 names an allocated, non-thread-local section holding all of it. `secs` is

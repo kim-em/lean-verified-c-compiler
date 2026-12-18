@@ -424,9 +424,12 @@ dynamically linked executable or beside another symbol of its name**
 ld makes a hidden definition local in a PIE when an `R_X86_64_PLT32`
 relocation refers to it and under `--export-dynamic`; lld always does.
 In a dynamically linked executable the image check reads such a local
-symbol as our definition when no other symbol of either table has its
-name, and compares it at our definition's address
-(`Elf.File.rawSymbols`). It refuses:
+symbol as our definition when it is a function or object of nonzero
+size inside an ordinary, allocated, non-thread-local section and no
+other local symbol (section and file symbols aside), no non-local symbol
+of `.symtab` and no entry of `.dynsym` has its name, and compares it at
+our definition's address (`Elf.File.localCandidate`, `rawSymbols`). It
+refuses:
 - a localised hidden definition in a static executable (the reader does
   not read a static executable's locals): GNU ld keeps hidden
   definitions global in a static non-PIE link, so this is lld's static
@@ -435,7 +438,12 @@ name, and compares it at our definition's address
   file-scope `static` of it (tests/visibility's `fstatic.c` with
   `picinner.c`; workaround: rename one of them);
 - in a shared object, every localised hidden definition, for now
-  (`hiddenLocalized`; the shared-object slice after PIC PR 5).
+  (`hiddenLocalized`; the shared-object slice after PIC PR 5);
+- in an executable, a default definition of ours the linker made local
+  (`defaultLocalized`), as GNU ld does in a PIE to `api` when a foreign
+  object declares it hidden and calls it (tests/visibility's `hider.c`;
+  workaround: drop the foreign hidden declaration, or make the name
+  hidden in our units too).
 
 **Refused: a link with `-x` (`--discard-all`)** (#244, #245). `-x`
 strips the input objects' local symbols, among them the tagged

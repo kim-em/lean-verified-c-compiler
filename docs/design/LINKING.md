@@ -204,9 +204,10 @@ compared: the checked set is the names our units define strongly and
 those they make hidden); in an executable, a hidden definition is never
 in `.dynsym` (no definition in our pieces is, `dynExport`; a shared
 object's exports are `sharedExportProblems`'), so no other image can
-resolve it by name; and a name our units make hidden has a
-strong global (`STB_GLOBAL`) definition in the image, so it binds within
-the static link, never to a shared library. What GNU ld 2.41 does with
+resolve it by name; and a name our units make hidden has a strong
+definition of ours in the image, a global (`STB_GLOBAL`) one or, in a
+dynamically linked executable, a localised one (below), so it binds
+within the static link, never to a shared library. What GNU ld 2.41 does with
 a hidden definition is a matter of its output binding in `.symtab`: it
 keeps it `GLOBAL HIDDEN` in a static non-PIE executable, and in a
 dynamically linked non-PIE one without `--export-dynamic` and without
@@ -225,8 +226,10 @@ linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
 under all three, measured with GNU ld 2.41);
 what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`, or,
 in a dynamically linked executable, a localised one: a local function or
-object of nonzero size inside its allocated section whose name no other
-local symbol, no non-local symbol and no dynamic symbol has, which the
+object of nonzero size inside an ordinary, allocated, non-thread-local
+section, whose name no other local symbol (section and file symbols
+aside), no non-local symbol of `.symtab`, defined or not, and no entry
+of `.dynsym` has, which the
 ELF reader keeps (`Elf.File.rawSymbols`, PIC PR 4b's rule for shared
 objects, extended to dynamically linked executables by #245's second
 part) and the model compares at our definition's address, with its size
@@ -236,7 +239,10 @@ of it makes two locals of the name, and the link is refused
 (`hiddenLocalUnwitnessed`), as is a localised definition in a static
 executable, whose locals the reader does not read. A localised
 definition stands only for one of our hidden definitions: in an
-executable, the model takes no foreign definition from one, so that a
+executable, one standing for a name our units define with the default
+visibility is refused (`defaultLocalized`: the linker made our default
+definition local, as a foreign hidden reference does in a PIE), and the
+model takes no foreign definition from one, so that a
 reference of ours does not bind to a foreign `static` with a unique
 name. A shared object's localised hidden definitions are refused for
 now (`hiddenLocalized`; the shared-object slice after PIC PR 5). Under
@@ -372,8 +378,10 @@ environment.
 ## The linked-image check (PLAN.md, *Testing*, item 6)
 
 `check L R` compares a produced image `R` (`RawImage`: allocated
-sections with flags and bytes, global and weak symbols, as an ELF reader
-gives them) with the model:
+sections with flags and bytes, global and weak symbols and the local
+definitions a shared object or a dynamically linked executable has made
+of external ones, as an ELF reader gives them, `Elf.File.rawSymbols`)
+with the model:
 
 * **sections**: no overlap, no writable-and-executable section, no data
   mapped in the code range (no non-executable section meets it; checked

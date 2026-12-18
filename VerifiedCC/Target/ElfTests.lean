@@ -1739,6 +1739,28 @@ theorem shared_local_moved : True := by
   run_tac expectEq (hidOk movedSyms, hidOk localsSyms) (some false, some true)
   trivial
 
+/-- `symOkWith` of a model definition `d` at `a` against the loader view
+of the executable (`localsExe`, PIE or not) with `syms`. -/
+def exeOk (syms : List Elf.Symbol) (pie : Bool) (a : Int64) (d : Link.SymDef) : Option Bool :=
+  ((localsExe syms pie).rawSymbols).toOption.map fun rs =>
+    symOkWith (fun n => rs.find? (·.name == n)) (fun n => if n == d.name then some a else none) (fun _ => false) d
+
+/-- **An executable's localised definitions are compared as a shared
+object's are** (#245): the moved `hid` is refused at its checked address,
+and the localised object `obj` (8 bytes at `0x1030`) passes as itself and
+is refused with another address, size or kind. -/
+theorem exe_local_compared : True := by
+  run_tac (expectEq ([false, true].map fun pie => (exeOk movedSyms pie 0x1010 { name := "hid", size := 4 },
+      exeOk localsSyms pie 0x1010 { name := "hid", size := 4 }))
+    [(some false, some true), (some false, some true)])
+  run_tac (expectEq ([false, true].map fun pie =>
+      [exeOk localsSyms pie 0x1030 { name := "obj", size := 8, func := false },
+       exeOk localsSyms pie 0x1038 { name := "obj", size := 8, func := false },
+       exeOk localsSyms pie 0x1030 { name := "obj", size := 4, func := false },
+       exeOk localsSyms pie 0x1030 { name := "obj", size := 8, func := true }])
+    [[some true, some false, some false, some false], [some true, some false, some false, some false]])
+  trivial
+
 /-- Sections for `localCandidate`: `.text` at `0x1000` (index 1), one not
 allocated at `0x2000` (2), an allocated thread-local one at `0x3000` (3). -/
 def locSecs : Array Elf.Section :=

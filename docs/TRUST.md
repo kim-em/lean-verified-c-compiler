@@ -2206,7 +2206,9 @@ written, `Driver.VisAttr`, below). What is trusted:
   for a name a unit makes hidden, `CompiledUnit.hidden`, read from the
   symbol list of the verified compilation's assembly, or the replay's,
   `CUnit.unitOfObj`, not from an object file; `STV_DEFAULT` otherwise), and every name a
-  unit makes hidden to have a strong (`STB_GLOBAL`) definition. It does
+  unit makes hidden to have a strong definition in the image: a
+  `STB_GLOBAL` one, or, in a dynamically linked executable, a localised
+  one (below). It does
   not compare our weak definitions (none in the slice), or the foreign
   symbols our units refer to with the default visibility (an ordinary
   import), and a default definition of ours missing from the image is
@@ -2233,7 +2235,15 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`Elf.File.rawSymbols`, the rule PIC PR 4b gave shared objects), and
   the model compares it at our definition's address, with its size and
   type (`LinkCheck.symErrors`), so a local symbol elsewhere is refused.
-  Any other local-only hidden definition is refused
+  (The full candidate rule: a local function or object of nonzero size
+  inside an ordinary, allocated, non-thread-local section, whose name no
+  other local symbol, section and file symbols aside, no non-local symbol
+  of `.symtab`, defined or not, and no entry of `.dynsym` has,
+  `Elf.File.localCandidate`.) A localised definition must stand for a
+  hidden one: in an executable, one the reader keeps for a name our units
+  define with the default visibility is refused (`defaultLocalized`: the
+  linker made our default definition local, as a foreign object's hidden
+  reference to it does in a PIE). Any other local-only hidden definition is refused
   (`hiddenLocalUnwitnessed`: a static executable, whose locals the
   reader does not read, or a second local or a dynamic symbol of the
   name, as a foreign file-scope `static` of it), and in a shared object
