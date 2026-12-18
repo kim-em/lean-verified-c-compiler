@@ -42,7 +42,7 @@ def fVar : Ast.Expr := .mk (.var (.global "f")) fnQ .lvalue default
 def fDec : Ast.Expr := .mk (.conv .functionDecay fVar false false) fPtrQ .rvalue default
 
 /-- `f(n + 1u)`. -/
-def callN : ExprNode := .call fDec #[succE] fTy
+def callN : ExprNode := .call fDec #[succE] fTy false
 def callE : Ast.Expr := .mk callN uTy .rvalue default
 
 def pN : Param := ⟨{ name := "n", type := uTy, align := 4, loc := default }, uTy, false, none⟩
@@ -225,7 +225,7 @@ def nBlk : Block :=
 revealed, and `n`'s. -/
 def mCall : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some nBlk else none, next := 2, clock := 2,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mCall_inv : Inv mCall 1 := by
   refine ⟨⟨fun b hb => ?_, fun b blk hb _ => ?_, ⟨fun b => 4 * (b + 1), fun b blk hb => ?_,

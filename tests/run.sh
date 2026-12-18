@@ -1714,8 +1714,9 @@ else fail "separate link: the vcc-unit-3 objects"; fi
 printf 'SECTIONS { /DISCARD/ : { *b.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-note.ld"
 if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-T,"$sl/drop-note.ld" -o "$sl/app-dropped" 2>"$out/stage.err"; then
   fail "separate link: a linker script discarding a unit's record must fail the link"
-elif grep -q "its unit record is not in the image" "$out/stage.err" && [ ! -e "$sl/app-dropped" ]; then
-  pass "separate link: a unit whose record the linker script discards fails the link (the link's map shows it was included)"
+elif grep -q "of $sl/b.o among its discarded input sections" "$out/stage.err" \
+    && grep -q "so a lean-cc unit would not be checked" "$out/stage.err" && [ ! -e "$sl/app-dropped" ]; then
+  pass "separate link: a unit whose record the linker script discards fails the link (the link's map lists the record as discarded)"
 else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
 #     A map on standard output replaces the one the check reads: refused;
 #     a map file of the user's is written and read.
@@ -1911,7 +1912,8 @@ cp "$sl/b.o" "$sl/0xb.o"
 printf 'SECTIONS { /DISCARD/ : { *0xb.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-0x.ld"
 if (cd "$sl" && "$cc" a.o 0xb.o -Wl,-T,drop-0x.ld -o app-0x 2>"$out/stage.err"); then
   fail "separate link: a discarded record of 0xb.o must fail the link"
-elif grep -q "the link included 0xb.o, a lean-cc unit" "$out/stage.err" && [ ! -e "$sl/app-0x" ]; then
+elif grep -q "input section .note.vcc.unit of 0xb.o among its discarded input sections" "$out/stage.err" \
+    && grep -q "so a lean-cc unit would not be checked" "$out/stage.err" && [ ! -e "$sl/app-0x" ]; then
   pass "separate link: the map's owner 0xb.o (a relative path starting with 0x) is read, and its discarded record fails the link"
 else fail "separate link: 0x owner: $(head -3 "$out/stage.err")"; fi
 #     A relative CPATH directory is read against the compile's directory,
@@ -3065,6 +3067,19 @@ for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
+# Returning a void expression in a void function (lean-c-frontend#231):
+# accepted in a gnu* dialect (the accept loop above, under the default
+# gnu17), refused under -std=c17 at the return, where C17 6.8.6.4p1 makes
+# it a constraint violation (stmt.return-value, the tracker's
+# return-void-expr; docs/TRACKER.md).
+rvf="$root/tests/intake/accept/return-void-expr.c"
+if "$cc" -std=c17 -fsyntax-only "$rvf" 2>"$out/rv.err"; then
+  fail "intake: -std=c17 refuses returning a void expression (it was accepted)"
+elif rvl=$(grep -n 'return g();' "$rvf" | cut -d: -f1) && [ -n "$rvl" ] \
+     && grep -F -- "[stmt.return-value]" "$out/rv.err" | has -F -- "$rvf:$rvl:" \
+     && "$cc" -std=gnu17 -fsyntax-only "$rvf" 2>"$out/rv.err"; then
+  pass "intake: returning a void expression is refused under -std=c17 (stmt.return-value), accepted under -std=gnu17"
+else fail "intake: return of a void expression under c17/gnu17: $(head -3 "$out/rv.err")"; fi
 # The placement of const globals from C source (docs/design/SLICES.md,
 # *Qualifiers*): `k` and the tentative `tentative` in .rodata, the
 # address-initialised `pc` in .data, `counter` in .bss. objdump's table

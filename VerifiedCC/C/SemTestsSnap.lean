@@ -36,12 +36,13 @@ relates to the memory after the return's sharing closure
 * the return of `&x` itself (`return_addr_step`), and that returning an
   integer changes no block, so taking the snapshot reveals no pointer's
   object (`int_return_reveals_nothing`);
-* that a callback's return puts its snapshot in the pending call's
-  history, with the wait memory the snapshot's memory
+* that a callback's return puts its snapshot in the pending external
+  call's history (for a block's, see `SemTestsAsm.asm_callback_return`), with the wait memory the snapshot's memory
   (`callback_snapshot_in_hist`), with a suspended caller's shared
   objects (`callback_return_after_free`,
-  `not_snapOK_callback_omits_caller`), and in no outer call's history
-  (`nested_call_own_hist`), and that the closed semantics forwards
+  `not_snapOK_callback_omits_caller`), and in no enclosing pending
+  frame's history (`recordEv`; `nested_call_own_hist`, with two external
+  calls), and that the closed semantics forwards
   it, whatever frame it resumes (`closed_callback_retOut`,
   `closed_callback_retOut_any`);
 * that the closed semantics' return from `main` is no `retOut`
@@ -69,7 +70,7 @@ def hBlk : Block :=
 
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The four bytes of the object, `0xAA` and `0x55` for the undefined
 ones; every other address (20, one past the object, included) unmapped. -/
@@ -163,7 +164,7 @@ def dBlk : Block :=
 def mD : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
       else if b = 4 then some dBlk else none,
-    next := 5, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment's byte `0x30`, the allocation's `5`; nothing at the dead
 object's address. -/
@@ -236,7 +237,7 @@ def kBlk : Block :=
 
 def mK : Mem :=
   { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem sharedAt_mK {a b blk base} (h : SharedAt mK a b blk base) : b = 0 ∧ blk = kBlk ∧ base = 64 ∧ a = 64 := by
   obtain ⟨hb, -, -, -, had, hge, hlt⟩ := h
@@ -277,7 +278,7 @@ def pBlk : Block :=
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 0 keeps `x`'s bytes, address, life and size. -/
 def Keeps (m : Mem) : Prop :=
@@ -439,7 +440,7 @@ def pfBlk : Block :=
 
 def mL : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `g`'s byte; nothing at `x`'s old address; any byte (here `0xAB`, not
 `x`'s address's `0x20`) for the fragment of the now dangling `&x`. -/
@@ -622,9 +623,11 @@ theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event)
 
 /-! ## A callback's return during an external call -/
 
-/-- **A callback's return is recorded, with its snapshot, in the pending
-external call's history**, which the call's contract reads (`hist`),
-and the snapshot is of the memory the environment then has. -/
+/-- **A callback's return is recorded, with its snapshot, in the history
+of the nearest pending frame**, here an external call's, which the
+call's contract reads (`hist`), and the snapshot is of the memory the
+environment then has (for an `asm` block's frame, see
+`SemTestsAsm.asm_callback_return`). -/
 theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) {v k a f args hist rt e c k' a'
     stk m r sn s'}
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
@@ -648,9 +651,10 @@ theorem nested_call_own_hist (f g : String) (args args' : List AbiVal) (hf hg : 
         .pending g args' hg rt' e' c' k' a'] := rfl
 
 /-- **The closed semantics forwards a callback's return**, with its
-snapshot, while an external call (`exit` included, as during the
-`atexit` handlers) is pending: the event is in the trace, and in the
-pending call's history (`callback_snapshot_in_hist`). -/
+snapshot, to an external call at the head of the stack (`exit`
+included, as during the `atexit` handlers): the event is in the trace,
+and in that call's history (`callback_snapshot_in_hist`; for either
+kind of frame, `closed_callback_retOut_any`). -/
 theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v k a f args hist rt e c k' a'
     stk m r sn s'}
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
