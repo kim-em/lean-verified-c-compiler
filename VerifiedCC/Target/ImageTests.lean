@@ -373,6 +373,10 @@ theorem visibility_checked : True := by
   run_tac expectEq (visProblems (auxVis 0) [ImageUnits.aux] (auxPlaced (auxVis 0))) []
   run_tac expectEq (visProblems (auxVis 2) [ImageUnits.aux] (auxPlaced (auxVis 2))) [.visibility "aux" 0 2]
   run_tac expectEq (visProblems (auxVis 3) [ImageUnits.aux] (auxPlaced (auxVis 3))) [.visibility "aux" 0 3]
+  run_tac expectEq (visProblems (auxVis 1) [ImageUnits.aux] (auxPlaced (auxVis 1))) [.visibility "aux" 0 1]
+  -- A weak definition of ours is not compared, whatever its visibility.
+  run_tac (expectEq (visProblems ((auxVis 0).map fun s => if s.name == "tally" then { s with vis := 2 } else s)
+      [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
   run_tac expectEq (visProblems (auxVis 2) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 2))) []
   run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)))
     [.visibility "aux" 2 0])

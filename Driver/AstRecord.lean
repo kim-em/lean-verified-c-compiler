@@ -38,8 +38,9 @@ open LeanCFrontend VerifiedCC
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
 
-/-- The record's format version. -/
-def formatVersion : Nat := 1
+/-- The record's format version: 2 since the visibility became a theorem
+input (`Opts.hiddenDefault`) and the note `vcc-unit-4` (#245). -/
+def formatVersion : Nat := 2
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -144,7 +145,10 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE level"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
-  -- The record names `Opts.hiddenDefault` by `codegen.visibility`.
+  -- The record names `Opts.hiddenDefault` by `codegen.visibility`, which
+  -- is default or hidden (`hiddenOf` reads no other).
+  unless s.codegen.visibility == .default || s.codegen.visibility == .hidden do
+    throw "the unit's visibility is not default or hidden"
   unless s.opts.hiddenDefault == s.codegen.hidden && s.note.hidden == s.codegen.hidden do
     throw "the unit's visibility is not the one of its code-generation settings"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
@@ -388,16 +392,15 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level, visibility or preprocessing than the record"
   -- The informational code-generation settings: present, of their types,
-  -- `optLevel` and `visibility` among their spellings (`optLevel`'s value
-  -- is not otherwise checked: it changes no compiled code; `visibility`'s
-  -- is, above, `hiddenOf`).
+  -- `optLevel` among its spellings (its value is not otherwise checked: it
+  -- changes no compiled code). `visibility` is a theorem input, read above
+  -- (`hiddenOf`: default or hidden).
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
   ensure (isStr "optLevel" ([OptLevel.O0, .O1, .O2, .O3, .Os, .Og].map optLevelName) &&
-      isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
       isBool "functionSections" && isBool "dataSections")
-    "the record's code-generation settings are not all present, of their types (optLevel and visibility one of their spellings)"
+    "the record's code-generation settings are not all present, of their types (optLevel one of its spellings)"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's, #293).
   ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)

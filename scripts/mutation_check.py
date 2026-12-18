@@ -17224,13 +17224,13 @@ MUTATIONS += [
     dict(id="vis-img-undefined",
          what="visProblems: a symbol our units make hidden may have no global definition in the image",
          file=IMGCHECK,
-         hunks=[("      if !hidden.contains l then none\n      else if syms.any",
-                 "      if true then none\n      else if syms.any")],
+         hunks=[("      if !hidden.contains l then none\n      else if localDef",
+                 "      if true then none\n      else if localDef")],
          test=(IMGTESTS, "visibility_checked")),
     dict(id="vis-img-defined",
-         what="visProblems: an undefined entry of a hidden symbol counts as its definition",
+         what="visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols)",
          file=IMGCHECK,
-         hunks=[("s.name == l && s.isGlobal && s.defined) with", "s.name == l && s.isGlobal) with")],
+         hunks=[("    if s.isGlobal && s.defined && !m.contains s.name then", "    if s.isGlobal && !m.contains s.name then")],
          test=(IMGTESTS, "visibility_checked")),
 ]
 

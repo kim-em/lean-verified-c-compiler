@@ -5962,7 +5962,12 @@ The source admits the `default` and `hidden` visibilities
 compares the visibility our units give each of our symbols with the
 image's (`visProblems`, from `st_other`). `C.Linked.WF.visDef` is a
 proposition; the decision procedure is proved sound against it
-(`CLinkCheck.wfCore_sound`), so a mutant of it is rejected by that proof.
+(`CLinkCheck.wfCore_sound`), so a mutant that weakens it so that the
+procedure would accept a link it does not admit is rejected by that
+proof (a strengthened one is not: a stricter check stays sound).
+`vis-img-defined` is killed at the helper: `modelWith` passes
+`visProblems` only the defined symbols (`Elf.File.definedSymbols`), so
+on that path it is equivalent.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -5973,4 +5978,4 @@ proposition; the decision procedure is proved sound against it
 | `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
 | `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
 | `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
-| `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition | ImageTests `visibility_checked` | not measured |
+| `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |

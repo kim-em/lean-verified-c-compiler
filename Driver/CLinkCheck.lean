@@ -794,13 +794,13 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
 a unit declares hidden is defined by a unit. -/
 def visDefB (L : Linked) (s : Sym) : Bool :=
   s.unit.isSome ||
-    !((L.objDecls s).any (·.2.attrs.visibility == some .hidden) ||
-      (L.funDecls s).any (·.2.attrs.visibility == some .hidden)) ||
+    !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) ||
     !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty
 
 theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L s = true) : s.unit = none →
-    ((L.objDecls s).any (·.2.attrs.visibility == some .hidden) ||
-      (L.funDecls s).any (·.2.attrs.visibility == some .hidden)) = true →
+    ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
     (L.objDefs s ≠ [] ∨ L.funDefs s ≠ []) := by
   intro hu hh
   simp only [visDefB, hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_eq_true,
@@ -1040,7 +1040,7 @@ def coreProblem (L : Linked) : Option String :=
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none => match L.syms.find? (!visDefB L ·) with
-      | some s => some s!"'{s.name}' is declared with hidden visibility, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, which the C semantics does not see (C.Linked.WF.visDef)"
+      | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, which the C semantics does not see (C.Linked.WF.visDef)"
       | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do

@@ -68,14 +68,16 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof pie p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p)`:
-  the profile it is given, and the code model of the PIE level it is
-  given (`CUnit.codeModelOf`), reach the `Opts` of the statements (the
+  (`compileProgram path tag prof pie hidden p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, hiddenDefault := hidden } p)`:
+  the profile it is given, the code model of the PIE level it is
+  given (`CUnit.codeModelOf`), and the visibility it is given
+  (`-fvisibility=hidden`, #245) reach the `Opts` of the statements (the
   pin fixes the application of `codeModelOf`, not its level-to-model
   mapping, which `tests/lean/DriverTests.lean` checks); that
   the driver gives the profile and the level its flags or a record select
-  (`Codegen.profile`, `Options.pieLevel`, a record's level) is outside
+  (`Codegen.profile`, `Options.pieLevel`, `Codegen.hidden`, a record's
+  level and visibility) is outside
   this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
@@ -1565,12 +1567,17 @@ are refused, as flag and as attribute. What is trusted:
 
 * **The source side.** `C.Linked.WF` admits a visibility alone, default
   or hidden (`SymbolAttrs.visOnly`), and requires a C unit of the link
-  to define every symbol a unit declares hidden (`WF.visDef`: a hidden
-  reference binds only within the static link, so a foreign or
-  shared-library definition the semantics does not see is refused). The
-  semantics reads no visibility; resolution of units whose only
-  attributes are visibilities is their erasure
-  (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`). The theorems'
+  to define every symbol a unit declares hidden and refers to
+  (`WF.visDef`: a hidden reference binds only within the static link, so
+  a foreign or shared-library definition the semantics does not see is
+  refused). The semantics reads no visibility. Resolving units whose only attributes are visibilities (with no
+  inline-only definition, merged zero runs, no undefined weak reference,
+  and not `Linked.plain`) gives, for every choice, those units with the
+  attributes erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`).
+  They are resolutions exactly when `ResolveOK` holds, whose own
+  obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
+  state (`resolves_visOnly_iff`). A plain link resolves to itself, and
+  the semantics reads no visibility either way. The theorems'
   `srcOf` does not take `Opts.hiddenDefault`: in an executable,
   visibility changes no binding (`Link.lean` models none), so it has no
   C meaning until the shared-library slice (docs/design/LINKING.md,
@@ -1582,11 +1589,22 @@ are refused, as flag and as attribute. What is trusted:
   the image with the visibility our units give it (`STV_HIDDEN` for a
   symbol a unit makes hidden, `CompiledUnit.hidden`, from the object's
   own symbol table; `STV_DEFAULT` otherwise), and every symbol a unit
-  makes hidden to have a global definition. The dynamic check already
+  makes hidden to have a global definition. It does not compare our
+  weak definitions, or the foreign symbols our units refer to with the
+  default visibility (an ordinary import), and a default definition of
+  ours missing from the image is `LinkCheck.symErrors`'s to refuse. The dynamic check already
   refuses every definition of ours in `.dynsym`. The ELF reader's
   visibility (`Symbol.vis`, the low two bits of `st_other`) is trusted,
   and checked by `ElfTests.elf_sym_vis`. lld makes a hidden definition
   local, which the check refuses for now (issue #245's second part).
+* **Known divergence (the pinned frontend).** lean-c-frontend merges a
+  redeclaration's visibility attribute over the earlier one (the last
+  explicit one wins, `Elab.mergeSymbolAttrs`), where GCC keeps the
+  first and warns. Redeclarations with conflicting explicit visibilities
+  (`hidden` then `default`, or `protected` then `hidden`) are compiled
+  with the last, unlike GCC, and an earlier `protected` or `internal` is
+  not seen by the slice. Pending a frontend change that keeps the first
+  or refuses the conflict (Codex round 1 on PR #469).
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
   (`vcc-unit-4`) and the AST record carry the visibility, and the

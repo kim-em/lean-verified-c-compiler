@@ -393,6 +393,14 @@ default or hidden (`-fvisibility=hidden` and `LEAN_EXPORT`'s
 def _root_.LeanCFrontend.Ast.SymbolAttrs.visOnly (a : SymbolAttrs) : Bool :=
   decide (a = {}) || decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden })
 
+/-- Unit `u` refers to the symbol named `n` (`usedSyms`): GCC emits a
+symbol, and with it a declaration's visibility, only for a name its unit
+refers to. -/
+def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
+  match L.units[u]? with
+  | some P => (usedSyms P).contains n
+  | none => false
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -518,17 +526,18 @@ structure Linked.WF (L : Linked) : Prop where
   over-approximates what a shared library can do. -/
   noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true
-  /-- An external symbol that a unit declares hidden is defined by a unit
-  (GCC ignores the visibility of an internal one). A hidden reference
-  binds only to a definition in an object file of the link, never to a
-  shared library's, and the semantics does not say which component
-  defines a symbol the units do not, so that case is refused, as
-  resolution refuses it (`Linked.ResolveOK.visDef`). Stricter than
-  resolution: every declaration counts, also one its unit does not use
-  (GCC emits no symbol for that one). -/
+  /-- An external symbol that a unit declares hidden and refers to is
+  defined by a unit (GCC ignores the visibility of an internal one). A
+  hidden reference binds only to a definition in an object file of the
+  link, never to a shared library's, and the semantics does not say
+  which component defines a symbol the units do not, so that case is
+  refused, as resolution refuses it (`Linked.ResolveOK.visDef`). A
+  hidden declaration its unit does not refer to does not count (GCC
+  emits no symbol for it): another unit's default reference to the name
+  may bind to a shared library's definition. -/
   visDef : ∀ s ∈ L.syms, s.unit = none →
-    ((L.objDecls s).any (·.2.attrs.visibility == some .hidden) ||
-      (L.funDecls s).any (·.2.attrs.visibility == some .hidden)) = true →
+    ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
     (L.objDefs s ≠ [] ∨ L.funDefs s ≠ [])
   noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
   /-- A definition is at least as aligned as every declaration of its

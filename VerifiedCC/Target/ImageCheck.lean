@@ -321,7 +321,7 @@ instance : ToString Problem where
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no global definition of it (a hidden reference binds only within the static link)"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (GNU ld does in a position-independent or --export-dynamic executable, lld always), which the check does not support yet (issue #245): link with -no-pie and GNU ld"
+      s!"our units make {n} hidden, and the linker made its definition local (GNU ld does in a position-independent or --export-dynamic executable, lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -508,7 +508,12 @@ global definition of that name has the visibility our units give it,
 `STV_HIDDEN` if one of them makes it hidden (the linker merges to the
 most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
 name has such a definition. A foreign object that makes one of our
-default definitions hidden is refused, conservatively. GNU ld keeps a
+default definitions hidden is refused, conservatively. The visibility
+wanted comes from the compiled (or replayed) units' own symbol tables.
+Not compared: our weak definitions, and the foreign symbols our units
+refer to with the default visibility (an ordinary import such as a
+library function); a default definition of ours missing from the image
+is `LinkCheck.symErrors`'s, not this check's. GNU ld keeps a
 hidden definition `GLOBAL` in `.symtab`; a hidden one is never in
 `.dynsym`, which `dynamicProblemsWith` checks of every definition in our
 pieces (`dynExport`). So the link model's rule that hidden symbols are
@@ -517,15 +522,25 @@ model's `pre` is constant false) holds of the image, and a hidden
 reference binds within the static link. Nothing the theorems state
 reads visibility (docs/design/LINKING.md, *Symbol visibility*). -/
 def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component) : List Problem :=
-  let hidden := (units.flatMap (·.hidden)).eraseDups
-  let names := (((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++ hidden).eraseDups
+  -- In hash maps: a list scan per name would make the check quadratic in
+  -- the number of our definitions.
+  let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
+  let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
+    if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
+  let localDef : Std.HashSet String := syms.foldl (fun h s =>
+    if s.bind == Elf.STB_LOCAL && s.defined then h.insert s.name else h) {}
+  let all := ((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++
+    units.flatMap (·.hidden)
+  -- Each name once, in order of first occurrence.
+  let names := (all.foldl (fun (seen, acc) l => if seen.contains l then (seen, acc) else (seen.insert l, l :: acc))
+    ((∅ : Std.HashSet String), ([] : List Label))).2.reverse
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
-    match syms.find? (fun s => s.name == l && s.isGlobal && s.defined) with
+    match globalDef[l]? with
     | some s => if s.vis == want then none else some (.visibility l want s.vis)
     | none =>
       if !hidden.contains l then none
-      else if syms.any (fun s => s.name == l && s.bind == Elf.STB_LOCAL && s.defined) then some (.hiddenLocalized l)
+      else if localDef.contains l then some (.hiddenLocalized l)
       else some (.hiddenUndefined l)
 
 /-- Our units' pieces with the bases `place` gave them: each piece's

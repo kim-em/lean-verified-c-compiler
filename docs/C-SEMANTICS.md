@@ -8667,11 +8667,16 @@ definitions*), whose result has none. It admits a `visibility` of
 `default` or `hidden` (`SymbolAttrs.visOnly`; `-fvisibility=hidden` and
 Lean's `LEAN_EXPORT`), which changes nothing in the semantics of an
 executable (below), with resolution's rule that an external symbol a
-unit declares hidden is defined by a unit (`Linked.WF.visDef`; stricter
-than `ResolveOK.visDef`, as every declaration counts, also one its unit
-does not use). Such units resolve to themselves with the attributes
-erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`), so the two
-readings agree. The environment may reach a hidden definition by name
+unit declares hidden and refers to is defined by a unit
+(`Linked.WF.visDef`; as `ResolveOK.visDef`, a hidden declaration its unit
+does not use does not count). Resolving units whose only attributes are visibilities (with no
+inline-only definition, merged zero runs, no undefined weak reference,
+and not `Linked.plain`) gives, for every choice, those units with the
+attributes erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`).
+They are resolutions exactly when `ResolveOK` holds, whose own
+obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
+state (`resolves_visOnly_iff`). A plain link resolves to itself, and
+the semantics reads no visibility either way. The environment may reach a hidden definition by name
 (`ExportReach`), as an object file linked into the executable can,
 which over-approximates a shared library (*`section`, `visibility`,
 `used`* below). The compiler's `-fvisibility=hidden`
@@ -8680,7 +8685,7 @@ which over-approximates a shared library (*`section`, `visibility`,
 which, for the same reasons, changes no source behaviour.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
-(`Slice.checkGlobal`). The link is a non-PIC executable, in which a
+(`Slice.checkGlobal`). The link is an executable, PIE or not, in which a
 definition in the executable binds every reference from the executable:
 no other component can interpose it. TODO (code-model slices): shared
 libraries, where a default-visibility definition can be interposed, so a

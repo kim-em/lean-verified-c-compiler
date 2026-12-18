@@ -56,8 +56,9 @@ structure Opts where
   /-- Whether the unit gives the external symbols it defines that have no
   `visibility` attribute hidden ELF visibility (`-fvisibility=hidden`;
   the driver refuses `-fvisibility=protected` and `internal`). A
-  `visibility` attribute overrides it; declarations keep the default, as
-  with GCC. It does not change the source semantics (`Main.srcOf` does
+  `visibility` attribute overrides it; declarations without one keep the
+  default (a declaration's undefined symbol takes its own attribute's),
+  as with GCC. It does not change the source semantics (`Main.srcOf` does
   not read it): in the executables the theorems are about, no definition
   can be interposed, and the environment may reach every external
   definition by name whatever its visibility (`C.ExportReach`, an

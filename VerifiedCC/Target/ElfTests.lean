@@ -287,7 +287,8 @@ theorem elf_ok_bytes : True := by
 
 /-- A symbol's visibility is the low two bits of `st_other` (ELF gABI,
 `ELF64_ST_VISIBILITY`; #245): `main` is `STV_DEFAULT` by default,
-`STV_HIDDEN` with `st_other` 2 or `0xfe`, `STV_PROTECTED` with 3. -/
+`STV_HIDDEN` with `st_other` 2 or `0xfe`, `STV_PROTECTED` with 3,
+`STV_INTERNAL` with 1 or `0xfd`. -/
 def mainVis (sp : Spec := {}) : Option (Option Nat) :=
   (Elf.parse (elf sp)).toOption.map fun f => (f.symbols.find? (·.name == "main")).map (·.vis)
 
@@ -296,6 +297,8 @@ theorem elf_sym_vis : True := by
   run_tac expectEq (mainVis { mainOther := 2 }) (some (some 2))
   run_tac expectEq (mainVis { mainOther := 0xfe }) (some (some 2))
   run_tac expectEq (mainVis { mainOther := 3 }) (some (some 3))
+  run_tac expectEq (mainVis { mainOther := 1 }) (some (some 1))
+  run_tac expectEq (mainVis { mainOther := 0xfd }) (some (some 1))
   trivial
 
 /-- Segment 0 writable (`PF_W`): `.text` is writable, though its flags say not. -/

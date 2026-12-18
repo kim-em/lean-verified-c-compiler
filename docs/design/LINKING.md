@@ -144,8 +144,9 @@ The compiler gives an external symbol hidden ELF visibility (`.hidden`,
 definitions without a `visibility` attribute (`Compile.Opts.hiddenDefault`),
 and under `__attribute__((visibility("hidden")))` (on a definition or on
 a declaration it refers to); `visibility("default")` (Lean's
-`LEAN_EXPORT`) keeps the default. Declarations keep the default under
-`-fvisibility=hidden`, and an internal symbol is local, as with GCC
+`LEAN_EXPORT`) keeps the default. Declarations without a `visibility`
+attribute keep the default under `-fvisibility=hidden`, and an internal
+symbol is local and default, attribute or not, as with GCC
 (`Emit.visOf`, `Emit.undefVis`). `protected` and `internal` are refused,
 as a flag (`Build.verifiedUnhonoured`) and as an attribute
 (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`).
@@ -162,7 +163,9 @@ the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
 one of our external symbols has, in the image's symbol table, the
 visibility our units give it (the linker merges a symbol's visibilities
 to the most constraining, ELF gABI, so a foreign object that makes one of
-our default definitions hidden is refused); a hidden definition is never
+our default definitions hidden is refused; our weak definitions and the
+foreign symbols our units refer to with the default visibility are not
+compared); a hidden definition is never
 in `.dynsym` (no definition in our pieces is, `dynExport`), so no other
 image can resolve it by name; and a name our units make hidden has a
 global definition in the image, so it binds within the static link,
@@ -180,13 +183,17 @@ pieces) is #245's second part, with #244's `lld` support.
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
 resolution's rule that a hidden reference is to a symbol a unit defines
-(`visDef`, stricter: every declaration counts). Visibility does not
-change the C semantics of an executable, and the environment may reach
-every external definition by name (`ExportReach`), a hidden one too,
-which over-approximates. Units with these attributes resolve to the
-same units with the attributes erased (`C.resolveWith_visOnly`,
-`VerifiedCC/C/VisErase.lean`), so the two ways of giving them meaning,
-`C.Linked.WF` directly and symbol resolution, agree.
+(`visDef`: a hidden declaration counts when its unit refers to the
+name). Visibility does not change the C semantics of an executable, and
+the environment may reach every external definition by name
+(`ExportReach`), a hidden one too, which over-approximates. Resolving units whose only attributes are visibilities (with no
+inline-only definition, merged zero runs, no undefined weak reference,
+and not `Linked.plain`) gives, for every choice, those units with the
+attributes erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`).
+They are resolutions exactly when `ResolveOK` holds, whose own
+obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
+state (`resolves_visOnly_iff`). A plain link resolves to itself, and
+the semantics reads no visibility either way.
 
 2026-12-18 (#245, coordinator ruling): visibility is not yet an input of
 `srcOf` or of source startup's shared symbols, as the milestone 14 text

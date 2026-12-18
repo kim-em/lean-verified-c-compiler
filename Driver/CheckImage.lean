@@ -37,8 +37,9 @@ registered units (`ImageUnits.registry`):
 ```
 lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
+        [-fpie | -fPIE | -fno-pie] [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
-lean-cc --emit-c-unit=FILE.c [-o FILE]
+lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fno-pie] [-fvisibility=hidden | -fvisibility=default]
 ```
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
@@ -49,7 +50,9 @@ symbols and writable objects), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
 `pieArgs` and the visibility flags `visArgs`, wherever they appear; without a code-model flag, the host
-gcc's default) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
+gcc's default; without a visibility flag, the default visibility; each
+applies to every `--c-unit`, while a check from the unit records takes
+each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
@@ -277,7 +280,7 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
+/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie] [-fvisibility=hidden | -fvisibility=default]`: the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read

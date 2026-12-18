@@ -68,7 +68,7 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 1
+assert r["format"] == "vcc-ast-record" and r["version"] == 2
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
@@ -247,15 +247,15 @@ if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":1,", "\"version\":1.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":2,", "\"version\":2.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
   pass "check: the numeric members spelled otherwise (1.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":1," in s
-open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":2," in s
+open("huge.rec","w").write(s.replace("\"version\":2,", "\"version\":2e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -382,13 +382,46 @@ r = json.load(open("fnv1a.rec")); r["config"]["profile"] = dict(reversed(list(r[
 open("reorder.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 "$cc" --check-ast-record=reorder.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log \
   && pass "check: the profile's members in another order" || fail "check: reordered profile ($(tail -2 r.log))"
-# A code-generation setting missing.
+# An informational code-generation setting missing.
 py '
 import json
-r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["visibility"]
+r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["optLevel"]
 open("nocg.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record missing a code-generation setting" "code-generation settings are not all present" \
   --check-ast-record=nocg.rec fnv1a.o
+# The visibility missing, or another than the replay compiles under: it
+# is a theorem input (Opts.hiddenDefault, #245).
+py '
+import json
+r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["visibility"]
+open("novis.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")
+r = json.load(open("fnv1a.rec")); r["config"]["codegen"]["visibility"] = "hidden"
+open("hidvis.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record missing its visibility" "no member 'config.codegen.visibility'" \
+  --check-ast-record=novis.rec fnv1a.o
+expect_refused "a record claiming a hidden compile of a default one" "compiles to other assembly" \
+  --check-ast-record=hidvis.rec fnv1a.o
+# A hidden compile: recorded as such, other assembly than the default
+# one, and replayed under -fvisibility=hidden (#245).
+if "$cc" -fvisibility=hidden -c fnv1a.c -o fnvh.o -fvcc-ast-record=fnvh.rec > ch.log 2>&1 \
+   && py '
+import json
+a = json.load(open("fnv1a.rec")); h = json.load(open("fnvh.rec"))
+assert h["config"]["codegen"]["visibility"] == "hidden" and a["config"]["codegen"]["visibility"] == "default"
+assert h["object"]["asmSha256"] != a["object"]["asmSha256"]' \
+   && "$cc" --check-ast-record=fnvh.rec fnvh.o > r.log 2>&1 && has "matches fnvh.o" < r.log; then
+  pass "check: a -fvisibility=hidden record is replayed under it"
+else fail "check: the hidden record ($(tail -2 ch.log r.log))"; fi
+# A unit whose definitions all have an explicit visibility compiles to
+# the same assembly either way: the note's visibility is compared.
+cat > expdef.c <<'C'
+__attribute__((visibility("default"))) unsigned expdef(unsigned x) { return x + 1u; }
+C
+if "$cc" -c expdef.c -o expdef.o -fvcc-ast-record=expdef.rec > ce.log 2>&1; then
+  mutate expdef.rec expdefh.rec 'r["config"]["codegen"]["visibility"] = "hidden"'
+  expect_refused "a record whose visibility is not its note's" "PIE level, visibility or preprocessing than the record" \
+    --check-ast-record=expdefh.rec expdef.o
+else fail "record: expdef.c ($(tail -2 ce.log))"; fi
 # A record whose unit is another unit's, with every digest made consistent:
 # the replayed compilation is not the object's.
 py '
@@ -424,7 +457,7 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":2,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.

@@ -12,19 +12,25 @@ import VerifiedCCSpec.C.LinkAttrs
 no C behaviour: the static linker resolves a reference to a hidden
 symbol to the same definition it would without the attribute (and
 `Linked.WF.visDef` requires one in the link). This file proves the
-source side of that: symbol resolution (`Linked.resolveWith`) of units
-whose only attributes are visibilities, with nothing else to resolve (no
-inline-only definition, no undefined weak reference), is the units with
-those attributes erased (`resolveWith_visOnly`). So the semantics of
-such units through resolution (`openLTSA`, `closedLTSA`) is the
-semantics of the units without the attributes.
+source side of that, for symbol resolution (`Linked.resolveWith`):
 
-The units here are not `Linked.plain` (a visibility attribute on a
-symbol of the link is an attribute), so `ResolveOK`'s checks of symbol
-spellings and the linker's names (`symSpell`, `ldAssign`, `ldRefs`) apply
-to them under resolution, as to every non-plain link; `Linked.WF` itself
-does not state them, as for plain links.
--/
+* `resolveWith_visOnly`: units whose every entry's attributes are a
+  visibility at most (`Linked.VisOnly`), with no inline-only definition
+  and their flattened initialisers' zero runs merged (as the frontend
+  makes them), in an environment that leaves no weak reference of theirs
+  undefined (`nullSym`), and that are not `Linked.plain`, resolve with
+  every choice to the units with the attributes erased (`eraseAttrs`);
+* `resolves_visOnly_iff`: such units' resolutions are their erasure
+  exactly when some choice meets `Linked.ResolveOK`, which states
+  obligations of its own (the symbols' spellings and the linker's names,
+  `symSpell`, `ldAssign`, `ldRefs`, which `Linked.WF` does not state);
+  so the semantics through resolution (`openLTSA`, `closedLTSA`) is that
+  of the erased units when `ResolveOK` holds, and empty otherwise.
+
+A link whose only attributes are on declarations of no symbol of the
+link can be `Linked.plain`; it resolves to itself, attributes and all
+(`resolves_plain`), and the semantics, which reads no visibility, is the
+same. -/
 
 namespace VerifiedCC.C
 
@@ -335,6 +341,19 @@ theorem resolves_visOnly (h : L.VisOnly) (hn : ∀ s, L.nullSym LE s = false) (h
     {L' : Linked} (hr : L.Resolves LE L') : L' = L.eraseAttrs := by
   obtain ⟨ch, -, rfl⟩ := hr
   exact resolveWith_visOnly h hn hp
+
+/-- **Existence too**: the units' resolutions are their erasure, exactly
+when some choice meets `ResolveOK` (any choice gives the erasure,
+`resolveWith_visOnly`). -/
+theorem resolves_visOnly_iff (h : L.VisOnly) (hn : ∀ s, L.nullSym LE s = false) (hp : L.plain = false)
+    {L' : Linked} : L.Resolves LE L' ↔ L' = L.eraseAttrs ∧ ∃ ch, L.ResolveOK LE ch := by
+  constructor
+  · intro hr
+    have he := resolves_visOnly h hn hp hr
+    obtain ⟨ch, hok, _⟩ := hr
+    exact ⟨he, ch, hok⟩
+  · rintro ⟨rfl, ch, hok⟩
+    exact ⟨ch, hok, (resolveWith_visOnly h hn hp).symm⟩
 
 /-- The environment of the semantics without attributes leaves no weak
 reference undefined. -/

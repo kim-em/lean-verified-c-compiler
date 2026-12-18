@@ -1666,13 +1666,17 @@ theorem unused_tls_decl_links : True := by
 
 /-- **Visibility attributes** (#245, `C.Linked.WF`, `SymbolAttrs.visOnly`):
 `default` and `hidden` link; `protected` and `internal` do not; a hidden
-declaration of a symbol no unit defines is refused (`WF.visDef`), however
-the unit uses it, and links once another unit defines it. -/
+declaration of a symbol no unit defines is refused when its unit refers
+to it, by a call or by an address in an initialiser (`WF.visDef`), and
+links once another unit defines it (a tentative definition too); an
+unused hidden declaration does not count, also when another unit's
+default declaration refers to the name. -/
 def wfOf? (srcs : List String) : Option Bool :=
   (srcs.mapM elabUnit?).map fun ps =>
     CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
 
 def hidDecl : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int g(void);"
+def hidObj : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int hx;"
 
 theorem visibility_links : True := by
   run_tac expectEq (links? ["__attribute__((visibility(\"hidden\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some true)
@@ -1683,9 +1687,14 @@ theorem visibility_links : True := by
   run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return g(); }"]) (some false)
   run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return 0; }"]) (some true)
   run_tac expectEq (wfOf? [hidDecl ++ " int main(void) { return g(); }", "int g(void) { return 2; }"]) (some true)
+  run_tac expectEq (wfOf? [hidDecl, s!"{declKw} int g(void); int main(void) \{ return g(); }"]) (some true)
+  run_tac expectEq (wfOf? [hidObj ++ " int *p = &hx; int main(void) { return 0; }"]) (some false)
+  run_tac expectEq (wfOf? [hidObj ++ " int *p = &hx; int main(void) { return 0; }", "int hx;"]) (some true)
+  run_tac expectEq (wfOf? [hidObj ++ " int main(void) { return hx; }"]) (some false)
   run_tac expectEq (((([hidDecl ++ " int main(void) { return g(); }"].mapM elabUnit?).map CLinkCheck.problem).map
-    fun p => p.map (·.startsWith "'g' is declared with hidden visibility, but no C unit compiled here defines it"))) (some (some true))
+    fun p => p.map (·.startsWith "'g' is declared with hidden visibility and referred to, but no C unit compiled here defines it"))) (some (some true))
   -- Weak, section and alias attributes stay outside `visOnly`.
+  run_tac expectEq (wfOf? ["int f(void) { return 1; } __attribute__((visibility(\"hidden\"), alias(\"f\"))) int g(void); int main(void) { return g(); }"]) (some false)
   run_tac expectEq (wfOf? ["__attribute__((weak)) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
   run_tac expectEq (wfOf? ["__attribute__((visibility(\"hidden\"), section(\".text.x\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
   trivial
@@ -3038,14 +3047,14 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e == "the record has no member 'format'" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
--- The version by value: `1.0` is `1` (the check goes on to the producer).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
+-- The version by value: `2.0` is `2` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
 -- (and `config` beyond the tag, the profile and the PIE level's code model), and the order of the
@@ -3168,7 +3177,12 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
   | _ => false)
--- The visibility: the options', the note's and the settings' must agree (#245).
+-- The visibility: the options', the note's and the settings' must agree,
+-- and the settings' is default or hidden (#245).
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with visibility := .protected } }) with
+  | some (.error e) => e == "the unit's visibility is not default or hidden" | _ => false)
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with visibility := .internal } }) with
+  | some (.error e) => e == "the unit's visibility is not default or hidden" | _ => false)
 #guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with opts := { s.opts with hiddenDefault := true } }) with
   | some (.error e) => e == "the unit's visibility is not the one of its code-generation settings" | _ => false)
 #guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with hidden := true } }) with

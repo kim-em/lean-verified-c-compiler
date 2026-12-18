@@ -1131,9 +1131,10 @@ backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
 frame pointer (frames are addressed from `%rsp`), places every definition
-in `.text`, `.data` or `.bss` with the default visibility or, under
-`-fvisibility=hidden` or a `visibility("hidden")` attribute, hidden
-(`Compile.Opts.hiddenDefault`), contains no debug
+in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
+under a `visibility("hidden")` attribute or, without a `visibility`
+attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden,
+contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note with its source path, `UnitRecord.noteAsm`, which no

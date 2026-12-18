@@ -325,10 +325,14 @@ The verified backend (`Compile.compileUnit`, which compiles every C
 input) addresses code and data PC-relatively and calls directly, so its
 code is PIE-compatible and also links without PIE; it keeps no frame
 pointer (frames are addressed from `%rsp`); it places every definition
-in `.text`, `.data` or `.bss`, with default visibility, or hidden under
-`-fvisibility=hidden` (every external definition, `main` included, as
-GCC does) or a `visibility("hidden")` attribute (also on a declaration,
-whose undefined symbol is then hidden; issue #245); it emits no debug
+in `.text`, `.rodata`, `.data` or `.bss`, with default visibility, or
+hidden under `-fvisibility=hidden` (every external definition without a
+`visibility` attribute, `main` included, as GCC does) or a
+`visibility("hidden")` attribute (also on a declaration, whose
+undefined symbol is then hidden; issue #245). A checked link of hidden
+code needs GNU ld, without `-pie` and `--export-dynamic`: those make a
+called hidden definition local, which the check refuses for now
+(docs/design/LINKING.md, *Symbol visibility*). It emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:
 
@@ -477,14 +481,15 @@ conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 treated as links; so are `--target-help` and the other options that
 print something; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, `-pthread`, and `-fpie`, `-fPIE` or
-`-fno-pie`, given to `--check-image`, which replays
-them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
+`-I`, `-include`, `-std=`, `-w`, `-pthread`, `-fpie`, `-fPIE` or
+`-fno-pie`, and `-fvisibility=hidden` or `-fvisibility=default`, given
+to `--check-image`, which replays them for every `--c-unit` (a check
+from the unit records takes each unit's own from its note): a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`; without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and
 `--emit-c-unit=FILE.c [-o OUT]` too, whose `-fpie`, `-fPIE` or
 `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
-default, so that a unit compiled at another PIE level gives its
+default, and which takes `-fvisibility=hidden` or `-fvisibility=default`, so that a unit compiled at another PIE level gives its
 assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
