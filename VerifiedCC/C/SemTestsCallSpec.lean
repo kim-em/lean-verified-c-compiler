@@ -70,8 +70,9 @@ holds either way).
   `x_halt_rejected` (the environment exits during an `asm` block; the
   specification rejects every process end: `CallInTotal.halt`),
   `x_abort_rejected` (an abort, which `noAbortSpec` alone rejects),
-  both stated of `CallInTotal` at the configuration their runs start
-  from.
+  `x_trap_rejected` (the `asm` block's trap after its `.asm` event:
+  `CallInTotal.trap`), each stated of `CallInTotal` at the configuration
+  its run starts from.
 
 Callbacks, executions with environment turns, specifications that
 observe the prior trace, the memory after a return and the invocation's
@@ -861,8 +862,10 @@ theorem h_share_ub_rejected : ¬ CallInTotal LH EnvSpec.any (retSpec seven) [] (
 
 /-! ### The clauses of the placement exception
 
-`EnvPlaceStep` as a classifier, clause by clause: each judgment below is
-false once its clause is dropped, and the companion fact shows why. -/
+`EnvPlaceStep` as a classifier, clause by clause: each negative
+theorem below becomes false once its clause is dropped (the
+`EnvPlaceStep` judgment it denies then holds), and the companion fact
+shows why. -/
 
 /-- In `hMem`, no shared object holds 128. -/
 theorem hMem_not_shared {b blk base} : ¬ Mem.SharedAt hMem 128 b blk base := fun ⟨hb, _, ho, _⟩ => by
@@ -2083,7 +2086,7 @@ theorem fuc_not_admits : ¬ CallAdmits LP EnvSpec.any fucMem 64 [.mk 32 7] [.rea
 (it holds of a memory with no block 2). -/
 def AtSixtyEight (m : Mem) : Prop := ∀ blk, m.blocks 2 = some blk → blk.addr = some 68
 
-/-- A specification whose precondition checks the entry's three
+/-- A specification whose precondition checks three of the entry's
 fields: the argument 7, the operations `[.read 128 68]` and the
 environment view of `oMemOf oBlk [] _` (any history with these meets
 it). The address, 64, is fixed by `SymAddr` in `CImplementsFrom`, not

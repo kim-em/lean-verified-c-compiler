@@ -318,7 +318,11 @@ environment transition between entries preserves or re-establishes
 operations, before decoding and binding (a whole `Step` preserving it
 is not enough: an allocation can take `next` from 1 to 2 and the binding
 from 2 to 3, so `next ≠ 2` holds at both ends but not after the
-operations), it derives the call-safety premise and the image guarantee,
+operations), it supplies `CImplementsFrom`'s `Inv` premise (the handoff
+must establish its `SymAddr` premise for the attempt separately: in
+`fuMem` a read puts `p` at 64 in one outcome and at 320 in another, so
+even `Inv := True` gives no `SymAddr` at 64), and so derives the
+call-safety premise and the image guarantee,
 except where a permitted environment response takes the placement
 fallback (`Step.envPlaceUB`, which `CallInTotal.safe` excuses and
 `Sem.Safe` does not): `SafeAt` needs a further premise, for #240, that
