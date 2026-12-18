@@ -560,8 +560,12 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
   | _, _, _, _, _, .ptrPtr h, ht => by
     have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
     simp_all
-  | _, _, _, _, _, .ptrToInt h _, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
-  | _, _, _, _, _, .intToPtr h, ht => by simp [Typed.expr, Typed.node', Typed.intConv] at ht
+  | _, _, _, _, _, .ptrToInt h _, ht => by
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
+    simp_all
+  | _, _, _, _, _, .intToPtr h, ht => by
+    have := lowR_ok h (by simp_all [Typed.expr, Typed.node'])
+    simp_all
   | _, _, _, _, _, .convInt hk h _, ht => by
     have := lowR_ok h (node_conv hk ht)
     simp_all

@@ -145,6 +145,30 @@ theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   · exact valOk_ptr hty _
   · exact valOk_voidPtr hty _
 
+theorem node_convPtrInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.conv .pointerToInt e cf fe) = true) :
+    Succ (rvalueNode X ty (.conv .pointerToInt e cf fe)) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨he, hp, hint, -⟩ := h
+  obtain ⟨τ, hτ⟩ := ptr_of hp
+  obtain ⟨k, hk⟩ := slice_intTy hint
+  rw [rvalueNode]
+  refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
+  refine Succ.bind (succ_styOf' hc.T hk) fun t ht => ?_
+  subst ht
+  cases k <;> exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ =>
+    Succ.pure (valOk_sty hk _)
+
+theorem node_convIntPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
+    (h : Typed.node' Y ty (.conv .intToPointer e cf fe) = true) :
+    Succ (rvalueNode X ty (.conv .intToPointer e cf fe)) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc] at h
+  obtain ⟨he, hint, hty⟩ := h
+  obtain ⟨k, hk⟩ := intTy_of hint
+  rw [rvalueNode]
+  refine Succ.bindVal (ih he) hk fun v hv => Succ.bind (succ_asInt' (hv ▸ isIntSty_sty k)) fun _ _ => ?_
+  exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => Succ.pure (valOk_ptr hty _)
+
 theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed.intConv k = true)
     (h : Typed.node' Y ty (.conv k e cf fe) = true) : Succ (rvalueNode X ty (.conv k e cf fe)) (ValOk ty) := by
   have key : Typed.expr Y e = true ∧ ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true) ∨
@@ -732,6 +756,8 @@ theorem node_succ (hc : Compat X Y) :
   | _, .conv .toVoid e _ _, h => node_convVoid (rvalue_succ hc e) h
   | _, .conv .nullToPointer e _ _, h => node_convNull (rvalue_succ hc e) h
   | _, .conv .pointerToPointer e _ _, h => node_convPtr (rvalue_succ hc e) h
+  | _, .conv .pointerToInt e _ _, h => node_convPtrInt hc (rvalue_succ hc e) h
+  | _, .conv .intToPointer e _ _, h => node_convIntPtr (rvalue_succ hc e) h
   | _, .conv .intPromotion e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
   | _, .conv .usualArith e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
   | _, .conv .defaultArgPromotion e _ _, h => node_convInt hc (rvalue_succ hc e) rfl h
@@ -777,8 +803,6 @@ theorem node_succ (hc : Compat X Y) :
   | _, (.compoundLit _ _), h => by simp [Typed.node'] at h
   | _, (.stmtExpr _ _ _), h => by simp [Typed.node'] at h
   | _, (.conv .functionDecay _ _ _), h => by simp [Typed.node', Typed.intConv] at h
-  | _, (.conv .pointerToInt _ _ _), h => by simp [Typed.node', Typed.intConv] at h
-  | _, (.conv .intToPointer _ _ _), h => by simp [Typed.node', Typed.intConv] at h
   | _, (.conv .toTransparentUnion _ _ _), h => by simp [Typed.node', Typed.intConv] at h
   | _, (.complexConst ..), h => by simp [Typed.node'] at h
   | _, (.vlaSizeof ..), h => by simp [Typed.node'] at h

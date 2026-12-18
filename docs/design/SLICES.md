@@ -967,6 +967,21 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   is followed through comma expressions' right operands, assignments'
   right operands (6.5.16p3) and both arms of a conditional (Codex rounds
   3 to 5).
+
+## Pointers and integers (#440 PR 3b)
+
+The intake accepts the conversions between object pointers and integer
+types, both ways (C17 6.3.2.3p5, p6): `Slice.ptrToIntConv`, from a
+pointer to an object type of the slice (`void *` included) to an integer
+type of the slice other than `_Bool`, and `Slice.intToPtrConv`, from an
+integer type of the slice to such a pointer, with `Typed.node'`'s
+matching rules (`pointerToInt`, `intToPointer`). The lowering already
+had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
+stay out both ways, as the slice has no function pointer type. The
+semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
+by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
+guards of tests/lean/IntakeTests.lean.
+
 ## Arrays initialised from string literals (decision 46, first part)
 
 An array initialised from a string literal, optionally in braces, is in

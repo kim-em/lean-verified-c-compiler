@@ -11656,8 +11656,9 @@ justified*):
    anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
    refuses every pointer subtraction; `slice.vla` for variably modified
    pointees); the integer-to-pointer refusal of `slice.conv`
-   (`(int *)n`, `Slice.checkConv`) stays until #440 PR 3b, while
-   `slice.ptr-bytes` (member accesses to a union with at least two
+   (`(int *)n`, `Slice.checkConv`) is lifted by #440 PR 3b, with the
+   pointer-to-integer one (*The decision-72 refusals*, *Lifted by #440
+   PR 3b*), and `slice.ptr-bytes` (member accesses to a union with at least two
    members that contains a pointer at any depth, and guarded copies to
    or from pointer-bearing objects) is lifted by #440 PR 3
    (*The decision-72 refusals*, *Lifted by #440 PR 3*).
@@ -12125,7 +12126,8 @@ n)` for a union holding a pointer is refused there), `slice.union-unseq`,
 *)&p`, say, by `Slice.checkBackCast`'s scalar size check),
 `__builtin_memcpy`'s operand and length checks (*Builtins*), and
 `slice.builtin-rmw` and `slice.call-order`. The integer-to-pointer
-refusal of `slice.conv` is lifted by #440 PR 3b. The direct spellings
+refusal of `slice.conv` is lifted too, by #440 PR 3b (*Lifted by #440
+PR 3b*, below). The direct spellings
 reach the byte-value gaps `c17-143`, `c17-144` and `c17-147` as their
 indirect spellings already did, and are recorded in those entries
 (#514's decision (b): no refusal by a pointer's origin; coordinator
@@ -12164,6 +12166,42 @@ pointer copied into an integer object and back, intact, reloads whole
 the baseline restriction 3 takes (C17 6.3.2.3p5 leaves the mapping
 implementation-defined).*
 
+**Lifted by #440 PR 3b.** `slice.conv` refused every conversion between
+a pointer and an integer type. Since #440 PR 3b the intake admits a
+pointer-to-integer conversion from a pointer to an object type of the
+slice (`void *` included) to an integer type of the slice other than
+`_Bool` (a conversion to `_Bool` is `toBool`'s), and an
+integer-to-pointer conversion from an integer type of the slice to such
+a pointer (`Slice.ptrToIntConv`, `Slice.intToPtrConv`; coordinator
+ruling on #440 PR 3b, ledger 119, which widened the lift to both
+directions: under PNVI-ae-udi an integer gives a pointer provenance only
+where a pointer-to-integer conversion, or a read of a pointer's bytes,
+exposed the object). Function pointers stay out both ways (the slice
+has no function pointer type, `slice.type`). The semantics is unchanged:
+a pointer-to-integer conversion gives the address and exposes the block,
+and is undefined for a dead pointer or a result the type cannot
+represent (`Conv.ptrToInt`, `RedUB.ptrToIntRange`; 6.2.4p2, 6.3.2.3p6;
+an execution whose placement makes `(unsigned char)p` out of range is
+undefined, as C17 has it); an integer-to-pointer conversion takes the
+provenance TS 6010 gives the address, a live, exposed block, an
+ambiguity between two, or none (`Conv.intToPtr`, `Mem.IntToPtr`;
+6.3.2.3p5, restriction 3). The comparisons of such pointers are defined
+as for reconstructed ones since #440 PR 2, and their subtraction stays
+refused by `slice.expr`. A static initializer from an integer constant
+(`int *p = (int *)16;`, 6.6p9) is admitted too. An integer round trip
+reaches nothing a pointer held in a variable did not: a misaligned
+result is not undefined until an access through it (6.3.2.3p5 has no
+alignment condition, unlike p7's), and a member access through an
+inline integer-to-pointer conversion (`((struct S *)n)->a`) is
+classified by the semantics as a possible representation access
+(`C.ptrCast`), which matters only for a one-byte access against
+overlapping bytes of a distinct object, so of a union member, where
+`slice.union-unseq` still refuses the full expression
+(tests/lean/IntakeTests.lean, the #440 PR 3b guards). Tests:
+tests/intake/accept/ptr-int.c; `conv_ptr_int_edges` and the source
+guards in tests/lean/IntakeTests.lean; `voidptr_outside` in
+tests/lean/VoidPtrTests.lean.
+
 **Kept in since #440 PR 2.** These three entries were *not yet kept
 out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which the semantics now
@@ -12172,10 +12210,11 @@ defines as TS 6010's user disambiguation does (at the model's block granularity,
 PR 3 the intake admits member accesses to a union with at least two
 members that contains a pointer at any depth, and copies to or from
 pointer-bearing objects, which `slice.ptr-bytes` refused, where the
-other intake checks pass (*Lifted by #440 PR 3*); it refuses integer-to-pointer conversions (`(int *)n`) by
-`slice.conv` until #440 PR 3b lifts that refusal (`slice.pun` and the
+other intake checks pass (*Lifted by #440 PR 3*), and since #440 PR 3b
+it admits conversions between object pointers and integer types, both
+ways, `(int *)n` included (*Lifted by #440 PR 3b*; `slice.pun` and the
 other `slice.conv` refusals, of the inline type-changing views, stay);
-the first, from the environment, has no such refusal.
+the first entry, from the environment, never had a refusal.
 
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
@@ -12348,10 +12387,10 @@ the first, from the environment, has no such refusal.
   admits member accesses to a union with at least two members that
   contains a pointer at any depth, and copies to or from pointer-bearing
   objects (formerly `slice.ptr-bytes`), where the other intake checks
-  pass (*Lifted by #440 PR 3*), and it refuses integer-to-pointer
-  conversions (`(int *)n`) by `slice.conv` until #440 PR 3b (the inline
-  type-changing views are `slice.pun`'s and the other `slice.conv`
-  refusals', which stay). The
+  pass (*Lifted by #440 PR 3*), and since #440 PR 3b it admits
+  integer-to-pointer conversions (`(int *)n`, *Lifted by #440 PR 3b*;
+  the inline type-changing views are `slice.pun`'s and the other
+  `slice.conv` refusals', which stay). The
   control: two loads of the intact fragments of an ambiguous pointer
   keep that pointer and its identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
   (`whole_amb_control`).

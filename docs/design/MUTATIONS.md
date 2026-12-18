@@ -5936,6 +5936,18 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
+## #440 PR 3b: conversions between pointers and integers
+
+The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`
+(docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant was run once
+(`scripts/mutation_check.py -j 4`, without the artifact cache) and
+killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m440b-ptrtoint-bool` | Frontend/Slice | Slice.ptrToIntConv: a pointer-to-integer conversion to _Bool is admitted | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+| `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+
 ## `void *` in the intake (milestone 4, decision 46)
 
 `void *` is a slice type (`Slice.Ty.void`, a pointer's target only), the

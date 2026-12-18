@@ -207,8 +207,10 @@ theorem voidptr_outside : True := by
   -- `&*p` (C17 6.5.3.2p3: `p` is evaluated, neither `*` nor `&` is) is
   -- refused with its operand.
   run_tac expectEq (rejections "void *f(void *p) { return &*p; }") ["slice.type"]
-  run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") ["slice.conv"]
+  -- Conversions between `void *` and integer types, both ways, are in
+  -- the slice since #440 PR 3b.
+  run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") []
+  run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") []
   -- Conditionals whose arms the semantics classifies differently (a
   -- member, a representation), refused until subobject provenance: see
   -- `Slice.checkCondArms`.

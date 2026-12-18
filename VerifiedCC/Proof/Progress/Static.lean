@@ -856,8 +856,16 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using Or.inl (slice_isScalar (T := L.target) h₁.1.2))) rfl
       (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, _, _, _, .conv .pointerToInt _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
-  | fl, _, _, _, .conv .intToPointer _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
+  | fl, ty, _, _, .conv .pointerToInt e _ _, h₁, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨ptr_ty (isPtr_q h₁.1.2), intTy_ty h₁.2.1⟩)) rfl
+      (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, ty, _, _, .conv .intToPointer e _ _, h₁, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    exact ge_one rfl (.inl (by simpa [NodeInSlice, ConvInSlice] using ⟨intTy_ty h₁.1.2, ptr_ty h₁.2⟩)) rfl
+      (ge_expr hc fl e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, _, _, _, .conv .toTransparentUnion _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
   | fl, _, _, _, .complexConst .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .vlaSizeof .., h, _, _ => by cases fl <;> simp [Typed.node'] at h

@@ -1,0 +1,41 @@
+/* In the slice since #440 PR 3b (original work, Apache-2.0): conversions
+   between object pointers and integer types, both ways. A
+   pointer-to-integer conversion gives the address and exposes the
+   pointer's object (C17 6.3.2.3p6; TS 6010), and an integer-to-pointer
+   conversion of an address inside an exposed, live object gives a
+   pointer to it (6.3.2.3p5, implementation-defined; TS 6010's
+   PNVI-ae-udi, which the model takes: here each address has that object
+   as its only candidate). */
+int putchar(int c);
+
+int a[4] = {1, 2, 3, 4};
+/* A static initializer from an integer constant (6.6p9). */
+int *fixed = (int *)16;
+
+int main(void) {
+  /* A round trip through unsigned long. */
+  unsigned long n = (unsigned long)&a[1];
+  int *p = (int *)n;
+  if (p != &a[1] || *p != 2) return 1;
+  putchar('r');
+  /* Integer arithmetic on the address, back to a pointer. */
+  int *q = (int *)(n + sizeof(int));
+  if (q != &a[2] || *q != 3) return 2;
+  *q = 7;
+  if (a[2] != 7) return 3;
+  putchar('a');
+  /* The alignment of the address, and a signed integer type. */
+  if ((unsigned long)&a[0] % _Alignof(int) != 0) return 4;
+  long s = (long)&a[3];
+  if (*(int *)s != 4) return 5;
+  putchar('s');
+  /* void * both ways. */
+  void *v = (void *)n;
+  if ((int *)v != &a[1]) return 6;
+  if ((unsigned long)v != n) return 7;
+  putchar('v');
+  if ((unsigned long)fixed != 16) return 8;
+  putchar('k');
+  putchar('\n');
+  return 0;
+}

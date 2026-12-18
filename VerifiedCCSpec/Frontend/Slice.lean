@@ -457,6 +457,30 @@ def ptrToPtrConv (src dst : QualType) : Bool :=
   | some (.ptr _), some (.ptr _) => true
   | _, _ => false
 
+/-- A pointer-to-integer conversion (C17 6.3.2.3p6) from a pointer to
+an object type of the slice (`void *` included; the slice has no
+function pointers) to an integer type of the slice other than `_Bool`
+(a conversion to `_Bool` compares with 0, `toBoolConv`). Its value is
+the address, exposing the pointer's block (TS 6010; `C.Conv.ptrToInt`),
+and a result the type cannot represent is undefined (6.3.2.3p6,
+`C.RedUB.ptrToIntRange`). Admitted since #440 PR 3b. -/
+def ptrToIntConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.ptr _), some (.int k) => k != .bool
+  | _, _ => false
+
+/-- An integer-to-pointer conversion (C17 6.3.2.3p5,
+implementation-defined) from an integer type of the slice to a pointer
+to an object type of the slice (`void *` included; the slice has no
+function pointers). Its value has the provenance TS 6010's PNVI-ae-udi
+gives the integer's 64-bit pattern: a live, exposed block at that
+address, possibly ambiguous between two, or none (`C.Conv.intToPtr`,
+`Mem.IntToPtr`). Admitted since #440 PR 3b. -/
+def intToPtrConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.int _), some (.ptr _) => true
+  | _, _ => false
+
 /-- A conversion of a scalar of the slice, an integer or a pointer, to
 `_Bool` (C17 6.3.1.2: 0 if the value compares equal to 0, else 1). -/
 def toBoolConv (src dst : QualType) : Bool :=
@@ -602,7 +626,9 @@ def ExprNode.fenvAccess : ExprNode → Bool
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
-`void *` included), and conversions of a scalar to `_Bool`. A function designator decays only as a callee
+`void *` included), between object pointer and integer types of the
+slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
+a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
@@ -655,7 +681,15 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       if (QualType.flt? src).isSome && QualType.slice? dst == some (.int .bool) then ok else
       reject "slice.conv" loc
         s!"a conversion to _Bool from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer, floating or pointer type of the slice to _Bool)"
-  | .functionDecay | .pointerToInt | .intToPointer | .toTransparentUnion =>
+  | .pointerToInt =>
+    if ptrToIntConv src dst then ok else
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice other than _Bool)"
+  | .intToPointer =>
+    if intToPtrConv src dst then ok else
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer type of the slice to a pointer to an object type of the slice)"
+  | .functionDecay | .toTransparentUnion =>
     reject "slice.conv" loc s!"a {ConvKind.show k} is outside the slice"
 
 /-- A size of `__builtin_memcpy` the slice admits: a `size_t` (`unsigned

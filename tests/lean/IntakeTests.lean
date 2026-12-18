@@ -1551,6 +1551,44 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
 -- A cast of a pointer to its own type (an identity `cast`).
 #guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- Conversions between object pointers and integer types, both ways, are
+-- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
+-- integer type of the slice, signed or not, and `void *`, and in a static
+-- initializer.
+#guard ids? "long f(int *p) { return (long)p; }" == some []
+#guard ids? "unsigned char f(int *p) { return (unsigned char)p; }" == some []
+#guard ids? "int *f(unsigned long n) { return (int *)n; }" == some []
+#guard ids? "int *f(short n) { return (int *)n; }" == some []
+#guard ids? "struct S { int x; }; struct S *f(unsigned long n) { return (struct S *)n; }" == some []
+#guard ids? "int *p = (int *)16;" == some []
+-- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
+-- out, both ways.
+#guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
+#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv", "slice.type"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
+-- A member access through an inline integer-to-pointer conversion is
+-- classified by the semantics as a possible representation access
+-- (`C.ptrCast`), unlike one through a pointer loaded from a variable; a
+-- one-byte such access conflicts only with an access to overlapping
+-- bytes, which for distinct objects means union members, and those full
+-- expressions stay refused by `slice.union-unseq` (#440 PR 3b).
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
+#guard ids? "struct T { int a; union U { int i; unsigned u; } v; } t; int f(void) { return ((struct T *)(unsigned long)&t)->v.i + (t.v.u = 1); }" == some ["slice.union-unseq"]
+#guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
+#guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some []
+
+/-- The two conversion predicates of #440 PR 3b at their edges: a
+pointer-to-integer conversion to `_Bool` is not one (`toBool` is), an
+integer-to-pointer conversion needs an integer operand, and each admits
+its ordinary case. -/
+theorem conv_ptr_int_edges :
+    ptrToIntConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .bool) {} none) = false ∧
+      intToPtrConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false ∧
+      ptrToIntConv (.mk (.pointer (.mk (.int .int) {} none)) {} none) (.mk (.int .long) {} none) = true ∧
+      intToPtrConv (.mk (.int .long) {} none) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = true := by
+  decide
 -- An aligned typedef (`Quals.align`).
 #guard onlyType "typedef int a16 __attribute__((aligned(16))); a16 g; int f(void) { return g; }"
 -- A common symbol, and a thread-local object.

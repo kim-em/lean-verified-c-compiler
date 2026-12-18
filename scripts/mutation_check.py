@@ -16708,6 +16708,16 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("(strs ++ (checkD72 p used).rejections)", "(strs ++ #[])")],
          test=(STRUCTS_TESTS, "d72_checked")),
+    dict(id="m440b-ptrtoint-bool",
+         what="Slice.ptrToIntConv: a pointer-to-integer conversion to _Bool is admitted",
+         file=SLICE,
+         hunks=[("  | some (.ptr _), some (.int k) => k != .bool", "  | some (.ptr _), some (.int _) => true")],
+         test=(INTAKE_TESTS, "conv_ptr_int_edges")),
+    dict(id="m440b-inttoptr-src",
+         what="Slice.intToPtrConv: any operand type converts to a pointer",
+         file=SLICE,
+         hunks=[("  | some (.int _), some (.ptr _) => true\n  | _, _ => false\n\n/-- A conversion of a scalar", "  | _, some (.ptr _) => true\n  | _, _ => false\n\n/-- A conversion of a scalar")],
+         test=(INTAKE_TESTS, "conv_ptr_int_edges")),
 ]
 
 # The ABI relation and its domain (decision 50, PR B;
