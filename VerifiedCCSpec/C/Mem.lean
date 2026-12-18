@@ -346,9 +346,8 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
   | .addr a => a.toNat
   | .amb _ b₂ _ => pl b₂
 
-/-- The bound of the address space: `2 ^ 47` (see `Target.X64.Canonical`);
-`2 ^ 47 ≤ 2 ^ 63 - 1`, so a `long` represents every address below it
-(C17 6.3.2.3p6). For where a block may lie, see `Block.Fits`,
+/-- The bound of the address space: `2 ^ 47` (see `Target.X64.Canonical`).
+For where a block may lie, see `Block.Fits`,
 `Consistent` and `ValidAddr` (issue #309, docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
 
