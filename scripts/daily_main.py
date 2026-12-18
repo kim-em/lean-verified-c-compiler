@@ -72,7 +72,6 @@ LINE_CHARS = 400
 TAIL_LINES = 15
 KEY_CHARS = 1500
 MAX_FAILS = 5000
-MAX_TARGETS = 1000
 
 
 def cut_short(status):
@@ -466,10 +465,11 @@ def report(args):
         bad = state / f"pending.json.bad-{run.name}"
         try:
             os.replace(state / "pending.json", bad)
-        except OSError:
-            pass
+            where = f"kept as {bad.name} in the state directory"
+        except OSError as e:
+            where = f"left as pending.json (it could not be moved aside: {e})"
         failures["setup: pending.json was unreadable; failures it held may not be filed"] = {
-            "source": "setup", "detail": [f"kept as {bad.name} in the state directory"]}
+            "source": "setup", "detail": [where]}
         pending = {}
     earlier = reported_runs(state, run)
     new, base = compare(failures, seen_sources, earlier)
@@ -524,7 +524,7 @@ def report(args):
             msg.append(f"{len(items)} new failures, not filed ({e}); the next run files them")
     else:
         msg.append("no new failures")
-    left = {k: {x: e[x] for x in ("source", "run", "date", "rev")} | {"detail": e["detail"][:5]}
+    left = {k: {x: e[x] for x in ("source", "run", "date", "rev")} | {"detail": e["detail"][:1] + e["detail"][1:][-4:]}
             for k, e in items.items() if k not in filed}
     rep["filed"], rep["unfiled"] = filed, sorted(left)
     save(state / "pending.json", left)

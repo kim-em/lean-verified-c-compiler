@@ -32,8 +32,9 @@
 # Run by cron, from the installed copy in $DAILY_MAIN_BIN (outside
 # /var/tmp, whose idle entries are cleaned). When main's version of this
 # script and scripts/daily_main.py differ, it runs them instead, and
-# installs them once they get as far as a report; if they do not, it runs
-# itself and reports that. One run at a time (flock); a run that
+# installs them once they report a run of their own in which the suite
+# got as far as the tests; if they do not (or take over 20 hours), it
+# reports that, and runs the suite itself unless theirs got that far. One run at a time (flock); a run that
 # finds another still going exits, and the next run reports that. Exit
 # status: 0 no failures, 1 failures, 2 a usage error or no report.
 set -uo pipefail
@@ -45,7 +46,7 @@ self=$(readlink -f "$0"); here=$(dirname "$self"); helper=$here/daily_main.py
 # read-only hardlinks into the Lake cache, and keep their modes.
 opendirs() { local d=$1; shift; find "$d" "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} \; ; }
 # rmtree DIR: remove such a tree.
-rmtree() { opendirs "$1"; rm -rf "$1" || echo "daily-main: could not remove all of $1" >&2; }
+rmtree() { opendirs "$1"; rm -rf "$1" || { echo "daily-main: could not remove all of $1" >&2; return 1; }; }
 
 # --- The suite, inside the scope: scripts/daily-main.sh --suite WT RUN CACHE.
 if [ "${1:-}" = --suite ]; then
@@ -187,28 +188,44 @@ if [ "$clear" = 1 ]; then for d in "$state"/runs/2*/tmp; do [ ! -d "$d" ] || rmt
 
 # --- origin/main, and the worktree at it.
 #     A candidate (below) tests the revision its launcher fetched.
+# Git's per-repository environment (GIT_DIR, GIT_INDEX_FILE, ...) from the
+# caller would redirect every git command below (and vcc-newwt's).
+unset $(git rev-parse --local-env-vars)
+# No index refreshes written into another tree by a read-only git status.
+export GIT_OPTIONAL_LOCKS=0
 if [ -n "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -n "${DAILY_MAIN_REV:-}" ]; then
   rev=$DAILY_MAIN_REV
 else
   fetched=0
   for i in 1 2 3; do
-    if timeout -k 1m 10m git -C "$repo" fetch -q --no-auto-maintenance origin '+refs/heads/main:refs/remotes/origin/main'; then fetched=1; break; fi
+    if timeout -k 1m 10m git -C "$repo" fetch -q --no-auto-maintenance --no-write-fetch-head --no-tags --no-prune \
+         origin '+refs/heads/main:refs/remotes/origin/main'; then fetched=1; break; fi
     sleep 60
   done
   [ "$fetched" = 1 ] || err "git fetch origin main failed three times (testing the last fetched origin/main)"
-  rev=$(git -C "$repo" rev-parse --verify -q 'origin/main^{commit}') || { echo "daily-main: no origin/main in $repo" >&2; exit 2; }
+  rev=$(git -C "$repo" rev-parse --verify -q 'refs/remotes/origin/main^{commit}') || { echo "daily-main: no origin/main in $repo" >&2; exit 2; }
 fi
 common=$(readlink -e "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)") && [ -n "$common" ] \
   || { echo "daily-main: $repo has no git directory" >&2; exit 2; }
 
-if [ "$clear" = 1 ] && [ -e "$wt" ] && { [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" != "$wt" ] \
-     || [ "$(readlink -f "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")" != "$common" ]; }; then
+# is_daily_wt: $wt is a worktree of $repo whose administrative directory
+# names $wt (not a copied .git file pointing at another tree's).
+is_daily_wt() {
+  local gd
+  [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" = "$wt" ] \
+    && [ "$(readlink -f "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")" = "$common" ] \
+    && gd=$(git -C "$wt" rev-parse --path-format=absolute --git-dir 2>/dev/null) \
+    && [ "$(readlink -f "$(cat "$gd/gitdir" 2>/dev/null)")" = "$wt/.git" ]
+}
+if [ "$clear" = 1 ] && [ -e "$wt" ] && ! is_daily_wt; then
   # Not a worktree of $repo any more (pruned, half made, another clone's): remake it.
   echo "daily-main: $wt is not a worktree of $repo; removing it"
   rmtree "$wt"
 fi
 if [ "$clear" = 1 ] && [ ! -e "$wt" ]; then
-  git -C "$repo" worktree prune
+  # Only this path's registration, if git still has one (no repository-wide
+  # prune: other agents' worktrees are theirs).
+  git -C "$repo" worktree remove --force "$wt" 2> /dev/null
   if [ -d "$warm/.lake" ] && wrev=$(git -C "$warm" rev-parse --verify -q HEAD) \
      && [ "$(readlink -f "$(git -C "$warm" rev-parse --path-format=absolute --git-common-dir)")" = "$common" ] \
      && command -v vcc-newwt > /dev/null \
@@ -216,7 +233,7 @@ if [ "$clear" = 1 ] && [ ! -e "$wt" ]; then
     if ! vcc-newwt "$wt" "$rev" --detach; then
       # A refusal, or a copy that failed part way: no partial seed is kept.
       echo "daily-main: vcc-newwt failed; a worktree without .lake"
-      if [ -e "$wt" ]; then git -C "$repo" worktree remove --force "$wt" 2>/dev/null; [ ! -e "$wt" ] || rmtree "$wt"; git -C "$repo" worktree prune; fi
+      if [ -e "$wt" ]; then git -C "$repo" worktree remove --force "$wt" 2>/dev/null; [ ! -e "$wt" ] || rmtree "$wt"; fi
     fi
   fi
   [ -e "$wt" ] || git -C "$repo" worktree add -q --detach "$wt" "$rev" || err "could not make the worktree $wt at $rev"
@@ -229,7 +246,7 @@ refresh() {
   # cleaning removed), untracked and ignored ones removed, except .lake.
   # A test killed part way can leave a directory without permissions,
   # which git clean cannot remove.
-  if opendirs "$wt" -path "$wt/.lake" -prune -o \
+  if is_daily_wt && opendirs "$wt" -path "$wt/.lake" -prune -o \
      && git -C "$wt" checkout -q -f --detach "$rev" && git -C "$wt" reset -q --hard "$rev" \
      && git -C "$wt" clean -q -ffdx -e /.lake && st=$(git -C "$wt" status --porcelain --untracked-files=all) && [ -z "$st" ] \
      && [ "$(git -C "$wt" rev-parse --verify -q HEAD)" = "$rev" ]; then have=$rev
@@ -238,13 +255,16 @@ refresh() {
 refresh
 # ran_suite RUN: whether RUN's suite got as far as the tests (a result or
 # a skip recorded for them).
-ran_suite() { grep -q $'^tests\t' "$1/checks.tsv" 2> /dev/null; }
+ran_suite() { grep -q -E $'^tests\t([0-9]+|skip)\t' "$1/checks.tsv" 2> /dev/null; }
 
 # --- Main's version of this script, if it has one that differs from the
 #     running one and parses: run as a candidate, still under this lock,
 #     and installed only if it gets as far as a report (exit 0 or 1).
 #     Otherwise this, the installed version, goes on and reports that.
-if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/daily-main.sh" ] && [ -f "$wt/scripts/daily_main.py" ] \
+if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && { [ -f "$wt/scripts/daily-main.sh" ] || [ -f "$wt/scripts/daily_main.py" ]; } \
+   && ! { [ -f "$wt/scripts/daily-main.sh" ] && [ -f "$wt/scripts/daily_main.py" ]; }; then
+  err "main has only one of scripts/daily-main.sh and scripts/daily_main.py; the installed version ran instead"
+elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/daily-main.sh" ] && [ -f "$wt/scripts/daily_main.py" ] \
    && ! { cmp -s "$wt/scripts/daily-main.sh" "$self" && cmp -s "$wt/scripts/daily_main.py" "$helper"; }; then
   if bash -n "$wt/scripts/daily-main.sh" && python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$wt/scripts/daily_main.py"; then
     # Each version lives in its own directory; $bin/daily-main.sh is a
@@ -260,12 +280,14 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
            && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py"; fi; } && rm -f "$proof" "$crunf"; then
       echo "daily-main: running main's version of this script"
       DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof DAILY_MAIN_RUNFILE=$crunf \
-        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" bash "$cand/daily-main.sh" "$@"; crc=$?
+        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" timeout --foreground -k 10m 20h bash "$cand/daily-main.sh" "$@"; crc=$?
       pr=$(cat "$proof" 2> /dev/null); crun=$(cat "$crunf" 2> /dev/null); rm -f "$proof" "$crunf"
     fi
     # Installed only on proof of a report of a suite that ran: the
     # candidate names its run, which has report.json and the tests' row.
-    if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ -f "$pr/report.json" ] && ran_suite "$pr"; then
+    # (Its own run: the one it announced on starting it, at this revision.)
+    if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ "$pr" = "$crun" ] && [ -f "$pr/report.json" ] && ran_suite "$pr" \
+       && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["rev"] != sys.argv[2])' "$pr/meta.json" "$rev"; then
       # Older versions go only once the switch is made.
       if ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh"; then
         active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
@@ -274,7 +296,8 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
       exit "$crc"
     fi
     if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
-    else err "main's version of scripts/daily-main.sh exited $crc without naming a reported run; the installed version ran instead"; fi
+    elif [ "$crc" = 124 ]; then err "main's version of scripts/daily-main.sh did not finish within 20 hours; the installed version ran instead"
+    else err "main's version of scripts/daily-main.sh exited $crc without a report of a run that reached the tests; the installed version ran instead"; fi
     # Whatever it left running is stopped before this version goes on;
     # then its staging goes.
     clear_scopes
@@ -308,7 +331,7 @@ report_failed() {
   local t titles
   echo "daily-main: no report for $(basename "$1") (daily_main.py exited $2)" >&2
   [ -z "$no_issue" ] && command -v gh > /dev/null || return 0
-  t="Daily main run $(python3 -I "$helper" date 2> /dev/null || TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z'): the report step failed"
+  t="Daily main run $(timeout 1m python3 -I "$helper" date 2> /dev/null || TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z'): the report step failed"
   if titles=$(timeout 5m gh -R "$slug" issue list --state open --limit 5000 --json title --jq '.[].title') \
      && ! grep -q -- '^Daily main run .*: the report step failed$' <<< "$titles"; then
     timeout 5m gh -R "$slug" issue create --title "$t" \
@@ -321,7 +344,7 @@ report_failed() {
 [ "$clear" = 1 ] && for d in "$state"/runs/2*; do
   [ -d "$d" ] && [ -f "$d/meta.json" ] && [ ! -f "$d/report.json" ] || continue
   echo "daily-main: reporting the earlier run $(basename "$d"), left unreported"
-  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue; drc=$?
+  timeout -k 5m 2h python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue; drc=$?
   # Kept (retention keeps unreported runs) and retried next time.
   [ -f "$d/report.json" ] || report_failed "$d" "$drc"
 done
@@ -341,7 +364,7 @@ mkdir "$run/logs" && echo setup > "$run/state.txt" || exit 2
 # (A candidate tells its launcher its run, or runs nothing.)
 [ -z "${DAILY_MAIN_RUNFILE:-}" ] || echo "$run" > "$DAILY_MAIN_RUNFILE" || exit 2
 [ "${#errs[@]}" = 0 ] || printf '%s\n' "${errs[@]}" > "$run/setup.txt" || exit 2
-date_aedt=$(python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
+date_aedt=$(timeout 1m python3 -I "$helper" date) || date_aedt=$(TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z')
 subject=$(git -C "$repo" log -1 --format=%s "$rev")
 python3 -I -c 'import json,os,sys; json.dump(dict(rev=sys.argv[1], subject=sys.argv[2], date=sys.argv[3], wt=sys.argv[4], state=sys.argv[5]), open(sys.argv[6] + ".tmp", "w")); os.replace(sys.argv[6] + ".tmp", sys.argv[6])' \
   "$rev" "$subject" "$date_aedt" "$wt" "$state" "$run/meta.json" || exit 2
@@ -379,7 +402,7 @@ if [ -n "$have" ]; then
 fi
 echo done > "$run/state.txt" || err "cannot write $run/state.txt"
 
-python3 -I "$helper" report --state "$state" --run "$run" --slug "$slug" $no_issue; rrc=$?
+timeout -k 5m 2h python3 -I "$helper" report --state "$state" --run "$run" --slug "$slug" $no_issue; rrc=$?
 
 prune  # whatever the report did
 

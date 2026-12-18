@@ -362,7 +362,7 @@ try:
     r, rep = report(make_run())
     check("a clean run: exit 0, no failures", r.returncode == 0 and rep and rep["failures"] == {}, r.stdout)
 
-    # --- Interruptions, signals, gate fingerprints, overflow, long lines.
+    # --- Interruptions, signals, gate checks by name, overflow, long lines.
     r, rep = report(make_run(stage="suite"))
     check("a run whose state is not done was interrupted: a setup failure",
           rep and rep["new"] == ["setup: the run was interrupted (suite)"], new(rep))
@@ -378,6 +378,9 @@ try:
     r, rep = report(make_run(failing=["audit"]))
     check("failing after a day it passed: new again", rep and rep["new"] == ["audit failed"], new(rep))
     report(make_run())
+    r, rep = report(make_run(tests=tests_out(*[f"e{i}" for i in range(dm.MAX_FAILS)])))
+    check("exactly the bound of FAIL lines: compared one by one, a baseline",
+          rep and len(rep["new"]) == dm.MAX_FAILS and "tests" in rep["complete"], rep and rep["new"][:3])
     report(make_run(tests=tests_out("before saturation")))
     big = [f"o{i}" for i in range(dm.MAX_FAILS + 3)]
     r, rep = report(make_run(tests=tests_out(*big)))
@@ -445,11 +448,17 @@ try:
 
     # --- An unreadable pending.json: kept aside, said, and no obstacle.
     with open(os.path.join(state, "pending.json"), "w") as f:
-        f.write("")
-    r, rep = report(make_run())
-    check("an unreadable pending.json is a setup failure, and the report goes on",
+        f.write("{\"trunc")
+    prun = make_run()
+    r, rep = report(prun)
+    try:
+        with open(os.path.join(state, f"pending.json.bad-{os.path.basename(prun)}")) as f:
+            kept = f.read()
+    except OSError:
+        kept = None
+    check("an unreadable pending.json is a setup failure, kept aside whole, and the report goes on",
           rep and rep["new"] == ["setup: pending.json was unreadable; failures it held may not be filed"]
-          and os.path.exists(os.path.join(state, "pending.json")), new(rep))
+          and kept == '{"trunc' and os.path.exists(os.path.join(state, "pending.json")), (new(rep), kept))
     report(make_run())
 
     # --- Only reported runs before this one are baselines.
