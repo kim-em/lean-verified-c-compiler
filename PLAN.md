@@ -722,6 +722,12 @@ for this project, within these requirements:
     behaviour, which can occur only after a stack-overwriting UB prefix.
   - `-fstack-clash-protection`: the probes provably never skip the guard
     page the stack premise assumes.
+    - Dated exception (noted 2026-12-18; decision 62:b of 2026-12-17,
+      #236): until milestone 11, `lean-cc` accepts the flag (`leanc`
+      passes it, at v4.37.0 and v4.38.0-rc1 on x86-64 Linux) and emits
+      no stack probes for it beyond those of its prologues, which grow a
+      frame in probed steps of at most `guardSize`, 4096 bytes
+      (docs/TRUST.md, *The finite stack*).
   - `-fcf-protection`: the CET targets and the ELF GNU property bits match
     the selected IBT or shadow-stack mode. A property note alone does not
     enforce CET.
@@ -762,7 +768,12 @@ Autoconf, CMake and Meson builds. It supports:
 - C, assembly, object and archive inputs in link order.
 
 Flags that don't affect semantics are accepted and ignored. Anything that
-would change semantics is rejected.
+would change semantics is rejected. The layout requests
+`-ffunction-sections` and `-fdata-sections` are accepted though, under
+GCC, they can change observations that depend on placement (C17
+6.5.9p6); `lean-cc` keeps its layout for them (docs/DRIVER.md). And
+`-fstack-clash-protection` is accepted before milestone 11 under the
+dated exception of *Hardening options* (decision 62:b).
 
 ## Testing
 
