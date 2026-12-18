@@ -5263,6 +5263,52 @@ on them.
 | `m50-bsimby-progress-stuck` | Sem/Match | BSimBy: a stuck target needs no stuck source | Sem/MatchSim `BSimBy.refines` | not measured |
 | `m50-bsimby-successor` | Sem/Match | BSimBy: a matched step relates the old target state | Sem/MatchSim `BSimBy.star` | not measured |
 
+## Decision 72: keeping less-defined-than-C17 programs out at intake
+
+The intake refusals of `Slice.checkD72` (docs/C-SEMANTICS.md, *The
+decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
+`slice.ptr-bytes`, `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
+`Slice.check`. Each mutant was run once (`scripts/mutation_check.py -j
+4`, without the artifact cache) and killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m72-union-addr` | Frontend/Slice | Slice.unionAddr: the address of a union's member is not refused (slice.union-addr) | tests/lean/StructsTests `d72_union_addr` | tests/run.sh (not measured) |
+| `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: neither syntactic trigger of slice.union-unseq refuses (a write not at the root through a union member with another union member access, or through a union member or a pointer with a union member access and a dereference; sequencing is not looked at) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
+| `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference and a write through either are not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-union-unseq-root` | Frontend/Slice | Slice.ExprNode.facts: a root assignment's write counts against it | tests/lean/StructsTests `d72_union_unseq` | not measured |
+| `m72-builtin-rmw` | Frontend/Slice | Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw) | tests/lean/StructsTests `d72_builtin_rmw` | tests/run.sh (not measured) |
+| `m72-builtin-rmw-addr` | Frontend/Slice | Slice.fullChecks: an automatic object counts as unreachable whether or not its address is taken | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
+| `m72-builtin-rmw-memcpy` | Frontend/Slice | Slice.ExprNode.facts: __builtin_memcpy does not count as a callee-like builtin for slice.builtin-rmw | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
+| `m72-call-order` | Frontend/Slice | Slice.fullChecks: a call, with a write and another access that may meet it, is not refused (slice.call-order) | tests/lean/StructsTests `d72_call_order` | tests/run.sh (not measured) |
+| `m72-call-order-local` | Frontend/Slice | Slice.Access.of: an automatic object whose address is never taken is not flagged unreached, so it counts as reachable through a pointer (Access.unreached unchanged) | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-inner` | Frontend/Slice | Slice.ExprNode.facts: a simple assignment's own operands' value computations count as unsequenced with its store (compound assignments and increments unchanged) | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-seq` | Frontend/Slice | Slice.NestedWrite.seq: accesses across a sequence point from a write count as unsequenced with it | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-before` | Frontend/Slice | Slice.FullFacts.callee: a write in a call's arguments counts as unsequenced with the root's store | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-sure` | Frontend/Slice | Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-many` | Frontend/Slice | Slice.fullChecks: an expression past the cap (64 accesses or 64 nested writes, counted before merging) passes the call-order check | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
+| `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |
+| `m72-ptr-bytes-range` | Frontend/Slice | Slice.Expr.inPtrHolder: a member of a structure or union holding a pointer is not seen, so a copy past it is admitted | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-range-deref` | Frontend/Slice | Slice.Expr.inPtrHolder: a dereference of a pointer computed from a pointer holder's member is not followed | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-range-derefaddr` | Frontend/Slice | Slice.copyWithin: the offset inside &*p is not measured on (the bound is the dereferenced lvalue's own) | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-range-offset` | Frontend/Slice | Slice.copyWithin: pointer arithmetic by a constant does not move the offset | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-chain` | Frontend/Slice | Slice.memcpyPtrOk: only the pointee under the conversion to `void *` is checked, so a cast such as `(char *)&q` hides a pointer | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
+| `m72-ptr-bytes-range-src` | Frontend/Slice | Slice.d72Node: a `__builtin_memcpy`'s source is not checked for a copy past a member | tests/lean/StructsTests `d72_ptr_bytes_node` | not measured |
+| `m72-ptr-bytes-range-cond` | Frontend/Slice | Slice.copyWithin: one arm of a conditional staying within suffices | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-ptr-bytes-range-sub` | Frontend/Slice | Slice.copyWithin: a known subtraction moves the offset forward | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-range-conv` | Frontend/Slice | Slice.Expr.intLit?: an index under a conversion that changes its value keeps the literal's value | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-memcpy-mult` | Frontend/Slice | Slice.memcpyPtrOk: the length need not be a multiple of the type's size | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
+| `m72-ptr-bytes-incomplete` | Frontend/Slice | Slice.compHoldsPtr: an incomplete structure or union counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
+| `m72-ptr-bytes-deep` | Frontend/Slice | Slice.compHoldsPtr: only the composite's own members are looked at, not those it holds by value | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
+| `m72-ptr-bytes-array` | Frontend/Slice | Slice.CType.ptrElem: an array of pointers counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
+| `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
+
 ## `void *` in the intake (milestone 4, decision 46)
 
 `void *` is a slice type (`Slice.Ty.void`, a pointer's target only), the
@@ -5284,15 +5330,15 @@ conversions between pointer types of the slice pass the type check
 | `vp-condarms-addrderef` | Frontend/Slice | mixedConv: `&*q` not looked through in array mode (element and member-base mode still follow it, through `mixedLv`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-arrmode` | Frontend/Slice | mixedConv: an index other than the literal 0 (`q[i]`) keeps `C.elemRepr` (`q[0]` keeps it anyway) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-deep` | Frontend/Slice | mixedConv: a conversion's starts are not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-paststart` | Frontend/Slice | mixedConv: a conditional below a conversion's start is judged only when an arm converts (`*(unsigned char *)(void *)((k ? g.b : &g.c) + (k ? 1 : 0))` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-toplevel` | Frontend/Slice | checkCondArms: a conditional above every conversion is judged even when neither arm converts (`*(k ? &g.c : q)` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-paststart` | Frontend/Slice | mixedConv: a conditional below a conversion's start is judged only when an arm converts (`*(unsigned char *)(void *)((k ? g.b : &g.c) + (k ? 1 : 0))` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-toplevel` | Frontend/Slice | checkCondArms: a conditional above every conversion is judged even when neither arm converts (`*(k ? &g.c : q)` gains `slice.expr` beside its `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-memberaddr` | Frontend/Slice | mixedStarts: a member's address not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-memberdecay` | Frontend/Slice | mixedStarts: a member array's decay not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-lvmember` | Frontend/Slice | mixedLv: a member access not followed to its structure or union | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: skipped for member accesses (neither the member base's mixed arms by `C.ptrCast` nor its `slice.pun`; `*q` is still checked) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-startsaddrderef` | Frontend/Slice | startsCls: a chain stops at `&*q` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
