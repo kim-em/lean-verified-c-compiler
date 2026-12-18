@@ -299,8 +299,9 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
         "variants are outside the slice", "math-builtins"),
        ("slice.builtin", "__builtin_copysign and its variants are outside the slice", "math-builtins"),
        ("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice", "math-builtins"),
+       # A control: the generic rule still takes the other slice.builtin refusals.
        ("slice.builtin", "__builtin_va_arg_pack and __builtin_va_arg_pack_len are outside the slice", "builtins"),
-       ("slice.init", "the initialiser of the global '…' gives its flexible array member elements (a GNU extension), "
+       ("slice.init", "the initialiser of the global 's' gives its flexible array member elements (a GNU extension), "
         "outside the slice", "flexible-init")]
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
 check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"

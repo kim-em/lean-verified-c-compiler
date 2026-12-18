@@ -402,7 +402,7 @@ milestone = ""
 prs = []
 issues = [536]
 frontend_issues = [230]
-note = "since lean-c-frontend f8a2f9da their runtime uses elaborate to nodes, which the intake refuses (slice.builtin) until the semantics has rules for them (#536); a static initialiser's use is the frontend's init.not-constant, under frontend; the elementwise ones are nodes only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it a direct call with no visible declaration is the frontend's unsupported.builtin, under frontend, and a call of a declared function is an ordinary call); the unsupported.builtin rule here stays for older pins"
+note = "since lean-c-frontend f8a2f9da they are nodes, and one evaluated in a definition the driver keeps is refused by the intake (slice.builtin) until the semantics has rules for them (#536); an evaluated call recognised as a builtin in a static initialiser is the frontend's init.not-constant, under frontend; the elementwise ones are nodes only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it a direct call with no visible declaration is the frontend's unsupported.builtin, under frontend, and a call of a declared function is an ordinary call); the unsupported.builtin rule here stays for older pins"
 
 [[unblocker]]
 id = "return-void-expr"

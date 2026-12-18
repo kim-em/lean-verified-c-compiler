@@ -2899,13 +2899,17 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   positive. They are `floatConst` nodes, which `Red.floatConst`
   evaluates. A `__builtin_nan` with a non-empty payload string is
   refused by the frontend.
-- **Refused by the frontend** (`unsupported.builtin`), so they have no
-  rule: `__builtin_sqrtf`, `__builtin_fmin` and `__builtin_fmax`. The C
-  view already has their operations (`IEEEFloat.C.BinOp.fmin`, `fmax`),
-  for when the frontend gives them nodes.
+- **No node of their own**: `__builtin_sqrtf`, `__builtin_fmin` and
+  `__builtin_fmax`. The frontend refuses a direct call of one of them with
+  no visible declaration (`unsupported.builtin`), and with a visible
+  function prototype elaborates an ordinary call. So they have no rule as
+  builtins. The C view already has their operations
+  (`IEEEFloat.C.BinOp.fmin`, `fmax`), for when the frontend gives them
+  nodes.
 - **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
   and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
-  `__builtin_copysign` and the roundings to an integral value
+  `__builtin_copysign`, `copysignf` and `copysignl` (C17 7.12.11.1; all
+  three are `Builtin.copysign`), and the roundings to an integral value
   (`__builtin_floor`, `ceil`, `trunc`, `round`, `rint`, with their `f` and
   `l` forms; `Builtin.copysign`, `Builtin.toIntegral`); and Clang's
   elementwise minimum and maximum, `__builtin_elementwise_minimum`,
@@ -11714,9 +11718,10 @@ the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
 them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each),
-`return e;` with a `void` `e` (`[slice.return-void]`; a constraint
-violation in a `void` function, C17 6.8.6.4p1, which the frontend
-refuses), a `__builtin_memcpy` size that converts an integer constant
+`return e;` with a `void` `e` as a raw node (`[slice.return-void]`, a
+defensive check: from source the frontend lowers the GNU form to
+`e; return;` and diagnoses the strict form, a constraint violation in a
+`void` function, C17 6.8.6.4p1, `stmt.return-value`), a `__builtin_memcpy` size that converts an integer constant
 whose type is not an integer type of the slice, `const` or not (an
 enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
