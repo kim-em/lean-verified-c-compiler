@@ -251,10 +251,12 @@ def oneLine (s : String) : String :=
 /-- The line, on standard output, naming a unit the link discarded by its
 record (docs/DRIVER.md, *Units the link discarded*): the unit is no part
 of the checked program, and its record certifies nothing. Each field is
-kept on one line (`oneLine`). -/
+kept on one line (`oneLine`). The record's assembly hash (`fnv1a64`, as in
+the object's `.note.vcc.unit`) tells apart two records of one source,
+path, tag and directory compiled with other options. -/
 def discardedLine (display : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {oneLine display}: discarded unit {oneLine d.path} (canonical {oneLine d.canonical}, tag {d.tag}, " ++
-    s!"compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
+    s!"hash {d.hash}, compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with

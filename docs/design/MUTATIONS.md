@@ -5974,3 +5974,4 @@ links and lean-cc's own.
 | `img-discard-all` | ImageCheck | discardsOf: a link whose units all seem discarded is not refused | ImageTests `discards_all` | not measured |
 | `img-discard-witness` | ImageCheck | discardsOf: a discard needs no kept unit's local anchor to witness that the local symbols were not stripped | ImageTests `discards_unwitnessed` | not measured |
 | `img-discard-listed` | ImageCheck | discardsOf: a refused link flags no discard, so the units it discarded whole are not listed | ImageTests `discards_listed_on_refusal` | not measured |
+| `img-discard-defined-only` | ImageCheck | unitDiscarded: an undefined symbol of one of the unit's names counts as evidence that the unit was kept | ImageTests `discard_undefined_weak` | not measured |

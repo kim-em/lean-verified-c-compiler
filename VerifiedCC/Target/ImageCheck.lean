@@ -174,7 +174,8 @@ inductive Problem where
   (`discardsOf`). -/
   | discardUnwitnessed (units : List String)
   /-- `LinkError.layout base`, with the two pieces it is about: the piece
-  at `base` and the one before it in address order (`layoutWhy`). -/
+  at `base` and the one before it in address order (`layoutPairs`,
+  `linkProblems`). -/
   | layout (base : Nat) (why : String)
   /-- One of our units refers to a foreign label in code with no declared
   contract (`ForeignFn`): the boundary could not intercept a call to it. -/
@@ -432,9 +433,11 @@ def unitDiscarded (syms dynsyms : List Elf.Symbol) (u : CompiledUnit) : Except P
     | none, some s => throw (.discardDefined u.name s.name)
     | none, none => pure true
 
-/-- A kept unit's anchor that is a local symbol of the image (`syms`): the
+/-- A unit's anchor that is a local symbol of the image (`syms`): the
 witness that the image's local symbols were not stripped (`ld -x`), so
-that a unit whose local anchors are gone was discarded. -/
+that a unit whose local anchors are gone was discarded. A unit the link
+kept part of witnesses it too (it is refused all the same); a discarded
+unit has no anchor in the image. -/
 def localWitness (syms : List Elf.Symbol) (u : CompiledUnit) : Bool :=
   u.pieces.any fun p => match p.anchor? with
     | some l => syms.any fun s => s.name == l && s.bind == Elf.STB_LOCAL
@@ -445,7 +448,7 @@ of `units`, in order, with the problems found. An image without a symbol
 table (`hasSymtab` false) discards nothing here: the reader refuses it
 (`Elf.Error.noSymtab`), and its units must not pass as discarded. A
 discard is established only with a witness that the image's local
-symbols were not stripped: a kept unit with a local anchor in the image
+symbols were not stripped: a unit with a local anchor in the image
 (`localWitness`). A link that seems to have discarded every unit
 (`allDiscarded`), or some units with no such witness
 (`discardUnwitnessed`), is refused, and none of its units is flagged:
@@ -463,7 +466,7 @@ def discardsOf (hasSymtab : Bool) (syms dynsyms : List Elf.Symbol) (units : List
   let kept := units.map fun _ => false
   if gone.isEmpty then (ds, ps)
   else if ds.all id then (kept, ps ++ [.allDiscarded gone])
-  else if !(units.zip rs).any (fun (u, r) => r matches .ok false && localWitness syms u) then
+  else if !units.any (localWitness syms) then
     (kept, ps ++ [.discardUnwitnessed gone])
   else (ds, ps)
 
@@ -492,6 +495,7 @@ def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortBy (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
     if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
+    else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")
     else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
     else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order .text, .rodata, .data, .bss")
 

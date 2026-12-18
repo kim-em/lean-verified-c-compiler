@@ -2765,13 +2765,19 @@ MUTATIONS += [
     dict(id="img-discard-witness",
          what="discardsOf: a discard needs no kept unit's local anchor to witness that the local symbols were not stripped",
          file=IMGCHECK,
-         hunks=[("  else if !(units.zip rs).any (fun (u, r) => r matches .ok false && localWitness syms u) then\n", "  else if false then\n")],
+         hunks=[("  else if !units.any (localWitness syms) then\n", "  else if false then\n")],
          test=(IMGTESTS, "discards_unwitnessed")),
     dict(id="img-discard-listed",
          what="discardsOf: a refused link flags no discard, so the units it discarded whole are not listed",
          file=IMGCHECK,
          hunks=[("  if gone.isEmpty then (ds, ps)\n", "  if gone.isEmpty || !ps.isEmpty then (kept, ps)\n")],
          test=(IMGTESTS, "discards_listed_on_refusal")),
+    dict(id="img-discard-defined-only",
+         what="unitDiscarded: an undefined symbol of one of the unit's names counts as evidence that the unit was kept",
+         file=IMGCHECK,
+         hunks=[("    let ext (s : Elf.Symbol) : Bool := s.defined && s.isGlobal && u.defs.any (·.name == s.name)",
+                 "    let ext (s : Elf.Symbol) : Bool := s.isGlobal && u.defs.any (·.name == s.name)")],
+         test=(IMGTESTS, "discard_undefined_weak")),
 ]
 
 # PR 18's fifth review: direct branches resolved at their addresses, only

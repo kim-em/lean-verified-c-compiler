@@ -2051,7 +2051,9 @@ invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
 with the check's flags), recompiles each recorded unit from its source,
-and checks the image against those units. The records are never trusted
+and checks the image against those of them the link kept (a unit a
+`--gc-sections` link discarded whole is listed and not compared; *Units
+the link discarded* in docs/DRIVER.md). The records are never trusted
 for soundness: a unit is recompiled and the image must match it, and a
 record that the link put into the image but the pre-scan did not find
 fails the link, as does an input the link included (by its map) whose

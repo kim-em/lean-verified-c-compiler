@@ -637,6 +637,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               die (CUnit.staleMessage out d)
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie }
         let us := here ++ replayed.toList
+        -- The freestanding startup calls `main` with no arguments: only
+        -- `int main(void)` of a checked unit (PR 21's fifth review), decided
+        -- before any way out of the check (PR 61's third review).
+        if free then
+          if let some e := CLinkCheck.mainProblem (us.map (·.prog)) then die s!"lean-cc: {out}: {e}"
         -- The units the link discarded whole (`--gc-sections`; issue
         -- #244) are no part of the checked program: each is named, by its
         -- record, on standard output, and the check runs over the others.
@@ -652,6 +657,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         unless ps.isEmpty do
           die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map fun p => s!"  {p}"))
         let us := ((us.zip ds).filter (!·.2)).map (·.1)
+        -- No unit in the image (an archive of lean-cc's units of which the
+        -- link took no member): nothing is checked, which
+        -- `-fvcc-require-image-check` refuses (PR 61's first review).
         if us.isEmpty then
           if o.requireImageCheck then
             die s!"lean-cc: -fvcc-require-image-check: {out}: the link included none of the lean-cc units its inputs carry, so the linked-image check has no unit to check"

@@ -34,21 +34,24 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   local anchor at the local symbol); an anchor naming two symbols, or
   none, or a weak symbol of the unit, is refused;
 * `discard_kept`, `discard_whole`, `discard_partial`, `discard_defined`,
-  `discard_local_kept`, `discard_no_anchor` (`--gc-sections`, issue #244):
+  `discard_undefined_weak`, `discard_local_kept`, `discard_no_anchor`
+  (`--gc-sections`, issue #244):
   a unit whose anchors are all in the image is kept; one with none of
   its anchors and none of its symbols there is discarded whole (another
   file's local symbol of one of its external names is not its symbol);
   part of a unit kept, or a global, weak or dynamic symbol of one of its
   names, or a local symbol of one of its labels, with none of its anchors,
-  is refused; a piece without an anchor is left to `place`, and a unit
-  with no pieces is kept;
-* `discards_some`, `discards_unwitnessed`, `discards_no_symtab`,
+  is refused (an undefined weak symbol is no evidence); a piece without
+  an anchor is left to `place`, and a unit with no pieces is kept;
+* `discards_some`, `discards_unwitnessed`, `discards_partial_witness`,
+  `discards_no_symtab`,
   `discards_all`, `discards_listed_on_refusal`: a discard is established
-  only with a kept unit's local anchor in the image as a witness; an
+  only with a unit's local anchor in the image as a witness (a partly
+  kept unit's counts); an
   image without a symbol table discards nothing; a link whose units all
   seem discarded is refused; a refusal still flags the units discarded
   whole, so that they are listed;
-* `layout_why`, `layout_why_same_base`: the layout's diagnostic names the
+* `layout_why`, `layout_why_empty`, `layout_why_same_base`: the layout's diagnostic names the
   two pieces, their kinds, ranges and sections, and whether they overlap
   or are out of order, one failing pair per error at one address;
 * `model_linkedFrom_order`, `model_link_order` (PR 21's eighth review):
@@ -332,6 +335,9 @@ theorem place_weak_anchor : True := by
 
 /-! ### Units the link discarded (`--gc-sections`, issue #244) -/
 
+/-- A weak symbol. -/
+def symWeak (name : String) (v : Nat) : Elf.Symbol := { symAt name v with bind := 2, type := 1 }
+
 /-- What `unitDiscarded` says of `aux` with the image's symbols `syms` and
 dynamic symbols `dyn`. -/
 def auxDiscarded (syms : List Elf.Symbol) (dyn : List Elf.Symbol := []) : Except Problem Bool :=
@@ -363,6 +369,16 @@ theorem discard_defined : True := by
     | .error (.discardDefined "aux" "tally") => true | _ => false) true
   run_tac expectEq (match auxDiscarded [symAt "main" 0x401000] [symAt "tally" 0x403100] with
     | .error (.discardDefined "aux" "tally") => true | _ => false) true
+  run_tac expectEq (match auxDiscarded [symWeak "tally" 0x403100] with
+    | .error (.discardDefined "aux" "tally") => true | _ => false) true
+  run_tac expectEq (match auxDiscarded [symAt "main" 0x401000] [symWeak "tally" 0x403100] with
+    | .error (.discardDefined "aux" "tally") => true | _ => false) true
+  trivial
+
+/-- An undefined weak symbol of one of `aux`'s names (a reference, not a
+definition) is no evidence of `aux`. -/
+theorem discard_undefined_weak : True := by
+  run_tac expectEq (auxDiscarded [symAt "main" 0x401000] [{ symWeak "tally" 0 with shndx := 0 }]).toOption (some true)
   trivial
 
 /-- `aux` with a local object `aux.state` in its `.data` piece, besides
@@ -430,6 +446,14 @@ theorem discards_no_symtab : True := by
     | ([false, false], []) => true | _ => false) true
   trivial
 
+/-- `aux` kept in part, with its local `.data` anchor in the image, `bux`
+gone: the partial unit's local anchor witnesses the discard of `bux`,
+which is flagged (and listed), and the link refused for `aux`. -/
+theorem discards_partial_witness : True := by
+  run_tac expectEq (match discardsSay true [symLocal "aux_data" 0x403010] [ImageUnits.aux, bux] with
+    | ([false, true], [.discardPartial "aux" "aux_data" "aux"]) => true | _ => false) true
+  trivial
+
 /-- Every unit gone: none flagged, the link refused. -/
 theorem discards_all : True := by
   run_tac expectEq (match discardsSay true [symAt "main" 0x401000] [ImageUnits.aux, bux] with
@@ -462,6 +486,12 @@ theorem layout_why : True := by
     [.layout 0x401000 "a foreign .text piece [0x401000, 0x401010) (section .text) comes after a foreign .rodata piece [0x400000, 0x400008) (section .eh_frame), against the model's section order .text, .rodata, .data, .bss"]
   run_tac expectEq (linkProblems lwImage [lwText, lwOver] [.layout 0x401008]) <|
     [.layout 0x401008 "our .text piece [0x401008, 0x401018) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)"]
+  trivial
+
+/-- An empty piece whose base is inside the previous piece. -/
+theorem layout_why_empty : True := by
+  run_tac expectEq ((linkProblems lwImage [lwText, { lwOver with dirs := [] }] [.layout 0x401008]).map toString) <|
+    ["link: the piece at 0x401008 is out of the model's layout: our .text piece [0x401008, 0x401008) (section .text), empty, starts inside a foreign .text piece [0x401000, 0x401010) (section .text)"]
   trivial
 
 /-- Three pieces at one base: the two layout errors at it name the two

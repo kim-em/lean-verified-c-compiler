@@ -1016,7 +1016,9 @@ and the unit is compiled with the recorded tag rather than a fresh
 invocation is taken from memory and not replayed. Then the same
 `postLink` runs as for C compiled in the invocation: `CLinkCheck`
 across all the C units, `ifaceProblems`, the image check, and for
-`-nostdlib` the startup's call of `main`. The output is published only
+`-nostdlib` the startup's call of `main`; the image check and the startup
+check run over the units the link kept (*Units the link discarded*: a
+unit replayed but discarded whole is listed, not compared). The output is published only
 if the check passes. A link that included none of the recorded units (an
 archive of which it took no member), or whose units have no code or data
 (declarations alone, `CUnit.hasCheckedBytes`), checks nothing: it gets a
@@ -1107,7 +1109,10 @@ check, the image's symbol tables are read against each recorded unit
   named on standard output, by its record, one line each (a line break
   or backslash in a field is written `\n`, `\r` or `\\`):
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
-  compiled in CWD): ...`. **A discarded unit's record certifies
+  hash HASH, compiled in CWD): ...`, where `HASH` is the record's
+  FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
+  holds it (two compiles of one source with other `-D`s have one path,
+  tag and directory, and other hashes). **A discarded unit's record certifies
   nothing**: no theorem is about that unit in this image, and nothing of
   it is compared with the image. A consumer of a record
   (docs/LVCC-COMPILE.md) must check that its unit is not among them;
@@ -1119,14 +1124,18 @@ check, the image's symbol tables are read against each recorded unit
   established as discarded are still listed before the refusal.
 
 A discard is established only with a witness that the image's local
-symbols were not stripped: a kept unit one of whose anchors is a local
-symbol of the image (every C unit's `.text` anchor is). Without one (`ld
+symbols were not stripped: a unit one of whose anchors is a local symbol
+of the image (every C unit's `.text` anchor is; a unit the link kept
+part of counts, though it is refused). Without one (`ld
 -x` strips every local anchor), units that seem discarded are not, and
 the link is refused, as is one whose units all seem discarded (nothing
 would be compared with a model): by `--check-image=FILE`, and by the
-driver's own link, which then publishes nothing. Under `-nostdlib` the
-driver first requires a checked `main` (*The check after the link*),
-which such a link has not. An image without a symbol table is refused by
+driver's own link, which then publishes nothing, with or without
+`-fvcc-require-image-check`. Such a refusal names the units on standard
+error and lists none on standard output: none is established as
+discarded. Under `-nostdlib` the driver first requires a checked `int
+main(void)` among the units the link carries (*The check after the
+link*), before the discards are read. An image without a symbol table is refused by
 the reader, as before. The reading assumes the symbol tables are the
 linker's own: a link that edits them unit by unit (GNU ld's
 `--retain-symbols-file` keeping one unit's anchors and not another's) is
@@ -1134,8 +1143,9 @@ outside what the check defends against (*The threat model*); whatever
 it makes the check call discarded is foreign code to the model, of which
 no theorem says anything, as for an object whose note was removed
 (*Foreign code*). Units given with `--unit` or `--c-unit` are not read
-this way: each must be in the image, and nothing is listed, so a
-consumer of a record checks its unit with the records (no `--c-unit`).
+this way: every piece of each must be placed in the image (a unit of
+declarations alone has none), and nothing is listed. Only the check from
+the image's records lists discarded units.
 The check writes no machine-readable output; the lines on standard output
 are its listing of the discarded units.
 

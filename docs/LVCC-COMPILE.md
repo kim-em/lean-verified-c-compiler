@@ -358,9 +358,9 @@ user.
    records, no `--c-unit`, the units a `--gc-sections` link discarded
    whole are not among them: the check lists each by its record on
    standard output, and such a record certifies nothing, so the
-   consumer's unit must not be listed; with `--c-unit`, each given unit
-   must be in the image, and none is listed; docs/DRIVER.md, *Units the
-   link discarded*), and the
+   consumer's unit must not be listed; with `--c-unit`, every piece of
+   each given unit must be placed in the image, and nothing is listed;
+   docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
    shows its own agree; the image check does not read these records. It is a premise for a link outside that
