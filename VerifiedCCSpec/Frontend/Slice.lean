@@ -2116,16 +2116,10 @@ theorem strOk_of_stringsOk {p : Program} (h : stringsOk p = true) {i : Nat} {d :
   exact h.1 (d, i) (List.mk_mem_zipIdx_iff_getElem?.2 hd)
 
 theorem litOk_of_stringsOk {p : Program} (h : stringsOk p = true) {d : StringData}
-    (hd : d ∈ p.strings.toList) : litName d.symbol = true ∧ d.units.size < 2 ^ 32 := by
+    (hd : d ∈ p.strings.toList) : litOk d = true := by
   unfold stringsOk at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  have := h.2 d hd
-  simp only [litOk, Bool.and_eq_true, decide_eq_true_eq] at this
-  exact this
-
-theorem litName_of_stringsOk {p : Program} (h : stringsOk p = true) {d : StringData}
-    (hd : d ∈ p.strings.toList) : litName d.symbol = true :=
-  (litOk_of_stringsOk h hd).1
+  exact h.2 d hd
 
 /-- The unit's string literals are as the compiler emits them
 (`stringsOk`). -/

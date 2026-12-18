@@ -260,6 +260,14 @@ theorem names_fun {f : FunctionDecl} (hf : f ∈ Names.keptFunctions p) : (f.sym
 theorem names_glob {g : GlobalVar} (hg : g ∈ Names.keptGlobals p) : (g.symbol, g.loc) ∈ Names.names p :=
   List.mem_append_left _ (List.mem_flatMap.2 ⟨g, hg, List.mem_cons_self⟩)
 
+/-- A kept literal of a unit the intake accepts has the frontend's name
+(`Slice.litOk`). -/
+theorem litName_of_stringsOk {p : Ast.Program} (hS : Slice.stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) : Slice.litName d.symbol = true := by
+  have := Slice.litOk_of_stringsOk hS hd
+  simp only [Slice.litOk, Bool.and_eq_true] at this
+  exact this.1
+
 /-- A literal's name, as the intake checks it (`Slice.litName`). -/
 theorem litName_spec {s : String} (h : Slice.litName s = true) : LitName s := by
   unfold Slice.litName at h
@@ -289,7 +297,7 @@ theorem plain_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit
   · rw [(select_linearise q).1] at hy'
     rcases global_of_mem hu hy' with h | ⟨d, hd, rfl⟩
     · exact hy y hy' h
-    · exact .inr ⟨rfl, litName_spec (Slice.litName_of_stringsOk hS hd)⟩
+    · exact .inr ⟨rfl, litName_spec (litName_of_stringsOk hS hd)⟩
   · rw [(select_linearise q).2.1] at hd
     obtain ⟨f, hf, -, hc, -, hn'⟩ := decl_of_mem hu hd
     rw [RefOk, hn']
@@ -473,7 +481,9 @@ theorem lit_align (hS : Slice.stringsOk p = true) {d : StringData} (hd : d ∈ p
       (Lower.strGlobal Target.x86_64_linux d).size < 2 ^ 63 ∧
       ((d.units.map (DataItem.int (C.unitSize Target.x86_64_linux d.elem) ·)).toList.map DataItem.size).sum
         < 2 ^ 63 := by
-  have hn := (Slice.litOk_of_stringsOk hS hd).2
+  have hn : d.units.size < 2 ^ 32 := by
+    have := Slice.litOk_of_stringsOk hS hd
+    simp only [Slice.litOk, Bool.and_eq_true, decide_eq_true_eq] at this; exact this.2
   obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
   have hk := Slice.strOk_of_stringsOk hS hi
   simp only [Slice.strOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hk

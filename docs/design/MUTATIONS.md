@@ -4094,8 +4094,8 @@ tests/lean/IntakeTests).
 | `strx-range` | Frontend/Slice | strOk: a code unit may be out of its width's range | tests/lean/IntakeTests `string_unit_checked` | |
 | `strx-name-digits` | Frontend/Slice | litName: `.str.` followed by any characters | tests/lean/IntakeTests `string_unit_names` | |
 | `strx-name-empty` | Frontend/Slice | litName: `.str.` with no digit | tests/lean/IntakeTests `string_unit_names` | |
-| `strx-name-asked` | Frontend/Slice | litOk: the literal's name is not asked | `Slice.litOk_of_stringsOk` | `TotalUnit.plain_of` (the emitted label) |
-| `strx-size` | Frontend/Slice | litOk: a literal may have `2 ^ 32` code units or more | `Slice.litOk_of_stringsOk` | `TotalUnit.lit_align` (the object's size below `2 ^ 63`) |
+| `strx-name-asked` | Frontend/Slice | litOk: the literal's name is not asked | Proof/Emit/TotalUnit `litName_of_stringsOk` | `plain_of` (the emitted label is no other symbol's); not measured |
+| `strx-size` | Frontend/Slice | litOk: a literal may have `2 ^ 32` code units or more | Proof/Emit/TotalUnit `lit_align` (the object's size below `2 ^ 63`) | not measured |
 | `str-block-unit` | C/Program | Linked.strBlock: the unit is not compared (another unit's `.str.0`) | `str_per_unit` | |
 | `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
 | `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
@@ -4106,8 +4106,8 @@ The `strx-` mutations come from the PR that compiles literal
 expressions: each is a condition of `Slice.stringsOk` the emission
 proofs use (a literal's label is no other symbol's, its object within
 `NamesOk.align`). No test can hold a literal of `2 ^ 32` code units, so
-`strx-size` and `strx-name-asked` are rejected by the theorem that
-states the condition for those proofs.
+`strx-size` and `strx-name-asked` are rejected by the emission proofs
+that use the condition.
 
 `str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
 are per unit (each unit numbers its own `.str.N`), the volatility of an

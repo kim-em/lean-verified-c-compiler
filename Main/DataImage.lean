@@ -526,7 +526,7 @@ symbol (`.str.N`, `Slice.litName`). -/
 theorem lit_ne_of_nameOk {P : Ast.Program} {U : Lc.Unit} (hPU : lower P = .ok U) {sym : String}
     (hn : Proof.Emit.NameOk sym) : ∀ d ∈ P.strings.toList, d.symbol ≠ sym := by
   intro d hd e
-  obtain ⟨c, cs, hcs, -⟩ := Proof.Emit.litName_spec (Frontend.Slice.litName_of_stringsOk
+  obtain ⟨c, cs, hcs, -⟩ := Proof.Emit.litName_spec (Proof.Emit.litName_of_stringsOk
     (Proof.Lower.lower_strings hPU) hd)
   rw [e] at hcs
   exact hn.2.2.2.2 (by rw [hcs]; exact List.mem_cons_self)
