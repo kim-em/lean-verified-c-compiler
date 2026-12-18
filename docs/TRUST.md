@@ -268,8 +268,9 @@ is gone: *Totality's link conjunct*, below):
   `TotalOk.SymbolOk`; #245) and the program's `.file` table are not
   related to the model; the linked-image check compares, in the image, the visibility of
   the names our units define strongly and of those they make hidden with
-  the one our units give them
-  (*Symbol visibility* below).
+  the one our units give them, except, in a shared object, a default
+  definition of ours that the image has only as a local symbol, which has
+  no global entry to compare (*Symbol visibility* below).
 
   **Known imprecision of the sizes.** For some instructions GNU `as`
   emits another length than the asm library's encoder
@@ -1821,7 +1822,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the
   image); in a position-independent image, every hidden function a PIC
   unit defines with a local alias, called or not (where the unit calls
-  it, GCC calls it through `R_X86_64_PLT32` and GNU ld then localises
+  it and GCC emits the call, it is through `R_X86_64_PLT32` and GNU ld then localises
   it: `hiddenAliased`, conservative); and an unused system-header
   definition GCC at `-O0` may emit (the driver's root set, a
   conservative approximation of GCC's: a static function that is not

@@ -41,8 +41,9 @@ def formatName : String := "vcc-ast-record"
 /-- The record's format version: 3 since the visibility became a theorem
 input (`Opts.hiddenDefault`) and the note `vcc-unit-4` (#245); 2 since
 the profile names its edition (`config.profile.std`), which version 1's
-did not. The version is not a compatibility discriminator yet
-(greenfield): this lean-cc's version 3 also requires the PIC fields
+did not. A record of another version is refused (`checkWith`) before
+its fields are read; no older version is read compatibly (greenfield),
+and this lean-cc's version 3 also requires the PIC fields
 (`config.codegen.pic`, `source.pic`). -/
 def formatVersion : Nat := 3
 

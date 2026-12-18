@@ -3777,7 +3777,7 @@ for f in -g -fno-omit-frame-pointer -fvisibility=protected -fasynchronous-unwind
 done
 for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3 -fvisibility=hidden; do
   rm -f "$out/cg.o"
-  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f accepted with C input" || fail "compile: $f with C input"
 done
 "$cc" -nostdlib -pie "$s1/accept/control.c" -o "$out/pie" 2>"$out/s1.err" && fail "link: -nostdlib -pie must be refused" \
   || { grep -q "'-pie' is not supported: a freestanding link" "$out/s1.err" && pass "link: -nostdlib -pie refused" || fail "link: -pie: $(head -3 "$out/s1.err")"; }
@@ -4020,6 +4020,9 @@ passes=$((passes + $(grep -c '^PASS ' "$out/visibility.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/visibility.log")))
 if [ "$vrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/visibility.log"; then
   fail "visibility tests exited $vrc: $(tail -3 "$out/visibility.log")"; fi
+# The area has no skip path: a run with no result is a failure (round 15).
+if ! grep -qE '^(PASS|FAIL) ' "$out/visibility.log"; then
+  fail "visibility tests reported no result: $(tail -3 "$out/visibility.log")"; fi
 fi # visibility
 
 if area emit; then

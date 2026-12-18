@@ -246,8 +246,9 @@ definition's visibility could differ: the unit is refused,
 conservatively, also when the unit's kept code refers to the symbol too
 (a kept use can be one emission discards, `(void)&x`, `pruned-d.c`).
 Workaround: include a header without the definition, or remove its
-reference to the symbol. If the definition is `static inline` and no
-definition GCC emits reaches it, removing the declaration's attribute
+reference to the symbol. If the definition is `static inline`, every
+other declaration of it precedes the definition in the same file, and
+no definition GCC emits reaches it, removing the declaration's attribute
 also works. Otherwise the reference is refused by the next entry.
 
 **Refused: an external reference in an unused system-header definition
@@ -271,8 +272,8 @@ this unit or another unit, while lean-cc's image keeps it
 `GLOBAL HIDDEN`. Under a pragma that optimises the definition
 (`#pragma GCC optimize`), GCC can also call a name the source does not
 write (`printf_unlocked` lowered to `puts_unlocked`). Refused
-conservatively. A `static inline` definition that no such definition
-reaches is still pruned and accepted, because GCC does not emit it
+conservatively. A `static inline` definition with no declaration after
+it that no such definition reaches is still pruned and accepted, because GCC does not emit it
 unused. The driver refuses `-fkeep-inline-functions`, which would make
 GCC emit it. `-fkeep-static-functions` keeps only the static functions
 that are not inline, which the check counts as emitted at every
@@ -284,7 +285,8 @@ slice checks the assembly of kept bodies only. Workaround: include a
 header without the definition, or remove the path from the emitted
 definition to the reference, or the reference itself. A function that
 is not inline and that nothing emitted refers to can instead be declared
-`static inline`.
+`static inline`, at its definition or at a declaration before it, with
+any later prototype moved before the definition or removed.
 
 **Refused: hidden visibility on a library or reserved name** (#245,
 `ImageCheck.libraryName`, rounds 9 and 10 of PR #469 and the ruling
@@ -308,9 +310,9 @@ before its round 11). The names are:
 - the names C17 7.1.3p1 reserves for every use (`reservedName`): a
   leading `__`, or `_` and an uppercase letter (`__stack_chk_fail`,
   libgcc's helpers, `_GLOBAL_OFFSET_TABLE_`). Other names of `_` and a
-  lowercase letter are allowed (`_lean_main`, #243), and so are the
-  prefixes of C17 7.31's future library directions (`total`, `string`),
-  whose names GCC does not call.
+  lowercase letter are allowed (`_lean_main`, #243), and so, in
+  lean-cc, are names matching C17 7.31's future library directions
+  (`total`, `string`), which GCC does not call.
 
 The lists are conservative, not GCC's complete set of library builtins.
 GCC can discard a call the source writes and lower a loop to a call of
@@ -330,19 +332,22 @@ So lean-cc refuses:
 - in the image check, any such name our units make hidden
   (`hiddenCallTarget`).
 
-Workaround: rename the symbol, or leave it default (`visibility("default")`
-on its definition, or its unit without `-fvisibility=hidden`).
+Workaround: rename the symbol, or leave it default: remove every
+explicit hidden attribute on it, a declaration's included, in every
+unit, and give its definition `visibility("default")` or compile that
+unit without `-fvisibility=hidden`.
 
 **Refused in a position-independent image: a hidden function a PIC unit
 defines with a local alias** (#245, `ImageCheck.hiddenAliased`, round
 10 of PR #469). Under `-fpic` or `-fPIC` lean-cc gives each external
 function it defines a local alias, which the unit's own calls bind to;
-GCC calls the function through an `R_X86_64_PLT32` relocation, and in a
+GCC calls the function, where it emits the call, through an `R_X86_64_PLT32` relocation, and in a
 PIE GNU ld makes such a hidden definition local (`LOCAL DEFAULT`), where
 lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses every
 hidden function with a local alias in a position-independent image
 (`ET_DYN`), conservatively, whether or not a unit calls it (an uncalled
-one, `main` included, is `GLOBAL HIDDEN` in GCC's PIE too); without PIE both keep it `GLOBAL HIDDEN` and the link is
+one, `main` included, is `GLOBAL HIDDEN` in GCC's PIE too, unless
+something else localises it, `--export-dynamic` say); without PIE both keep it `GLOBAL HIDDEN` and the link is
 checked (tests/visibility's `picinner.c`). Workaround: link with
 `-no-pie`.
 

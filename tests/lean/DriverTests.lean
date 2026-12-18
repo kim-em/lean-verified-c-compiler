@@ -1886,6 +1886,10 @@ theorem visibility_attr_guard : True := by
   run_tac (expectEq (visC23Srcs.map fun src =>
       (VisAttr.visAttrsIn { std := .c23, gnu := false } "test.c" src).map (·.line))
     [[2], [1, 2, 3], [], [], [1, 2], [1, 2, 3], [4], [], [1, 2, 3]])
+  -- Round 15: the concatenated spelling is `hidden` (C17 5.1.1.2p1,
+  -- phase 6): with an ordinary hidden, no conflict.
+  run_tac (expectEq (visAttrLines
+    "__attribute__((visibility(\"hidden\"))) int v;\nint w;\n__attribute__((__visibility__(\"hid\" \"den\"))) int v;") [])
   trivial
 
 /-- A unit as a `Linked` program may give it (the frontend refuses the
@@ -3051,8 +3055,9 @@ hidden function declaration referred to only by an unused definition of
 a system header (a function's body, an object's initialiser) is refused,
 since GCC at `-O0` emits the definition and its hidden undefined symbol
 (`Driver.prunedHiddenRef`), also when `main` refers to it too (round
-10); not hidden, or referred to by no pruned definition, it is accepted;
-and any external reference of a pruned definition GCC emits (round 11). A hidden declaration of a name GCC may call on its own
+10); not hidden, or referred to by no pruned definition, it passes that
+check; and any external reference of a pruned definition GCC emits,
+hidden or not, is refused next (`Driver.prunedEmittedRef`, round 11). A hidden declaration of a name GCC may call on its own
 (`memset`, a reserved `__` name) is refused (`Driver.hiddenCallTarget`);
 the same name without the attribute is accepted. -/
 theorem visibility_pruned_ref : True := by
@@ -3089,6 +3094,14 @@ theorem visibility_pruned_ref : True := by
     "int hf(void);\nstatic inline int dead(void) { static int (*p)(void) = hf; return p(); }" "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake
     "int hf(void);\nstatic int dead(void) { static int (*p)(void) = hf; return p(); }" "0") "emitted"
+  -- Round 15: the ownership edge alone (the owner never names its
+  -- static; GCC 11 at -O0 emits `p.0` with `.quad hf`), and the mirror of
+  -- the early-inline case, an inline declaration before a plain `static`
+  -- definition (GCC emits neither `dead` nor its call).
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic int dead(void) { static int (*p)(void) = hf; return 0; }" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "int hf(void);\nstatic inline int dead(void);\nstatic int dead(void) { return hf(); }" "0") "ok"
   -- An internal function with a library name and an ignored hidden
   -- attribute is not refused by name.
   run_tac do expectEq (← hiddenHeaderIntake

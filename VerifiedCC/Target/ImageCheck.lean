@@ -277,13 +277,15 @@ inductive Problem where
   makes hidden is a function that unit defines with a local alias
   (`aliasedNames`: a `-fpic` or `-fPIC` compile, docs/design/CODE-MODELS.md,
   D1), through which the unit's own calls bind: where the unit calls
-  it, GCC calls it through an `R_X86_64_PLT32` relocation instead,
+  it and GCC emits the call (an optimised compile may inline it away),
+  GCC calls it through an `R_X86_64_PLT32` relocation instead,
   which makes GNU ld localise the hidden definition in a PIE, so the
   linked visibility would differ from GCC's (round 10 of PR #469).
   Refused conservatively for every such function, called or not (the
   alias is placed before every external function definition of a PIC
   unit, `main` included; an uncalled one is `GLOBAL HIDDEN` in GCC's PIE
-  too): a restriction, link with `-no-pie`. -/
+  too, unless something else localises it, `--export-dynamic` say,
+  `hiddenLocalized`): a restriction, link with `-no-pie`. -/
   | hiddenAliased (name : Label)
   /-- A name one of our units makes hidden is defined in the image by a
   local symbol only: the linker made the hidden definition local in the

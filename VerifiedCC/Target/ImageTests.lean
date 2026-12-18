@@ -610,6 +610,23 @@ def auxVis (v : Nat) : List Elf.Symbol :=
   [{ symAt "aux" 0x401020 with other := v }, symLocal "aux_data" 0x403010,
     { symAt "tally" 0x403010 with bind := 2, type := 1 }]
 
+/-- `ImageUnits.aux` with its function `aux` renamed `memcpy`. -/
+def memUnit : CompiledUnit :=
+  { ImageUnits.aux with
+    name := "mem"
+    pieces := ImageUnits.aux.pieces.map fun p =>
+      { p with dirs := p.dirs.map fun d => if d.directive == .label "aux" then ⟨.label "memcpy", 0⟩ else d }
+    defs := ImageUnits.aux.defs.map fun d => if d.name == "aux" then { d with name := "memcpy" } else d }
+
+/-- `auxVis v` with `aux` renamed `memcpy`. -/
+def memVis (v : Nat) : List Elf.Symbol :=
+  (auxVis v).map fun s => if s.name == "aux" then { s with name := "memcpy" } else s
+
+def memPlaced (syms : List Elf.Symbol) : List Component :=
+  match place placeSecs syms memUnit with
+  | .ok c => [c]
+  | .error _ => []
+
 /-- `aux`'s label preceded by a local alias label. -/
 def aliasDir (d : SDir) : List SDir :=
   match d.directive with
@@ -672,6 +689,13 @@ theorem visibility_checked : True := by
       [{ ImageUnits.aux with hidden := ["memset"] }] (auxPlaced (auxVis 0))) [.hiddenCallTarget "memset"])
   run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["__divti3"] }] (auxPlaced (auxVis 0)))
     [.hiddenCallTarget "__divti3"])
+  -- Round 15: on a definition of ours named `memcpy`, default is
+  -- accepted and hidden refused; a default `memcpy` of no unit of ours
+  -- is not compared at all.
+  run_tac (expectEq (visProblems (memVis 0) [memUnit] (memPlaced (memVis 0))) [])
+  run_tac (expectEq (memPlaced (memVis 0)).length 1)
+  run_tac (expectEq (visProblems (memVis 2) [{ memUnit with hidden := ["memcpy"] }] (memPlaced (memVis 2)))
+    [.hiddenCallTarget "memcpy"])
   run_tac (expectEq (visProblems ({ symAt "memcpy" 0x401100 with other := 0 } :: auxVis 0)
       [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
   run_tac (expectEq (libraryName "__aux", libraryName "memmove", libraryName "aux", libraryName "memsetx", libraryName "Memset")
@@ -697,7 +721,7 @@ theorem visibility_checked : True := by
     libraryName "puts_unlocked") (true, true, true, true, true, true))
   -- C17 7.1.3p1's names reserved for every use: a leading __, or _ and
   -- an uppercase letter; _ and a lowercase letter is allowed (_lean_main,
-  -- #243), and so are the future directions' prefixes (total, string).
+  -- #243), and so are names matching the future directions (total, string).
   run_tac (expectEq (reservedName "__udivti3", reservedName "__x", reservedName "_GLOBAL_OFFSET_TABLE_",
     reservedName "_Exit", reservedName "_A") (true, true, true, true, true))
   run_tac (expectEq (reservedName "_lean_main", reservedName "_a", reservedName "_", reservedName "_9",

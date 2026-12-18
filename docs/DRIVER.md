@@ -395,7 +395,7 @@ hidden under `-fvisibility=hidden` (every external definition without a
 stays local and default) or a `visibility("hidden")` attribute (also on
 a declaration, whose undefined symbol is then hidden when the emitted
 code or data refers to it; issue #245). A link outside the check's
-scope (`-static`, `-z lazy`: the unchecked-link note) has no visibility
+scope (a hosted `-static`, or an effective `-z lazy`: the unchecked-link note) has no visibility
 check either, and its symbols' final binding or visibility can differ
 from GCC's (#569). A checked link of hidden code
 needs every hidden definition `GLOBAL HIDDEN` in `.symtab`; the check
@@ -510,7 +510,7 @@ otherwise `lean-cc` fails listing every problem:
   not model TLS set-up, can pass such a link.
 
 Only a link the user asks to be outside the check's scope is not
-checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it
+checked (`Driver.uncheckedReason`): their hosted `-static` (a static glibc; it
 also overrides `-pie`, as in GCC) or `-z lazy` (`-Wl,-z,lazy`,
 `-Xlinker`), which win over the driver's flags. Each is decided on the
 effective options, in link order: the last of the linker's `-z lazy` and
@@ -577,7 +577,9 @@ the unit records takes each unit's own from its note): a unit compiled with `-DV
 another with `-fPIE`, say) can still be given together under one
 common set where it gives the image's code (a same-unit alias call and
 an ordinary call can link alike), which checks the image's agreement
-with that set; replaying each unit with its own recorded options is
+with that set (for visibility, except a default definition a shared
+object has only as a local symbol, which is not compared: *Symbol
+visibility* in docs/TRUST.md); replaying each unit with its own recorded options is
 the record-only check (`--check-image=FILE` with no `--c-unit`).
 Without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them (#187's

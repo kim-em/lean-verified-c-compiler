@@ -255,7 +255,7 @@ with assembly is refused whatever it names, because the references of
 an `asm` template are not C references. In a
 position-independent image, every hidden function a PIC unit defines
 with a local alias is refused, called or not (`hiddenAliased`): where
-the unit calls it, GCC calls it through `R_X86_64_PLT32`, which makes
+the unit calls it and GCC emits the call, it is through `R_X86_64_PLT32`, which makes
 GNU ld localise it.
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility

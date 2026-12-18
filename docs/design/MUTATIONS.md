@@ -6252,7 +6252,9 @@ The source admits the `default` and `hidden` visibilities
 (`SymbolAttrs.visOnly`, `Slice.checkAttrs`), and the linked-image check
 compares the visibility our units give each of our symbols with the
 image's (`visProblems`, from `st_other`) for the checked set: the names
-our units define strongly, and those they make hidden.
+our units define strongly, and those they make hidden (in a shared
+object, a default definition the image has only as a local symbol has
+no global entry and is not compared).
 `C.Linked.WF.visDef` is a proposition and `CLinkCheck.visDefB` its
 decision, proved sound against it (`visDefB_sound`, in
 `CLinkCheck.wfCore_sound`). The two sides behave differently under
