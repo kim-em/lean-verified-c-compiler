@@ -95,7 +95,7 @@ def plAt (m : Mem) (pl : BlockId → Nat) (X : Nat) : BlockId → Nat := fun b =
 theorem consistent_allocAt {m : Mem} {pl : BlockId → Nat} {X N : Nat} {size align : Nat} {vr : List (Nat × Nat)}
     {k : BlockKind} {o : Owner} {rl : Bool} (hc : Consistent m pl) (hf : Mem.Fresh m) (hcl : Clocked m)
     (hbl : Below m pl X) (hcons : ConsBelow m N) (hN : N ≤ m.next) (hX : X % align = 0) (hX0 : 0 < X)
-    (hfit : X + size ≤ addrBound) :
+    (hfit : align + size ≤ addrBound) :
     Consistent (m.alloc size align vr k o rl).1 (plAt m pl X) ∧ Below (m.alloc size align vr k o rl).1 (plAt m pl X) (X + size) := by
   refine ⟨TrackerTheorems.Place.alloc_consistent_at hc hf hX hX0 hfit (fun b blk hb ho => ?_) (fun c hcm x => ?_), ?_⟩
   · rcases ho with hd | ⟨d, hd, hlt⟩

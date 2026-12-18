@@ -69,19 +69,19 @@ theorem entry_cell (hT : L.target = Target.x86_64_linux) {v : Int} (h0 : -2 ^ 31
   rw [entryMem, cellVal_storeMem' (entry_cellAt hT), wrapInt_signed (by simpa using h0) (by simpa using h1) (by decide)]
 
 /-- The entry memory is placed with the parameter at `X`. -/
-theorem entry_consistent (hp : Pre u bf N m pl X) (hfit : X + 4 ≤ addrBound) (v : Int) :
+theorem entry_consistent (hp : Pre u bf N m pl X) (v : Int) :
     Consistent (entryMem L u m v) (plAt m pl X) ∧ Below (entryMem L u m v) (plAt m pl X) (X + 4) := by
   obtain ⟨hc, hb⟩ := consistent_allocAt (size := 4) (align := fibParam.var.align)
     (vr := volRanges L.target (L.comps (Act.start u fibDecl fibBody).unit) 4 fibParam.var.type)
     (k := localKind fibParam.var.type) (o := .unit) (rl := false)
     hp.cons hp.fresh hp.clocked hp.below hp.consBelow hp.hN
-    (by rw [fibParam_align]; have := hp.align; omega) hp.pos hfit
+    (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)
   exact ⟨consistent_storeMem hc _ _ _, below_storeMem hb _ _ _⟩
 
-theorem entry_alloc_consistent (hp : Pre u bf N m pl X) (hfit : X + 4 ≤ addrBound) :
+theorem entry_alloc_consistent (hp : Pre u bf N m pl X) :
     ∃ pl', Consistent (paramAlloc L (Act.start u fibDecl fibBody) m fibParam 4).1 pl' :=
   ⟨_, (consistent_allocAt (size := 4) (o := .unit) (rl := false) hp.cons hp.fresh hp.clocked hp.below hp.consBelow
-    hp.hN (by rw [fibParam_align]; have := hp.align; omega) hp.pos hfit).1⟩
+    hp.hN (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)).1⟩
 end
 
 end TrackerTheorems.Fib

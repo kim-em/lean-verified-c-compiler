@@ -121,7 +121,7 @@ theorem bindParams_fib_inv (hT : L.target = Target.x86_64_linux) {m : Mem} {v : 
 placed at the next stack slot. -/
 theorem callStep_exists (hL : Link L u bf N) {E : EnvSpec} {log : List Event} {r x e' : RExpr} {c : ExprCont}
     {k : Cont} {b : BlockId} {stk : List Frame} {m : Mem} {pl : BlockId → Nat} {Y : Nat}
-    (hp : Pre u bf N m pl Y) (hfit : Y + 4 ≤ addrBound) {j : Nat} {ls : List SrcPos} {fpa : Footprint}
+    (hp : Pre u bf N m pl Y) {j : Nat} {ls : List SrcPos} {fpa : Footprint}
     (hjn : j ≤ n) (hn : n < 63) (hfa : Reads fpa) (hplug : Plug r (readyCall bf n fnT pT j ls fpa) x e') :
     ∃ s, CallStep L E log r c k (actOf u b) stk m none s := by
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hplug (.hole ([[], fpa].flatten))
@@ -130,7 +130,7 @@ theorem callStep_exists (hL : Link L u bf N) {E : EnvSpec} {log : List Event} {r
   have h1 : (n : Int) - j < 2 ^ 31 := by omega
   refine ⟨_, .internal hp' rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl hL.compat
     (.cons (.inl hL.argCompat) .nil) (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
-    (bindParams_fib hL.target h0 h1 (entry_alloc_consistent hp hfit))⟩
+    (bindParams_fib hL.target h0 h1 (entry_alloc_consistent hp))⟩
 end
 
 /-! ### The body -/
@@ -139,23 +139,20 @@ section
 variable {L : Linked} {u bf N : Nat}
 
 /-- **`fib`'s body returns `fib n`**: from a call in a memory `m` placed
-by `pl` with its live blocks below the stack slot `X`, with room for
-`n + 1` slots of 16 bytes, every execution of the body returns `fib n`
+by `pl` with its live blocks below the stack slot `X`, every execution of the body returns `fib n`
 (`Post`). -/
 theorem body_spec (hL : Link L u bf N) (E : EnvSpec) (log : List Event) (n : Nat) (hn : n < 63) :
     ∀ (m : Mem) (pl : BlockId → Nat) (X : Nat) (stk : List Frame), Pre u bf N m pl X →
-      X + 16 * (n + 1) ≤ addrBound →
       Exec L E log (Post L u m pl X n stk)
         (.stmt fibBody.body (.endBlock [m.next] .stop) (actOf u m.next) stk (entryMem L u m n)) := by
   induction n using Nat.strongRecOn with
   | _ n ih =>
-  intro m pl X stk hp hroom
+  intro m pl X stk hp
   have hT := hL.target
   obtain ⟨fnT, pT, l, ls₁, ls₂, he⟩ := fibE_shape'
   rw [fibBody_body]
   refine exec_block_nil (exec_nullSeq (only_retSome.exec ?_))
   rw [he]
-  have hfit : X + 4 ≤ addrBound := by omega
   -- A ready call has a step.
   have hcs : ∀ m' r, Inv L u m pl X n m' ∧ FibS L u m.next bf n fnT pT ls₁ ls₂ l m' r →
       ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
@@ -166,8 +163,8 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) (log : List Event) (n : Nat
     have hpre := Inv.pre hp hi.1 hcons hbel
     obtain ⟨h2, fp, k, k', -, hk, rfl, rfl, hpk⟩ := hf.call_pos hplug
     rcases hk.call_pos hT hc hn hpk hkd with ⟨k₂, fpa, hfa, -, rfl, rfl, he'⟩ | ⟨k₁, fpa, hfa, -, rfl, rfl, he'⟩
-    · cases he'; exact callStep_exists hL hpre (by omega) (by omega) hn hfa hplug
-    · cases he'; exact callStep_exists hL hpre (by omega) (by omega) hn hfa hplug
+    · cases he'; exact callStep_exists hL hpre (by omega) hn hfa hplug
+    · cases he'; exact callStep_exists hL hpre (by omega) hn hfa hplug
   have key : ∀ m' r, Inv L u m pl X n m' ∧ FibS L u m.next bf n fnT pT ls₁ ls₂ l m' r →
       Exec L E log (fun s => ∃ m', s = .ret (.int (fib n)) (retK m.next) (actOf u m.next) stk m' ∧
         Inv L u m pl X n m') (.expr r .ret (retK m.next) (actOf u m.next) stk m') := by
@@ -225,7 +222,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) (log : List Event) (n : Nat
         obtain ⟨rfl, rfl, rfl⟩ := bindParams_fib_inv hT (by omega) (by omega) hbind
         have hcast : (((n - 1 : Nat) : Int)) = (n : Int) - 1 := by omega
         rw [← hcast]
-        refine (ih (n - 1) (by omega) (by omega) m' pl' (X + 16) _ hpre (by omega)).bind ?_
+        refine (ih (n - 1) (by omega) (by omega) m' pl' (X + 16) _ hpre).bind ?_
         rintro s ⟨m₂, rfl, hk₂', pl₂, hc₂, hag₂⟩
         refine exec_retInternal (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
           ⟨_, _, .seqd (.kid (i := 0) rfl .here)⟩ ?_
@@ -254,7 +251,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) (log : List Event) (n : Nat
         obtain ⟨rfl, rfl, rfl⟩ := bindParams_fib_inv hT (by omega) (by omega) hbind
         have hcast : (((n - 2 : Nat) : Int)) = (n : Int) - 2 := by omega
         rw [← hcast]
-        refine (ih (n - 2) (by omega) (by omega) m' pl' (X + 16) _ hpre (by omega)).bind ?_
+        refine (ih (n - 2) (by omega) (by omega) m' pl' (X + 16) _ hpre).bind ?_
         rintro s ⟨m₂, rfl, hk₂', pl₂, hc₂, hag₂⟩
         refine exec_retInternal (by simp [Passable, Val.Indet]) (fibDecl_noreturn L)
           ⟨_, _, .seqd (.kid (i := 1) rfl .here)⟩ ?_
@@ -274,7 +271,7 @@ theorem body_spec (hL : Link L u bf N) (E : EnvSpec) (log : List Event) (n : Nat
           · rw [hag₂ b (by bomega)]; simp [plAt, show b ≠ m'.next by bomega]
           · rw [hag₂ b (by bomega)]; simp only [plAt, show b ≠ m'.next by bomega, ↓reduceIte]; exact hag b hb
           · simp [μ, μl]
-  have hc₀ := entry_consistent (L := L) hp hfit n
+  have hc₀ := entry_consistent (L := L) hp n
   refine (key _ _ ⟨⟨Keeps.refl (entry_fresh hp.fresh _), plAt m pl X, hc₀.1, below_mono hc₀.2 (by omega),
     fun b _ => rfl⟩, .src⟩).mono ?_
   rintro s ⟨m', rfl, hk, pl', hc, -, hag⟩

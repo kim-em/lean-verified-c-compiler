@@ -24,7 +24,7 @@ def Overlaps (m : Mem) (blk : Block) : Prop :=
 
 theorem alloc_consistent_at {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
     (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
-    {o : Owner} {rl : Bool} {X : Nat} (hX : X % align = 0) (hX0 : 0 < X) (hfit : X + size ≤ addrBound)
+    {o : Owner} {rl : Bool} {X : Nat} (hX : X % align = 0) (hX0 : 0 < X) (hfit : align + size ≤ addrBound)
     (hclear : ∀ b blk, m.blocks b = some blk → Overlaps m blk → X + size ≤ pl b ∨ pl b + blk.size ≤ X)
     (hcon : ∀ c ∈ m.constraints, ∀ x, locOf (fun b => if b = m.next then x else pl b) c.p = locOf pl c.p ∧
       locOf (fun b => if b = m.next then x else pl b) c.q = locOf pl c.q) :
@@ -37,8 +37,7 @@ theorem alloc_consistent_at {m : Mem} {pl : BlockId → Nat} (hc : Consistent m 
     · subst e; simp only [↓reduceIte, Option.some.injEq] at h; subst h
       simp only [↓reduceIte]
       have hal : 0 < align := Nat.pos_of_ne_zero fun h => by rw [h, Nat.mod_zero] at hX; omega
-      have hle : align ≤ X := Nat.le_of_dvd hX0 (Nat.dvd_of_mod_eq_zero hX)
-      refine ⟨hX, hX0, ⟨hal, show align + size ≤ addrBound by omega, fun a ha => nomatch ha⟩, fun a ha => nomatch ha⟩
+      refine ⟨hX, hX0, ⟨hal, hfit, fun a ha => nomatch ha⟩, fun a ha => nomatch ha⟩
     · simp only [e, ↓reduceIte] at h ⊢; exact hc.1 b blk h
   · simp only [Mem.alloc, Mem.update] at h h'
     by_cases e : b = m.next
