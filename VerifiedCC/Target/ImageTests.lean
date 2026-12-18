@@ -1650,6 +1650,28 @@ theorem arity_checked : True := by
   run_tac expectEq (arityProblems getProtos [⟨"other", 3⟩]) []
   trivial
 
+/-- `checkFile` reports the arity problems of the contracts against the
+prototypes it is given, whether or not it is given the interface
+(#558's second review: `protos` without `iface`). -/
+theorem checkFile_arity {b : ByteArray} {listing : String} {units : List CompiledUnit} {foreign : List ForeignFn}
+    {envRet : Label} {start : Option Label} {protos : List (Label × Nat)} {f : Elf.File} {R : RawImage}
+    {ps : List Problem} {L : Linked} (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units foreign envRet = .ok (ps, L)) {p : Problem} (hp : p ∈ arityProblems protos foreign) :
+    p ∈ checkFile b listing units foreign envRet start none protos := by
+  simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm, List.mem_append]
+  simp [hp]
+
+/-- With `get:1` against `int get(void)`, the arity problem is among
+`checkFile`'s without the interface. -/
+theorem checkFile_arity_get {b : ByteArray} {listing : String} {units : List CompiledUnit} {envRet : Label}
+    {start : Option Label} {f : Elf.File} {R : RawImage} {ps : List Problem} {L : Linked}
+    (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units [⟨"get", 1⟩] envRet = .ok (ps, L)) :
+    Problem.arity "get" 1 0 ∈ checkFile b listing units [⟨"get", 1⟩] envRet start none getProtos :=
+  checkFile_arity hf hR hm (by
+    rw [show arityProblems getProtos [⟨"get", 1⟩] = [.arity "get" 1 0] from rfl]
+    exact List.mem_singleton_self _)
+
 /-- Issue #116: `checkFile` runs the link model with a merge sort
 (`modelFast`, `foreignPiecesFast`, `sortByFast`) and the boundary's, the
 exports' and the dynamic loader's checks with the labels' map
@@ -1687,10 +1709,14 @@ theorem image_fast_sort : True := by
     -- The interface's fit uses the map's addresses (#558's first review:
     -- `declsFit` (e) resolves every label our pieces mention).
     expectEq ([``addrOfMap, ``ifaceProblems].map c.contains) [true, true]
-    for n in [``ifaceProblems, ``declsFitWith] do
+    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
       expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit].map v.getUsedConstants.contains)
         (n, [false, false, false])
+    -- Clause (c) is checked in one pass over the pieces (`declsFitFast`,
+    -- `funFits`), not by a search of them per name (#558's second review).
+    let some v := (← Lean.getConstInfo ``ifaceProblems).value? | Lean.throwError "no value"
+    expectEq ([``declsFitFast, ``funFits, ``declsFitWith].map v.getUsedConstants.contains) [true, true, false]
     -- The fast sort is the merge sort, not the insertion sort.
     let some v := (← Lean.getConstInfo ``sortByFast).value? | Lean.throwError "no value"
     expectEq ([``List.mergeSort, ``Link.sortBy].map v.getUsedConstants.contains) [true, false]

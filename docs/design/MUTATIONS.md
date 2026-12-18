@@ -6550,6 +6550,6 @@ each killed by the named test.
 | `m4vb-ordinary-touch` | Target/X64/Open | Step.exec: an instruction's data accesses are not in its event (a volatile access is silent) | Target/OpenVolTests `exec_lists_accesses` | not measured |
 | `m4vb-fault-touch` | Target/X64/Open | Step.guard: the accesses before a stack fault are not in its event | Target/OpenVolTests `fault_lists_accesses` | not measured |
 | `img-arity-zero` | Target/ImageCheck | arityProblems: a declaration of no arguments is refused even when the prototype has none (the proof arityProblems_nil rejects the weakening direction) | Target/ImageTests `arity_checked` | not measured |
-| `img-arity-ignored` | Target/ImageCheck | ifaceProblems: the declared arities are not compared with the prototypes | Target/ImageTests `arity_checked` | not measured |
+| `img-arity-ignored` | Target/ImageCheck | checkFile: the declared arities are not compared with the prototypes (retargeted in #558's second review: the comparison moved from `ifaceProblems` to `checkFile`, which runs it with or without the interface) | Target/ImageTests `checkFile_arity` | not measured |
 | `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | not measured |
 | `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 long double has an ABI format (an SSE slot) | Target/OpenFloatTests `abiFmt_ldouble_ldbl64` | not measured |

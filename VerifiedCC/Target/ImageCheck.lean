@@ -1892,6 +1892,89 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
 theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F :=
   rfl
 
+/-- The labels of foreign `.text` pieces whose address (`addr`) lies in
+the piece that labels them: the labels clause (c) of `declsFit` admits a
+function at, computed with one pass over the pieces. -/
+def textFunLabels (addr : Label → Option Nat) (L : Linked) : List Label :=
+  L.pieces.flatMap fun p => if p.foreign && p.kind == .text then
+    p.labels.filter fun g => match addr g with
+      | some a => decide (p.base ≤ a) && decide (a < p.hi)
+      | none => false
+  else []
+
+/-- Clause (c) of `declsFit` for one name, with the labels of foreign code
+(`textFunLabels`) and the names of the function symbols as sets, so that
+the check scans the pieces and the symbol table once, not once per name
+(#558's second review). -/
+def funFits (addr : Label → Option Nat) (tl fs : Std.HashSet Label) (g : Label) : Bool :=
+  (addr g).isSome && tl.contains g && fs.contains g
+
+theorem funFits_eq (addr : Label → Option Nat) (L : Linked) (g : Label) :
+    funFits addr (Std.HashSet.ofList (textFunLabels addr L)) (Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))) g =
+      match addr g with
+      | some a =>
+        L.pieces.any (fun p => p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a) &&
+          decide (a < p.hi)) &&
+        L.symbols.any fun d => d.name == g && d.func
+      | none => false := by
+  unfold funFits textFunLabels
+  rw [Std.HashSet.contains_ofList, Std.HashSet.contains_ofList]
+  cases ha : addr g with
+  | none => simp
+  | some a =>
+    simp only [Option.isSome_some, Bool.true_and]
+    congr 1
+    · apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_flatMap, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+        beq_iff_eq]
+      constructor
+      · rintro ⟨p, hp, hg⟩
+        split at hg
+        · rename_i hc
+          try simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          rw [List.mem_filter, ha] at hg
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+          exact ⟨p, hp, ⟨⟨⟨hc.1, hc.2⟩, by simpa using hg.1⟩, hg.2.1⟩, hg.2.2⟩
+        · simp at hg
+      · rintro ⟨p, hp, ⟨⟨⟨hf, hk⟩, hl⟩, h1⟩, h2⟩
+        refine ⟨p, hp, ?_⟩
+        simp only [hf, hk, and_self, ↓reduceIte, List.mem_filter, ha, Bool.and_eq_true, decide_eq_true_eq]
+        exact ⟨by simpa using hl, h1, h2⟩
+    · apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_map, List.mem_filter, List.any_eq_true, Bool.and_eq_true,
+        beq_iff_eq]
+      constructor
+      · rintro ⟨d, ⟨hd, hf⟩, rfl⟩; exact ⟨d, hd, rfl, hf⟩
+      · rintro ⟨d, hd, rfl, hf⟩; exact ⟨d, ⟨hd, hf⟩, rfl⟩
+
+/-- `declsFitWith` with clause (c) through `funFits` (`declsFitFast_eq`). -/
+def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : Bool :=
+  let tl := Std.HashSet.ofList (textFunLabels addr L)
+  let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
+  (F.objs.all fun (l, n, al) => decide (0 < al) &&
+    match addr l with
+    | some a => decide (a % al = 0) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
+        L.symbols.any (fun d => d.name == l && !d.func)
+    | none => false) &&
+  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+    match addr l, addr l' with
+    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+    | _, _ => true) &&
+  ((F.extNames ++ L.externs.map (·.1)).all (funFits addr tl fs)) &&
+  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+    match addr l with
+    | some a => decide (a % al = 0)
+    | none => false) &&
+  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+
+theorem declsFitFast_eq (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) :
+    declsFitFast addr L F = declsFitWith addr L F := by
+  unfold declsFitFast declsFitWith
+  simp only
+  congr 3
+  exact congrArg (List.all _) (funext (funFits_eq addr L))
+
 /-- The labels' addresses from the one-pass map (`labelMap`), as numbers. -/
 def addrOfMap (m : Std.HashMap Label Int64) (l : Label) : Option Nat := (m[l]?).map (·.toBitVec.toNat)
 
@@ -1912,13 +1995,10 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
   (if Open.objsFit L F then [] else
     [.objsFit ((F.objs.filter fun (l, n, _) =>
       !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
-  (if declsFitWith addr L F then [] else
-    let funs := (F.extNames ++ L.externs.map (·.1)).eraseDups.filter fun g =>
-      match addr g with
-      | some a =>
-        !(L.pieces.any (fun p => p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a) &&
-          decide (a < p.hi)) && L.symbols.any fun d => d.name == g && d.func)
-      | none => true
+  (if declsFitFast addr L F then [] else
+    let tl := Std.HashSet.ofList (textFunLabels addr L)
+    let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
+    let funs := (F.extNames ++ L.externs.map (·.1)).eraseDups.filter fun g => !funFits addr tl fs g
     let unaddressed := (Open.ourMentionsOf L).eraseDups.filter fun l => (addr l).isNone
     -- (a): placed, aligned, in foreign data, an object symbol.
     let placedBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.2) &&
@@ -1951,8 +2031,8 @@ theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option
   · cases h' : Open.objsFit L F
     · rw [h'] at h1; simp at h1
     · rfl
-  · rw [← declsFitWith_addrNat]
-    cases h' : declsFitWith (Open.addrNat L) L F
+  · rw [← declsFitWith_addrNat, ← declsFitFast_eq]
+    cases h' : declsFitFast (Open.addrNat L) L F
     · rw [h'] at h2; simp at h2
     · rfl
 
