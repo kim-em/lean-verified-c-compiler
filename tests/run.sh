@@ -25,6 +25,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
+  "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
@@ -399,7 +400,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-4\x00"):].split(b"\x00")[8].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -666,7 +667,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-3\x00")
+i = b.index(b"vcc-unit-4\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -1608,7 +1609,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-3", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-4", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -3767,9 +3768,9 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-3: the PIE level is field 8, the count field 11; Codex round
-# 25 on PR #206.)
-assert fs[0] == b"vcc-unit-3", fs[:1]
+# (vcc-unit-4: the PIE level is field 8, the visibility field 9, the
+# count field 12; Codex round 25 on PR #206, #245.)
+assert fs[0] == b"vcc-unit-4", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -3779,14 +3780,15 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
 assert fs[7] in (b"", b"w"), fs[7]
 assert fs[8] in (b"0", b"1", b"2"), fs[8]
+assert fs[9] == b"", fs[9]  # compiled without -fvisibility=hidden
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[11] == b"0" and len(fs) == 12, fs[11:]
+assert fs[12] == b"0" and len(fs) == 13, fs[12:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
+assert len(fs) >= 13 and len(fs) == 13 + int(fs[12]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -3812,15 +3814,15 @@ if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emit
    && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
 else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
-for f in -g -fno-omit-frame-pointer -fvisibility=hidden -fasynchronous-unwind-tables -fno-plt; do
+for f in -g -fno-omit-frame-pointer -fvisibility=protected -fasynchronous-unwind-tables -fno-plt; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err"; r=$?
   if [ "$r" -eq 1 ] && grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ]
   then pass "compile: $f refused with C input (exit 1)"; else fail "compile: $f: exit $r, $(head -3 "$out/s1.err")"; fi
 done
-for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
+for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3 -fvisibility=hidden; do
   rm -f "$out/cg.o"
-  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f accepted with C input" || fail "compile: $f with C input"
 done
 "$cc" -nostdlib -pie "$s1/accept/control.c" -o "$out/pie" 2>"$out/s1.err" && fail "link: -nostdlib -pie must be refused" \
   || { grep -q "'-pie' is not supported: a freestanding link" "$out/s1.err" && pass "link: -nostdlib -pie refused" || fail "link: -pie: $(head -3 "$out/s1.err")"; }
@@ -4054,6 +4056,19 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
 if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
   fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
 fi # link-image
+
+if area visibility; then
+# --- Symbol visibility end to end (tests/visibility/run.sh, #245).
+"$root/tests/visibility/run.sh" > "$out/visibility.log" 2>&1; vrc=$?
+grep -E '^(PASS|FAIL) ' "$out/visibility.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/visibility.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/visibility.log")))
+if [ "$vrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/visibility.log"; then
+  fail "visibility tests exited $vrc: $(tail -3 "$out/visibility.log")"; fi
+# The area has no skip path: a run with no result is a failure (round 15).
+if ! grep -qE '^(PASS|FAIL) ' "$out/visibility.log"; then
+  fail "visibility tests reported no result: $(tail -3 "$out/visibility.log")"; fi
+fi # visibility
 
 if area emit; then
 # --- The emission smoke test (tests/emit/smoke.sh: the hand-built Mx
@@ -4320,13 +4335,11 @@ lake_area() { # LK: the scratch directory, made by the caller
   # to a buildO target: the fixture gives them itself, as a lakefile that
   # wants them does.
   local exact=("${rest[@]}" -O3 -DNDEBUG)
-  # -fPIC is accepted (milestone 6's PIC compile side, PIC PR 6a). Still
-  # refused until its dependency lands, with its complete diagnostic:
-  # -fvisibility=hidden (#245).
+  # Every flag of the set is accepted: -fPIC (milestone 6's PIC compile
+  # side, PIC PR 6a) and -fvisibility=hidden (#245) included, so Lake
+  # passes the exact set.
   local src="$lk/pkg/c/fx.c" fxo="$lk/pkg/.lake/build/c/fx.o"
-  local vis_why="lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles '$src' does not implement it (docs/DRIVER.md, Code-generation settings)"
-  local interim=()
-  for f in "${exact[@]}"; do case $f in -fvisibility=hidden) ;; *) interim+=("$f") ;; esac; done
+  local interim=("${exact[@]}")
   cat > "$src" <<'EOF' || { fail "lake: cannot write the C file"; return; }
 /* The C side of the Lake fixture: scalar functions only (no lean.h). */
 static const unsigned weights[4] = {3, 5, 7, 11};
@@ -4336,30 +4349,23 @@ unsigned vcc_lake_add(unsigned a, unsigned b) { return a + b; }
 unsigned vcc_lake_dot(unsigned x) {
   unsigned s = 0;
   for (unsigned i = 0; i < 4; i++) s += weights[i] * (x + i);
-  return mix(s, bias);
+  return mix(vcc_lake_add(s, 0), bias);
 }
 EOF
   # Each flag alone (the include path as its pair): accepted with an
-  # object, or for a gated flag refused with its diagnostic and no object;
-  # then the interim set as Lake passes it.
-  local why args
+  # object; then the whole set as Lake passes it.
+  local args
   for f in INC "${exact[@]}"; do
     if [ "$f" = INC ]; then args=("${inc[@]}"); else args=("$f"); fi
     rm -f "$lk/one.o"
     lake_bg "$cc" -c "${args[@]}" "$src" -o "$lk/one.o" 2> "$lk/one.err"; r=$?
-    case $f in
-      -fvisibility=hidden)
-        why=$vis_why
-        if [ "$r" -eq 1 ] && has -Fx -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
-        then pass "lake: $f still refused, with its diagnostic"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
-      *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
-         else fail "lake: ${args[0]} (exit $r): $(head -1 "$lk/one.err")"; fi ;;
-    esac
+    if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
+    else fail "lake: ${args[0]} (exit $r): $(head -1 "$lk/one.err")"; fi
   done
   rm -f "$lk/interim.o"
   lake_bg "$cc" -c "${inc[@]}" "${interim[@]}" "$src" -o "$lk/interim.o" 2> "$lk/one.err"; r=$?
   if [ "$r" -eq 0 ] && [ -s "$lk/interim.o" ]
-  then pass "lake: the interim set (${interim[*]}) accepted"; else fail "lake: the interim set (exit $r): $(head -1 "$lk/one.err")"; fi
+  then pass "lake: the exact leanc set (${interim[*]}) accepted"; else fail "lake: the exact leanc set (exit $r): $(head -1 "$lk/one.err")"; fi
   # The compiler the lakefile names: a launcher of lean-cc, which records
   # the arguments Lake passes (one a line), lean-cc's diagnostics and its
   # exit status (cc.args, cc.err, cc.rc), with a revision line, so that
@@ -4436,10 +4442,18 @@ EOF
   if [ "$r" -ne 0 ]; then fail "lake: the package's build (exit $r): $(grep -m1 -i error "$lk/b1.log")"
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
+  # The exact set's two code-generation settings together: the note
+  # records the PIC level and the hidden visibility (vcc-unit-4: fields 8
+  # and 9), and the external definitions are hidden.
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-4\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[9] == b"hidden" else 1)' "$fxo" \
+       || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
+       || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
+       || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then
+    fail "lake: the object's note is not pic2 and hidden, or its definitions are not GLOBAL HIDDEN: $(tr '\n' ' ' < "$lk/fx.vis" 2>/dev/null)"
   else
     lake_bg "$lk/pkg/.lake/build/bin/lakefx" > "$lk/got.txt"; run_rc=$?
     if [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got.txt" && args_are "${inc[@]}" "${interim[@]}"; then
-      pass "lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the interim set), links under Lake, and its test passes"
+      pass "lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the exact leanc set), links under Lake, and its test passes"
     else fail "lake: the package (exit $run_rc; stdout $(od -c "$lk/got.txt" | head -2 | tr -s ' \n' ' '); lean-cc got: $(tr '\n' ' ' < "$ccl.args" 2>&1))"; fi
   fi
   # Unchanged, nothing is rebuilt: Lake finds every target up to date.
@@ -4476,7 +4490,23 @@ EOF
     else fail "lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 "$lk/chk-lazy.log" | tr '\n' ' ')"; fi
   fi
   lake_link=(-Wl,-z,now)
+  # With the exact set (-fPIC and -fvisibility=hidden), Lake's eager link
+  # is a PIE whose hidden functions have local aliases, which the check
+  # refuses, conservatively (ImageCheck.hiddenAliased, #245).
+  local hc=none
   write_lakefile "${interim[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
+  lake_run lake build > "$lk/b6.log" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link of the exact set: build exit $r: $(tail -3 "$lk/b6.log" | tr '\n' ' ')"
+  else
+    lake_bg "$cc" --check-image="$exe" > "$lk/chk-hid.log" 2>&1; hc=$?
+    if [ "$hc" = 1 ] && has -F "our units make vcc_lake_add hidden and define it with a local alias" < "$lk/chk-hid.log"
+    then pass "lake: --check-image refuses the exact set's eager PIE link (hidden functions with local aliases)"
+    else fail "lake: the exact set's eager link: check exit $hc, not 1 with the local-alias diagnostic: $(head -2 "$lk/chk-hid.log" | tr '\n' ' ')"; fi
+  fi
+  # The foreign-RELRO check (#244) on the set without -fvisibility=hidden.
+  local novis=() f
+  for f in "${interim[@]}"; do [ "$f" = -fvisibility=hidden ] || novis+=("$f"); done
+  write_lakefile "${novis[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b5.log" 2>&1; r=$?
   if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link: build exit $r: $(tail -3 "$lk/b5.log" | tr '\n' ' ')"
   else
@@ -4511,19 +4541,6 @@ EOF
     else fail "lake: the eager Lake link: check exit $chk, objects in PT_GNU_RELRO $nrel, run exit $run_rc: $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
   fi
   lake_link=()
-  # With the exact set, Lake's build of the object stops at lean-cc's
-  # refusal of the gated flag, with its diagnostic, and no object.
-  # This flips when the gates land (#243's exit).
-  rm -rf "$lk/pkg/.lake/build/c"; rm -f "$ccl.args" "$ccl.err" "$ccl.rc"
-  write_lakefile "${exact[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
-  lake_run lake build > "$lk/b4.log" 2>&1; r=$?
-  if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fvisibility=hidden is refused"
-  elif [ "$r" -ne 1 ]; then fail "lake: the exact leanc set: Lake exited $r, not 1 (its build failure; 124 is the watchdog's timeout, above 128 a signal): $(tail -2 "$lk/b4.log" | tr '\n' ' ')"
-  elif printf '%s\n' "$vis_why" > "$lk/why.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/why.err" "$ccl.err" \
-       && args_are "${inc[@]}" "${exact[@]}" \
-       && has -F "lakefx/fx.o" < "$lk/b4.log" && [ ! -e "$fxo" ]; then
-    pass "lake: with the exact leanc set, lean-cc refuses the object's job (exit 1, the gated flag's diagnostic alone) and Lake stops"
-  else fail "lake: the exact leanc set (Lake exit $r, lean-cc exit $(cat "$ccl.rc" 2>&1)): $(head -1 "$ccl.err" 2>&1)"; fi
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
 elif ! lake_dir=$(mktemp -d /var/tmp/vcc-lake.XXXXXX) || [ ! -d "$lake_dir" ]; then
