@@ -34,14 +34,16 @@ def p1 : Option Ast.Program := progOf "int f(int x) { return x; }\n"
 def p2 : Option Ast.Program := progOf "int f(int x) { return x + 1; }\n"
 
 -- The list `LinkedFrom` takes: each program with its record's tag, code
--- model and profile, in order.
+-- model and profile, in order (the units under two profiles).
+def c99 : C.Profile := C.Profile.ofStd .c99
 #guard (do
     let a ← p1; let b ← p2
-    let cs := [← entryOf a, ← entryOf b]
-    let rs := [← replayOf a "ta" 0, ← replayOf b "tb" 2]
-    let l ← (ImageCert.check cs rs).toOption
-    return l.map fun (o, _) => (o.unitTag, o.codeModel == .nonPic, o.codeModel == .pie)) ==
-  some [("ta", true, false), ("tb", false, true)]
+    let ea ← entryOf a; let eb ← entryOf b
+    let ra ← replayOf a "ta" 0; let rb ← replayOf b "tb" 2
+    let l ← (ImageCert.check [ea, { eb with profile := c99 }] [ra, { rb with profile := c99 }]).toOption
+    return l.map fun (o, p) => (o.unitTag, o.codeModel == .nonPic, o.codeModel == .pie, o.profile == c17, o.profile == c99,
+      p == a, p == b)) ==
+  some [("ta", true, false, true, false, true, false), ("tb", false, true, false, true, false, true)]
 
 -- The code model of each PIE level a frozen unit is compiled at: 0 gives
 -- `.nonPic`, 1 and 2 `.pie`.
@@ -87,6 +89,14 @@ def refusesAnother (key : String → String) : Option Bool := do
   | .error e => (e.splitOn "not exactly").length == 2 | .ok _ => false
 #guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"program\":\"x\",\"profile\":{}}]}" with
   | .error e => (e.splitOn "unit 1's program does not decode").length == 2 | .ok _ => false
+-- A repeated member, and a unit's members in another order.
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"program\":\"x\",\"profile\":{\"std\":\"c17\",\"std\":\"c17\"}}]}" with
+  | .error e => (e.splitOn "repeats a member name").length == 2 | .ok _ => false
+#guard match ImageCert.parse "{\"format\":\"vcc-image-certificate\",\"version\":1,\"units\":[{\"profile\":{},\"program\":\"x\"}]}" with
+  | .error e => (e.splitOn "unit 1 has not exactly the members").length == 2 | .ok _ => false
+-- A `format` that is not a string.
+#guard match ImageCert.parse "{\"format\":null,\"version\":1,\"units\":[]}" with
+  | .error e => (e.splitOn "certificate's `format` is not a string").length == 2 | .ok _ => false
 -- A unit whose profile is not one lean-cc compiles under.
 #guard (do
     let a ← p1

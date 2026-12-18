@@ -37,7 +37,8 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME... | --c-unit=FILE.c... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+        [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE]
@@ -57,7 +58,13 @@ elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
 writes records its unit, and the linker keeps the records of what it
-links), each recompiled as it was compiled (`CUnit.compileRecorded`).
+links), each recompiled as it was compiled: a source unit from its
+source (`CUnit.compileRecorded`), a frozen unit from its AST record,
+given with `--ast-record=` (`sidecarOf`), never from source; with
+`--certificate=`, every unit is a frozen one, and the kept ones, in the
+image's note order, are compared with the certificate's
+(`ImageCert.check`; docs/LVCC-COMPILE.md, *Checking an image of frozen
+units*).
 A unit the link discarded whole (`--gc-sections`; `ImageCheck.discards`),
 established with a retained local anchor as the witness that the
 image's local symbols were not
@@ -362,9 +369,9 @@ record. -/
 def sidecarOf (version file text : String) : Except String Sidecar := do
   let (j, input) ← AstRecord.producerOf text
   unless input == "frozen-ast" do
-    throw s!"{file}: a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)"
+    throw "a C source's AST record, not a frozen unit's (--ast-record= takes the records of lean-cc --compile-frozen)"
   let r ← AstRecord.checkParsed j input none "" version none
-  let some (note, ob, prof) := r.frozen | throw s!"{file}: no frozen replay"
+  let some (note, ob, prof) := r.frozen | throw "no frozen replay"
   let name := note.root ++ "/" ++ note.path
   let cm := CUnit.codeModelOf note.pie 0
   let replay : ImageCert.Replay :=
@@ -588,7 +595,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           if let some o := sidecars.find? (·.note == s.note) then
             return ← fail s!"lean-cc: {f}: the AST record of the frozen unit {s.replay.name} is given twice (also {o.file})"
           sidecars := sidecars.push s
-        | .error e => return ← fail s!"lean-cc: {if e.startsWith f then e else s!"{f}: {e}"}"
+        | .error e => return ← fail s!"lean-cc: {f}: {e}"
       let mut cert : Option (List ImageCert.Entry) := none
       if let some f := certificate then
         let text ← try IO.FS.readFile f catch e => return ← fail s!"lean-cc: {f}: {e}"
@@ -607,7 +614,12 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       for (r, n) in recordCounts notes do
         -- A frozen unit's note: bound to the AST record whose replay gives
         -- exactly it (its tag, assembly hash, PIE level and tag inputs).
-        if let .ok fz := UnitRecord.decodeFrozen r then
+        -- Told apart by the format word, so that a malformed frozen note
+        -- is refused for what is wrong with it.
+        if r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
+          let fz ← match UnitRecord.decodeFrozen r with
+            | .ok fz => pure fz
+            | .error e => return ← fail s!"lean-cc: {path}: {e}"
           let some (s, i) := (sidecars.toList.zipIdx).find? (·.1.note == fz)
             | return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash)"
           usedSidecars := usedSidecars.push i
@@ -621,7 +633,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         if cert.isSome then
           let what := match UnitRecord.decode r with
             | .ok d => s!"the source unit {d.path} (compiled in {d.cwd}, tag {d.tag})"
-            | .error _ => "a unit record that is not a frozen unit's"
+            | .error e => s!"a unit record that is not a frozen unit's ({e})"
           return ← fail s!"lean-cc: {path}: the image carries {what}, which an image certificate cannot cover: with --certificate=, every lean-cc unit must be a frozen one"
         let d ← match UnitRecord.decode r with
           | .ok d => pure d

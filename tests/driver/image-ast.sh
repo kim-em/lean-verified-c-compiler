@@ -64,6 +64,9 @@ for a in sys.argv[2:]:
     units.append({"program": r["unit"]["document"], "profile": prof})
 open(sys.argv[1], "w").write(json.dumps({"format": "vcc-image-certificate", "version": 1, "units": units}, ensure_ascii=False) + "\n")' "$@"
 }
+member() { py 'import json,sys; j=json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."): j=j[k]
+print(j)' "$@"; }
 # tamper IN OUT PYTHON: a copy of the JSON file IN with `r` changed.
 tamper() { py 'import json,sys; r=json.load(open(sys.argv[1])); exec(sys.argv[3]); open(sys.argv[2],"w").write(json.dumps(r, ensure_ascii=False) + "\n")' "$1" "$2" "$3"; }
 # refused NAME TEXT LOG CMD...: the command fails, its diagnostic has TEXT.
@@ -85,6 +88,9 @@ link app a.o b.o || fail "setup: ld cannot link the frozen units"
 cert c.json a.o.vcc.json b.o.vcc.json
 "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json > ok2.log 2>&1 \
   && pass "check: the image's frozen units, in order, are the certificate's" || fail "check: certificate: $(tail -2 ok2.log)"
+# The order is the image's notes', not the --ast-record= arguments'.
+"$cc" --check-image=app --ast-record=b.o.vcc.json --ast-record=a.o.vcc.json --certificate=c.json > ok2b.log 2>&1 \
+  && pass "check: the records given in another order, the certificate in the image's, is accepted" || fail "check: records reversed: $(tail -2 ok2b.log)"
 # Without the objects or the sources: the image, the records and the
 # certificate alone.
 mkdir -p alone && cp app a.o.vcc.json b.o.vcc.json c.json alone/
@@ -118,8 +124,9 @@ refused "binding: a C source's AST record given as --ast-record= is refused" "a 
 # record's diagnostic, not replayed from source: the source is here), and
 # present but another program's (its digest right).
 tamper b.o.vcc.json nb.json 'del r["ast"]["document"]'
-refused "record: a record without its pre-intake AST is refused, the source present" "ast.document" rc1.log \
-  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=nb.json
+[ -f p/src/b.c ] || fail "record: the fixture's source p/src/b.c is missing"
+refused "record: a record without its pre-intake AST is refused, run where the unit's source is (src/b.c)" "ast.document" rc1.log \
+  bash -c 'cd p && exec "$0" --check-image=../app --ast-record=../a.o.vcc.json --ast-record=../nb.json' "$cc"
 py 'import json,hashlib,sys
 r=json.load(open("b.o.vcc.json")); o=json.load(open("b2.o.vcc.json"))
 r["ast"]["document"]=o["ast"]["document"]; r["ast"]["sha256"]=hashlib.sha256(o["ast"]["document"].encode()).hexdigest()
@@ -133,10 +140,10 @@ refused "certificate: the units in another order (only the certificate changed) 
   "the image's frozen unit 1, src/a.c, is not the certificate's unit 1" ce1.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-ba.json
 cert c-a.json a.o.vcc.json
-refused "certificate: a missing unit is refused" "the image has 2 frozen units (src/a.c, src/b.c) and the certificate 1" ce2.log \
+refused "certificate: a missing unit is refused" "the image kept 2 frozen units (src/a.c, src/b.c) and the certificate has 1" ce2.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-a.json
 cert c-abb.json a.o.vcc.json b.o.vcc.json b.o.vcc.json
-refused "certificate: an extra unit is refused" "the image has 2 frozen units (src/a.c, src/b.c) and the certificate 3" ce3.log \
+refused "certificate: an extra unit is refused" "the image kept 2 frozen units (src/a.c, src/b.c) and the certificate has 3" ce3.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-abb.json
 cert c-c99.json a.o.vcc.json:c99 b.o.vcc.json
 refused "certificate: another profile (C99 for a C17 unit) is refused" "is compiled under another profile than the certificate's unit 1" ce4.log \
@@ -146,7 +153,9 @@ refused "certificate: another profile (C99 for a C17 unit) is refused" "is compi
 # the image's; the certificate of the old program is refused.
 mkdir -p r && cp -r p/src p/sys p/m.json r/ && printf 'int unused_decl(int);\n' >> r/src/b.c
 unit r b.c pkg b3.o || fail "setup: b3.o"
-if cmp -s <(LC_ALL=C readelf -x .note.vcc.unit b.o | sed 1,2d) <(LC_ALL=C readelf -x .note.vcc.unit b3.o | sed 1,2d) \
+if LC_ALL=C readelf -x .note.vcc.unit b.o > nb.txt && LC_ALL=C readelf -x .note.vcc.unit b3.o > nb3.txt \
+   && cmp -s <(sed 1,2d nb.txt) <(sed 1,2d nb3.txt) \
+   && [ "$(member b.o.vcc.json object.asmSha256)" = "$(member b3.o.vcc.json object.asmSha256)" ] \
    && [ "$(py 'import json,sys; print(json.load(open(sys.argv[1]))["unit"]["document"] == json.load(open(sys.argv[2]))["unit"]["document"])' b.o.vcc.json b3.o.vcc.json)" = False ]; then
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b3.o.vcc.json > ce5a.log 2>&1 \
     && pass "certificate: the record of a unit with another program but the same assembly binds the note (the replay alone cannot tell)" \
@@ -163,9 +172,17 @@ link app-s a.o b.o s.o || fail "setup: app-s"
 "$cc" --check-image=app-s --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json > ce6a.log 2>&1 \
   && pass "certificate: without a certificate, a source unit beside frozen ones is replayed from its source" \
   || fail "certificate: mixed image: $(tail -1 ce6a.log)"
-refused "certificate: an image with a source unit's record is refused with a certificate, by name" \
+# ... and it is that replay: with the source changed since, the same
+# check is refused as stale, while the certificate's refusal, which runs
+# no source replay, is unchanged.
+cp s.c s.c.orig && printf 'int k(void) { return 5; }\n' > s.c
+refused "certificate: without a certificate, the source unit's replay is what runs (its source changed: refused)" \
+  "s.c" ce6b.log "$cc" --check-image=app-s --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
+has -i "rebuild\|recompile" < ce6b.log || fail "certificate: the stale source's refusal does not say to rebuild: $(tail -1 ce6b.log)"
+refused "certificate: an image with a source unit's record is refused with a certificate, by name, without its replay" \
   "the source unit s.c" ce6.log \
   "$cc" --check-image=app-s --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
+mv s.c.orig s.c
 # A frozen object linked twice (a declaration-only unit beside the others):
 # with a certificate, refused (one tag twice in the unit list).
 printf 'int g(int);\n' > p/src/d.c
@@ -177,6 +194,32 @@ refused "certificate: a frozen object linked twice is refused" "the frozen unit 
 "$cc" --check-image=app-dd --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=d.o.vcc.json > ce7a.log 2>&1 \
   && pass "certificate: without a certificate, the same image (two copies of one frozen object) is checked" \
   || fail "certificate: two copies without a certificate: $(tail -1 ce7a.log)"
+# Two distinct notes of one tag: the declaration-only d.c compiled at
+# another PIE level (its tag is its package's, manifest's and path's).
+unit p d.c pkg d1.o -fPIE || fail "setup: d1.o"
+link app-dt a.o b.o d.o d1.o || fail "setup: app-dt"
+refused "tags: two distinct frozen notes of one tag (one unit at two PIE levels) are refused" "two lean-cc units with the tag" tg1.log \
+  "$cc" --check-image=app-dt --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=d.o.vcc.json --ast-record=d1.o.vcc.json
+# A frozen unit the link discarded whole (--gc-sections), between two
+# kept ones: listed, and not one of the certificate's units. (bg.c is b.c
+# without its data, which --gc-sections would discard alone.)
+printf 'int unused_fn(int x) { return x - 9; }\n' > p/src/e.c
+printf 'int g(int x) { return x * 3 + 1; }\n' > p/src/bg.c
+unit p e.c pkg e.o && unit p bg.c pkg bg.o || fail "setup: e.o, bg.o"
+ld -static --emit-relocs --gc-sections start.o a.o e.o bg.o -o app-gc || fail "setup: app-gc"
+cert c-abg.json a.o.vcc.json bg.o.vcc.json
+"$cc" --check-image=app-gc --ast-record=a.o.vcc.json --ast-record=e.o.vcc.json --ast-record=bg.o.vcc.json --certificate=c-abg.json > gc1.log 2>&1 \
+  && has "discarded frozen unit src/e.c" < gc1.log \
+  && pass "discards: a frozen unit the link discarded whole is listed, and the kept ones are the certificate's" \
+  || fail "discards: $(tail -2 gc1.log)"
+cert c-aebg.json a.o.vcc.json e.o.vcc.json bg.o.vcc.json
+refused "discards: a certificate that lists the discarded unit is refused" "the image kept 2 frozen units" gc2.log \
+  "$cc" --check-image=app-gc --ast-record=a.o.vcc.json --ast-record=e.o.vcc.json --ast-record=bg.o.vcc.json --certificate=c-aebg.json
+# A frozen unit the link kept only part of (b.c's unreferenced data
+# discarded) is refused.
+ld -static --emit-relocs --gc-sections start.o a.o b.o -o app-gcb || fail "setup: app-gcb"
+refused "discards: a frozen unit the link kept only part of is refused" "only a whole unit may be discarded" gc3.log \
+  "$cc" --check-image=app-gcb --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
 # The certificate's own format: another format, an unknown member, a
 # program not in its canonical text, a program for another target.
 tamper c.json cf1.json 'r["format"]="vcc-other"'
@@ -200,6 +243,16 @@ refused "modes: --certificate= with --unit is refused" "not with --unit, --c-uni
   "$cc" --check-image=app --unit=demo --certificate=c.json
 refused "modes: --certificate= with --loader-only is refused" "not with --unit, --c-unit" mo3.log \
   "$cc" --check-image=app --loader-only --certificate=c.json
+refused "modes: --ast-record= with --c-unit is refused" "not with --unit, --c-unit" mo5.log \
+  "$cc" --check-image=app --c-unit=k.c --ast-record=a.o.vcc.json
+refused "modes: --ast-record= with --unit is refused" "not with --unit, --c-unit" mo6.log \
+  "$cc" --check-image=app --unit=demo --ast-record=a.o.vcc.json
+refused "modes: --ast-record= with --loader-only is refused" "not with --unit, --c-unit" mo7.log \
+  "$cc" --check-image=app --loader-only --ast-record=a.o.vcc.json
+refused "modes: --ast-record= with --emit-unit is refused" "not with --unit, --c-unit" mo8.log \
+  "$cc" --emit-unit=demo --ast-record=a.o.vcc.json
+refused "modes: --certificate= with --emit-unit is refused" "not with --unit, --c-unit" mo9.log \
+  "$cc" --emit-unit=demo --certificate=c.json
 refused "modes: --certificate= given twice is refused" "given more than once" mo4.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json --certificate=c.json
 
@@ -227,7 +280,7 @@ for i in range(shnum):
     if name == ".data": b[s[4]] ^= 0xff; break
 else: sys.exit(1)
 open("app-flip","wb").write(bytes(b))' && chmod +x app-flip || fail "setup: app-flip"
-refused "image: a flipped byte of an initialised object is refused after a successful replay" "does not match the model" im1.log \
+refused "image: a flipped byte of an initialised object is refused after a successful replay" "ImageError.data" im1.log \
   "$cc" --check-image=app-flip --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
 
 echo "image-ast: $passes passed, $fails failed"

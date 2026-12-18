@@ -9,8 +9,8 @@ import Driver.AstRecord
 
 The certificate a consumer supplies to `lean-cc --check-image
 --certificate=CERT` (`CheckImage`): the ordered post-intake programs of a
-C proof and their profiles, in the image's link order
-(docs/LVCC-COMPILE.md, *Checking an image of frozen units*). Its format:
+C proof and their profiles, in the image's ELF note order (which a linker script can make
+other than the order of the link's inputs; docs/LVCC-COMPILE.md, *Checking an image of frozen units*). Its format:
 
 ```
 {"format":"vcc-image-certificate","version":1,
@@ -64,7 +64,7 @@ def parse (text : String) : Except String (List Entry) := do
   let .obj top := j | throw "the certificate is not a JSON object"
   AstRecord.ensure (top.map (·.1) == #["format", "version", "units"])
     "the certificate's members are not exactly `format`, `version` and `units`, in that order"
-  let f ← AstRecord.strField j ["format"]
+  let some (.str f) := j.get? "format" | throw "the certificate's `format` is not a string"
   AstRecord.ensure (f == formatName) s!"the file is not an image certificate (format '{f}', not '{formatName}')"
   AstRecord.ensure (AstRecord.isNat j ["version"] formatVersion)
     s!"an image certificate of another version than this lean-cc's ({formatVersion})"
@@ -111,7 +111,7 @@ def check (cert : List Entry) (rs : List Replay) (key : String → String := Sha
     Except String (List (Compile.Opts × Ast.Program)) := do
   let names := ", ".intercalate (rs.map (·.name))
   AstRecord.ensure (cert.length == rs.length)
-    s!"the image has {rs.length} frozen units ({names}) and the certificate {cert.length}"
+    s!"the image kept {rs.length} frozen units ({names}) and the certificate has {cert.length}"
   for c in cert, r in rs, i in [1:rs.length + 1] do
     AstRecord.ensure (key c.doc == key r.doc && c.program == r.unit)
       s!"the image's frozen unit {i}, {r.name}, is not the certificate's unit {i} (another post-intake program)"

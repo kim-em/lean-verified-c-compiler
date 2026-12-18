@@ -578,16 +578,19 @@ structure Replayed where
   unit : Ast.Program
   frozen : Option (UnitRecord.FrozenNote × Backend.X64.Obj × C.Profile)
 
-/-- Check the record `rec` (its text) against the object `obj` (its bytes:
-the digest and the unit record note are read from the same bytes, of a
-relocatable ELF object) and this `lean-cc` (its version `version`, and,
+/-- Check the record `rec` (its text) against the object `obj`, if given
+(its bytes: the digest and the unit record note are read from the same
+bytes, of a relocatable ELF object; without it, for a frozen record only,
+check 3 is skipped and the note the object must carry is returned, not
+compared: `CheckImage.sidecarOf`) and this `lean-cc` (its version `version`, and,
 for a `c-source` record, its executable's digest `exe`; a `frozen-ast`
 record's `executableSha256` is provenance, checked only to be a digest's
 spelling, and `exe` is not read), and, given `ast` (the text of an AST in
 the frontend's encoding), against that AST too: the members both
 producers' records share here, then the producer's replay
-(`checkSource`, `checkFrozen`). The digest of the unit is the result.
-`checkWith` takes the record's text; `checkParsed` the record `j` and its
+(`checkSource`, `checkFrozen`). The result is the replay (`Replayed`);
+`checkWith`'s, the digest of the unit.
+`checkWith` takes the record's text and the object; `checkParsed` the record `j` and its
 producer's input `input` that `producerOf` gave (so that `main` parses
 the record once). -/
 def checkParsed (j : Json) (input : String) (obj : Option ByteArray) (exe version : String)

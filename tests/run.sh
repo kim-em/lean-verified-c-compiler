@@ -2604,10 +2604,15 @@ cp "$out/k.S" "$out/alias.S"
 #     the fixture tool vcc-frozen-fixture), and the AST-only image check of
 #     frozen units (tests/driver/image-ast.sh, with the same tool).
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
+fixture_built=
 for t in flags tooltables probes ast-record frozen-ast image-ast; do
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ]; then
-    # Not a default target (lakefile.toml): built here, for these tests only.
-    if ! (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) || [ ! -x "$fixture_tool" ]; then
+    # Not a default target (lakefile.toml): built here once, for these tests only.
+    if [ -z "$fixture_built" ]; then
+      if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
+        fixture_built=yes; else fixture_built=no; fi
+    fi
+    if [ "$fixture_built" != yes ]; then
       fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
     "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   else

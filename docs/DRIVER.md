@@ -1553,7 +1553,10 @@ symbol table alone, the names the unit defines in both.
   line feed; other Unicode line separators, U+2028 say, are written as
   they are):
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
-  hash HASH, compiled in CWD): ...`, where `HASH` is the record's
+  hash HASH, compiled in CWD): ...` for a source unit (a frozen unit's,
+  under `--check-image --ast-record=`, is `lean-cc: IMAGE: discarded
+  frozen unit ROOT/PATH (namespace NAMESPACE, tag TAG, hash HASH): ...`,
+  its logical root and path), where `HASH` is the record's
   FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
   holds it. The fields help identify the discarded record; within one
   image the tag identifies it (two distinct records with one tag are refused,

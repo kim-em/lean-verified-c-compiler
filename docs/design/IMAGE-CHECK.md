@@ -583,8 +583,10 @@ comparison catches it when the consumer's certificate is the new
 program's. In
 the frozen-certificate mode, the check takes inventory of every unit
 note in the image, including those of ordinary `lean-cc -c` objects
-with no AST record. It refuses any note the certificate does not cover,
-without taking today's source-replay path for it
+with no AST record. Every visible frozen note needs an AST record whose
+replay gives it, and the certificate covers the units the link kept (a
+unit discarded whole is listed, not compared). It refuses any other
+note, without taking today's source-replay path for it
 (`CUnit.compileRecorded`); the existing mode keeps that path.
 This is the replay `lean-cc --check-ast-record` already does for one
 `"c-source"` record and its object (`Driver.AstRecord.checkWith`,
