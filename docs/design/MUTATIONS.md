@@ -2459,7 +2459,7 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
 | `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
 | `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
-| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: after the checks, the raw destination is committed to its upper block (killed on a destination valid under both candidates) | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an extra commit of the raw destination after the checks forces the upper choice when its class is still unchosen (killed on a destination valid under both candidates) | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
 | `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined (the destination is checked as a source, `ZeroArg`, not `ZeroDst`) | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
@@ -2473,7 +2473,6 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `mz-both-one-premise` | C/Mem | Mem.ZeroPick.both: a pointer valid under its lower candidate only may also keep both, leaving the choice unrecorded | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
 | `mz-no-pick` | C/Expr | Red.memcpyZero: the memory after the copy is the memory before it, so a pick is not recorded | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
 | `mz-src-writable` | C/Expr | Red.memcpyZero: the source must be writable too (ZeroDst), so a source with one read-only candidate is picked and one with two is rejected | C/SemTestsMemcpy `memcpy_zero_src_keeps_amb` | not measured |
-| `mz-src-in-m` | C/Expr | Red.memcpyZero: the source picks in the memory before the destination's pick, so a pick of the destination is lost | C/SemTestsMemcpy `memcpy_zero_pick_result` | not measured |
 | `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
@@ -2487,8 +2486,12 @@ to the destination has the same ordered pair of candidates, since a link
 joins only ambiguities at the same boundary, `SameObj.ambLink`), and
 `Mem.commit` keeps an existing choice, so both record the same choices
 and have the same steps (`memcpy_zero_same_amb` checks the result). Running the
-source's pick itself in `m` drops the destination's pick, and is
-`mz-src-in-m`. And `InstrStep.copyZero`
+source's pick itself in `m` drops the destination's pick; on reachable
+inputs a source's pick records nothing (after `Mem.norm` an unresolved
+ambiguity's candidates are both live objects, so `ZeroArg` holds for
+both and the pick is `both`), so it returns the memory `mz-no-pick` does, so it is not a separate
+mutation, and `memcpy_zero_pick_result` is a further regression of
+`mz-no-pick`. And `InstrStep.copyZero`
 (`IR/Instr/Sem.lean`) is not trusted code: that it takes the same picks
 as `Red.memcpyZero` is what the lowering proof
 (`Proof/Lower/ExprMemcpy.lean`) uses in both directions, and

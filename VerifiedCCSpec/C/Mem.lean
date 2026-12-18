@@ -663,9 +663,11 @@ inductive ZeroArg (m : Mem) : Ptr → BlockId → Prop
 
 /-- A valid destination of a copy that accesses no byte: a valid pointer
 argument (`ZeroArg`) whose block `b` is writable (C17 7.24.1p2, 7.1.4p1).
-For a pointer just past an object, C17 does not say whose storage it
-designates; the model takes the writability of the block it is just past,
-so each candidate of an ambiguous pointer is judged by its own block. -/
+For a pointer just past an object (C17 6.5.6p8; it may compare equal to
+the start of an adjacent one, 6.5.9p6), C17 does not say how 7.1.4p1's
+restriction to modifiable storage applies when nothing is accessed; the
+model checks the writability of the block it is just past, so each
+candidate of an ambiguous pointer is judged by its own block. -/
 def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
   ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable
 

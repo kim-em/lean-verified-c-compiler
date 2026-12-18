@@ -569,7 +569,8 @@ in every step: `*q := *p` for 0 bytes with the destination `q`
 `.amb 1 2 2` (valid only at the start of the writable block 2, so its
 upper choice is recorded) and the source `p` `.amb 0 1 0` between the
 read-only blocks 0 and 1, valid under both and left unpicked
-(`memcpy_zero_src_keeps_amb`). -/
+(`memcpy_zero_src_keeps_amb` for a C step, `memcpy_zero_src_two_ro` for
+every step). -/
 theorem lc_copyZero_src_readonly :
     InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
       ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρ' m' →

@@ -47,7 +47,8 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   (an unpicked pointer with a dead candidate), `memcpy_zero_pick_step`
   (the pick reaches the next state), `memcpy_zero_fn_src_ub`,
   `memcpy_zero_unlinked_kept`, `memcpy_zero_committed_upper_ro`,
-  `memcpy_zero_src_two_ro` and `memcpy_zero_dst_upper_died`;
+  `memcpy_zero_src_two_ro`, `memcpy_zero_dst_upper_died` and
+  `memcpy_zero_same_amb_lo` (`memcpy(p, p, 0)` picking the lower block);
 * ambiguous pointers: `chain_casts` (the integer-to-pointer casts that
   give two ambiguous pointers along three adjacent objects) and
   `memcpy_commits_amb` (a copy picks the upper block of each);
@@ -241,8 +242,9 @@ theorem memcpy_zero_null_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.addr 0
 `.addr a`, `Mem.IntToPtr.none`), for every `a`, as the destination or
 as the source, whatever the other operand, in every memory: even one
 whose exposed object now lies at `a`, as for a pointer cast before the
-object was exposed (`Mem.norm` gives `.addr a` back; no rule recovers
-provenance from the address). -/
+object was exposed (`Mem.norm` gives `.addr a` back, and the empty
+copy's check recovers no provenance from the address; a fresh cast of
+`a` could, `Mem.IntToPtr`). -/
 theorem memcpy_zero_addr_ub (m : Mem) (a : Nat) (q : Ptr) (fd fs fn : Footprint) :
     (¬ ∃ r m', Red ctxA (mcR (.addr a) q 0 fd fs mcN fn) m r m') ∧
       ¬ ∃ r m', Red ctxA (mcR q (.addr a) 0 fd fs mcN fn) m r m' := by
@@ -731,9 +733,12 @@ def mcFn : Mem :=
       else mcMem.blocks b,
     next := 4 }
 
-/-- **A function pointer is no valid source**: `.blk 3 0`, a live block
-with provenance and in bounds, designates a function, not an object, so
-`memcpy(d, f, 0)` has no step (C17 6.2.5p1; 7.24.1p2, 7.24.2.1p2). -/
+/-- **A function block is no valid source**: a synthetic redex (C17
+6.5.2.2p2 forbids passing a function designator to the `const void *`
+parameter) whose evaluated source is `.blk 3 0`, a live block with
+provenance and in bounds that is a function, not an object, has no step:
+the object-kind guard of `Mem.ZeroArg` (C17 6.2.5p1; 7.24.1p2,
+7.24.2.1p2). -/
 theorem memcpy_zero_fn_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 3 0) 0) mcFn r m' := by
   rintro ⟨r, m', h⟩
   cases h with
@@ -839,6 +844,36 @@ theorem memcpy_zero_dst_upper_died :
       obtain ⟨-, _, hb, hw⟩ := h
       simp [Mem.free, Mem.update, mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
 
+/-- **`memcpy(p, p, 0)` with the lower pick**: block 1 writable, block 2
+read-only, so the destination picks the lower block, and the source,
+normalised after it by the rule's premises, is just past block 1, a
+valid source (C17 6.5.6p8, 7.24.1p2, under the model's one-past
+reading): the copy steps, and every step records exactly the lower
+choice. -/
+theorem memcpy_zero_same_amb_lo :
+    (∃ r m', Red ctxA (mcR (.amb 1 2 0) (.amb 1 2 0) 0) (mcMem true true false) r m') ∧
+      ∀ r m', Red ctxA (mcR (.amb 1 2 0) (.amb 1 2 0) 0) (mcMem true true false) r m' →
+        m' = (mcMem true true false).commit (.amb 1 2 0) false := by
+  have hn : (mcMem true true false).norm (.amb 1 2 0) = .amb 1 2 0 := by
+    simp [Mem.norm, Mem.choiceOf, mcMem, Mem.aliveB, obj16]
+  have h1 : ((mcMem true true false).commit (.amb 1 2 0) false).norm (.amb 1 2 0) = .blk 1 16 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, Mem.blockSize, mcMem, obj16]
+  have hno : ¬ Mem.ZeroDst (mcMem true true false) (.amb 1 2 0) 2 := fun ⟨_, _, hb, hw⟩ => by
+    simp [mcMem] at hb; subst hb; simp [obj16, Block.isWritable] at hw
+  refine ⟨⟨_, _, .memcpyZero noConflict_nil3 rfl
+    (by rw [hn]; exact .lo ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ hno)
+    (by rw [h1]; exact .blk (.blk (blk := { obj16 (fun _ => .int 0) true with alive := true }) rfl rfl rfl
+      (by decide)))⟩, fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [hn] at hd
+    cases hd with
+    | both _ h₂ => exact absurd h₂ hno
+    | lo => rw [h1] at hs; cases hs; rfl
+    | hi h _ => exact absurd ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩ h
+
 /-! ### Ambiguous pointers -/
 
 /-- `mcMem` with its blocks exposed and placed one after another: block
@@ -862,8 +897,8 @@ theorem chain_casts :
 
 /-- **A copy picks the upper blocks.** In `chainMem`, `d` is `.amb 2 1 0`
 and `s` is `.amb 1 0 1` (`chain_casts`): a copy of 16 bytes accesses the
-upper block of each, block 1 from block 0, and afterwards both resolve to
-it (`Mem.commit`, the first-use rule). -/
+upper block of each, block 1 from block 0, and afterwards `d` resolves
+to `&b1[0]` and `s` to `&b0[0]` (`Mem.commit`, the first-use rule). -/
 theorem memcpy_commits_amb :
     (∃ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 1 0 1) 16) chainMem r m') ∧
       ∀ r m', Red ctxA (mcR (.amb 2 1 0) (.amb 1 0 1) 16) chainMem r m' →

@@ -799,7 +799,8 @@ choice is valid if either of its blocks makes it so, just past the lower
 one or at the start of the upper one (`Mem.ZeroArg`; for the
 destination, in a writable block, `Mem.ZeroDst`, which judges a pointer
 just past an object by that object's writability, the model's reading:
-C17 does not say whose storage a one-past pointer designates). Valid
+C17 does not say how 7.1.4p1's restriction to modifiable storage applies
+to a one-past argument of a copy that accesses nothing). Valid
 under both, it keeps both, so later uses still have both
 interpretations: a `p - 1` defined without the copy stays defined
 (`memcpy_zero_keeps_amb`: one byte back into the 16-byte block 1, memory
@@ -833,7 +834,8 @@ is kept in every step (`memcpy_zero_src_two_ro`), the recorded pick reaches the 
 state (`memcpy_zero_pick_step`), and in
 `memcpy(p, p, 0)` the destination's pick comes first and the source,
 normalised after it, is then the picked block
-(`memcpy_zero_same_amb`; IR `InstrStep.copyZero` takes the same picks in
+(`memcpy_zero_same_amb`; picking the lower block, the source is then
+just past it, `memcpy_zero_same_amb_lo`; IR `InstrStep.copyZero` takes the same picks in
 the same order, by its premises, and records the same choice,
 `lc_copyZero_pick`; a source with one read-only candidate keeps both
 interpretations, `lc_copyZero_src_keeps`, and so does one whose two
