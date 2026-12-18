@@ -1136,7 +1136,8 @@ because it is reserved for a call in's arguments. Any other
 result passes the shape check when no call is at the head (nothing
 pending, or an `asm` block): such a return is a violation whatever it
 carries, when its operations are permitted or bad (`EnvViolation`
-classifies them; one whose read disagrees with memory has no step). -/
+classifies them; one whose read disagrees with memory before any
+violation has no step). -/
 def RetShape : List Frame → Option AbiVal → Prop
   | _, some (.unread ..) => False
   | .pending _ _ _ rt _ _ _ a :: _, r =>

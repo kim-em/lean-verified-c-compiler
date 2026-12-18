@@ -5545,12 +5545,14 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   `private_ext_no_write`). The access joins the footprint as a read, for
   the unsequenced-access checks. A read sees the object's bytes in the
   modelled memory: the last value stored by the units or by the
-  environment's modelled writes (`EnvOp.write` to a shared object, in
-  its responses during an external call or an `asm` block, or in the
-  operations of the event that ends its turn at the top level: a call
-  in, `callIn fa args ops`, `exit` or `abort`; and, in a block's own
-  `asmStep` and `asmRet`, a write to memory the block may access,
-  which includes its memory operands, shared or not, `Mem.AsmOps`). Changes outside the modelled steps (6.7.3p7: a
+  environment's modelled writes: an `EnvOp.write` to a shared object
+  (`Mem.EnvOps`) in its responses during an external call, or in the
+  operations of the event that ends its turn at the top level (a call
+  in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
+  block, a write in the block's own `asmStep` or `asmRet` to memory the
+  block may access (`Mem.AsmOps`: its memory operands, shared or not,
+  and with `asmMemory` the shared objects), since the block's callbacks,
+  `exit` and `abort` carry input and output only (`asmRespOK`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
   handler) are outside the model for now (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md): a program that relies on them has no guarantee about
@@ -10854,10 +10856,10 @@ justified*):
    while it has control: whenever it has control, a call in
    (`callIn fa args ops`), `exit` or `abort` (during a C `asm` block,
    with input and output only, and a call in only from a block with
-   `asmMemory`, `asmRespOK`); during an external call
-   also `envStep` and `extRet`; in the source, during a pending C `asm`
-   block, also its assembly responses `asmStep` and `asmRet`, which
-   carry its memory operations. With nothing pending
+   `asmMemory`, `asmRespOK`); with an external call at the head of the
+   waiting stack also `envStep` and `extRet`; in the source, with a C
+   `asm` block at the head, also its assembly responses `asmStep` and
+   `asmRet`, which carry its memory operations. With nothing pending
    (before the first call in, between top-level calls, after the last
    return) there is no allowed `envStep`, and the state is final
    (`Open.lts`, `C.openLTS`). The source also labels a violation with
@@ -10894,8 +10896,9 @@ justified*):
    trace only as the operations of a later event that carries them (a
    call in, `exit` or `abort`, I/O only during an `asm` block, and a call
    in then only from one with `asmMemory`; with an
-   external call pending, `envStep` or `extRet`; with an `asm` block
-   pending, its `asmStep` or `asmRet`);
+   external call at the head of the waiting stack, `envStep` or
+   `extRet`; with an `asm` block at the head, its `asmStep` or
+   `asmRet`);
    successful top-level activity that no such event follows is in no
    trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,

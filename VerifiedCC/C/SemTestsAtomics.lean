@@ -1675,8 +1675,9 @@ theorem atomic_vol_store_not_silent (E : EnvSpec) (log : List Event) (k : Cont) 
         · cases h
   | call _ hc => cases hc
 
-/-- `Step.atomicVol` makes the event and records it for the pending
-external call, as `Step.vol` does. -/
+/-- `Step.atomicVol` makes the event and records it for the nearest
+pending frame (`recordEv`: an external call or an `asm` block; here an
+external call), as `Step.vol` does. -/
 theorem step_atomicVol (E : EnvSpec) (log : List Event) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     Step SemTestsVolatile.L E log

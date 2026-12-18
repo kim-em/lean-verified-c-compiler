@@ -666,7 +666,8 @@ theorem noConflict_le1 (e : RExpr) (h : e.touched.length ≤ 1) : ¬ ExprConflic
   have := List.length_pos_of_mem hy
   omega
 
-/-- **`Step.vol` makes the event and records it** for the pending
+/-- **`Step.vol` makes the event and records it** for the nearest
+pending frame (`recordEv`: an external call or an `asm` block), here an
 external call: a volatile read in a callback is in the call's history. -/
 theorem vol_step_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
@@ -677,7 +678,8 @@ theorem vol_step_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (f 
   .vol (noConflict_le1 _ (by decide)) .here vol_read_stored_value
 
 /-- **A volatile access in a helper that a callback calls is recorded
-for the external call** (`recordEv`), past the internal call's frame: it
+for the nearest pending frame** (`recordEv`: an external call or an
+`asm` block; here an external call), past the internal call's frame: it
 happens during the external call. -/
 theorem vol_step_event_internal (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (e₀ : RExpr)
     (c₀ : ExprCont) (k₀ : Cont) (a₀ : Act) (f : String) (args : List AbiVal)
@@ -688,7 +690,7 @@ theorem vol_step_event_internal (E : EnvSpec) (log : List Event) (a : Act) (k : 
         [.internal e₀ c₀ k₀ a₀, .pending f args [.vol false 20 (.mk 32 7)] rt e c k' a'] (mem 8 seven)) :=
   .vol (noConflict_le1 _ (by decide)) .here vol_read_stored_value
 
-/-- **Only the nearest pending external call records it:** with two
+/-- **Only the nearest pending frame records it:** with two
 external calls pending (the outer one's callback made the inner call,
 whose callback calls a helper that reads `v`), the event is in the inner
 call's history, not the outer one's. -/

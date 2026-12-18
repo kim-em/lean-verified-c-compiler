@@ -1312,11 +1312,12 @@ its boundary assumes of the other code in the process:
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the
   last value stored there by the units, or by the environment's
-  modelled writes (`EnvOp.write` to a shared object, during an external
-  call or an `asm` block, or in the operations of a top-level call in,
-  `exit` or `abort`; and, in an `asm` block's own responses, a write to
-  memory the block may access, which includes its memory operands,
-  shared or not, `C.Mem.AsmOps`). Changes outside the modelled steps (C17 6.7.3p7: a
+  modelled writes (`EnvOp.write` to a shared object during an external
+  call, or in the operations of a top-level call in, `exit` or `abort`;
+  and, during an `asm` block, a write in the block's own `asmStep` or
+  `asmRet` to memory the block may access, which includes its memory
+  operands, shared or not, `C.Mem.AsmOps`: the block's callbacks,
+  `exit` and `abort` carry input and output only). Changes outside the modelled steps (C17 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the
