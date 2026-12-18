@@ -64,6 +64,9 @@ ld -static --emit-relocs --section-start=.debug_info=0x10000000 "$out/start.o" "
 ld -static "$out/min.o" -o "$out/min" || fail "ld (minimal)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data.o" -o "$out/wcall-data" \
   || fail "ld (weakCall, wfn-data.s)"
+as "$src/wfn-data-notype.s" -o "$out/wfn-data-notype.o" \
+  && ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data-notype.o" -o "$out/wcall-data-notype" \
+  || fail "ld (weakCall, wfn-data-notype.s)"
 ld -static --emit-relocs "${base[@]}" "$out/wfn-weak.o" "$out/weakCall.o" -o "$out/wcall-weakfirst" \
   || fail "ld (wfn-weak.s before weakCall)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-weak.o" -o "$out/wcall-weaklast" \
@@ -317,13 +320,24 @@ reject "compiled get-main.c with get:1, against the prototype get(void)" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# #558's first review: the foreign get defined in .text as an explicit
+# object (STT_OBJECT, get-obj.s) is no function, whatever its section
+# (ImageCheck.modelWith keeps a global STT_OBJECT an object; C17 6.2.7p2).
+as "$src/get-obj.s" -o "$out/get-obj.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/get-main.o" "$out/get-obj.o" -o "$out/get-objc" \
+  || fail "assemble and link get-main.c with get-obj.s"
+reject "compiled get-main.c against a get defined as an object in .text" \
+  "declared foreign function get is not a function defined outside our units" \
+  "$cc" --check-image="$out/get-objc" --c-unit="$src/get-main.c" --foreign=get:0
 # Decision 50, C2c: a function declared and never used has no address in
 # the image, and the check passes (Open.declsFit (c) asks an address only
 # of the declared functions some unit uses, Open.Iface.extNames).
 "$cc" --emit-c-unit="$src/unused-decl.c" -o "$out/unused-decl.s" && as "$out/unused-decl.s" -o "$out/unused-decl.o" \
   && ld -static --emit-relocs "$out/start.o" "$out/unused-decl.o" -o "$out/unused-decl" \
   || fail "compile unused-decl.c through the pipeline, assemble and link"
-if ! nm "$out/unused-decl" | awk '$NF == "unused"' | has .; then
+if ! nm "$out/unused-decl" > "$out/unused-decl.nm" 2>"$out/err"; then
+  fail "nm cannot read the compiled unused-decl image: $(head -3 "$out/err")"
+elif ! awk '$NF == "unused"' "$out/unused-decl.nm" | has .; then
   if "$cc" --check-image="$out/unused-decl" --c-unit="$src/unused-decl.c" 2>"$out/err" \
       && { "$out/unused-decl"; [ $? -eq 4 ]; }; then
     pass "compiled unused-decl.c: unused has no address, the image passes (and returns 4)"
@@ -1051,8 +1065,12 @@ reject "a call of our weak wfn won by a foreign data object" "foreign code label
   checkw "$out/wcall-data"
 reject "a call of our weak wfn won by a foreign data object (the branch)" "our code branches to wfn" \
   checkw "$out/wcall-data"
+# With a contract, the foreign STT_OBJECT stays an object (#558's first
+# review), so it is no function defined outside our units.
 reject "a call of our weak wfn won by a foreign data object, with a contract" \
-  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data" --foreign=wfn:0
+  "declared foreign function wfn is not a function defined outside our units" checkw "$out/wcall-data" --foreign=wfn:0
+reject "a call of our weak wfn won by an untyped foreign data label, with a contract" \
+  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data-notype" --foreign=wfn:0
 reject "our weak wfn losing to a weak foreign one linked first" "lost to a weak foreign one" \
   checkw "$out/wcall-weakfirst" --foreign=wfn:0
 corrupt xnum xnum && reject "e_phnum PN_XNUM, the count in section 0" "e_phnum is PN_XNUM" check "$out/xnum"

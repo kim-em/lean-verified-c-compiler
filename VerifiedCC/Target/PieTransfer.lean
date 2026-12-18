@@ -174,7 +174,7 @@ theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List Compil
       link (ours ++ [fc]) envRet = .ok L ∧
       (f.isPie = true → f.isShared = false → ∀ β, f.BiasOk β → AtBias f R L units ours fc envRet start iface β) := by
   obtain ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, -, -, -, hpie, hwf, hinit, hcu, hseg, hro, hb, hx,
-    he1, he2, he3, hz, hif, -⟩ := checkFile_nil h
+    he1, he2, he3, hz, -, hif, -⟩ := checkFile_nil h
   refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hf, hl, fun hpi hsf β hβ => ?_⟩
   replace he1 := he1 hsf
   replace he2 := he2 hsf
@@ -250,6 +250,6 @@ theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List Compil
     obtain ⟨h1, h2⟩ := hif F rfl
     obtain ⟨ha1, ha2⟩ := biasAlign_iface hal
     exact ⟨by rw [Rebase.objsFit_rebase]; exact h1,
-      Rebase.declsFit_rebase hwf hfits (fun x hx => dvd_bias hβa (ha1 x hx)) (fun x hx => dvd_bias hβa (ha2 x hx)) h2.1⟩
+      Rebase.declsFit_rebase hwf hfits (fun x hx => dvd_bias hβa (ha1 x hx)) (fun x hx => dvd_bias hβa (ha2 x hx)) h2⟩
 
 end VerifiedCC.Target.PieTransfer

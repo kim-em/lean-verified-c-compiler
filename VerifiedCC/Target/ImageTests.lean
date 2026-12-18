@@ -770,7 +770,7 @@ theorem checkFile_model {b : ByteArray} {listing : String} {units : List Compile
     p ∈ checkFile b listing units foreign envRet start iface := by
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
   exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hp))))))
+    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hp)))))))
 
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
@@ -957,6 +957,33 @@ theorem declsFit_funs_checked : True := by
   run_tac expectEq (ifaceProblems fixtureL ghostIface) [.declsFit [] ["ghost"] []]
   run_tac expectEq (Open.declsFit nowhereL helperIface) false
   run_tac expectEq (ifaceProblems nowhereL helperIface) [.declsFit [] [] ["nowhere"]]
+  trivial
+
+/-- The fixture's library with the foreign objects `y` at `0x403100` and
+`z` at `0x403102`, both of `size` bytes, in one `.data` piece. -/
+def libcYZ (size : Nat) : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .data 0x403100 8 [("y", 0), ("z", 2)]]
+    defs := libc.defs ++ [{ name := "y", func := false, size }, { name := "z", func := false, size }] }
+
+def yzL : Linked := match link [unitA, libcYZ 4] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- #558's first review: the image check names each failing clause's
+objects on its own. A misaligned `y` is named beside an unaddressed
+function (`ghost`); `y` and `z`, each placed and aligned, overlap and are
+both named; an incomplete declaration whose alignment fails is named
+(`objAligns`); and the problems agree with the decision when the
+addresses come from the one-pass map (`addrOfMap`, `labelMap`). -/
+theorem declsFit_names_checked : True := by
+  run_tac expectEq (ifaceProblems (yL 4 1) { yIface with extNames := ["ghost"] }) [.declsFit ["y"] ["ghost"] []]
+  run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1)] }) true
+  run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) false
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) [.declsFit ["y", "z"] [] []]
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 2, 1)], objAligns := [("z", 4, 1)] }) [.declsFit ["z"] [] []]
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] } (addrOfMap (labelMap yzL))) [.declsFit ["y", "z"] [] []]
+  run_tac expectEq (ifaceProblems nowhereL helperIface (addrOfMap (labelMap nowhereL))) [.declsFit [] [] ["nowhere"]]
   trivial
 
 /-! ### The boundary's addresses -/
@@ -1612,17 +1639,15 @@ theorem zero_piece_checked : True := by
   trivial
 
 /-- `int get(void);` in our units: the declaration `get:0` agrees with the
-prototype, `get:1` does not (also through `ifaceProblems`, with the
-foreign object fit of `yL`); an undeclared function or another name is
-not compared here. -/
+prototype, `get:1` does not; an undeclared function or another name is
+not compared here. `checkFile` compares them whether or not it is given
+the units' interface (`checkFile_nil`). -/
 def getProtos : List (Label × Nat) := [("get", 0)]
 
 theorem arity_checked : True := by
   run_tac expectEq (arityProblems getProtos [⟨"get", 0⟩]) []
   run_tac expectEq (arityProblems getProtos [⟨"get", 1⟩]) [.arity "get" 1 0]
   run_tac expectEq (arityProblems getProtos [⟨"other", 3⟩]) []
-  run_tac expectEq (ifaceProblems (yL 4 0) yIface getProtos [⟨"get", 1⟩]) [.arity "get" 1 0]
-  run_tac expectEq (ifaceProblems (yL 4 0) yIface getProtos [⟨"get", 0⟩]) []
   trivial
 
 /-- Issue #116: `checkFile` runs the link model with a merge sort
