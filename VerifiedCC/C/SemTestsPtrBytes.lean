@@ -52,8 +52,8 @@ need the byte lemmas of the address encoding, out of this file's scope).
   including one past the end, contains it (`Mem.Cand`). So the program is not less defined than C17
   (docs/C-SEMANTICS.md, *Byte, member and union views through converted
   pointers*).
-* At the boundary of two adjacent exposed objects (`y`, block 2, just
-  below `x`), every decode of two representations that reconstruct the
+* In `qm`, at the boundary of two adjacent exposed objects (`y`, block
+  2, just below `x`), the only candidates at `0x1000`, every decode of two representations that reconstruct the
   same address (`pInts`, eight integer bytes, or `pStored`, the seven
   fragments and one integer byte that `v[7] = v[7]` leaves) as a
   pointer is the

@@ -659,8 +659,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   converted pointer held in a variable or returned by a call (a
   character view, or `unsigned long *v = (unsigned long *)&p` copied
   into with `sizeof p` bytes, 7.24.1p3), which passes the other operand checks (its
-  pointee type holds no pointer, and the other operand's chain and
-  pointee type, the range check `Slice.memcpyRangeOk` on both operands,
+  pointee type holds no pointer, and the chain check of both operands'
+  visible value chains, including both conditional arms, each stopping
+  at a load or a call result, the other operand's pointee type, the
+  range check `Slice.memcpyRangeOk` on both operands,
   including visible conditional arms, and the size rules still apply),
   is docs/C-SEMANTICS.md's *Not yet
   kept out* case, whose remaining gap is a later relational comparison

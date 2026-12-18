@@ -5953,7 +5953,8 @@ checked for every execution; with `x`'s address not yet revealed, every
 read exposes it. After `v[7] = 0` with no read, at the fixed address
 every reload has empty provenance, or is the one-past pointer of an
 exposed object just below `x`; with `x`'s address not yet revealed, one
-reload is shown, and every pointer result has empty provenance. At the boundary of two adjacent live, exposed objects, every load of `p`
+reload is shown, and every pointer result has empty provenance. In `qm`, at the boundary of two adjacent live, exposed objects, `y` and
+`x`, the only candidates at `0x1000`, every load of `p`
 holding reconstructed bytes spelling `0x1000`, their shared boundary
 (`pInts`, `pStored`), is the ambiguity with the next identifier,
 so two loads are distinct ambiguities that `Mem.SameObj` does not

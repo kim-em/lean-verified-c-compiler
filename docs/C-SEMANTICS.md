@@ -10785,7 +10785,11 @@ over-approximation, and refuses more than the programs it is for:
   operand's visible pointee type (with an `unsigned char *v`
   destination, `&zero` for an `unsigned char zero` passes and `&q` for
   an `int *q` does not; with the `int **slot` below, `&q` and `sizeof
-  q` pass and `&zero` with 1 does not), the other operand's chain, the
+  q` pass and `&zero` with 1 does not), the chain check
+  (`Slice.memcpyChainOk`) of both operands' visible value chains,
+  including both arms of a conditional, each stopping at a load or a
+  call result (so `flag ? v : (unsigned char *)&p` and `(unsigned char
+  *)(int **)base` are refused for the visible `&p` and `int **`), the
   range check (`Slice.memcpyRangeOk`), which still examines both full
   operand expressions, including visible arms of a conditional on the
   side with the hidden conversion, and the size rules
@@ -10969,12 +10973,15 @@ profile refusal):
   refuses does; the pointer's target is not visible to a syntactic
   check. Under the project's whole-object reading of 7.24.2.1p2 (the
   copy bounded by the enclosing structure, as for the guard above),
-  `Red.memcpy` defines the copy, given valid, disjoint ranges; the gap is a later
+  `Red.memcpy` defines the copy, given a writable, non-volatile
+  destination (a `const` one is undefined, 6.7.3p6) and valid,
+  disjoint ranges; the gap is a later
   relational comparison of reloads of `s.p` that are distinct
   unresolved ambiguous pointers sharing a candidate under which it is
   defined (*Byte, member and union views through converted pointers*,
-  #440). Keeping it out means refusing copies through pointers that may
-  point into a structure or union holding a pointer.
+  #440). A refusal at the copy site would have to reject copies
+  through pointers that may point into a structure or union holding a
+  pointer.
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
   `long`, and to `e` itself when `e` is a `long`, so the sequencing
@@ -11112,7 +11119,8 @@ profile refusal):
     fragments of a pointer into a live object `x` whose dereference
     `*p` is valid (in bounds and aligned for its type, 6.3.2.3p7,
     6.5.3.2p4). A copy of the pointer's bytes through `v` keeps `*p`
-    defined: `v[7] = v[7]` reads the fragment, which exposes `x` (TS
+    defined where the address has one candidate, or two of which `x`
+    is the upper (below): `v[7] = v[7]` reads the fragment, which exposes `x` (TS
     6010: a non-pointer read of a pointer's representation), so the
     reload of the bytes, no longer one pointer's fragments in order, is
     the integer-to-pointer conversion of their value
@@ -11134,15 +11142,19 @@ profile refusal):
     which the fixed-placement chain continues. The tests fix the
     placement; every placement would need the byte lemmas of the
     address encoding. Where a separate live, exposed object block ends
-    at the start of `x`'s block, the two being the only candidates there
-    (a zero-size exposed block at the boundary would be a third, whose
-    ambiguity a 4-byte access cannot resolve), and the reconstructed
-    address is that boundary
+    at the start of `x`'s block, the two being the only candidates there,
+    and the reconstructed address is that boundary
     (`Mem.IntToPtr.two`; the elements of `int a[2]` are one block, and
     `&a[1]`, at `0x1004`, has the one candidate even with such a block
     below `a`), the reload is an
     ambiguity, and `*p` accesses its upper candidate, `x`, and records
-    that choice (`boundary_deref`, `boundary_deref_every`). A store into `p` of a byte that was not read
+    that choice (`boundary_deref`, `boundary_deref_every`). A zero-size
+    exposed block `z` at the boundary would be a third candidate, and
+    the outcome follows the upper candidate of the ambiguity chosen:
+    `(z, x)` reads `x` and records it, while `(y, z)` has no access
+    (`Mem.Resolve.amb` needs the upper block to hold the 4 bytes; the
+    lower one-past interpretation cannot be dereferenced, 6.5.3.2p4,
+    6.5.6p8). A store into `p` of a byte that was not read
     from the fragment, `v[7] = 0` (the same value), or a
     `__builtin_memcpy(v + 7, &zero, 1)` copying an integer byte from a
     separate source object into `p` (7.24.2.1p2) through `v` or
