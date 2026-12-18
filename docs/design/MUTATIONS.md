@@ -174,6 +174,16 @@ symlinked `.lake/build`, a dangling symlink). The end-to-end checks need
 no build): otherwise they FAIL, with a message saying so, rather than
 being skipped.
 
+The ranges can also be read outside a run, in the checkout itself:
+`mc.test_ranges(".", mc.MUTATIONS)` from `scripts/` on the path (the
+one-off sweep of #468, which gave every named test one range and no
+setup error). Build the test modules first (`lake build` of them): the
+checkout's ileans are whatever its last build left, and one older than
+its source is refused as stale (a record that does not fit, or a name
+position that does not spell the name), as it should be. A run itself
+needs no such step, since it rebuilds the named tests' modules in its
+private copy.
+
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a
 full `lake build` of each mutant and lists the other files with errors;
@@ -197,8 +207,10 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 90 mutants takes about 15 minutes on a hosted runner's four cores,
-after a `lake build` of about 15 minutes with a warm cache.
+the 2733 mutations' 341 or 342 takes about 57 minutes on a hosted
+runner's four cores, after a `lake build` of about 15 minutes with a
+warm cache: more than the timeout, so at that rate a shard does not
+finish (the shard count was sized for about 710 mutations).
 
 ## Where the tests live
 
@@ -3203,7 +3215,7 @@ not look at other declarations).
 | `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
 | `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
 | `la-fresh-strings` | C/LinkAttrs | ResolveOK.fresh: a copy may take a string literal's symbol | C/SemTestsLinkAttrs `inline_fresh_string_refused` | not measured |
-| `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit) | C/SemTestsLinkAttrs `section_uses_defs` |
+| `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit); related: C/SemTestsLinkAttrs `section_uses_defs`, which imports that module and so is not built once it fails | not measured |
 | `la-section-dead` | C/LinkAttrs | sectionUses: a block-scope static GCC does not emit counts as a section's contents | C/SemTestsLinkAttrs `section_dead_static` | not measured |
 | `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
 | `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
