@@ -69,7 +69,8 @@ theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
   | none => rw [hm] at h; cases h
   | some ps => rw [hm] at h; cases h; rfl
 
-/-- The lowered result type of a function type agrees with its C one. -/
+/-- The lowered result type of a function type passes the slice's
+guarded return checks (`RetOk`). -/
 theorem retOk_sig {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
     RetOk fl f.ret sig.ret := by
   refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_⟩

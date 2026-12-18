@@ -17,9 +17,11 @@ The success half of `Lower.total` (`docs/design/COMPILER-ARCH.md`,
 slice at the lowering's flag (`Slice.InSliceAt`), `Bounds`, `Names`,
 `TypedAt` at the same flag and `Scoped`. A statement here lowers from
 every state with `OutOk` (`Succ`), with the typing facts of `TypedAt`
-and the local premises of `stmt_succ`: a compatible context (`Compat`),
-the return and jump facts (`RetOk`, the depths of `exit`s) and the
-resolution of its labels.
+and the local premises of `stmt_succ`: `Typed.stmt` at the flag, a
+compatible statement context (`SCompat`), the return facts (`RetOk`),
+the jump facts (`JumpOk`, `Typed.jumps`), and its labels' numbering
+(`LabAt`) and resolution. `DepthOk` qualifies the result's
+`Stmt.check`.
 A floating store of an initialiser
 (`succ_initStoreT`), a floating test (`CondOk`) and a floating result
 (`RetOk`) are the flag's own cases.
@@ -377,8 +379,9 @@ theorem succ_mapM_filterMap {α β : Type} {f : α → LM β} {g : α → Option
       Succ.bind (succ_mapM_filterMap fun c hc => h c (by simp [hc])) fun bs hbs => Succ.pure (by
         simp [List.filterMap_cons, hb, hbs])
 
-/-- The lowered result type agrees with the C one (with the flag, also
-for a floating result type). -/
+/-- The lowered result type agrees with the C one where the slice
+recognises it: a result type of the first slice (`slice?`), `void`,
+and, with the flag, a floating result type that `flt?` recognises. -/
 def RetOk (fl : Bool) (ret : QualType) (sret : Option Sty) : Prop :=
   (∀ τ, Slice.QualType.slice? ret = some τ → sret = some (sty τ)) ∧ (Slice.isVoidTy ret = true → sret = none) ∧
     (fl = true → ∀ k, Slice.QualType.flt? ret = some k → sret = some (.flt (fmtOf k)))
@@ -471,8 +474,9 @@ theorem seqList_gotoTargets : ∀ l : List Lc.Stmt, gotoTargets (seqList l) = l.
 /-- A lowered statement: it passes `Stmt.check` at every depth where its
 `exit`s leave only enclosing constructs, its scopes bind the slots of the
 source's blocks' objects, in order, its labels are numbered from
-`X.lb` in order, each `goto`'s target corresponds to a source label
-(`GotoOkL`; `func_ok` checks that the lowered target is found), and its
+`X.lb` in order, each `goto`'s target number is `X.lab` of a name among
+the source's `goto` operands (`GotoOkL`; that the named label exists in
+the function is `Typed.labelsOk`'s, used by `func_ok`), and its
 `case` labels (outside nested
 `switch`es) are the source's. -/
 def SOk (sret : Option Sty) (X : SCtx) (s : Ast.Stmt) (st : Lc.Stmt) : Prop :=

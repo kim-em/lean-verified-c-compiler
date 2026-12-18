@@ -1377,12 +1377,13 @@ landed; the pin flip is open:
   lowering succeeds with a well-formed `Lc` unit
   (`∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`, the form composition
   consumes). Its parts are at either flag: the expressions'
-  (`Proof/Lower/RvalueAt.lean`: a lemma per form of `Typed.nodeF`, the
-  calls with floating arguments and results, and the mutual induction
+  (`Proof/Lower/RvalueAt.lean`: a lemma per form of `Typed.nodeF`, at
+  `true`, which the induction uses once the flag is `true`; the calls
+  with floating arguments and results; and the mutual induction
   `rvalue_ok`, `node_ok`, `lvalue_succ`, `args_succ` and `list_succ`,
   with the result's type added by `rvalue_succ` and, for a floating
   value, `rvalue_succT`; the
-  forms of `Typed.node'` stay in `Proof/Lower/Rvalue.lean`), the
+  forms of `Typed.node'` but the call stay in `Proof/Lower/Rvalue.lean`), the
   statements' (`stmt_succ`: a floating test, `CondOk`; an initialiser's
   floating store, `succ_initStoreT`; a floating result, `RetOk`), and
   the functions' and the unit's (`func_ok`, `unit_ok`, with floating

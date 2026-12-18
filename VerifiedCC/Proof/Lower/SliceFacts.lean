@@ -324,15 +324,6 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
     obtain ⟨dd, hdd, hsz, hdal, hw, hvol, hrl⟩ := func_slotDecl hf hv
     exact ⟨dd, hdd, hsz, hdal, by rw [hw]; rfl, hvol.symm, by rw [hrl, ha]⟩
 
-/-- A slice type lowers to its slice type at either flag. -/
-theorem styOf?_sliceAt {fl : Bool} {q : QualType} {τ : Frontend.Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    styOf? Target.x86_64_linux q.ty fl = some (sty τ) := by
-  cases fl with
-  | false => exact styOf?_slice h
-  | true =>
-    rw [styOf?_true (fun k hk => Progress.slice_notFltKind (q := q) (by rw [h]; rfl) k (by rw [hk]; rfl))]
-    exact styOf?_slice h
-
 /-- A floating type of the floats slice: its lowered type at `true`, its
 access at its alignment (`Slice.fltAlign`), that `sizeOf` succeeds on
 it, and the type itself. -/
@@ -360,8 +351,8 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     obtain ⟨t, ht', hsty⟩ := func_param hf hp
     rw [ht'] at hst; cases hst
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, -⟩ | ⟨rfl, k, hk, hinc, -⟩
-    · rw [styOf?_sliceAt hτ] at hsty; cases hsty
-      exact ⟨styOf?_sliceAt hinc, noFn_of_retFnPtr (retFnPtr_slice hinc), noAbiTy_of_styOfAt (fl := fl) (styOf?_sliceAt hinc)⟩
+    · rw [styOf?_sliceFl hτ] at hsty; cases hsty
+      exact ⟨styOf?_sliceFl hinc, noFn_of_retFnPtr (retFnPtr_slice hinc), noAbiTy_of_styOfAt (fl := fl) (styOf?_sliceFl hinc)⟩
     · obtain ⟨-, -, -, -, hvt⟩ := flt_facts hk
       obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
       have hsi : styOf? Target.x86_64_linux p.incoming.ty true = some t := by rw [hit, ← hvt]; exact hsty
@@ -372,7 +363,7 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
     obtain ⟨dd, hdd, hsz, hdal, hw, hvol, hrl⟩ := func_slotDecl hf (funcVars_param hp)
     have hname := findIdx_name hs.names (funcVars_param hp)
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, hal⟩ | ⟨rfl, k, hk, hinc, hal⟩
-    · rw [styOf?_sliceAt hτ] at hsty; cases hsty
+    · rw [styOf?_sliceFl hτ] at hsty; cases hsty
       have hna' : ∀ (q : QualType) τ, Slice.QualType.slice? q = some τ → ∀ e n, q.ty ≠ .array e n := by
         rintro ⟨t, q, w⟩ τ h e n he
         simp only [QualType.ty] at he; subst he

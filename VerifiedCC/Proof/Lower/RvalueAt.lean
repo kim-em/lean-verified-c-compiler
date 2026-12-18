@@ -53,8 +53,9 @@ theorem flt?_kind {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = so
   unfold Slice.QualType.flt? at h
   split at h <;> (try split at h) <;> simp_all
 
-/-- A floating type of the slice: its lowered type, its alignment, and
-the formats of its arithmetic and comparison kinds. -/
+/-- A floating type of the slice: its lowered type, that its alignment
+lookup succeeds, and the formats of its arithmetic and comparison
+kinds. -/
 theorem flt_sty {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
     styOf? Target.x86_64_linux q.ty true = some (.flt (fmtOf k)) ∧ (C.alignOf Target.x86_64_linux q.ty).isSome ∧
       (∀ ak, Typed.fltArithOk ak (some k) = true → C.arithFltOf Target.x86_64_linux ak = some (fmtOf k)) ∧
@@ -118,7 +119,8 @@ theorem succ_fltConvFresh {v : AExpr} {t : Sty}
 
 /-- The result of a lowered expression of type `ty`, with the floats
 slice: a value of its slice type's lowered type when `ty` is in the
-slice, and of its floating type's when `ty` is floating. -/
+slice (`slice?`), and of its floating type's when `flt?` recognises
+`ty`. -/
 abbrev ValOkT (ty : QualType) (r : Option AExpr) : Prop := ValOk ty r ∧ FltOk ty r
 
 /-- The induction hypothesis for an operand, with the flag. -/
