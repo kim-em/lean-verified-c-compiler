@@ -2535,7 +2535,9 @@ else pass "driver: semantics-changing flag rejected"; fi
 "$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
 "$cc" -E -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
-"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
+# -MM lists system headers too (read as -M: the host's implicit
+# <stdc-predef.h> after p.c), a deliberate departure from GCC.
+"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +([^ ]* +)*[^ ]*/stdc-predef\.h +([^ ]* +)*[^ ]*h\.h *$" && pass "driver: -MM emits a make rule, system headers listed" || fail "driver: -MM"
 "$cc" -MM -MF"$out/dep.d" -I"$out" "$out/p.c" && grep -q "h.h" "$out/dep.d" && pass "driver: joined -MF" || fail "driver: joined -MF"
 # Mode precedence: -E wins over -c whatever the order.
 "$cc" -E -c -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E takes precedence over -c" || fail "driver: mode precedence"
@@ -3623,7 +3625,8 @@ if [ -n "$thr_hdr" ]; then
     pass "edition: <threads.h> accepted, its thrd_t used, under -std=c11, -std=gnu17 and the default"
   else fail "edition: <threads.h> outside a C99 unit: $(head -3 "$out/thr.err")"; fi
   # The host's -E (the header's line markers in its text), -M (the rule
-  # of thr.o lists the header) and -MM (it lists thr.c, not the header),
+  # of thr.o lists the header) and -MM (read as -M, so it lists thr.c and
+  # the header too: lean-cc's -MM lists system headers, docs/DRIVER.md),
   # the rules' prerequisites decoded (`thr_deps`: continuation lines
   # joined, the target dropped, split at unescaped spaces, `\ `, `\#`
   # and `$$` decoded).
@@ -3633,8 +3636,8 @@ if [ -n "$thr_hdr" ]; then
      && thr_cc -std=c99 -M "$out/thr.c" > "$out/thr.d" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.d" \
      && thr_deps "$out/thr.d" "$out/thr.dl" && grep -qxF "$thr_hdr" "$out/thr.dl" \
      && thr_cc -std=c99 -MM "$out/thr.c" > "$out/thr.dd" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.dd" \
-     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && ! grep -qxF "$thr_hdr" "$out/thr.ddl"; then
-    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed, the system header omitted)"
+     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && grep -qxF "$thr_hdr" "$out/thr.ddl"; then
+    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed by both)"
   else fail "edition: -E, -M or -MM with <threads.h>: $(head -3 "$out/thr.err")"; fi
   # With a dependency file (-MD): the intake's refusal publishes neither
   # the object nor the dependency file.

@@ -176,8 +176,6 @@ structure DepSpec where
   given as it is (`-MT`), in the user's order (`DepFile.orderTargets` puts
   them in GCC's). -/
   targets : Array (String × Bool)
-  /-- `-MMD`: system headers are left out. -/
-  userOnly : Bool
   /-- `-MP`: a rule of its own for each dependency but the main file. -/
   phony : Bool
   deriving Repr, BEq, Inhabited
@@ -498,13 +496,10 @@ def depTargets (o : Options) (i : Input) : Array (String × Bool) :=
     | _ => #[]
 
 /-- The dependency file of compiled C, written to the private `file`
-(`DepSpec`): `-MMD` leaves system headers out (GCC's driver gives `-MMD`
-the last word whatever the order, as `gcc -MMD -MD` and `gcc -MD -MMD`
-both leave them out), and `-MP` adds a rule for each dependency but the
-main file. -/
+(`DepSpec`): `-MP` adds a rule for each dependency but the main file.
+(`-MMD` was read as `-MD`, `allDeps`: system headers are listed too.) -/
 def depSpec (o : Options) (i : Input) (file : String) : DepSpec :=
   { file, targets := depTargets o i,
-    userOnly := (depArgsParsed o).any (·.name? == some "-MMD"),
     phony := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MP") }
 
 /-- Steps that compile one compilable input to assembly in `asmFile`, and
@@ -670,11 +665,11 @@ def quoteWord (s : String) : String :=
   "\"" ++ s.foldl (fun acc c => if c == '"' || c == '\\' then acc.push '\\' |>.push c else acc.push c) "" ++ "\""
 
 /-- The dependency options a compilation step carries out, as `-###`
-shows them: `-MD` or `-MMD`, `-MF` and the private file, `-MP`, and the
+shows them: `-MD` (`-MMD` too: `allDeps`), `-MF` and the private file, `-MP`, and the
 targets in GCC's order (`DepFile.orderTargets`). -/
 def depWords : Option DepSpec → List String
   | none => []
-  | some d => [if d.userOnly then "-MMD" else "-MD", "-MF", d.file] ++ (if d.phony then ["-MP"] else []) ++
+  | some d => ["-MD", "-MF", d.file] ++ (if d.phony then ["-MP"] else []) ++
     (DepFile.orderTargets d.targets).toList.flatMap fun (t, q) => [if q then "-MQ" else "-MT", t]
 
 /-- A step as `-###` and `-v` print it. The in-process compilation is shown
@@ -785,14 +780,13 @@ def writeOut (path : String) (s : String) : IO Unit :=
 /-- What the backend's compilation of one input gives (the `compile`
 function of `build`): its assembly text and, for C, the files its
 preprocessing read (headers and `#embed` resources, in the order of their
-first read, each with whether `-MMD` leaves it out as a system header,
-`DepFile.mmdOmitted`; not the main file's first load, though an
+first read; not the main file's first load, though an
 `#include` of the main file is a read, which `DepFile.deps` drops), from
 which `execute` writes a dependency file (`Step.compile`); `none` if no
 dependency file is asked for or the preprocessor did not report them. -/
 structure CompileOut where
   asm : String
-  reads : Option (Array (String × Bool))
+  reads : Option (Array String)
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
@@ -814,7 +808,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileO
       if let some d := deps then
         let some reads := r.reads |
           die s!"lean-cc: {source.path}: the dependency file cannot be written: the preprocessor did not report the files it read"
-        let text := DepFile.rule (DepFile.orderTargets d.targets) (DepFile.deps source.path reads d.userOnly) d.phony
+        let text := DepFile.rule (DepFile.orderTargets d.targets) (DepFile.deps source.path reads) d.phony
         CUnit.writeFileChecked d.file text.toUTF8
       writeOut out r.asm
     | .copy src dst =>

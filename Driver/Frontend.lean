@@ -9,7 +9,6 @@ import Driver.VolInit
 import Driver.CaseRange
 import Driver.PlacementAttr
 import Driver.Overflow
-import Driver.DepFile
 import LeanCFrontend.Frontend
 import LeanCFrontend.Check.Checker
 import LeanCFrontend.Syntax.Print
@@ -76,12 +75,12 @@ defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. The dependency
 file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
-preprocessing reads (`Intake.reads`, `Intake.sysReads`;
-`Driver/DepFile.lean`, issue #540); `-save-temps`' `.i` and `-H`'s
-include tree come from the host preprocessor, in a side pass of their own
-(`Driver/Build.lean`), the frontend still reading the C source; with
-`-fsyntax-only`, which writes nothing, the dependency options and
-`-save-temps` are refused (`Driver/Main.lean`).
+preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
+`-save-temps`' `.i` and `-H`'s include tree come from the host
+preprocessor, in a side pass of their own (`Driver/Build.lean`), the
+frontend still reading the C source; with `-fsyntax-only`, which writes
+nothing, the dependency options and `-save-temps` are refused
+(`Driver/Main.lean`).
 
 A `for` clause 1 may declare only objects with storage class `auto` or
 `register` (C17 6.8.5p3). The frontend rejects an explicit other storage
@@ -770,40 +769,6 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
-  /-- The files of `reads` that `-MMD` leaves out of the dependency file
-  as system headers (`DepFile.mmdOmitted`, from the built-in
-  preprocessor's line markers and include lookups); computed only when
-  asked for (`frontendSliceFull`'s `mmd`), empty otherwise and with the
-  host preprocessor. -/
-  sysReads : Std.HashSet String
-
-/-- The files `-MMD` leaves out (`DepFile.mmdOmitted`) of the unit `main`
-the built-in preprocessor wrote `text` for, with its include lookups, the
-resources it read and its search list `dirs`: every user file an
-`-include` file (`preIncludes`) could resolve to, where the frontend's
-`findPreinclude` looks (the working directory, then the user directories
-of the search list), is listed too, whichever one the frontend took (it
-reports no lookup for one, and a file it could not read is skipped), and
-each file's identity is its real path (one that does not resolve stands
-for itself). -/
-def mmdOmittedIO (main text : String) (lookups : Array DepFile.Lookup) (resources : Std.HashSet String)
-    (dirs : Array (String × Bool)) (preIncludes : Array String) : IO (Std.HashSet String) := do
-  let isFile (p : String) : IO Bool := do
-    try return (← System.FilePath.pathExists p) && !(← System.FilePath.isDir p) catch _ => return false
-  let mut listed := resources
-  for f in preIncludes do
-    if ← isFile f then listed := listed.insert f
-    if f.startsWith "/" then continue
-    for (d, sys) in dirs do
-      let p := DepFile.joinPath d f
-      if !sys && (← isFile p) then listed := listed.insert p
-  let names := (DepFile.markerEntries text).map (·.1) ++ lookups.map (·.found) ++ listed.toArray
-  let mut ids : Std.HashMap String String := {}
-  for n in names do
-    unless ids.contains n do
-      let id ← try pure (← IO.FS.realPath n).toString catch _ => pure n
-      ids := ids.insert n id
-  return DepFile.mmdOmitted main text lookups listed dirs (fun p => ids.getD p p)
 
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
@@ -816,11 +781,9 @@ asked for. The driver refuses such a build before any step runs
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). The result names every stage (`Intake`); `frontendSlice` is its
-unit. With `mmd`, the files `-MMD` leaves out are worked out too
-(`Intake.sysReads`). -/
+unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
-    (mmd : Bool := false) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Intake) := do
   -- The intake has no record of the files the host preprocessor reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
@@ -850,18 +813,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- asks whether a file exists, or its name or timestamp, opens nothing
   -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
-  -- Its include lookups (each once) and the resources it read
-  -- (`Host.onQuery`), for the files `-MMD` leaves out
-  -- (`DepFile.mmdOmitted`); collected under `mmd` only.
-  let lookupsRef ← IO.mkRef ({} : Std.HashSet DepFile.Lookup)
-  let resourcesRef ← IO.mkRef ({} : Std.HashSet String)
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records without answering any (`PlacementAttr.queryRefused`).
   let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
-  let (pdiags, full?, reads?, thr?, dirs, preIncludes) ← if fo'.cpp == .internal then
+  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
-      | some d => pure (#[d], none, none, none, #[], #[])
+      | some d => pure (#[d], none, none, none)
       | none =>
         -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
         -- provenance of the tokens, which the placement-attribute scan uses
@@ -876,21 +834,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
                 let b ← hook base.readFile p
                 if b.isSome then readsRef.modify (·.push p)
                 pure b,
-              query? := some fun q => do queriesRef.modify (·.push q); pure none,
-              onQuery := if !mmd then fun _ => pure () else fun
-                | .find op name quoted dir start (some found) =>
-                  if ["#include", "#include_next", "#import"].contains op then
-                    lookupsRef.modify (·.insert { name, quoted, dir, start, found })
-                  else pure ()
-                | .embed _ p _ true _ => resourcesRef.modify (·.insert p)
-                | _ => pure () }
+              query? := some fun q => do queriesRef.modify (·.push q); pure none }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)
-        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?,
-          env.searchDirs.map (fun d => (d.path, d.sys)), env.preIncludes)
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t.map (·, none), none, none, #[], #[])
+      pure (ds, t.map (·, none), none, none)
   let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
@@ -996,13 +946,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
     let rs := rs ++ pa
-    if rs.isEmpty then
-      let lookups := (← lookupsRef.get).toArray
-      let resources ← resourcesRef.get
-      let sysReads ← if mmd && reads?.isSome then
-          mmdOmittedIO path (text?.getD "") lookups resources dirs preIncludes
-        else pure {}
-      return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?, sysReads }
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)

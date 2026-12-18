@@ -65,10 +65,15 @@ work="$out/work"
 # same_as_gcc DESC ARGS...: run `gcc BASE ARGS` and `lean-cc ARGS` in the
 # same fresh copy of the template (the same path, so that recorded
 # directories agree), and compare exit status, stdout and the whole tree.
+# gcc is given -M for -MM and -MD for -MMD: lean-cc's -MM and -MMD list
+# system headers too, a deliberate departure from GCC (docs/DRIVER.md,
+# Dependency files).
 same_as_gcc() {
   local desc=$1; shift
+  local ga=() a
+  for a in "$@"; do case $a in -MM) ga+=(-M) ;; -MMD) ga+=(-MD) ;; *) ga+=("$a") ;; esac; done
   rm -rf "$work" "$out/g" "$out/l"
-  cp -a "$tmpl" "$work"; (cd "$work" && gcc "${base[@]}" "$@" >"$out/g.stdout" 2>"$out/g.stderr" </dev/null); local rg=$?
+  cp -a "$tmpl" "$work"; (cd "$work" && gcc "${base[@]}" "${ga[@]}" >"$out/g.stdout" 2>"$out/g.stderr" </dev/null); local rg=$?
   mv "$work" "$out/g"
   cp -a "$tmpl" "$work"; (cd "$work" && "$cc" "$@" >"$out/l.stdout" 2>"$out/l.stderr" </dev/null); local rl=$?
   mv "$work" "$out/l"
@@ -526,7 +531,7 @@ rm -f "$tmpl/mgc.c"
 for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
   rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  (cd "$work" && gcc "${base[@]}" -ffreestanding -c $f t.c -o t.o) && cp "$work/x.d" "$out/gdep"
+  (cd "$work" && gcc "${base[@]}" -ffreestanding -c ${f//-MMD/-MD} t.c -o t.o) && cp "$work/x.d" "$out/gdep"
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
   if (cd "$work" && "$cc" -c $f t.c -o t.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/x.d"; then
@@ -546,7 +551,7 @@ long=$(printf 'l%.0s' {1..90}).h; printf '\n' > "$tmpl/$long"
 for f in "-MD" "-MMD -MP" "-MD -MP -MT tg\$t#1 -MQ q\$#2 -MT b -MQ ./c.o"; do
   rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  (cd "$work" && gcc "${base[@]}" -ffreestanding -c $f -MF odd.dep ./odd.c -o ./odd.o) && cp "$work/odd.dep" "$out/gdep"
+  (cd "$work" && gcc "${base[@]}" -ffreestanding -c ${f//-MMD/-MD} -MF odd.dep ./odd.c -o ./odd.o) && cp "$work/odd.dep" "$out/gdep"
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
   if (cd "$work" && "$cc" -c $f -MF odd.dep ./odd.c -o ./odd.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/odd.dep"; then
@@ -610,15 +615,17 @@ elif has -F 'yes.h: No such file or directory' < "$out/sel.err" && [ "$(cat "$wo
 else fail "-O2 -H -MD without yes.h: $(head -1 "$out/sel.err"); .d: $(head -1 "$work/sel.d")"; fi
 # A header the frontend supplies itself (<stddef.h>, LeanCFrontend.Headers)
 # is its own copy, which -MD names (with the host's, which it includes
-# next) and -MMD leaves out, as a system header.
+# next); -MMD lists them too (a deliberate departure from GCC, which
+# leaves out system headers): the same rule as -MD.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf '#include <stddef.h>\n#include "hdr.h"\nsize_t sz_v;\n' > "$work/sz.c"
 if (cd "$work" && "$cc" -c -MD sz.c -o sz.o 2>"$out/sz.err") && grep -q '/cfrontend/include-[^ ]*/stddef\.h' "$work/sz.d" \
    && gcc "${base[@]}" -c -MD -MF "$out/sz-gcc.d" "$work/sz.c" -o "$out/sz-gcc.o" \
    && hs=$(tr ' \\' '\n\n' < "$out/sz-gcc.d" | grep -v cfrontend | grep '/stddef\.h$') && [ -n "$hs" ] && grep -qF "$hs" "$work/sz.d"; then
   pass "-c -MD of <stddef.h>: the rule names the frontend's own stddef.h and the host's, which it includes next"
 else fail "-c -MD of <stddef.h>: $(head -1 "$out/sz.err") $(tr -d '\\\n' < "$work/sz.d" 2>/dev/null)"; fi
-if (cd "$work" && "$cc" -c -MMD sz.c -o sz.o 2>"$out/sz.err") && [ "$(tr -d '\\\n' < "$work/sz.d")" = "sz.o: sz.c hdr.h" ]; then
-  pass "-c -MMD of <stddef.h>: system headers left out"
+cp "$work/sz.d" "$out/sz-md.d"
+if (cd "$work" && "$cc" -c -MMD sz.c -o sz.o 2>"$out/sz.err") && cmp -s "$out/sz-md.d" "$work/sz.d"; then
+  pass "-c -MMD of <stddef.h>: the system headers listed too, the rule -MD writes"
 else fail "-c -MMD of <stddef.h>: $(head -1 "$out/sz.err") $(tr -d '\\\n' < "$work/sz.d" 2>/dev/null)"; fi
 # Resources and lookups: an #embed and a __has_embed resource are read
 # and listed; a header only asked about (__has_include) or in a skipped
@@ -631,59 +638,6 @@ for m in -MD -MMD; do
     pass "-c $m of #embed and __has_embed: the resources listed, a header only asked about or skipped not"
   else fail "-c $m of #embed and __has_embed: $(head -1 "$out/emb.err") $(tr -d '\\\n' < "$work/emb.d" 2>/dev/null)"; fi
 done
-# -MMD lists a header the unit includes as a user header even if it is
-# also found as a system header (C_INCLUDE_PATH): with an include guard,
-# which skips the second include, and without; and one it embeds; as
-# gcc's -MMD does (gcc lists it once under -MMD, twice under -MD; gcc 11
-# has no #embed, so me.c is checked alone).
-rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sinc"
-printf '#ifndef SG_H\n#define SG_H\nint sg;\n#endif\n' > "$work/sinc/sg.h"; printf 'int su;\n' > "$work/sinc/su.h"
-printf '#include <sg.h>\n#include "sinc/sg.h"\n#include <su.h>\n#include "sinc/su.h"\nint mu;\n' > "$work/mu.c"
-printf '#include <sg.h>\nunsigned char e[] = {\n#embed "sinc/sg.h"\n};\n' > "$work/me.c"
-for u in mu me; do
-  if [ $u = mu ]; then (cd "$work" && C_INCLUDE_PATH=sinc gcc "${base[@]}" -ffreestanding -c -MMD -MF g$u.d -MQ $u.o $u.c -o g$u.o) && cp "$work/g$u.d" "$out/gdep"; fi
-  if (cd "$work" && C_INCLUDE_PATH=sinc "$cc" -c -MMD $u.c -o $u.o 2>"$out/mu.err") && grep -qw 'sinc/sg\.h' "$work/$u.d" \
-     && { [ $u = me ] || grep -qw 'sinc/su\.h' "$work/$u.d"; } && { [ $u = me ] || cmp -s "$out/gdep" "$work/$u.d"; }; then
-    pass "-c -MMD $u.c: a header included (or embedded) as a user header and found as a system one is listed"
-  else fail "-c -MMD $u.c: $(head -1 "$out/mu.err") $(tr -d '\\\n' < "$work/$u.d" 2>/dev/null)"; fi
-done
-# ... by any spelling: the second include, "./sinc/sg.h", is skipped by
-# the guard (the same file); and a header given twice with -include, as a
-# system one (on the search list) and as a user one (in the working
-# directory), the second skipped. gcc's -MMD lists them.
-rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sinc"
-printf '#ifndef SG_H\n#define SG_H\nint sg;\n#endif\n' > "$work/sinc/sg.h"
-printf '#include <sg.h>\n#include "./sinc/sg.h"\nint ma;\n' > "$work/ma.c"; printf 'int mi;\n' > "$work/mi.c"
-for u in "ma.c" "-include sg.h -include sinc/sg.h mi.c"; do
-  # shellcheck disable=SC2086
-  if (cd "$work" && C_INCLUDE_PATH=sinc "$cc" -c -MMD -MF l.d $u -o l.o 2>"$out/mu.err") && grep -q 'sinc/sg\.h' "$work/l.d"; then
-    pass "-c -MMD $u: a guarded header included as a user header after a system one, by another spelling or -include, is listed"
-  else fail "-c -MMD $u: $(head -1 "$out/mu.err") $(tr -d '\\\n' < "$work/l.d" 2>/dev/null)"; fi
-done
-# A line marker without flag 3 in a system header makes it a user one
-# (GCC clears the status), so the header it then includes beside it is
-# listed by -MMD, as gcc lists it.
-rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sys"
-printf '# 22 "generated.h"\n#include "b.h"\n' > "$work/sys/a.h"; printf 'int lb;\n' > "$work/sys/b.h"
-printf '#include <a.h>\nint lm;\n' > "$work/lm.c"
-(cd "$work" && C_INCLUDE_PATH=sys gcc "${base[@]}" -ffreestanding -c -MMD -MF glm.d -MQ lm.o lm.c -o glm.o) && cp "$work/glm.d" "$out/gdep"
-if (cd "$work" && C_INCLUDE_PATH=sys "$cc" -c -MMD lm.c -o lm.o 2>"$out/lm.err") && grep -q 'sys/b\.h' "$work/lm.d" && cmp -s "$out/gdep" "$work/lm.d"; then
-  pass "-c -MMD: a header included after a line marker cleared its includer's system status is listed, as gcc's"
-else fail "-c -MMD after a line marker in a system header: $(head -1 "$out/lm.err") $(tr -d '\\\n' < "$work/lm.d" 2>/dev/null) (gcc: $(tr -d '\\\n' < "$out/gdep"))"; fi
-# An -include the frontend resolves past an unreadable file in the working
-# directory (its failed read, by __has_embed, cached) to a user alias of a
-# system header already entered (and guarded): -MMD lists the header.
-if [ "$(id -u)" != 0 ]; then
-  rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sys" "$work/user"
-  printf '#ifndef KEY_H\n#define KEY_H\nint key;\n#endif\n' > "$work/sys/key.h"; ln -s ../sys/key.h "$work/user/shadow.h"
-  printf '#include <key.h>\n#if __has_embed("shadow.h")\n#endif\n' > "$work/prep.h"
-  printf 'nope\n' > "$work/shadow.h"; chmod 000 "$work/shadow.h"; printf 'int ki;\n' > "$work/ki.c"
-  if (cd "$work" && C_INCLUDE_PATH=sys "$cc" -c -MMD -I user -include prep.h -include shadow.h ki.c -o ki.o 2>"$out/ki.err") \
-     && grep -q 'sys/key\.h' "$work/ki.d"; then
-    pass "-c -MMD -include past an unreadable file to a user alias of an entered system header: the header is listed"
-  else fail "-c -MMD -include past an unreadable file: $(head -1 "$out/ki.err") $(tr -d '\\\n' < "$work/ki.d" 2>/dev/null)"; fi
-  chmod 644 "$work/shadow.h"
-fi
 # One prerequisite and one -MP rule for "h.h" and "./h.h" (no guard), and
 # none for an include of the main file itself, as the rule names them.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'int hh;\n' > "$work/hh.h"
@@ -691,14 +645,15 @@ printf '#ifndef DD_C\n#define DD_C\n#include "hh.h"\n#include "./hh.h"\n#include
 if (cd "$work" && "$cc" -c -MD -MP dd.c -o dd.o 2>"$out/dd.err") && [ "$(cat "$work/dd.d")" = "$(printf 'dd.o: dd.c hh.h\nhh.h:')" ]; then
   pass "-c -MD -MP: h.h and ./h.h are one prerequisite, the main file's own include none"
 else fail "-c -MD -MP of h.h and ./h.h: $(head -1 "$out/dd.err") $(cat "$work/dd.d" 2>/dev/null | tr '\n' '|')"; fi
-# -MMD leaves out a system header's own quoted includes found beside it
-# (a directory of system headers only), as gcc does.
+# -MMD lists system headers, found on the search list (C_INCLUDE_PATH)
+# and beside one, as -MD does: gcc -MD's rule, where gcc -MMD's leaves
+# them out (a deliberate departure, docs/DRIVER.md).
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sys2"
 printf '#include "sb.h"\n' > "$work/sys2/sa.h"; printf 'int sb;\n' > "$work/sys2/sb.h"; printf '#include <sa.h>\n#include "hdr.h"\nint ms;\n' > "$work/ms.c"
-(cd "$work" && C_INCLUDE_PATH=sys2 gcc "${base[@]}" -ffreestanding -c -MMD -MF gms.d -MQ ms.o ms.c -o gms.o) && cp "$work/gms.d" "$out/gdep"
-if (cd "$work" && C_INCLUDE_PATH=sys2 "$cc" -c -MMD ms.c -o ms.o 2>"$out/ms.err") && cmp -s "$out/gdep" "$work/ms.d"; then
-  pass "-c -MMD: a system header's quoted include beside it is left out, as gcc's"
-else fail "-c -MMD of a system header's quoted include: $(head -1 "$out/ms.err") $(tr -d '\\\n' < "$work/ms.d" 2>/dev/null)"; fi
+(cd "$work" && C_INCLUDE_PATH=sys2 gcc "${base[@]}" -ffreestanding -c -MD -MF gms.d -MQ ms.o ms.c -o gms.o) && cp "$work/gms.d" "$out/gdep"
+if (cd "$work" && C_INCLUDE_PATH=sys2 "$cc" -c -MMD ms.c -o ms.o 2>"$out/ms.err") && grep -q 'sys2/sb\.h' "$work/ms.d" && cmp -s "$out/gdep" "$work/ms.d"; then
+  pass "-c -MMD: system headers listed, as gcc -MD lists them"
+else fail "-c -MMD of system headers: $(head -1 "$out/ms.err") $(tr -d '\\\n' < "$work/ms.d" 2>/dev/null)"; fi
 # The refusals (-MD -MG, an empty -MQ) come before any step runs, each
 # with its own diagnostic: no gcc runs (the logging gcc first shown to log
 # a control compilation), not the PIE probe of -c -save-temps (so no .i is

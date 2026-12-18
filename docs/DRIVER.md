@@ -247,9 +247,7 @@ and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
 (`LeanCFrontend.Headers`, in `cfrontend/include-…` under
 `$XDG_CACHE_HOME`, or under `$HOME/.cache`) and no implicit
 `<stdc-predef.h>` (one a header includes, as glibc's `<features.h>` does,
-is read, and listed by `-MD`; `-MMD` leaves both out when they are
-reached only as system headers, and lists one also reached as a user
-header, `#include "/usr/include/stdc-predef.h"` say). The rule is GCC 11's: the targets, in GCC's order
+is read, and listed, by `-MD` and `-MMD` alike). The rule is GCC 11's: the targets, in GCC's order
 (the `-MT` ones as given and the `-MQ` ones quoted for Make, the first
 quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
 writes `x q p`), or, when the user gives neither, the default target,
@@ -260,31 +258,19 @@ space before it not counted, as GCC counts); with `-MP`, a rule of its
 own for each but the main file. A `-MQ` target that is empty without its
 leading `./` (`-MQ ''`, `-MQ ./`) is refused, a restriction of the
 driver's: GCC 11's preprocessor fails on some uses of one and accepts
-others. With `-MMD` (which wins over `-MD` in either order, as GCC's
-driver orders them) a system header is left out, as GCC leaves out a
-header found in a system directory or included from such a header, but
-only when every sign says so (`DepFile.mmdOmitted`): each line marker
-that enters it marks it as a system header, entered from one or with flag
-`3` (a line marker without flag `3` in a header that was a system one only
-by inheritance makes it a user one from there on, as GCC's does, and the
-headers found beside it user lookups), and each `#include` that found it, the ones the multiple-include
-optimisation then skipped among them, found it in a system directory (or
-beside a system header, in a directory where no user header was
-entered). A header included both as a system header and as a user header
-is listed, compared by identity (its real path), and so is an `#embed`
-or `__has_embed` resource and every user file an `-include` could resolve
-to. Where those
-signs fall short of GCC's rule, a header is listed that GCC would leave
-out (never one left out that the unit read: listing more is never stale).
+others. lean-cc's -MMD also lists system headers; GCC omits them. A
+deliberate departure from GCC: `-MMD` gives the rule `-MD` gives and
+`-MM` the one `-M` gives (the driver reads them as `-MD` and `-M`,
+`Driver.allDeps`, for compiled C and for the host preprocessor alike, in
+`-Wp,` and `-Xpreprocessor` too), since a dependency file that lists more
+is never stale, and the extra system-header dependencies cost a build
+system nothing.
 `-MD` names the frontend's own copies of those headers in its cache
 directory, as gcc's rule names gcc's own `<stddef.h>`; if that directory
 is removed, Make stops for the missing prerequisite unless the rule was
 written with `-MP` (then the object is rebuilt, and the compilation
-writes the headers again). Where gcc and the frontend name the same
-prerequisites in the same order, after `-MMD`'s filtering (which, where
-its signs fall short, keeps one gcc leaves out: a header found beside a
-system header in a directory where a user header was entered too, say),
-the two rules are byte for byte the same (`tests/driver/flags.sh`, its
+writes the headers again). Where gcc `-MD` and the frontend name the same
+prerequisites in the same order, the two rules are byte for byte the same (`tests/driver/flags.sh`, its
 gcc controls `-ffreestanding`, so with no implicit `<stdc-predef.h>`); gcc lists a header once for each way it is
 found (`<h.h>` and `"inc/h.h"` of one file list it twice), the read set
 once.

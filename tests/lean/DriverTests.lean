@@ -75,8 +75,8 @@ private def msg (args : List String) : String :=
 #guard (ok ["-c", "-S", "x.c"]).map (·.mode) == some .assemble
 #guard (ok ["-S", "-c", "x.c"]).map (·.mode) == some .assemble
 
--- Joined dependency operands.
-#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.depArgs) == some #["-MM", "-MF", "deps.d", "-MT", "tgt"]
+-- Joined dependency operands (-MM read as -M, `allDeps`).
+#guard (ok ["-MM", "-MFdeps.d", "-MTtgt", "x.c"]).map (·.depArgs) == some #["-M", "-MF", "deps.d", "-MT", "tgt"]
 
 -- Flags that change the host preprocessor's macros or diagnostics are forwarded.
 #guard (ok ["-O2", "-fno-pie", "-Werror", "x.c"]).map (·.cppFlags) == some #["-O2", "-fno-pie", "-Werror"]
@@ -3277,7 +3277,7 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 -- levels' (`AstRecord.toJson`), and takes theirs.
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none, {}⟩
+  let ik : Driver.Intake := ⟨p, ∅, p, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
   let cg : Driver.Codegen := {}
   return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
@@ -3709,95 +3709,19 @@ open Driver.DepFile in
 open Driver.DepFile in
 #guard rule (orderTargets #[("a", true), ("b", false), ("c", true), ("d", false)]) #["s.c"] false == "b d a c: s.c\n" &&
   rule (orderTargets #[("./t.o", false), ("./u.o", true)]) #["./s.c"] false == "t.o u.o: s.c\n"
--- The dependencies: the main file, then each read once, in order; -MMD
--- leaves out the ones `mmdOmitted` gives.
+-- The dependencies: the main file, then each read once, in order, as the
+-- rule writes it (h.h and ./h.h one, the main file read again as ./x.c
+-- none), with -MP's rules.
 open Driver.DepFile in
-#guard deps "x.c" #[("a.h", false), ("/s/b.h", true), ("a.h", false), ("x.c", false), ("e.bin", false)] false ==
-    #["x.c", "a.h", "/s/b.h", "e.bin"] &&
-  deps "x.c" #[("a.h", false), ("/s/b.h", true), ("a.h", false), ("x.c", false), ("e.bin", false)] true ==
-    #["x.c", "a.h", "e.bin"]
--- The entries of the built-in preprocessor's output: flag 3, or entered
--- from a system entry; a return (flag 2) pops; a marker without flag 1
--- or 2 (`#line`, a change inside a file) enters nothing; escapes in the
--- name are undone.
-open Driver.DepFile in
-#guard markerEntries ("# 1 \"x.c\"\n# 1 \"u.h\" 1\nint a;\n# 1 \"/s/s.h\" 1 3\n# 1 \"inc/n.h\" 1\n# 2 \"/s/s.h\" 2 3\n" ++
-    "# 3 \"u.h\" 2\n# 1 \"inc/n.h\" 1\n# 1 \"w.h\" 1\n# 5 \"other.h\" 3\n# 2 \"inc/n.h\" 2\n# 4 \"u.h\" 2\n" ++
-    "# 1 \"sp\\\\ \\\"q\\\".h\" 1 3\n# 2 \"x.c\" 2\n") ==
-  #[("u.h", false), ("/s/s.h", true), ("inc/n.h", true), ("inc/n.h", false), ("w.h", false), ("sp\\ \"q\".h", true)]
--- `-MMD`'s omissions: a header every entry and every lookup of which is a
--- system one. The search list: `inc` (user), `/s` (system).
-open Driver.DepFile in
-#guard let dirs := #[("inc", false), ("/s", true)]
-  let text := "# 1 \"x.c\"\n# 1 \"/s/a.h\" 1 3\n# 1 \"/s/b.h\" 1 3\n# 2 \"/s/a.h\" 2 3\n# 2 \"x.c\" 2\n" ++
-    "# 1 \"/s/g.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/d.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/e.h\" 1 3\n# 2 \"x.c\" 2\n"
-  -- a.h by <a.h>; b.h by "b.h" beside it (a directory of system entries
-  -- only); g.h by <g.h> and again by "/s/g.h", absolute, which the
-  -- multiple-include optimisation skipped (no second marker); d.h by
-  -- <d.h>, and an #embed resource; e.h by <e.h> and by "e.h" from x.c
-  -- (in the main file's directory, a user one, as the lookup's first
-  -- candidate: it does not match, so the search list decides).
-  let ls : Array Lookup := #[⟨"a.h", false, none, 0, "/s/a.h"⟩, ⟨"b.h", true, some "/s/", 0, "/s/b.h"⟩,
-    ⟨"g.h", false, none, 0, "/s/g.h"⟩, ⟨"/s/g.h", true, some "", 0, "/s/g.h"⟩, ⟨"d.h", false, none, 0, "/s/d.h"⟩,
-    ⟨"e.h", false, none, 0, "/s/e.h"⟩, ⟨"e.h", true, some "", 0, "/s/e.h"⟩]
-  let o := mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "/s/d.h") dirs
-  o.contains "/s/a.h" && o.contains "/s/b.h" && o.contains "/s/e.h" && !o.contains "/s/g.h" && !o.contains "/s/d.h" && o.size == 3
--- A header found beside its includer in a directory where a user header
--- was entered too is listed; one found in a user directory of the search
--- list is listed; a lookup that matches no candidate is a user one.
-open Driver.DepFile in
-#guard let dirs := #[("inc", false), ("/s", true)]
-  let text := "# 1 \"x.c\"\n# 1 \"/s/u.h\" 1\n# 1 \"/s/v.h\" 1 3\n# 2 \"/s/u.h\" 2\n# 2 \"x.c\" 2\n" ++
-    "# 1 \"inc/i.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/z.h\" 1 3\n# 2 \"x.c\" 2\n" ++
-    "# 1 \"/elsewhere/z.h\" 1 3\n# 2 \"x.c\" 2\n"
-  let ls : Array Lookup := #[⟨"/s/u.h", true, some "", 0, "/s/u.h"⟩, ⟨"v.h", true, some "/s/", 0, "/s/v.h"⟩,
-    ⟨"i.h", false, none, 0, "inc/i.h"⟩, ⟨"z.h", false, none, 0, "/elsewhere/z.h"⟩, ⟨"z.h", false, none, 1, "/s/z.h"⟩]
-  let o := mmdOmitted "x.c" text ls {} dirs
-  !o.contains "/s/u.h" && !o.contains "/s/v.h" && !o.contains "inc/i.h" && !o.contains "/elsewhere/z.h" &&
-    o.contains "/s/z.h" && o.size == 1
--- Identity: a header entered as a system one (`<g.h>`, found in `/s`) is
--- listed when a user lookup reaches the same file by another name (a
--- guarded `"./s/g.h"`, skipped, so no marker); a file given as a listed
--- `-include` (here `s/h.h`) keeps its system entry `/s/h.h` listed too.
-open Driver.DepFile in
-#guard let dirs := #[("/s", true)]
-  let ident (p : String) : String := if p == "./s/g.h" || p == "s/g.h" then "/s/g.h"
-    else if p == "s/h.h" then "/s/h.h" else p
-  let text := "# 1 \"x.c\"\n# 1 \"/s/h.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/g.h\" 1 3\n# 2 \"x.c\" 2\n" ++
-    "# 1 \"/s/k.h\" 1 3\n# 2 \"x.c\" 2\n"
-  let ls : Array Lookup := #[⟨"g.h", false, none, 0, "/s/g.h"⟩, ⟨"./s/g.h", true, some "", 0, "./s/g.h"⟩,
-    ⟨"k.h", false, none, 0, "/s/k.h"⟩]
-  let o := mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "s/h.h") dirs ident
-  !o.contains "/s/g.h" && !o.contains "/s/h.h" && o.contains "/s/k.h" && o.size == 1 &&
-    (mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "s/h.h") dirs).contains "/s/g.h"
--- A line marker without flag 3 in a system header (`# 22 "generated.h"`)
--- makes it a user one: the header it then includes beside it, unflagged,
--- is a user entry, and its directory a user one for lookups beside its
--- headers; c.h, found through the search list's system directory, is
--- still left out.
-open Driver.DepFile in
-#guard let dirs := #[("sys", true)]
-  let text := "# 1 \"x.c\"\n# 1 \"sys/a.h\" 1 3\n# 22 \"generated.h\"\n# 1 \"sys/b.h\" 1\n" ++
-    "# 23 \"generated.h\" 2\n# 2 \"x.c\" 2\n# 1 \"sys/c.h\" 1 3\n# 2 \"x.c\" 2\n"
-  let ls : Array Lookup := #[⟨"a.h", false, none, 0, "sys/a.h"⟩, ⟨"b.h", true, some "sys/", 0, "sys/b.h"⟩,
-    ⟨"c.h", false, none, 0, "sys/c.h"⟩]
-  let o := mmdOmitted "x.c" text ls {} dirs
-  (markerScan text).1 == #[("sys/a.h", true), ("sys/b.h", false), ("sys/c.h", true)] &&
-    (markerScan text).2.toList == ["sys/"] &&
-    !o.contains "sys/b.h" && o.contains "sys/a.h" && o.contains "sys/c.h" && o.size == 2
--- One prerequisite (and one -MP rule) for h.h and ./h.h; none for the main
--- file read again as ./x.c.
-open Driver.DepFile in
-#guard deps "x.c" #[("h.h", false), ("./h.h", false), ("./x.c", false)] false == #["x.c", "h.h"] &&
-  rule #[("x.o", false)] (deps "x.c" #[("h.h", false), ("./h.h", false)] false) true == "x.o: x.c h.h\nh.h:\n"
+#guard deps "x.c" #["a.h", "/s/b.h", "a.h", "x.c", "e.bin"] == #["x.c", "a.h", "/s/b.h", "e.bin"] &&
+  deps "x.c" #["h.h", "./h.h", "./x.c"] == #["x.c", "h.h"] &&
+  rule #[("x.o", false)] (deps "x.c" #["h.h", "./h.h"]) true == "x.o: x.c h.h\nh.h:\n"
 -- The wrap threshold, against GCC 11: a target of 68 bytes keeps `s.c` on
 -- its line (column 72), one of 69 wraps before it.
 open Driver.DepFile in
 #guard rule #[("".pushn 'a' 68, false)] #["s.c", "b.h"] false == "".pushn 'a' 68 ++ ": s.c \\\n b.h\n" &&
   rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n"
-open Driver.DepFile in
-#guard dirOf "x.c" == "" && dirOf "a/b/c.h" == "a/b/" && dirOf "/abs" == "/" && dirOf "./x.c" == "./" &&
-  joinPath "" "h.h" == "h.h" && joinPath "a/" "h.h" == "a/h.h" && joinPath "a" "h.h" == "a/h.h"
-open Driver.DepFile in
-#guard parseMarker "# 12 \"a\\101b\" 1 3" == some ("aAb", ["1", "3"]) && parseMarker "#pragma once" == none &&
-  parseMarker "# x" == none && parseMarker "# 1 \"unterminated" == none
+-- -MM and -MMD are read as -M and -MD (system headers listed too), in
+-- -Wp, as well, an operand left as it is.
+#guard Driver.allDepsWords ["-MMD", "d.d", "-MM", "-MF", "-MM", "-MT", "-MMD", "-MP"] ==
+  ["-MD", "d.d", "-M", "-MF", "-MM", "-MT", "-MMD", "-MP"]

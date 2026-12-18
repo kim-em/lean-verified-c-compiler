@@ -155,15 +155,18 @@ private def has (xs : Array String) (w : List String) : Bool :=
 -- gcc chooses once the compilation has succeeded.
 private def copies (args : List String) : Option (Array (String × String)) :=
   (steps args).map fun ss => ss.filterMap fun | .copy s d => some (s, d) | _ => none
-#guard depSpecs ["-c", "-MD", "x.c"] == some #[{ file := "/T/0-x.d", targets := #[("x.o", true)], userOnly := false, phony := false }]
+#guard depSpecs ["-c", "-MD", "x.c"] == some #[{ file := "/T/0-x.d", targets := #[("x.o", true)], phony := false }]
 #guard hostArgs "preprocess" ["-c", "-MD", "x.c"] == some #[]
 #guard copies ["-c", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
 #guard compiles ["-c", "-MD", "x.c"] == some #[("x.c", "/T/0-x.s")]
-#guard depSpecs ["-c", "-MMD", "x.c", "-o", "sub/z.o"] == some #[{ file := "/T/0-x.d", targets := #[("sub/z.o", true)], userOnly := true, phony := false }]
+#guard depSpecs ["-c", "-MMD", "x.c", "-o", "sub/z.o"] == some #[{ file := "/T/0-x.d", targets := #[("sub/z.o", true)], phony := false }]
 #guard copies ["-c", "-MMD", "x.c", "-o", "sub/z.o"] == some #[("/T/0-x.d", "sub/z.d")]
--- -MMD wins over -MD in either order, as with gcc.
-#guard (depSpecs ["-c", "-MMD", "-MD", "x.c"]).map (·.map (·.userOnly)) == some #[true]
-#guard (depSpecs ["-c", "-MD", "-MMD", "x.c"]).map (·.map (·.userOnly)) == some #[true]
+-- -MMD is -MD (system headers listed too, a deliberate departure from
+-- gcc), alone or with -MD in either order; -MM is -M.
+#guard depSpecs ["-c", "-MMD", "-MD", "x.c"] == depSpecs ["-c", "-MD", "x.c"]
+#guard depSpecs ["-c", "-MD", "-MMD", "x.c"] == depSpecs ["-c", "-MD", "x.c"]
+#guard (parse ["-c", "-MMD", "-MM", "-Wp,-MMD,d.d", "-Xpreprocessor", "-MM", "x.c"]).toOption.map
+    (fun o => (o.depArgs, o.cppArgs)) == some (#["-MD", "-M"], #["-Wp,-MD,d.d", "-Xpreprocessor", "-M"])
 #guard (depSpecs ["-S", "-MD", "x.c", "-o", "q.s"]).map (·.map (·.targets)) == some #[#[("q.s", true)]]
 #guard copies ["-S", "-MD", "x.c", "-o", "q.s"] == some #[("/T/0-x.d", "q.d")]
 #guard (depSpecs ["-S", "-MD", "x.c"]).map (·.map (·.targets)) == some #[#[("x.o", true)]]
@@ -174,7 +177,7 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard copies ["-MD", "x.c"] == some #[("/T/0-x.d", "a-x.d")]
 -- A user's -MF, -MT, -MQ and -MP are kept, and no default target is added.
 #guard depSpecs ["-c", "-MD", "-MF", "f.d", "-MT", "t", "-MQ", "q", "-MP", "x.c"] ==
-  some #[{ file := "/T/0-x.d", targets := #[("t", false), ("q", true)], userOnly := false, phony := true }]
+  some #[{ file := "/T/0-x.d", targets := #[("t", false), ("q", true)], phony := true }]
 #guard copies ["-c", "-MD", "-MF", "f.d", "-MT", "t", "x.c"] == some #[("/T/0-x.d", "f.d")]
 -- -###: the compilation shows the dependency options it carries out.
 #guard (steps ["-c", "-MD", "-MQ", "q", "-MT", "t", "x.c"]).map (·.filterMap fun s => match s with | .compile .. => some (showStep s) | _ => none) ==
