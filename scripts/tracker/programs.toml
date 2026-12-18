@@ -461,6 +461,16 @@ link = true
 run = true
 
 [[program]]
+name = "cells"
+title = "Lisp-style cells (a union holding a pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["cells.c"]
+link = true
+run = true
+
+[[program]]
 name = "mandel"
 title = "Mandelbrot set as text, 200 iterations (double)"
 kind = "classic"
@@ -646,17 +656,6 @@ srcs = ["states.c"]
 link = true
 run = true
 witness = "driver"
-
-[[program]]
-name = "cells"
-title = "Lisp-style cells (a union holding a pointer)"
-kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["cells.c"]
-link = true
-run = true
-witness = "d72-ptr-bytes"
 
 [[program]]
 name = "endian"
