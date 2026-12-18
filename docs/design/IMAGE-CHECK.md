@@ -718,134 +718,25 @@ the later repin.
 
 ## 10. Open for the implementing PRs (deferred to implementation)
 
-This is the one list of review findings deferred to implementation.
-They do not touch a theorem or hypothesis this note states, the
-soundness boundary, or the trusted base. Each item names the PR that
-settles it.
+This is the one list of what is left to the implementing PRs. Review
+findings here do not touch a theorem or hypothesis this note states,
+the soundness boundary or the trusted base, and are not paraphrased:
+each line links the round and names its finding numbers.
 
-- PR 5: the encoding of the intake inputs and the versioning of the
-  record format.
+**Design items.**
+- PR 5: the encoding of the intake inputs, the record format's versioning, and the `vcc-ast-record` fields shared with #290's CLI producer (one version for both).
 - PR 6: the certificate format the consumer's reader supplies.
-- PR 5: the `vcc-ast-record` field details shared with #290's CLI producer
-  (agreed with that PR; one version for both producers).
-- PR 4: the proof that `srcOf` does not depend on unit tags, or the
-  checked instantiation that replaces it.
+- PR 4: the proof that `srcOf` does not depend on unit tags, or the checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract.
-- PR 5 (round 8): the primary file's canonical identity as intake
-  evidence, or keeping candidates whose alias to it is unresolved; the
-  role evidence for a beside-includer query that two includers share
-  (`FileQuery.find` deduplication), or keeping such definitions; the
-  `#line` cases in both directions, limited to `Slice.prune`'s actual
-  candidates; the inventory of `frontendSliceFull`'s checks, split into
-  pre-prune, post-prune and source-only; tag uniqueness of the full
-  tuple (two files of one package are distinct); classification tests
-  that assert the kept and pruned definitions (role differing from the
-  identity's root, mixed and unresolved quoted lookups, replay without
-  the checkout).
-- PR 5 and the later `lean.h` exit (round 8): `lean.h` belongs to the
-  later exit only, with section 8's prerequisites. Its `<math.h>`
-  include depends on the pinned preprocessing profile's builtins.
-- PR 8 (round 8): pruning by origins needs nonempty, established origin
-  evidence.
-- PR 6 (round 8): rejection tests made of otherwise-valid record and
-  certificate pairs, asserting the rejection stage (a profile mismatch
-  between two valid profiles, an order test with disjoint definitions, a
-  digest match forced at the lookup boundary); a nonzero-bias handoff
-  test on an existing checked PIE.
-- PR 7 (round 8): the fixture's link profile (freestanding or hosted)
-  and its startup evidence; a scalar or trace-only contract, so the
-  fixture does not wait for #237.
-- PRs 5–6 (round 8): ordering with the optimisation design (#424,
-  `docs/design/OPT.md`). The identity is whatever `Compile.Opts` holds,
-  so if #424 makes the level an option, both producers and the checker
-  follow it in the shared format's next version.
-- PR 2 (round 8): it always lands `ImageGuarantee`, with #239's
-  statements or after them.
-- Docs (round 8): "milestone 14" means milestone 14 as #236 proposes it.
-- PR 6 (round 9): the order rejection needs a replay order independent
-  of the certificate (the image's inventory, in its order). The order
-  test changes only the certificate. Until then, the claim is limited
-  to what placement and the inventory detect, as for tags. The
-  semantic-profile comparison is tested through a test seam, because
-  `profileOf?` knows only `C.Profile.base`. A test removes
-  `ast.document` from an otherwise valid record, with the source
-  available, and asserts the missing-AST refusal.
-- PR 5 (round 9): a sibling quoted from a header after `#pragma GCC
-  system_header` inherits a role the manifest does not show, and
-  virtual frontend headers (`frontend/./stddef.h`) have no disk-style
-  identity observation. In both cases, keep the definitions or
-  normalise in the known virtual root, and add both cases to the role
-  fixture.
-- PR 7 (round 9): a frozen note selects checking. The chosen profile
-  (freestanding or hosted) supplies its own flags and startup evidence.
-- PR 7 (round 10): the loaded fixture distinguishes entry bytes from
-  return bytes. An admitted call changes an exported scalar, and the test
-  asserts the changed byte in the return snapshot. The invariant-relative
-  exit is exercised across a foreign yield, with a callback admitted only
-  after a foreign `envStep`.
-- Section 8's #237 row (round 10): `Contract.pre` already reads
-  `Mem.envView`, so only memory-aware response checks (`allowed`) and
-  the shared-view changes need #237. A trace-only `allowed` with a
-  return-memory postcondition does not.
-- PR 5 (round 10): the role evidence counts only lookups that
-  contributed definitions, not a `__has_include` probe or an include
-  skipped by a guard or `#pragma once`. When the record cannot tell,
-  the definitions are kept. A probe-plus-include test checks this.
-- PR 6 (round 10): which parts of `checkWith` the image path reuses
-  (AST decoding, intake, compilation), with the image's own note and
-  placement evidence in place of the intermediate `.o`, and a positive
-  replay without it; inventory multiplicity kept, with no `eraseDups`
-  before the tag check, tested with one declaration-only frozen object
-  linked twice.
-- PR 6 and PR 7 (round 10): in certificate mode, a staged link runs the
-  certificate inventory and AST replay before the source-replay loop of
-  `postLink`, so a mixed frozen and source link is refused at inventory,
-  with the source still available, and before publication.
-- Wording (round 11, ruling 9): a call in at an address that is not a
-  callable definition's is modelled only inside `ourText` with the
-  retained `callIn` guards (`docs/design/ABI-MATCH.md`, section 3).
-  Section 6 names both of the handoff's outputs, `LinkedFrom` and
-  `C.Linked.WF`. Section 8's "PIE (#266)" means #266's PIC slice.
-- PR 6 (round 11): rejection fixtures for `C.Linked.WF` (`int g(int)`
-  against `int g(unsigned int)`) and for a present but inconsistent
-  pre-intake AST (refused at the `intake ast inputs` comparison).
-- PR 3 and PR 7 (round 11): an entry-coverage test of a modelled
-  transfer into the middle of a compiled function, which needs its
-  matched `envBad`. The loaded fixture uses distinct values before the
-  entry operations, at entry and at return.
-- Docs (round 11): describe the volatile-designator guard (the GCC
-  profile) and the `atomic_is_lock_free` guard (C17's argument
-  evaluation) separately.
-- Wording (round 12, ruling 9): both prefix guarantees (with no
-  progress premise, and at a stack fault) come from the call-local
-  theorem, in `SafeAt`'s form but not from `SafeAt`. The decision
-  reference should be public (the 79:b ruling as stated on #290 and on
-  this PR).
-- PR 7 (round 12): the fixture exhibits the target call, discharges
-  `toImage`'s actual premises and takes its source entry pair from
-  entry coverage. It tests a function that calls back into itself, with
-  the outer snapshot taken at the second `retOut`, and tests each of
-  the two progress conditions failing alone.
-- PR 3 and PR 6 (round 12): a joint-`BindParams` admission test; a
-  stale sidecar that agrees with the certificate; a target-comparison
-  test with the same name and other plain-`char` signedness. The
-  placement adapter's `Object.vols`: prove equality from the empty-table
-  lemma, keep the field, or depend on ABI-MATCH's PR E.
-- PR 5 (round 12): the frozen API checks codec acceptance (decode of
-  its own encoding) before it returns, since `WellTyped` does not
-  imply it (`Spelling.params := #[none]`).
-- PRs 5–7 (round 13): the parity summary means #236's parity criterion
-  (code, data, relocations and symbols; notes may differ). A trace-only
-  `AsmContract` can imply some byte facts through history, though not
-  arbitrary memory preconditions. Section 5's intake paragraph: the
-  identity uses the post-intake document, and the intake inputs are
-  replay's. Merged tentative definitions (`declLocs`) keep a candidate
-  that has a user or unresolved occurrence. The `#line` consequence is a
-  difference in the inspected unit and its private symbols, not a link
-  failure. The target comparison is definitional equality with
-  `Target.x86_64_linux` (or checked evidence), tested on a
-  function-valued field. Certificate invocations with `--loader-only`,
-  `--unit` or `--c-unit` give a mode conflict. Fixture cases for
-  `exit`, `abort`, a silent trap, a guard fault and an in-call `envBad`.
-  The identical-bytes test presents the new sidecar against the old
-  certificate.
+
+**Interim classification and intake (PR 5, PR 8).**
+- [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P3 15–19; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P3 8, 9; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 9; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 7; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 3–5.
+
+**Replay, inventory and rejection tests (PR 6).**
+- [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P2 27, P3 20, 21, 28; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P2 12, 17, P3 15; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 11, 12; [round 11](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826789606) P2 5, P3 3; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 9, 10; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 6, 7.
+
+**Theorem and fixture tests (PRs 3, 7).**
+- [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P2 30, P3 29; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P3 16; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 8, 13, 14; [round 11](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826789606) P3 2, 4; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P2 11, P3 2, 4, 6; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 8.
+
+**Wording (ruling 9: loose, but implies the intended condition).**
+- [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P2 22, 31, 32, P3 1; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P2 15; [round 11](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826789606) P2 3, P3 1, 5; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P2 3, P3 1; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 1, 2.
