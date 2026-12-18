@@ -6352,8 +6352,9 @@ operations), and the turns and progress of `total`. `ContractOK` has
 none: a response it refuses either has no entry step (the arguments'
 shape fails, `CallInShape`, or the whole operation list has neither an
 outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
-`.envWrong` (`Step.envBad`), which has no further step, so no
-obligation applies and dropping the premise changes no conclusion.
+`.envWrong` (`Step.envBad`), which has no further step, so each
+obligation is satisfied or vacuous there and dropping the premise
+changes no conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
@@ -6372,7 +6373,11 @@ argument decodes in a well-formed memory, `MInv`, where a recorded
 comparison puts the next block at 65, so `n`'s object, of alignment 4,
 has no placement, so
 the call in is undefined at entry, `Step.callInUB`, and only the failed
-admission condition makes the statement hold). `cs-admits-none` makes
+admission condition makes the statement hold). `cs-admits-decode-before`
+decodes in the memory before the call's operations: `p_admits_alloc`
+takes the same call with an environment allocation of one byte at 65,
+after which `n`'s object is the next block, at 68, so the call binds
+there but not before it. `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
 (`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
@@ -6387,10 +6392,10 @@ mutated with the proofs that the semantics keeps the baseline invariant
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
 test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
 callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
-fixtures stacked on it. The 33
+fixtures stacked on it. The 34
 identifiers of the table were run together in one batch (`python3
-scripts/mutation_check.py -j 4` followed by the 33 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`): 33/33 killed by the named test.
+scripts/mutation_check.py -j 4` followed by the 34 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 34/34 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
@@ -6404,7 +6409,7 @@ its own fixture and mutant in #519.
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
 | `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and the progress premise of total say nothing (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
-| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so from an entry whose operations cannot be placed no call is safe (h_runs' call with no operations still is) | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_seven admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-envplace-fail-drop` | C/CallSpec | EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused | C/SemTestsCallSpec `envPlace_needs_fail` | not measured |
 | `cs-envplace-ops-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the response's own | C/SemTestsCallSpec `envPlace_own_ops` | not measured |
@@ -6432,6 +6437,7 @@ its own fixture and mutant in #519.
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
 | `cs-cimpl-keepsinv-drop` | C/CallSpec | CImplementsFrom: the call need not re-establish the invariant | C/SemTestsCallSpec `h_cimpl_breaks_priv` | not measured |
 | `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-admits-decode-before` | C/CallSpec | CallAdmits: the arguments are decoded, and the parameters bound, from the memory before the call's operations | C/SemTestsCallSpec `p_admits_alloc` | not measured |
 | `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
 
