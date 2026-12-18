@@ -36,7 +36,7 @@ the trace before the call, the operations, the byte before them (0, in
 the entry's memory) and after the return (1), and the invocation's trace
 (only the return of 7). -/
 
-def logF : List Event := [hCall, .retOut (some seven)]
+def logF : List Event := [hCall, .retOut (some seven) fun _ => none]
 
 def opsF : List EnvOp := [.write 128 1]
 
@@ -44,7 +44,7 @@ def flagObs : CallSpec where
   pre _ := True
   post e r m tr := e.log = logF ∧ e.ops = opsF ∧
     (∃ b₀ b₁, e.mem.blocks 1 = some b₀ ∧ m.blocks 1 = some b₁ ∧ b₀.contents 0 = .int 0 ∧ b₁.contents 0 = .int 1) ∧
-    tr = [.retOut r] ∧ r = some seven
+    (∃ sn, tr = [.retOut r sn]) ∧ r = some seven
   ends _ _ := True
   trap _ _ := True
 
@@ -63,25 +63,25 @@ theorem flag_write_eq {m₁} (h : (hMem2 flagBlk).EnvOps EnvSpec.any.imageArea o
 them, the memory after the return, and the invocation's trace ending
 with the matching `retOut`). -/
 theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] (hMem2 flagBlk) logF 64 [] opsF := by
-  have hT := h_total (log := logF) (stk := []) (m := hMem2 flagBlk) (fa := 64) (args := []) (ops := opsF) trivial
+  have hT := h_total (log := logF) (stk := []) (m := hMem2 flagBlk) (fa := 64) (args := []) (ops := opsF) trivial flagMem_minv
     (fun _ h => (flag_write_eq h) ▸ flagSet_closed)
   refine { safe := hT.safe, noStuck := hT.noStuck, total := hT.total,
            halt := fun t c h hin hc => (hT.halt t c h hin hc).elim,
            trap := fun t c h hin hc => (hT.trap t c h hin hc).elim, ret := ?_ }
-  intro t r c stk' m' h hd hc
-  rcases h_cases (stk := []) trivial (fun _ h => (flag_write_eq h) ▸ flagSet_closed) h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
+  intro t r sn c stk' m' h hd hc
+  rcases h_cases (stk := []) trivial (fun _ h => (flag_write_eq h) ▸ flagSet_closed) h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨sn', t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
   · simp at ht
   · simp at ht
   · obtain rfl := flag_write_eq hops
     cases t with
     | nil =>
       simp at ht
-      obtain ⟨rfl, rfl⟩ := ht
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := ht
       rw [expose_eq flagSet_closed hx] at hc₂
       rcases wait_silent hrest rfl hc₂ with h' | h'
       · rw [hc] at h'; cases h'
         exact ⟨rfl, rfl, ⟨_, Mem.setBytes flagBlk 0 [.int 1], rfl, by simp [flagSet, Mem.update, Mem.envView], rfl,
-          by simp [Mem.setBytes]⟩, rfl, rfl⟩
+          by simp [Mem.setBytes]⟩, ⟨_, rfl⟩, rfl⟩
       · rw [hc] at h'; cases h'
     | cons x t => obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
 
