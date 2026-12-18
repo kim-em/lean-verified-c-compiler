@@ -27,8 +27,9 @@ about the units' ASTs, which the C semantics gives their meaning.
   undefined behaviour nor stuck. So is the environment's placement
   fallback (`EnvPlaceStep`, `Step.envPlaceUB`: a response whose
   operations need a placement and have no outcome, explicit restriction
-  1 (b), docs/C-SEMANTICS.md, *Restrictions*), which no contract of a C
-  function can rule out; the units' own fallbacks (`Step.retOutShareUB`,
+  1 (b), docs/C-SEMANTICS.md, *Restrictions*): `safe` assigns the
+  placement failure of a response the contract admits to the
+  environment; the units' own fallbacks (`Step.retOutShareUB`,
   `Step.asmS0PlaceUB`) are undefined behaviour the function must rule
   out.
 * `CImplementsFrom units E Inv sym spec`: every admitted call to `sym`
@@ -88,16 +89,19 @@ and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
 precondition (which sees `Mem.envView` of the memory before the call's
 operations: all of it but the definitions external calls bound,
-`extDefs`; with no operations, `EnvOps` leaves it unchanged, and the
-call's entry then decodes the arguments and binds the parameters in
-it), from `Inv` (which may
+`extDefs`; the entry's operations take the waiting memory `m` to an
+outcome `m₁` (`EnvOps`; with no operations, `m₁ = m`), decoding the
+arguments takes `m₁` to `m₂` (`OfAbiList`, which may change it: a null
+pointer argument bumps the ambiguity counter), and the parameters are
+bound from `m₂` (`BindParams`)), from `Inv` (which may
 describe shared blocks as well as private ones), or from both; even a
 function that touches no memory, if it returns (`h` returning 7), needs
 the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the environment reaches, its result included
 (`Step.retOut`: the live blocks reachable from them, transitively, that
-are still private, in the memory the return step closes over; a result
-that is no pointer to a block, a null pointer for one, exposes
-nothing).
+are still private, in the memory the return step closes over; a scalar
+result that is no pointer to a block, a null pointer for one, exposes
+nothing; an aggregate result exposes the blocks its pointer fragments
+point to, `ToAbi.agg`).
 
 There is no separate visibility configuration parameter: the per-unit
 profile is part of `Linked` (`srcOf` copies the units' ASTs and the
@@ -148,10 +152,13 @@ def State.IsWait : State → Prop
 
 /-- **A call attempt**: the trace before it (`log`), the arguments
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
-waiting state before those operations (`mem`). The memory after the
-operations is not part of it: the operations constrain it (`EnvOps`
-relates the entry memory to every permitted outcome) but need not
-determine it uniquely
+waiting state before those operations, as the environment sees it
+(`mem`: `Mem.envView` of the waiting memory, without the definitions
+external calls bound). The memory after the operations is not part of
+it: the operations constrain it (`EnvOps` relates the raw waiting
+memory, `extDefs` included, to every permitted outcome; `Inv` and
+`CallAdmits` are about the raw memories) but need not determine it
+uniquely
 (which addresses a read reveals, which of two live shared blocks at an
 address a write changes). The entry is one per attempt, before that
 choice; the outcome the execution made is constrained by `Inv`, which
@@ -167,8 +174,9 @@ structure CallSpec where
   /-- The precondition on the entry. -/
   pre : CallEntry → Prop
   /-- After a return: the entry, the result, the memory after the
-  matching `retOut`, and the invocation's trace (the events after the
-  entry `callIn`, through that `retOut`). -/
+  matching `retOut` as the environment sees it (`Mem.envView`), and the
+  invocation's trace (the events after the entry `callIn`, through that
+  `retOut`). -/
   post : CallEntry → Option AbiVal → Mem → List Event → Prop
   /-- A permitted process end during the call (`exit`, `abort`): the
   entry and the invocation's trace, which ends with that event. -/
@@ -232,11 +240,15 @@ def CallerStack : List Frame → Prop
 
 /-- **The environment's placement fallback** (`Step.envPlaceUB`;
 explicit restriction 1 (b), docs/C-SEMANTICS.md, *Restrictions*): a
-step from the waiting configuration `c₀`, `.wait stk m`, labelled with
-an environment response `ev` whose operations `ops` (`envRespOps`) fail
-for want of a placement (`Mem.EnvPlaceFail`) and have no outcome
-(`Mem.EnvOps`). The environment caused it, and no contract of a C
-function can rule it out, so `CallInTotal.safe` excuses it, as it
+classifier of a step to undefined behaviour already taken, as
+`CallInTotal.safe` uses it, not a transition rule. It holds of a step
+from the waiting configuration `c₀`, `.wait stk m`, labelled with an
+environment response `ev` whose operations `ops` (`envRespOps`) fail for
+want of a placement (`Mem.EnvPlaceFail`) and have no outcome
+(`Mem.EnvOps`); `Step.envPlaceUB` takes such a step only where the
+contract also permits the response (`ContractOK`, `EnvRespOK`). The
+environment caused it: `safe` assigns the placement failure of a
+response the contract admits to the environment, and excuses it, as it
 excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
 no step. The units' own fallbacks (`Step.retOutShareUB`,
 `Step.asmS0PlaceUB`) are steps from computing states and are not
@@ -267,8 +279,9 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   /-- No execution of the call reaches a stuck state. -/
   noStuck : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t) c → InCall t →
     ¬ (openLTS L E).Stuck c
-  /-- A return of the call meets `post`, with the memory of the waiting
-  state it reaches. -/
+  /-- A return of the call meets `post`, with the environment's view
+  (`Mem.envView`) of the entry's waiting memory and of the memory of the
+  waiting state the return reaches. -/
   ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post ⟨log, args, ops, m.envView⟩ r m'.envView (t ++ [.retOut r sn])
   /-- A process end during the call meets `ends`. -/

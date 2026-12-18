@@ -6384,10 +6384,10 @@ outcome or a violation, and has no step where it has neither.
 mutated in #496, with the proofs that the semantics keeps the baseline
 invariant and a user-invariant test of `KeepsInv.yield`
 (`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
-`invDepth` premise) with the callback fixtures stacked on it. The 29
-identifiers of the table were run together (`python3
-scripts/mutation_check.py -j 4` followed by the 29 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`), each killed by the named test.
+`invDepth` premise) with the callback fixtures stacked on it. The 33
+identifiers of the table were run together in one batch (`python3
+scripts/mutation_check.py -j 4` followed by the 33 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 33/33 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
@@ -6399,10 +6399,13 @@ its own fixture and mutant in #519.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
-| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so the safety fields say nothing | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and the progress premise of total say nothing (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
-| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so no call is safe from an arbitrary entry | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so from an entry whose operations cannot be placed no call is safe (h_runs' call with no operations still is) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-envplace-fail-drop` | C/CallSpec | EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused | C/SemTestsCallSpec `envPlace_needs_fail` | not measured |
+| `cs-envplace-ops-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the response's own | C/SemTestsCallSpec `envPlace_own_ops` | not measured |
+| `cs-envplace-outcome-drop` | C/CallSpec | EnvPlaceStep: operations with an outcome are excused where another way of taking them fails | C/SemTestsCallSpec `envPlace_needs_no_outcome` | not measured |
 | `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `q_stuck_rejected` | not measured |
 | `cs-ret-post` | C/CallSpec | CallInTotal.ret: a return need not meet post | C/SemTestsCallSpec `h_not_eight` | not measured |
 | `cs-halt-drop` | C/CallSpec | CallInTotal.halt: a process end need not meet ends | C/SemTestsCallSpec `x_halt_rejected` | not measured |

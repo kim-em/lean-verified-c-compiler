@@ -854,6 +854,15 @@ are written to be read.
     displaced by the word offset (`opAddrOff` `:622`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
     `rcx = 64` is not; Kraken has no other bit-test operation.
+- **The memory invariant `C.MInv`** (`VerifiedCCSpec/C/MInv.lean`;
+  moved unchanged from `VerifiedCC/Proof/CStep/Mem.lean`): every block
+  is below `next`, live blocks have not died, and some placement is
+  consistent (`Mem.Consistent`). It is trusted only as a premise of
+  `C.CImplementsFrom` (the entry memory of an admitted call), which a
+  return's snapshot needs; the proofs that the semantics keeps it
+  (`Proof/CStep`) are untrusted. A stronger `MInv` would narrow the
+  configurations the function specifications cover, so changing it is
+  a trusted change.
 - **Function specifications** (milestone 14, #239;
   `VerifiedCCSpec/C/CallSpec.lean`, with the memory invariant `C.MInv`
   in `VerifiedCCSpec/C/MInv.lean` and the environment-progress

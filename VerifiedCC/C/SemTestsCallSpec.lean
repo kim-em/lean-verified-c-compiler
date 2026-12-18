@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCCSpec.C.CallSpec
 import VerifiedCC.Proof.CStep.Snap
+import VerifiedCC.C.SemTestsDeep
 
 /-!
 # Tests of the function specifications (milestone 14, #239)
@@ -120,8 +121,20 @@ theorem depth_cases (stk : List Frame) (m : Mem) :
       (State.ret (.int 7) (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
       (State.wait stk m).depth = stk.length ∧ (State.emit [hCall] (.wait stk m)).depth = stk.length ∧
       (State.wait stk m).IsWait ∧ ¬ (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).IsWait ∧
-      ¬ (State.emit [hCall] (.wait stk m)).IsWait :=
-  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id, id⟩
+      ¬ (State.emit [hCall] (.wait stk m)).IsWait ∧
+      State.wrong.depth = 0 ∧ State.envWrong.depth = 0 ∧ State.halted.depth = 0 ∧ State.trapped.depth = 0 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id, id, rfl, rfl, rfl, rfl⟩
+
+/-- The waiting stacks `CallerStack` accepts: empty, or with a pending
+external call or an `asm` block on top, whatever is below (an internal
+frame included); not one with an internal frame on top. -/
+theorem callerStack_cases (f : String) (args : List AbiVal) (hist : List Event) (ret : QualType) (e : RExpr)
+    (c : ExprCont) (k : Cont) (a : Act) (rest : List Frame) :
+    CallerStack [] ∧ CallerStack (.pending f args hist ret e c k a :: rest) ∧
+      CallerStack (.pending f args hist ret e c k a :: .internal e c k a :: rest) ∧
+      (∀ fr : Frame, (∀ e' c' k' a', fr ≠ .internal e' c' k' a') → CallerStack (fr :: .internal e c k a :: rest)) ∧
+      ¬ CallerStack (.internal e c k a :: rest) :=
+  ⟨trivial, trivial, trivial, fun fr h => by cases fr <;> first | trivial | exact absurd rfl (h _ _ _ _), id⟩
 
 /-! ### One-function fixtures -/
 
@@ -831,6 +844,135 @@ theorem h_share_ub_rejected : ¬ CallInTotal LH EnvSpec.any (retSpec seven) [] (
   obtain ⟨_, _, _, _, hw, -⟩ := hT.safe [hCall] _ none _ (h_to_ret [] (hMem2_target _) .nil) hst
     ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
   cases hw
+
+/-! ### The clauses of the placement exception
+
+`EnvPlaceStep` as a classifier, clause by clause: each judgment below is
+false once its clause is dropped, and the companion fact shows why. -/
+
+/-- In `hMem`, no shared object holds 128. -/
+theorem hMem_not_shared {b blk base} : ¬ Mem.SharedAt hMem 128 b blk base := fun ⟨hb, _, ho, _⟩ => by
+  obtain ⟨rfl, rfl⟩ := hMem_block hb; exact absurd ho (by decide)
+
+/-- A read at 128 from `hMem` has no outcome... -/
+theorem hMem_read_no_outcome : ¬ ∃ m₁, hMem.EnvOps EnvSpec.any.imageArea [.read 128 0] m₁ := by
+  rintro ⟨m₁, h⟩
+  cases h with
+  | read hr _ => obtain ⟨_, _, _, _, hsa, -⟩ := hr; exact hMem_not_shared hsa
+
+/-- ... **but it is no placement failure** (`EnvPlaceStep`'s
+`Mem.EnvPlaceFail` clause): the environment read memory no shared object
+holds, its contract violation, not the fallback. -/
+theorem envPlace_needs_fail :
+    ¬ EnvPlaceStep EnvSpec.any (.wait [] hMem, []) (some (.callIn 64 [] [.read 128 0])) := by
+  rintro ⟨stk, m, ev, ops, h0, hl, hr, hf, -⟩
+  cases h0; cases hl
+  simp only [envRespOps, Option.some.injEq] at hr; subst hr
+  cases hf with
+  | readExpose hsa _ _ _ => exact hMem_not_shared hsa
+  | readClosure hsa _ _ _ => exact hMem_not_shared hsa
+  | read hr _ => obtain ⟨_, _, _, _, hsa, -⟩ := hr; exact hMem_not_shared hsa
+
+/-- In `SemTestsDeep.mFr` a read of the fragment fails for want of a
+placement and has no outcome... -/
+theorem mFr_read_fails :
+    SemTestsDeep.mFr.EnvPlaceFail ({} : EnvSpec).imageArea [.read (Mem.addrBound - 8) 0] ∧
+      ¬ ∃ m₁, SemTestsDeep.mFr.EnvOps ({} : EnvSpec).imageArea [.read (Mem.addrBound - 8) 0] m₁ := by
+  have h := SemTestsDeep.env_read_place_ub [] .ret .stop hAct 0
+  cases h with
+  | envPlaceUB he _ _ hf hn =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he; exact ⟨hf, hn⟩
+
+/-- ... **but a call in carrying no operations is no placement failure**
+(`EnvPlaceStep`'s `envRespOps ev = some ops` clause): the failure must
+be of the response's own operations. -/
+theorem envPlace_own_ops : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []) (some (.callIn 64 [] [])) := by
+  rintro ⟨stk, m, ev, ops, h0, hl, hr, -, hn⟩
+  cases h0; cases hl
+  simp only [envRespOps, Option.some.injEq] at hr; subst hr
+  exact hn ⟨_, .nil⟩
+
+/-- A shared integer byte 0, at the fragment's address in `mFr`. -/
+def intSh : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some (Mem.addrBound - 8),
+    exposed := true, born := 0, died := none, volatile := [], shared := true }
+
+/-- `mFr` with `intSh` as block 3, overlapping the fragment (a memory no
+placement makes consistent, which `EnvPlaceStep` is stated for). -/
+def mFrI : Mem :=
+  { blocks := fun b => if b = 0 then some SemTestsDeep.bigSh else if b = 1 then some SemTestsDeep.fragSh
+      else if b = 2 then some SemTestsDeep.oneBlk else if b = 3 then some intSh else none,
+    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem mFrI_no_reveal : ¬ ∃ m' a, mFrI.Reveal 2 m' a := by
+  rintro ⟨m', a, h⟩
+  cases h with
+  | known hb _ ha => simp [mFrI] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [mFrI] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have e0 := hd 0 SemTestsDeep.bigSh 1 (by decide) rfl rfl trivial
+    have e1 := hd 1 SemTestsDeep.fragSh (Mem.addrBound - 8) (by decide) rfl rfl trivial
+    simp [SemTestsDeep.bigSh, SemTestsDeep.fragSh, SemTestsDeep.ptrSh, SemTestsDeep.oneBlk, Mem.addrBound]
+      at h1 e0 e1
+    omega
+
+/-- In `mFrI` the read of 0 at the fragment's address fails for want of a
+placement, through block 1... -/
+theorem mFrI_read_fails : mFrI.EnvPlaceFail ({} : EnvSpec).imageArea [.read (Mem.addrBound - 8) 0] := by
+  refine .readExpose (b := 1) (blk := SemTestsDeep.fragSh) (base := Mem.addrBound - 8)
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [SemTestsDeep.fragSh, SemTestsDeep.ptrSh, Mem.addrBound]⟩
+    (fun p i hm _ => by
+      simp only [SemTestsDeep.fragSh, List.mem_singleton] at hm
+      cases hm; exact ⟨SemTestsDeep.oneBlk, rfl, by decide⟩) ?_ fun ⟨m₁, he⟩ => ?_
+  · have := (0 : BitVec 8).isLt
+    refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else if b = 2 then 256
+        else Mem.addrBound - 8, fun b blk hb => ?_, fun c hc => by simp [mFrI] at hc, fun b blk hb hp => ?_, ?_⟩
+    · rcases b with _ | _ | _ | _ | b <;> simp [mFrI] at hb <;> subst hb <;>
+        simp [SemTestsDeep.bigSh, SemTestsDeep.fragSh, SemTestsDeep.ptrSh, SemTestsDeep.oneBlk, intSh,
+          Block.Fits, Mem.addrBound]
+    · rcases hp with ⟨_, hp⟩ | ⟨_, _, hp⟩ <;> simp [Mem.norm] at hp
+      obtain ⟨rfl, -⟩ := hp; simp [mFrI] at hb; subst hb; simp [SemTestsDeep.oneBlk, Mem.addrBound]
+    · simp [Mem.norm, Mem.locOf, bytesOfInt]
+  · simp only [SemTestsDeep.fragSh, SemTestsDeep.ptrSh, Nat.sub_self, ite_true] at he
+    cases he with
+    | fragLive _ hp _ =>
+      cases hp with
+      | blk _ _ he => cases he with | mk hr _ => exact mFrI_no_reveal ⟨_, _, hr⟩
+    | fragDead hnl => exact hnl ⟨SemTestsDeep.oneBlk, rfl, rfl⟩
+    | other h => exact h _ _ rfl
+
+/-- ... and has an outcome, through block 3: nothing the environment
+reaches is private (block 2 is reached only through one fragment). -/
+theorem mFrI_read_outcome : ∃ m₁, mFrI.EnvOps ({} : EnvSpec).imageArea [.read (Mem.addrBound - 8) 0] m₁ := by
+  refine ⟨_, .read ⟨3, intSh, Mem.addrBound - 8, mFrI, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _,
+    by simp [intSh, Mem.addrBound]⟩, .other (by simp [intSh]) .nil, .inl (by simp [intSh, Mem.intByte]),
+    .done fun b blk hr hb => ?_⟩ .nil⟩
+  rcases b with _ | _ | _ | _ | b <;> simp [mFrI] at hb <;> subst hb
+  · rfl
+  · rfl
+  · exfalso
+    obtain ⟨-, ⟨blk, hb, hex⟩ | ⟨v, hv, -⟩ | ⟨b', blk', i, hb', -, hsh, hi, p, hw, -⟩⟩ := hr
+    · simp [mFrI] at hb; subst hb; simp [SemTestsDeep.oneBlk] at hex
+    · simp at hv
+    · rcases b' with _ | _ | _ | _ | b' <;> simp [mFrI] at hb' <;> subst hb'
+      · simp [Mem.getBytes, Mem.wholePtr, SemTestsDeep.bigSh, List.range_succ] at hw
+      · simp [SemTestsDeep.fragSh, SemTestsDeep.ptrSh] at hi
+        subst hi
+        simp [Mem.getBytes, Mem.wholePtr, SemTestsDeep.fragSh, SemTestsDeep.ptrSh, List.range_succ] at hw
+      · simp [SemTestsDeep.oneBlk] at hsh
+      · simp [intSh] at hi
+  · rfl
+
+/-- **A read with an outcome is no placement failure**
+(`EnvPlaceStep`'s `¬ ∃ m₁, EnvOps` clause), though another way of
+taking it fails (`mFrI_read_fails`). -/
+theorem envPlace_needs_no_outcome :
+    ¬ EnvPlaceStep {} (.wait [] mFrI, []) (some (.callIn 64 [] [.read (Mem.addrBound - 8) 0])) := by
+  rintro ⟨stk, m, ev, ops, h0, hl, hr, -, hn⟩
+  cases h0; cases hl
+  simp only [envRespOps, Option.some.injEq] at hr; subst hr
+  exact hn mFrI_read_outcome
 
 /-- A private block at 128, exposed: the environment can reach it. -/
 def privBlk : Block := { blk0 1 1 (.object true) .unit (some 128) false with exposed := true }

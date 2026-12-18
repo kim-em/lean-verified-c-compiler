@@ -10077,9 +10077,9 @@ are about the open semantics `openLTS` in an environment `E`.
   excused: that state has no step and is neither undefined nor stuck.
   So is the environment's placement fallback (`EnvPlaceStep`,
   `Step.envPlaceUB`: a response whose operations need a placement and
-  have no outcome, explicit restriction 1 (b), which no contract of a C
-  function can rule out): `safe` is stated per step, with that one
-  exception. The units' own fallbacks (`Step.retOutShareUB`,
+  have no outcome, explicit restriction 1 (b): `safe` assigns the
+  placement failure of a response the contract admits to the
+  environment): `safe` is stated per step, with that one exception. The units' own fallbacks (`Step.retOutShareUB`,
   `Step.asmS0PlaceUB`) are not excused.
 * **Environment progress** (`Sem.InfExec.Progress`): no depth that the
   execution eventually never drops below has infinitely many
