@@ -215,9 +215,11 @@ GCC emits at `-O2`, and a `longjmp` past a compiled activation.
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
 has two parts:
-- **startup**: `C.StartupOK (srcOf T units) m` for every `m` with
-  `C.InitMem (srcOf T units) m` and `ImageMem T units L s₀ m`, before a
-  startup state is chosen (see `ImageStart`, whose other branch is
+- **startup**: `C.StartupOK (srcOf T units) (pin T units L m)` for
+  every `m` with `C.InitMem (srcOf T units) m` and
+  `ImageMem T units L s₀ m` (the pinned memory: each block whose label
+  has an address in the link sits at that address), before a startup
+  state is chosen (see `ImageStart`, whose other branch is
   `.wrong`), proved on its own (for example by evaluation on the units'
   initialisers);
 - **calls**: derived from the `CImplements` proofs when `E` admits a
@@ -769,12 +771,18 @@ so it tests that handoff: a conditional theorem whose exact replay and
 placement facts come from the executed checker, as section 6's trust
 boundary states, not a kernel proof of the concrete link premise. It
 links through `lean-cc`'s checked link path, which `Driver/Main.lean`
-selects today only for C input or a recognised unit note, so PR 6
-makes the driver recognise frozen units (an object's frozen unit note,
-section 5, selects checking, and the chosen profile supplies its own
-flags and startup evidence) and hand the result to
-AST replay; a plain successful link is not the checked delivery
-path.
+selects for C input or a recognised unit note, an object's frozen unit
+note (section 5) among them; PR 6's second part adds the replay of a
+frozen note in a checked link (not a hosted one with effective lazy
+binding or `-static`, which `-fvcc-require-image-check` refuses). The
+chosen profile supplies its own flags; of the startup, the image check
+requires in both profiles the entry to be `_start`, in executable code
+outside the checked units, and the freestanding driver also checks its
+startup's bytes and call of the checked `main` (`checkStartCall`), while
+a hosted startup's behaviour stays the trusted premise of docs/TRUST.md, which
+the fixture states. The driver hands the frozen note to AST replay from its record
+(`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*); a plain
+successful link is not the checked delivery path.
 
 ## 8. Dependencies
 
@@ -841,8 +849,8 @@ each line links the round and names its finding numbers.
 
 **Design items.**
 - PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
-- Moved from PR 5 to PR 6: section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name.
-- PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects.
+- Moved from PR 5 to PR 6 (answered by PR 6's second part, tests/driver/image-ast.sh, the driver's checked link): section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name without its AST record.
+- PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*).
 - PR 4: the proof that `srcOf` does not depend on unit tags, or the checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract.
 

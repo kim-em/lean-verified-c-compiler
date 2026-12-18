@@ -2887,12 +2887,19 @@ as the profile claims no Annex F conformance (docs/PROFILE.md): the driver
 selects the frontend's profile without Annex F
 (`Driver.Frontend.frontendProfile`), and passes `-U__GCC_IEC_559
 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0` to
-the host preprocessor of `lean-cc -E` and the dependency modes
-(`Driver.Args.profileCppArgs`), so that its `stdc-predef.h` does not
-define it either (docs/design/FLOATS.md, section 3). A user's `-D` or
-`-U` of these macros is refused when compiling
-(`Driver.Frontend.profileMacroNames`), not by `lean-cc -E` or the
-dependency-only modes, where `-D__GCC_IEC_559=2` restores the macro.
+the host preprocessor's passes over C (`lean-cc -E`, `-M` and `-MM`,
+and the side pass of `-save-temps` and `-H`; `Driver.Args.profileCppArgs`),
+so that its `stdc-predef.h` does not define it either
+(docs/design/FLOATS.md, section 3). The dependency file of compiled C
+(`-MD`, `-MMD`) is not the host's: it lists the files lean-c-frontend's
+own preprocessing read (issue #540). A user's `-D` or `-U` of these
+macros is refused when compiling (`Driver.Frontend.profileMacroNames`),
+not by `lean-cc -E`, `-M` or `-MM`, where `-D__GCC_IEC_559=2` restores
+the macro where the host's preprocessing reads the body of glibc's
+`stdc-predef.h` (its implicit include is skipped under `-nostdinc`, and
+in freestanding mode, as GCC 11.5 selects it: a direct `-ffreestanding`
+or `-fhosted` decides over a forwarded one (`-Wp,`), wherever each
+appears, and among options of one kind the last decides).
 
 ## Complex types (`Complex.lean`, milestone 4)
 
@@ -7633,7 +7640,7 @@ lazily, when its address is first observed. Neither is a link-time
 symbol value.
 So the instances must not be pinned to link-time addresses: the bridge's
 pinned placements (`Main.pin`, `Main.pins`, *Restrictions*, 9) are for
-static objects, and when the compiler slice comes a thread-local
+static objects (`Linked.statics`), and when the compiler slice comes a thread-local
 symbol's block is left out of them (its symbol's value is an offset in
 the TLS segment, not an address), its address revealed lazily as any
 unrevealed block's, or taken from the thread pointer. A foreign object's
@@ -8966,14 +8973,20 @@ exposed and revealed exactly when the environment can reach it
 external shares the literal (`str_exported_shared`,
 `str_exported_witness`), and a literal that no exported pointer reaches
 stays private (`str_startup_witness`). `InitMem` fixes no particular
-address. The statements' initial states (`Main.ImageMem`) are unchanged.
-They count only the symbols' blocks (`m.next = syms.length`), which is
-exact for every unit the intake accepts, since such a unit has no
-retained literal objects (see `InSlice.strings` and `strs_nil_of_lower`). For a
-unit with retained literal objects see `Main.RefinesAt`, `Main.ImageStart`
-and `strs_nil_of_lower`. Placing literals in the image (at their units' labels
-`tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
-the intake, together with the compiler's emission of them.
+address. The statements' initial states (`Main.ImageMem`, ledger
+decision 49:d) count the blocks of the static objects
+(`Linked.statics`: the symbols, then the literals, each named
+`⟨some u, ".str.N"⟩` after its unit), and put each at its label's
+address in the link: for a literal the label its unit's object gives
+it, `tag..str.N` (`Main.imageLabel`, `Open.localLabel`), revealed or not
+(`Main.pins`, which the initial memory records, `Main.pin`). The
+intake does not accept a unit with retained literal objects yet (see
+`InSlice.strings` and `strs_nil_of_lower`): the compiler's emission of
+the literals at those labels belongs to the PR that lets them in.
+Nothing in the statements asks two literals to be at different
+addresses: the distinct storage below is the memory model's
+(`Mem.Consistent`), so letting identical read-only literals share
+storage (6.4.5p7) is a change to the semantics, not to the statements.
 
 **Evaluation** (`Red.stringLit`). A literal designates its array, an
 lvalue (6.5.1p4) with no access, which the frontend's `arrayDecay` then
@@ -11724,7 +11737,8 @@ justified*):
    private static storage be blocks (`EnvBytes`, `EnvStatic`), but the
    main theorems choose the source's initial state among those matching
    the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
-   the symbols', and every byte of a foreign object the loaded byte as
+   the static objects' (the symbols' and the string literals',
+   `Linked.statics`), and every byte of a foreign object the loaded byte as
    an integer. So with a foreign `static int x = 7; int *p = &x;`, a
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
@@ -11766,22 +11780,24 @@ justified*):
    from an allocation (an `EnvOp` that gives a block to bytes of the
    footprint that no block of the units holds, matched at the target by
    the object symbol's extent; FOLLOWUP-6).
-9. **The placement of unrevealed internal blocks** (restricting the
-   guarantee; PR 21's fourth review, deferred to issue #29). The
-   statements' startup memory: see `Main.ImageStart`, `Main.ImageMem`,
-   `InitMem`, `ExportReach` and `Mem.Placement`. The source may take an outcome of an unspecified
-   comparison (`&a + 1 == &b` of two `static int`s,
-   `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
-   integer) that the image cannot have, and reach undefined behaviour
-   there: `compile_safe` then does not apply to the image, and the
-   refinement may excuse later target behaviour by that source
-   execution. The fix pins the placement of every symbol's block to its
-   link address through recorded placement facts (`Main.pin`,
-   `Main.pins`, `tests/lean/ImageStartTests.lean`,
-   `pinned_image_placement`), which the statements do not use yet:
-   starting the chain of lemmas from the pinned memory (`Bridge.Start`,
-   `Proof.Lower.correct`, `Linearise.correct` take a memory with no
-   recorded facts) is the follow-up's work. *Less defined than the loaded image: not yet kept out* (issue #29, decision 72's placement pinning; *Not yet kept out*).
+9. **The placement of unrevealed internal blocks** (no longer a
+   restriction: PR 21's fourth review, issue #29, ledger decision 49:d).
+   An unspecified comparison (`&a + 1 == &b` of two `static int`s,
+   `Mem.PtrEq.unknownMay`) or a revealed address (a conversion to an
+   integer) could once take an outcome the image cannot have. The
+   statements' initial memory now records the image's placement of
+   every static object's block whose label the link places (`Main.pin`,
+   `Main.pins`, in `Main.ImageStart`), so every placement of it is the
+   image's (`tests/lean/ImageStartTests.lean`, `pinned_image_placement`,
+   `image_start_pinned`), and whether the static initialisers are
+   defined (`C.StartupOK`) is decided under that placement: the alignment
+   that converting an address constant asks (C17 6.3.2.3p7) is that of
+   the image's address (`image_start_startup_pinned`), and the
+   initialiser's other operations are still checked (6.6p9, p11,
+   6.5.6p8; *The startup state*).
+   Pinning records placement only: which blocks start revealed is still
+   `C.InitMem`'s. The chain of lemmas starts from that memory
+   (`Proof.Progress.InitMemUpTo`, `Bridge.StartMem`, `Main.startMem_pin`).
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the
    environment's memory operations and observable I/O, as normal
@@ -12522,11 +12538,6 @@ profile refusal):
   may be uninitialised. Its case of a plain multi-byte integer read (not
   volatile, atomic, of a bit-field or of an enumerated type) is
   `c17-147` (#574).
-* *The placement of unrevealed internal blocks* (restriction 9, issue
-  #29; baseline: the loaded image's placement, a claim distinct from
-  C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
-  the loaded image cannot have. Keeping it out means refusing pointer
-  comparisons, or internal-linkage objects.
 * *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
   baseline: the environment's contract and the theorems' boundaries,
   PLAN.md *Refinement*, rather than adding undefined behaviour to
