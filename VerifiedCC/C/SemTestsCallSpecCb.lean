@@ -20,7 +20,8 @@ with callbacks and environment turns:
   `invDepth` premise, on the executions `pq_runs` shows exist), of the
   block's `exit` (`pq_exits`) and traps (at either turn; `pq_traps`
   witnesses the first) with the call's
-  entry (the trace before it and its operations) and the invocation's
+  entry (the trace before it, its operations and the memory before them)
+  and the invocation's
   trace (`CallInTotal.halt`, `CallInTotal.trap`); and the block may idle
   for ever (`pqIdle`), which `CallInTotal.total` excuses;
 * an invariant kept by the invocation: `pq_keeps` (`dBlk`'s byte stays
@@ -351,10 +352,9 @@ theorem pq_target {fa u d body} (h : CallInTarget LPQ pqMem fa u d body) :
 
 /-- The contract of the block. The labelled responses it admits: a
 callback of `q` or an `exit` with status 0 first, and the block's end
-once `q` has returned 8. Another response is not admitted: where its
-operations have an outcome or are themselves a violation it is a
-violation (`Step.asmBad`, `Step.envBad`, to `.envWrong`), and a read
-that disagrees with memory has no step. Its silent ones, which `allowed` does not check, stay
+once `q` has returned 8. Another response is not admitted; whether it
+is a violation (`AsmViolation`, `EnvViolation`) or has no step is decided
+by those rules' own checks. Its silent ones, which `allowed` does not check, stay
 possible: idling (`Step.asmIdle`) and a trap (`Step.asmTrap`, which the
 default `trap` allows). -/
 def cbAsm : AsmContract where
@@ -1308,8 +1308,8 @@ excused** (`CallInTotal.safe`'s `EnvPlaceStep`): the invocation is a
 callback during `g` (the stack `[gPend]`), whose call in takes
 `ep_step`, undefined behaviour of the environment's. A later excused
 step, inside the invoked call, is not exercised (a known limit): at an
-`asm` turn every live block is already placed (`Step.asmS0`), and the
-response checks allow no read there (`asmRespOK` limits a callback's
+`asm` turn every live block is already placed (`Step.asmS0`), and no
+response eligible for `Step.envPlaceUB` there can carry a read (`asmRespOK` limits a callback's
 and a process end's operations to I/O, `envRespOps` covers no `asmRet`
 or `asmStep`, and `EnvRespOK` asks an external call for `extRet` and
 `envStep`), so it would need the callee's own external call. -/
@@ -1375,9 +1375,9 @@ def wLog : Nat → List Event
   | k + 1 => wLog k ++ (wL (k % 6)).toList
 
 /-- An environment whose `asm` blocks admit one labelled response, their
-end with no outputs or operations (another response is a violation
-where its operations have an outcome or are one, and otherwise has no
-step), so no callback can add a divergence of its own; the silent ones stay possible (idling, `Step.asmIdle`, which
+end with no outputs or operations (another response is not admitted;
+`AsmViolation` and `EnvViolation` decide whether it is a violation), so
+no callback can add a divergence of its own; the silent ones stay possible (idling, `Step.asmIdle`, which
 the progress premise excuses, and a trap, `Step.asmTrap`). -/
 def wE : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ev = .asmRet [] [] none } }
 
