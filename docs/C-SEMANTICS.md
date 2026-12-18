@@ -1656,7 +1656,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is in the *Not yet kept out* entry for converted-pointer views; where such a store rewrites pointer storage, the remaining gap is a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined (#440).
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the *Not yet kept out* entry for converted-pointer views, whose remaining gap is a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined (#440).
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -10377,7 +10377,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out*, the gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out*, the gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
@@ -10782,9 +10782,13 @@ over-approximation, and refuses more than the programs it is for:
   kept out*), nor is the conversion behind a pointer held in a variable
   or returned by a call: the chain check does not see it, and the other
   operand checks still govern admission: the type rule above on each
-  operand's pointee type (so `&zero` for an `unsigned char zero`
-  passes, and `&q` for an `int *q` does not), and the other operand's
-  chain, its range check (`Slice.memcpyRangeOk`) and the size rules
+  operand's visible pointee type (with an `unsigned char *v`
+  destination, `&zero` for an `unsigned char zero` passes and `&q` for
+  an `int *q` does not; with the `int **slot` below, `&q` and `sizeof
+  q` pass and `&zero` with 1 does not), the other operand's chain, the
+  range check (`Slice.memcpyRangeOk`), which still examines both full
+  operand expressions, including visible arms of a conditional on the
+  side with the hidden conversion, and the size rules
   (*Not yet kept out*: the gap is a later
   relational comparison of distinct unresolved ambiguous pointers that
   share a candidate under which it is defined, #440). The type
@@ -11027,7 +11031,8 @@ profile refusal):
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
   block pointer that the existing rules compare, provided that, after
-  `Mem.norm` at the comparison, it still points into a live candidate
+  `Mem.norm` at the comparison, it still points into, or one past, a
+  live candidate
   of the other operand (a recorded choice of a block that has since
   died is compared by no rule, consistent with 6.2.4p2). With `int **slot =
   (int **)(void *)&u;` for a union `u` holding a pointer, `*slot` is no
@@ -11129,8 +11134,10 @@ profile refusal):
     which the fixed-placement chain continues. The tests fix the
     placement; every placement would need the byte lemmas of the
     address encoding. Where a separate live, exposed object block ends
-    at the start
-    of `x`'s block and the reconstructed address is that boundary
+    at the start of `x`'s block, the two being the only candidates there
+    (a zero-size exposed block at the boundary would be a third, whose
+    ambiguity a 4-byte access cannot resolve), and the reconstructed
+    address is that boundary
     (`Mem.IntToPtr.two`; the elements of `int a[2]` are one block, and
     `&a[1]`, at `0x1004`, has the one candidate even with such a block
     below `a`), the reload is an
