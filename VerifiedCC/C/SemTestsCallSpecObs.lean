@@ -69,7 +69,7 @@ theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] (hMem2 flagBlk) lo
            halt := fun t c h hin hc => (hT.halt t c h hin hc).elim,
            trap := fun t c h hin hc => (hT.trap t c h hin hc).elim, ret := ?_ }
   intro t r c stk' m' h hd hc
-  rcases h_cases (stk := []) trivial h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
+  rcases h_cases (stk := []) trivial (fun _ h => (flag_write_eq h) ▸ flagSet_closed) h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
   · simp at ht
   · simp at ht
   · obtain rfl := flag_write_eq hops

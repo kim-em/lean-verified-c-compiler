@@ -59,8 +59,8 @@ def bigBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
 theorem no_consistent_big {m : Mem} {b : BlockId} (hb : m.blocks b = some bigBlk) (pl : BlockId → Nat) :
     ¬ m.Consistent pl := by
   intro hc
-  have := hc.1 b bigBlk hb
-  simp only [bigBlk, blk0] at this
+  obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := hc.1 b bigBlk hb
+  simp only [bigBlk, blk0] at hf
   omega
 
 def kParam : Param := ⟨{ name := "x", type := intTy, align := 4, loc := default }, intTy, false, none⟩
@@ -92,18 +92,21 @@ theorem k_no_bind {a vs a' m₃ bs} : ¬ BindParams LK a kMem kBody.params.toLis
     exact no_consistent_big (b := 1) (by simp [Mem.alloc, Mem.update, kMem]) pl hc
 
 /-- The call in of `k` at 64 with 7: undefined at once. -/
+theorem k_entry_step : (openLTS LK EnvSpec.any).step (.wait [] kMem, []) (some (.callIn 64 [.mk 32 7] []))
+    (.wrong, [.callIn 64 [.mk 32 7] []]) :=
+  ⟨Step.callInUB trivial ⟨0, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
+    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil) (fun ⟨_, _, _, h⟩ => k_no_bind h), rfl⟩
+
 theorem k_entry_ub : Star (openLTS LK EnvSpec.any) (.wait [] kMem, []) [.callIn 64 [.mk 32 7] []]
     (.wrong, [.callIn 64 [.mk 32 7] []]) := by
-  have h1 : (openLTS LK EnvSpec.any).step (.wait [] kMem, []) (some (.callIn 64 [.mk 32 7] []))
-      (.wrong, [.callIn 64 [.mk 32 7] []]) :=
-    ⟨Step.callInUB trivial ⟨0, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
-      (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil) (fun ⟨_, _, _, h⟩ => k_no_bind h), rfl⟩
-  simpa using Star.step h1 (.refl _)
+  simpa using Star.step k_entry_step (.refl _)
 
 /-- **Undefined behaviour at entry is rejected** (`CallInTotal.safe`, at
 the empty invocation trace): every other outcome is allowed. -/
-theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.mk 32 7] [] := fun hT =>
-  hT.safe [] _ k_entry_ub (by simp [InCall, invDepth]) trivial
+theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.mk 32 7] [] := fun hT => by
+  obtain ⟨_, _, _, _, -, hl, ho, hf, -⟩ :=
+    hT.safe [] _ _ _ (.refl _) k_entry_step ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
+  cases hl; cases ho; cases hf
 
 /-! ### Generic step lemmas
 
@@ -200,6 +203,7 @@ theorem toAbiRet_int {L : Linked} {cs es m m₁ r} {n : Int} (hT : L.target = T)
 to return `int` and not `_Noreturn`, for the x86-64 target. -/
 theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT : L.target = T)
     (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hnr : ¬ L.NoreturnFn a.fn)
+    (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int n] m₃)
     (h : Step L E log (.ret (.int n) k a stk m) l s') :
     l = some (.retOut (some (.mk 32 (BitVec.ofInt 32 n)))) ∧
       ∃ m₃, s' = .wait (recordEv stk (.retOut (some (.mk 32 (BitVec.ofInt 32 n))))) m₃ ∧
@@ -215,6 +219,9 @@ theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT
     exact ⟨rfl, _, rfl, h₁⟩
   case retOutUB h => exact absurd ⟨_, _, hv⟩ h
   case retNoreturnUB h => exact absurd h hnr
+  case retOutShareUB h =>
+    obtain ⟨m₃, hx⟩ := hx
+    exact absurd ⟨_, _, _, hv, hx⟩ h
 
 /-- The environment reaches through no root that is an integer. -/
 theorem reach_ints {m b} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v = .int n) (h : Mem.Reachable m roots b) :
@@ -401,8 +408,14 @@ macro "not_allowed" : tactic => `(tactic| (
   first
     | (obtain ⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩ := ‹(cbE.asm _).allowed _ _ _ _› <;>
         first | (cases h1; done) | (cases h2; done))
-    | (obtain ⟨⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK cbE _ _ _› <;>
+    | (obtain ⟨⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _› <;>
         first | (cases h1; done) | (cases h2; done))))
+
+/-- An `envPlaceUB` step in `cbE`: every response `cbAsm` allows has no
+operations, which have an outcome. -/
+macro "place_ok" : tactic => `(tactic| (
+  obtain ⟨⟨h1, h2⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _› <;>
+    first | (cases h1; done) | (cases h2; cases ‹envRespOps _ = some _›; all_goals neg_hyp ⟨_, .nil⟩)))
 
 /-- Each step of the call takes the next state, with its event, or is
 the block's idling (`Step.asmIdle`), or ends the execution without
@@ -430,6 +443,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       cases hsh with
       | memory hx => obtain rfl := expose_ints (by simp) pqMem_closed hx; exact .inl .w1
     case asmS => simp at *
+    case asmS0PlaceUB => neg_hyp ⟨pqMem, .refl, pqMem_placed⟩
     case asmS0UB =>
       obtain rfl := revealMore_placed pqMem_placed ‹Mem.RevealMore _ _›
       neg_hyp ⟨pqMem, asmMemory_nop ▸ .memory (expose_ints_done (by simp) pqMem_closed), trivial⟩
@@ -437,7 +451,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     cases h
     all_goals first | (refine .inr (.inr (.inl ?_)); simp [EndOK]; done) | skip
     case callIn =>
-      obtain ⟨⟨h1, h2⟩ | ⟨h1, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK cbE _ _ _›
+      obtain ⟨⟨h1, h2⟩ | ⟨h1, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
       · cases h2
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
@@ -446,7 +460,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h1
       · cases h2
     case callInUB =>
-      obtain ⟨⟨h1, h2⟩ | ⟨h1, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK cbE _ _ _›
+      obtain ⟨⟨h1, h2⟩ | ⟨h1, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
       · cases h2
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
@@ -455,7 +469,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h1
       · cases h2
     case exit =>
-      obtain ⟨⟨-, h2⟩ | ⟨h1, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK cbE _ _ _›
+      obtain ⟨⟨-, h2⟩ | ⟨h1, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
       · cases h2
       · cases h1
       · cases h2; exact .inr (.inr (.inl rfl))
@@ -463,6 +477,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
       all_goals exact absurd ‹hasVolParam _ = true› (by decide)
     case asmIdle => exact .inr (.inl ⟨rfl, rfl, trivial, rfl⟩)
+    case envPlaceUB => place_ok
     all_goals not_allowed
   case q0 =>
     obtain ⟨rfl, rfl⟩ := stepRetN (n := 8) h; exact .inl .q1
@@ -471,7 +486,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
   case q2 =>
     obtain ⟨rfl, rfl⟩ := stepValN h; exact .inl .q3
   case q3 =>
-    obtain ⟨rfl, m₃, rfl, hx⟩ := stepOutN (h := h) (by exact trivial) rfl rfl qF_returns
+    obtain ⟨rfl, m₃, rfl, hx⟩ := stepOutN (h := h) (by exact trivial) rfl rfl qF_returns (by exact ⟨_, expose_ints_done (by simp) pqMem_closed⟩)
     obtain rfl := expose_ints (by simp) pqMem_closed hx
     exact .inl .w2
   case w2 =>
@@ -484,6 +499,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
         exact .inl .p3
       · cases h1
     case asmIdle => exact .inr (.inl ⟨rfl, rfl, trivial, rfl⟩)
+    case envPlaceUB => place_ok
     all_goals first
       | not_allowed
       | (cases ‹_ ∈ ([] : List _)›; done)
@@ -503,7 +519,7 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
   case p6 =>
     obtain ⟨rfl, rfl⟩ := stepValN h; exact .inl .p7
   case p7 =>
-    obtain ⟨rfl, m₃, rfl, hx⟩ := stepOutN (h := h) (by exact trivial) rfl rfl pF_returns
+    obtain ⟨rfl, m₃, rfl, hx⟩ := stepOutN (h := h) (by exact trivial) rfl rfl pF_returns (by exact ⟨_, expose_ints_done (by simp) pqMem_closed⟩)
     obtain rfl := expose_ints (by simp) pqMem_closed hx
     exact .inr (.inr (.inr ⟨rfl, rfl, rfl⟩))
 
@@ -555,6 +571,7 @@ theorem pq_entry {log tr c} (h : Star SPQ (.wait [] pqMem, log) (.callIn 64 [] p
       case callInVol =>
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
         all_goals exact absurd ‹hasVolParam _ = true› (by decide)
+      case envPlaceUB => cases ‹envRespOps _ = some _›; neg_hyp ⟨pqMem, .output .nil⟩
 
 /-- `p`'s specification, called after `pqLog` with `pqOps`: it returns
 7, after the callback's events; it ends the process only by the block's
@@ -793,15 +810,56 @@ theorem pq_no_div : ∀ c₁, Star SPQ (.wait [] pqMem, pqLog) [.callIn 64 [] pq
     rw [x.start] at this
     exact dead_no_step (ended_dead (endOK_ended he)) this.1
 
-theorem pq_safe : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c → InCall t → ¬ SPQ.ub c := by
-  intro t c h hin hub
-  obtain ⟨c₁, h1, hp | he⟩ := pq_entry h
-  · rcases pq_star h1 hp with ⟨r', hq⟩ | he | ⟨rest, hr⟩
-    · exact pq_not_wrong hq (openLTS_ub hub)
-    · rw [openLTS_ub hub] at he; exact he
-    · simp only [List.nil_append] at hr; rw [hr] at hin; exact not_inCall_T4 hin
-  · obtain ⟨-, rfl⟩ := dead_star h1 (ended_dead (endOK_ended he))
-    rw [openLTS_ub hub] at he; exact he
+/-- No silent step from the top-level waiting state. -/
+theorem wait0_silent {lg s'} (h : Step LPQ cbE lg (.wait [] pqMem) none s') : False := by
+  cases h
+
+theorem star_wait0 {c t c'} (h : Star SPQ c t c') : t = [] → c.1 = .wait [] pqMem → c' = c := by
+  induction h with
+  | refl => intro _ _; rfl
+  | @step c₁ c₂ c₃ l tr hst _ _ =>
+    intro ht hc
+    cases l with
+    | none => have h1 := hst.1; rw [hc] at h1; exact (wait0_silent h1).elim
+    | some e => simp at ht
+
+theorem pq_safe : ∀ t c₀ l c, Star SPQ (.wait [] pqMem, pqLog) t c₀ → SPQ.step c₀ l c →
+    (∃ t', t ++ l.toList = .callIn 64 [] pqOps :: t' ∧ InCall t') → SPQ.ub c → EnvPlaceStep cbE c₀ l := by
+  intro t c₀ l c h hst ⟨t', ht, hin⟩ hub
+  exfalso
+  have hw := openLTS_ub hub
+  cases t with
+  | nil =>
+    obtain rfl := star_wait0 h rfl rfl
+    cases l with
+    | none => exact wait0_silent hst.1
+    | some e =>
+      simp only [List.nil_append, Option.toList_some, List.cons.injEq] at ht
+      obtain ⟨rfl, rfl⟩ := ht
+      have h1 : Star SPQ (.wait [] pqMem, pqLog) [.callIn 64 [] pqOps] c := by
+        simpa using Star.step hst (.refl _)
+      obtain ⟨c₁, h2, hp | he⟩ := pq_entry h1
+      · rcases pq_star h2 hp with ⟨r', hq⟩ | he | ⟨rest, hr⟩
+        · exact pq_not_wrong hq hw
+        · rw [hw] at he; exact he
+        · simp [T4] at hr
+      · obtain ⟨-, rfl⟩ := dead_star h2 (ended_dead (endOK_ended he))
+        rw [hw] at he; exact he
+  | cons e t₁ =>
+    simp only [List.cons_append, List.cons.injEq] at ht
+    obtain ⟨rfl, rfl⟩ := ht
+    obtain ⟨c₁, h1, hp | he⟩ := pq_entry h
+    · rcases pq_star h1 hp with ⟨r', hq⟩ | he | ⟨rest, hr⟩
+      · rcases pq_step hq hst.1 with h' | ⟨he, -, -, -⟩ | h' | ⟨-, -, h'⟩
+        · rw [hw] at h'; exact pq_not_wrong h' rfl
+        · rw [hw] at he; exact pq_not_wrong hq he.symm
+        · rw [hw] at h'; exact h'
+        · rw [hw] at h'; cases h'
+      · exact dead_no_step (ended_dead (endOK_ended he)) hst.1
+      · simp only [List.nil_append] at hr; rw [hr] at hin
+        exact not_inCall_T4 (rest := rest ++ l.toList) (by simpa using hin)
+    · obtain ⟨-, rfl⟩ := dead_star h1 (ended_dead (endOK_ended he))
+      exact dead_no_step (ended_dead (endOK_ended he)) hst.1
 
 theorem pq_noStuck : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c → InCall t →
     ¬ SPQ.Stuck c := by
@@ -857,7 +915,8 @@ def qFN : FunctionDecl := { qF with noreturn := true }
 def LPQN : Linked := { LH with units := [{ unitH with functions := #[pF, qFN] }] }
 
 theorem pqN_runs :
-    Star (openLTS LPQN cbE) (.wait [] pqMem, []) [.callIn 64 [] [], aEv, cEv] (.wrong, [.callIn 64 [] [], aEv, cEv]) := by
+    Star (openLTS LPQN cbE) (.wait [] pqMem, []) [.callIn 64 [] [], aEv, cEv]
+      (.ret (.int 8) K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem, [.callIn 64 [] [], aEv, cEv]) := by
   have h1 : (openLTS LPQN cbE).step (.wait [] pqMem, []) (some (.callIn 64 [] []))
       (.stmt pBody.body K0 pAct [] pqMem, [.callIn 64 [] []]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil, rfl⟩
@@ -873,19 +932,22 @@ theorem pqN_runs :
       (.stmt qBody.body K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem, [.callIn 64 [] [], aEv, cEv]) :=
     ⟨Step.callIn (bs := []) ⟨.inl ⟨rfl, rfl⟩, rfl, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (by decide) .nil .nil rfl .nil, rfl⟩
-  have h6 : (openLTS LPQN cbE).step (.ret (.int 8) K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem,
-      [.callIn 64 [] [], aEv, cEv]) none (.wrong, [.callIn 64 [] [], aEv, cEv]) :=
-    ⟨Step.retNoreturnUB (.inl rfl), by simp⟩
-  have := Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (Star.step h5 (Star.trans retN_star
-    (Star.step h6 (.refl _)))))))
+  have := Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (Star.step h5 retN_star))))
   simpa using this
+
+/-- `q`'s return: undefined. -/
+theorem pqN_ub : (openLTS LPQN cbE).step (.ret (.int 8) K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem,
+    [.callIn 64 [] [], aEv, cEv]) none (.wrong, [.callIn 64 [] [], aEv, cEv]) :=
+  ⟨Step.retNoreturnUB (.inl rfl), by simp⟩
 
 /-- **Undefined behaviour inside a callback is rejected**
 (`CallInTotal.safe`, at a trace one callback deep): `anySpec` accepts
-every return, process end and trap, and this run (`pqN_runs`, `q`'s
-return) violates `safe`. -/
-theorem pqN_unsafe : ¬ CallInTotal LPQN cbE anySpec [] pqMem [] 64 [] [] := fun hT =>
-  hT.safe [aEv, cEv] _ pqN_runs (by simp [InCall, invDepth, aEv, cEv]) trivial
+every return, process end and trap, and this run (`pqN_runs`, then
+`q`'s return, `pqN_ub`) violates `safe`. -/
+theorem pqN_unsafe : ¬ CallInTotal LPQN cbE anySpec [] pqMem [] 64 [] [] := fun hT => by
+  obtain ⟨_, _, _, _, -, hl, -⟩ :=
+    hT.safe _ _ _ _ pqN_runs pqN_ub ⟨[aEv, cEv], rfl, by simp [InCall, invDepth, aEv, cEv]⟩ trivial
+  cases hl
 
 /-! ### Executions with environment turns
 
