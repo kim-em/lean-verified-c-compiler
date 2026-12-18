@@ -675,7 +675,7 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
 which is what the theorem takes and what `compileProgram` uses. Since
 #424 the optimisation level is a field of `Compile.Opts`, and so part
-of the identity (AST record version 2, `Driver.AstRecord.identity`); at
+of the identity (AST record version 3, `Driver.AstRecord.identity`); at
 the reviewed baseline (version 1) it was provenance, as it did not
 change what `compileProgram` did then. The other recorded driver
 settings (the PIE level beyond its code model) are provenance: replay checks that they

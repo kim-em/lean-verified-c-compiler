@@ -137,12 +137,14 @@ structure Codegen where
   a program, and this compiler's optimiser does not read them; they are
   recorded so that nothing is dropped unseen. -/
   tuning : Array String := #[]
-  /-- The profile of C17's choices the unit is compiled under
-  (`VerifiedCC.C.Profile`, `Compile.Opts.profile`): what the flags of
-  `profileVerdict` select. Every field has one value today, so a flag
-  either selects it, or asks for less defined semantics that it refines
-  (`-fstrict-aliasing`, `-ffp-contract=fast`, `-ffinite-loops`), or
-  needs a value that does not exist yet and is rejected (`-fwrapv`). -/
+  /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
+  `Compile.Opts.profile`): its edition of C, which `-std=` selects
+  (`Options.withStd`, `editionOf`; C17 without one), and the choices
+  that the flags of `profileVerdict` select. Every choice field has one
+  value today, so a flag either selects it, or asks for less defined
+  semantics that it refines (`-fstrict-aliasing`, `-ffp-contract=fast`,
+  `-ffinite-loops`), or needs a value that does not exist yet and is
+  rejected (`-fwrapv`). -/
   profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
   deriving Repr, BEq, Inhabited
 

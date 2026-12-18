@@ -37,7 +37,7 @@ Owner: lane A.
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf lower_ok unit_decls unit_funcs srcL bind_ok
+open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf lower_ok unit_decls unit_funcs srcL Profiles bind_ok
   liftOpt_ok func_inv)
 
 /-! ### Lists -/

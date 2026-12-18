@@ -401,12 +401,23 @@ theorem pw_getElem? {α β : Type} {R : α → β → Prop} :
   | _ :: _, _ :: _, .cons h _, 0 => .inr ⟨_, _, rfl, rfl, h⟩
   | _ :: _, _ :: _, .cons _ hs, i + 1 => by simpa using pw_getElem? hs i
 
-/-- The linked C units of the sources (`C.openLTS`'s argument). -/
-abbrev srcL (ps : List Program) : C.Linked := ⟨Target.x86_64_linux, ps, fun _ => C.Profile.base⟩
+/-- The profiles of the units `ps` (`C.Linked.profile`): each unit's
+edition, which selects the library contracts the C semantics checks its
+calls and their responses against. The lowering's proofs hold at every
+assignment of profiles (`Lc` checks no library contract), so they take
+it as an instance argument beside `ps` rather than pass it explicitly;
+the composition supplies the units' own (`Lower.profilesOfUnits`). -/
+class Profiles (ps : List Program) where
+  profile : Nat → C.Profile
+
+/-- The linked C units of the sources (`C.openLTS`'s argument), each at
+its profile (`Profiles`). -/
+abbrev srcL (ps : List Program) [Profiles ps] : C.Linked :=
+  ⟨Target.x86_64_linux, ps, Profiles.profile ps⟩
 
 /-- **A function block designates the lowering of the definition it
 designates in the C semantics.** -/
-theorem funcIn_of_funDefInAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem funcIn_of_funDefInAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body fl = .ok fn := by
   unfold C.Linked.funDefIn at hd
@@ -426,7 +437,7 @@ theorem funcIn_of_funDefInAt {fl : Bool} {ps : List Program} {us : List Lc.Unit}
 
 /-- The converse, for `Typed` units (whose function symbols are
 distinct). -/
-theorem funDefIn_of_funcInAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem funDefIn_of_funcInAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
       Lower.func Target.x86_64_linux P d body fl = .ok fn := by
@@ -461,7 +472,7 @@ theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Low
 declaration of its symbol, of its signature** (the premise of
 `Proof.Common.extSigOK_of_extCallOK`): `Lower.unit` lowers the used
 declarations, which `Typed` asks to be prototyped. -/
-theorem decls_protoAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) (sym : String) :
+theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
         Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig := by
@@ -492,18 +503,18 @@ theorem decls_protoAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : p
     · simp only [hc, Bool.false_eq_true, ite_false] at hfd
       simp at hfd
 
-theorem funcIn_of_funDefIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
+theorem funcIn_of_funDefIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body = .ok fn :=
   funcIn_of_funDefInAt (fl := false) h hd
 
-theorem funDefIn_of_funcIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
+theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
       Lower.func Target.x86_64_linux P d body = .ok fn :=
   funDefIn_of_funcInAt (fl := false) h hf
 
-theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
+theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
         Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig :=

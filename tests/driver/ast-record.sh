@@ -68,13 +68,14 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 2
+assert r["format"] == "vcc-ast-record" and r["version"] == 3
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
 assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
+assert r["config"]["profile"]["std"] == "c17"
 assert "LeanCFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from the FNV fixture: its AST is its unit.
@@ -97,6 +98,13 @@ else fail "record: asmSha256 ($(tail -2 s.log))"; fi
 # --- The check accepts the record with its object.
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o > k1.log 2>&1 && has "matches fnv1a.o" < k1.log \
   && pass "check: the record matches its object" || fail "check: rejects its own object ($(tail -2 k1.log))"
+# A unit of the C99 edition (`-std=c99`): its profile names it, and the
+# check accepts it.
+"$cc" -std=c99 -c fnv1a.c -o fnv1a99.o -fvcc-ast-record=fnv1a99.rec > c99.log 2>&1 \
+  && [ "$(py 'import json; print(json.load(open("fnv1a99.rec"))["config"]["profile"]["std"])')" = c99 ] \
+  && "$cc" --check-ast-record=fnv1a99.rec fnv1a99.o > k99.log 2>&1 && has "matches fnv1a99.o" < k99.log \
+  && pass "check: a C99 unit's record names the C99 edition and matches its object" \
+  || fail "check: the C99 unit's record ($(tail -2 c99.log) $(tail -2 k99.log))"
 # With the AST given: the record's elaborated AST.
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
@@ -193,7 +201,7 @@ r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len
 open("tampered.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "an object whose note names other assembly" "names another tag, optimisation level or assembly" \
   --check-ast-record=tampered.rec tampered.o
-# The optimisation level (version 2): recorded in config.codegen.optLevel,
+# The optimisation level (version 3): recorded in config.codegen.optLevel,
 # which the identity names and the check recompiles at. A record of an
 # -O1 compile whose level is edited to O0 is refused: for a unit whose
 # code depends on the level (p[i]'s indexed lea), by the replayed
@@ -305,6 +313,10 @@ refused_by "a unit document not in canonical form (digest right)" "unit document
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
 refused_by "another profile value" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["overflow"] = "wrapping"'
+refused_by "a profile with no edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["std"]'
+refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
+refused_by "a profile of another edition than its dialect's (C99 for GNU17)" "another edition of C than its dialect selects" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c99"'
+refused_by "a profile of another edition than its dialect's (C17 for C99)" "another edition of C than its dialect selects" fnv1a99.rec fnv1a99.o 'r["config"]["profile"]["std"] = "c17"'
 # Each provenance field the note records, changed alone.
 for f in path canonical cwd noWarnings cppArgs cpath cIncludePath; do
   case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
@@ -314,21 +326,21 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 2.0-style passes; a
+# The numeric members by value: each spelled 3.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":2,", "\"version\":2.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":3,", "\"version\":3.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (2.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (3.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":2," in s
-open("huge.rec","w").write(s.replace("\"version\":2,", "\"version\":2e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":3," in s
+open("huge.rec","w").write(s.replace("\"version\":3,", "\"version\":3e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -497,7 +509,11 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":2,/"version":1,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":3,/"version":4,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the level in the identity" "another version" \
+  --check-ast-record=<(sed 's/"version":3,/"version":2,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the edition" "another version" \
+  --check-ast-record=<(sed 's/"version":3,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.
