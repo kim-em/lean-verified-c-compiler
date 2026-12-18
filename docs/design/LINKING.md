@@ -389,7 +389,8 @@ environment.
 `check L R` compares a produced image `R` (`RawImage`: allocated
 sections with flags and bytes, global and weak symbols and, in a shared object or a dynamically linked
 executable, the local symbols that qualify as candidates,
-`Elf.File.localCandidate`, as an ELF reader gives them, `Elf.File.rawSymbols`)
+`Elf.File.localCandidate`, and the dynamic definitions and PLT entries
+the reader adds, as an ELF reader gives them, `Elf.File.rawSymbols`)
 with the model:
 
 * **sections**: no overlap, no writable-and-executable section, no data

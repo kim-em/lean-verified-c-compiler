@@ -17,6 +17,8 @@ nfail=0
 pass() { echo "PASS visibility: $1"; }
 fail() { echo "FAIL visibility: $1"; nfail=$((nfail + 1)); }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# The ELF type of a file (EXEC or DYN), empty if readelf fails.
+etype() { local h; h=$(LC_ALL=C readelf -hW "$1" 2>/dev/null) || return 0; printf '%s\n' "$h" | awk '$1 == "Type:" { print $2 }'; }
 # The global symbols of an object or image: "name binding visibility
 # DEF|UND", sorted (readelf in the C locale: its output is parsed).
 globals() {
@@ -387,7 +389,8 @@ for pl in -fpic -fPIC; do
       || fail "picinner.c $pl: gcc's inner: $(tr '\n' ' ' < "$out/gcc-pi.x") / $(tr '\n' ' ' < "$out/gcc-pi-np.x")"
   else fail "picinner.c $pl: gcc"; fi
   if "$cc" -fvcc-require-image-check $pl -fvisibility=hidden -pie "$src/picinner.c" -o "$out/pi" 2>"$out/pi.err" \
-     && [ ! -s "$out/pi.err" ] && [ "$(runrc "$out/pi")" = 23 ] && LC_ALL=C readelf -sW "$out/pi" > "$out/pi.s"; then
+     && [ ! -s "$out/pi.err" ] && [ "$(runrc "$out/pi")" = 23 ] && [ "$(etype "$out/pi")" = DYN ] \
+     && LC_ALL=C readelf -sW "$out/pi" > "$out/pi.s"; then
     awk '$8 == "inner" { print $5, $6 }' "$out/pi.s" > "$out/pi.x"
     [ "$(cat "$out/pi.x")" = "GLOBAL HIDDEN" ] && pass "picinner.c $pl -pie: linked, checked, inner GLOBAL HIDDEN (23)" \
       || fail "picinner.c $pl -pie: inner $(tr '\n' ' ' < "$out/pi.x")"
@@ -529,7 +532,7 @@ else has "'hx' is declared with hidden visibility and referred to, but no C unit
 # local (checked as localised definitions, as for -pie); a default one
 # is exported and refused (dynExport), as before.
 "$cc" -fvcc-require-image-check -fvisibility=hidden -no-pie -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd" 2>"$out/xd.err" \
-  && [ ! -s "$out/xd.err" ] && [ "$(runrc "$out/xd")" = 5 ] && LC_ALL=C readelf -sW "$out/xd" > "$out/xd.s" \
+  && [ ! -s "$out/xd.err" ] && [ "$(runrc "$out/xd")" = 5 ] && [ "$(etype "$out/xd")" = EXEC ] && LC_ALL=C readelf -sW "$out/xd" > "$out/xd.s" \
   && [ "$(awk '$8 == "main" || $8 == "helper" { print $8, $5, $6 }' "$out/xd.s" | sort)" = "$(printf 'helper LOCAL DEFAULT\nmain LOCAL DEFAULT')" ] \
   && LC_ALL=C readelf --dyn-syms -W "$out/xd" > "$out/xd.d" && awk '{ print $8 }' "$out/xd.d" > "$out/xd.dn" \
   && { grep -qxE 'main|helper' "$out/xd.dn"; [ $? = 1 ]; } \
@@ -579,10 +582,10 @@ else fail "refstatic: compile, link or readelf"; fi
 if "$cc" -fvisibility=hidden -c "$src/api.c" -o "$out/x-api.o" && "$cc" -fvisibility=hidden -c "$src/lib.c" -o "$out/x-lib.o" \
    && gcc -pie -Wl,-z,now -Wl,-x "$out/x-api.o" "$out/x-lib.o" "$out/foreign.o" -o "$out/exe-x" \
    && LC_ALL=C readelf -sW "$out/exe-x" > "$out/x.s"; then
-  if [ "$(awk '$8 == "helper" { print $5 }' "$out/x.s")" != LOCAL ] || grep -qE '__vcc_(text|rodata|data|bss)\.' "$out/x.s"; then
+  if [ "$(awk '$8 == "helper" { print $5 }' "$out/x.s")" != LOCAL ] || { grep -qE '__vcc_(text|rodata|data|bss)\.' "$out/x.s"; [ $? != 1 ]; }; then
     fail "-x: helper is not kept local, or a tagged anchor is left: $(grep -E -e helper -e '__vcc_(text|rodata|data|bss)\.' "$out/x.s" | head -3 | tr '\n' ' ')"
   elif "$cc" --check-image="$out/exe-x" > "$out/x.err" 2>&1; then fail "a link with -x must be refused"
-  else has "no symbol of the lean-cc units $src/lib.c is in the image, and no unit's local anchor is retained in it" < "$out/x.err" \
+  else has "units $src/lib.c " < "$out/x.err" && has "no unit's local anchor is retained in it, so whether the link discarded them" < "$out/x.err" \
     && pass "a link with -x (helper kept local, the anchors stripped) is refused" || fail "-x: $(head -3 "$out/x.err")"; fi
 else fail "-x: compile, link or readelf"; fi
 # lld makes every hidden definition local (LOCAL HIDDEN): lean-cc's
@@ -601,7 +604,7 @@ else
     "$lp/bin/clang" -fuse-ld=lld --ld-path="$lp/bin/ld.lld" -pie -Wl,-z,now "$@" -o "$o" > "$o.log" 2>&1; }
   for pl in -fpic -fPIC; do
     if "$cc" $pl -fvisibility=hidden -c "$src/picinner.c" -o "$out/lpi.o" && lldlink "$out/lpi" "$out/lpi.o" \
-       && "$cc" --check-image="$out/lpi" > "$out/lpi.chk" 2>&1 && [ "$(runrc "$out/lpi")" = 23 ] \
+       && "$cc" --check-image="$out/lpi" > "$out/lpi.chk" 2>&1 && [ "$(runrc "$out/lpi")" = 23 ] && [ "$(etype "$out/lpi")" = DYN ] \
        && LC_ALL=C readelf -sW "$out/lpi" > "$out/lpi.s"; then
       awk '$8 == "inner" || $8 == "main" { print $8, $5, $6 }' "$out/lpi.s" | sort > "$out/lpi.x"
       [ "$(cat "$out/lpi.x")" = "$(printf 'inner LOCAL HIDDEN\nmain LOCAL HIDDEN')" ] \
@@ -611,22 +614,22 @@ else
   done
   if "$cc" -fPIC -fvisibility=hidden -c "$src/picinner.c" -o "$out/lnp.o" \
      && "$lp/bin/clang" -fuse-ld=lld --ld-path="$lp/bin/ld.lld" -no-pie -Wl,-z,now "$out/lnp.o" -o "$out/lnp" > "$out/lnp.log" 2>&1 \
-     && "$cc" --check-image="$out/lnp" > "$out/lnp.chk" 2>&1 && [ "$(runrc "$out/lnp")" = 23 ] \
+     && "$cc" --check-image="$out/lnp" > "$out/lnp.chk" 2>&1 && [ "$(runrc "$out/lnp")" = 23 ] && [ "$(etype "$out/lnp")" = EXEC ] \
      && [ "$(LC_ALL=C readelf -sW "$out/lnp" | awk '$8 == "inner" { print $5, $6 }')" = "LOCAL HIDDEN" ]; then
     pass "picinner.c -fPIC, lld non-PIE: inner LOCAL HIDDEN, checked, runs (23)"
   else fail "picinner.c, lld non-PIE: $(head -3 "$out/lnp.chk" 2>/dev/null) $(head -3 "$out/lnp.log" 2>/dev/null)"; fi
   if "$cc" -fPIC -fvisibility=hidden -c "$src/api.c" -o "$out/lapi.o" && "$cc" -fPIC -fvisibility=hidden -c "$src/lib.c" -o "$out/llib.o" \
      && lldlink "$out/lapi" "$out/lapi.o" "$out/llib.o" "$out/foreign.o" \
-     && "$cc" --check-image="$out/lapi" > "$out/lapi.chk" 2>&1 && [ "$(runrc "$out/lapi")" = 23 ] \
+     && "$cc" --check-image="$out/lapi" > "$out/lapi.chk" 2>&1 && [ "$(runrc "$out/lapi")" = 23 ] && [ "$(etype "$out/lapi")" = DYN ] \
      && "$cc" --check-image="$out/lapi" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 \
           -fPIC -fvisibility=hidden > "$out/lapi.chk2" 2>&1; then
     pass "api.c and lib.c with the foreign caller, lld PIE: checked from the records and from both C units, runs (23)"
   else fail "api.c and lib.c, lld PIE: $(head -3 "$out/lapi.chk" 2>/dev/null) $(head -3 "$out/lapi.chk2" 2>/dev/null) $(head -3 "$out/lapi.log" 2>/dev/null)"; fi
   if lldlink "$out/lx" -Wl,-x "$out/lapi.o" "$out/llib.o" "$out/foreign.o" && LC_ALL=C readelf -sW "$out/lx" > "$out/lx.s"; then
-    if [ "$(awk '$8 == "helper" { print $5 }' "$out/lx.s")" != LOCAL ] || grep -qE '__vcc_(text|rodata|data|bss)\.' "$out/lx.s"; then
+    if [ "$(awk '$8 == "helper" { print $5 }' "$out/lx.s")" != LOCAL ] || { grep -qE '__vcc_(text|rodata|data|bss)\.' "$out/lx.s"; [ $? != 1 ]; }; then
       fail "lld -x: helper is not kept local, or a tagged anchor is left"
     elif "$cc" --check-image="$out/lx" > "$out/lx.err" 2>&1; then fail "an lld link with -x must be refused"
-    else has "no symbol of the lean-cc units $src/lib.c is in the image, and no unit's local anchor is retained in it" < "$out/lx.err" \
+    else has "units $src/lib.c " < "$out/lx.err" && has "no unit's local anchor is retained in it, so whether the link discarded them" < "$out/lx.err" \
       && pass "an lld link with -x (helper kept local, the anchors stripped) is refused" || fail "lld -x: $(head -3 "$out/lx.err")"; fi
   else fail "lld -x: link or readelf: $(head -3 "$out/lx.log" 2>/dev/null)"; fi
 fi
@@ -674,7 +677,7 @@ else has "has visibility 2 in the image, not 0" < "$out/sepd.err" \
 # #677; only main depends on the flag, lib.c's helper is hidden in the
 # source).
 "$cc" -fvisibility=hidden -c "$src/hidmain.c" -o "$out/sxl-main.o" && "$cc" -fvisibility=hidden -c "$src/lib.c" -o "$out/sxl-lib.o" \
-  && gcc -no-pie -Wl,-z,now -Wl,--export-dynamic "$out/sxl-main.o" "$out/sxl-lib.o" -o "$out/sxl" \
+  && gcc -no-pie -Wl,-z,now -Wl,--export-dynamic "$out/sxl-main.o" "$out/sxl-lib.o" -o "$out/sxl" && [ "$(etype "$out/sxl")" = EXEC ] \
   && LC_ALL=C readelf -sW "$out/sxl" > "$out/sxl.s" || fail "localised separate link"
 awk '$8 == "main" || $8 == "helper" { print $8, $5, $6 }' "$out/sxl.s" | sort > "$out/sxl.x"
 if [ "$(cat "$out/sxl.x")" = "$(printf 'helper LOCAL DEFAULT\nmain LOCAL DEFAULT')" ]; then

@@ -2279,9 +2279,10 @@ def localCandidate (secs : Array Section) (s : Symbol) : Bool :=
     | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
     | none => false
 
-/-- The global and weak symbols the check sees, and the local
-definitions of a shared object or a dynamically linked executable (the
-localised ones, below). -/
+/-- The global and weak symbols the check sees, the local definitions of
+a shared object or a dynamically linked executable (the localised ones,
+below), and the dynamic definitions and PLT entries the reader adds to
+them. -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
   let gs := f.definedSymbols.filter fun s => s.isGlobal && !f.versionedDynName s
