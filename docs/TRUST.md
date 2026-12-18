@@ -154,7 +154,8 @@ C source, one trusts:
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
   `emitText` returns assembles to `Object.asm`'s code and data) and its
   encoder's sizes: `Object.Models` makes the model the theorems see
-  (`Object.sections`, `Object.defs`) the program's, item by item, with
+  (`Object.sections`, `Object.defs`) the program's, item by item (CFI
+  directives aside: they have no model directive), with
   each instruction's size the encoder's near form (`dirSize?`), so what is
   trusted is that the printer and the host assembler encode each Kraken
   directive of `Object.asm` as that directive, in that size;
@@ -250,7 +251,8 @@ is gone: *Totality's link conjunct*, below):
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
-  - each item has its model directive: a Kraken directive is itself, in
+  - each item other than a CFI directive has its model directive, in
+    order: a Kraken directive is itself, in
     its size (`dirSize?`: an instruction's is the asm library's
     encoder's, `X86Asm.Encode.encode`, near form, the encoding the
     linked-image check compares with), and zero fill and alignment
@@ -259,8 +261,9 @@ is gone: *Totality's link conjunct*, below):
     offset (`itemsModel` passes over it): the statements take it to put
     no bytes in its section, which is what GNU `as` does (it writes the
     call frame information into `.eh_frame`, a section the model does
-    not describe, so nothing the theorems state depends on what that
-    information says). A branch whose encoding depends on the
+    not describe: the execution and link models do not interpret the
+    unwind rows, though `Object.checked` still asks that the asm
+    library's checker accept them). A branch whose encoding depends on the
     layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
     the assembler relaxes, and a `jrcxz`, which has only a short form),
     an instruction at the 32-bit address size (`addr64`: the printer

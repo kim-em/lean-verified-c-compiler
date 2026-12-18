@@ -23,7 +23,8 @@ linked bytes.
 
 That the model is the program's is part of the object (`Object.Models`,
 decision 53): each section of the model is the corresponding section of
-the program item by item, each with the size the asm library's encoder
+the program item by item (its CFI directives aside, which put no bytes in
+the section), each with the size the asm library's encoder
 gives it, and each symbol definition of the model is one of the
 program's symbols. What remains trusted is that the asm library's printer
 and the assembler encode each Kraken directive in that size

@@ -38,6 +38,21 @@ theorem comment_none : (itemsModel 0 [.comment "x"]).isNone = true := rfl
 object: it puts no bytes in its section. -/
 theorem cfi_skipped : itemsModel 0 [.cfi .startproc, .zero 2] = some [Link.blank 2] := rfl
 
+/-- At any offset, any CFI directive is passed over: what follows is
+modelled from the same offset. -/
+theorem cfi_pass (pos : Nat) (c : VerifiedAsm.CfiDirective) (its : List (Item X86Asm.x86_64)) :
+    itemsModel pos (.cfi c :: its) = itemsModel pos its := rfl
+
+/-- A whole procedure in `.text` (`.cfi_startproc`, a CFA change,
+`ret`, `.cfi_endproc`) models as its label and its instruction. -/
+def secCfi : Section X86Asm.x86_64 :=
+  { name := .text, items := [.kraken (.label "f"), .cfi .startproc, .cfi (.defCfaOffset 16),
+      .kraken retD, .cfi .endproc] }
+
+theorem cfi_procedure_models :
+    ObjSection.Models { kind := .text, start := "f", dirs := [⟨.label "f", 0⟩, ⟨retD, 1⟩], align := 1 } secCfi :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
 /-- A CFI directive between items moves no offset: after three bytes of
 zero fill and a `.cfi_def_cfa_offset`, the padding to 4 is one byte. -/
 theorem cfi_no_bytes :
