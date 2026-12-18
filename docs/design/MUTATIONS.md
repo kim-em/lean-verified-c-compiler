@@ -6394,6 +6394,13 @@ the `callIn` steps judge it (#487): `cs-admits-target-before` by
 `rk_not_admits` (a call whose own read shares `p`'s block, after which
 `n` has no placement) and `cs-symaddr-before` by `after_reads_symAddr`
 (the same read makes `SemTestsCallInVis`' static `f` the only target).
+Each of the three asks about every outcome of the operations, not one:
+a read of a fragment of a pointer to an unrevealed block reveals it at
+either of two addresses with the same low byte. `cs-symaddr-some` is
+killed by `fu_not_symAddr` (`p`'s block at 64 or 320),
+`cs-admits-some` by `o5_not_admits` (an object at 68, where `n` must
+be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (the invariant
+holds after the reveal at 68, not at 324).
 `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
@@ -6402,20 +6409,24 @@ premise: `admits_uncovered` takes a call in to `void cb(enum u x)`, with
 a decoding of its argument as the predicate quantifies over it (the
 `callInUncovered` event itself decodes none), in a memory with no
 placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
-the environment's violation where its whole operation list has an
-outcome or a violation, and has no step where it has neither.
+the environment's violation as `EnvViolation`'s `callInUncovered` arm
+judges it: with an outcome of the whole operation list, the definition
+an uncovered target in that outcome; with a violation, an uncovered
+target in the memory before the operations.
 `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
 mutated in #496, with the proofs that the semantics keeps the baseline
 invariant and a user-invariant test of `KeepsInv.yield`
 (`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
 `invDepth` premise) with the callback fixtures stacked on it. `cs-minv-bounded` mutates `MInv` itself, its
-`bounded` clause, which no specification test needs on its own:
+`bounded` clause, which no specification test needs on its own
+(`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
+`died_not_minv` and `cons_not_minv`):
 `bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which imports only the
 definitions) takes a memory with a live block at its `next` that meets
-the other clauses. The 37
+the other clauses. The 42
 identifiers of the table were run together in one batch (`python3
-scripts/mutation_check.py -j 4` followed by the 37 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`): 37/37 killed by the named test.
+scripts/mutation_check.py -j 4` followed by the 42 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 42/42 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
@@ -6460,6 +6471,11 @@ its own fixture and mutant in #519.
 | `cs-admits-decode-before` | C/CallSpec | CallAdmits: the arguments are decoded, and the parameters bound, from the memory before the call's operations | C/SemTestsCallSpec `p_admits_alloc` | not measured |
 | `cs-admits-target-before` | C/CallSpec | CallAdmits: the target is judged before the call's operations, so a call whose own read makes its callee callable is not constrained | C/SemTestsCallSpec `rk_not_admits` | not measured |
 | `cs-symaddr-before` | C/CallSpec | SymAddr: the target and its uniqueness are judged before the call's operations, so a callback the call's own read makes callable is not a call of the symbol | C/SemTestsCallSpec `after_reads_symAddr` | not measured |
+| `cs-symaddr-some` | C/CallSpec | SymAddr: one outcome of the call's operations in which the symbol is the only target suffices | C/SemTestsCallSpec `fu_not_symAddr` | not measured |
+| `cs-admits-some` | C/CallSpec | CallAdmits: one outcome of the call's operations whose decodings bind suffices | C/SemTestsCallSpec `o5_not_admits` | not measured |
+| `cs-cimpl-inv-some` | C/CallSpec | CImplementsFrom: one outcome of the call's operations satisfying the invariant suffices | C/SemTestsCallSpec `o_inv_used` | not measured |
 | `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-minv-bounded` | C/MInv | MInv: blocks need not be below `next`, so a memory whose next allocation would overwrite a live block is well formed | C/SemTestsMInv `bnd_not_minv` | not measured |
+| `cs-minv-died` | C/MInv | MInv: a live block may have a recorded death, so two live shared bytes may share an address | C/SemTestsMInv `died_not_minv` | not measured |
+| `cs-minv-consistent` | C/MInv | MInv: no consistent placement is needed, so two live blocks may be recorded at one address | C/SemTestsMInv `cons_not_minv` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
