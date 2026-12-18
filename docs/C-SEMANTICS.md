@@ -99,6 +99,9 @@ summarised here, not re-argued.
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
+| `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
+| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), an invariant checked at yields while the invocation is open and at its matching return, undefined behaviour at entry and in a callback, the environment's placement failure in a call in during an external call (excused), and which divergences are excused |
+| `SemTestsCallSpecObs.lean` | a postcondition that observes the entry (a byte before the environment's entry write), the memory after the matching return, and the invocation's trace |
 | `SemTestsMInv.lean` | the memory invariant `MInv`, clause by clause: definitions-only tests |
 | `SemTestsCallSpecInv.lean` | function specifications from the invariant proofs: `CImplements` from `CallInTotal` alone, and startups establishing `Mem.EnvClosed` |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
@@ -10336,6 +10339,32 @@ another function's block at the address `SymAddr` is asked about;
 `n`'s object (alignment 4) has no placement and the call is undefined
 at entry (`pU_callInUB`);
 `startup_needs_ok` assumes the startup checks (`StartupOK`).
+`SemTestsCallSpecCb.lean` has callbacks and environment turns, and
+imports only the shared fixtures (`SemTestsCallSpecBase.lean`):
+`pq_nested` proves `int p() { asm ("nop"); return 7; }`, whose block's
+contract admits a callback of `q`, which returns 8, totally correct, called after an
+earlier call and with an output operation: its `post` holds only of the
+invocation's own return, its `ends` and `trap` only of the block's
+`exit` and traps with that entry and trace, and the block may idle for
+ever, which `total` excuses; `pq_keeps` proves that `p`'s invocation keeps
+an invariant that the environment breaks with a later top-level call's entry, before `p` yields.
+`k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
+(`k_entry_ub`; `pqN_runs`, then `pqN_ub`) reach undefined behaviour at the entry
+(`callInUB`) and inside a callback (`safe`), `ep_nested` proves a
+call in during an external call of `g` totally correct though its read
+of a shared pointer fragment fails for want of an address
+(`Step.envPlaceUB`, which `safe` excuses as `EnvPlaceStep` from a
+waiting state whose stack is not the top level's), `w_loops_rejected`
+rejects `while (1) asm ("nop");` (fresh operations at a reused depth:
+the environment makes progress), `g_cb_progress` finds progress in a
+callback that loops in the units, and `idle_excused`,
+`cb_forever_excused` and `p_cb_excused` find none in a block that idles
+for ever, one that calls back for ever, and a callback whose own block
+idles for ever. `SemTestsCallSpecObs.lean` proves `h` against a
+specification of the trace before the call, its operations, the byte
+they write (0 before the operation, 1 in the memory after the matching
+return), and the invocation's trace
+(`flag_observed`).
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
 takes a real startup (`SemTestsTls.LV_boots`) to an `EnvClosed` memory.

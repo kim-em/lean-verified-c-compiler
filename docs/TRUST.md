@@ -1015,8 +1015,20 @@ are written to be read.
   assumed; a call that binds a parameter is admitted; another
   function's block at the address is not the symbol's; a call whose
   entry to an `asm` block breaks an invariant as it yields does not
-  keep it; the
-  startup checks are assumed), and
+  keep it; the startup checks are assumed),
+  `VerifiedCC/C/SemTestsCallSpecCb.lean` (a call with a callback is
+  totally correct: a nested callback's return is not the invocation's,
+  a process end and a trap are checked with the entry and trace, and a
+  block idling for ever is excused; an invariant is asked at the
+  yields while the invocation is open and at its matching return, not
+  at a later call's; undefined behaviour at entry and inside a
+  callback is rejected; the environment's placement failure in a call in
+  during an external call is excused; fresh operations at a reused depth and a
+  callback looping in the units are not excused, an operation idling or
+  calling back for ever, and a callback whose deeper operation idles for ever, are),
+  `VerifiedCC/C/SemTestsCallSpecObs.lean` (a postcondition of the entry's
+  trace, operations and memory, the memory after the return and the
+  invocation's trace), and
   `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a
   real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.

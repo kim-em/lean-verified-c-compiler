@@ -2,8 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import Lean
-import VerifiedCC.C.SemTestsR2
+import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCCSpec.C.CallSpec
@@ -77,13 +76,17 @@ holds either way).
   `CallInTotal.trap`), each stated of `CallInTotal` at the configuration
   its run starts from.
 
-Callbacks, executions with environment turns, specifications that
-observe the prior trace, the memory after a return and the invocation's
-trace, and undefined behaviour in a nested callback are tested with
-the callback fixtures (a follow-up PR stacked on this one), which build
-on the proofs that the semantics keeps the baseline invariant. This
-module does not import those proofs; their uses are in
-`SemTestsCallSpecInv`.
+Callbacks, executions with environment turns, and undefined behaviour at
+entry or in a nested callback are tested in `SemTestsCallSpecCb`, which
+imports only the shared fixtures (`SemTestsCallSpecBase`), so that a
+mutation that breaks a proof here but leaves the fixtures buildable
+still reaches its tests; a
+postcondition that observes the prior trace, the operations, the memory
+before and after and the invocation's trace is tested in
+`SemTestsCallSpecObs`, and process ends and traps with the entry and
+trace in `SemTestsCallSpecCb`. This
+module does not import the proofs that the semantics keeps the baseline
+invariant; their uses are in `SemTestsCallSpecInv`.
 -/
 
 namespace VerifiedCC.C.SemTestsCallSpec
@@ -107,9 +110,6 @@ theorem invDepth_cases (sn : Snapshot) :
 /-- The symbol `h`. -/
 def hSym : Sym := ⟨none, "h"⟩
 
-/-- `h`'s result as the environment sees it: 7, as a 32-bit `int`. -/
-def seven : AbiVal := .mk 32 7
-
 /-- A specification of a function returning `n`: no precondition, the
 result `n`, and no process end or trap. -/
 def retSpec (n : AbiVal) : CallSpec where
@@ -117,9 +117,6 @@ def retSpec (n : AbiVal) : CallSpec where
   post _ r _ _ := r = some n
   ends _ _ := False
   trap _ _ := False
-
-/-- The call of `h` at 64, with no arguments and no operations. -/
-def hCall : Event := .callIn 64 [] []
 
 /-- The entry of `h`'s activation. -/
 def hAct : Act := Act.start 0 hF hBody
@@ -152,26 +149,6 @@ theorem callerStack_cases (f : String) (args : List AbiVal) (hist : List Event) 
   ⟨trivial, trivial, trivial, fun fr h => by cases fr <;> first | trivial | exact absurd rfl (h _ _ _ _), id⟩
 
 /-! ### One-function fixtures -/
-
-/-- A one-function memory: a live, exposed, shared block of the function
-`n` of unit 0 at 64. -/
-def fnMem (n : String) : Mem := mem1 (blk0 1 1 (.function (some 0) n) .unit (some 64) true)
-
-theorem fnMem_block {n : String} {b : BlockId} {blk : Block} (h : (fnMem n).blocks b = some blk) :
-    b = 0 ∧ blk = blk0 1 1 (.function (some 0) n) .unit (some 64) true := by
-  by_cases hb : b = 0 <;> simp_all [fnMem, mem1]
-
-theorem fnMem_closed (n : String) : Mem.EnvClosed (fnMem n) := fun _ _ _ hb => by
-  obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
-
-/-- A one-function memory is well formed (`MInv`, which `CImplementsFrom`
-assumes of the waiting memory). -/
-theorem fnMem_minv (n : String) : MInv (fnMem n) :=
-  ⟨fun b hb => by
-    have : b ≠ 0 := by rintro rfl; simp [fnMem, mem1] at hb
-    simp [fnMem, mem1, this],
-   fun b blk hb _ => by obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl,
-   ⟨_, consistent_one _ 64 (by simp [blk0]) (by decide) (by simp [blk0, Mem.addrBound]) (by simp [blk0])⟩⟩
 
 /-- Every function a call in at 64 of a one-function memory may start is
 the definition of `n` in unit 0. -/
@@ -259,65 +236,10 @@ theorem h_not_eight : ¬ CImplements LH EnvSpec.any hSym (retSpec (.mk 32 8)) :=
 /-! ### Inverting the steps of `h`
 
 `h`'s positive test needs every step of each of its states, which is
-a case analysis over `Step`; `cases_heads` runs the nested case analyses
-of the evaluation contexts and redexes. -/
-
-open Lean Meta Elab Tactic in
-/-- Case on every hypothesis whose type is an application of one of `names`, recursively (up to `fuel` rounds per goal);
-a hypothesis that cannot be split is left as it is. -/
-partial def casesHeadsCore (names : Array Name) (fuel : Nat) (g : MVarId) : MetaM (List MVarId) := do
-  if fuel = 0 then return [g]
-  let fvs ← g.withContext do
-      let lctx ← getLCtx
-      let mut found : Array FVarId := #[]
-      for d in lctx do
-        if d.isImplementationDetail then continue
-        let ty ← whnfR (← instantiateMVars d.type)
-        if let .const n _ := ty.getAppFn then
-          if names.contains n then
-            found := found.push d.fvarId
-      return found
-  -- the first matching hypothesis that can be split; a failed split is
-  -- undone (`observing?` restores the state, so `g` stays open)
-  for fv in fvs do
-    if let some subs ← observing? (g.cases fv) then
-      let mut out := []
-      for s in subs do
-        out := out ++ (← casesHeadsCore names (fuel - 1) s.mvarId)
-      return out
-  return [g]
-
-open Lean Meta Elab Tactic in
-elab "cases_heads" "[" ns:ident,* "]" : tactic => do
-  let names ← ns.getElems.mapM fun n => realizeGlobalConstNoOverloadWithInfo n
-  let gs ← getGoals
-  let mut out := []
-  for g in gs do
-    out := out ++ (← casesHeadsCore names 8 g)
-  setGoals out
-
-theorem plug_src {x r r' e'} : Plug (.src x) r r' e' ↔ r = .src x ∧ e' = r' := by
-  constructor
-  · intro h; cases h; exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩; exact .here
-
-theorem plugRet_src {x r r' e'} : PlugRet (.src x) r r' e' ↔ r = .src x ∧ e' = r' := by
-  constructor
-  · intro h; cases h; exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩; exact .here
-
-theorem plugRed_src {x r r' e'} : PlugRed (.src x) r r' e' ↔ r = .src x ∧ e' = r' := by
-  unfold PlugRed; split
-  · exact plugRet_src
-  · exact plug_src
+a case analysis over `Step`; `cases_heads` (`SemTestsCallSpecBase`) runs
+the nested case analyses of the evaluation contexts and redexes. -/
 
 theorem noRed {X m} (h : ¬∃ r' m', Red X (.src (ex (.intConst 7))) m r' m') : False := h ⟨_, _, .intConst⟩
-
-macro "step_inv" : tactic => `(tactic| (
-  all_goals try unfold ExprConflict at *
-  all_goals try simp only [plugRed_src, plugRet_src, plug_src] at *
-  all_goals cases_heads [Plug2, Exists, And, Eq]
-  all_goals cases_heads [Plug, Red, RedUB, VolStep, AtomicStep, AtomicVolStep, VolRMW, VolRMWRedex, AtomicRedex, VolRedex, AtomicUBSome, CallStep]))
 
 theorem stepRet {E log stk m l s'} (h : Step LH E log (.stmt (.ret (some (ex (.intConst 7)))) (.endBlock [] .stop) hAct stk m) l s') :
     l = none ∧ s' = .expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct stk m := by
@@ -333,21 +255,6 @@ theorem stepSrc {E log stk m l s'} (h : Step LH E log (.expr (.src (ex (.intCons
     | exact ⟨rfl, rfl⟩
     | exact (noRed (by assumption)).elim
     | (exfalso; simp_all [kidsOf, vmKids, accessed, bfAccessed, vaAccessed])
-
-theorem plug_val {v fp r r' e'} : Plug (.val v fp) r r' e' ↔ r = .val v fp ∧ e' = r' := by
-  constructor
-  · intro h; cases h; exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩; exact .here
-
-theorem plugRet_val {v fp r r' e'} : PlugRet (.val v fp) r r' e' ↔ r = .val v fp ∧ e' = r' := by
-  constructor
-  · intro h; cases h; exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩; exact .here
-
-theorem plugRed_val {v fp r r' e'} : PlugRed (.val v fp) r r' e' ↔ r = .val v fp ∧ e' = r' := by
-  unfold PlugRed; split
-  · exact plugRet_val
-  · exact plug_val
 
 theorem stepVal {E log stk m l s'} (h : Step LH E log (.expr (.val (.int 7) []) .ret (.endBlock [] .stop) hAct stk m) l s') :
     l = none ∧ s' = .ret (.int 7) (.endBlock [] .stop) hAct stk m := by
@@ -1566,20 +1473,6 @@ theorem hN_unsafe : ¬ CImplements LN EnvSpec.any hSym (retSpec seven) := by
 
 /-! ### `int g() { while (1); }` -/
 
-/-- A specification that accepts every returned result, process end and
-trap (a call can still fail `CallInTotal`'s other fields). -/
-def anySpec : CallSpec where
-  pre _ := True
-  post _ _ _ _ := True
-  ends _ _ := True
-  trap _ _ := True
-
-def gCond : Ast.Expr := ex (.intConst 1)
-
-def gBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .while gCond .null }
-
-def gF : FunctionDecl := { fd "g" .external .external (some gBody) with type := .mk intTy [] false false }
-
 def LGd : Linked := { LH with units := [{ unitH with functions := #[gF] }] }
 
 def gSym : Sym := ⟨none, "g"⟩
@@ -2479,8 +2372,6 @@ condition for a callback; `Eno`'s contract still refuses every
 `callIn` there (`ContractOK`). -/
 
 def memInfo : AsmInfo := { template := "", volatile := true, outputs := #[], inputs := #[], clobbers := #["memory"] }
-
-def nopInfo : AsmInfo := { template := "nop", basic := true, volatile := true, outputs := #[], inputs := #[], clobbers := #[] }
 
 /-- Which events yield (`Yields`), checked directly: an external call,
 an `asm` block with a `"memory"` clobber or a non-empty basic one; not
