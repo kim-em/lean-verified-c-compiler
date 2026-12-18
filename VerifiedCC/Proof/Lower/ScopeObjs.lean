@@ -480,7 +480,7 @@ theorem funBack_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds xs ws roots
   induction h with
   | nil => exact .refl _
   | outW _ _ _ _ _ _ _ ih => exact (funBack_commit _ _ _).trans ih
-  | outRW _ _ _ _ _ hl ht _ ih => exact (funBack_load hl).trans ((funBack_toAbi ht).trans ih)
+  | outRW _ _ _ _ _ hl ht _ ih => exact (funBack_loadV hl).trans ((funBack_toAbi ht).trans ih)
   | outMem _ _ _ _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih
   | inVal _ _ ht _ ih => exact (funBack_toAbi ht).trans ih
   | inMem _ _ _ _ _ hr _ ih => exact ((funBack_commit _ _ _).trans (funBack_expose hr)).trans ih

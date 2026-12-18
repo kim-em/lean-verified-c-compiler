@@ -267,7 +267,7 @@ theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args 
       (.wait [.asm addInfo [some (.mk 32 7), some (.mk 32 5)] [] [] [(.blk 0 0, intTy)] k a,
         .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] (asmKill [] mem)) :=
   .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 5) []]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _)
-    (.outRW rfl rfl rfl rfl rfl loadX (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
+    (.outRW rfl rfl rfl rfl rfl (.other (by intro _ h; cases h) loadX) (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (nc_reads (by simp [asmFootprints, asmItems, addInfo, mkInfo, RExpr.touched]))
     (disj_single _) (share_none (by simp [asmMemory, addInfo, mkInfo])) trivial
 
@@ -629,6 +629,7 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
       simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
       have hacc2 : accessOf T intTy = some (.int 4 true, 4) := rfl
       change accessOf T intTy = _ at hacc; rw [hacc2] at hacc; cases hacc
+      obtain ⟨_, _, hl⟩ := hl.toLoad
       cases hl with
       | mk hr =>
         cases hr

@@ -955,6 +955,7 @@ theorem asm_rw_byte_repr_conflict_ub (log : List Event) (k : Cont) (a : Act) (st
       simp only [RExpr.loc.injEq] at hres; obtain ⟨rfl, rfl⟩ := hres
       have hacc2 : accessOf T charTy = some (.int 1 true, 1) := rfl
       change accessOf T charTy = _ at hacc; rw [hacc2] at hacc; cases hacc
+      obtain ⟨_, _, hl⟩ := hl.toLoad
       cases hl with
       | mk hr =>
         cases hr
@@ -992,8 +993,8 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
   refine ⟨_, _, .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) rfl rfl
     (addInfoM_ok _ _ _ _) .refl (SemTestsAsm.mem_placed _ _)
     (.outRW (c := .int 1 true) (al := 1) rfl rfl rfl rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-        (.int (ints := [7]) (SemTestsAsm.exposeInts _ [7]) rfl))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+        (.int (ints := [7]) (SemTestsAsm.exposeInts _ [7]) rfl)) (by simp))
       (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (by simpa [asmFootprints, asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, RExpr.touched, Chunk.size,
       gMemberC, ex, lvRepr, memberBaseCast] using nc)

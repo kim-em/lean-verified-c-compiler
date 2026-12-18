@@ -19,8 +19,13 @@ object has a positive size (`ObjPos`): with a zero-size object, three
 exposed objects may meet at one address, and `IntToPtr.two` may pick any
 two of them.
 
+A character read of a never-written byte of an object that is not
+`register`-like also picks the byte (`Mem.LoadChar.pick`): its result is
+then fixed by the pick (`Mem.PickAt`, `loadV_placed`).
+
 So a combined load-and-compute step whose load has a result with no
-completion is undefined (`RedUB.placed` in `fillAddr m m₁`), which is the
+completion is undefined (`RedUB.placed` in `fillAddr m m₁`, or
+`RedUB.picked` at the byte the load picked), which is the
 fact the lowering's proof needs for `Red.compound`, `Red.ptrCompound`,
 `Red.incDec`, `Red.ptrIncDec`, `Red.fcompound` and `Red.fincDec`
 (`combinedLoadUB`).
@@ -813,9 +818,11 @@ theorem fixed_redUB {X : Ctx} {r : RExpr} {m m₂ : Mem} {c : Chunk} {al : Nat} 
 
 /-! ### The combined steps -/
 
-/-- **`CombinedLoadUB`, from `RedUB.placed`**: in `fillAddr m m₁`, which
-fixes in advance the addresses the load revealed, the load has the one
-result `m₁`, `x`, which has no completion, so the redex has no step. -/
+/-- **`CombinedLoadUB`, from `RedUB.placed` and `RedUB.picked`**: in
+`fillAddr m m₁`, which fixes in advance the addresses the load revealed,
+or once the byte the load picked is fixed (`fixed_redUB`), the load has
+the one result `m₁`, `x`, which has no completion, so the redex has no
+step. -/
 theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hnc hl ht := by
     obtain ⟨_, hfix, hdet⟩ := loadV_placed hw hpos hl

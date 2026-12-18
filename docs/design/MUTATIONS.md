@@ -6301,3 +6301,40 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+## The indeterminate-read fix, C1 (CHOICE-ORACLE.md section 9, #267)
+
+A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
+of an object that is not `register`-like picks the byte and writes it
+back (`Mem.LoadChar.pick`); a `register`-like object's byte
+(`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
+and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+makes a redex undefined when some pick of the byte it reads as a
+character (`RedReadsChar`, `readTarget`) leaves it no step.
+
+The read rules' move to `Mem.LoadV` moves the hunk text of 16 earlier
+mutations (`c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+`cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
+`sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
+`cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
+`cm-load-clash-repr`, `cm-load-clash-member`,
+`cm-fcompound-read-member`, `cm-volrmw-compound-read-flagged`, and
+`m4vc1-alloc-locals`, which follows `AllocLocals`' new `regLike`
+argument): the rules they mutate are otherwise unchanged; they follow it
+and were not rerun.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
+| `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
+| `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
+| `ix-readschar-any` | C/Expr | RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
+| `ix-readtarget-compound` | C/Expr | readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-picked-before` | C/Expr | RedUB.picked: the redex is judged in the memory before the pick | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-reglikein-addr` | C/AddrTaken | regLikeIn: a local whose address is taken is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-decay` | C/AddrTaken | ExprNode.addrTaken: an array's decay takes no address | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-addrof` | C/AddrTaken | ExprNode.addrTaken: & takes no address of its operand's object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-baselocal-member` | C/AddrTaken | Expr.baseLocalOf: a member's address is not its object's | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |

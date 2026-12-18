@@ -382,11 +382,44 @@ redexes: see `CallStep` and `callUB`.
 ### Bytes and the uninitialised-read rule
 
 Bytes are indeterminate, an integer byte, or byte `i` of a pointer's
-representation. Unchanged from the spike (*Bytes and the uninitialised-
-read rule*):
+representation. As in the spike (*Bytes and the uninitialised-read
+rule*), apart from the character read below:
 
-* a byte-sized read (`Chunk.isByte`) of an indeterminate byte yields
-  `undef`; a wider read containing one yields `mixed bs`;
+* a character read (`signed char`, `unsigned char`, `char`: chunk
+  `.int 1 s`, `Mem.LoadV`, `Mem.LoadChar`) of an indeterminate byte of an
+  object that could have been declared `register` (`Block.regLike`: an
+  automatic object with a name, not a parameter, whose address the
+  function never takes, `C.regLikeIn`; 6.3.2.1p2) yields `undef`. Of any
+  other object (static, allocated, a parameter, a compound literal, an
+  automatic object whose address is taken) it yields an unspecified
+  value: some byte, chosen at the read and written back, so later reads
+  agree (`LoadChar.pick`; 3.19.3, 6.2.6.1p4, p5: a character type has no
+  trap representation). A one-byte enumeration's chunk is a character
+  chunk too, so its never-written byte reads in the same way. <a id="c17-138"></a>*More defined than C17 (6.2.6.1p5, 6.7.2.2p4): forbids* treating a use of the value read from a never-written byte of a one-byte enumerated object outside the 6.3.2.1p2 case as undefined (its compatible type is a character type, but its lvalue does not have character type): the read picks a byte, as a character read does (`Mem.LoadV`). Kept once chosen is σ_gcc's outcome, a choice
+  within what DR 260 and DR 451 allow (docs/design/CHOICE-ORACLE.md,
+  sections 3 and 9: the indeterminate-read fix's first PR, #267). A redex
+  that some choice of the byte it reads leaves with no step is undefined
+  (`RedUB.picked`): `uc += INT_MAX` overflows when `uc` is chosen as 1. Only
+  the redex's own character read counts: an unread never-written byte
+  elsewhere makes nothing undefined (`SemTestsIndet.sumR_not_ub`). The
+  same reads apply to a volatile character object (`VolStep.load`,
+  `Step.volUB`, `Step.volRMWUB`) and to an `asm` read-write register
+  operand (`AsmArgs.outRW`). Reads that are not the character read, and
+  keep `Mem.Load`: a `_Bool` read (6.2.6.1p5: `_Bool` has non-value
+  representations), the atomic accesses of an `_Atomic` character
+  object and a compare-exchange's read of `*expected` (`Mem.ALoad`,
+  `Mem.ARmw`, `Mem.ACasFail`: they keep `Mem.Load`, the layer the
+  concurrency milestone replaces; an indeterminate byte read so stays
+  indeterminate, less defined than C17 where the type has no non-value
+  representation, and kept out by the driver's `profile.atomics` and by
+  `slice.atomic`, the `*expected` case being #504's, *Atomics*), a
+  complex or floating read, a pointer read, and `va_arg`'s reads (`Red.vaArgReg`, `Red.vaArgOvf`):
+  of the `va_list` structure, whose fields are wider than a byte, and of
+  an argument slot, which the call wrote (and no character type is a
+  promoted type, 7.16.1.1p2); variadic definitions are outside the slice
+  (`slice.function`);
+* any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
+  byte yields `undef`; a wider read containing one yields `mixed bs`;
 * indeterminate values may be copied: assigned (stored) into an object,
   including through an initialiser; storing `mixed bs` writes its bytes
   back unchanged, so a word-wise copy of a partly initialised object keeps
@@ -1271,8 +1304,7 @@ intake refuses a jump past an initialiser (`slice.jump-init`, which C17
 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
 6.8.6.1 constrain only jumps into a variably modified object's scope; a
 block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c). An uninitialised scalar
-(an `unsigned char` buffer, say) is still indeterminate and its read
-undefined, the semantics' general choice (*Bytes and the uninitialised-read rule*).
+is still indeterminate, and a use of its value undefined, the semantics' general choice (*Bytes and the uninitialised-read rule*), except that a character read of one of its never-written bytes, outside the 6.3.2.1p2 case (an `unsigned char` buffer whose address is taken, say), reads an unspecified byte, chosen and kept (`Mem.LoadChar.pick`).
 
 **Pointer arithmetic within a structure.** As for arrays (*Pointer
 operations*), pointer arithmetic and comparisons are bounded by the
@@ -5324,7 +5356,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one gives an indeterminate value (`Decode.indet`, 6.2.6.1p4–5), which can be discarded or copied on; and a use that needs the value (a branch on it, arithmetic) is then undefined as a use of an indeterminate value. C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, a call) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
+  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so a use of it is defined, while a wider load of the poisoned bytes gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, a call) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -10396,7 +10428,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | 6.2.6.1p6, p7; 6.7.8p9 (unnamed members indeterminate even after initialisation), p10, p21 | C99 leaves more freedom (no zero padding for an omitted subobject); C11's is kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | 6.7.8p10 (null pointers and arithmetic zeros, with no clause on padding), p19, p21, p9; 6.2.6.1p6, p7 | C99 leaves more freedom (padding need not be zero). The model takes the bytes of the frontend's flattened initialiser as given, padding included (`initBytes`); `Linked.WF`'s `initOK` checks only that they are in the slice and have the object's length, not that padding is zero. A tentative definition is all zeros (`initBytes`). The pinned frontend writes zero into the padding of what it initialises, omitted members included (`struct O { int x; struct S { char c; int i; } s; } a = { 1 };`), which meets C11/17 at both editions; that zero padding is a property of the pinned frontend, not a condition of `Linked.WF` |
 | `atomic.weakCas` | 7.17.7.4p3, p4, p5, in C17's numbering (N2176), as the choice record cites. C17 corrected the rule as well as renumbering it: N1570 7.17.7.4p2 compares the values, N2176 p3 the contents of memory (representations: `+0.0` and `-0.0` compare unequal), and the choice record takes C17's rule | none: C99 has no atomics | C17's (the representation comparison), reached in a C99 unit only through an extension that the frontend's C99 dialect accepts |
-| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when the object it points to, or just past, reaches the end of its lifetime) with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer to the object, with no words for one just past it) with DR 260, a report against C99 | the rule this document gives (*Bytes and the uninitialised-read rule*, *Pointers through bytes*), the same at both editions: a pointer just past a dead object is treated as C11 words it, a reading of C99, whose words do not cover it. On the literal N1256 reading, such a pointer keeps its value when the object dies, so a use of one of its bytes read through a character type is defined in C99 and goes `wrong` here (`int f(void) { int *p; { int a[1]; p = a + 1; } return ((unsigned char *)&p)[0] + 1; }`: the byte read is of the live `p`, N1256 6.2.6.1p4, p5, and the model decodes the dead block's pointer fragment as indeterminate). That is a case less defined than C99's words, apart from `c17-127`; the interpretation taken is that N1256 6.2.4p2's pointer "to" the object includes one just past it, as C11 makes explicit, so that the model is the same at both editions. The choice record's DR 451 reading (a report against C11) is docs/design/CHOICE-ORACLE.md's proposal, not today's rule |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when the object it points to, or just past, reaches the end of its lifetime) with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer to the object, with no words for one just past it) with DR 260, a report against C99 | the rule this document gives (*Bytes and the uninitialised-read rule*, *Pointers through bytes*), the same at both editions: a pointer just past a dead object is treated as C11 words it, a reading of C99, whose words do not cover it. On the literal N1256 reading, such a pointer keeps its value when the object dies, so a use of one of its bytes read through a character type is defined in C99 and goes `wrong` here (`int f(void) { int *p; { int a[1]; p = a + 1; } return ((unsigned char *)&p)[0] + 1; }`: the byte read is of the live `p`, N1256 6.2.6.1p4, p5, and the model decodes the dead block's pointer fragment as indeterminate). That is a case less defined than C99's words, apart from `c17-127`; the interpretation taken is that N1256 6.2.4p2's pointer "to" the object includes one just past it, as C11 makes explicit, so that the model is the same at both editions. The choice record's DR 451 reading (a report against C11) is today's rule for a never-written byte (`Mem.LoadChar.pick`, the indeterminate-read fix's first PR), and docs/design/CHOICE-ORACLE.md's proposal for a dead pointer object's byte |
 | `strings` | 6.4.5p7, 6.5.2.5p7 (p5 for the storage duration) | 6.4.5p6, 6.5.2.5p8 (p6 for the storage duration) | the same |
 | `inline` | 6.7.4p7 | 6.7.4p6 | the same |
 | `vlaSizeof` | 6.7.6.2p5 | 6.7.5.2p5 | the same |
@@ -10416,6 +10448,7 @@ contracts'). Two readings apply where C99's words are weaker:
 |---|---|---|
 | [Scope of the first slice](#c17-1) | 7.1.3p1, p2 | discarding a definition or an execution solely because an otherwise accepted identifier is reserved |
 | [Bytes and the uninitialised-read rule](#c17-2) | 6.3.2.1p2 | treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied) |
+| [Bytes and the uninitialised-read rule](#c17-138) | 6.2.6.1p5, 6.7.2.2p4 | treating a use of the value read from a never-written byte of a one-byte enumerated object outside the 6.3.2.1p2 case as undefined (its compatible type is a character type, but its lvalue does not have character type): the read picks a byte, as a character read does (`Mem.LoadV`) |
 | [Effective types](#c17-3) | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`), the profile field `aliasing` (*The profile and its costs*) |
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
