@@ -1357,7 +1357,7 @@ with the concurrency statements.
   the thread count, and the runtime calling a unit's registered start
   routine, destructor or exit handler are modelled (CONCURRENCY.md, 2.1);
   only foreign registration into the units' handler lists stays `envBad`.
-- **The named library contracts describe the pinned glibc** (CONCURRENCY.md 6.2): a unit's call to a function that has a C4c contract (the `<threads.h>` calls, the allocator, `__errno_location`, the exit functions) binds to the pinned glibc's definition, not to an interposed one (for `atexit` and `at_quick_exit`, which `libc.so.6` does not export, to the matching `glibc-devel`'s `libc_nonshared.a` shims, which tail-call `__cxa_atexit` and `__cxa_at_quick_exit`; `docs/SOURCES.md`), and so does every call the pinned glibc makes internally on those paths to a symbol glibc supplies (`calloc`, `malloc`, `free` through its PLT): a foreign interposition on any such symbol is outside the premise, while the runtime dependencies those paths load (the system `libgcc_s.so.1` that `pthread_exit` loads for `_Unwind_ForcedUnwind`) meet the thread-termination premise, as the `libatomic` link premise binds the helpers; the statements do not check it, and 7.2 uses it where it maps a real execution.
+- **The named library contracts describe the pinned glibc** (CONCURRENCY.md 6.2): a unit's call to a function that has a C4c contract (the `<threads.h>` calls, the allocator, `__errno_location`, the exit functions) binds to the pinned glibc's definition, not to an interposed one (for `atexit` and `at_quick_exit`, which `libc.so.6` does not export, to the matching `glibc-devel`'s `libc_nonshared.a` shims, which tail-call `__cxa_atexit` and `__cxa_at_quick_exit`; `docs/SOURCES.md`), and so does every call the pinned glibc makes internally on those paths to a symbol glibc supplies (`calloc`, `malloc`, `free` through its PLT): a foreign interposition on any such symbol is outside the premise, while the runtime dependencies those paths load (the system `libgcc_s.so.1` that `pthread_exit` loads for `_Unwind_ForcedUnwind`) meet the runtime-initialisation premise below, as the `libatomic` link premise binds the helpers; the statements do not check it, and 7.2 uses it where it maps a real execution.
 - **Foreign components register an allocation before granting its
   deallocation** (CONCURRENCY.md 2.2; the round-129 ruling): a foreign
   component whose contract lets a unit free or reallocate a
@@ -1392,6 +1392,8 @@ with the concurrency statements.
     outside the modelled calls, and the cleanups (destructors and
     `catch` blocks) that `pthread_exit`'s forced unwind runs touch no
     object the units use and have no observable effect except through ordinary environment operations;
+  - **runtime initialisation and resource limits**: the scope is the `RLIMIT_*` limits' effect on the pinned glibc's start-up and thread creation. The process starts with a soft `RLIMIT_STACK` that is `RLIM_INFINITY` or below `2^47`, and the runtime pieces thread creation and termination load (the system `libgcc_s.so.1` for `pthread_exit`'s `_Unwind_ForcedUnwind`) load and initialise whenever first needed, so glibc's default-stack size calculation does not overflow and `thrd_exit` reaches its destructor passes (CONCURRENCY.md 2.1, 2.2);
+  - **`strerror`**: foreign code hands a unit no pointer to `strerror`, which intake refuses (CONCURRENCY.md 2.3), by any route (a callback's argument, a factory's result, or memory a unit reads); doing so is `envBad`, as for a stream function;
   - **foreign thread-local destructors**: no foreign component registers
     a C++ thread-local destructor (`__cxa_thread_atexit_impl`,
     `__cxa_thread_atexit`), a cleanup handler or a destructor for a
@@ -1517,7 +1519,7 @@ concurrency PRs land.
   the allocator's silent writes after a `free` included. The source
   sees no such store, so it has no verdict to give. The unmapping call
   also drains the unmapping thread's whole store buffer, not only its
-  stores to the page (CONCURRENCY.md 5.2). **A cross-thread hand-off follows the handing thread's earlier stores**: information reaches foreign code on thread B from thread A only through memory (an ordinary store of A's, not a non-temporal one, which x86-TSO makes visible only after A's earlier ones, SDM 11.2.2) or the kernel (whose transfer is such a store on A's processor or follows a context switch, which drains it, CONCURRENCY.md 5.4), never by computing an address A has not handed over; so B acts on an event of A in the global trace (5.2's list) only after A's stores up to and including it are visible. The target model enforces this as 5.2's hand-off guard; an execution where it fails is outside the refinement (CONCURRENCY.md 4.1's aggregate prefill relies on it).
+  stores to the page (CONCURRENCY.md 5.2).
 - **A mapped page has the image's permissions while it stays mapped**, on every byte a modelled access reaches (a page's other bytes, alignment padding or `.eh_frame` past a `.rodata` hull, may differ), one present at startup included, which no foreign component reprotects (`mprotect` to `PROT_READ` or `PROT_NONE`)
   (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
   a page a foreign component maps later and exposes to compiled code

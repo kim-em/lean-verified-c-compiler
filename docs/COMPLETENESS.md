@@ -116,6 +116,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   included, and with one thread live an `asm` write-only memory operand over
   a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
+* a `goto`, placed after the initialised declaration of an automatic aggregate whose address can escape, to a label before that declaration in its block (CONCURRENCY.md 1.4, N8), which C17 defines;
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
@@ -143,7 +144,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   Lifting the POSIX part needs the POSIX contracts (#371); the GNU
   `_np` names stay refused unless a later ruling admits them;
 * a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__ctype_b_loc`, `__ctype_tolower_loc`, `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted where the call resolves to the external libc function), which C17 defines for the macro forms;
-* a reference to `strerror` (CONCURRENCY.md, 2.3: the pinned glibc frees an unknown error number's message when the calling thread ends), which C17 defines;
+* a reference to `strerror` (CONCURRENCY.md, 2.3: the pinned glibc frees an unknown error number's message when the calling thread ends; a foreign-supplied pointer to it is `envBad`, `docs/TRUST.md`), which C17 defines;
 * every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
   the refused forms; the round-139 ruling): calls to, and the address
   of, every function with a `FILE *` parameter or result and every
