@@ -45,14 +45,15 @@ decides: a local is not `register`-like either when the frontend marks it
 `LocalVar.notRegisterable` (lean-c-frontend#285: the source takes its
 address, by `&` or an array's decay, anywhere in its scope, evaluated or
 not, or declares it with an alignment specifier, `_Alignas(0)` included).
-An `asm` operand sets no mark: one in a statement expression that is not
-evaluated (`sizeof ({ __asm__ ("" : "=m" (c)); 0; })`) leaves no trace,
-so its object is taken as `register`-like, less defined than GNU C
-(docs/C-SEMANTICS.md, `c17-140`).
+An `asm` operand whose constraint needs memory sets no mark of its own
+(an explicit `&` or decay in it does): one in a statement expression that
+is not evaluated (`sizeof ({ __asm__ ("" : "=m" (c)); 0; })`) leaves no
+trace, so its object is taken as `register`-like, less defined than GNU C
+(docs/C-SEMANTICS.md, `c17-148`).
 
 It over-approximates the objects C17 6.3.2.1p2 excludes, statically (an
 assignment the body keeps, anywhere, excludes the object from the start),
-never under (the erased `asm` operands above, `c17-140`, are the
+never under (for GNU `asm`, the erased operands above, `c17-148`, are the
 exception, in the less defined direction): a name it lists is not `register`-like, so its indeterminate (currently `.undef`)
 character bytes read as unspecified bytes (`Mem.LoadChar.pick`), the
 more defined side (docs/design/CHOICE-ORACLE.md, section 9, the
@@ -180,7 +181,8 @@ taken as one that could have been declared `register` and is
 uninitialised (C17 6.3.2.1p2): a named object (not a compound literal or
 other unnamed object) that the function never takes the address of,
 declares with an initialiser or assigns to (`Stmt.addrTaken`), declared
-with no alignment (C17 6.7.5p2: a `register` declaration has none), that
+with no alignment (`explicitAlign`, which records `_Alignas`, C17 6.7.5p2:
+a `register` declaration has none, and GNU `aligned` too), that
 the frontend does not mark `notRegisterable` (`&`, an array's decay or an
 alignment specifier the body no longer shows, `_Alignas(0)` among them),
 other than a parameter. A parameter is initialised on entry by its argument
