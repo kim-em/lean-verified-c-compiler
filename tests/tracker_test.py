@@ -2558,12 +2558,12 @@ try:
     # snippet\nfile.c"` and a folded % in sizeof: one located refusal.
     _, c49 = run_collect('printf \'lean-cc: chapter\\nlean-cc: example.c:17:2: note: snippet\\nfile.c:25:1: a %s (or %s) '
                          'that the program does not evaluate at run time is outside the verified subset: x (as of '
-                         'sizeof), which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c49.json")
+                         'sizeof), which is discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c49.json")
     p49 = c49["programs"][0]
     check("collect: a located refusal whose #line name holds a note-shaped line is one refusal",
           p49["results"]["lean-cc"]["-O1"]["status"] == "refused" and p49["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p49["diagnostics"]]
-          == [("driver.refusal", "chapter\nlean-cc: example.c:17:2: note: snippet\nfile.c", 25)])
+          == [("driver.folded-rem", "chapter\nlean-cc: example.c:17:2: note: snippet\nfile.c", 25)])
     # An explicitly given Clang in CL mode (or any other non-GCC mode) is
     # not used: it would ignore -std= and -O levels.
     _, c50 = run_collect(f'exec {host_gcc} "$@"\n', "c50.json",
@@ -3544,7 +3544,7 @@ try:
     # An argument whose lines join_refusals would join (a folded-constant
     # refusal's opening and ending): matched as written, before joining.
     nl3_ = ("-fprofile-generate=lean-cc: x: a constant expression overflows (C11 6.6p4) at \n"
-            "r; the frontend folded it, so it is outside the verified subset (checked in system headers too)\na")
+            "r; the frontend folded it, so it is outside the verified subset (checked in system headers too) [driver.overflow]\na")
     _, c55 = run_collect("printf '%s\\n' \"lean-cc: '" + nl3_ + "' is not supported: instrumentation is not "
                          "provided\" >&2\nexit 1\n", "c55.json", extra=wc_with_([nl3_]))
     check("collect: a refused argument with lines that join_refusals would join is still a terminal refusal",
@@ -3639,13 +3639,13 @@ try:
     # A refusal split over two lines by a newline in a #line name
     # (`#line 10 "part\nname.c"`, as lean-cc prints it).
     _, c27 = run_collect('printf \'lean-cc: part\\nname.c:10:31: a %s (or %s) that the program does not evaluate '
-                         'at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         'at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]\\n\' '
                          '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c27.json")
     p27 = c27["programs"][0]
     check("collect: a driver refusal split by a newline in a #line name is a refusal, with its file and location",
           p27["results"]["lean-cc"]["-O1"]["status"] == "refused" and p27["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line"), d.get("col")) for d in p27["diagnostics"]]
-          == [("driver.refusal", "part\nname.c", 10, 31)])
+          == [("driver.folded-rem", "part\nname.c", 10, 31)])
     check("join_refusals: only a split rejection is joined; a failure, or a lean-cc line after a complete one, stops it",
           collect.join_refusals(["lean-cc: a", "b: outside the slice (1 reason above)", "x"])
           == ["lean-cc: a\nb: outside the slice (1 reason above)", "x"]
@@ -3663,28 +3663,28 @@ try:
     # first fragment is a whole rejection by itself, but the longer one wins.
     _, c33 = run_collect('printf \'lean-cc: chapter: rejected by lean-c-frontend\\nexample.c:17:13: a %s (or %s) that '
                          'the program does not evaluate at run time is outside the verified subset: x (as of sizeof), '
-                         'which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c33.json")
+                         'which is discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c33.json")
     check("collect: a refusal whose #line name's first fragment looks like a summary is still the whole refusal",
           c33["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d.get("file"), d.get("line")) for d in c33["programs"][0]["diagnostics"]]
-          == [("driver.refusal", "chapter: rejected by lean-c-frontend\nexample.c", 17)]
+          == [("driver.folded-rem", "chapter: rejected by lean-c-frontend\nexample.c", 17)]
           and c33["programs"][0]["other_errors"] == [])
     # The misleading ending on a middle line of the name
     # (`a\nchapter: rejected by lean-c-frontend\nexample.c`): the last ending wins.
     _, c34 = run_collect('printf \'lean-cc: a\\nchapter: rejected by lean-c-frontend\\nexample.c:17:13: a %s (or %s) '
                          'that the program does not evaluate at run time is outside the verified subset: x (as of '
-                         'sizeof), which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c34.json")
+                         'sizeof), which is discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c34.json")
     check("collect: a split refusal whose middle line has a rejection's ending is joined to its real end",
           c34["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d.get("file"), d.get("line")) for d in c34["programs"][0]["diagnostics"]]
-          == [("driver.refusal", "a\nchapter: rejected by lean-c-frontend\nexample.c", 17)]
+          == [("driver.folded-rem", "a\nchapter: rejected by lean-c-frontend\nexample.c", 17)]
           and c34["programs"][0]["other_errors"] == [])
     # The folded constant's refusal names its position (` at NAME:L:C`)
     # after its known opening: a `#line` name there may hold a failure's
     # text before a newline (`a: error: y [cpp.failed]\nb`), or a line
     # of its own that looks like one, or one that begins `lean-cc: `
     # (`alpha\nlean-cc: beta.c`). All are the name's: one refusal.
-    fold_ = "; the frontend folded it, so it is outside the verified subset (checked in system headers too)"
+    fold_ = "; the frontend folded it, so it is outside the verified subset (checked in system headers too) [driver.overflow]"
     for tag_, mid_, name_ in (("c35", ["a: error: y [cpp.failed]"], "a: error: y [cpp.failed]\nb"),
                               ("c36", ["a", "x: error: y [cpp.failed]"], "a\nx: error: y [cpp.failed]\nb"),
                               ("c37", ["alpha"], "alpha\nlean-cc: beta.c")):
@@ -3697,9 +3697,10 @@ try:
         check(f"collect: a folded-constant refusal whose #line name holds {name_!r} is one refusal, not a failure",
               pj_["results"]["lean-cc"]["-O1"]["status"] == "refused" and pj_["other_errors"] == []
               and [(d["code"], d.get("file")) for d in pj_["diagnostics"]]
-              == [("driver.refusal", "scripts/tracker/classics/wc.c")]
+              == [("driver.overflow", "scripts/tracker/classics/wc.c")]
               and pj_["diagnostics"][0]["message"]
-              == f"a constant expression overflows (C11 6.6p4) at {name_}:25:1{fold_}")
+              == f"a constant expression overflows (C11 6.6p4) at {name_}:25:1"
+              + fold_.removesuffix(" [driver.overflow]"))
     check("join_refusals: an open folded-constant refusal runs to its ending; a failure before it stays",
           collect.join_refusals(["PANIC at X.y X:1:2: b", "lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a",
                                  "lean-cc: b:1:2" + fold_, "x"])
@@ -3711,48 +3712,48 @@ try:
     # part (`chapter\nlean-cc: part.c`): the incomplete first line is the
     # start of the name, not a message of its own.
     _, c40 = run_collect('printf \'lean-cc: chapter\\nlean-cc: part.c:25:1: a %s (or %s) that the program does not '
-                         'evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         'evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]\\n\' '
                          '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c40.json")
     p40 = c40["programs"][0]
     check("collect: a located refusal whose #line name holds `lean-cc: ` keeps the whole name",
           p40["results"]["lean-cc"]["-O1"]["status"] == "refused" and p40["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line"), d.get("col")) for d in p40["diagnostics"]]
-          == [("driver.refusal", "chapter\nlean-cc: part.c", 25, 1)])
-    loc_ = ":25:1: a '%' (or '%=') that the program does not evaluate at run time: x (as of sizeof), which is discarded"
+          == [("driver.folded-rem", "chapter\nlean-cc: part.c", 25, 1)])
+    loc_ = ":25:1: a '%' (or '%=') that the program does not evaluate at run time: x (as of sizeof), which is discarded [driver.folded-rem]"
     # The located refusal's last line may itself begin like a runtime
     # panic (`#line 25 "chapter\nPANIC: example.c"`): still the refusal.
     _, c45 = run_collect('printf \'lean-cc: chapter\\nPANIC: example.c:25:1: a %s (or %s) that the program does not '
-                         'evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         'evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]\\n\' '
                          '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c45.json")
     p45 = c45["programs"][0]
     check("collect: a located refusal whose #line name's last part looks like a panic is a refusal, not an error",
           p45["results"]["lean-cc"]["-O1"]["status"] == "refused" and p45["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p45["diagnostics"]]
-          == [("driver.refusal", "chapter\nPANIC: example.c", 25)])
+          == [("driver.folded-rem", "chapter\nPANIC: example.c", 25)])
     # A panic-shaped line inside the name (`#line 25
     # "chapter\nPANIC: filename\nexample.c"`): one refusal still.
     _, c51 = run_collect('printf \'lean-cc: chapter\\nPANIC: filename\\nexample.c:25:1: a %s (or %s) that the program '
                          'does not evaluate at run time is outside the verified subset: x (as of sizeof), which is '
-                         'discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c51.json")
+                         'discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c51.json")
     p51 = c51["programs"][0]
     check("collect: a located refusal whose #line name holds a panic-shaped middle line is one refusal",
           p51["results"]["lean-cc"]["-O1"]["status"] == "refused" and p51["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p51["diagnostics"]]
-          == [("driver.refusal", "chapter\nPANIC: filename\nexample.c", 25)])
+          == [("driver.folded-rem", "chapter\nPANIC: filename\nexample.c", 25)])
     # A name whose first part ends like a located refusal
-    # (`#line 25 "part (as of sizeof), which is discarded\nlean-cc: other.c"`):
+    # (`#line 25 "part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c"`):
     # that part has no located start, so it is not a refusal of its own.
-    jl_ = collect.join_refusals(["lean-cc: part (as of sizeof), which is discarded", "lean-cc: other.c" + loc_])
+    jl_ = collect.join_refusals(["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]", "lean-cc: other.c" + loc_])
     check("join_refusals: a name fragment with a located refusal's ending but no location joins the refusal",
-          jl_ == ["lean-cc: part (as of sizeof), which is discarded\nlean-cc: other.c" + loc_]
-          and collect.driver_refusal(jl_[0])["file"] == "part (as of sizeof), which is discarded\nlean-cc: other.c"
-          and collect.join_refusals(["lean-cc: part (as of sizeof), which is discarded"])
-          == ["lean-cc: part (as of sizeof), which is discarded"]
+          jl_ == ["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c" + loc_]
+          and collect.driver_refusal(jl_[0])["file"] == "part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c"
+          and collect.join_refusals(["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]"])
+          == ["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]"]
           # A whole located refusal before another stays separate.
           and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_]) == ["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_])
-    jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded", "lean-cc: other.c" + loc_])
+    jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded [driver.folded-rem]", "lean-cc: other.c" + loc_])
     check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
-          jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded\nlean-cc: other.c" + loc_])
+          jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c" + loc_])
     # A name whose first part ends like a summary (`#line 25 "chapter:
     # rejected by lean-c-frontend\nlean-cc: part.c"`): given the unit, a
     # summary must name it, so this one is the start of the name.
@@ -3770,33 +3771,33 @@ try:
     _, c53 = run_collect('for a; do [ "$p" = c ] && s=$a; p=$a; done\n'
                          'printf \'lean-cc: chapter: rejected by lean-c-frontend\\nlean-cc: part.c:25:1: a %s (or %s) that '
                          'the program does not evaluate at run time is outside the verified subset: x (as of sizeof), '
-                         'which is discarded\\nlean-cc: %s: outside the slice (1 reason above)\\n\' "\'%\'" "\'%=\'" "$s" >&2\n'
+                         'which is discarded [driver.folded-rem]\\nlean-cc: %s: outside the slice (1 reason above)\\n\' "\'%\'" "\'%=\'" "$s" >&2\n'
                          'exit 1\n', "c53.json")
     p53 = c53["programs"][0]
     check("collect: a summary-shaped first part of a #line name stays with its located refusal",
           p53["results"]["lean-cc"]["-O1"]["status"] == "refused" and p53["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p53["diagnostics"]]
-          == [("driver.refusal", "chapter: rejected by lean-c-frontend\nlean-cc: part.c", 25)])
+          == [("driver.folded-rem", "chapter: rejected by lean-c-frontend\nlean-cc: part.c", 25)])
     # The refusal's last line itself looks like a note (`#line 50
     # "chapter\nlean-cc: example.c:2:3: note: tail.c"`): still its end.
     _, c55 = run_collect('printf \'lean-cc: chapter\\nlean-cc: example.c:2:3: note: tail.c:50:1: a %s (or %s) that the '
                          'program does not evaluate at run time is outside the verified subset: x (as of sizeof), which '
-                         'is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c55.json")
+                         'is discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c55.json")
     p55 = c55["programs"][0]
     check("collect: a located refusal whose last line looks like a note keeps the whole name",
           p55["results"]["lean-cc"]["-O1"]["status"] == "refused" and p55["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p55["diagnostics"]]
-          == [("driver.refusal", "chapter\nlean-cc: example.c:2:3: note: tail.c", 50)])
+          == [("driver.folded-rem", "chapter\nlean-cc: example.c:2:3: note: tail.c", 50)])
     # A name whose first part looks like a note, with a panic-shaped
     # middle (`#line 50 "report.c:2:3: note: section\nPANIC: label\nfile.c"`).
     _, c56 = run_collect('printf \'lean-cc: report.c:2:3: note: section\\nPANIC: label\\nfile.c:50:1: a %s (or %s) that '
                          'the program does not evaluate at run time is outside the verified subset: x (as of sizeof), '
-                         'which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c56.json")
+                         'which is discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c56.json")
     p56 = c56["programs"][0]
     check("collect: a located refusal whose name begins like a note and holds a panic-shaped line is one refusal",
           p56["results"]["lean-cc"]["-O1"]["status"] == "refused" and p56["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p56["diagnostics"]]
-          == [("driver.refusal", "report.c:2:3: note: section\nPANIC: label\nfile.c", 50)])
+          == [("driver.folded-rem", "report.c:2:3: note: section\nPANIC: label\nfile.c", 50)])
     check("join_refusals: after a rendered lean-cc diagnostic, a real panic before a lean-cc refusal stays separate",
           collect.join_refusals(["lean-cc: report.c:2:3: note: section", "PANIC: label", "lean-cc: file.c" + loc_])
           == ["lean-cc: report.c:2:3: note: section", "PANIC: label", "lean-cc: file.c" + loc_]
@@ -3807,12 +3808,12 @@ try:
     # come before a located refusal, so it is the name's.
     _, c57 = run_collect('printf \'lean-cc: a: error: b [cpp.failed]\\nlean-cc: part.c:25:1: a %s (or %s) that the program '
                          'does not evaluate at run time is outside the verified subset: x (as of sizeof), which is '
-                         'discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c57.json")
+                         'discarded [driver.folded-rem]\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c57.json")
     p57 = c57["programs"][0]
     check("collect: a located refusal whose name begins like a coded failure is a refusal, not an error",
           p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p57["diagnostics"]]
-          == [("driver.refusal", "a: error: b [cpp.failed]\nlean-cc: part.c", 25)])
+          == [("driver.folded-rem", "a: error: b [cpp.failed]\nlean-cc: part.c", 25)])
     check("join_refusals: coded failures inside a located refusal's name join it; not before a summary, nor a panic",
           collect.join_refusals(["lean-cc: chapter", "x: error: y [cpp.failed]", "file.c" + loc_])
           == ["lean-cc: chapter\nx: error: y [cpp.failed]\nfile.c" + loc_]
@@ -3919,7 +3920,7 @@ try:
     # A refusal whose #line name holds two newlines in a row (`a\n\nb.c`):
     # the blank line is part of it.
     _, c29 = run_collect('printf \'lean-cc: a\\n\\nb.c:10:31: a %s (or %s) that the program does not evaluate '
-                         'at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         'at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]\\n\' '
                          '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c29.json")
     check("collect: a refusal split over a blank line (a #line name `a\\n\\nb.c`) keeps the whole name",
           c29["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
@@ -4070,39 +4071,55 @@ try:
           isinstance(rt.get("median"), float) and len(rt.get("samples", [])) == 5
           and rt["median"] in rt["samples"] and "runtime" not in wc["results"]["lean-cc"]["-O1"])
     _, c4 = run_collect('echo "lean-cc: $src:3:9: a \'%\' (or \'%=\') that the program does not evaluate at run time '
-                        'is outside the verified subset: ... (as of sizeof), which is discarded" >&2\nexit 1\n',
+                        'is outside the verified subset: ... (as of sizeof), which is discarded [driver.folded-rem]" >&2\nexit 1\n',
                         "c4.json")
     c4 = c4["programs"][0]
-    check("collect: the driver's uncoded rejection is a refusal, recorded as driver.refusal",
+    check("collect: the driver's coded rejection is a refusal, recorded with its code, its message without it",
           c4["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d["file"], d["line"]) for d in c4["diagnostics"]]
-          == [("driver.refusal", "scripts/tracker/classics/wc.c", 3)]
+          == [("driver.folded-rem", "scripts/tracker/classics/wc.c", 3)]
+          and not c4["diagnostics"][0]["message"].endswith("]")
           and c4["other_errors"] == []
-          and gen.classify("driver.refusal", c4["diagnostics"][0]["message"], rules) == "driver")
+          and gen.classify("driver.folded-rem", c4["diagnostics"][0]["message"], rules) == "driver")
+    # Lua's visibility refusal (#469), coded: the unit is refused under
+    # pic; codeless, as #469 first printed it, the row is an error with the
+    # line in other_errors (a codeless refusal is a bug, shown, never
+    # counted as a refusal).
+    vis_ = ("lean-cc: $src:797:16: this visibility attribute is outside the verified subset: lean-cc admits, in "
+            "one unit, one explicit visibility, default or hidden")
+    _, cv1 = run_collect(f'echo "{vis_} [driver.visibility]" >&2\nexit 1\n', "cv1.json")
+    _, cv2 = run_collect(f'echo "{vis_}" >&2\nexit 1\n', "cv2.json")
+    cv1, cv2 = cv1["programs"][0], cv2["programs"][0]
+    check("collect: a coded driver refusal is a refusal with its code; the same line codeless is an error, shown",
+          cv1["results"]["lean-cc"]["-O1"]["status"] == "refused" and cv1["other_errors"] == []
+          and [(d["code"], d["line"]) for d in cv1["diagnostics"]] == [("driver.visibility", 797)]
+          and gen.classify_all("driver.visibility", cv1["diagnostics"][0]["message"], rules) == ["pic"]
+          and cv2["results"]["lean-cc"]["-O1"]["status"] == "error" and cv2["diagnostics"] == []
+          and len(cv2["other_errors"]) == 1 and "this visibility attribute" in cv2["other_errors"][0])
     dcol = collect.driver_refusal("lean-cc: part:example.c:3:9: a '%' (or '%=') that the program does not "
-                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded")
+                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]")
     src_abs = "/home/u/w/src/a.c"
     nested = collect.driver_refusal(
         f"lean-cc: {src_abs}: the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
         "the program depends on the leniency the frontend gives system headers, and elaborated without it, it is "
-        "rejected (/usr/include/x.h:3:4: error: bad [type.x]); outside the verified subset", src_abs)
+        "rejected (/usr/include/x.h:3:4: error: bad [type.x]); outside the verified subset [driver.overflow-check]", src_abs)
     check("driver_refusal: the unit's own file-only line keeps a nested diagnostic in its message",
           nested.get("file") == src_abs and "line" not in nested
           and nested["message"].startswith("the check for overflowing")
           and "(/usr/include/x.h:3:4: error: bad [type.x])" in nested["message"])
     dloc = collect.driver_refusal("lean-cc: report:12:3: label.c:7:14: a '%' (or '%=') that the program does not "
-                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded")
+                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]")
     check("driver_refusal: a #line name holding a location-like ':12:3: ' keeps the whole name and the last location",
           (dloc.get("file"), dloc.get("line"), dloc.get("col")) == ("report:12:3: label.c", 7, 14)
           and dloc["message"].startswith("a '%' (or '%=')"))
     dpre = collect.driver_refusal(f"lean-cc: {src_abs}: gen.c:7:14: a '%' (or '%=') that the program does not "
-                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded",
+                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]",
                                   src_abs)
     check("driver_refusal: a located refusal whose #line name begins with the unit's path and ': ' keeps its coordinates",
           (dpre.get("file"), dpre.get("line"), dpre.get("col")) == (f"{src_abs}: gen.c", 7, 14)
           and dpre["message"].startswith("a '%' (or '%=')"))
     dempty = collect.driver_refusal("lean-cc: :20:14: a '%' (or '%=') that the program does not evaluate at run "
-                                    "time is outside the verified subset: x (as of sizeof), which is discarded")
+                                    "time is outside the verified subset: x (as of sizeof), which is discarded [driver.folded-rem]")
     check("driver_refusal: an empty #line name keeps the coordinates, and is shown as such",
           (dempty.get("file"), dempty.get("line"), dempty.get("col")) == ("", 20, 14)
           and collect.display_path("", roots) == "" and gen.location(dempty) == ":20:14")
@@ -4116,7 +4133,7 @@ try:
           and collect.driver_refusal("lean-cc: a.c: a constant expression overflows (C11 6.6p4); x")
           == dict(code="driver.refusal", file="a.c", message="a constant expression overflows (C11 6.6p4); x"))
     _, c20 = run_collect('echo "lean-cc: $src: a constant expression overflows (C11 6.6p4); the frontend folded it, '
-                         'so it is outside the verified subset" >&2\nexit 1\n', "c20.json")
+                         'so it is outside the verified subset [driver.overflow]" >&2\nexit 1\n', "c20.json")
     c20 = c20["programs"][0]
     with open(rpath, "w") as f:
         json.dump(dict(results, programs=[c20]), f)
@@ -4126,7 +4143,7 @@ try:
     check("collect/generate: a file-only driver refusal is shown with its file alone, no empty coordinates",
           c20["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d["file"], d.get("line")) for d in c20["diagnostics"]]
-          == [("driver.refusal", "scripts/tracker/classics/wc.c", None)]
+          == [("driver.overflow", "scripts/tracker/classics/wc.c", None)]
           and "<code>scripts/tracker/classics/wc.c</code>" in pg7 and "wc.c:" not in pg7
           and gen.location(dict(file="a.c", line=1, col=2)) == "a.c:1:2" and gen.location(dict(file="a.c")) == "a.c"
           and gen.location({}) == "")
@@ -4367,6 +4384,44 @@ check("tracker.css: the programs and unblockers tables' text cells wrap, so they
 # unblockers.toml) or needs a new demo. lean-cc is the built one
 # (VCC_TRACKER_LEAN_CC, else .lake/build/bin/lean-cc), which tests/run.sh
 # and the gate build first.
+# Every refusal of the driver's own that says "outside the verified
+# subset" carries one of collect.py's driver codes at its end, so that
+# it is collected as a refusal with its code (a codeless one reaches
+# collect.py as an other error, and its row as "error": a bug, not a
+# category; Lua's visibility refusal was one, #469). Each code has a
+# rule in unblockers.toml and is printed by some refusal.
+codeless_, coded_ = [], set()
+for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
+    for fn_ in files_:
+        if not fn_.endswith(".lean"):
+            continue
+        fp_ = os.path.join(dirpath_, fn_)
+        for i_, l_ in enumerate(open(fp_, encoding="utf-8"), 1):
+            if "outside the verified subset" in l_ and re.search(r'(s!)?"lean-cc: ', l_):
+                m_ = re.search(r' \[(driver\.[a-z0-9-]+)\]"', l_)
+                if m_ and m_.group(1)[len("driver."):] in collect.DRIVER_REFUSAL_CODES:
+                    coded_.add(m_.group(1))
+                else:
+                    codeless_.append(f"{os.path.relpath(fp_, ROOT)}:{i_}")
+ub_rules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]
+dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
+check("Driver/: every 'outside the verified subset' refusal ends with a driver code, each printed and in the table"
+      + (f" (codeless: {codeless_})" if codeless_ else ""),
+      not codeless_ and coded_ == dcodes_
+      and all(gen.first_rule(c_, "x", ub_rules_) is not None and gen.first_rule(c_, "x", ub_rules_)["unblocker"]
+              not in ("unclassified", "aggregates") for c_ in dcodes_))
+# Lua's refusal as lean-cc prints it now (lobject.h, its LUAI_FUNC
+# visibility("internal")) is a refusal, under pic; the same line without
+# its code (as before) is not a refusal but an other error, so that its
+# row shows "error", never a category.
+VIS_ = ("lean-cc: lua/unpacked/lua-5.4.9/src/lobject.h:797:16: this visibility attribute is outside the verified "
+        "subset: lean-cc admits, in one unit, one explicit visibility, default or hidden")
+vd_ = collect.driver_refusal(VIS_ + " [driver.visibility]")
+check("collect: the driver's coded visibility refusal is a refusal under pic; without its code it is not one",
+      bool(collect.REJECTED.search(VIS_ + " [driver.visibility]")) and not collect.REJECTED.search(VIS_)
+      and (vd_["code"], vd_["file"], vd_["line"], vd_["col"]) == ("driver.visibility", "lua/unpacked/lua-5.4.9/src/lobject.h", 797, 16)
+      and not vd_["message"].endswith("]")
+      and gen.classify_all(vd_["code"], vd_["message"], ub_rules_) == ["pic"])
 ubs_d_, rules_d_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
 no_demo_ = {u_ for u_, d_ in ubs_d_.items() if "no_demo" in d_}
 witnesses_ = {w_ for _, w_ in DEMOS.values()}

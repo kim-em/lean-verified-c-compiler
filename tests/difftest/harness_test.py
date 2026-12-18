@@ -59,11 +59,11 @@ def driver_cases():
     P, SUM = "{P}", "lean-cc: 1 of 1 C inputs rejected"
     REM, BOOL, OVER = H.FOLDED_REM_MSG, H.BOOL_INIT_MSG, H.OVERFLOW_MSG
     OVER_SYS = ("a constant expression overflows (C11 6.6p4) at {P}:3:9; the frontend folded it, "
-                "so it is outside the verified subset (checked in system headers too)")
+                "so it is outside the verified subset (checked in system headers too) [driver.overflow]")
     INCOMPLETE = ("the check for overflowing constant expressions (C11 6.6p4) could not be "
                   "completed: the program depends on the leniency the frontend gives system "
                   "headers, and elaborated without it, it is rejected (y [e]); "
-                  "outside the verified subset")
+                  "outside the verified subset [driver.overflow-check]")
     THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
            "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
     PROBE = "the frontend's preprocessor probe failed: cannot run gcc [cpp.probe]"
@@ -283,12 +283,12 @@ def run(d):
       harness.subset_reason("lean-cc: a.c: the check for overflowing constant expressions (C11 6.6p4) could "
                             "not be completed: the program depends on the leniency the frontend gives system "
                             "headers, and elaborated without it, it is rejected (a.c:1:2: error: y [e]); outside "
-                            "the verified subset", "a.c"))
+                            "the verified subset [driver.overflow-check]", "a.c"))
     t("slice check: the driver's failure texts are Driver/Frontend.lean's",
       all(m in fe for m in harness.FAILURE_STARTS + harness.FAILURE_ENDS))
     t("slice check: the refusal texts are Driver/Frontend.lean's",
       all(m in fe for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
-                            "; the frontend folded it, so it is outside the verified subset (checked in system headers too)",
+                            "; the frontend folded it, so it is outside the verified subset (checked in system headers too) [driver.overflow]",
                             "the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
                             "the program depends on the leniency the frontend gives system headers, and elaborated "
                             "without it, it is rejected (")))

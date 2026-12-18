@@ -249,11 +249,16 @@ def failure_in(lines):
     return any(failure_line(x) for x in lines)
 
 
+# The codes of the driver's own refusals (Driver/Frontend.lean,
+# Driver/CUnit.lean: "lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]";
+# tests/tracker_test.py checks that every refusal there has one).
+DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
+                        "hidden-library", "hidden-sysdef")
+DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
-    r"; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|"
-    r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$",
+    + DRIVER_CODED + r")$",
     re.S)  # `.` crosses the newlines of a refusal join_refusals put back together
 # REJECTED's ending alone, which the last line of a split refusal holds
 # (the newlines are in the `#line` name, before the message).
@@ -267,7 +272,7 @@ REJECTED_END = re.compile(REJECTED.pattern[len("^lean-cc: .*"):])
 # looks like a failure.
 OPEN_REFUSAL = re.compile(r"^lean-cc: .*: a constant expression overflows \(C11 6\.6p4\) at ")
 OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the verified subset "
-                              r"\(checked in system headers too\)$")
+                              r"\(checked in system headers too\) \[driver\.overflow\]$")
 
 
 # The endings only the driver's located refusals have (the folded '%' and
@@ -275,7 +280,8 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 # located start before it is a fragment of a `#line` name
 # (`part (as of sizeof), which is discarded\nlean-cc: other.c`), not a
 # whole refusal.
-LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded|no typedef name of _Bool\))$")
+LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
+                              r"|no typedef name of _Bool\) \[driver\.bool-init\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
@@ -555,17 +561,21 @@ def driver_refusal(line, src=None):
     diagnostic, coordinates and all: Driver/Frontend.lean), unless it is
     one of the driver's located refusals (DRIVER_LOCATED), whose `#line`
     name may itself begin with SRC and `: `."""
+    c = re.search(DRIVER_CODED + "$", line)
+    code = c.group("dcode") if c else DRIVER_CODE
+    if c:
+        line = line[:c.start()]
     m = DRIVER_LOCATED.match(line)
     if m is None and src is not None and line.startswith(f"lean-cc: {src}: "):
-        return dict(code=DRIVER_CODE, message=line[len(f"lean-cc: {src}: "):], file=src)
+        return dict(code=code, message=line[len(f"lean-cc: {src}: "):], file=src)
     m = m or DRIVER_LINE.match(line)
     if m:
-        return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
+        return dict(code=code, message=m.group("msg"), file=m.group("file"),
                     line=int(m.group("line")), col=int(m.group("col")))
     m = DRIVER_FILE_LINE.match(line)
     if not m:
-        return dict(code=DRIVER_CODE, message=line)
-    return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
+        return dict(code=code, message=line)
+    return dict(code=code, message=m.group("msg"), file=m.group("file"))
 
 
 def lines_of(text):

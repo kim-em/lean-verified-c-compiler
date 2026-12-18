@@ -279,7 +279,7 @@ order = 40
 plan = "milestones"
 milestone = "6 (code models)"
 prs = [169, 187]
-issues = []
+issues = [245]
 
 [[unblocker]]
 id = "codegen-settings"
@@ -972,6 +972,23 @@ unblocker = "unsupported"
 [[rule]]
 code = "driver.refusal"
 unblocker = "driver"
+
+# The driver's coded refusals (Driver/Frontend.lean, Driver/CUnit.lean):
+# a constant expression the frontend folded that overflows (or whose
+# check could not be completed), a folded '%', a static initialiser that
+# could convert a pointer to _Bool: the driver's own checks, issue #54.
+[[rule]]
+code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
+unblocker = "driver"
+
+# A visibility the driver refuses (#245): a visibility attribute other
+# than default or hidden, or one it cannot place as GCC does (Lua's
+# LUAI_FUNC, visibility("internal")), and a hidden name of the C library
+# or a hidden reference from an unused system-header definition. Like
+# -fvisibility=protected (below), it matters for shared objects: pic.
+[[rule]]
+code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
+unblocker = "pic"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).
 [[rule]]
