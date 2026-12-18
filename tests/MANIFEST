@@ -621,8 +621,8 @@ select: 41fe757626fd43b7f70ea6286bb6acf7f1cf942759e9ecef2868e448740d5b34 branchl
 kind: tool
 upstream: https://github.com/amosnier/sha-2
 revision: git 565f65009bdd98267361b17d50cddd7c9beb3e6c (master, 2024-10-21)
-licence: Unlicense OR 0BSD
-licence-evidence: LICENSE.md at the revision ("this project is licensed under the Unlicense or the Zero Clause BSD license, at your option", with both texts); read by hand
+licence: Unlicense OR 0BSD, except comments and pseudocode reproduced from Wikipedia's SHA-2 article (sha-256.c says so; Wikipedia text is CC BY-SA)
+licence-evidence: LICENSE.md at the revision ("Except as otherwise noted (below and/or in individual files), this project is licensed under the Unlicense or the Zero Clause BSD license, at your option", with both texts); sha-256.c's header ("Comments from pseudo-code at https://en.wikipedia.org/wiki/SHA-2 are reproduced here. When useful for clarification, portions of the pseudo-code are reproduced here too."); read by hand. Fetched and compiled, never redistributed.
 redistributed: nothing; fetched by "bench/fetch.sh sha-2" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "amosnier-sha256" (sha-256.c, compiled only) (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
