@@ -1429,8 +1429,9 @@ compiled in the invocation is not checked. It gets a note, and
 against them (refusing units of declarations alone, which leave nothing
 to compare). Code that no record names is foreign there too.
 
-**Paths in executables.** A record holds build paths (the source, its
-canonical path, the directory, the `-I` arguments), and the linked
+**Paths in executables.** A source unit's record holds build paths (the source, its
+canonical path, the directory, the `-I` arguments; a frozen unit's holds
+only logical names, *Frozen units*), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
 No prefix map rewrites them: `-ffile-prefix-map=` is refused when
 compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
