@@ -374,9 +374,9 @@ does not reach the output through the headers' text. In both
 preprocessor modes the frontend's probe writes the directory, rewriting a
 bundled header whose text differs, and refuses the run if any other entry
 is there (`Headers.materialiseIn`; with neither variable set the probe
-fails, `cpp.probe`). The built-in preprocessor then answers a lookup in
-the directory from its bundled headers in memory, never from the disk,
-under any spelling of the directory (`Env.frontendPath?`, `Env.onDiskIO`,
+fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
+the directory's own name from its bundled headers in memory, and reads
+nothing in the directory from the disk under any spelling (`Env.frontendPath?`, `Env.onDiskIO`,
 `intakeCppHost`). The external one also checks the
 directory again before the host compiler runs and, when the run returns
 a captured result, again before that result is used (`Headers.validate`;

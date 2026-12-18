@@ -1290,7 +1290,8 @@ the check incomplete; one the first pass reported does not. A real unit
 reaches the incomplete case: under strict C17 the pinned frontend's first
 pass allows, in a system header, GNU extensions that ISO C makes
 constraint violations (`gnuOk`), which the second pass, with no system
-headers, refuses. Two of them: `sizeof (void)` (C17 6.5.3.4p1;
+headers, refuses, when only the system header allows them (no
+`__extension__` region). Four of them: `sizeof (void)` (C17 6.5.3.4p1;
 `expr.sizeof-incomplete`) and a `void` function's `return g();` with a
 `void` `g()` (6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`),
 `sizeof` of a function type (`expr.sizeof-function`) and a nonempty static
@@ -3727,6 +3728,33 @@ def intakeHostDiskGuard : IO (List String) := do
 
 theorem intake_host_disk_guard : True := by
   run_tac do expectEq (← intakeHostDiskGuard) []
+  trivial
+
+/-- `frontendSliceFull` uses the guarded host: through a symbolic link to
+the probed header cache, `__has_include` of the bundled `<stddef.h>` is
+false (so the unit's `#error` refuses it), and by the cache's own name it
+is true (the unit is accepted). With the unguarded host the link's file is
+found on the disk and both are accepted. The result is (by the link, by
+the own name), each whether the unit is accepted. -/
+def intakeSliceDiskGuard : IO (Option (Bool × Bool)) := do
+  let fo : LeanCFrontend.Options := {}
+  let .ok checked ← LeanCFrontend.ExternalCpp.probeChecked fo | return none
+  let dir := checked.env.frontendIncludeDir
+  if dir.isEmpty then return none
+  let d ← scratchDir "cachealias"
+  try
+    let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir, d ++ "/alias"] }
+    if ln.exitCode != 0 then return none
+    let accepted (h : String) : IO Bool := do
+      let f := d ++ "/m.c"
+      IO.FS.writeFile f s!"#if !__has_include(\"{h}\")\n#error not found\n#endif\nint main(void) \{ return 0; }\n"
+      return (← frontendSliceFull fo f (fun _ => pure none)) matches .ok _
+    return some (← accepted (d ++ "/alias/stddef.h"), ← accepted (dir ++ "/stddef.h"))
+  finally
+    IO.FS.removeDirAll d
+
+theorem intake_slice_disk_guard : True := by
+  run_tac do expectEq (← intakeSliceDiskGuard) (some (false, true))
   trivial
 
 -- Through the options of each accepted spelling (`frontendOptions`), and

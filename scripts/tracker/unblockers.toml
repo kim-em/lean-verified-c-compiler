@@ -391,7 +391,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal quoting init.flexible-member, under driver, when the unit has no earlier overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a compound literal (init.flexible-nonstatic and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"
@@ -402,7 +402,7 @@ milestone = ""
 prs = []
 issues = [536]
 frontend_issues = [230]
-note = "since lean-c-frontend f8a2f9da they are nodes, and one in the AST of a definition the driver keeps is refused by the intake (slice.builtin) when its walk reaches the node (a refused parent stops it) until the semantics has rules for them (#536); an evaluated call recognised as a builtin in a static initialiser is the frontend's init.not-constant, under frontend; the elementwise ones are nodes only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it a direct call with no visible declaration is the frontend's unsupported.builtin, under frontend, and a call of a declared function is an ordinary call); the unsupported.builtin rule here stays for older pins"
+note = "since lean-c-frontend f8a2f9da they are nodes, and one in the AST of a definition the driver keeps is refused by the intake (slice.builtin) when its walk reaches the node (a refused parent stops it) until the semantics has rules for them (#536); an evaluated call recognised as a builtin in an ordinary static initialiser is the frontend's init.not-constant, under frontend; the elementwise ones are nodes only with the frontend's elementwiseBuiltins option, which lean-cc does not set (without it a direct call with no visible declaration is the frontend's unsupported.builtin, under frontend, and a call of a declared function is an ordinary call); the unsupported.builtin rule here stays for older pins"
 
 [[unblocker]]
 id = "return-void-expr"
@@ -660,7 +660,7 @@ unblocker = "aggregates"
 # a GNU dialect elaborates returning a void expression to `e; return;`,
 # which bypasses slice.return-void (its expression is checked as any
 # other); slice.return-void refuses the raw node, which
-# the frontend no longer gives (defensive): two checks, one unblocker.
+# the frontend does not give from source (defensive): two checks, one unblocker.
 [[rule]]
 code = "slice.return-void"
 unblocker = "return-void-expr"

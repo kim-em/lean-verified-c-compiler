@@ -428,7 +428,7 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   refused although its right operand is never evaluated (C17 6.5.13p4),
   while an ordinary `sizeof __builtin_floor(1.25)` is not, as elaboration
   removes its operand (6.5.3.4p2). An evaluated call recognised as a builtin
-  in a static initialiser, such as `double x = __builtin_floor(1.25);`, is
+  in an ordinary static initialiser, such as `double x = __builtin_floor(1.25);`, is
   the frontend's `init.not-constant` before the intake, under `frontend`. Their
   `slice.builtin` messages go to the same unblocker. The
   elementwise ones are nodes only with the frontend's
@@ -453,10 +453,10 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   slice), go to `frontend`. Under `-std=c17`, a nonempty static form in
   a system header, outside an `__extension__` declaration (which keeps
   its region in the second elaboration and reaches the slice), passes the
-  first elaboration. With no earlier overflow in the unit, the driver's
-  overflow pass, which elaborates again with no system headers
-  (`Driver/Overflow.lean`), refuses it before the intake: it is a
-  `driver.refusal` quoting `[init.flexible-member]`, under `driver`.
+  first elaboration. The driver's overflow pass, which elaborates again with no system
+  headers (`Driver/Overflow.lean`), refuses it before the intake: a
+  `driver.refusal` under `driver`, quoting `[init.flexible-member]` when
+  that is the second pass's first new error and it finds no overflow.
 - `return-void-expr`: where GNU extensions are allowed (a GNU dialect, an
   `__extension__` region, a system header), the frontend elaborates
   returning a `void` expression to `e; return;` (lean-c-frontend#231).

@@ -30,7 +30,7 @@ second pass that the first did not report makes the check incomplete, and
 the driver refuses the unit (unless the second pass also finds an
 overflow, which `overflowIn` reports first: the unit is refused for
 that). A real unit reaches this: under `-std=c17`
-the pinned frontend's first pass allows in a system header the GNU
+the pinned frontend's first pass allows in a system header, outside an `__extension__` region, the GNU
 extensions that ISO C makes constraint violations (`gnuOk`), which the
 second pass, with no system headers, refuses. Examples are `sizeof (void)`
 and `sizeof` of a function type (C17 6.5.3.4p1; `expr.sizeof-incomplete`,
