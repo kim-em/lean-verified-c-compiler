@@ -2282,7 +2282,9 @@ try:
     with open(rt_path_, "w") as f:
         json.dump(rt_res_, f)
     rt_out_ = os.path.join(work, "site-rt")
-    rt_rc_ = gen.main(["--results", rt_path_, "--out", rt_out_, "--bench"] + benchfiles + leanfiles)
+    # Every committed results file: the gcc, clang and lean-cc ones.
+    rt_benchfiles_ = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "*.json")))
+    rt_rc_ = gen.main(["--results", rt_path_, "--out", rt_out_, "--bench"] + rt_benchfiles_)
     rt_idx_ = open(os.path.join(rt_out_, "index.html"), encoding="utf-8").read()
     rt_pages_ = {n_: open(os.path.join(rt_out_, "p", n_ + ".html"), encoding="utf-8").read()
                  for n_ in ("fib", "hanoi", "bcon-sha256", "linux-lib", "sqlite3-shell", "lean-binarytrees",
@@ -2337,13 +2339,14 @@ try:
         if label_ in ("host runtime vs", "runtime vs"):
             rt_cols_.update({j_ + k_: label_ for k_ in range(span_)})
         j_ += span_
-    rt_cells_, rt_unlinked_, rt_badsec_ = [], [], []
+    rt_cells_, rt_unlinked_, rt_badsec_, rt_cellcols_ = [], [], [], set()
     for row_ in re.findall(r'(?s)<tr><td class="name">.*?</tr>', rt_idx_):
         name_ = re.search(r'href="p/([a-z0-9-]+)\.html"', row_).group(1)
         for k_, cell_ in enumerate(re.findall(r"(?s)<td[^>]*>(.*?)</td>", row_)):
             if k_ not in rt_cols_ or cell_ in ("—", ""):
                 continue
             rt_cells_.append((name_, rt_cols_[k_]))
+            rt_cellcols_.add((name_, k_))
             m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>', cell_)
             want_ = ("host-measured" if rt_cols_[k_] == "host runtime vs"
                      else "bench-measured-" + toml_rows_[name_].get("bench", ["?"])[0])
@@ -2359,6 +2362,9 @@ try:
           + (f": unlinked {rt_unlinked_}, bad {rt_badsec_}" if rt_unlinked_ or rt_badsec_ else ""),
           rt_rc_ == 0 and {c_[1] for c_ in rt_cells_} == {"host runtime vs", "runtime vs"}
           and ("fib", "runtime vs") in rt_cells_ and ("bcon-sha256", "host runtime vs") in rt_cells_
+          # Both baselines of both columns (gcc and clang), host and protocol.
+          and all((n_, k_) in rt_cellcols_ for n_ in ("fib", "hanoi") for k_ in rt_cols_)
+          and len(rt_cols_) == 4
           and not rt_unlinked_ and not rt_badsec_)
     check("generate: both runtime column headings link to the index's section on what the runtimes measure",
           rt_thead_.count('<a href="#runtimes">') == 2 and '<h2 id="runtimes">What the runtimes measure</h2>' in rt_idx_
