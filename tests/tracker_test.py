@@ -572,9 +572,10 @@ try:
 
         def group_kill_(pg):
             """Kill and reap PG's members that are this process's children;
-            whether none is left within 30 s. The running one group_live_
-            found keeps PG allocated until it is reaped, so the signal
-            reaches PG and no other group."""
+            whether none is left once 30 s of polling, and a last reap
+            after it, are done. The running one group_live_ found keeps PG
+            allocated until it is reaped, so the signal reaches PG and no
+            other group."""
             if group_live_(pg):
                 os.killpg(pg, signal.SIGKILL)
             deadline = time.monotonic() + 30
@@ -586,14 +587,24 @@ try:
 
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
-        # The sleeps start only once the pid file is written, so teardown
-        # knows their group, and do not hold the captured pipes, so
-        # run_bounded's communicate() returns once the shell is gone,
-        # whatever is left. Teardown runs with SIGINT blocked.
+        # The pid file is made here, readable, and the sleeps start only
+        # once the shell has written it, so teardown knows their group;
+        # they do not hold the captured pipes, so run_bounded's
+        # communicate() returns once the shell is gone, whatever is left.
+        # SIGINT is blocked for the whole fixture (the interrupt case is a
+        # SIGALRM), so a Ctrl-C waits until it has reaped and restored.
         def group_left_(how):
+            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+            try:
+                return group_left_masked_(how)
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+        def group_left_masked_(how):
             pidf = os.path.join(work, "run-bounded.pid")
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(pidf)
+            os.close(os.open(pidf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             cmd = ["sh", "-c", f'echo $$ > "{pidf}" || exit 1; sleep 77 >/dev/null 2>&1 & '
                                'sleep 77 >/dev/null 2>&1; wait']
 
@@ -626,21 +637,17 @@ try:
                     if i < 50:
                         time.sleep(0.1)
             finally:
-                old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
                 try:
-                    try:
-                        if pg is None:
-                            with contextlib.suppress(OSError, ValueError), open(pidf) as f:
-                                pg = int(f.read())
-                        if pg is not None:
-                            cleaned = group_kill_(pg)
-                    finally:
-                        try:
-                            prctl_(36, was_subreaper)
-                        finally:
-                            signal.signal(signal.SIGCHLD, old_chld)
+                    if pg is None:
+                        with contextlib.suppress(OSError, ValueError), open(pidf) as f:
+                            pg = int(f.read())
+                    if pg is not None:
+                        cleaned = group_kill_(pg)
                 finally:
-                    signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+                    try:
+                        prctl_(36, was_subreaper)
+                    finally:
+                        signal.signal(signal.SIGCHLD, old_chld)
             return left or not cleaned
         check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
               not group_left_("timeout") and not group_left_("interrupt"))
