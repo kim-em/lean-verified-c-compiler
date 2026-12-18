@@ -15,9 +15,8 @@ gone wrong, or C is stuck, or `Lc` has a step.
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
   `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
-* a returning activation steps unless what the environment would be
-  given cannot be shared (no `ExposeClosure`); C then has no step either
-  (it passes the same value at the related type), so it is stuck;
+* a returning activation: C goes wrong silently, or C is stuck, or `Lc`
+  steps (`ret_progress`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -30,7 +29,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- **An `Lc` statement has a step** when the first statement of the
 code it runs is `CodeOK`. -/
@@ -47,7 +46,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
   | instr i =>
     cases hi : Cfg.isCall i with
     | true =>
-      by_cases h : ∃ l s, Lc.CallStep us E log a K stk m i l s
+      by_cases h : ∃ l s, Lc.CallStep us log a K stk m i l s
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callUB hi h⟩
     | false =>
@@ -108,8 +107,8 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
         · exact ⟨_, _, .switchEnterUB hv hsel (hd n fs t hsel) he⟩
     · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
 
-/-- A returning activation with no step: C, at the related state, is
-stuck. -/
+/-- A returning activation: C goes wrong silently (`retNoreturnUB`,
+`retOutShareUB`), or C is stuck at the related state, or `Lc` steps. -/
 theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
@@ -117,6 +116,16 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
   by_cases hnr : (srcL ps).NoreturnFn a.fn
   · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
+  -- A supported external return (`noAbiTy` false) that some conversion
+  -- completes, but whose closure no conversion can share after `freeAll`,
+  -- is undefined (`Step.retOutShareUB`, issue #309).
+  by_cases hbad : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') ∧
+      C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧
+      (∃ m₁ r, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic
+        v m₁ r) ∧ ¬ ∃ m₁ r m₃, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
+          a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+  · obtain ⟨hne, hna, hto, hcl⟩ := hbad
+    exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
   by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
   · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
@@ -148,6 +157,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
           rw [freeAll_ext, hk] at h₂'
           exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
         | retNoreturnUB h => exact hnr h
+        | retOutShareUB hne' hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
@@ -181,7 +191,7 @@ theorem ms_progress (hR : RetsOK ps)
   | trapped => exact .inr (.inr (.inl rfl))
 
 /-- **The target's progress** (`StmtFacts.progress`). -/
-theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec} {i t s}
+theorem rel_progress (F : ExprFacts) {ps us} [Profiles ps] (hS : Setting ps us) {E : C.EnvSpec} {i t s}
     (h : Rel (F.EM ps us) ps us E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by

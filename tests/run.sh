@@ -546,14 +546,14 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL 1e+\u0301' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
    && gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL 1e+\u0301' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
    && ! "$cc" -std=c2x -fPIE -DLOCAL -U "LOCAL 1'000 /*" -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
-   && has 'unterminated comment' < "$out/fakepie/err2" \
+   && has "'-std=c2x' is not supported with C input" < "$out/fakepie/err2" \
    && gcc -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\r/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
    && mkdir -p "$out/fakepie/pt/-D __STDC_NO_THREADS__" \
    && (cd "$out/fakepie/pt" && "$cc" -I '-D __STDC_NO_THREADS__' -DLOCAL -fsyntax-only ucn.c) 2>>"$out/fakepie/err" \
    && gcc -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark, an unterminated comment (after a C23 digit separator too) and a forbidden UCN on the line (Annex D.2 at an identifier's start, UTF-8 too; not after an exponent's sign) are refused, a newline or carriage return in a -D or -U operand is refused (passed to gcc under -E and -M; not read in an -Xpreprocessor word), an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark, an unterminated comment (C23, whose digit separators the helper reads, refused with C input) and a forbidden UCN on the line (Annex D.2 at an identifier's start, UTF-8 too; not after an exponent's sign) are refused, a newline or carriage return in a -D or -U operand is refused (passed to gcc under -E and -M; not read in an -Xpreprocessor word), an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review),
 #     with gcc's diagnostic, and a default the dump does not give as one
@@ -612,7 +612,7 @@ else fail "code model: -mno-ibt and the probe: $(head -3 "$out/fakepie/err")"; f
 #     The probe reads no header (-nostdinc): a stdc-predef.h from CPATH
 #     is not read by it, and one the user's tools read is no difference.
 #     It takes none of the invocation's options (no -fuse-ld=, no -I).
-#     The rest: forms of -MT, -CC and digit separators under -save-temps,
+#     The rest: forms of -MT, -CC with comments and quotes under -save-temps,
 #     a carriage return in a -D refused, a pure linker query with C
 #     refused before the probe, --emit-c-unit -o - and an empty TMPDIR.
 mkdir -p "$out/fakepie/incok" && printf '/* predef */\n' > "$out/fakepie/incok/stdc-predef.h"
@@ -638,7 +638,11 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && head -1 "$out/fakepie/colon.d" | has -F 'foo\: bar:' \
    && "$cc" -c -MD -MT '$(if yes,app.o,: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr.o" 2>>"$out/fakepie/err" \
    && head -1 "$out/fakepie/mkexpr.d" | has -F '$(if yes,app.o,: /dev/null fallback):' \
-   && (cd "$out/fakepie" && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c2x.o) 2>>"$out/fakepie/err" \
+   && printf '/* keep-me */ int f(void) { return 0; }\n' > "$out/fakepie/sq.c" \
+   && printf '#define S(x) #x\n#define X(x) S(x)\nX(__PIE__)\n' > "$out/fakepie/sm.c" \
+   && (cd "$out/fakepie" && "$cc" -std=gnu17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c sq.c -o quote.o) 2>>"$out/fakepie/err" \
+   && grep -q 'keep-me' "$out/fakepie/quote.i" \
+   && "$cc" -std=gnu17 -CC -E -D "__PIE__=1'/*' /**/ + 2" "$out/fakepie/sm.c" 2>>"$out/fakepie/err" | has -F "\"1'/*' /**/ + 2\"" \
    && ! "$cc" --emit-unit=demo --c-unit="$out/fakepie/s.c" -o "$out/fakepie/eu.s" 2>"$out/fakepie/err2" \
    && has 'not of --emit-unit' < "$out/fakepie/err2" && [ ! -e "$out/fakepie/eu.s" ] \
    && "$cc" --emit-c-unit="$out/fakepie/s.c" -o - 2>>"$out/fakepie/err" | has 'globl f' && [ ! -e ./- ]; then
@@ -2756,12 +2760,290 @@ printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { r
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
-# Issue #62: in C23 a cast to typeof(true) converts to _Bool with no
-# _Bool keyword; the fold would hide the null-pointer arithmetic.
-printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
-if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
-  && pass "intake: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# Issue #62: a cast to a typeof type may convert to _Bool with no _Bool
+# keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
+# the fold would hide the null-pointer arithmetic. C23 is refused with C
+# input, so the regression is GNU17's (the C23 spellings are checked at
+# the helper level, DriverTests' bool_init_typeof).
+printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
+else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+  && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
+# -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
+# -Xpreprocessor (the separate-link replay is tested at the helper
+# level, DriverTests; the AST record of a C99 object and its
+# --check-ast-record are CLI tests in tests/driver/ast-record.sh); a
+# C23-looking operand of a forwarded option is no dialect; a C99
+# compile succeeds.
+printf 'int main(void) { return 0; }\n' > "$out/ed.c"
+ed_ok=1
+for a in "-std=c23 -c" "-std=gnu2x -E" "-std=c2x -M" "-std=gnu23 -MM" "-Wp,-std=c23 -E" "-Xpreprocessor -std=c2x -M" "-std=c23 -fsyntax-only"; do
+  # shellcheck disable=SC2086
+  if "$cc" $a "$out/ed.c" -o "$out/ed.out" 2>"$out/ed.err" || ! grep -q "is not supported with C input: lean-cc implements the C99 and C17 editions of C" "$out/ed.err"; then
+    ed_ok=0; fail "edition: '$a' with C input must be refused as C23: $(head -2 "$out/ed.err")"
+  fi
+done
+if [ $ed_ok = 1 ] && "$cc" -M -Wp,-MT,-std=c23 "$out/ed.c" > "$out/ed.d" 2>"$out/ed.err" && grep -q '^-std=c23:' "$out/ed.d" \
+   && "$cc" -std=c99 -c "$out/ed.c" -o "$out/ed.o" 2>>"$out/ed.err"; then
+  pass "edition: C23 refused with C input for -c, -E, -M, -MM, -fsyntax-only and forwarded dialects; -MT's operand -std=c23 is a target; -std=c99 compiles"
+elif [ $ed_ok = 1 ]; then fail "edition: the forwarded operand or the C99 compile: $(head -3 "$out/ed.err")"; fi
+# <threads.h> in a C99 unit (decision 70(b); docs/DRIVER.md, *`<threads.h>`
+# in a C99 unit*). A user's own threads.h found through -I, whose
+# declaration the source needs, is not the system header and is accepted
+# under -std=c99 on any host, also when it calls itself a system header
+# and includes one (`#pragma GCC system_header`, then <stddef.h>), and
+# when found through C_INCLUDE_PATH (a system directory to GCC, not one
+# of the probed ones). Here and below CPATH, C_INCLUDE_PATH and the
+# dependency-output variables are unset (`thr_env`) unless a test sets
+# one, so that no user directory joins the host's search list and no
+# dependency output is requested by the environment.
+thr_env() { env -u CPATH -u C_INCLUDE_PATH -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES "$@"; }
+thr_cc() { thr_env "$cc" "$@"; }
+mkdir -p "$out/thr-inc"
+printf '#pragma GCC system_header\n#include <stddef.h>\ntypedef int thr_local_t;\n' > "$out/thr-inc/threads.h"
+printf '#include <threads.h>\nthr_local_t thr_x;\nint main(void) { return thr_x; }\n' > "$out/thr-own.c"
+if thr_cc -std=c99 -I"$out/thr-inc" -c "$out/thr-own.c" -o "$out/thr-own.o" 2>"$out/thr.err" \
+   && thr_env C_INCLUDE_PATH="$out/thr-inc" "$cc" -std=c99 -c "$out/thr-own.c" -o "$out/thr-own.o" 2>>"$out/thr.err"; then
+  pass "edition: a user's own threads.h through -I or C_INCLUDE_PATH (even one calling itself a system header) is accepted in a C99 unit"
+else fail "edition: a user's own threads.h through -I: $(head -3 "$out/thr.err")"; fi
+# A C99 unit defining and calling a function of the library's name
+# (static void thrd_yield(void)), and one only declaring and calling
+# it, with no header: accepted.
+printf 'static void thrd_yield(void) { }\nint main(void) { thrd_yield(); return 0; }\n' > "$out/thr-name.c"
+printf 'void thrd_yield(void);\nint main(void) { thrd_yield(); return 0; }\n' > "$out/thr-name2.c"
+if thr_cc -std=c99 -c "$out/thr-name.c" -o "$out/thr-name.o" 2>"$out/thr.err" \
+   && thr_cc -std=c99 -c "$out/thr-name2.c" -o "$out/thr-name2.o" 2>>"$out/thr.err"; then
+  pass "edition: a C99 unit's own thrd_yield, defined or only declared, with no header, is accepted"
+else fail "edition: a C99 unit's own thrd_yield: $(head -3 "$out/thr.err")"; fi
+# The system header: the first threads.h of the host's default
+# `#include <...>` search list (`gcc -E -v`, the frontend's probe, with
+# no dialect flag, read as the probe reads it: every entry of the list,
+# framework directories aside); on a host without one the refusal cannot
+# be exercised and these tests are skipped, as they are when the header
+# is on a relative entry (whose spellings the assertions below do not
+# derive), and a list without an entry fails. Refused by -c and -fsyntax-only under each C99 spelling, after
+# the frontend's earlier diagnostics and in place of the elaborator's;
+# refused however it is included and spelled; not refused when only
+# named in a skipped group or looked up; accepted with its declarations
+# used under -std=c11, -std=gnu17 and the default; refused by
+# --check-image --c-unit and by the replay of a recorded unit too. -E,
+# -M and -MM of C99 input are the host's.
+printf '#include <threads.h>\nint main(void) { return 0; }\n' > "$out/thr.c"
+thr_hdr=; thr_n=0
+if LC_ALL=C thr_env gcc -E -v -x c /dev/null -o /dev/null 2>"$out/thr-probe.err"; then
+  thr_in=0
+  while IFS= read -r thr_l; do
+    case $thr_l in
+      "#include <...> search starts here:"*) thr_in=1 ;;
+      "End of search list."*) thr_in=0 ;;
+      " "*) if [ $thr_in = 1 ]; then
+          thr_d=$(printf '%s' "$thr_l" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          case $thr_d in *"(framework directory)"|"") ;; *)
+            thr_n=$((thr_n+1))
+            [ -z "$thr_hdr" ] && [ -f "$thr_d/threads.h" ] && thr_hdr="$thr_d/threads.h" ;;
+          esac
+        fi ;;
+    esac
+  done < "$out/thr-probe.err"
+fi
+if [ $thr_n = 0 ]; then fail "edition: the host's #include <...> search list has no entry: $(head -2 "$out/thr-probe.err")"
+elif [ -z "$thr_hdr" ]; then echo "SKIP: edition: <threads.h> in C99 units: the host has no <threads.h>"
+else case $thr_hdr in /*) ;; *) echo "SKIP: edition: <threads.h> in C99 units: the host's is on a relative search entry"; thr_hdr= ;; esac; fi
+if [ -n "$thr_hdr" ]; then
+  thr_dir=${thr_hdr%/threads.h}
+  # thr_has PATH FILE [SPELLING]: FILE holds the refusal of PATH, naming
+  # the header as SPELLING (by default its path).
+  thr_has() { after "lean-cc: $1: " < "$2" | has -xF "<threads.h> (${3-$thr_hdr}) is not supported in a C99 unit: it is the thread support library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)"; }
+  thr_ok=1
+  for std in c99 gnu99 iso9899:1999; do
+    for mode in -c -fsyntax-only; do
+      if thr_cc -std=$std $mode "$out/thr.c" -o "$out/thr.o" 2>"$out/thr.err" || ! thr_has "$out/thr.c" "$out/thr.err"; then
+        thr_ok=0; fail "edition: <threads.h> under -std=$std $mode must be refused: $(head -2 "$out/thr.err")"
+      fi
+    done
+  done
+  [ $thr_ok = 1 ] && pass "edition: <threads.h> refused in C99 units by -c and -fsyntax-only (c99, gnu99, iso9899:1999)"
+  # Earlier diagnostics first, in order (a preprocessing warning, then a
+  # parse error), the warning hidden by -w, the order otherwise kept.
+  printf '#warning thr-warn\n#include <threads.h>\nint main(void) { return 0 }\n' > "$out/thr-bad.c"
+  thr_cc -std=c99 -fsyntax-only "$out/thr-bad.c" 2>"$out/thr.err"; thr_rc=$?
+  thr_cc -std=c99 -w -fsyntax-only "$out/thr-bad.c" 2>"$out/thr-w.err"; thr_rcw=$?
+  thr_lw=$(grep -nF "thr-warn" "$out/thr.err" | head -1 | cut -d: -f1)
+  thr_lp=$(grep -nF "$out/thr-bad.c:3:" "$out/thr.err" | grep -F "[parse.expected]" | head -1 | cut -d: -f1)
+  thr_lr=$(grep -nF "is not supported in a C99 unit" "$out/thr.err" | head -1 | cut -d: -f1)
+  thr_lpw=$(grep -nF "$out/thr-bad.c:3:" "$out/thr-w.err" | grep -F "[parse.expected]" | head -1 | cut -d: -f1)
+  thr_lrw=$(grep -nF "is not supported in a C99 unit" "$out/thr-w.err" | head -1 | cut -d: -f1)
+  if [ $thr_rc -ne 0 ] && [ -n "$thr_lw" ] && [ -n "$thr_lp" ] && [ -n "$thr_lr" ] && [ "$thr_lw" -lt "$thr_lp" ] && [ "$thr_lp" -lt "$thr_lr" ] \
+     && thr_has "$out/thr-bad.c" "$out/thr.err" && [ $thr_rcw -ne 0 ] && ! grep -qF "thr-warn" "$out/thr-w.err" \
+     && [ -n "$thr_lpw" ] && [ -n "$thr_lrw" ] && [ "$thr_lpw" -lt "$thr_lrw" ] && thr_has "$out/thr-bad.c" "$out/thr-w.err"; then
+    pass "edition: the frontend's diagnostics before the <threads.h> refusal are shown, in order (-w hides the warning)"
+  else fail "edition: diagnostics with the <threads.h> refusal: $(head -4 "$out/thr.err")"; fi
+  # A preprocessing error after the read (#error, C17 6.10.5): shown,
+  # then the refusal.
+  printf '#include <threads.h>\n#error after_read\nint main(void) { return 0; }\n' > "$out/thr-err.c"
+  thr_cc -std=c99 -fsyntax-only "$out/thr-err.c" 2>"$out/thr.err"; thr_rc=$?
+  thr_le=$(grep -nF "after_read" "$out/thr.err" | head -1 | cut -d: -f1)
+  thr_lr=$(grep -nF "is not supported in a C99 unit" "$out/thr.err" | head -1 | cut -d: -f1)
+  if [ $thr_rc -ne 0 ] && grep -qF "[cpp.error]" "$out/thr.err" && [ -n "$thr_le" ] && [ -n "$thr_lr" ] && [ "$thr_le" -lt "$thr_lr" ] \
+     && thr_has "$out/thr-err.c" "$out/thr.err"; then
+    pass "edition: a preprocessing error after <threads.h> is read is shown before the refusal"
+  else fail "edition: #error after <threads.h>: $(head -3 "$out/thr.err")"; fi
+  # Before the refusal of a GNU case range (which gnu99 gives without
+  # the header).
+  if thr_cc -std=gnu99 -fsyntax-only "$root/tests/intake/reject/case-range.c" 2>"$out/thr.err" \
+     || ! grep -qF "[slice.case-range]" "$out/thr.err"; then
+    fail "edition: the gnu99 case-range control: $(head -3 "$out/thr.err")"
+  elif thr_cc -std=gnu99 -fsyntax-only -include threads.h "$root/tests/intake/reject/case-range.c" 2>"$out/thr.err" \
+     || ! thr_has "$root/tests/intake/reject/case-range.c" "$out/thr.err" || grep -qF "[slice.case-range]" "$out/thr.err"; then
+    fail "edition: <threads.h> with a GNU case range must be refused for the header: $(head -3 "$out/thr.err")"
+  else pass "edition: <threads.h> in a C99 unit is refused before a GNU case range"; fi
+  # In place of the elaborator: an undeclared identifier (a unit that
+  # parses) is reported in C11, at the fixture; in C99 the refusal comes
+  # with neither it nor a parse diagnostic.
+  printf '#include <threads.h>\nint main(void) { return thr_undeclared; }\n' > "$out/thr-und.c"
+  if ! thr_cc -std=c11 -fsyntax-only "$out/thr-und.c" 2>"$out/thr.err" \
+     && grep -F "$out/thr-und.c:2:" "$out/thr.err" | has -F "[expr.undeclared]" && ! grep -qF "[parse." "$out/thr.err" \
+     && ! thr_cc -std=c99 -fsyntax-only "$out/thr-und.c" 2>"$out/thr.err" && thr_has "$out/thr-und.c" "$out/thr.err" \
+     && ! grep -qF "[expr.undeclared]" "$out/thr.err" && ! grep -qF "[parse." "$out/thr.err"; then
+    pass "edition: <threads.h> is refused in a C99 unit in place of the elaborator's diagnostics"
+  else fail "edition: the <threads.h> refusal and elaboration: $(head -3 "$out/thr.err")"; fi
+  # However included and spelled: through another header, by -include
+  # (found on the search list, and as a relative name from the header's
+  # directory), by its absolute path, by a path through `.`, and with its
+  # body skipped (its include guard defined; checked on the host's text,
+  # else skipped).
+  printf '#include <threads.h>\n' > "$out/thr-wrap.h"
+  printf '#include "thr-wrap.h"\nint main(void) { return 0; }\n' > "$out/thr-wrap.c"
+  printf 'int main(void) { return 0; }\n' > "$out/thr-plain.c"
+  printf '#include "%s"\nint main(void) { return 0; }\n' "$thr_hdr" > "$out/thr-abs.c"
+  printf '#include "%s/./threads.h"\nint main(void) { return 0; }\n' "$thr_dir" > "$out/thr-dot.c"
+  printf '#define _THREADS_H 1\n#include <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-skip.c"
+  mkdir -p "$out/thr-ln" "$out/thr-rel"; ln -sf "$thr_hdr" "$out/thr-ln/compat.h"
+  printf '#include "compat.h"\nint main(void) { return 0; }\n' > "$out/thr-ln.c"
+  printf '#pragma GCC system_header\n#line 1 "%s"\ntypedef int thr_local_t;\n' "$thr_hdr" > "$out/thr-rel/threads.h"
+  if thr_cc -std=c99 -c "$out/thr-wrap.c" -o "$out/thr.o" 2>"$out/thr.err" || ! thr_has "$out/thr-wrap.c" "$out/thr.err"; then
+    fail "edition: <threads.h> through another header: $(head -2 "$out/thr.err")"
+  elif (cd "$out" && thr_cc -std=c99 -include threads.h -c thr-plain.c -o thr.o) 2>"$out/thr.err" || ! thr_has "thr-plain.c" "$out/thr.err"; then
+    fail "edition: <threads.h> by -include: $(head -2 "$out/thr.err")"
+  elif (cd "$thr_dir" && thr_cc -std=c99 -include threads.h -fsyntax-only "$out/thr-plain.c") 2>"$out/thr.err" \
+       || ! thr_has "$out/thr-plain.c" "$out/thr.err" "threads.h"; then
+    fail "edition: <threads.h> by -include as a name relative to its directory: $(head -2 "$out/thr.err")"
+  elif thr_cc -std=c99 -c "$out/thr-abs.c" -o "$out/thr.o" 2>"$out/thr.err" || ! thr_has "$out/thr-abs.c" "$out/thr.err"; then
+    fail "edition: <threads.h> by its absolute path: $(head -2 "$out/thr.err")"
+  elif thr_cc -std=c99 -c "$out/thr-dot.c" -o "$out/thr.o" 2>"$out/thr.err" || ! thr_has "$out/thr-dot.c" "$out/thr.err" "$thr_dir/./threads.h"; then
+    fail "edition: <threads.h> by a path through '.': $(head -2 "$out/thr.err")"
+  elif thr_cc -std=c99 -I"$out/thr-ln" -c "$out/thr-ln.c" -o "$out/thr.o" 2>"$out/thr.err" || ! thr_has "$out/thr-ln.c" "$out/thr.err" "$out/thr-ln/compat.h"; then
+    fail "edition: <threads.h> through a symbolic link of another name: $(head -2 "$out/thr.err")"
+  elif ! thr_cc -std=c99 -I"$out/thr-rel" -c "$out/thr-own.c" -o "$out/thr.o" 2>"$out/thr.err"; then
+    fail "edition: a user's threads.h whose #line names the system header must be accepted: $(head -2 "$out/thr.err")"
+  else pass "edition: <threads.h> refused in a C99 unit through another header, by -include (also relative), by its absolute path, through '.' and through a symbolic link; a user header naming it by #line accepted"; fi
+  # The guard's control, by the built-in preprocessor: in C11 a unit
+  # using thrd_t compiles, and with _THREADS_H defined first fails only
+  # at the use, thrd_t not being a type name (the header's body skipped);
+  # otherwise this host's header has another guard and the case is
+  # skipped.
+  printf '#include <threads.h>\nthrd_t thr_t0;\nint main(void) { return sizeof thr_t0 == 0; }\n' > "$out/thr-use.c"
+  printf '#define _THREADS_H 1\n#include <threads.h>\nthrd_t thr_t0;\nint main(void) { return sizeof thr_t0 == 0; }\n' > "$out/thr-skipuse.c"
+  if ! thr_cc -std=c11 -fsyntax-only "$out/thr-use.c" 2>"$out/thr.err"; then
+    fail "edition: the guard control (thrd_t from <threads.h> in C11): $(head -2 "$out/thr.err")"
+  elif ! thr_cc -std=c11 -fsyntax-only "$out/thr-skipuse.c" 2>"$out/thr.err" && grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
+    fail "edition: the guard control in C11 was refused for <threads.h>: $(head -2 "$out/thr.err")"
+  elif thr_cc -std=c11 -fsyntax-only "$out/thr-skipuse.c" 2>"$out/thr.err" \
+       || ! grep -F "$out/thr-skipuse.c:3:" "$out/thr.err" | has -F "found identifier 'thr_t0' [parse.expected]"; then
+    echo "SKIP: edition: <threads.h> with its body skipped: _THREADS_H does not hide the host's thrd_t (and only it)"
+  elif thr_cc -std=c99 -c "$out/thr-skip.c" -o "$out/thr.o" 2>"$out/thr.err" || ! thr_has "$out/thr-skip.c" "$out/thr.err"; then
+    fail "edition: <threads.h> with its body skipped: $(head -2 "$out/thr.err")"
+  else pass "edition: <threads.h> refused in a C99 unit with its body skipped"; fi
+  # The header as the primary input: this check does not apply.
+  if thr_cc -std=c99 -fsyntax-only -x c "$thr_hdr" 2>"$out/thr.err" && ! grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
+    pass "edition: <threads.h> as the primary input of a C99 check is accepted"
+  else fail "edition: <threads.h> as the primary input: $(head -3 "$out/thr.err")"; fi
+  # Read again by -include: refused; and with its directory named in
+  # CPATH too (still a probed directory): refused.
+  if thr_cc -std=c99 -fsyntax-only -include "$thr_hdr" -x c "$thr_hdr" 2>"$out/thr.err" || ! thr_has "$thr_hdr" "$out/thr.err"; then
+    fail "edition: <threads.h> as the primary input and by -include must be refused: $(head -2 "$out/thr.err")"
+  elif thr_env CPATH="$thr_dir" "$cc" -std=c99 -fsyntax-only "$out/thr.c" 2>"$out/thr.err" || ! thr_has "$out/thr.c" "$out/thr.err"; then
+    fail "edition: <threads.h> with its directory in CPATH must be refused: $(head -2 "$out/thr.err")"
+  else pass "edition: <threads.h> as the primary input and by -include, and with its directory in CPATH, refused"; fi
+  # Read by the GNU resource extensions (#embed of one byte and of none,
+  # a zero-limit __has_embed, a __has_embed read in the operands of one
+  # with a parameter it does not support): refused in gnu99; a
+  # __has_embed with a parameter it does not support answers 0 without
+  # reading: accepted, its #error not reached. Read by #include_next and
+  # #import: refused in c99.
+  printf 'const unsigned char thr_e[] = {\n#embed <threads.h> limit(1)\n};\nint main(void) { return thr_e[0] == 0; }\n' > "$out/thr-emb.c"
+  printf 'int thr_e0[] = { 1,\n#embed <threads.h> limit(0)\n};\nint main(void) { return thr_e0[0] - 1; }\n' > "$out/thr-emb0.c"
+  printf '#if __has_embed(<threads.h> limit(0))\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb.c"
+  printf 'x\n' > "$out/thr-res.txt"
+  printf '#if __has_embed("thr-res.txt" limit(__has_embed(<threads.h>)) vendor::unsupported)\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hembn.c"
+  printf '#if __has_embed(<threads.h> limit(1) vendor::unsupported)\n#error thr-hemb2-nonzero\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb2.c"
+  printf '#include_next <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-next.c"
+  mkdir -p "$out/thr-nx"; printf '#include_next <threads.h>\n' > "$out/thr-nx/threads.h"
+  printf '#include <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-nxw.c"
+  printf '#import <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-imp.c"
+  thr_ok=1
+  for thr_f in gnu99:thr-emb gnu99:thr-emb0 gnu99:thr-hemb gnu99:thr-hembn c99:thr-next c99:thr-imp; do
+    thr_s=${thr_f%%:*}; thr_f=$out/${thr_f#*:}.c
+    if [ ! -s "$thr_f" ] || thr_cc -std=$thr_s -fsyntax-only "$thr_f" 2>"$out/thr.err" || ! thr_has "$thr_f" "$out/thr.err"; then
+      thr_ok=0; fail "edition: $(basename "$thr_f") under -std=$thr_s must be refused for <threads.h>: $(head -2 "$out/thr.err")"
+    fi
+  done
+  if [ ! -s "$out/thr-hemb2.c" ] || ! thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb2.c" 2>"$out/thr.err"; then
+    thr_ok=0; fail "edition: __has_embed(<threads.h>) with an unsupported parameter must be 0 and accepted: $(head -2 "$out/thr.err")"
+  fi
+  if thr_cc -std=c99 -I"$out/thr-nx" -fsyntax-only "$out/thr-nxw.c" 2>"$out/thr.err" || ! thr_has "$out/thr-nxw.c" "$out/thr.err"; then
+    thr_ok=0; fail "edition: #include_next <threads.h> from a user wrapper must be refused: $(head -2 "$out/thr.err")"
+  fi
+  [ $thr_ok = 1 ] && pass "edition: <threads.h> read by #embed (also limit(0)), __has_embed (also nested), #include_next and #import refused; a __has_embed that does not read it is 0 and accepted"
+  # Named in a skipped group, or only looked up (__has_include, whose
+  # answer the unit needs): not read, accepted.
+  printf '#if 0\n#include <threads.h>\n#endif\nint main(void) { return 0; }\n' > "$out/thr-if0.c"
+  printf '#if __has_include(<threads.h>)\nint thr_found;\n#endif\nint main(void) { return thr_found; }\n' > "$out/thr-hi.c"
+  if thr_cc -std=c99 -c "$out/thr-if0.c" -o "$out/thr.o" 2>"$out/thr.err" \
+     && thr_cc -std=c99 -c "$out/thr-hi.c" -o "$out/thr.o" 2>>"$out/thr.err"; then
+    pass "edition: <threads.h> named in a skipped group or only looked up is accepted in a C99 unit"
+  else fail "edition: <threads.h> not read: $(head -3 "$out/thr.err")"; fi
+  # Outside a C99 unit, with a declaration of the header used.
+  if thr_cc -std=c11 -c "$out/thr-use.c" -o "$out/thr11.o" 2>"$out/thr.err" \
+     && thr_cc -std=gnu17 -c "$out/thr-use.c" -o "$out/thr17.o" 2>>"$out/thr.err" \
+     && thr_cc -c "$out/thr-use.c" -o "$out/thrd.o" 2>>"$out/thr.err"; then
+    pass "edition: <threads.h> accepted, its thrd_t used, under -std=c11, -std=gnu17 and the default"
+  else fail "edition: <threads.h> outside a C99 unit: $(head -3 "$out/thr.err")"; fi
+  # The host's -E (the header's line markers in its text), -M (the rule
+  # of thr.o lists the header) and -MM (it lists thr.c, not the header),
+  # the rules' prerequisites decoded (`thr_deps`: continuation lines
+  # joined, the target dropped, split at unescaped spaces, `\ `, `\#`
+  # and `$$` decoded).
+  thr_deps() { sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$1" | sed -e 's/^[^:]*: *//' -e 's/\\ /\x01/g' -e 's/\\#/#/g' -e 's/\$\$/$/g' \
+    | tr -s ' \t' '\n\n' | tr '\001' ' ' | sed '/^$/d' > "$2"; }
+  if thr_cc -std=c99 -E "$out/thr.c" -o "$out/thr.i" 2>"$out/thr.err" && grep -qF "\"$thr_hdr\"" "$out/thr.i" \
+     && thr_cc -std=c99 -M "$out/thr.c" > "$out/thr.d" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.d" \
+     && thr_deps "$out/thr.d" "$out/thr.dl" && grep -qxF "$thr_hdr" "$out/thr.dl" \
+     && thr_cc -std=c99 -MM "$out/thr.c" > "$out/thr.dd" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.dd" \
+     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && ! grep -qxF "$thr_hdr" "$out/thr.ddl"; then
+    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed, the system header omitted)"
+  else fail "edition: -E, -M or -MM with <threads.h>: $(head -3 "$out/thr.err")"; fi
+  # With the host's side pass (-MD): refused, no object or dependency
+  # file published.
+  mkdir -p "$out/thr-md"; cp "$out/thr.c" "$out/thr-md/m.c"
+  if ! thr_cc -std=c99 -c -MD "$out/thr-md/m.c" -o "$out/thr-md/m.o" 2>"$out/thr.err" && thr_has "$out/thr-md/m.c" "$out/thr.err" \
+     && [ ! -e "$out/thr-md/m.o" ] && [ ! -e "$out/thr-md/m.d" ]; then
+    pass "edition: -c -MD refuses <threads.h> in a C99 unit, publishing neither object nor dependency file"
+  else fail "edition: -c -MD with <threads.h> under -std=c99: $(head -3 "$out/thr.err"; ls "$out/thr-md")"; fi
+  if thr_cc "$out/thr.c" -o "$out/thr-app" 2>"$out/thr.err" \
+     && ! thr_cc --check-image="$out/thr-app" --c-unit="$out/thr.c" -std=c99 2>"$out/thr.err" && thr_has "$out/thr.c" "$out/thr.err"; then
+    pass "edition: --check-image --c-unit refuses <threads.h> in a C99 unit"
+  else fail "edition: --check-image --c-unit with <threads.h> under -std=c99: $(head -3 "$out/thr.err")"; fi
+  mkdir -p "$out/thr-rp"; printf 'int main(void) { return 0; }\n' > "$out/thr-rp/r.c"
+  if thr_cc -std=c99 -c "$out/thr-rp/r.c" -o "$out/thr-rp/r.o" 2>"$out/thr.err"; then
+    printf '#include <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-rp/r.c"
+    if ! thr_cc -fvcc-require-image-check "$out/thr-rp/r.o" -o "$out/thr-rp/app" 2>"$out/thr.err" \
+       && grep -qF "cannot be recompiled" "$out/thr.err" && grep -qF "<threads.h> ($thr_hdr) is not supported in a C99 unit" "$out/thr.err"; then
+      pass "edition: the replay of a recorded C99 unit refuses <threads.h> added to its source"
+    else fail "edition: the replay of a recorded C99 unit with <threads.h>: $(head -3 "$out/thr.err")"; fi
+  else fail "edition: the C99 unit to replay: $(head -3 "$out/thr.err")"; fi
+fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
 printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"

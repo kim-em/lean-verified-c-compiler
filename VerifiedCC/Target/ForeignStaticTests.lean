@@ -65,7 +65,7 @@ second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun log _ _ ev =>
+        allowed := fun _ log _ _ ev =>
           ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
@@ -135,8 +135,13 @@ theorem announce_source :
   have h0 : mA = (mem1 xBlk).update 0 (xAfter []) := by
     simp only [mA, xAfter]; congr 1
   refine ⟨_, ?_, by simp [Mem.update], cand_x, fun _ _ => .ptr (fun f h => by cases h) cand_x⟩
+  have hbd : Mem.Bounded (mem1 xBlk) (fun _ => 4096) := fun b blk hb => by
+    by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+    · simp [mem1, h] at hb
   refine .alloc (by decide) (fun _ _ h => h) (by rw [alloc_x]; rfl)
-    ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact hcons, rfl⟩⟩ ?_
+    ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact Mem.placement_of_bounded hcons hbd, rfl⟩⟩
+    (by rw [alloc_x]; exact VerifiedCC.C.SemTestsR4.keeps_of_reveal (b := 0) (by simp [mem1]) hcons hbd rfl) ?_
   · intro b' blk' a' hne hb' _
     rw [alloc_x] at hb'
     by_cases h : b' = 0
@@ -167,7 +172,7 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" []] [] [] (.extRet getRet announceOps) := by
   simp [getSpec]
 
 /-- The history counts only calls of `get` with no arguments: not a
@@ -181,7 +186,7 @@ theorem isGetCall_only (sn : Snapshot) :
 /-- So the first call of `get` after other events, a callback's return
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
-    (getSpec.contract "get").allowed
+    (getSpec.contract "get").allowed .c17
       [.extCall "put" [], .callIn 0x10 [] [], .retOut none sn, .extCall "get" [.mk 64 1], .extCall "get" []] [] []
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
@@ -191,7 +196,7 @@ theorem announce_after_callback (sn : Snapshot) :
 
 /-- ... and the second is not. -/
 theorem second_get_unannounced (sn : Snapshot) :
-    (getSpec.contract "get").allowed [.extCall "get" [], .extRet getRet announceOps, .retOut none sn, .extCall "get" []]
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [], .extRet getRet announceOps, .retOut none sn, .extCall "get" []]
       [] [] (.extRet getRet []) := by
   simp only [getSpec, ite_true]
   split
@@ -218,6 +223,7 @@ theorem unannounced_envBad (m : Mem) :
     | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
+    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps] at hc
 
 /-! ### The target side -/
 

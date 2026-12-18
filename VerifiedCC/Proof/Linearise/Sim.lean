@@ -341,8 +341,8 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l c}
     (hck : a.fn.check = true) (hk : KI a.fn.body (lineariseFunc a.fn) a.slots env k (body, term))
     (hsuf : Suffix (lineariseFunc a.fn) (body, term)) (hs : StackR stk stk')
-    (h : Cfg.CallStep instrSem (us.map linearise) E lg (cact a k.scopes) dst f sig args body term stk m l c) :
-    ∃ i s', Rel us i c s' ∧ Lc.CallStep us E lg a k stk' m (.call dst f sig args) l s' := by
+    (h : Cfg.CallStep instrSem (us.map linearise) lg (cact a k.scopes) dst f sig args body term stk m l c) :
+    ∃ i s', Rel us i c s' ∧ Lc.CallStep us lg a k stk' m (.call dst f sig args) l s' := by
   cases h with
   | @internal p vs b blk u sym fn σ m' bs eb h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
     rw [ctx_cact] at h1 h2
@@ -360,10 +360,10 @@ theorem callStep_cfg (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {d
         Cfg.Act.start u (lineariseFunc lf) σ bs := by simp [cact, Cfg.Act.start, Lc.Act.start, Lc.Cont.scopes]
     rw [hc] at hr
     exact ⟨_, _, hr, .internal h1 h2 ⟨_, blk, rfl, h3, h4, h5, h6⟩ h7 h8 h9 (bindParams_iff.1 h10)⟩
-  | @external p vs b blk sym m₁ abis m₂ h1 h2 h3 h4 h5 h6 hx h7 h8 h9 h10 =>
+  | @external p vs b blk sym m₁ abis m₂ h1 h2 h3 h4 h5 h6 hx h8 h9 h10 =>
     rw [ctx_cact] at h1 h2
     rw [decls_linearise] at hx
-    exact ⟨_, _, .wait (.cons (.pending hck hk hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h7 h8 h9 h10⟩
+    exact ⟨_, _, .wait (.cons (.pending hck hk hsuf) hs), .external h1 h2 ⟨p, blk, rfl, h3, h4, h5, h6⟩ hx h8 h9 h10⟩
 
 end VerifiedCC.Compile.Linearise
 
@@ -376,18 +376,18 @@ variable {us : List Lc.Unit} {E : EnvSpec} {B : Lc.Stmt}
 /-- The `Lc` call of an activation is a `Cfg` call of its linearisation. -/
 theorem callStep_lc (hok : ∀ U ∈ us, Lc.Ok U) {a : Lc.Act} {k : Lc.Cont} {dst f sig args body term}
     {stk : List Cfg.Frame} {stk' : List Lc.Frame} {m lg l s'}
-    (h : Lc.CallStep us E lg a k stk' m (.call dst f sig args) l s') :
-    ∃ c, Cfg.CallStep instrSem (us.map linearise) E lg (cact a k.scopes) dst f sig args body term stk m l c := by
+    (h : Lc.CallStep us lg a k stk' m (.call dst f sig args) l s') :
+    ∃ c, Cfg.CallStep instrSem (us.map linearise) lg (cact a k.scopes) dst f sig args body term stk m l c := by
   cases h with
   | internal h1 h2 h3 h4 h5 h6 h7 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     obtain ⟨-, -, hentry, -⟩ := lineariseFunc_spec (check_of_funcIn hok h4)
     rw [← ctx_cact us a k.scopes] at h1 h2
     exact ⟨_, .internal h1 h2 h3a h3b h3c h3d (by rw [funcIn_linearise, h4]; rfl) h5 h6 (bindParams_iff.2 h7) hentry⟩
-  | external h1 h2 h3 hx h4 h5 h6 h7 =>
+  | external h1 h2 h3 hx h5 h6 h7 =>
     obtain ⟨p, blk, rfl, h3a, h3b, h3c, h3d⟩ := h3
     rw [← ctx_cact us a k.scopes] at h1 h2
-    exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h4 h5 h6 h7⟩
+    exact ⟨_, .external h1 h2 h3a h3b h3c h3d (by rw [decls_linearise]; exact hx) h5 h6 h7⟩
 
 theorem not_toAbi_undef {m t m' x} : ¬ Cfg.ToAbi m t .undef m' x := by
   intro h; cases h

@@ -47,7 +47,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
   | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩)))
   | wait stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
-    by_cases hc : ContractOK E log stk (.exit 0 [])
+    by_cases hc : ContractOK L E log stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>
@@ -65,11 +65,13 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
       by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
-      · obtain ⟨m₁, r, hto⟩ := hr
-        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
-        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-        obtain ⟨m₃, hcl⟩ := exposeClosure_exists [v] hm₂.1
-        exact ⟨_, _, .retOut hne hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
+      · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+        · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
+          obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+          obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+          exact ⟨_, _, .retOut hne hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
+        · exact ⟨_, _, .retOutShareUB hne hs.2.1 hr hcl⟩
       · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
   | expr e c k a stk m =>

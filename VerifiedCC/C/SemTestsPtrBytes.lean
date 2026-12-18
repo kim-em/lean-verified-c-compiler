@@ -165,13 +165,13 @@ theorem qm_upd1 (ex : Bool) (n : Nat) :
 /-- `p`'s storage is aligned to 8 in every placement. -/
 theorem p_aligned (m : Mem) (c : Nat → AByte) (hb : m.blocks 1 = some (pBlk c)) : Mem.Aligned m (.blk 1 0) 8 := by
   intro pl hc
-  have h := (hc.1 1 _ hb).1
+  have h := (hc.1.1 1 _ hb).1
   simpa [Mem.locOf, pBlk] using h
 
 /-- `x` is aligned to 4 in every placement. -/
 theorem x_aligned (m : Mem) (ex : Bool) (hb : m.blocks 0 = some (xBlk ex)) : Mem.Aligned m (.blk 0 0) 4 := by
   intro pl hc
-  have h := (hc.1 0 _ hb).1
+  have h := (hc.1.1 0 _ hb).1
   simpa [Mem.locOf, xBlk] using h
 
 /-! ### Generic steps on `p`'s storage -/
@@ -551,7 +551,7 @@ theorem interior_chain :
       (.int (ints := [1, 0, 0, 0])
         (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
           .other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) .nil) rfl)
-    have h := (hc.1 0 _ rfl).1
+    have h := (hc.1.1 0 _ rfl).1
     simp only [Mem.locOf, aBlk] at h ⊢
     omega
 
@@ -571,14 +571,19 @@ theorem pmU_blocks (c : Nat → AByte) (b : BlockId) (blk : Block) (hb : (pm xU 
 theorem consistent_U (c : Nat → AByte) : Mem.Consistent (pm xU c) plU := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun _ hc => by simp [pm] at hc⟩
   · rcases pmU_blocks c b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-      simp [plU, xU, xBlk, pBlk, Mem.addrBound]
+      simp [plU, xU, xBlk, pBlk, Mem.addrBound, Block.Fits]
   · rcases pmU_blocks c b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rcases pmU_blocks c b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp_all [plU, xU, xBlk, pBlk]
 
 /-- `0x1000` is a valid address for `x`. -/
+theorem bounded_U (c : Nat → AByte) : Mem.Bounded (pm xU c) plU := by
+  intro b blk hb
+  rcases pmU_blocks c b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [plU, xU, xBlk, pBlk, Mem.addrBound]
+
 theorem validU (c : Nat → AByte) : Mem.ValidAddr (pm xU c) 0 xU 0x1000 := by
-  refine ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' ha' _ => ?_, plU, consistent_U c, rfl⟩
+  refine ⟨by decide, by decide, by decide, fun b' blk' a' hne hb' ha' _ => ?_, plU,
+    Mem.placement_of_bounded (consistent_U c) (bounded_U c), rfl⟩
   rcases pmU_blocks c b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact absurd rfl hne
   · simp [pBlk] at ha'

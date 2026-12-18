@@ -34,6 +34,7 @@ Rejections have one of these reasons, each with its own message:
 | arrives in a later milestone | `-fpic`, `-fPIC`, `-shared`, `-static-pie`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6); `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection` is the exception, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
+| C23, with C input (*Dialect* below) | `-std=c2x`, `-std=c23`, `-std=gnu2x`, `-std=gnu23`, directly or forwarded (`-Wp,-std=c23`, `-Xpreprocessor -std=c23`) |
 | unknown | any other option: *rejected because it may change semantics* |
 
 The requests for what the compiler already does are accepted: for
@@ -62,11 +63,14 @@ neither (`tests/driver/flags.sh`).
 
 ### The profile
 
-Each unit is compiled under a profile of the choices C17 leaves to the
-implementation that GCC makes selectable by flags (`C.Profile`,
-`Compile.Opts.profile`, set from `Codegen.profile`; docs/C-SEMANTICS.md,
-*Linking*, *The profile of each unit*). The main theorems relate each unit to its
-source semantics under that profile (`Main.srcOf`). Each field has one
+Each unit is compiled under a profile: its edition of C, and the choices
+the standard leaves to the implementation that GCC makes selectable by
+flags (`C.Profile`, `Compile.Opts.profile`, set from `Codegen.profile`;
+docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
+theorems relate each unit to its source semantics under that profile
+(`Main.srcOf`). The edition (`std`) is the one `-std=` selects
+(*Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
+C18 modes and without `-std=`. Each choice field has one
 value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
 compiler meets by refinement: the output is one of the behaviours the
@@ -94,9 +98,11 @@ has no object); it selects no profile field.
 
 `restrict` has no flag: GCC always exploits it, and the semantics
 ignores it (`Restrict.ignored`), which is more defined. The standalone
-check and the replay of a unit record compile under `C.Profile.base`,
-the one profile there is; the unit record will carry the profile once a
-field has a second value.
+check and the replay of a unit record compile under the profile of their
+dialect: the standalone check's `-std=`, and the dialect the unit record
+carries (`CUnit.replayDriverOptions`); the choice fields need no record,
+each having one value. An AST record's profile names the edition too,
+and its check refuses one that is not its dialect's.
 
 The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
 the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
@@ -440,9 +446,15 @@ otherwise `lean-cc` fails listing every problem:
   as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL).
   The driver does not read it: the check starts from the ELF type of the
   image gcc produced (`ET_DYN` or `ET_EXEC`) and decides whether it is a
-  PIE by its marker, `DF_1_PIE` (an `ET_DYN` image without one, a shared
-  object, is refused, and so is a fixed-address `-pie` link, `ET_EXEC`
-  with it, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
+  PIE by its marker, `DF_1_PIE` (an `ET_DYN` image with `PT_INTERP`
+  and without the marker is refused as a PIE missing it; one with
+  neither `PT_INTERP` nor `DF_1_PIE` is a shared object, which this
+  delivery path does not make before PIC PR 6:
+  `-shared` and the linker's spellings of it are refused; the standalone
+  `--check-image` reads an externally linked shared object by
+  docs/design/CODE-MODELS.md, section 10, and docs/TRUST.md, *Shared
+  objects*. A fixed-address `-pie` link, `ET_EXEC` with the marker, is
+  refused, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
   #187's sixth and twenty-eighth reviews). The
   check supports an `ET_DYN` image only as GNU ld links a PIE: with
   `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
@@ -784,12 +796,10 @@ other option of the invocation, or a header gcc's preprocessor alone
 includes (its implicit `stdc-predef.h`) that defines, redefines or
 `#undef`s one of the four macros, is not supported**: the probe sees neither, so lean-cc's macros follow the bare default while gcc's
 preprocessor may not (the coordinator, on #187's twelfth review; #324).
-A known restriction, and a follow-up: the checks of a `-U` operand's
-line (an unterminated comment, a forbidden universal character name)
-take C23's digit separators from the dialect, `-std=c23` or
-`-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x` does
-not lex them, so a contrived operand such as `-U "X 1'a /*"` can be
-judged otherwise than gcc judges it (#187's twenty-ninth review). The
+The checks of a `-U` operand's line (an unterminated comment, a
+forbidden universal character name) can read C23's digit separators
+(`openComment`, `badUcn`), but no C23 mode reaches them: C23 is refused
+with C input (*Dialect*). The
 probe runs once per invocation whose frontend compiles or checks a C
 input given directly without a code-model flag (`Driver.pieLevelOf`):
 not for `-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's
@@ -840,8 +850,77 @@ it, `-fprofile-update=prefer-atomic`, needs profiling, which is refused).
 baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other
 defaults.
 
-**Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
-forms (the frontend decides which it accepts).
+**Dialect.** `-std=` with the C99, C11, C17, C18 and C23 names, their
+GNU forms, and `iso9899:1999`, `iso9899:2011`, `iso9899:2017` and
+`iso9899:2018`. With C input (`.c`, `.i`, `-x c`,
+`-x cpp-output`) the dialect is checked (`cEdition`), and when C source
+is compiled it selects the unit's edition of C (`editionOf`). Preprocessed
+input (`.i`) is checked in the preprocessing modes (`-E`, `-M`, `-MM`),
+where lean-cc checks the dialect and delegates to the host's GCC, which
+skips preprocessing of this input (its output is empty); compiling it is refused as not
+supported yet, when the compile runs (a `-###` dry run prints its plan
+without that refusal, as for any `.i`): `c99`, `gnu99` and `iso9899:1999` are C99;
+`c11`, `c17`, `c18`, `gnu11`, `gnu17`, `gnu18` and `iso9899:2011`,
+`:2017`, `:2018` are C17, and so is no `-std=` (the frontend's default,
+`gnu17`, which the host's preprocessing of C is then given too when no
+dialect is forwarded either, `defaultCStd`: GCC 11's default is GNU17, GCC 15's GNU23). The C23 modes (`c2x`, `c23`, `gnu2x`, `gnu23`) are refused
+with C input, on every path that reads its dialect: compilation, the
+replay of a unit record, `-E`, `-M` and `-MM`, and a dialect forwarded
+through `-Wp,` or `-Xpreprocessor` (which `-E` and `-M` pass to the host's
+preprocessor; a compile of C refuses forwarding). With assembly to
+preprocess (`.S`, `-x assembler-with-cpp`) the dialect is the host
+preprocessor's, and every accepted one is passed on.
+
+**`<threads.h>` in a C99 unit** (decision 70(b)). A C99 unit (`c99`,
+`gnu99`, `iso9899:1999`) whose preprocessing reads a file that is
+`threads.h` in one of the host's system include directories (the probed
+`#include <...>` search list, probed with `CPATH` and `C_INCLUDE_PATH`
+cleared: their directories, which the later search still uses,
+contribute no entries to it, but a directory the probe lists anyway,
+such as `/usr/include` named in `CPATH` too, is still one), by resolved identity, is refused, by compilation, `-fsyntax-only` and every other
+path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
+`<threads.h>` is C11's thread support library (C11 7.26), which C99 does
+not have, so C99 supplies no ISO contract of its functions
+(docs/C-SEMANTICS.md, *Edition-indexed library clauses*). The question
+is asked of the files whose contents the built-in preprocessor read
+while preprocessing the primary input, not counting the initial load of
+that input (with the header as the primary input, `-std=c99
+-fsyntax-only -x c /usr/include/threads.h` does not trigger this check; adding
+`-include /usr/include/threads.h` reads it again, and is), by identity (the resolved
+path, as observed just before and just after the read, a path
+retargeted between the two counting as either file; so through a symbolic link, `.` or
+`..`, or a relative spelling too), however the built-in preprocessor reads it (for example `#include
+<threads.h>`, through another header, `-include`, a path,
+`#include_next`, `#import`; in a GNU dialect also `#embed`, and
+`__has_embed`, whose query attempts the read when it finds the file and
+accepts its parameters, a `limit(0)` included, and answers 0 without a
+read of its own when it rejects a parameter, while a read in the
+evaluation of its operands, a nested `__has_embed`, counts as any other;
+only a read that returns the file's contents counts, so a found but
+unreadable `threads.h` does not trigger this check, a failed `#include`
+being the preprocessor's own error) and whatever
+conditional inclusion keeps of it;
+a header only named in a skipped group, or only looked up
+(`__has_include`), is not read. A file whose identity is that of no
+probed `threads.h` (a user's own `threads.h`, through `-I` or beside
+the source) is not refused, whatever it says of itself (`#pragma GCC
+system_header`, `#line`), and a file whose identity is that of a probed
+one is refused wherever it was found (through `-I` too); compilation refuses
+`-isystem` with C input. The host preprocessor (`--cpp=external`, for
+frontend API callers; lean-cc uses the built-in one) leaves the intake
+no record of the files whose contents it reads, so a C99 unit it would preprocess is refused
+before it runs (`threadsUnknownRefusal`). The refusal comes before the
+refusal of a GNU case range. `-E`, `-M` and `-MM` of C99 input make no
+unit and are the host's, so they do not refuse it. This edition check
+permits the header in a C11 or C17 unit. What the unit then does with it
+is the slice's and the semantics': the driver predefines
+`__STDC_NO_THREADS__` as 1 (C17 6.10.8.3), and an announced thread
+start (`EnvOp.threadStart`, from a successful `thrd_create`) is the
+environment's violation of its contract (`EnvBadOps.threadStart`);
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*,
+restriction 16, gives which executions with another thread are outside
+the supported model, and its exception for a helper thread with no
+observable effect.
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,

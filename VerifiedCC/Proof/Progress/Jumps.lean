@@ -417,13 +417,14 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
   | retIndetUB => trivial
   | retOut => exact JF.recordEv hj _
+  | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
+  | retOutUB | retOutShareUB => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS | asmS0 => simp [SInvAt, GoodSAt, Typed.stmt] at hs
   | asmNext | asmEnter => simp [SInvAt, GoodCAt] at hs
   | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hj
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
-  | retOutUB => trivial
+  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | extRet =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩

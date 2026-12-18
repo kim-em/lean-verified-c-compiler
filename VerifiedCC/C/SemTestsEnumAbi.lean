@@ -333,6 +333,7 @@ theorem extRet_noreturn_enum (m : Mem) :
       (by decide), fun h => ?_⟩
   cases h with
   | extRetNoreturnUB _ hops hv _ => cases hops; exact hno _ _ hv
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 /-- **A function of unit 1 returning its enum 0 to the environment returns
 32 bits** (`Step.retOut`, with unit 1's table); with unit 0's table the
@@ -366,6 +367,7 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snap
   cases h with
   | retOutUB _ _ _ hno => exact hno ⟨_, _, hr⟩
   | retNoreturnUB hn => exact hnr hn
+  | retOutShareUB _ _ _ hno => exact hno ⟨_, _, _, hr, hcl⟩
 
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
 (`CallStep.external`, `take(get())` with unit 1's table): the event is
@@ -379,7 +381,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
-    (hpre : (E.contract sym).pre log [.int 7] m.envView) (hcl : m.ExposeClosure [.int 7] m₂) :
+    (hpre : (E.contract sym).pre (L2e.profile act1.unit).std log [.int 7] m.envView) (hcl : m.ExposeClosure [.int 7] m₂) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7]))
       (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₂.bindExt sym h t knr)) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre
@@ -522,6 +524,7 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
   | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
   | envBad h => exact hns h.1
   | asmBad h => cases h
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ _ _ h] at hc; cases hc
 
 /-! ### Parameters no rule binds (`EnumParams`) -/
 
@@ -1013,11 +1016,15 @@ theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops}
     (hv : ∀ u d body, CallInTarget L m f u d body → EnumParams body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
-  cases h with
-  | callInUB _ ht hc _ _ _ =>
+  have key : ∀ u d body, CallInTarget L m f u d body →
+      DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
+    intro u d body ht hc
     obtain ⟨q, hq, e, he⟩ := hv _ _ _ ht
     simp only [DefCovered, Bool.and_eq_true, List.all_eq_true] at hc
     have := hc.2 q hq
     simp [isEnum, he] at this
+  cases h with
+  | callInUB _ ht hc _ _ _ => exact key _ _ _ ht hc
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact key _ _ _ ht hc
 
 end VerifiedCC.C.SemTestsEnumAbi

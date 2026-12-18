@@ -26,8 +26,7 @@ the rules this file tests, all of them `Cfg`'s own:
   (`retVal`), `retOut_local_exposed` (`Step.retOut`: the value is
   converted while the activation's objects are alive);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
-  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`), `ext_pre_blind`
-  (`CallStep.external`, `Mem.envView`);
+  `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
 * the environment: `idle_needs_contract` (`Step.envIdle`), `idle_forbidden_envBad`
   (`Step.envIdle`: no finite violation);
@@ -154,8 +153,8 @@ theorem alloc_unplaceable_ub (E : EnvSpec) (m : Mem) :
     simp only [act, bodyFn, fn, Func.slotDecl] at hd
     cases hd
     obtain ⟨pl, hpl, -⟩ := hc
-    have := (hpl m.next _ (by simp [Mem.alloc, Mem.update]; rfl)).2.2.1
-    dsimp only at this; simp only [Mem.addrBound] at this; omega
+    have := (hpl m.next _ (by simp [Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+    simp only [Mem.addrBound] at this; omega
 
 /-- `free [0]` ends the lifetime of slot 0's live instance and removes it
 from the live instances. -/
@@ -262,17 +261,17 @@ theorem call_internal_silent (E : EnvSpec) :
 theorem call_external_event :
     Step R [unitG] EnvSpec.any [] (.run [.op (.call none (.direct ⟨"h", false⟩) voidSig [])] (.ret none) callerG [] memGH)
       (some (.extCall "h" [])) (.wait [.pending "h" [] [] none none [] (.ret none) callerG] memGH) := by
-  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) trivial .nil rfl memGH_closed)
+  refine .call (.external (p := .blk 0 0) (b := 0) (vs := []) ?_ rfl rfl rfl rfl rfl (by intro ds hds d hd; simp [unitG] at hds; subst hds; simp at hd; subst hd; intro; rfl) .nil rfl memGH_closed)
   decide
 
 /-- **An external call agrees with the declarations** (`Lc.ExtSigOK`,
 lane E6): `unitG` declares `void h(void)`, so a call of `h` with any other
 signature is no step (it is undefined, `callUB`), as in C (C17 6.2.7p2,
 6.5.2.2p9). -/
-theorem ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
+theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
     (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
     (abis : List VerifiedCC.C.AbiVal) (s' : State) (hs : sig ≠ voidSig) :
-    ¬ CallStep R [unitG] E log a dst f sig args body term stk m (some (.extCall "h" abis)) s' := by
+    ¬ CallStep R [unitG] log a dst f sig args body term stk m (some (.extCall "h" abis)) s' := by
   intro h
   cases h with
   | external _ _ _ _ _ _ hx => exact hs (hx _ (List.mem_map_of_mem (List.mem_singleton_self unitG)) _ (List.mem_singleton_self _) rfl).symm
@@ -282,7 +281,7 @@ goes to `x0`, the caller continues with `x0 = 5`. -/
 theorem extRet_sets_dst (m : Mem) :
     ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some .cint) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
       (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
-  ⟨_, .extRet trivial .nil (.val (.int (s := true) (w := .b32) (v := 5))), by simp [Act.setDst, Temps.set]; rfl⟩
+  ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))), by simp [Act.setDst, Temps.set]; rfl⟩
 
 /-! ### Symbols -/
 
@@ -300,7 +299,7 @@ theorem syms_shared_and_static :
 /-! ### The environment's silent step -/
 
 /-- An environment whose contracts allow no silent divergence. -/
-def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ => False } }
+def noIdle : EnvSpec := { contract := fun _ => { diverge := fun _ _ _ _ => False } }
 
 /-- During an external call, the environment computes silently whatever
 the call's contract says (as the C semantics' `envIdle`). -/
@@ -317,21 +316,6 @@ theorem idle_forbidden_envBad (m : Mem) :
     ¬ Step R [] noIdle [] (.wait [.pending "f" [] [] none none [] (.ret none) caller] m) none .envWrong :=
   fun h => by cases h
 
-
-/-- A precondition that would read the bookkeeping of the C semantics'
-external definitions (`Mem.extDefs`): it holds only once one is bound. -/
-def cfgBoundSpec : EnvSpec := { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
-
-/-- Contracts see the memory without that bookkeeping (`Mem.envView`), as
-in C (`C.CallStep.external`): `cfgBoundSpec`'s precondition never holds,
-whatever the memory, so no call to the environment is made. -/
-theorem ext_pre_blind (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
-    (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
-    (abis : List VerifiedCC.C.AbiVal) (s' : State) :
-    ¬ CallStep R [] cfgBoundSpec log a dst f sig args body term stk m (some (.extCall "f" abis)) s' := by
-  intro h
-  cases h with
-  | external _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 /-! ### `trap` (milestone 4, `__builtin_trap()`) -/
 
