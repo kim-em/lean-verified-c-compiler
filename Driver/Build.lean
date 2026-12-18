@@ -1659,6 +1659,24 @@ def uncheckedFinalLink (o : Options) : Bool :=
     | .ok p => p.linksExecutable o && p.compiledUnits == 0
     | .error _ => false
 
+/-- GNU ld's options that give the link a script of the user's (beside
+`-T` and `--script`, `UnitRecord.linkScripts`): a default script, an MRI
+script, a section-ordering script, each with one dash or two (D1). A
+`-shared` link refuses them. -/
+def sharedScriptOptions : List String :=
+  ["-dT", "--dT", "-default-script", "--default-script", "-c", "-mri-script", "--mri-script",
+   "-section-ordering-file", "--section-ordering-file"]
+
+/-- GNU ld's options that change which functions the library's
+initialiser and finaliser entries name, or the binding
+`-Bsymbolic-functions` gives the library's functions (D1): a `-shared`
+link refuses them (beside every `-Bsymbolic` variant but
+`-Bsymbolic-functions`). -/
+def sharedBindingOptions : List String :=
+  ["-init", "--init", "-fini", "--fini", "-Bno-symbolic", "--Bno-symbolic",
+   "-dynamic-list", "--dynamic-list", "-dynamic-list-data", "--dynamic-list-data",
+   "-dynamic-list-cpp-new", "--dynamic-list-cpp-new", "-dynamic-list-cpp-typeinfo", "--dynamic-list-cpp-typeinfo"]
+
 /-- Why a `-shared` link (`Options.shared`) cannot go ahead, decided
 before anything runs (milestone 6, PIC PR 6b): a shared object is always
 checked, so each option that would put it outside the check's scope is
@@ -1681,8 +1699,8 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
     else if hasDriverFlag items "-nostartfiles" then some (rejectMsg "-nostartfiles" "a checked shared object's CRT objects are the ones gcc links by default (crti.o, crtbeginS.o, crtendS.o, crtn.o), compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
     else if let some w := o.tools.flatten.find? (fun w => w.startsWith "-B" || w.startsWith "--sysroot") then
       some (rejectMsg w "it changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links, and a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10)")
-    else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => ["-dT", "--default-script", "-default-script"].contains n) then
-      some (rejectMsg "-T" "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")
+    else if !(UnitRecord.linkScripts o.items).isEmpty || ld.any (fun n => sharedScriptOptions.contains n) then
+      some (rejectMsg ((ld.find? fun n => sharedScriptOptions.contains n).getD "-T") "a linker script of the link's own can place, add or move the bytes of a checked shared object's CRT objects, which the driver compares with GCC's default link (D1, docs/design/CODE-MODELS.md section 10)")
     else if ld.any (fun n => ["-pie", "--pie", "-pic-executable", "--pic-executable", "-no-pie", "--no-pie"].contains n) then
       some (rejectMsg "-shared" "the linker's -pie, --pic-executable and -no-pie select an executable's kind, which a shared object is not")
     else if hasDriverFlag items "-static" then some (rejectMsg "-static" "a shared object is linked against the shared C library")
@@ -1690,6 +1708,9 @@ def sharedRefusal (o : Options) (records : Bool) : Option String :=
     else if (zKeywords items).contains "norelro" then some (rejectMsg "-z norelro" "a checked shared object's import slots must lie in its PT_GNU_RELRO range")
     else if (effectivePie o.items).isSome then some (rejectMsg "-shared" "-pie and -no-pie select an executable's kind, which a shared object is not")
     else if ld.contains "-Bsymbolic" || ld.contains "--Bsymbolic" then some (rejectMsg "-Bsymbolic" "it also binds the library's data references locally, which the model does not cover (D1, docs/design/CODE-MODELS.md section 10); the driver's own -Bsymbolic-functions binds its calls")
+    else if let some n := ld.find? (fun n => sharedBindingOptions.contains n ||
+        ((n.startsWith "-Bsymbolic" || n.startsWith "--Bsymbolic") && n != "-Bsymbolic-functions" && n != "--Bsymbolic-functions")) then
+      some (rejectMsg n "it changes the binding the driver's -Bsymbolic-functions gives the library's functions, or which functions the library's own calls of them reach (D1, docs/design/CODE-MODELS.md section 10)")
     else if !(o.inputs.any (·.lang == .c) || records) then some "lean-cc: -shared: a link with no C compiled in this invocation and no lean-cc unit record in its inputs: the driver checks the shared objects it links, and has no unit to check this one with; link it with gcc"
     else none
 
@@ -1765,10 +1786,11 @@ def hostOutput (args : Array String) : IO String := do
     die s!"lean-cc: the host gcc failed to answer '{" ".intercalate args.toList}' (exit status {out.exitCode})"
   return out.stdout
 
-/-- The search variables of GCC 11 that change both the CRT objects a link
-selects and the answer of `-print-file-name` (docs/design/CODE-MODELS.md,
-section 10, D1): a `-shared` link with any of them set is refused, and the
-reference lookup clears them. -/
+/-- The search variables of GCC 11 a `-shared` link refuses
+(docs/design/CODE-MODELS.md, section 10, D1), and the reference lookup
+clears: `GCC_EXEC_PREFIX` and `LIBRARY_PATH` change both the CRT objects a
+link selects and the answer of `-print-file-name`; `COMPILER_PATH` changes
+which programs gcc runs (`collect2`, the linker). -/
 def crtSearchVars : List String := ["GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH"]
 
 /-- GCC's CRT objects of a shared object (`gcc -shared`'s startfiles and

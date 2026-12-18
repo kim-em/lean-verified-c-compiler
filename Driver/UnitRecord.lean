@@ -1059,9 +1059,10 @@ def hexValue (cs : List Char) : Nat :=
 
 /-- The rows of GNU ld's map for every input section with an owner
 (`MapRow`), read as `mapNoteRows` reads those of `sectionName`; a row's
-address is the one at column 16, its size the number after it. A row
-that cannot be read with confidence (`mapRowOwner`) is an error. -/
-def mapRows (text : String) : Except String (Array MapRow) := do
+address is the one at column 16, its size the number after it; only the
+rows of the names `keep` holds of are kept. A row that cannot be read
+with confidence (`mapRowOwner`) is an error, kept or not. -/
+def mapRows (text : String) (keep : String → Bool := fun _ => true) : Except String (Array MapRow) := do
   let ls := (text.splitOn "\n").toArray
   let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
   let addressAt16 (l : String) : Bool :=
@@ -1092,6 +1093,7 @@ def mapRows (text : String) : Except String (Array MapRow) := do
       -- A long input name is its line but for the map's one-space indent,
       -- trailing spaces included (#467's eleventh review).
       let name := if !short.isEmpty then short else if i > 0 then (ls[i - 1]!.drop 1).toString else ""
+      unless keep name do continue
       let cs := l.toList
       let addr := hexValue ((cs.drop 18).take 16)
       let size := hexValue (((cs.drop 34).dropWhile (· == ' ')).drop 2 |>.takeWhile hex)
@@ -1109,7 +1111,7 @@ linker script) is read whole, and a long name keeps its trailing spaces
 (`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
 (`mapRowOwner`) is an error, as in `mapOwners`. -/
 def mapNoteRows (text : String) : Except String (Array NoteRow) := do
-  return ((← mapRows text).filter (·.name == sectionName)).map fun r => { owner := r.owner, out := r.out }
+  return (← mapRows text (· == sectionName)).map fun r => { owner := r.owner, out := r.out }
 
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`

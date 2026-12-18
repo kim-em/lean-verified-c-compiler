@@ -623,10 +623,13 @@ else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2"
 # image checked as a shared object. Each library goes to a fresh path,
 # and the time report shows the check ran (shared_ok).
 shd="$out/shared"; mkdir -p "$shd"
+# The driver refuses -shared with the CRT search variables set; the
+# positive fixtures run without them (scc), and each refusal sets one.
+scc() { env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$cc" "$@"; }
 shared_ok() { # NAME OUT ARGS...: lean-cc ARGS -o OUT links a checked shared object
   local name=$1 so=$2; shift 2
   rm -f "$so" "$shd/time.jsonl"
-  if "$cc" "$@" -o "$so" --time-report="$shd/time.jsonl" 2>"$shd/err" \
+  if scc "$@" -o "$so" --time-report="$shd/time.jsonl" 2>"$shd/err" \
      && file -b "$so" | has "shared object" \
      && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl" 2>/dev/null; then
     return 0
@@ -644,7 +647,7 @@ d1run() { # SO: the output of an executable linked against SO
   gcc "$shd/main.c" "$1" -Wl,-rpath,"$(dirname "$1")" -o "$shd/main" 2>>"$shd/err" && "$shd/main"
 }
 if shared_ok "-fPIC -shared" "$shd/libd1a.so" -fPIC -shared "$shd/d1f.c" "$shd/d1g.c"; then
-  if r=$(d1run "$shd/libd1a.so") && [ "$r" = "11 2" ]; then
+  r=; if r=$(d1run "$shd/libd1a.so") && [ "$r" = "11 2" ]; then
     pass "shared: -fPIC -shared of two units links a checked library; its call of its other unit's g binds within it (D1), the executable's g to its own"
   else fail "shared: -fPIC -shared: D1: got '${r:-}', not '11 2'"; fi
 fi
@@ -652,13 +655,13 @@ if shared_ok "-fpic -shared" "$shd/libd1p.so" -fpic -shared "$shd/d1f.c" "$shd/d
   pass "shared: -fpic -shared links a checked library"
 fi
 # -fPIC -c objects, then a separate checked -shared link (their records).
-"$cc" -fPIC -c "$shd/d1f.c" -o "$shd/d1f.o" && "$cc" -fPIC -c "$shd/d1g.c" -o "$shd/d1g.o"
+scc -fPIC -c "$shd/d1f.c" -o "$shd/d1f.o" && scc -fPIC -c "$shd/d1g.c" -o "$shd/d1g.o"
 if shared_ok "separate -shared link" "$shd/libd1b.so" -shared "$shd/d1f.o" "$shd/d1g.o"; then
-  if r=$(d1run "$shd/libd1b.so") && [ "$r" = "11 2" ]; then
+  r=; if r=$(d1run "$shd/libd1b.so") && [ "$r" = "11 2" ]; then
     pass "shared: -fPIC -c objects link into a checked library in a separate -shared link, D1 binding"
   else fail "shared: separate -shared link: D1: got '${r:-}', not '11 2'"; fi
 fi
-if gcc -shared "$shd/d1f.o" "$shd/d1g.o" -o "$shd/libd1c.so" && r=$(d1run "$shd/libd1c.so") && [ "$r" = "12 2" ]; then
+r=; if gcc -shared "$shd/d1f.o" "$shd/d1g.o" -o "$shd/libd1c.so" && r=$(d1run "$shd/libd1c.so") && [ "$r" = "12 2" ]; then
   pass "shared: D1 control: without -Bsymbolic-functions the library's call binds to the executable's g"
 else fail "shared: D1 control: got '${r:-}', not '12 2'"; fi
 # The initialiser boundary (CODE-MODELS section 10, Initialisers): the
@@ -668,10 +671,13 @@ else fail "shared: D1 control: got '${r:-}', not '12 2'"; fi
 # relocates (R_X86_64_RELATIVE), so the call needs the checked library
 # relocated; a call of get after dlopen returns sees the update.
 printf 'static int count;\nstatic int *p = &count;\nint bump(void) { *p = *p + 1; return *p; }\nint get(void) { return *p; }\n' > "$shd/ctr.c"
+printf 'static int count;\nint bump(void) { count = count + 1; return count; }\nint get(void) { return count; }\n' > "$shd/ctr0.c"
+nrel() { readelf -rW "$1" | grep -c R_X86_64_RELATIVE; }
 printf 'int bump(void);\n__attribute__((constructor)) static void init(void) { bump(); }\n' > "$shd/ctor.c"
 printf '#include <dlfcn.h>\n#include <stdio.h>\nint main(int c, char **v) {\n  if (c != 3) return 2;\n  void *h = dlopen(v[1], RTLD_NOW);\n  if (!h) { printf("%%s\\n", dlerror()); return 1; }\n  void *l = dlopen(v[2], RTLD_NOW | RTLD_NOLOAD);\n  if (!l) { printf("%%s\\n", dlerror()); return 1; }\n  int (*get)(void) = (int (*)(void))dlsym(l, "get");\n  if (!get) { printf("%%s\\n", dlerror()); return 1; }\n  printf("%%d\\n", get());\n  return 0;\n}\n' > "$shd/host.c"
-if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c"; then
-  if readelf -rW "$shd/libctr.so" | has R_X86_64_RELATIVE \
+if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c" \
+   && shared_ok "initialiser fixture, control" "$shd/libctr0.so" -fPIC -shared "$shd/ctr0.c"; then
+  r=; if [ "$(nrel "$shd/libctr.so")" -eq $(( $(nrel "$shd/libctr0.so") + 1 )) ] \
      && gcc -fPIC -shared "$shd/ctor.c" "$shd/libctr.so" -Wl,-rpath,"$shd" -o "$shd/libctor.so" \
      && gcc "$shd/host.c" -o "$shd/host" -ldl \
      && r=$("$shd/host" "$shd/libctor.so" "$shd/libctr.so") && [ "$r" = "1" ]; then
@@ -687,7 +693,7 @@ rm -f "$shd/libunused.a"; ar rcs "$shd/libunused.a" "$shd/d1g.o"
 shref() { # NAME EXPECTED ARGS...
   local name=$1 want=$2; shift 2
   rm -f "$shd/r.so"
-  if ! "$cc" "$@" -o "$shd/r.so" 2>"$shd/err" && has -F -- "$want" < "$shd/err" && [ ! -e "$shd/r.so" ]; then
+  if ! scc "$@" -o "$shd/r.so" 2>"$shd/err" && has -F -- "$want" < "$shd/err" && [ ! -e "$shd/r.so" ]; then
     pass "shared: refused: $name"
   else fail "shared: $name: $(head -3 "$shd/err")"; fi
 }
@@ -695,12 +701,17 @@ shref "a -fPIE unit" "was not compiled as PIC" -fPIE -shared "$shd/d1g.c"
 shref "a -fno-pie unit" "was not compiled as PIC" -fno-pie -shared "$shd/d1g.c"
 shref "a -fPIE object" "was not compiled as PIC" -shared "$shd/d1pie.o"
 shref "a non-PIC object" "was not compiled as PIC" -shared "$shd/d1nopic.o"
-shref "a foreign object" "link.shared.foreign" -fPIC -shared "$shd/d1g.c" "$shd/foreign.o"
+shref "a foreign object" "link.shared.foreign: the shared object has input sections from '$shd/foreign.o'" -fPIC -shared "$shd/d1g.c" "$shd/foreign.o"
+# One named crti.o, not the host gcc's: compared by real path, not name.
+mkdir -p "$shd/fake" && gcc -fPIC -c -x c - -o "$shd/fake/crti.o" <<<'int fake_crti(void) { return 4; }'
+shref "an object named crti.o that is not GCC's" "input sections from '$shd/fake/crti.o'" -shared "$shd/d1g.o" "$shd/fake/crti.o"
 shref "an archive of which the link takes no member" "included none of the lean-cc units" -shared "$shd/libunused.a"
 shref "units of declarations alone" "no code or data" -fPIC -shared "$shd/decl.c"
 shref "-z lazy" "'-z lazy'" -fPIC -shared -Wl,-z,lazy "$shd/d1g.c"
 shref "-z norelro" "'-z norelro'" -fPIC -shared -Wl,-z,norelro "$shd/d1g.c"
-shref "-Bsymbolic" "D1, docs/design" -fPIC -shared -Wl,-Bsymbolic "$shd/d1g.c"
+shref "-Bsymbolic" "binds the library's data references locally" -fPIC -shared -Wl,-Bsymbolic "$shd/d1g.c"
+shref "-Bno-symbolic" "'-Bno-symbolic' is not supported" -fPIC -shared -Wl,-Bno-symbolic "$shd/d1g.c"
+shref "--dynamic-list" "'--dynamic-list' is not supported" -fPIC -shared -Wl,--dynamic-list="$shd/s.ld" "$shd/d1g.c"
 shref "-nostdlib" "a freestanding link (-nostdlib)" -fPIC -shared -nostdlib "$shd/d1g.c"
 shref "-static" "linked against the shared C library" -fPIC -shared -static "$shd/d1g.c"
 shref "-pie" "select an executable's kind" -fPIC -shared -pie "$shd/d1g.c"
@@ -721,14 +732,16 @@ ld -r "$shd/d1g.o" "$shd/gc.o" -o "$shd/mixed.o" && ld -r "$shd/d1g.o" "$shd/cm.
 shref "a partial link of a lean-cc unit with gcc's code" "the input section .text of '$shd/mixed.o'" -shared "$shd/mixed.o"
 shref "a partial link of a lean-cc unit with a common symbol" "the input section COMMON of '$shd/mixc.o'" -shared "$shd/mixc.o"
 if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
-  if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
+  r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
     pass "shared: a partial link of lean-cc's units alone links into a checked library"
   else fail "shared: partial link of lean-cc units: got '${r:-}', not '11 2'"; fi
 fi
 # An archive member the link takes is checked like an object.
 rm -f "$shd/libd1.a"; ar rcs "$shd/libd1.a" "$shd/d1g.o"
 if shared_ok "an archive member" "$shd/libarch.so" -shared "$shd/d1f.o" "$shd/libd1.a"; then
-  pass "shared: a lean-cc unit taken from an archive links into a checked library"
+  r=; if r=$(d1run "$shd/libarch.so") && [ "$r" = "11 2" ]; then
+    pass "shared: a lean-cc unit taken from an archive links into a checked library"
+  else fail "shared: archive member: got '${r:-}', not '11 2'"; fi
 fi
 # The CRT objects are the host gcc's own, found with no option and no
 # search variable: -B, --sysroot and GCC_EXEC_PREFIX, COMPILER_PATH and
@@ -736,20 +749,40 @@ fi
 mkdir -p "$shd/crt" && cp "$(gcc -print-file-name=crti.o)" "$shd/crt/crti.o"
 shref "a CRT directory given with -B" "it changes which CRT objects" -B "$shd/crt/" -fPIC -shared "$shd/d1g.c"
 shref "--sysroot" "it changes which CRT objects" --sysroot=/ -fPIC -shared "$shd/d1g.c"
-rm -f "$shd/r.so"
-if ! GCC_EXEC_PREFIX="$shd/crt/" "$cc" -fPIC -shared "$shd/d1g.c" -o "$shd/r.so" 2>"$shd/err" \
-   && has -F "the environment sets GCC_EXEC_PREFIX" < "$shd/err" && [ ! -e "$shd/r.so" ]; then
-  pass "shared: refused: GCC_EXEC_PREFIX set"
-else fail "shared: GCC_EXEC_PREFIX: $(head -3 "$shd/err")"; fi
+for v in GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH; do
+  rm -f "$shd/r.so"
+  if ! env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$v=$shd/crt/" "$cc" -fPIC -shared "$shd/d1g.c" -o "$shd/r.so" 2>"$shd/err" \
+     && has -F "the environment sets $v" < "$shd/err" && [ ! -e "$shd/r.so" ]; then
+    pass "shared: refused: $v set"
+  else fail "shared: $v: $(head -3 "$shd/err")"; fi
+done
 shref "-nostartfiles" "'-nostartfiles' is not supported" -fPIC -shared -nostartfiles "$shd/d1g.c"
 printf 'SECTIONS { .text : { *(.text) } } INSERT AFTER .init;\n' > "$shd/s.ld"
 shref "a linker script" "a linker script of the link's own" -fPIC -shared -Wl,-T,"$shd/s.ld" "$shd/d1g.c"
+shref "a default script (--dT)" "'--dT' is not supported" -fPIC -shared -Xlinker --dT -Xlinker "$shd/s.ld" "$shd/d1g.c"
+shref "an MRI script" "'-c' is not supported" -fPIC -shared -Wl,-c,"$shd/s.ld" "$shd/d1g.c"
+shref "a section-ordering script" "'--section-ordering-file' is not supported" -fPIC -shared -Wl,--section-ordering-file="$shd/s.ld" "$shd/d1g.c"
+printf 'INPUT(-lm)\n' > "$shd/extra.ld"
+shref "a linker script as an input" "neither an ELF file nor an archive" -fPIC -shared "$shd/d1g.c" "$shd/extra.ld"
 shref "the linker's -pie" "the linker's -pie" -fPIC -shared -Wl,-pie "$shd/d1g.c"
-# The shared-object check itself refuses an initialiser in our code.
-shref "-init naming a checked function (the image check)" "DT_INIT: its target" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
+shref "-init" "'-init' is not supported" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
+# A refusal of the shared-object check itself, after the link.
+shref "-z nodlopen (the image check)" "DT_FLAGS_1 0x41" -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c"
+# Without the default libraries: checked, and no libc dependency.
+for f in -nodefaultlibs -nolibc; do
+  if shared_ok "$f" "$shd/libnolibc.so" -fPIC -shared "$f" "$shd/d1g.c"; then
+    if readelf -dW "$shd/libnolibc.so" | has -F 'libc.so'; then fail "shared: $f: a libc dependency"
+    else pass "shared: $f links a checked library with no C library dependency"; fi
+  fi
+done
+# The plan -### shows is the checked shared link, with the driver's flags.
+if scc -### -shared "$shd/d1g.o" -o "$shd/x.so" 2>&1 | has -F '"-Wl,-z,now" "-Wl,--emit-relocs" "-shared" "-Wl,-z,relro" "-Wl,-Bsymbolic-functions"'; then
+  pass "shared: -### shows the checked shared link's flags"
+else fail "shared: -###: the plan lacks the shared link's flags"; fi
 # -shared does not change a compile.
-if "$cc" -fPIC -shared -c "$shd/d1g.c" -o "$shd/c.o" 2>"$shd/err" && file -b "$shd/c.o" | has relocatable; then
-  pass "shared: -shared -c compiles an object"
+if scc -fPIC -shared -c "$shd/d1g.c" -o "$shd/c.o" 2>"$shd/err" && file -b "$shd/c.o" | has relocatable \
+   && shared_ok "-shared -c object" "$shd/libc-o.so" -shared "$shd/c.o"; then
+  pass "shared: -shared -c compiles a PIC object, which links into a checked library"
 else fail "shared: -shared -c: $(head -3 "$shd/err")"; fi
 # A foreign strong helper first, under --allow-multiple-definition: the
 # public helper is the foreign body while the unit's alias calls its

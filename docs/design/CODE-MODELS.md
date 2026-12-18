@@ -853,8 +853,10 @@ names another, and that PR may refine, merge or replace them.
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
   in the file). An ordinary shared object has neither: since PIC PR 4a
-  the driver takes `_fini` for one (`CheckImage.sharedEnvRet`), unless
-  `--env-ret` names a label or the image defines `__vcc_env_ret`; that
+  the standalone check takes `_fini` for one (`CheckImage.sharedEnvRet`),
+  unless `--env-ret` names a label or the image defines `__vcc_env_ret`,
+  and the driver's `-shared` (PR 6b) passes `_fini` whatever the image
+  defines; that
   is the checker's executable-style link, while the statement's `.lib`
   link takes a fresh label (`Link.link_lib_envRet`). Dropping the lookup is not
   enough: `Link.link` requires `envRet` to label a foreign `.text`
@@ -981,26 +983,33 @@ names another, and that PR may refine, merge or replace them.
   `-Wl,-init,__dso_handle`, a `DT_INIT` in CRT data, which faults when
   glibc calls it. So each direct tag's address and each slot's target
   must be a callable CRT entry (PR 4b checks only that each is in
-  foreign executable code outside our pieces; the CRT entry and its
-  authentication are PR 6's, with the link map): an `STT_FUNC` symbol's address in an
-  authenticated CRT object's code, in an executable `PT_LOAD`. A
+  foreign executable code outside our pieces). As implemented in PR 6b,
+  the driver checks that each target is in an authenticated CRT
+  object's input section in an executable output section, by the link
+  map, and gets the entry from the link's options rather than from a
+  symbol test: `-init` and `-fini` are refused, so `DT_INIT` and
+  `DT_FINI` are `crti.o`'s `_init` and `_fini`, and the tables are the
+  CRT's own input sections, whose entries the CRT's relocations fix. A
   refusal fixture's target is foreign data. The whole linked CRT
   routine counts, not only its entry: a custom linker script could add
   bytes to the output `.init` without a foreign input, and `_init`
   would fall through them before reaching `crtn.o`. So a `-shared`
-  link with a user linker script is refused in the first slice.
+  link with a user linker script (by option, or as an input that is
+  neither ELF nor an archive) is refused in the first slice.
 
   What the check establishes about the CRT, and what it trusts, are
   kept apart. Foreign code stays opaque (docs/TRUST.md): the model never
-  executes it. PR 6's check, with the link map, is to establish four
+  executes it. PR 6b's check, with the link map, establishes three
   things (PR 4b checks only that each target is foreign executable code
-  outside our pieces). Each included CRT
-  input is the reference file, by its contents. Each initialiser or
-  finaliser target lies in an input section of one of those inputs,
-  by the link map. The map's output ranges agree with the image's
-  sections and segments, as the existing map checks compare. And no
-  other input contributes to the output `.init`, `.fini` or the arrays
-  (no foreign object but the CRT's, no user linker script). It trusts,
+  outside our pieces). Each included CRT input is the reference file,
+  by its real path (not its contents). Each initialiser or finaliser
+  target lies in an input section of one of those inputs, by the link
+  map. And no other input contributes to the output `.init`, `.fini` or
+  the arrays (no foreign object but the CRT's, a file with records
+  exactly its units' pieces, no user linker script). It does not
+  reconcile the map's ranges with the image's sections independently:
+  that the map is right is trusted (docs/TRUST.md, *Shared objects*).
+  It trusts,
   as a linker fact that goes into docs/TRUST.md with PR 6, that GNU ld
   places each input section at the map's address with that input's
   bytes, relocated as its relocations say, so that the linked routine
@@ -1374,10 +1383,13 @@ exception or keeps the old interception rule alive.
   The check confirms the result. Every call from our pieces to a
   function defined in the library lands on its definition, with no
   `R_X86_64_JUMP_SLOT` slot for it; a PLT slot is accepted only for a
-  name the library does not define. The tests get a two-unit library
-  whose units call each other, linked with an executable that defines
-  the same name: the library's calls must reach the library's
-  definition, and the executable's calls its own.
+  name the library does not define. The test (PR 6b) is a two-unit
+  library whose unit `f` calls `g` of the other, linked with an
+  executable that defines another `g`: the library's call must reach
+  the library's `g`, and the executable's call its own, with a control
+  linked without `-Bsymbolic-functions` whose call reaches the
+  executable's. A call of a unit's own definition goes to its local
+  alias whatever the link (PR 3).
   
   D1 fixes the references within the library. Resolution outside it is
   the caller's ordinary ELF lookup, with its scope and version rules:
@@ -1468,23 +1480,29 @@ exception or keeps the old interception rule alive.
   `-print-file-name=crti.o`, so a query with the user's options would
   only compare a replacement with itself. The reference is therefore
   resolved by the host gcc with no user options and with the search
-  environment cleared: `GCC_EXEC_PREFIX`, `COMPILER_PATH` and
-  `LIBRARY_PATH`, which on GCC 11 change both the query's answer and the
-  startfiles the link selects (`gcc -print-file-name=crti.o`, and the
-  same for the rest). In a `-shared` link, the options that change the
+  environment cleared: `GCC_EXEC_PREFIX` and `LIBRARY_PATH`, which on
+  GCC 11 change both the query's answer and the startfiles the link
+  selects (`gcc -print-file-name=crti.o`, and the same for the rest),
+  and `COMPILER_PATH`, which changes the programs gcc runs. In a `-shared` link, the options that change the
   CRT inputs are refused: `-B`, `--sysroot`, `-specs=`, `-nostartfiles`
   and `-nostdlib`, and so is any of those variables set. Each
   included CRT input, by the path in the link map, must then be that
-  reference file, with matching contents. A refusal fixture links a
-  rebuilt lookalike `crti.o` through `-B`, and another through
-  `GCC_EXEC_PREFIX`, each refused. A record
+  reference file (PR 6b compares real paths, not contents; that the
+  file is the host's genuine CRT object is trusted). Refusal fixtures
+  give a CRT directory through `-B`, and through each variable, and
+  name an ordinary object `crti.o` at another path, each refused. A record
   identifies a replayable unit, not the whole object that holds it: a
   partial link (`-r`) can merge a recorded PIC unit with an ordinary GCC
   object into one input. So each object the link includes must be
   covered by its records. Its loaded contents (every allocatable
   section's bytes) must be exactly the pieces of the units it records,
   and its symbols and their storage must be the recorded units', or the
-  object is refused. Bytes alone do not suffice: a GCC unit with only
+  object is refused. PR 6b checks the first by the link map (each
+  nonempty input section the file gives to an allocated output section
+  is exactly its units' pieces, one after another), which also catches
+  a common symbol's storage; it does not inventory the file's symbols,
+  relying on the image's export check for the ones `dlsym` can find
+  (docs/TRUST.md, *Shared objects*). Bytes alone do not suffice: a GCC unit with only
   `int foreign_counter;` under `-fcommon` adds an `SHN_COMMON` symbol
   and no allocatable bytes to an `ld -r` merge. The final link would
   allocate it in `.bss` and could export it outside our pieces. Mixed
@@ -1995,10 +2013,10 @@ Each PR is reported before it starts.
    `checkWith`, that needs the AST record to name the PIC kind too: its
    `config.codegen` gets the code-model kind beside the level, the proof
    identity and the writer take `pic` from it, and the checker replays
-   under it. Tests compile a unit
-   that calls one of its own definitions with `-fPIC -c`, then make a
-   separate checked `-shared` link, and build the same library in one
-   `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
+   under it. Tests compile the D1 two-unit library (`f` calling the
+   other unit's `g`) with `-fPIC -c`, then make a separate checked
+   `-shared` link, and build the same library in one `-fPIC -shared`
+   invocation. Both are checked by their own `-shared` link.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
 
    Status: split in three (#243, #660). **6a, the compile side, is implemented**:

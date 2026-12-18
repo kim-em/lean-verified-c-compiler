@@ -1108,7 +1108,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" main.S f.s -Wl,-omagic -o prog 2>"$out/om.err") && fail "-Wl,-omagic accepted" \
   || { grep -q "unsupported linker option '-omagic'" "$out/om.err" && pass "-Wl,-omagic (-o magic) refused" || fail "-Wl,-omagic: $(head -1 "$out/om.err")"; }
 same_as_gcc "-Wl,--omagic" main.S f.s -Wl,--omagic -o prog
-# Options this host's linker refuses in every link lean-cc allows, or, for
+# Options this host's linker refuses in every executable link lean-cc
+# allows (some are shared-link options, outside lean-cc's -shared profile), or, for
 # -EB (big-endian objects, a change of target), ignores with a warning
 # (binutils 2.42); lean-cc refuses them all. -format is --format for ld
 # 2.41 but -f ormat for 2.42, so it is refused too (--format is accepted).

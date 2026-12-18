@@ -834,7 +834,7 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
 **The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
-an x86-64 executable of the kinds `Target/Elf.lean` lists: an
+an x86-64 ELF image of the kinds `Target/Elf.lean` lists: an
 `ET_EXEC`, static or dynamically linked with eager binding, or a PIE
 read at its link addresses, or a shared object under the checker's
 shared-object profile (*Shared objects* in docs/TRUST.md; no indirect functions;
@@ -842,7 +842,8 @@ thread-local storage only another object's, *Foreign thread-local
 storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
 segment (see `File.rawSections`, `File.tlsErrors`); with its segment's permissions, which grant what its flags ask
-for; the entry point executable;
+for; an executable's entry point executable (a shared object's
+`e_entry` is not read);
 read-only notes and the dynamic linking metadata left out (loader
 metadata, `File.dynMeta`), as is lld's `.relro_padding` under the
 conditions of `File.relroPadding`: the notes and metadata only where
@@ -870,7 +871,8 @@ refused without a checked `main` whatever the flags; a `-nostdlib` link
 of objects with neither, which supply their own `_start`, gets the
 note). A partial
 link (`-r`) makes an object, checked when `lean-cc` links it into an
-executable that meets those rules; a link `lean-cc` does not run (Lake's
+executable that meets those rules, or into a shared object under
+`-shared` (docs/DRIVER.md, *Shared objects*); a link `lean-cc` does not run (Lake's
 own `clang`, say) gets neither, and can be given to the standalone
 check, `lean-cc --check-image=FILE`, afterwards, which accepts the
 configurations docs/DRIVER.md lists (*Checking separate links*,

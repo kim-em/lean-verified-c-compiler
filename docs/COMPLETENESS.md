@@ -228,7 +228,8 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   row per input section, and the reader, which counts the object's
   records once per row, cannot tell those rows from two copies of the
   object, so the image appears to lack copies (#467's eleventh review).
-  Accepted: the driver's own GNU ld links, PIE and non-PIE, with
+  Accepted: the driver's own GNU ld links, PIE and non-PIE and
+  `-shared`, with
   `--gc-sections` and `--emit-relocs`. Links the driver does not make
   (gcc/ld, lld) take the record-based path instead: `--check-image=FILE`
   reads the image's records with no map (docs/DRIVER.md, *Units the link

@@ -119,7 +119,9 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard (ok ["-shared", "-c", "x.c"]).any (·.mode == .compile)
 #guard (ok ["-c", "-shared", "x.c"]).any (·.mode == .compile)
 #guard (ok ["-shared", "-S", "x.c"]).any (·.mode == .assemble)
+#guard (ok ["-S", "-shared", "x.c"]).any (·.mode == .assemble)
 #guard (ok ["-E", "-shared", "x.c"]).any (·.mode == .preprocess)
+#guard (ok ["-shared", "-E", "x.c"]).any (·.mode == .preprocess)
 #guard (msg ["-Wl,-shared", "x.o"]).startsWith "lean-cc: '-Wl,-shared' is not supported: a shared object is linked by the driver's -shared"
 #guard msg ["-static-pie", "x.o"] == "lean-cc: '-static-pie' is not supported: lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
 #guard (msg ["-symbolic", "x.o"]).startsWith "lean-cc: '-symbolic' is not supported: symbolic binding (-symbolic) is not modelled"

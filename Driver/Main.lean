@@ -701,15 +701,32 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     match linkRefusal o false, linkRefusal o true with
     | some e, some _ => die e
     | r0, r1 =>
-      IO.eprintln "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show"
+      IO.eprintln (if o.shared then
+          "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: it is the checked shared link, which the link gets only with records in them"
+        else "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show")
       if let some e := r0 then IO.eprintln s!"lean-cc: note: -###: without records, the link would be refused: {e}"
       if let some e := r1 then IO.eprintln s!"lean-cc: note: -###: with records, the link would be refused: {e}"
   else if let some e := linkRefusal o (!scanned.isEmpty) then die e
   -- The CRT search variables (`crtSearchVars`, D1) under `-shared`.
   if o.shared && finalLink then
+    -- A linker input that is neither an ELF file nor an archive is a
+    -- linker script of the user's (GNU ld reads it as one), refused as
+    -- `-T` is (`sharedScriptOptions`, D1).
+    unless o.dryRun do
+      for i in o.inputs do
+        if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then
+          let head ← try (do
+              let h ← IO.FS.Handle.mk i.path .read
+              h.read 8) catch _ => pure ByteArray.empty
+          let elf := head.size ≥ 4 && head.extract 0 4 == ⟨#[0x7f, 0x45, 0x4c, 0x46]⟩
+          let ar := head == "!<arch>\n".toUTF8 || head == "!<thin>\n".toUTF8
+          unless elf || ar || head.isEmpty do
+            die s!"lean-cc: '{i.path}' is not supported with -shared: it is neither an ELF file nor an archive, so GNU ld would read it as a linker script of the link's own, which can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
     for v in crtSearchVars do
       if (← IO.getEnv v).isSome then
-        die s!"lean-cc: -shared: the environment sets {v}, which changes which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links; a checked shared object's are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10); unset it"
+        let what := if v == "COMPILER_PATH" then "which programs gcc runs, the linker among them"
+          else "which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links"
+        die s!"lean-cc: -shared: the environment sets {v}, which changes {what}; a checked shared object's CRT objects and link are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10); unset it"
   let scannedRecs := scanned
   let units ← IO.mkRef (#[] : Array Compiled)
   -- A partial link (`-r`) of C is an object: no startup code, no C

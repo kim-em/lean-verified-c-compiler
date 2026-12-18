@@ -341,10 +341,12 @@ def sharedProvenanceProblems (f : VerifiedCC.Target.Elf.File) (L : VerifiedCC.Ta
   if !f.isShared then ["the output is not a shared object (ET_DYN without PT_INTERP): an option made the link an executable"] else
   let outSec (r : UnitRecord.MapRow) := r.out.bind fun o => f.sections.find? fun s => s.name == o && s.alloc
   let ours := (L.pieces.filter fun p => !p.foreign && p.base < p.hi).map fun p => (p.base, p.hi)
+  -- Our nonempty pieces are disjoint, so one starts at each base at most.
+  let ends : Std.HashMap Nat Nat := ours.foldl (fun m (b, h) => m.insert b h) {}
   let rec tiles (fuel cur hi : Nat) : Bool := match fuel with
     | 0 => false
-    | fuel + 1 => cur == hi || match ours.find? (·.1 == cur) with
-      | some (_, h) => h ≤ hi && tiles fuel h hi
+    | fuel + 1 => cur == hi || match ends[cur]? with
+      | some h => h ≤ hi && tiles fuel h hi
       | none => false
   let cover := rows.toList.filterMap fun r =>
     if r.size > 0 && recorded r.owner && (outSec r).isSome && !tiles (ours.length + 1) r.addr (r.addr + r.size) then
@@ -368,7 +370,7 @@ def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List
   match VerifiedCC.Target.Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => return [s!"the image cannot be read: {e}"]
   | .ok (f, R) =>
-    match model f R units foreign sharedEnvRet with
+    match modelFast f R units foreign sharedEnvRet with
     | .error _ => return ["the image has no model of our units"]
     | .ok (_, L) => return sharedProvenanceProblems f L rows recorded crt
 

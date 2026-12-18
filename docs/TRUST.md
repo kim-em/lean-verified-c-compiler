@@ -2524,9 +2524,15 @@ refused). The statements cover a shared object as the profile `lib`
 *Executables and shared objects*), for the start only: the caller-owned
 stack buffers that change the transitions after the start are #645's.
 The driver links one with `-shared` (PR 6b; docs/DRIVER.md, *Shared
-objects*), and checks it with this profile and with the checks on its
-link below; `--check-image` checks one linked elsewhere. What the
-checks establish of one, and the facts the statement trusts, are
+objects*), and checks it with this reader and check (the checker's
+shared-object profile) and with the checks on its link below;
+`--check-image` checks one linked elsewhere. Two profiles meet here:
+the check models the image with `Link.link` under its default `exe`
+profile and the placeholder return label `_fini`
+(`CheckImage.sharedEnvRet`), and the statements' `lib` profile asks for
+no return label; `LibLink.link_lib_of_ok` turns the check's successful
+link into the `lib` link, with the same pieces and a fresh label. What
+the checks establish of one, and the facts the statement trusts, are
 recorded here.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
@@ -2719,11 +2725,15 @@ recorded here.
   not hypotheses of the theorems:
   - the return addresses: each call in returns to its own return
     address, in the environment's code outside the image or in foreign
-    code inside it (the authenticated CRT code alone in a library the
-    driver's `-shared` linked; any foreign code the standalone check
-    accepted in one linked elsewhere) (`Open.ForeignRet`), in place of an
+    code inside it (`Open.ForeignRet`, which admits any address of the
+    model's foreign executable ranges, the linker's own bytes and
+    padding among them), in place of an
     executable's return label; the environment enters our units only by
-    such a call, never by a tail jump that keeps a return address of
+    such a call (in a library the driver's `-shared` linked, the only
+    foreign code inside the image that calls in is the authenticated
+    CRT's, below: the rest of it, the linker's bytes, calls nothing; in
+    one linked elsewhere, any foreign code the standalone check
+    accepted may), never by a tail jump that keeps a return address of
     ours (docs/design/CODE-MODELS.md, *Callbacks by tail jump*);
   - the start: the statement's initial state is the library's after
     `ld.so` has relocated it and applied its `PT_GNU_RELRO` protection,
@@ -2772,30 +2782,45 @@ recorded here.
     host gcc names with no option of the invocation and with
     `GCC_EXEC_PREFIX`, `COMPILER_PATH` and `LIBRARY_PATH` cleared
     (`Build.sharedCrtObjects`); `-B`, `--sysroot`, `-nostartfiles`,
-    `-nostdlib`, a linker script of the link's own, and those variables
-    set, are refused, so the link selects its CRT objects as that
-    lookup does;
+    `-nostdlib`, a linker script of the user's (by option, or as an
+    input that is neither ELF nor an archive), and those variables set,
+    are refused, so the link selects its CRT objects as that lookup does;
   - each nonempty input section a file with records gives to an
     allocated output section is exactly its units' pieces in the model,
     one after another: such a file holds no other code or data (a
     partial link with a foreign object, a common symbol alone);
   - the targets of `DT_INIT`, `DT_FINI` and the entries of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` lie in a CRT object's input
-    sections in executable output sections;
+    sections in executable output sections. That they are the entries
+    of the CRT's own functions follows from the link, not this test:
+    `-init` and `-fini` are refused, so `DT_INIT` and `DT_FINI` name
+    `crti.o`'s `_init` and `_fini` (another definition of either name
+    does not link), and the tables are the CRT's input sections (the
+    files with records hold none, by the rule above), whose entries the
+    CRT's relocations fix;
   - the image is a shared object.
   Trusted: that GNU ld's map lists every input section the link placed,
-  with its file, address and size (as for an executable's link,
+  with its file, address and size, consistent with the image's sections
+  (no separate check reconciles the two; as for an executable's link,
   *Checking separate links* in docs/DRIVER.md); that the files the host
-  gcc names are its genuine CRT objects; and that bytes the link adds
+  gcc names are its genuine CRT objects (compared by path, not by
+  contents); that a file with records adds no symbol that matters
+  beyond its pieces (the rule above reads sections, not symbol tables;
+  the export check reads the image's `.dynsym`); and that bytes the link adds
   of its own (the PLT, GOT, dynamic tables, and the data statements of
   a linker script the link loads, such as the C library's `libc.so`)
   are reached by nothing the check accepts but the loader's and the
   CRT's own uses. Every unit is compiled as PIC, and the link has
   `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
-  binding the library's calls of its own functions. These need no
-  trust: the shared-object check itself requires eager binding, the
-  import slots in the `PT_GNU_RELRO` range, and no
-  `R_X86_64_JUMP_SLOT` for a name the library defines (D1, above).
+  binding the library's calls of its own functions; options that would
+  undo the binding (`-Bno-symbolic`, `--dynamic-list`, the other
+  `-Bsymbolic` variants) are refused. The outcome needs no trust in the
+  flags: the shared-object check itself requires eager binding, the
+  import slots in the `PT_GNU_RELRO` range, and no `R_X86_64_JUMP_SLOT`
+  for a name the library's `.dynsym` defines (D1, above), and the byte
+  comparison checks where each modelled call of ours goes. The CRT's
+  own references (`crti.o`'s `__gmon_start__`) are the exception D1
+  states.
 - **Not proved**: `tests/link-image.sh` loads
   checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
   from a separate dependency, our relocated `R_X86_64_RELATIVE` word,
@@ -2925,7 +2950,9 @@ the executable-segment rule.
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
 its inputs: freestanding (`-nostdlib`) or with the host C library, a PIE
-or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding. A partial link (`-r`)
+or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
+every `-shared` link, which is refused instead of linked unchecked
+(docs/DRIVER.md, *Shared objects*). A partial link (`-r`)
 makes an object, not an executable, and is checked when it is linked
 into one. Not checked, and said so on standard error, never silently: a
 static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
@@ -3079,7 +3106,7 @@ fails the link, as does an input the link included (by its map) whose
 record is not in the image (the map read by the columns GNU ld prints;
 a row that cannot be read fails the link). A link that includes none of
 the recorded units, or whose units have no code or data, checks nothing,
-which `-fvcc-require-image-check` refuses. A record's options reach no
+which `-fvcc-require-image-check` refuses, as `-shared` always does. A record's options reach no
 subprocess unless the frontend takes them. What stays trusted is that an object without a record
 (gcc's, or a lean-cc object whose note was removed) is foreign, as
 before. A shared library with a record is refused. A final link for

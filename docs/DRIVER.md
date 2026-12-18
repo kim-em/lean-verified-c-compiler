@@ -338,7 +338,7 @@ while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
 
 **Link.** `-l`, `-L` (joined or separate), `-Wl,…`, `-Xlinker`, `-static`,
-`-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
+`-shared` (*Shared objects*), `-pie`, `-no-pie`, `-rdynamic`, `-s`, `-r`, `-nostdlib`, `-nostartfiles`,
 `-nodefaultlibs`, `-nolibc`, `-static-libgcc`, `-shared-libgcc`, `-T`,
 `-u`, `-z`, `-pthread` (also during preprocessing), `-flto…`,
 `-fuse-ld=`, `-fuse-linker-plugin`. Inputs and these arguments keep their
@@ -354,8 +354,9 @@ operand boundaries. GCC passes the inputs, `-l`, the words of `-Wl,…` and
 the operands of `-Xlinker` in command-line order, and its other link flags
 (`-L`, `-u`, `-z`, `-T`, …) elsewhere; so in `-Wl,-Map,-shared` and in
 `-Wl,-Map -L. -Wl,-shared` the word `-shared` is the map's file name, and
-is accepted. A request for a shared object in any spelling GNU ld reads as
-one is refused: ld takes long options with one dash or two and any
+is accepted. A request to the linker for a shared object, in any
+spelling GNU ld reads as one, is refused (the driver's own `-shared` is
+how one is asked for): ld takes long options with one dash or two and any
 unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
 on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
 numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
@@ -769,7 +770,7 @@ the initialisers' item lengths, so a large tentative array costs no
 memory; PR 21's fifth review). A partial
 link (`-r`) of C produces an object: it gets neither the driver's
 startup code or C library flags nor the check. A later link of that
-object into an executable is checked, from the unit records the object
+object into an executable, or into a shared object under `-shared`, is checked, from the unit records the object
 carries (*Checking separate links*). The link options are read with
 their operands (`Driver.driverLinkArgs`, `Driver.ldArgs`, ld's
 operand-aware table): `-Wl,-Map,-r` is a map named `-r`, not a partial
@@ -812,7 +813,7 @@ say) reads no map, so it gets the user's as asked. The link runs with
 `LC_ALL=C`, and so does `gcc -print-search-dirs` for the pre-scan, as
 the driver reads their output (ld's map, the `libraries:` line); no
 other variable is changed. A link outside the check's
-scope (`-static`, `-z lazy`: noted, or refused under
+scope (`-static`, `-z lazy`, in an executable's link; `-shared` refuses them: noted, or refused under
 `-fvcc-require-image-check`) is not staged (`Driver.stagedLink`), so
 these restrictions do not apply to it (PR 21's eleventh review). A checked link to `/dev/null` is staged in the private scratch
 directory, checked and discarded; one to another existing file that is
@@ -857,50 +858,77 @@ records, *Checking separate links*), and checks it as one
 (`--check-image`'s shared-object profile; docs/TRUST.md, *Shared
 objects*). With `-c`, `-S` or `-E` it changes nothing. The driver adds
 its linker flags: the dynamic link's `-z now` and `--emit-relocs`, then
-`-shared -z relro -Bsymbolic-functions` (`Build.sharedLinkArgs`): eager
-binding and RELRO protect the import slots the check relies on, and
-`-Bsymbolic-functions` binds the library's calls of the functions it
-defines to its own definitions (D1). Every unit must be compiled as PIC
-(`-fpic` or `-fPIC`; a `-fPIE` or non-PIC unit is refused, as its code
-may assume an executable's addresses). What the library is made of is
-checked from the link map (`link.shared.foreign`):
+`-shared -z relro -Bsymbolic-functions` (`Build.sharedLinkArgs`). What
+the check establishes does not rest on the flags alone: it requires
+eager binding and the import slots in the `PT_GNU_RELRO` range, and
+refuses an `R_X86_64_JUMP_SLOT` for a name the library's `.dynsym`
+defines, so a call of ours that `-Bsymbolic-functions` failed to bind
+locally is refused (D1). Every unit must be compiled as PIC (`-fpic` or
+`-fPIC`; a `-fPIE` or non-PIC unit is refused, as its code may assume an
+executable's addresses). What the library is made of is checked from
+the link map (`link.shared.foreign`):
 * every file that gives the image an input section is a file with
   lean-cc unit records or one of GCC's own `crti.o`, `crtbeginS.o`,
-  `crtendS.o` and `crtn.o`, as the host gcc finds them with no option of
+  `crtendS.o` and `crtn.o`, as the host gcc names them with no option of
   the invocation and with `GCC_EXEC_PREFIX`, `COMPILER_PATH` and
   `LIBRARY_PATH` cleared (`Build.sharedCrtObjects`), compared by real
-  path. Any other object (gcc's, assembly, a member of `libgcc.a` or
-  `libc_nonshared.a` the link takes) is refused;
-* each nonempty input section a file with records gives to an allocated
-  output section is exactly its units' pieces, one after another
-  (`CheckImage.sharedProvenanceProblems`): a partial link (`-r`) of a
-  lean-cc unit with another object, or with a common symbol alone, is
-  refused, while one of lean-cc's units alone, with no padding between
-  them, is accepted;
+  path, not by name. Any other object that gives an input section (gcc's,
+  assembly, a member of `libgcc.a` or `libc_nonshared.a` the link takes)
+  is refused;
+* each nonempty input section that a file with records gives to an
+  allocated output section is exactly the pieces of its units in the
+  model, one after another from its first byte to its last
+  (`CheckImage.sharedProvenanceProblems`). So a partial link (`-r`) of a
+  lean-cc unit with code or data of another object, or with a common
+  symbol alone, is refused; one with an object that adds no allocated
+  bytes (a unit of typedefs) is not, as nothing of that object reaches
+  the image. A partial link of lean-cc's units alone, with no padding
+  between them, passes this rule (the other rules of a partial link
+  still apply: *Checking separate links*);
 * the targets of `DT_INIT`, `DT_FINI`, `DT_INIT_ARRAY` and
-  `DT_FINI_ARRAY` are in the CRT objects' code;
+  `DT_FINI_ARRAY` are in a CRT object's input sections in executable
+  output sections. With `-init` and `-fini` refused they are `crti.o`'s
+  `_init` and `_fini` and the CRT's own table entries; the rule is the
+  check of that;
 * the output is a shared object (`ET_DYN` without `PT_INTERP`).
 
 The check has no start symbol, and the environment's return label is
-`_fini` (`CheckImage.sharedEnvRet`, passed whatever the image defines).
-Refused with `-shared`: a partial link (`-r`), `-nostdlib`,
-`-nostartfiles`, `-B` and `--sysroot`, and `GCC_EXEC_PREFIX`,
-`COMPILER_PATH` or `LIBRARY_PATH` set (each changes which CRT objects gcc
-links), a linker script of the link's own (`-T`, `-Wl,-T`, `--script`,
-`-dT`), `-static`, effective lazy binding (the last of the link's
-`-z lazy` and `-z now`, as for an executable, *The link and the
-linked-image check*), `-z norelro`, `-pie` and `-no-pie` and the
-linker's `-pie`, `--pic-executable` and `-no-pie`, the linker's
-`-Bsymbolic` (it also binds data references locally, which the model
-does not cover), a link with no lean-cc unit, one that includes none of
-the units its inputs record (an archive of which it takes no member),
-and one whose units have no code or data (declarations alone): unlike
-an executable's, these get no note but a refusal, and no output. GCC's
-default link adds the shared C library as a dependency; `-nolibc` and
-`-nodefaultlibs` leave it out, and a library that calls none of its
-functions then has none. Under `-###` the plan shown is the checked
-shared link. A link against such a library (the consumer side) is PIC
-PR 6c's; until then a link whose inputs include a shared library with
+`_fini` (`CheckImage.sharedEnvRet`, passed whatever the image defines;
+the standalone `--check-image` takes `__vcc_env_ret` when the image
+defines it).
+Refused with `-shared`, each with no new image published (an earlier
+output of the name is left as it was; *Staging*):
+* what changes which CRT objects or linker gcc uses: `-nostdlib`,
+  `-nostartfiles`, `-B`, `--sysroot`, and `GCC_EXEC_PREFIX`,
+  `COMPILER_PATH` or `LIBRARY_PATH` set (the first and last change
+  which CRT objects gcc links, the second which programs it runs);
+* a linker script of the user's: `-T`, and the linker's `-T`,
+  `--script`, `-dT`/`--dT`/`--default-script`, `-c`/`--mri-script` and
+  `--section-ordering-file`, and a linker input that is neither an ELF
+  file nor an archive (GNU ld reads it as a script). The scripts the
+  link finds itself, as `-lc` finds the C library's `libc.so`, are
+  read;
+* what changes the binding or the initialisers: the linker's
+  `-Bsymbolic` (it also binds data references locally, which the model
+  does not cover) and every other `-Bsymbolic` variant but
+  `-Bsymbolic-functions`, `-Bno-symbolic`, the `--dynamic-list`
+  options, `-init` and `-fini`;
+* a partial link (`-r`), `-static`, effective lazy binding (the last of
+  the link's `-z lazy` and `-z now`, as for an executable, *The link and
+  the linked-image check*), `-z norelro`, `-pie` and `-no-pie` and the
+  linker's `-pie`, `--pic-executable` and `-no-pie`;
+* a link with no lean-cc unit, one that includes none of the units its
+  inputs record (an archive of which it takes no member), and one whose
+  units have no code or data (declarations alone): unlike an
+  executable's, these get no note but a refusal.
+
+GCC's default link passes the C library (`-lc`); whether the library
+keeps a dependency on it is the linker's choice (with `--as-needed`, not
+when it calls none of its functions), and `-nolibc` and `-nodefaultlibs`
+leave the default libraries out. Under `-###` the plan shown is the
+checked shared link, which the link gets only if its inputs have
+records. A link against such a library (the consumer side) is PIC PR
+6c's; until then a link whose inputs include a shared library with
 records is refused, as below. `-fvisibility=` stays refused (#245).
 
 **Diagnostics.** `-W…` (all warning options; an unknown `-Wfoo` is an
@@ -1417,7 +1445,8 @@ check's scope (`linkRefusal o true`: in an executable's link a user's
 `-static` or `-z lazy` gets the note, or the refusal under
 `-fvcc-require-image-check`; under `-shared` both are refused, *Shared
 objects*). A
-link of purely foreign objects is linked as before, with gcc's defaults.
+link of purely foreign objects is linked as before, with gcc's defaults
+(under `-shared` it is refused: *Shared objects*).
 
 **The check after the link** (`Driver/Main.lean`). The linker
 concatenates the notes of exactly the inputs it links, archive members
