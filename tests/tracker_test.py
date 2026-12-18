@@ -384,18 +384,35 @@ def lean_code_(src_):
             out_.append(src_[i_]); i_ += 1
     return "".join(out_)
 slice_code_ = lean_code_(slice_src_)
+LIT_ = r'"(?:[^"\\]|\\.)*"'
+LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
+# A message expression: string literals joined by ++, optionally in
+# parentheses; its value, or None for any other form.
+def str_value_(expr_):
+    e_ = expr_.strip()
+    while e_.startswith("(") and e_.endswith(")"):
+        e_ = e_[1:-1].strip()
+    m_ = re.fullmatch(LITS_, e_)
+    if not m_:
+        return None
+    return "".join(x_[1:-1] for x_ in re.findall(LIT_, e_))
+IDENT_ = r"[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*"
 def emitted_(code_, msg_):
     # The message is the argument of a `reject "code" loc` call: written
-    # there, or the String definition the call names.
-    for m_ in re.finditer(r'reject\s+"' + re.escape(code_) + r'"\s+\S+\s+("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_]*)',
-                          slice_code_):
+    # there (literals joined by ++, possibly parenthesised), or the String
+    # definition the call names, whose whole right-hand side must be such
+    # an expression.
+    arg_re_ = (r'reject\s+"' + re.escape(code_) + r'"\s+(?:\([^()]*\)|' + IDENT_ + r')\s+'
+               r'(\(\s*' + LITS_ + r'\s*\)|' + LITS_ + r'|' + IDENT_ + r'(?![A-Za-z0-9_\'!?.]))')
+    for m_ in re.finditer(arg_re_, slice_code_):
         arg_ = m_.group(1)
-        if arg_.startswith('"'):
-            if arg_ == '"' + msg_ + '"':
+        if arg_.lstrip("(").lstrip().startswith('"'):
+            if str_value_(arg_) == msg_:
                 return True
         else:
-            d_ = re.search(r"def\s+" + re.escape(arg_) + r'\s*:\s*String\s*:=\s*("(?:[^"\\]|\\.)*")', slice_code_)
-            if d_ and d_.group(1) == '"' + msg_ + '"':
+            d_ = re.search(r"(?m)^def\s+" + re.escape(arg_) + r"\s*:\s*String\s*:=(.*?)(?=^\S|\Z)",
+                           slice_code_, re.S)
+            if d_ and str_value_(d_.group(1)) == msg_:
                 return True
     return False
 check("lean_code_: comments blanked, strings with -- kept",
