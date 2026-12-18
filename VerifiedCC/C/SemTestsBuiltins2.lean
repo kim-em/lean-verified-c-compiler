@@ -261,7 +261,7 @@ theorem chk_proj :
         .extCall "__snprintf_chk" [a64 1, a64 2, a32 0, a64 4, a64 5], .extRet none []] =
       [.extCall "memcpy" [a64 1, a64 2, a64 3], .extCall "f" [a64 5], .extCall "snprintf" [a64 1, a64 2, a64 5],
         .extRet none []] := by
-  decide
+  rfl
 
 /-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
 call is defined whatever `memcpy` requires, and its only response is

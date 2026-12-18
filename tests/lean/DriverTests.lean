@@ -1173,6 +1173,62 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
+/-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
+`[slice.placement-attribute]`). -/
+
+/-- The lines and names of the refused placement attributes of `src`,
+lexed as gnu17 (`c23 = false`) or gnu23. -/
+def placementLines (src : String) (c23 : Bool := false) : List (Nat × String) :=
+  let d : LeanCFrontend.Dialect := if c23 then { std := .c23, gnu := true } else .default
+  (PlacementAttr.placementAttrsIn d "test.c" src).map fun (p, n, _) => (p.line, n)
+
+/-- `noinit`, `persistent` and `retain` are found in a GNU group, in any
+spelling, among other attributes, and in a group nested in an argument,
+in source order; in C23, under `gnu::` or `__gnu__::` only. An argument
+or an identifier spelling a name, another attribute, and a C23 entry
+without the `gnu` namespace are not refused. -/
+theorem placement_attrs : True := by
+  run_tac expectEq (placementLines "int x __attribute__((noinit));\nint y __attribute((__persistent__)) = 1;\n__attribute__((unused, retain)) int f(void) { return 0; }") [(1, "noinit"), (2, "persistent"), (3, "retain")]
+  run_tac expectEq (placementLines "int z __attribute__((aligned(sizeof (__typeof__(int __attribute__((noinit))))),\n  retain));") [(1, "noinit"), (2, "retain")]
+  run_tac expectEq (placementLines "int retain(int noinit) { return noinit; }\nint x __attribute__((aligned(sizeof (retain)), section(\".s\"), used));\nint a[2]; int b = a[a[0]];") []
+  run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
+  trivial
+
+/-- A pragma that the parser lifts out of the token stream (one GCC
+ignores wherever it appears) does not hide a group: between the opener's
+tokens, after a comma, or around C23's `::`. -/
+theorem placement_attrs_pragmas : True := by
+  run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__(\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
+  run_tac expectEq (placementLines "int x __attribute__((unused,\n#pragma foo\npersistent)) = 1;") [(3, "persistent")]
+  run_tac expectEq (placementLines "int *\n#pragma bogus\n__attribute__((section(\".bank\"))) x;") [(3, "section")]
+  -- Braces and brackets in an earlier entry's arguments are balanced (a compound literal).
+  run_tac expectEq (placementLines "int x __attribute__((review_unknown(sizeof((int[2]){0})), retain));") [(1, "retain")]
+  run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
+  trivial
+
+/-- After a pointer declarator's `*` (and its qualifiers and other
+groups; after any `*` of several), `section`, `used`, `common`, `nocommon`, `weak`, `alias`,
+`visibility`, `tls_model` and `gnu_inline` are refused too; elsewhere
+the placement scan leaves them to the existing checks on their
+elaborated effects (`[slice.attribute]`, `[slice.global]`,
+`[slice.function]`), and it refuses
+neither `aligned` nor the function hints after `*`. -/
+theorem placement_attrs_pointer : True := by
+  run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]
+  run_tac expectEq (placementLines "int * __attribute__((aligned(sizeof(int[2])))) __attribute__((section(\".bank\"))) a0;\nint * __attribute__(()) __attribute__((section(\".bank\"))) a1;\nint * __attribute__((nocommon)) a;\nint * restrict __attribute__((section(\".b\"))) b;\nint * _Atomic __attribute__((used)) c;\nint * __attribute__((section(\".b\"))) *d;\nint ** __attribute__((section(\".b\"))) e;") [(1, "section"), (2, "section"), (3, "nocommon"), (4, "section"), (5, "used"), (6, "section"), (7, "section")]
+  run_tac expectEq (placementLines "int * __attribute__((weak)) a;\nint *y; int * __attribute__((alias(\"y\"))) b;\nint * __attribute__((visibility(\"hidden\"), tls_model(\"local-exec\"))) c;\ninline int * __attribute__((gnu_inline, noinline, always_inline, noreturn)) d(void);\nint *e __attribute__((weak));") [(1, "weak"), (2, "alias"), (3, "visibility"), (3, "tls_model"), (4, "gnu_inline")]
+  trivial
+
+/-- Inside the arguments of a C23 attribute the parser keeps as tokens
+(not under `gnu`, not `deprecated` or `nodiscard`; GCC ignores an
+unknown vendor attribute with its arguments), nothing is refused, with or without a namespace; inside the parsed
+arguments of a `gnu::` one a nested group is, and an opaque entry after
+`deprecated(...)` hides nothing outside its own arguments. -/
+theorem placement_attrs_opaque_args : True := by
+  run_tac expectEq (placementLines "[[vendor::note(__attribute__((noinit)), [[gnu::retain]])]] int x;\n[[note(__attribute__((retain)))]] int y;" (c23 := true)) []
+  run_tac expectEq (placementLines "[[gnu::aligned(sizeof (int __attribute__((noinit))))]] int x;\n[[deprecated(\"m\"), vendor::n([[gnu::retain]])]] int y;\nint z [[gnu::retain]];" (c23 := true)) [(1, "noinit"), (3, "retain")]
+  trivial
+
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
 def firstPass (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=

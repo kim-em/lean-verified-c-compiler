@@ -967,7 +967,8 @@ its boundary assumes of the other code in the process:
   no function may be called (`CallInTarget` fails: the middle of a
   function, or a static function's address the environment never saw)
   is the environment's violation with any arguments, as before decision
-  50. This is the case "call-in at a non-exported entry; removed by C2
+  50 (for the memory the target is judged in, see `EnvViolation`'s
+  arms, issue #487). This is the case "call-in at a non-exported entry; removed by C2
   via AbiMatch": the trusted `Open.entriesOf` still offers static
   functions as entries, and until `AbiMatch` relates machine call ins
   to C events, this excused violation is how such a call in is matched.
@@ -1045,7 +1046,19 @@ its boundary assumes of the other code in the process:
   units' exported state, or writing output, for ever after the last
   return) has those operations in no trace, so the theorems say nothing
   about them; the behaviour they relate ends at that return
-  (docs/C-SEMANTICS.md, *Restrictions*, 10).
+  (docs/C-SEMANTICS.md, *Restrictions*, 10). The memory those reads
+  start from is constrained, though: the return carries the data memory
+  at the return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), and
+  a return the source witness actually matches (one before the source's
+  trace is cut off, by undefined behaviour or by an environment
+  violation) has a source return whose snapshot
+  satisfies `C.Mem.SnapOK`: every byte of a live shared object is
+  mapped, even one with no value in the source, and agrees with the
+  source's byte wherever `intByte` defines one (#36's snapshot part,
+  decision 61:a). That fixes
+  the bytes at the boundary; later environment activity is in a trace
+  only as the operations of a later event that carries them, and
+  top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`; the closed C semantics boots that form and `int

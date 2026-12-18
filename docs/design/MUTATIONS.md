@@ -6215,6 +6215,17 @@ was run once and killed by its named test.
 | `rf-envresp-decode` | C/Step | EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined | C/SemTestsDeep `env_ret_bad_bool_not_ub` | not measured |
 | `rf-envresp-decode-callin` | C/Step | EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined | C/SemTestsAbiShape `callIn_unread_not_respOK` | not measured |
 
+## A call in's target, judged after its operations (issue #487)
+
+| Mutation | File | Change | Designated test | Also rejected by |
+|---|---|---|---|---|
+| `cv-callin-before` | C/Step | Step.callIn: the target is judged before the operations, so a callback the reads make callable does not start | C/SemTestsCallInVis `callIn_after_reads` | not measured |
+| `cv-callinvol-before` | C/Step | Step.callInVol: the target is judged before the operations, so a callback with volatile parameters the reads make callable does not start | C/SemTestsCallInVis `callInVol_after_ops` | not measured |
+| `cv-callinub-before` | C/Step | Step.callInUB: the target is judged before the operations, so a callback the reads make callable whose parameters cannot be placed is not undefined | C/SemTestsCallInVis `callInUB_after_ops` | not measured |
+| `cv-envviol-target-before` | C/Step | EnvViolation (callIn): the no-target check uses the memory before the operations, so a callback the reads make callable is a violation | C/SemTestsCallInVis `callIn_after_reads_ok` | not measured |
+| `cv-envviol-shape-before` | C/Step | EnvViolation (callIn): in the EnvOps arm, uses the CallInShape before the operations, admitting an ill-shaped call in as a violation | C/SemTestsCallInVis `callIn_after_reads_arity` | not measured |
+| `cv-uncov-target-before` | C/Step | EnvViolation (callInUncovered): in the EnvOps arm, the target is judged before the operations, so an uncovered callee the reads make callable is no violation | C/SemTestsCallInVis `uncovered_after_reads` | not measured |
+
 ## Issue #359: qualification conversions (C17 6.3.2.3p2)
 
 `c-r1-conv-align` and `c-r4-void-round-trip` follow the new premise of
@@ -6234,6 +6245,20 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `snap-retout-internal` | C/Step | Step.retOut: a return into an internal caller may be a return to the environment | C/SemTestsSnap `no_retOut_into_internal` | not measured |
+| `snap-retout-late-convert` | C/Step | Step.retOut: the result is converted after the activation's objects die | C/SemTestsSnap `return_local_addr` | not measured |
+| `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
+| `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |
 
 ## The edition (CHOICE-ORACLE.md section 10, PR 2)
 

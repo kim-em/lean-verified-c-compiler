@@ -714,9 +714,9 @@ theorem asm_idle (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ins : Li
 /-- **Events during a block** (a callback's return) go to the block's
 history, for its contract, and not to an external call below it. -/
 theorem asm_record (ins : List (Option AbiVal)) (k : Cont) (a : Act) (f : String) (args : List AbiVal) (rt : QualType)
-    (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
-    recordEv [.asm addInfo ins [] [] [] k a, .pending f args [] rt e c k' a'] (.retOut none) =
-      [.asm addInfo ins [.retOut none] [] [] k a, .pending f args [] rt e c k' a'] := rfl
+    (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (sn : Snapshot) :
+    recordEv [.asm addInfo ins [] [] [] k a, .pending f args [] rt e c k' a'] (.retOut none sn) =
+      [.asm addInfo ins [.retOut none sn] [] [] k a, .pending f args [] rt e c k' a'] := rfl
 
 /-- A block that may not end the process. -/
 def noExitSpec : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ∀ s ops, ev ≠ .exit s ops } }
@@ -746,7 +746,7 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (
       s' = .envWrong := by
   have hc : ¬ ContractOK L EnvSpec.any log [.asm addInfo [] [] [] [] k a] (.callIn f [] []) := fun h =>
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
-  refine ⟨.envBad ⟨hs, .inr ⟨mem, .nil, .inl hc⟩⟩, fun s' h => ?_⟩
+  refine ⟨.envBad (.inr ⟨mem, .nil, hs, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | envPlaceUB _ h => exact absurd h hc
   | callIn h => exact absurd h hc
@@ -757,14 +757,16 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (
 
 /-- **A callback carries no memory operations**: during a `"memory"`
 block, a callback whose operations write the shared `g` is a violation
-and does not start; the block makes the write in an `asmStep` first. -/
-theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (hs : CallInShape L mem f []) :
+and does not start; the block makes the write in an `asmStep` first.
+The shape rule is judged after the write (issue #487). -/
+theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
+    (hs : ∀ m₁, mem.EnvOps EnvSpec.any.imageArea [.write 48 1] m₁ → CallInShape L m₁ f []) :
     ¬ ContractOK L EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) ∧
     Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1]))
       .envWrong := by
   have hc : ¬ ContractOK L EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
-  exact ⟨hc, .envBad ⟨hs, .inr ⟨_, .write sharedG rfl .nil, .inl hc⟩⟩⟩
+  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, hs _ (.write sharedG rfl .nil), .inl hc⟩)⟩
 
 /-- **An end of the process during a block carries input and output
 only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
@@ -1536,9 +1538,9 @@ theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk 
 
 /-- **The callback's return goes back to the block**: the environment has
 control again with the block pending, the return in its history. -/
-theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r s'}
-    (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r)) s') :
-    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r]) rs ds k a :: stk) m' := by
+theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r sn s'}
+    (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r sn)) s') :
+    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r sn]) rs ds k a :: stk) m' := by
   cases h with
   | retOut => exact ⟨_, rfl⟩
 

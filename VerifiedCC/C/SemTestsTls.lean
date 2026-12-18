@@ -70,8 +70,10 @@ pinned frontend):
   thread (`tls_exit_not_main`), whose instances outlive the return from
   `main` (`main_return_keeps_tls`, also when the return frees an
   automatic object, `main_return_frees_local_keeps_tls`), so that an `atexit` handler reads
-  what `main` left there (`atexit_reads_main_tls`, closed); they must be alive
-  (`tls_exit_needs_alive`);
+  what `main` left there (`atexit_reads_main_tls`, closed), and every
+  return's snapshot holds the low byte of the shared instance of `x`
+  (`main_return_snapshot`, `Mem.SnapOK`, at the open `Step`); they must
+  be alive (`tls_exit_needs_alive`);
 * the environment: a thread start is a contract violation
   (`thread_start_bad`, `thread_start_after_ops_bad`,
   `thread_start_not_permitted`, `thread_start_envWrong`,
@@ -1071,11 +1073,11 @@ the step that returns `main`'s value to the environment (`Step.retOut`;
 `main`'s own blocks, so the `atexit` handlers that `exit` runs (calls
 into the units, with `exit` pending) still read `x`'s instance, holding
 what `main` left in it (here `3`), alive. -/
-theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : Mem)
-    (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r)) (.wait [] m)) :
+theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : Snapshot) (m : Mem)
+    (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r sn)) (.wait [] m)) :
     m.blocks 0 = some xBlk := by
   cases h with
-  | retOut _ hr hc =>
+  | retOut _ hr hc _ =>
     have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
       intro cs es t m₁ r' h'
       cases h' with
@@ -1087,6 +1089,34 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : M
     rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
     | done _ => rfl
+    | step hs _ =>
+      rcases hs with ⟨-, hb, hsh, -⟩
+      simp only [Cont.scopes, Mem.freeAll, mX] at hb
+      split at hb
+      · cases hb; simp [xBlk] at hsh
+      · cases hb
+
+/-- **The snapshot at the return holds the shared byte** (`Mem.SnapOK`,
+#36's snapshot part): returning from `main` with the main thread's
+instance of `x` (at 16) already shared and holding `3`, every return's
+snapshot maps 16, its low byte, to `3`. -/
+theorem main_return_snapshot (E : EnvSpec) (a : Act) (r : Option AbiVal) (sn : Snapshot) (s' : State)
+    (h : Step LT E log (.ret (.int 0) .stop a [] mX) (some (.retOut r sn)) s') : sn 16 = some 3 := by
+  cases h with
+  | retOut _ hr hc hsn =>
+    have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
+      intro cs es t m₁ r' h'
+      cases h' with
+      | void => rfl
+      | val ha => cases ha with
+        | int _ => rfl
+        | enum _ _ h => cases h with
+          | int _ => rfl
+    rw [hm₁ _ _ _ _ _ hr] at hc
+    cases hc with
+    | done _ =>
+      obtain ⟨v, hv, hw⟩ := hsn 16 0 xBlk 16 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+      rw [hv, hw 3 rfl]
     | step hs _ =>
       rcases hs with ⟨-, hb, hsh, -⟩
       simp only [Cont.scopes, Mem.freeAll, mX] at hb
@@ -1111,15 +1141,15 @@ holds an automatic object (block 1, `Cont.endBlock`) frees that object
 (`Mem.freeAll`), and the main thread's instance of `x` (block 0) is
 unchanged, so a read of `x` after the return, as by an `atexit` handler,
 still gives `3`. -/
-theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option AbiVal) (m : Mem)
-    (h : Step LT E log (.ret (.int 0) (.endBlock [1] .stop) a [] mXL) (some (.retOut r)) (.wait [] m)) :
+theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option AbiVal) (sn : Snapshot)
+    (m : Mem) (h : Step LT E log (.ret (.int 0) (.endBlock [1] .stop) a [] mXL) (some (.retOut r sn)) (.wait [] m)) :
     m.blocks 0 = some xBlk ∧ (∃ blk, m.blocks 1 = some blk ∧ blk.alive = false) ∧
       Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) m
         (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
   have hm : m = mXL.free 1 locBlk := by
     cases h with
-    | retOut _ hr hc =>
+    | retOut _ hr hc _ =>
       have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mXL t (.int 0) m₁ r' → m₁ = mXL := by
         intro cs es t m₁ r' h'
         cases h' with
@@ -1209,6 +1239,46 @@ def xBlk7 : Block := Mem.setBytes xBlk 0 bytes7
 /-- The memory after `x = 7;` (the store, `Mem.Store`). -/
 def mH7 : Mem := mH3.update 0 xBlk7
 
+/-- A snapshot for `mH7` at `main`'s return (a witness of `Mem.SnapOK`):
+`x`'s instance, `7, 0, 0, 0` at 16, and nothing elsewhere, in particular
+at 64, `h`'s function block, shared but no object. -/
+def snap7 : Snapshot := fun y => if y = 16 then some 7 else if 17 ≤ y ∧ y < 20 then some 0 else none
+
+/-- **`main` returns to the environment with `x`'s bytes**: the sparse
+`snap7` is the snapshot, `h`'s function block needing no byte. -/
+theorem main_ret_step7 (E : EnvSpec) (log : List Event) :
+    Step LH E log (.ret (.int 0) .stop aMain [] mH7) (some (.retOut (some (.mk 32 0)) snap7)) (.wait [] mH7) := by
+  refine .retOut (s := snap7) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl)) (.done fun b blk _ hb' => ?_) ?_
+  · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
+    split at hb'
+    · cases hb'; rfl
+    · split at hb'
+      · cases hb'; rfl
+      · cases hb'
+  · rintro y b blk base ⟨hb, -, hobj, -, had, hge, hlt⟩
+    simp only [mH7, mH3, Mem.update] at hb
+    split at hb
+    · cases hb
+      simp only [xBlk7, xBlk, Mem.setBytes, Option.some.injEq] at had hlt
+      subst had
+      have : y = 16 ∨ y = 17 ∨ y = 18 ∨ y = 19 := by omega
+      rcases this with rfl | rfl | rfl | rfl <;>
+        exact ⟨_, rfl, fun w hw => by simp [xBlk7, xBlk, Mem.setBytes, bytes7, Mem.intByte] at hw; simp [hw]⟩
+    · split at hb
+      · cases hb; simp [hBlk, vBlk, Block.isObject] at hobj
+      · cases hb
+
+/-- An `exit` whose precondition never holds. -/
+def noExitE : EnvSpec :=
+  { contract := fun f => if f = "exit" then { pre := fun _ _ _ _ => False } else Contract.any }
+
+/-- **With shared memory, a failing `exit` precondition at `main`'s
+return is undefined** (`CStep.mainRetUB`), the snapshot holding `x`'s
+bytes. -/
+theorem main_ret_pre_ub_shared (log : List Event) :
+    CStep LH noExitE (.run (.ret (.int 0) .stop aMain [] mH7) log) none (.run .wrong log) :=
+  .mainRetUB (main_ret_step7 _ _) (by simp [noExitE])
+
 /-- A call `atexit(&h)` and its successful return, `0` (7.22.4.2p3). -/
 def regH : List Event := [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 0)) []]
 
@@ -1218,6 +1288,19 @@ def exitE : EnvSpec :=
   { contract := fun f => if f = "exit" then
       { allowed := fun _ log _ _ ev => ev = .callIn 64 [] [] → regH <:+: log }
     else Contract.any }
+
+/-- The registration is not in a trace with no `atexit` call. -/
+theorem regH_not_exit : ¬ regH <:+: [.extCall "exit" [.mk 32 0]] := fun hi => by
+  have := hi.length_le; simp [regH] at this
+
+/-- The registration is not in a trace whose `atexit` call failed. -/
+theorem regH_not_failed :
+    ¬ regH <:+: [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0]] := by
+  rintro ⟨s, t, h⟩
+  match s, h with
+  | [], h => simp [regH] at h
+  | [_], h => simp [regH] at h
+  | _ :: _ :: s', h => have := congrArg List.length h; simp [regH] at this; omega
 
 /-- The trace after `atexit(h)` returned `0`. -/
 def logH : List Event := regH
@@ -1258,21 +1341,16 @@ theorem atexit_reads_main_tls :
     subst this; cases hx
   refine ⟨.assign (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl hnc
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
-      ?_, .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl)) (.done fun b blk _ hb' => ?_)) trivial,
+      ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0]]) [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0]], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
-      (fun _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) (by decide), fun h => absurd (h rfl) (by decide)⟩
+      (fun _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
+      fun h => absurd (h rfl) regH_not_failed⟩
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
-  · simp only [Cont.scopes, Mem.freeAll, mH7, mH3, Mem.update] at hb'
-    split at hb'
-    · cases hb'; rfl
-    · split at hb'
-      · cases hb'; rfl
-      · cases hb'
   · refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
       (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_) (by simp [WriteClash])
     · simp only [Mem.locOf, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
@@ -1843,7 +1921,7 @@ another thread is indistinguishable from it). -/
 theorem thread_start_callIn_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (fa : Nat)
     (args : List AbiVal) (ha : CallInShape L m fa args) :
     Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
-  .envBad ⟨ha, Or.inl .threadStart⟩
+  .envBad (.inl ⟨ha, .threadStart⟩)
 
 /-- **The refusal rests on the announcement.** A contract for a
 thread-creating function that requires the announcement in its success

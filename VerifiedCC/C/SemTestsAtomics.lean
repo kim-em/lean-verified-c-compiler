@@ -2352,20 +2352,26 @@ theorem callIn_atomic_param (log : List Event) :
   refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_, ?_⟩
-  · rintro ⟨-, hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩⟩
+  · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩)
     · cases hbad
     · exact hnc trivial
-    · exact hnt ⟨_, _, _, ht⟩
-    · simp only [mGs] at hb
+    · cases hops; exact hnt ⟨_, _, _, ht⟩
+    · cases hops
+      simp only [mGs] at hb
       split at hb
-      · cases hb; cases hk; cases hd; cases hops
+      · cases hb; cases hk; cases hd
         exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
       · cases hb
-  · refine ⟨.inr ⟨0, _, _, ht, by decide, rfl⟩, .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩⟩
+  · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩
     rintro ⟨_, _, h⟩
     cases h with
     | cons h _ => cases h
-  · rintro ⟨hn | ⟨u', d', body', h', -, hsh⟩, -⟩
+  · intro hv
+    have hsh : CallInShape LG mGs 64 [.mk 64 1] := by
+      rcases hv with ⟨hsh, -⟩ | ⟨m₁, hops, hsh, -⟩
+      · exact hsh
+      · cases hops; exact hsh
+    rcases hsh with hn | ⟨u', d', body', h', -, hsh⟩
     · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
       cases hsh
@@ -2445,9 +2451,10 @@ def actK : Act :=
   Act.start 0 { fd "k" .external .external (some gMainBody) with type := .mk aIntTy [] false true } gMainBody
 
 theorem retOut_atomic (log : List Event) :
-    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)))) (.wait [] Mem.empty) :=
+    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty) :=
   .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
 /-- An atomic floating type is floating (`isFltTy`), and an `_Atomic
 double` argument is read as a `double` one is, from an SSE value
