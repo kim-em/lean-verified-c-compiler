@@ -4,7 +4,9 @@
 # --check-image replays an image's frozen units from their AST records
 # (--ast-record=), never from source, and, with --certificate=, compares
 # them in the image's order with an image certificate's programs and
-# profiles. The images are freestanding ld links of frozen objects with
+# profiles; and the driver's checked link of frozen objects replays them
+# from the records -fvcc-frozen-record= names (docs/DRIVER.md, *Frozen
+# units*). The --check-image images are freestanding ld links of frozen objects with
 # the startup code of tests/link-image/start.s; the frozen inputs come
 # from vcc-frozen-fixture, standing in for include_c.
 #
@@ -377,6 +379,58 @@ else: sys.exit(1)
 open("app-flip","wb").write(bytes(b))' && chmod +x app-flip || fail "setup: app-flip"
 refused "image: a flipped byte of an initialised object is refused after a successful replay" "ImageError.data" im1.log \
   "$cc" --check-image=app-flip --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
+
+# --- The driver's checked link of frozen objects (docs/DRIVER.md,
+# *Frozen units*): each frozen note the image carries is replayed from its
+# AST record, given with -fvcc-frozen-record=, never from source.
+fr() { local a; for a in "$@"; do printf -- '-fvcc-frozen-record=%s\n' "$a"; done; }
+"$cc" -nostdlib a.o b.o -o lk1 $(fr a.o.vcc.json b.o.vcc.json) > lk1.log 2>&1 && ./lk1 && ! has "was not run" < lk1.log \
+  && pass "driver: a freestanding link of frozen objects is checked, from their AST records, and runs" || fail "driver: freestanding: $(tail -2 lk1.log)"
+refused "driver: a frozen object without its AST record is refused, by name" "the frozen unit src/b.c" lk2.log \
+  "$cc" -nostdlib a.o b.o -o lk2 $(fr a.o.vcc.json)
+has -F "has no AST record among the -fvcc-frozen-record= files" < lk2.log && [ ! -e lk2 ] \
+  && pass "driver: the refusal names the option, and nothing is published" || fail "driver: missing record: $(tail -1 lk2.log)"
+"$cc" -no-pie a.o b.o -o lk3 $(fr a.o.vcc.json b.o.vcc.json) > lk3.log 2>&1 && ./lk3 && ! has "was not run" < lk3.log \
+  && pass "driver: a hosted link of frozen objects is checked" || fail "driver: hosted: $(tail -2 lk3.log)"
+refused "driver: a stale AST record (the unit rebuilt with other code) does not bind the frozen note" "the frozen unit src/b.c" lk4.log \
+  "$cc" -nostdlib a.o b.o -o lk4 $(fr a.o.vcc.json b2.o.vcc.json)
+# Source and frozen units in one link: g from a C source compiled here.
+printf 'int g(int x) { return x * 3 + 1; }\n' > gs.c
+"$cc" -nostdlib a.o gs.c -o lk5 $(fr a.o.vcc.json) > lk5.log 2>&1 && ./lk5 \
+  && pass "driver: a frozen object and a C source compiled here link, checked" || fail "driver: mixed: $(tail -2 lk5.log)"
+"$cc" -nostdlib a.o bw.o -o lk5w $(fr a.o.vcc.json bw.o.vcc.json) > lk5w.log 2>&1 && fail "driver: g(int) against g(unsigned) accepted" \
+  || { has "the C units do not link" < lk5w.log && pass "driver: frozen units whose declarations do not link as C are refused" || fail "driver: C link: $(tail -1 lk5w.log)"; }
+# A frozen unit the link discarded whole is listed by its record, on
+# standard output.
+"$cc" -nostdlib -Wl,--gc-sections a.o e.o bg.o -o lk6 $(fr a.o.vcc.json e.o.vcc.json bg.o.vcc.json) > lk6.out 2> lk6.err \
+  && has "discarded frozen unit src/e.c" < lk6.out && ./lk6 \
+  && pass "driver: a frozen unit the link discarded whole is listed on standard output" || fail "driver: discards: $(tail -2 lk6.err)"
+# A record of a unit the link did not include (an archive member it took
+# no symbol from, say) is not used.
+"$cc" -nostdlib a.o b.o -o lk7 $(fr a.o.vcc.json b.o.vcc.json x.o.vcc.json) > lk7.log 2>&1 \
+  && pass "driver: an AST record of a unit the link does not include is not used" || fail "driver: unused record: $(tail -1 lk7.log)"
+# Two packages, one path each (src/u.c): under distinct manifests their
+# tags differ, and the link is checked; under identical manifests (one
+# package name) the two units have one tag, and the link is refused.
+for d in u1 u2 u3; do mkpkg $d; done
+mkpkg u3 c99
+printf 'int u_one(void) { return 1; }\n' > u1/src/u.c
+printf 'int u_two(void) { return 2; }\n' > u2/src/u.c
+printf 'int u_two(void) { return 2; }\n' > u3/src/u.c
+unit u1 u.c pkg u1.o && unit u2 u.c pkg u2.o && unit u3 u.c pkg u3.o || fail "setup: u1.o, u2.o, u3.o"
+"$cc" -nostdlib a.o b.o u1.o u3.o -o lk8 $(fr a.o.vcc.json b.o.vcc.json u1.o.vcc.json u3.o.vcc.json) > lk8.log 2>&1 \
+  && pass "driver: two packages' units of one path under distinct manifests are checked together" || fail "driver: two packages: $(tail -2 lk8.log)"
+refused "driver: two packages' units of one path under identical manifests (one tag) are refused" "two lean-cc units with the tag" lk9.log \
+  "$cc" -nostdlib a.o b.o u1.o u2.o -o lk9 $(fr a.o.vcc.json b.o.vcc.json u1.o.vcc.json u2.o.vcc.json)
+# The option is of a final link.
+refused "driver: -fvcc-frozen-record= with -c is refused" "only in a final link" lk10.log \
+  "$cc" -c gs.c -o gs.o -fvcc-frozen-record=a.o.vcc.json
+refused "driver: -fvcc-frozen-record= with -r is refused" "only in a final link" lk11.log \
+  "$cc" -r a.o -o lkr.o -fvcc-frozen-record=a.o.vcc.json
+refused "driver: -fvcc-frozen-record= with no file name is refused" "needs a file name" lk12.log \
+  "$cc" -nostdlib a.o b.o -o lk12 -fvcc-frozen-record=
+refused "driver: one unit's AST record given twice is refused" "is given twice" lk13.log \
+  "$cc" -nostdlib a.o b.o -o lk13 $(fr a.o.vcc.json b.o.vcc.json b.o.vcc.json)
 
 echo "image-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]
