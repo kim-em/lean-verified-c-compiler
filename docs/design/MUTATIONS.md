@@ -6147,8 +6147,10 @@ was run once and killed by its named test.
 | Mutation | File | Change | Designated test | Also rejected by |
 |---|---|---|---|---|
 | `cv-callin-before` | C/Step | Step.callIn: the target is judged before the operations, so a callback the reads make callable does not start | C/SemTestsCallInVis `callIn_after_reads` | not measured |
+| `cv-callinvol-before` | C/Step | Step.callInVol: the target is judged before the operations, so a callback with volatile parameters the reads make callable does not start | C/SemTestsCallInVis `callInVol_after_ops` | not measured |
+| `cv-callinub-before` | C/Step | Step.callInUB: the target is judged before the operations, so a callback the reads make callable whose parameters cannot be placed is not undefined | C/SemTestsCallInVis `callInUB_after_ops` | not measured |
 | `cv-envviol-target-before` | C/Step | EnvViolation (callIn): the no-target check uses the memory before the operations, so a callback the reads make callable is a violation | C/SemTestsCallInVis `callIn_after_reads_ok` | not measured |
-| `cv-envviol-shape-before` | C/Step | EnvViolation (callIn): the shape rule is judged before the operations, so an argument the callee the reads reveal does not take is a violation | C/SemTestsCallInVis `callIn_after_reads_arity` | not measured |
+| `cv-envviol-shape-before` | C/Step | EnvViolation (callIn): uses the CallInShape before the operations, admitting an ill-shaped call in as a violation | C/SemTestsCallInVis `callIn_after_reads_arity` | not measured |
 | `cv-uncov-target-before` | C/Step | EnvViolation (callInUncovered): the target is judged before the operations, so an uncovered callee the reads make callable is no violation | C/SemTestsCallInVis `uncovered_after_reads` | not measured |
 
 ## Issue #359: qualification conversions (C17 6.3.2.3p2)

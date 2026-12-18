@@ -8,23 +8,20 @@ import VerifiedCC.Proof.CStep.Mem
 # A call in's target survives the environment's operations (issue #487)
 
 `CallInTarget` reads a function block's liveness, sharing, address and
-kind. The environment's operations (`Mem.EnvOps`) keep each of these for
-every live, shared, revealed block the environment did not allocate
-(`FunKeep`): reads reveal, expose and share (they never clear a flag);
-writes change contents; an allocation takes a fresh block id
-(`MInv.bounded`); and a free needs a block the environment allocated
-(`EnvOps.free`'s `owner = .envHeap`). So a target before the operations
-is a target after them (`callInTarget_envOps`).
+kind. From a memory with `MInv`, the environment's operations
+(`Mem.EnvOps`) keep each of these for every live, shared, revealed block
+the environment did not allocate (`FunKeep`, `funKeep_envOps`): reads
+reveal, expose and share (they never clear a flag); writes change
+contents; an allocation takes a fresh block id (`MInv.bounded`); and a
+free needs a block the environment allocated (`EnvOps.free`'s
+`owner = .envHeap`). So a target before the operations is a target
+after them (`callInTarget_envOps`, `callInTarget_envOps_block`; see
+their premises).
 -/
 
 namespace VerifiedCC.Proof.CStep
 
 open VerifiedCC.C VerifiedCC.C.Mem
-
-/-- `m`, or a memory after the operations `ops` from `m`: for test
-premises that quantify over the memories a call in's rules may read. -/
-abbrev CallInMem (A : Nat → Prop) (m : Mem) (ops : List EnvOp) (m' : Mem) : Prop :=
-  m' = m ∨ EnvOps A m ops m'
 
 /-- Every live, shared, revealed block of `m` that the environment did not
 allocate is a block of `m'` with the same liveness, sharing, address, kind
@@ -138,9 +135,10 @@ theorem callInTarget_envOps {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops 
     funKeep_envOps hops hw b blk hb (hown b blk hb hr) hal hsh ⟨fa, hr⟩
   exact ⟨b, blk', f, hb', hal', hsh', hr'.trans hr, hk'.trans hk, hdef, hv⟩
 
-/-- `callInTarget_envOps` for one block: a live, shared function block at
-`fa` the environment did not allocate, defining a non-variadic function,
-is a target at `fa` after the environment's operations. -/
+/-- `callInTarget_envOps` for one block: from a memory with `MInv`, a
+live, shared function block at `fa` the environment did not allocate,
+defining a non-variadic function, is a target at `fa` after the
+environment's operations. -/
 theorem callInTarget_envOps_block {L : Linked} {A : Nat → Prop} {m m₁ : Mem} {ops : List EnvOp} {fa u : Nat}
     {b : BlockId} {blk : Block} {x : String} {d : LeanCFrontend.Ast.FunctionDecl}
     {body : LeanCFrontend.Ast.FunctionBody} (hops : EnvOps A m ops m₁) (hw : MInv m)

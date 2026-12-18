@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
-import VerifiedCC.Proof.CStep.CallInMono
+import VerifiedCC.C.SemTestsCallInMem
 
 /-!
 # Regression tests of the C semantics: enumerated types at the ABI boundary
@@ -499,29 +499,23 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
 type, is outside the ABI relation's domain** (`DefCovered`): its event is
 `callInUncovered`, the environment's violation (with operations the
 environment keeps), and a `callIn` event at `cb` is impossible, of any
-arguments (`CallInShape`): neither a violation nor a step. `cb`'s block,
-which the environment did not allocate, is the target before and after
-the operations (`callInTarget_envOps_block`, issue #487). -/
-theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops} {b blk}
-    (hw : Proof.CStep.MInv m)
-    (hops : m.EnvOps E.imageArea ops m₁) (hb : m.blocks b = some blk) (ha : blk.alive) (hs : blk.shared)
-    (hf : blk.addr = some f) (hk : blk.kind = .function (some 1) "cb") (ho : blk.owner ≠ .envHeap)
-    (huniq : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' →
+arguments (`CallInShape`): neither a violation nor a step. The target is
+asked for in each memory it is judged in (`CallInMem`, issue #487). -/
+theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops}
+    (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
+    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) :
     EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
       ¬ EnvViolation L2e E log stk m (.callIn f args ops) ∧
       ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops)) s := by
-  have ht : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody := by
-    rintro m' (rfl | h)
-    · exact ⟨b, blk, "cb", hb, ha, hs, hf, hk, rfl, rfl⟩
-    · exact Proof.CStep.callInTarget_envOps_block h hw hb ha hs hf hk ho rfl rfl
-  have hnc : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
+  have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
       DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
     intro m' hm' u d body h
     obtain ⟨rfl, rfl⟩ := huniq m' hm' u d body h
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨_, List.mem_singleton_self _, by decide⟩
-  have hns : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ¬ CallInShape L2e m' f args := by
+  have hns : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L2e m' f args := by
     rintro m' hm' (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' u d body h] at hc; cases hc
@@ -1025,10 +1019,10 @@ no step to undefined behaviour: the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
 and its call in is `callInUncovered`. -/
 theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops}
-    (hv : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
+    (hv : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
-  have key : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
+  have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
     intro m' hm' u d body ht hc
     obtain ⟨q, hq, e, he⟩ := hv m' hm' _ _ _ ht

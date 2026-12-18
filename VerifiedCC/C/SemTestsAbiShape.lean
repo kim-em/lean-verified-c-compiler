@@ -47,10 +47,10 @@ abbrev T : Target := Target.x86_64_linux
 
 variable (log : List Event)
 
-/-- `fa`'s one target in `m` is `u`'s definition `d`, `body`. A call in's
-target is judged in the memory after its operations, or before them when
-they are not permitted (`EnvViolation`, issue #487), so the tests below
-that need one target ask for it in both. -/
+/-- `fa`'s one target in `m` is `u`'s definition `d`, `body`. For the
+memory a call in's target is judged in, see `EnvViolation`'s arms (issue
+#487); the tests below that need one target ask for it in `m` and after
+the operations. -/
 def OneTarget (L : Linked) (m : Mem) (fa u : Nat) (d : FunctionDecl) (body : FunctionBody) : Prop :=
   CallInTarget L m fa u d body ∧ ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
 

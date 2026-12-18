@@ -8,9 +8,10 @@ import VerifiedCC.Proof.CStep.CallInMono
 /-!
 # Tests: a call in's target is judged after its operations (issue #487)
 
-A call in's operations can make its callee callable: a read of a byte
-of a pointer's representation exposes the pointer (`ExposeFrags`), and
-the read's closure shares what is exposed (`ExposeClosure`, `Reachable`).
+A call in's operations can make its callee callable: in this fixture, a
+read of a fragment of a pointer to the callee's live block exposes it
+(see `ExposeFrags`), and the read's closure shares it (see
+`ExposeClosure`, `Reachable`).
 So `Step.callIn`, `Step.callInVol`, `Step.callInUB` judge the target in
 the memory after the operations; for `EnvViolation`'s arms, see
 `EnvViolation`.
@@ -18,11 +19,12 @@ the memory after the operations; for `EnvViolation`'s arms, see
 * **A target before the operations still steps** (`callIn_of_before`,
   `callInVol_of_before`, `callInUB_of_before`; see their premises): a
   target before the operations is one after them
-  (`callInTarget_envOps`).
-* **No operation takes the target away** (`free_callee_envWrong`): the
-  only operation that clears a block's liveness is a free, of a block the
-  environment allocated; the others never clear a flag, change an
-  address or a kind (`CallInMono`).
+  (`callInTarget_envOps`). With a target only after them, the volatile
+  and undefined variants still step (`callInVol_after_ops`,
+  `callInUB_after_ops`).
+* **A free of the callee is the environment's violation**
+  (`free_callee_envWrong`). For what permitted operations keep, and under
+  which premises, see `callInTarget_envOps`.
 * **The callback the reads make callable steps** (`callIn_after_reads`):
   a static function's pointer, its bytes at stride 2 in a shared buffer
   (no whole pointer for the closure to see), read by the environment in
@@ -32,7 +34,7 @@ the memory after the operations; for `EnvViolation`'s arms, see
   (`callIn_after_reads_arity`). Its uncovered variant is the
   environment's violation after the read, not before it
   (`uncovered_after_reads`).
-  Without the read it is the environment's violation
+  Without the read, the `callIn` event is the environment's violation
   (`callIn_no_read_envWrong`).
 -/
 
@@ -68,7 +70,7 @@ theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops u d bod
       (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃) :=
   .callInVol hc (callInTarget_envOps hops hw hown ht) hcov hops hv hvol hb
 
-/-- **The same for `Step.callInUB`.** -/
+/-- **The same for `Step.callInUB`**: the step to `.wrong` is kept. -/
 theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
     (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m f u d body)
@@ -77,6 +79,38 @@ theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops u d body
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong :=
   .callInUB hc (callInTarget_envOps hops hw hown ht) hcov hops hv hno
+
+/-! ### Only after the operations -/
+
+/-- **`Step.callInVol` with a target only after the operations**: a
+callback with volatile parameters whose operations make its callee
+callable (as `callIn_after_reads` for `Step.callIn`) still starts. The
+premises on the target and the operations hold together
+(`after_ops_premises`); the binding premise involves neither, and is met
+as in `SemTestsAtomics.callInVol_atomic_param`. -/
+theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs a' m₃ bs}
+    (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
+    (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m₁ f u d body)
+    (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
+    (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
+    (hvol : hasVolParam body = true) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
+    Step L E log (.wait stk m) (some (.callIn f args ops))
+      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃) :=
+  .callInVol hc ht hcov hops hv hvol hb
+
+/-- **`Step.callInUB` with a target only after the operations**: such a
+callback whose parameters cannot be placed is still undefined. The
+premises on the target and the operations hold together
+(`after_ops_premises`); the binding premise involves neither, and is the
+#309 placement failure (`SemTestsPlacement`). -/
+theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs}
+    (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
+    (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m₁ f u d body)
+    (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
+    (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
+    (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
+    Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong :=
+  .callInUB hc ht hcov hops hv hno
 
 /-! ### The program: `static void f(void) {}` -/
 
@@ -100,9 +134,8 @@ def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := false, born := 0,
     died := none, shared := false, kind := .function (some 0) "f", owner := .unit, volatile := [] }
 /-- A buffer shared with the environment, at 128, holding the bytes of a
-pointer to `f` at stride 2 (a synthetic wait state; the units can copy a
-pointer's bytes one at a time, C17 6.2.6.1p4): no 8 consecutive bytes
-are the whole pointer (`WordReach`). -/
+pointer to `f` at stride 2 (a synthetic wait state; see `ReadOK`): no 8
+consecutive bytes are the whole pointer (see `WordReach`). -/
 def bufBlk : Block :=
   { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0) (j / 2) else .int 0,
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
@@ -337,7 +370,28 @@ theorem uncovered_after_reads :
   · exact no_target_m₀ ⟨u, d, body, ht⟩
   · cases hops; exact no_target_m₀ ⟨u, d, body, ht⟩
 
-/-! ### No operation takes the target away -/
+/-! ### The visibility premises of `callInVol_after_ops` and `callInUB_after_ops` are satisfiable -/
+
+def vIntTy : QualType := .mk (.int .int) { volatile := true } none
+def pV : Param := ⟨{ name := "x", type := vIntTy, align := 4, loc := default }, .mk (.int .int) {} none, false, none⟩
+def vBody : FunctionBody := { params := #[pV], locals := #[], body := .ret none }
+/-- `static void f(volatile int x) {}`, at `f`'s block. -/
+def vDecl : FunctionDecl := { fDecl with type := .mk voidTy [vIntTy] false true, body := some vBody }
+def LV : Linked := { LF with units := [{ unitF with functions := #[vDecl] }] }
+
+/-- **A target only after the operations, of a covered callee with a
+volatile parameter and its argument read**: the premises of
+`callInVol_after_ops` before its binding (`BindParams`, as for any
+callback), and those of `callInUB_after_ops` before its failure to bind. -/
+theorem after_ops_premises : (¬ ∃ u d body, CallInTarget LV m₀ 64 u d body) ∧ m₀.EnvOps EnvSpec.any.imageArea [.read 128 64] m₂ ∧
+    CallInTarget LV m₂ 64 0 vDecl vBody ∧
+    DefCovered LV.target (LV.comps 0) (LV.enums 0) vDecl.type vBody = true ∧ hasVolParam vBody = true ∧
+    ∃ m₃ vs, OfAbiList LV.target (LV.comps 0) (LV.enums 0) m₂
+      (vBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 32 1] m₃ vs :=
+  ⟨no_target_m₀, .read read_shares .nil, ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide, rfl,
+    _, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
+
+/-! ### A free of the callee -/
 
 /-- **A call in whose operations free `f`'s block has only the step to
 `envWrong`**: the environment may free only what it allocated

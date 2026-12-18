@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsVarargs
-import VerifiedCC.Proof.CStep.CallInMono
+import VerifiedCC.C.SemTestsCallInMem
 
 /-!
 # Regression tests of the C semantics: structures and unions as values
@@ -1348,8 +1348,8 @@ The target is asked for in each memory it is judged in (`CallInMem`,
 issue #487). -/
 theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame) {m m₁ : Mem} {f : Nat}
     {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → CallInTarget L2u m' f 1 d body)
-    (huniq : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' →
+    (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2u m' f 1 d body)
+    (huniq : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u' d' body', CallInTarget L2u m' f u' d' body' → u' = 1 ∧ d' = d ∧ body' = body)
     (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) :
     EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops) := by
@@ -1360,7 +1360,7 @@ theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame)
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by simp [hq', abiScalar, CType.nonAtomic]⟩
   refine ⟨.inr ⟨m₁, hops, 1, d, body, ht m₁ (.inr hops), hnc⟩, ?_⟩
-  have key : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ¬ CallInShape L2u m' f args := by
+  have key : ∀ m', CallInMem E.imageArea m ops m' → ¬ CallInShape L2u m' f args := by
     rintro m' hm' (hn | ⟨u', d', body', h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · obtain ⟨rfl, rfl, rfl⟩ := huniq m' hm' u' d' body' h
@@ -1457,7 +1457,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       exact ⟨rfl, rfl, rfl⟩
     · simp [gMem, mem1, h0] at hb
   have hnc : DefCovered L2u.target (L2u.comps 1) (L2u.enums 1) gF.type gBody = false := by decide
-  have hm : ∀ {P : Mem → Prop}, P gMem → ∀ m', Proof.CStep.CallInMem E.imageArea gMem [] m' → P m' := by
+  have hm : ∀ {P : Mem → Prop}, P gMem → ∀ m', CallInMem E.imageArea gMem [] m' → P m' := by
     rintro P hP m' (rfl | h)
     · exact hP
     · cases h; exact hP
@@ -2143,11 +2143,11 @@ theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kid
 behaviour: it is outside the domain, as the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs). -/
 theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops}
-    (hv : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' →
+    (hv : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u d body, CallInTarget L m' f u d body → VolAggParams (L.comps u) body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
-  have key : ∀ m', Proof.CStep.CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
+  have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
     intro m' hm' u d body ht hc
     obtain ⟨q, hq, -, ⟨c, hc'⟩, -⟩ := hv m' hm' _ _ _ ht
