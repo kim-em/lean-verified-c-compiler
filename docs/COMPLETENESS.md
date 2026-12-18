@@ -51,9 +51,11 @@ and totality owes it.
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting
 with a letter or `_`, not `__vcc_…`); the driver chooses them from the
-file's stem, sanitized to such a label (`Driver.CUnit.sanitizeTag`:
-`d-x.c` gives `d_x`, `9x.c` gives `u_9x`), with the hash of the resolved
-path appended (`CUnit.tagOf`; distinct within one invocation,
+file's stem with the hash of the resolved path appended, sanitized as
+a whole to such a label (for a C source; a frozen unit's tag hashes its
+logical namespace, root and path instead, `Frozen.tagOf`) (`Driver.CUnit.sanitizeTag`, `CUnit.tagOf`:
+`d-x.c` gives `d_x_…`, `9x.c` gives `u_9x_…`, `__vcc.c` gives
+`u___vcc_…`; distinct within one invocation,
 `CUnit.uniqueTag`). A tag that is not is a driver error, not a branch of
 the compiler's census (an unsanitized `d-x` makes the asm library's
 checker reject the program, row 5's branch).
@@ -199,7 +201,14 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
-  `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+  `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F;
+  at run time `checkFast`, its equivalent),
+  within the file check `ImageCheck.checkFile`, whose profile refuses
+  some layouts GNU ld can produce, among them a
+  shared object with an `R_X86_64_JUMP_SLOT` slot off the pages its
+  `PT_GNU_RELRO` range protects (`-z norelro`;
+  `ImageCheck.sharedLoadProblems`, whose diagnostic asks for
+  `-z relro -z now`; docs/design/CODE-MODELS.md, section 10);
 * the reading of the linker map of the driver's own checked links
   (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467): a recorded
   restriction, refused rather than read, is any map shape the reader does
@@ -223,7 +232,14 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   (lazy) link of a Lean executable; its eager link
   (`moreLinkArgs := #["-Wl,-z,now"]`) is checked (docs/DRIVER.md,
   *Lean's Lake*);
-* host resource limits.
+* host resource limits;
+* the AST record's round trip (`Frozen.roundTrip`, docs/LVCC-COMPILE.md,
+  *The record*): the writers refuse to record a program whose encoding
+  does not decode to it (given it in memory: `Frozen.compile` and
+  `AstRecord.toJson`), or with a type-table entry of more than 4096 nodes as a tree
+  (also `-fvcc-ast-record=` and `--compile-frozen`) (*Current behaviour*). Not a branch of
+  `compileUnit`: `-c` without a record compiles a unit that passes the
+  source intake and compilation otherwise.
 
 ## Current behaviour
 
@@ -459,6 +475,30 @@ These refusals are new: main admitted the three. Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Refused by the AST record's round trip** (#480, #483): a record
+names its program by the canonical encoding, so `Frozen.roundTrip`
+refuses a program its encoding does not decode to (the pinned codec
+gives none: it keeps a `bits` width since lean-c-frontend#276, and
+`encodeChecked` refuses the floating constants and depths it cannot
+keep, so the comparison checks that claim; the frozen command line
+compiles the program its `--ast=` input decodes to), and, before its structural comparison
+(the derived `BEq`, which can take time exponential in the size of a
+type graph with shared parts, and linear in the tree of one without), a program
+with a type-table entry of more than 4096 nodes as a tree (the bound is
+per entry of the encoding's type table, which a function declaration's
+inline signature is not: its return and parameter types are entries, so
+it can expand to more; `Frozen.maxTypeTree`;
+three typedefs, each a pointer to a function taking 16 parameters of
+the last, reach it). Measured on #483 over a selected corpus of 132 C
+files (tests/intake accept, accept-env and accept-libc, tests/fixtures,
+link-image, link-units, regalloc, abi, emit, freestanding, difftest,
+complex-gcc, build-systems, bench/embench's harness and the Lake
+fixture's unit; not the inputs the test scripts generate, nor the
+fetched bench corpus): 96 of the 132 compile, every one of them also with a record,
+and the largest type tree in any of their ASTs has 9 nodes. Lifting the
+bound needs a comparison linear in the shared types (a memoised
+structural comparison of `Ast.Program`).
+
 ## Refusals kept for agreement with GCC
 
 * **Designated initialisers out of layout order** (`slice.init-order`,
@@ -499,7 +539,8 @@ while keeping the unit well typed (#368).
   value unless it is an address whose evaluation cannot be undefined
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
   index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
-  up to one past the end (6.5.3.2p3); a converted index only when the
+  up to one past the end (6.5.6p8 for both spellings, with 6.5.3.2p3
+  making `&a[k]` the addition); a converted index only when the
   constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
   keep (6.3.1.3p1),
   so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
@@ -515,7 +556,8 @@ while keeping the unit well typed (#368).
   not pass for a temporary's; the identifier is reserved (C17 7.1.3).
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
-  a driver refusal outside `compileUnit`). A `__has_attribute`,
+  a source-path driver refusal outside `compileUnit`, which
+  `--compile-frozen` does not run). A `__has_attribute`,
   `__has_cpp_attribute` or `__has_c_attribute` query that the built-in
   preprocessor evaluates (not one in a skipped group or a bypassed
   `#elif`) on a name the

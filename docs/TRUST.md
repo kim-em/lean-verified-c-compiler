@@ -85,7 +85,11 @@ first review):
   `compileProgram`'s object with the asm library's printing of its
   `asm` (`emitText_eq`, pinned and checked the same way), and
   `compileToAsm`, the normal path of a C input, calls it and both
-  writes that text and records that object for the image check;
+  writes that text and records that object for the image check
+  (`Frozen.compile`, the frozen path, calls it too; of the two checks
+  below, the walk from `main` covers every path, the frozen one
+  included, while the assertion that the emission reaches `emitText`
+  names `compileToAsm` only);
 - the executable's code reaches the compiler only through
   `compileProgram`: from `lean-cc`'s `main`, following the definitions
   its code uses (with their `implemented_by` and `partial`
@@ -2518,7 +2522,15 @@ at its link addresses, together with the reader's PIE rules
   not bias relocations, which may lie only outside our pieces and which
   `dataByteAt` does not apply, and `.dynamic`) keep the non-PIE
   assumptions: mapped, with the environment's contents (#169's
-  seventeenth review).
+  seventeenth review). Trusted premise (as for a shared object, *Shared
+  objects*; not a hypothesis of the theorems): our pieces, the filled
+  slots and PLT bytes of the modelled calls, the loader metadata that
+  pending relocations read, and the relocation records the loader has
+  yet to apply are preserved until the modelled start, apart from the
+  loader's own relocation writes and `.dynamic` adjustments,
+  with the mappings and permissions the loader set up still in place
+  then (a dependency's IFUNC resolver runs during the executable's
+  relocation, and could change them).
 - **What is proved, not trusted**: given those facts, a passing check
   gives the facts `PieTransfer.AtBias` lists at every `β` that `BiasOk`
   admits (`PieTransfer.checkFile_nil_at`), for the linked program placed
@@ -2551,7 +2563,7 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
-### Shared objects (milestone 6, PIC PR 4a)
+### Shared objects (milestone 6, PIC PRs 4a and 4b)
 
 The reader and the check of a shared object (`gcc -shared
 -Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
@@ -2564,7 +2576,9 @@ library statement is PR 5's (D4), and the driver does not link one with
 facts it trusts, are recorded here for that statement.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
-  same bias relocations (`Elf.File.isPie` holds of it), and with these
+  PIE's bias relocations but for an `R_X86_64_64` naming the file's own
+  object, which is symbolic in a shared object (`Elf.File.selfObjects`,
+  below; `Elf.File.isPie` holds of it), and with these
   differences: no program interpreter, no requirement of a `PT_PHDR`
   first (`ld.so` takes a shared object's bias from its own mapping; a
   `PT_PHDR`, when present, is validated as for a PIE), `e_entry`
@@ -2620,19 +2634,101 @@ facts it trusts, are recorded here for that statement.
     alias included.
   Other defined names, outside our pieces (the CRT's and those GNU ld
   adds), carry no promise: they are the environment's.
+- **Relocations, protection and initialisers** (PIC PR 4b):
+  - **The relocations** (`Elf.File.dynRelocErrors`): no
+    `R_X86_64_COPY`, and an `R_X86_64_JUMP_SLOT` only for a name with
+    no definition in the library's `.dynsym` (D1), whatever PLT entry uses it;
+    `R_X86_64_GLOB_DAT` fields, like every symbolic one, meet none of
+    our pieces (`ImageCheck.dynamicProblems`).
+  - **Protected slots and loader metadata**
+    (`ImageCheck.sharedLoadProblems`): every `R_X86_64_JUMP_SLOT`
+    field lies wholly on the pages the one `PT_GNU_RELRO` range
+    protects, so the page is read-only once relocation ends (the
+    `mprotect` fact below; what must hold afterwards is the ongoing
+    premise below) (every slot, not only those of modelled calls: a
+    restriction of the checker's profile, which `-z relro -z now` with
+    GNU ld's default script meets (a custom script can still leave a
+    slot outside `PT_GNU_RELRO`) and a layout leaving a slot unprotected, as `-z norelro` does, does
+    not, docs/COMPLETENESS.md). What the slot holds when protection
+    starts is the loader's binding only if nothing wrote it after the
+    loader filled it and before protection. Two conditions of
+    docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
+    that: no call into our units before relocation ends and the
+    `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
+    the last relocation write), and the checked
+    pieces, filled slots, metadata, PLT bytes and the relocation records
+    the loader has yet to apply are preserved until the modelled start
+    (apart from the loader's own relocation and `.dynamic` writes),
+    with the mappings and permissions the loader set up still in place
+    then (a dependency's IFUNC resolver runs during relocation without
+    calling us, and could change any of them). `.dynsym`, its string table,
+    the hash tables, the version tables, the dynamic section and
+    `PT_DYNAMIC` (whose `DT_SYMTAB` and `DT_STRTAB` glibc's lookups
+    read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
+    each meet no writable loadable segment's pages, or lie wholly on the
+    protected pages (that a range is backed by a load is not checked
+    here; for the arrays the full check requires one section with file
+    contents, and the reader that the section is backed by a load). Two
+    more layers: the reader requires the dynamic
+    section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
+    (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)
+    requires each nonempty array entry's relative relocation
+    (`initFiniProblems`), whose field the reader requires in a writable
+    section (`dynRelocErrors`). So for an image the full check accepts,
+    `.dynamic` and the nonempty arrays are on the protected pages, and
+    only the lookup tables can be in an initially read-only segment.
+  - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`, in
+    the full check only: `--loader-only` checks neither the targets nor
+    the table and size pairing; both modes check that each tag occurs at
+    most once and the nonempty arrays' protection, above):
+    the targets of `DT_INIT`, `DT_FINI` and each entry of
+    `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
+    the one `R_X86_64_RELATIVE` at it) are in allocated executable
+    sections with file contents, outside our pieces (the checker checks
+    every declared entry): `ld.so` dispatches them as loader callbacks, not calls
+    in, so the checker requires their entries to be foreign code. Each of those tags and the two size tags occurs at most
+    once (`Elf.File.initFiniTags`; glibc reads the last), and a table
+    comes with its size. A table of size 0 has no entry and passes; a
+    nonempty one has a size that is a multiple of 8, lies inside one
+    allocated section with file contents and meets none of our pieces.
+    Not checked here: that they are GCC's CRT code, the
+    authenticated objects the driver links. That is PR 6's, with the link
+    map (`link.shared.foreign`); until then the standalone check trusts
+    the foreign code those tags name as the environment's.
 - **Trusted, beyond the PIE case:**
+  - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
+    (`mprotect(PROT_READ)`, `_dl_protect_relro`) after relocating it and
+    before running its initialisers, as for an executable, so the slots
+    and metadata `sharedLoadProblems` places there are on pages glibc
+    makes read-only when relocation finishes. That they keep their bytes, mappings and
+    the access the loader's use needs afterwards is the ongoing premise
+    below, not this fact.
   - **`ld.so` maps a shared object** at one bias of its choosing, a
     multiple of the page, every `PT_LOAD` at `p_vaddr` plus the bias
     (the relative layout kept), below `2 ^ 47`; upstream glibc 2.34
-    guarantees no larger alignment for a shared object, so the check
-    does not rely on `p_align` beyond the page. It writes each
-    `R_X86_64_RELATIVE` field as for a PIE, the bias plus its addend.
-    The reader's other PIE rule, an `R_X86_64_64` naming the file's own
-    object taken for a bias relocation (`Elf.File.selfObjects`), is
-    reused for a shared object provisionally: a default-visible object
-    a shared object defines can be preempted by the executable's, so
-    that rule is not a fact about a library, and PR 4b's relocation
-    rules replace it.
+    guarantees no larger alignment for a shared object
+    (`_dl_map_segments`'s first `mmap` reserves the whole span at a page
+    boundary the kernel chooses, which fixes the bias, and maps the
+    later segments at fixed offsets inside it), so the check does not rely on
+    `p_align` beyond the page. `Elf.File.BiasOk` states this fact: a
+    bias is a multiple of `Elf.File.biasAlign`, the page for a shared
+    object (docs/design/CODE-MODELS.md, section 10), and
+    `PieTransfer.checkFile_nil_at` gives, for an `isPie` file that
+    passes the full check (`checkFile ... = []`), at every such bias, the facts
+    `PieTransfer.AtBias` lists for the rebased model (its link,
+    well-formedness and initial data, code bytes, segment permissions
+    over the code and `.rodata` hull, the boundary's addresses, the
+    exports' fetches, the pieces' placement and alignment, the foreign
+    definitions' fit, and the entry point's facts only for an
+    executable). It does not restate the checker's own results at the
+    bias: lookup, slot protection and the initialisers are the checks'
+    at the link addresses, and that a library loads at all (its imports
+    resolve) is the loader's. `ld.so` writes each `R_X86_64_RELATIVE` field as for a PIE, the bias plus
+    its addend. An `R_X86_64_64` naming the file's own object is not a
+    bias relocation in a shared object (`Elf.File.selfObjects` has
+    none there): a default-visible object a library defines can be
+    preempted by the executable's, so the loader may resolve it
+    elsewhere, and our address words must be `R_X86_64_RELATIVE` alone.
   - **GNU ld 2.41 localises a hidden definition**: an external
     definition made hidden by its visibility or a version script is an
     `STB_LOCAL` symbol of `.symtab` at its address and is left out of
@@ -2671,22 +2767,30 @@ facts it trusts, are recorded here for that statement.
   - the ongoing premise: from the modelled post-relocation state, each
     range the check relies on (the checked `JUMP_SLOT` slots, the lookup
     metadata, `.dynamic` and the initialiser and finaliser tables and
-    tags, the PLT entries a modelled call goes through) keeps its bytes,
-    its mapping and the access the loader's use needs through the
-    loader's last use of it; those ranges join what `Open.Private` and
+    tags, the PLT entries a modelled call goes through, and the foreign
+    initialiser and finaliser code those tags name) keeps its bytes, its
+    mapping and the access its use needs (read for the slots, tables
+    and tags, execute for the PLT entries and that code) through its
+    last use; those ranges join what `Open.Private` and
     `Open.Scribble` preserve, and are reserved against announcements
     (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
-    run.
-- **Not yet checked** (PR 4b): the relocation rules of a shared object
-  (`R_X86_64_JUMP_SLOT` only for names it does not define,
-  `R_X86_64_GLOB_DAT` only outside our pieces), the `JUMP_SLOT` slots a
-  modelled call uses and the lookup metadata on protected pages, the
-  targets of the initialiser and finaliser tables, and a loaded run; the
-  library's bias transfer (a `PieTransfer.checkFile_nil_at` that reads
-  no entry point; today's needs `isShared = false`). The refusal of a
-  foreign object other than GCC's authenticated CRT objects
-  (`link.shared.foreign`) is the driver's, with the link map (PR 6).
+    run;
+  - the import destinations: each modelled import's slot resolves to
+    callable environment code outside our pieces (not one of our
+    exports, as a dependency's IFUNC resolver could return), which stays
+    mapped and executable at each use (docs/design/CODE-MODELS.md,
+    section 10).
+- **Not yet checked**: the refusal of a foreign object other than
+  GCC's authenticated CRT objects (`link.shared.foreign`), which also
+  authenticates the initialiser and finaliser targets, is the
+  driver's, with the link map (PR 6). `tests/link-image.sh` loads
+  checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
+  from a separate dependency, our relocated `R_X86_64_RELATIVE` word,
+  a library with `e_entry` outside every loadable segment), and checks
+  that a checked library with an unresolved import fails at `dlopen`
+  (with a `-z lazy` control that loads). This tests these facts on this
+  host and proves nothing.
 
 ### Foreign thread-local storage (issue #290, item 2)
 
@@ -3065,7 +3169,9 @@ None of them is used by `spike_correct`:
   primitives;
 - the remaining linker and loader facts: TLS (but another object's
   `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
-  lazy binding and shared objects (milestone 3 models static non-PIC
+  lazy binding, and the shared-object correctness statement and
+  driver delivery (PIC PRs 5 and 6; what the standalone shared-object
+  check already relies on is under *Shared objects* above) (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
   *The dynamic loader* above);

@@ -834,7 +834,7 @@ only to treat certain aspects of signed '<<' as undefined", the sign of
 `E1 × 2^E2` modulo `2^w` (`1 << 31` is `INT_MIN`, `-1 << 1` is -2;
 decision 43). Where constant expressions are required, GCC with
 `-pedantic` warns about such a shift with a negative `E1` or a product
-not representable, and `lean-cc` refuses the frontend's `const.overflow`
+not representable, and `lean-cc`'s source path refuses the frontend's `const.overflow`
 for it (#450). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer).
 
 ### Implementation-defined behaviour
@@ -875,10 +875,10 @@ their clauses:
 | the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
-| left shift of a signed type (after promotion), by `0 ≤ E2 < N`: the two's-complement reading of `E1 × 2^E2` modulo `2^N`, GCC's, also for a negative `E1` or a result not representable (more defined than C17, *Integers*), at run time: where the frontend evaluates such a shift (a negative `E1`, or `E1 × 2^E2` not representable) in a constant expression and reports `const.overflow`, the driver refuses the file (#450; `1 << 30` and an unevaluated `sizeof(1 << 31)` are accepted); of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
+| left shift of a signed type (after promotion), by `0 ≤ E2 < N`: the two's-complement reading of `E1 × 2^E2` modulo `2^N`, GCC's, also for a negative `E1` or a result not representable (more defined than C17, *Integers*), at run time: where the frontend evaluates such a shift (a negative `E1`, or `E1 × 2^E2` not representable) in a constant expression and reports `const.overflow`, the driver's source path refuses the file (#450; `1 << 30` and an unevaluated `sizeof(1 << 31)` are accepted); of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
 | right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
 | signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
-| division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in any signed type: the quotient is not representable): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver (`Driver/FoldedRem.lean`, *Known restrictions*) |
+| division and remainder by zero, and a quotient not representable in the common type after the usual arithmetic conversions (6.3.1.8, 6.5.5p6): on this target `INT_MIN / -1`, `LONG_MIN / -1L` and their remainders (`INT_MIN / -1L` is `long` division, defined; `(short)SHRT_MIN / (short)-1` is `int` division, 32768): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver's source path (`Driver/FoldedRem.lean`, *Known restrictions*; a frozen AST no longer shows it) |
 | `sizeof` of an integer type: its size, of type `size_t` (`unsigned long`) | 6.5.3.4p2, p5 | the frontend folds it to a constant |
 | pointer arithmetic with an index of any integer type, scaled by the element size; undefined outside the array object | 6.5.6p8 | `Mem.PtrAdd` |
 | compound assignment: the operation in the common type, converted back | 6.5.16.2p3 | `compoundAssign` (`convInt` twice) |
@@ -937,8 +937,8 @@ not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 either (6.5.1.1p3) and contributes only its type. Neither evaluates an
 increment in the builtin's operand (all in
 `tests/intake/accept/builtins.c`). One more restriction applies there:
-the driver refuses a `%` or `%=` whose node elaboration folded to a
-constant or discarded (`Driver/FoldedRem.lean`, *Restrictions of the
+the driver's source path refuses a `%` or `%=` whose node elaboration folded to a
+constant or discarded (a frozen AST no longer shows one) (`Driver/FoldedRem.lean`, *Restrictions of the
 supported domain*). An operand of `sizeof` and a `_Generic` controlling
 expression are discarded, so `sizeof(__builtin_popcount(x % 2))`, or a
 `_Generic` whose controlling expression contains a `%`, is refused. A
@@ -1685,8 +1685,8 @@ so a packed bit-field member of an unpacked structure is accepted,
 (of objects, and of members: `Member.align` must be the member type's
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
-across units, which the frontend does not keep: the driver refuses them
-on the syntax tree, `Driver.alignedMemberAt`, in system headers too,
+across units, which the frontend does not keep: the driver's source path refuses them
+on the syntax tree (a frozen AST keeps only their effect), `Driver.alignedMemberAt`, in system headers too,
 but for GCC's `max_align_t`)
 and alignments above 16, `const` and `volatile` members
 (and arrays of such elements; a structure with a `volatile` member is
@@ -1714,7 +1714,7 @@ refuses it if its type reaches an enumerated, complex or atomic member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
-integer object's is (`StaticInit.staticScalar`), so the driver refuses a
+integer object's is (`StaticInit.staticScalar`), so the driver's source path refuses a
 cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
 initialisers (*Restrictions of the supported domain*).
@@ -1802,7 +1802,7 @@ arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
   11 at `-O0` makes two row-sized 8-byte stores, row 0 first, so its
   volatile accesses differ from the semantics' scalar writes in width
   and order (what a volatile access is, is implementation-defined,
-  6.7.3p7), and decision 43 follows GCC; `lean-cc` refuses a designator in such an
+  6.7.3p7), and decision 43 follows GCC; `lean-cc`'s source path refuses a designator in such an
   initialiser, *Volatile accesses*, `Driver/VolInit.lean`;
 * a zero step over a structure or union with a `volatile` member is one
   plain store of zeros, not the member's volatile writes, because
@@ -5968,8 +5968,8 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   accesses can differ from the semantics' scalar writes in number, width
   and order (what a volatile
   access is, is implementation-defined, 6.7.3p7). Decision 43 follows GCC
-  where C17 leaves the choice open, so `lean-cc` refuses a designator in such an
-  initialiser (*Restrictions of the supported domain*,
+  where C17 leaves the choice open, so `lean-cc`'s source path refuses a designator in such an
+  initialiser (a source-level check, which `--compile-frozen` does not run; *Restrictions of the supported domain*,
   `Driver/VolInit.lean`, issues #79 and #123), and the refusal stays
   needed (`slice.volatile-designator`, tests/intake/reject/volatile-designator.c, `vol_designators`).
   The semantics evaluates each initialiser just before its store, so
@@ -6696,9 +6696,13 @@ frontend (GCC inlines a lock-free operation with a runtime order as
 `seq_cst`). The calls of a runtime-order load and of the generic,
 buffer-taking builtins (`__atomic_load`, `__atomic_store`,
 `__atomic_exchange`, `__atomic_compare_exchange`) have evaluable
-arguments: the semantics sees them as external calls, constrained only
-by the contract the environment specification gives them (by default
-`Contract.any`: any behaviour the environment may have), not by
+arguments: the semantics sees them as ordinary calls of the symbol, so
+as internal calls where it resolves to a compiled definition (of the
+caller's unit or another's, by an asm label), and otherwise as
+external calls under the ordinary call, ABI and memory rules, with any
+`libatomic`-specific behaviour only what the contract the environment
+specification gives them supplies (by default
+`Contract.any`: any behaviour the environment may have), not
 `libatomic`'s documented behaviour, which no contract states yet. So
 is a lock-free query the frontend does not fold, a call of
 `__atomic_is_lock_free` (as `atomic_is_lock_free((A *)0)` lowers for a
@@ -6713,8 +6717,9 @@ statement expressions*; `frontend_init_and_loops`). The generic builtins are ato
 when the buffers have the object's type (and are not volatile): with an
 `int` object and an `unsigned int` buffer, `__atomic_load(&x, &out, 5)`
 is a `libatomic` call although the object is lock-free and the order a
-constant, so its behaviour is the external contract's, not
-`AtomicStep`'s (a policy of the pinned frontend; `frontend_init_and_loops`). A non-constant order on a fetch of a lock-free
+constant, so it is an ordinary call: for a foreign `__atomic_load`,
+under the call, ABI and memory rules, with its `libatomic`-specific
+behaviour the external contract's, not `AtomicStep`'s (a policy of the pinned frontend; `frontend_init_and_loops`). A non-constant order on a fetch of a lock-free
 object, a flag operation (`__atomic_test_and_set`, `__atomic_clear`) or
 a fence is `seq_cst` instead, an atomic node, as GCC does. An order
 expression with side effects, or a volatile one, is still evaluated, and
@@ -7118,8 +7123,11 @@ char` reach the rules. So is an `atomic_flag` the environment defines
 exchange and store (kim-em/lean-c-frontend#177; `frontend_flags`), but using `g` asks its declared type to have a size
 (`Linked.WF.objTypes`, `DeclTypeOK`), so the program does not link
 (`atomic_flag_decl_not_ok`).
-None of this is reachable from the compiler yet, by two checks. The
-driver's frontend profile has no atomics (`frontendProfile`:
+None of this is reachable from the compiler's source path yet, by two
+checks (a frozen AST, from its pinned elaboration's profile, meets only
+the second, which judges only the entries the slice checks: an unused
+declaration of an `_Atomic` type, `extern _Atomic(int) x;`, is not one,
+and lowering omits it). The driver's frontend profile has no atomics (`frontendProfile`:
 `__STDC_NO_ATOMICS__`, and every use of `_Atomic` or an atomic builtin is
 refused during elaboration, before the slice check). The AST intake (`Slice.check`) refuses
 `_Atomic` types and every atomic node (`slice.atomic`), but not a
@@ -7132,7 +7140,7 @@ without side effects, and one GCC does not evaluate (`p++`, a call,
 `lockFreeEvaluated`), so it also drops undefined behaviour:
 `atomic_is_lock_free((1 / n, &x))` on a lock-free atomic `x` returns
 true for `n == 0`, where evaluating the argument is undefined
-(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects. *Less defined than C17 for the library form `atomic_is_lock_free` (6.5.2.2p4, 7.17.5.1; 7.1.4p1 evaluates the argument exactly once), where the fold drops an argument GCC does not evaluate either (a call: `__atomic_is_lock_free(4, f())` folds to true without calling `f`, in GCC 11.5 and in the frontend): kept out by* `profile.atomics` (tests/intake/reject/atomic-lock-free.c: the error is recorded during elaboration, before the fold, and the driver rejects the elaboration's result), for the compiler's programs. A client of the AST intake alone does
+(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects. *Less defined than C17 for the library form `atomic_is_lock_free` (6.5.2.2p4, 7.17.5.1; 7.1.4p1 evaluates the argument exactly once), where the fold drops an argument GCC does not evaluate either (a call: `__atomic_is_lock_free(4, f())` folds to true without calling `f`, in GCC 11.5 and in the frontend): kept out by* `profile.atomics` (tests/intake/reject/atomic-lock-free.c: the error is recorded during elaboration, before the fold, and the driver rejects the elaboration's result), for the programs `lean-cc` elaborates from source. A client of the AST intake alone, `--compile-frozen` included, does
 not get that refusal.
 
 ## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
@@ -8041,7 +8049,7 @@ definition is not edition-indexed: `type`, `knr` and the binding they
 make (`Mem.extDefs`, `ExtDefOK`) are the environment's one definition of
 the symbol, shared by every unit whatever its edition. The call of
 `exit` that returning from `main` is is judged at `main`'s unit's
-edition (`CStep.mainRet`). Tests: `SemTestsEdition`. The driver's intake
+edition (`CStep.mainRet`). Tests: `SemTestsEdition`. The driver's source-path intake
 refuses a C99 unit for which the built-in preprocessor reads the
 contents of the system header `<threads.h>`, C11's thread support
 library (C11 7.26), which C99 lacks (any read of its contents counts: by `#include`, C17 6.10.2, or by
@@ -8830,7 +8838,7 @@ startup memory holds them like any other static initialiser.
   order, not the source list's order (6.7.9p19): with designators
   (`{ .s = "ab", .n = 1 }` for `n` laid out first) the write of `n` comes
   first. This is the existing designator limitation of *Volatile
-  accesses* (issues #79, #123), which `lean-cc` refuses.
+  accesses* (issues #79, #123), which `lean-cc`'s source path refuses.
   The refusal is because the elements' writes are volatile accesses
   (5.1.2.3p6), events of the trace in order, which one bulk write does
   not make, and `VolStep` has no case for a string step. Stuck, not
@@ -8856,7 +8864,8 @@ startup memory holds them like any other static initialiser.
   `Bounds.checkGlobal`. For an
   automatic volatile object with a designated initialiser (`volatile
   struct S x = { .s = "ab" };`, tests/intake/reject/string-init-volatile-designator.c,
-  `slice.volatile-designator`) see `Driver.frontendSlice` and
+  `slice.volatile-designator`, a source-path guard, which a frozen AST
+  does not meet) see `Driver.frontendSlice` and
   `Driver.VolInit.volDesignators`.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
@@ -9079,10 +9088,16 @@ union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
 A member's recorded alignment (`Member.align`) is not compared
 (`compat_member_align`). The frontend does not keep alignment specifiers
-(`_Alignas(4) int x` and `int x` both have 4), and the driver refuses
-them on members before elaboration (*Structures and unions*). So in the
-driver's units the field holds only GNU layout data: what `packed` or
-`aligned` makes of the type's alignment, or an atomic type's recorded
+(`_Alignas(4) int x` and `int x` both have 4, the AST keeping only the
+effective alignment), and the driver's source path refuses them on
+members, scanning the retained syntax tree after elaboration and the
+intake's decision (*Structures and unions*). So in the units
+of the source path the field holds the effective alignment the target
+layout gives, never a written specifier (a frozen AST's can hold a
+specifier's effective alignment, `_Alignas(8) int x`'s 8, which the
+slice's natural-alignment checks still judge wherever they apply): the
+type's own (`struct S { int x; }` records 4), what `packed` or
+`aligned` makes of it, or an atomic type's recorded
 alignment, which the frontend can give differently for one type
 (https://github.com/kim-em/lean-c-frontend/issues/162). The
 layout is compared through the offsets, the bit-field data and the
@@ -11024,7 +11039,7 @@ undefined). Model choices are marked *(choice)*.
   order is the list's since lean-c-frontend 63fa194 (*Known
   imprecisions*): for `volatile int a[2] = { [1] = 1, [0] = 2 };` the
   write of `a[1]` comes first, where GCC 11 at `-O0` writes both
-  elements in one 8-byte store. `lean-cc` refuses designators for volatile objects (*Volatile
+  elements in one 8-byte store. `lean-cc`'s source path refuses designators for volatile objects (*Volatile
   accesses*, issues #79, #123).
 * **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
   violation runs as one without the qualifier *(choice: a sound
@@ -11076,8 +11091,8 @@ that will read the fields, with their further values, come later
 Each unit's profile records its edition of C (`Profile.std`; decision
 70(b)): `.c99` for ISO/IEC 9899:1999 with its corrigenda (cited from
 WG14 N1256), `.c17` for C11 and C17 (cited from N1570, with C17's
-corrections; docs/SOURCES.md). The driver selects it from `-std=`
-(docs/DRIVER.md, *Dialect*: the C99 modes are `.c99`; the C11, C17 and
+corrections; docs/SOURCES.md). For a source compile the driver selects it from `-std=`
+(a frozen unit's is its manifest's dialect's, `Frozen.editionOf`; docs/DRIVER.md, *Dialect*: the C99 modes are `.c99`; the C11, C17 and
 C18 modes, and no `-std=`, are `.c17`; C23 is refused with C input).
 `Profile.ofStd` is the profile of an edition, `Profile.base` C17's.
 
@@ -11250,7 +11265,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Small constructs](#c17-83) | 6.5p8, 7.12.2 | contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed) |
 | [Small constructs](#c17-84) | 6.7.3.1p4 | restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*) |
 | [Restrictions of the supported domain](#c17-85) | 5.1.2.2.1p2 | nothing (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array) |
-| [Restrictions of the supported domain](#c17-86) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
+| [Restrictions of the supported domain](#c17-86) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver's source path refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
 | [Restrictions of the supported domain](#c17-87) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
 | [Known imprecisions (TODO)](#c17-88) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
 | [Known imprecisions (TODO)](#c17-89) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
@@ -11274,7 +11289,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`) |
 | [Known imprecisions (TODO)](#c17-108) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
 | [Known imprecisions (TODO)](#c17-109) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
-| [Known imprecisions (TODO)](#c17-110) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
+| [Known imprecisions (TODO)](#c17-110) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no source compilation by the driver pays it: it refuses alignment specifiers on members; a frozen compile can) |
 | [Known imprecisions (TODO)](#c17-111) | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
 | [Known imprecisions (TODO)](#c17-112) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
 | [Known imprecisions (TODO)](#c17-113) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`) |
@@ -11287,7 +11302,9 @@ undefined where C17 is defined, or allow an outcome C17 excludes, each
 kept out of the compiler's domain by an intake refusal, blocked on a
 named refusal PR or semantic fix (`c17-129`, `c17-143`, `c17-144`, for example: the spellings
 the intake admits stay admitted until it lands), or, in the *Not yet kept out* row, open and waiting
-for a ruling or for an agreed fix (decision 72; *Conventions*). The
+for a ruling or for an agreed fix (decision 72; *Conventions*), for the
+source path: a frozen AST meets only each row's AST-level guard, where
+the row names one. The
 table is a selected index: an entry tagged in place without an anchor
 may have no row (those kept out by `slice.range`, `slice.fenv`,
 `slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
@@ -11308,7 +11325,7 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile byte exchange of an indeterminate byte, `__atomic_test_and_set`, `__atomic_exchange_n` or `__sync_lock_test_and_set`, `Step.atomicVolUB`: a GNU builtins' loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for these builtins until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
 | Atomics (an inline or sequential compare-exchange whose comparison covers padding or an unspecified non-trapping byte (a `libatomic` helper's comparison resolves them, CONCURRENCY.md 2.6), an untouched `malloc` byte as `*expected` among them: `cas_indet_ub`, and docs/design/CONCURRENCY.md 3.1's corollary exclusion) | 7.17.7.4p3, 6.2.6.1p4–p5, 7.22.3.4p2 | a **blocker**: [#504](https://github.com/kim-em/lean-verified-c-compiler/issues/504), lifted by docs/design/C17-PROFILE.md 5.2's cas-padding comparison (`ReprSame`) |
-| Atomics | 6.5.2.2p4, 7.17.5.1, 7.1.4p1 (the library form; a call argument GCC drops too) | `profile.atomics` (the driver's frontend profile: the error is recorded during elaboration, before the fold, and the driver rejects the result; tests/intake/reject/atomic-lock-free.c) |
+| Atomics | 6.5.2.2p4, 7.17.5.1, 7.1.4p1 (the library form; a call argument GCC drops too) | `profile.atomics`, on the source path only (the driver's frontend profile: the error is recorded during elaboration, before the fold, and the driver rejects the result; tests/intake/reject/atomic-lock-free.c; a frozen AST, elaborated elsewhere, can hold the fold, docs/LVCC-COMPILE.md, *Frozen units*) |
 | Threads (planned, milestone 10) | 7.26.5.6p2 | blocking: a join contract that defines a non-self join of a thread another join is waiting on (CONCURRENCY.md 12) |
 | Threads (planned, milestone 10) | 6.2.4p2, p6, 7.26.5.5p2–4 | blocking: a source model that keeps the automatic objects still live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its thread terminates (CONCURRENCY.md 1.2.21, 12) |
 | Threads (planned, milestone 10) | 7.1.4p1, 7.26.1p4 | blocking: #414. A call on a mutex or condition variable whose bytes the program overwrote while live is `wrong`, and so is a pending call's later phase on it (a `cnd_wait`'s relock), and a write into or end of one's storage while a call on it is pending (a woken waiter's `cnd_wait` included, until a completed `cnd_destroy`); C17 does not say whether the overwritten object still represents one (7.1.4p1). A call on a byte copy of one, or on a `realloc`'s new object holding one, before an initialisation is `wrong` too: C17 never makes a byte copy a mutex or condition variable (7.26.1p4, 7.1.4p1), though the pinned glibc accepts the call. Copying the bytes out is unaffected (CONCURRENCY.md 2.2); also a `cnd_wait`'s relock of a mutex destroyed since, with no `mtx_init` in between (CONCURRENCY.md 2.2) |
@@ -11318,7 +11335,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
-| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
+| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
@@ -12319,7 +12336,7 @@ different boundary: a
 constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
-shows the overflow and `InitExprsOK` cannot see it. <a id="c17-86"></a>*More defined than C17 (6.6p4, 6.5p5): forbids*, for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow. In the source the overflow is both a constraint violation (6.6p4, which asks for a diagnostic) and an undefined evaluation (6.5p5); the elaborated AST has neither the operation nor the overflow to exploit. `lean-cc` rejects
+shows the overflow and `InitExprsOK` cannot see it. <a id="c17-86"></a>*More defined than C17 (6.6p4, 6.5p5): forbids*, for a unit already elaborated (the driver's source path refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow. In the source the overflow is both a constraint violation (6.6p4, which asks for a diagnostic) and an undefined evaluation (6.5p5); the elaborated AST has neither the operation nor the overflow to exploit. `lean-cc`'s source path rejects
 the file at intake instead, with or without `-w`, also inside a system
 header: the frontend drops the warnings of system headers, and user code
 can pass for one (a system macro such as `<stdbool.h>`'s `true` expanded
@@ -12334,7 +12351,7 @@ array bound, a static initialiser, an enumerator, a `case` label) is
 refused whatever its fold checks (its fold once did not check that the
 quotient is representable, 6.5.5p6: `1 + (LLONG_MIN % -1L)` folded to
 `1` with no warning; the frontend now reports that overflow), and one in an operand that is never evaluated (`sizeof (1 %
-0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc` refuses both, every
+0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc`'s source path refuses both, every
 `%` and `%=` token of the preprocessed unit, system headers included,
 that is no remainder node of an elaborated function body
 (`Driver/FoldedRem.lean`, issue #48, PR #53), also the defined
@@ -12362,7 +12379,7 @@ objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a GNU `case`
-range (`case lo ... hi`): `lean-cc` refuses every `case` label of the
+range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`
 pairing with a `?` of a conditional in the label does not end it), `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69).
@@ -12384,13 +12401,13 @@ int a[2] = { [1] = 2, [0] = 1 };` writes `a[1]` first), while GCC 11 at
 `-O0` can change the order, width and number of the writes (that `a` is
 one 8-byte store; `volatile int a[4] = { [0] = 1 }` is two 8-byte zero
 stores and then a 4-byte store back at offset 0), so its volatile
-accesses can differ in number, width and order; decision 43 follows GCC, so `lean-cc` refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
+accesses can differ in number, width and order; decision 43 follows GCC, so `lean-cc`'s source path refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
 not; a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
 declares no object, only a function (also through a `typedef` name or
 `typeof`), is rejected by the frontend itself (`[stmt.for-decl]`,
 "declares no object"); a function declarator beside an object, which the
-frontend's elaboration erases, is rejected by `lean-cc` from the syntax
+frontend's elaboration erases, is rejected by `lean-cc`'s source path from the syntax
 tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
 walk reaches, which does not descend into expressions, so a `for` inside
 a statement expression is not checked, issue #316);
@@ -12481,7 +12498,8 @@ symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
 no definition, C17 6.9p5), in the code that accesses a thread-local
 object (`tls_model`, under `-fPIC`; such an object is refused anyway,
 `[slice.global]`), or in which branch of the unit is compiled (a feature
-query). `lean-cc` refuses, as
+query). `lean-cc`'s source path refuses (not `--compile-frozen`, whose
+AST no longer shows them), as
 `[slice.placement-attribute]` (`Driver/PlacementAttr.lean`), the
 following; the two written-attribute cases are looked for in every
 `__attribute__((...))` or `__attribute((...))` group and C23 `[[gnu::...]]`
@@ -13498,9 +13516,9 @@ refusal.
   a program declaring an object with both, undefined, 6.2.7p2). This is
   sound: the offsets, the bit-field data and each structure or union's
   size and alignment are still compared, so the two declarations
-  describe the same bytes, and every access agrees. <a id="c17-110"></a>*More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members). It is also out of
-  reach of the driver, which refuses alignment specifiers on members of
-  structures and unions before elaboration (`alignedMemberRejections`,
+  describe the same bytes, and every access agrees. <a id="c17-110"></a>*More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable (no source compilation by the driver pays it: it refuses alignment specifiers on members; a frozen compile can). It is also out of
+  reach of the driver's source path, which refuses alignment specifiers on members of
+  structures and unions on the retained syntax tree, after elaboration and the intake's decision (`alignedMemberRejections`,
   DriverTests `aligned_member_at`); a caller with elaborated units of its
   own gets the more defined reading (whose cost is the one above; matching layouts make the execution possible, they do not restore C17's incompatibility).
 * Enumerated types across units must have the same compatible integer
@@ -13828,10 +13846,12 @@ refusal.
   compare-exchanges, are outside. The `libatomic` calls (non-lock-free
   objects, non-constant orders) are of two kinds. Those with evaluable
   arguments (a load, the generic buffer builtins with a runtime order or a
-  buffer of another type) reach the environment
-  as external calls and are constrained only by the contract the
-  environment specification gives them (`Contract.any` by default), since
-  no contract states `libatomic`'s behaviour. Those that pass a value
+  buffer of another type) are ordinary calls of the symbol: where it
+  resolves to a foreign definition they reach the environment as
+  external calls, under the ordinary call, ABI and memory rules, with
+  `libatomic`-specific behaviour only what the environment's contract
+  gives (`Contract.any` by default), since no contract states
+  `libatomic`'s behaviour. Those that pass a value
   through a compound literal (`__atomic_store_n`, `__atomic_exchange_n`,
   `__atomic_compare_exchange_n`) evaluate the literal first, then are
   the same (*Lock-freedom*). The memory model is milestone 10.

@@ -16,7 +16,9 @@ bg-binarytrees                 -         -       -  excluded: not timed in NEW
 sqlite-speedtest1              -         -       -  excluded: not timed in NEW
 lua-tables                     -         -       -  excluded: not timed in NEW
 lua-objects                    -         -       -  excluded: not timed in NEW
-runtime geomean                                  -  over 0 workloads; worst -
+fib                            -         -       -  excluded: not timed in NEW (not in the targets)
+hanoi                          -         -       -  excluded: not timed in NEW (not in the targets)
+runtime geomean                                  -  over 0 workloads (the targets' suite); worst -
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
@@ -32,4 +34,6 @@ bg-fasta                          0.935            0.846            1.000       
 bg-binarytrees                    0.973            0.898            0.947            0.811            0.953
 sqlite-speedtest1                 0.856            0.816            0.945            0.816            0.947
 lua-tables                        0.900            0.884            0.810            0.883            0.824
-geomean                           0.931            0.819            1.069            0.763            1.073
+fib                               0.960            0.928            1.000            0.765                -  (not in the targets)
+hanoi                             0.951            0.874            1.000            0.713                -  (not in the targets)
+geomean (targets)                 0.931            0.819            1.069            0.763            1.073
