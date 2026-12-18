@@ -862,11 +862,15 @@ class Program:
         # repository's files a run reads or a driver embeds as data
         # (`inputs`), and, for a row run through a driver of ours
         # (repo_srcs), what that driver calls and how many times.
-        self.base_libs = list(self.libs)
         self.inputs = list(spec.get("inputs", []))
         self.driver_calls = spec.get("driver_calls")
-        if self.run and spec.get("repo_srcs") and not self.driver_calls:
-            raise SystemExit(f"collect: {self.name}: a row run through a driver (repo_srcs) needs driver_calls")
+        # The generation step's inputs in this repository (lean-toolchain,
+        # tests/MANIFEST), linked beside its record inputs.
+        self.gen_repo_inputs = list(spec.get("gen_repo_inputs", []))
+        if self.run and spec.get("repo_srcs") and not (isinstance(self.driver_calls, str)
+                                                         and self.driver_calls.strip()):
+            raise SystemExit(f"collect: {self.name}: a row run through a driver (repo_srcs) needs driver_calls, "
+                             "a nonblank string")
 
     def generate(self, tmp, gcc):
         """Run the program's generation step, if it has one (`gen`: a
@@ -950,7 +954,10 @@ class Program:
         cache directory of the tests/MANIFEST record R, {"generated": P}
         for what the generation step wrote, else {"other": basename}."""
         p = os.path.normpath(path)
-        for base, kind in ((self.gendir, "generated"), (self.cache, "record"), (REPO, "repo")):
+        # The innermost of the cache and the repository first (the
+        # default cache is inside the repository; another may contain it).
+        outer = sorted(((self.cache, "record"), (REPO, "repo")), key=lambda x: -len(os.path.normpath(x[0] or "")))
+        for base, kind in [(self.gendir, "generated")] + outer:
             base = base and os.path.normpath(base)
             if base and (p == base or p.startswith(base + os.sep)):
                 rel = os.path.relpath(p, base)
@@ -965,17 +972,18 @@ class Program:
         """The build and run as published (results.json `build`), with no
         host path: files as source() gives them, every other argument
         as a refused option's is published (redact_arg, strip_paths).
-        libs are the row's own, without what a generation step adds
-        (gen_link_args says whether it may)."""
+        libs are the link arguments as given, the generation step's
+        link-args included (a toolchain path by its base name)."""
         def pub(a):
             return strip_paths(redact_arg(a, self.roots), self.roots)
         def repo(path):
             return self.source(os.path.join(REPO, path))
         return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],
                     incs=[self.source(i) for i in self.incs], defs=[pub(d) for d in self.defs],
-                    flags_str=self.flags_str, libs=[pub(x) for x in self.base_libs], gen_link_args=bool(self.gen),
+                    flags_str=self.flags_str, libs=[pub(x) for x in self.libs],
                     gen=[repo(self.gen[0])] + [pub(x) for x in self.gen[1:]] if self.gen else [],
-                    gen_inputs=[self.source(s) for s in self.gen_inputs],
+                    gen_inputs=[self.source(s) for s in self.gen_inputs]
+                    + [repo(x) for x in self.gen_repo_inputs],
                     link=self.link, run=self.run, args=[pub(x) for x in self.args],
                     stdin=self.source(self.stdin) if self.stdin else None, unset_env=list(self.unset_env),
                     inputs=[repo(x) for x in self.inputs], driver_calls=self.driver_calls,
@@ -1098,6 +1106,36 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
                 other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
                           for line in lines_of(err) if line.strip()]
     return res, exe, diags, other
+
+
+def modified_paths():
+    """This checkout's paths that differ from HEAD, untracked ones too
+    (git status), or None if git cannot say."""
+    r = subprocess.run(["git", "-C", REPO, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                       capture_output=True)
+    if r.returncode != 0:
+        return None
+    out, items = [], r.stdout.decode("utf-8", "replace").split("\0")
+    i = 0
+    while i < len(items):
+        e = items[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        out.append(e[3:])
+        if e[0] in "RC":  # a rename's or copy's source follows
+            out.append(items[i])
+            i += 1
+    return sorted(set(out))
+
+
+def workload_table(br):
+    """bench/run.py's WORKLOADS as JSON: each workload's smoke-mode and
+    target-mode build and run, with their build ids and recorded args."""
+    def recipe(w):
+        keep = ("srcs", "incs", "defs", "libs", "flags_str", "args", "reference", "validate")
+        return dict({k: w[k] for k in keep if k in w}, build_id=br.build_id(w), recorded_args=br.recorded_args(w))
+    return {w["name"]: dict(smoke=recipe(w), target=recipe(br.target_mode(w))) for w in br.WORKLOADS}
 
 
 def run_verdict(ref, got):
@@ -1277,6 +1315,13 @@ def _collect(argv):
                # revision: a results file with the same ones measured the
                # files this revision has (generate.py links them).
                inputs=br.input_fingerprints(),
+               # The files of the checkout that differ from `commit`
+               # (modified, staged or untracked; None if git cannot say),
+               # which the page does not link at the revision.
+               modified=modified_paths(),
+               # bench/run.py's workload table at this revision, which
+               # the program pages describe the protocol runs by.
+               workloads=workload_table(br), repo_inputs=list(br.REPO_INPUTS),
                compilers={k: {kk: vv for kk, vv in v.items() if kk != "path"} for k, v in compilers.items()},
                host=dict(machine=platform.machine(), kernel=platform.release(),
                          os=os_name(), cpu_model=cpu_model()),

@@ -48,6 +48,8 @@
 #            page (docs/TRACKER.md, What the runtimes measure)
 #   gen_inputs  the record's files the generation step reads (relative to
 #            root), linked on the program page
+#   gen_repo_inputs  this repository's files the generation step reads,
+#            linked on the program page
 #   driver_calls  for a row run through a driver of ours (run with
 #            repo_srcs): what the driver calls in the library, and how
 #            many times, in one run (required; shown on the program page)
@@ -315,7 +317,7 @@ run = true
 # The compressed streams the driver inflates.
 inputs = ["scripts/tracker/packages/linux/inflate-data.h"]
 gen_inputs = ["lib/gen_crc32table.c", "lib/crc32defs.h", "include/linux/crc32poly.h"]
-driver_calls = "once each: sort on 2000 ints, sort_r on 700 12-byte records, sort on 700 u64 and on 700 5-byte keys (each checked against the C library's qsort), and list_sort on a 1500-node list; crc32_le, crc32_be and __crc32c_le 17 times each (on \"123456789\", on 8 offsets of a 10,007-byte buffer and on 8 of its prefixes), and crc32_le once more on the inflated output; zlib_inflate_blob once on a raw deflate stream (2693 bytes out); then zlib_inflateInit2, zlib_inflate on a zlib stream at most 37 bytes in and 61 out a call, until its end, and zlib_inflateEnd"
+driver_calls = "once each: sort on 2000 ints, sort_r on 700 12-byte records, sort on 700 u64 and on 700 5-byte keys (each checked against the C library's qsort), and list_sort on a 1500-node list; crc32_le, crc32_be and __crc32c_le 17 times each (on \"123456789\", on 8 offsets of a 10,007-byte buffer and on 8 of its prefixes), and crc32_le once more on the inflated output; zlib_inflate_blob once on a raw deflate stream (2693 bytes out); then zlib_inflate_workspacesize and zlib_inflateInit2 once each, zlib_inflate 46 times on a 958-byte zlib stream, at most 37 bytes in and 61 out a call, to its end (2693 bytes out), and zlib_inflateEnd once"
 
 [[program]]
 name = "lean-binarytrees"
@@ -326,6 +328,8 @@ root = "lean4-compile-bench"
 gen = ["scripts/tracker/packages/lean/emit.sh", "binarytrees"]
 gen_srcs = ["binarytrees.c"]
 gen_inputs = ["tests/compile_bench/binarytrees.lean"]
+# emit.sh selects the toolchain by lean-toolchain and checks it against tests/MANIFEST.
+gen_repo_inputs = ["lean-toolchain", "tests/MANIFEST"]
 link = true
 run = true
 args = ["14"]
@@ -339,6 +343,8 @@ root = "lean4-compile-bench"
 gen = ["scripts/tracker/packages/lean/emit.sh", "deriv"]
 gen_srcs = ["deriv.c"]
 gen_inputs = ["tests/compile_bench/deriv.lean"]
+# emit.sh selects the toolchain by lean-toolchain and checks it against tests/MANIFEST.
+gen_repo_inputs = ["lean-toolchain", "tests/MANIFEST"]
 link = true
 run = true
 args = ["7"]
@@ -352,6 +358,8 @@ root = "lean4-compile-bench"
 gen = ["scripts/tracker/packages/lean/emit.sh", "rbmap"]
 gen_srcs = ["rbmap.c"]
 gen_inputs = ["tests/compile_bench/rbmap.lean"]
+# emit.sh selects the toolchain by lean-toolchain and checks it against tests/MANIFEST.
+gen_repo_inputs = ["lean-toolchain", "tests/MANIFEST"]
 link = true
 run = true
 args = ["100000"]
