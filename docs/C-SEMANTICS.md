@@ -5065,8 +5065,8 @@ dangling address. The return's event carries a snapshot of the memory
 after that closure (`Mem.SnapOK`: the bytes of the live shared objects;
 #36's snapshot part). So returning `&x` for an `x` of static storage
 duration, alive throughout the execution, brings `x`'s bytes
-(`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks the
-low byte of every such return); an automatic `x` in a scope this return
+(`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks, for
+every return from that fixture, the low byte at 16); an automatic `x` in a scope this return
 exits is dead by then, and the dead block constrains nothing at its old
 address (`return_after_free`). An automatic object of a suspended
 activation (a caller below a callback) is still alive, and its shared
@@ -10631,7 +10631,8 @@ justified*):
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the
    environment's memory operations and observable I/O an event only
-   during an external call (`envStep`, `extRet`) or as the operations of
+   during an external call or a pending C `asm` block (`envStep`,
+   `extRet`, `asmStep`) or as the operations of
    the event that ends its turn with nothing pending: its next call in
    (`callIn fa args ops`), `exit` or `abort`. With nothing pending
    (before the first call in, between top-level calls, after the last

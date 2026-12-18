@@ -39,7 +39,8 @@ relates to the memory after the return's sharing closure
 * that a callback's return puts its snapshot in the pending call's
   history, with the wait memory the snapshot's memory
   (`callback_snapshot_in_hist`), and that the closed semantics forwards
-  it (`closed_callback_retOut`);
+  it, whatever frame it resumes (`closed_callback_retOut`,
+  `closed_callback_retOut_any`);
 * that the closed semantics' return from `main` is no `retOut`
   (`closed_main_no_retOut`).
 -/
@@ -209,8 +210,9 @@ theorem not_snapOK_env_stale : ¬ mD.SnapOK (snapWith snapD 32 (some 4)) := fun 
 
 /-- **Elsewhere a snapshot may hold anything**: bytes at the placed
 private block (`0x1230`), at the dead block's old address (48) and at an
-address no block holds (1000) do not stop `snapD'` from being one, as
-the machine's memory keeps bytes there. -/
+address no block holds (1000) do not stop `snapD'` from being one: a
+machine may have mapped bytes there or not, and `SnapOK` permits
+either. -/
 def snapD' : Snapshot := fun y =>
   if y = 16 then some 0x30 else if y = 32 then some 5 else if y = 0x1230 then some 0xEE else
   if y = 48 then some 0x66 else if y = 1000 then some 1 else none
@@ -415,10 +417,10 @@ theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
 
 /-! ## The snapshot is taken after the activation's objects die
 
-`int g; int f(void) { int x = 7; remember(&x); return 0; }`, with `g`
-(block 0, at 16, holding `3`) shared, `x` (block 1, at 32) shared by
-the earlier call, and a shared byte (block 2, at 48) holding the first
-fragment of `&x`. -/
+`unsigned char g = 3; void f(void) { unsigned char x = 7; remember(&x);
+return; }`, as a synthetic return state: `g` (block 0, at 16) shared,
+`x` (block 1, at 32) shared by the earlier call, and a shared byte
+(block 2, at 48) holding the first fragment of `&x`. -/
 
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 3, alive := true, addr := some 16, exposed := true,
@@ -475,12 +477,12 @@ agree with the old address in the dangling fragment, while it holds
 `g`'s. -/
 theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
     (ha : a.fn.type.ret.ty.nonAtomic = .void) :
-    Step L E log (.ret (.int 0) (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))
+    Step L E log (.ret .void (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))
       (.wait [] (mL.free 1 xLBlk)) := by
-  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.int 0) mL none := by
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic .void mL none := by
     rw [ha]; exact .void
   have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
-  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.int 0] (mL.free 1 xLBlk) := by
+  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.void] (mL.free 1 xLBlk) := by
     rw [hfree]
     exact .done fun b blk _ hb => mL_free_shared hb
   exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
@@ -566,6 +568,19 @@ theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v 
   obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
   exact .step h (fun h' => by cases h') (fun _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
+
+/-- **The closed semantics forwards every callback's return**, with its
+snapshot, whatever frame it resumes: a pending external call or a
+pending `asm` block (the snapshot then goes to the block's history),
+since the resumed wait stack is never empty. -/
+theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event) {v k a fr stk m r sn s'}
+    (h : Step L E log (.ret v k a (fr :: stk) m) (some (.retOut r sn)) s') :
+    CStep L E (.run (.ret v k a (fr :: stk) m) log) (some (.retOut r sn)) (.run s' (log ++ [.retOut r sn])) := by
+  cases h with
+  | retOut hn hT hE hsn =>
+    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ h => by cases h)
+      (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
+      (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
 
 /-! ## The closed return from `main` -/
 

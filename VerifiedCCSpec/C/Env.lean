@@ -69,8 +69,8 @@ defined. Elsewhere a source snapshot may hold any byte or `none`, so
 `none` there is no evidence that the address is unmapped. -/
 abbrev Snapshot := Nat → Option (BitVec 8)
 
-/-- Trace events. A `none` result of a return (`extRet`, `retOut`) is
-that of a `void` function. -/
+/-- Trace events. A `none` result of a successful return (`extRet` of a
+pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
   | extCall (f : String) (args : List AbiVal)
