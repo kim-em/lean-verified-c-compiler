@@ -1550,8 +1550,8 @@ dispatch: PR C4c):
   the contract performs it in `envStep`s while the call is pending, the
   write of the identifier through `thr`, the thread-count reservation
   (below) and `spawn t` as separate steps, in that order, with other
-  threads free to step between them. **Failures differ by when they
-  happen**: an early failure (no stack) writes nothing, returns
+  threads free to step between them. Intake refuses a reference to glibc's `__libc_single_threaded` (`<sys/single_threaded.h>`, a GNU extension C17 does not define), whose byte the pinned `pthread_create` clears before allocating the stack, even when the call then fails early: no contract models that write. **Failures differ by when they
+  happen**: an early failure (no stack) writes nothing a unit can read (the refused `__libc_single_threaded` aside), returns
   `thrd_error` (the pinned runtime's status, departure 1.2.34)
   and leaves the pinned runtime's `errno` (`ENOMEM`, or `EAGAIN` when the stack cannot be locked under `mlockall`), written by 2.3's rule; a late failure
   (the clone fails) has made the ordinary write to `*thr`, origin
@@ -1849,7 +1849,7 @@ naming a refused function or a `pthread_` symbol is refused with it):
   call whose first argument is not the expression `&f` for a
   `once_flag` object `f` with static storage duration whose definition,
   with initialiser `ONCE_FLAG_INIT`, is in the same unit (so an `extern`
-  flag another unit defines is refused; a pointer to such an `f` is refused too), or whose
+  flag another unit defines is refused; a pointer to such an `f` is refused too) and is the definition the link resolves `f` to (a link-time check, 6.2: a weak flag that another unit's or a foreign component's strong definition overrides is refused), or whose
   second argument is not an identifier naming a function whose external
   definition (6.9p5, not an inline one, 6.7.4p7) is in one
   of the linked units (a link-time check, as 1.2.13's is, 6.2; so
@@ -1924,7 +1924,7 @@ thread is started". So:
   into a thread-local object that no unit declares (a function returning
   `&x` for its own `_Thread_local int x`) is outside the model, the
   environment's (`envBad`), an environment restriction (`errno` excepted,
-  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to a foreign private object is instead an integer of no provenance, as a foreign data pointer is, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to `strerror` (a foreign component that hands a unit a pointer to it is `envBad`, `docs/TRUST.md`): for an unknown error number the pinned glibc returns a buffer it frees when the calling thread ends (POSIX.1-2017 `strerror` allows this; C17 7.24.6.2p4 does not), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
+  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to a foreign private object is instead an integer of no provenance, as a foreign data pointer is, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to `strerror` (a foreign component that hands a unit a pointer to it, or into a result of it that the runtime frees at thread end, is `envBad`, `docs/TRUST.md`): for an unknown error number the pinned glibc returns a buffer it frees when the calling thread ends (POSIX.1-2017 `strerror` allows this; C17 7.24.6.2p4 does not), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
   that point as the acting thread sees them, its own still-buffered
   writes included (sharing needs no drain), so a value the library wrote
   there before (an `ERANGE` from an earlier `strtol`) is what the
@@ -4444,9 +4444,9 @@ LinkedFromSites compile units sites bases foreign envRet L → (srcOf T
 units).WF → Conc.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st
 s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK units L → E.PreLocal → AsmFree units → HelperRefsOK sites
 units L → (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x)
-→ ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ Refines (Tso.lts (Tso.image
+→ ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ Refines (LTS.eraseSnap (Tso.lts (Tso.image
 L.tlsTemplate (Open.image L st (ifaceOf T units)) (Tso.sitePCs L
-sites))) (Tso.init s₀ st tls) (C.Conc.lts (srcOf T units) sites E) c₀.
+sites)))) (Tso.init s₀ st tls) (LTS.eraseSnap (C.Conc.lts (srcOf T units) sites E)) c₀.
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`.
 -/ def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop := ∀ E
@@ -4456,9 +4456,9 @@ Conc.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls →
 Tso.PageMapped L st tls s₀ → E.LibatomicOK units L → E.PreLocal → AsmFree units → HelperRefsOK sites units L
 → (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) → (∀ u
 ∈ units, Intake u.2) → ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ ∀ bt,
-Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T
-units)) (Tso.sitePCs L sites))) (Tso.init s₀ st tls) bt → ∃ bs, Behaves
-(C.Conc.lts (srcOf T units) sites E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠
+Behaves (LTS.eraseSnap (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T
+units)) (Tso.sitePCs L sites)))) (Tso.init s₀ st tls) bt → ∃ bs, Behaves
+(LTS.eraseSnap (C.Conc.lts (srcOf T units) sites E)) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠
 .stuck tr.
 
 /-- **The theorem for data-race-free programs** (PLAN.md,
@@ -4475,10 +4475,10 @@ sites bases foreign envRet L → (srcOf T units).WF → Conc.LinkLoaded L st
 s₀ → E.LibatomicOK units L → E.PreLocal → AsmFree units → HelperRefsOK sites units L → (∀ x, Open.footprint L
 st (ifaceOf T units) x → E.imageArea x) → (∀ c₀, ConcImageStart T units
 L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) sites E) c₀) → ∃ c₀,
-ConcImageStart T units L s₀ c₀ ∧ ∀ bt, Behaves (Tso.lts (Tso.image
+ConcImageStart T units L s₀ c₀ ∧ ∀ bt, Behaves (LTS.eraseSnap (Tso.lts (Tso.image
 L.tlsTemplate (Open.image L st (ifaceOf T units)) (Tso.sitePCs L
-sites))) (Tso.init s₀ st tls) bt → ∃ bs, Behaves (C.Conc.lts (srcOf T
-units) sites E) c₀ bs ∧ (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix
+sites)))) (Tso.init s₀ st tls) bt → ∃ bs, Behaves (LTS.eraseSnap (C.Conc.lts (srcOf T
+units) sites E)) c₀ bs ∧ (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix
 tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr).
 
 /-- The statements for x86-64 Linux, at the C-level target of the x86-64
@@ -4746,7 +4746,7 @@ so such a unit needs the concurrent contracts supplied alongside the
 lifted ones.
 **A return's memory snapshot is not compared under the concurrency entry** (the #281 decision-44 ruling of round 170): main's `retOut` carries a snapshot that `Mem.SnapOK` ties to source memory and `AbiMatch` to the target's, but a peer's store the source has already executed can still be in that peer's buffer at the return (worker A stores `x = 1` to an `int x` with external linkage, initially 0, so its bytes are in the snapshot (`SharedAt`), and then makes a `volatile` marker store, whose event is emitted when it enters A's buffer; the source has executed `x = 1` before that event, 5.1.2.3p4, 6.8p4; worker B returns from its start routine after the marker event and before A's buffer drains, so B's target snapshot, even with B's own buffer overlaid, has `x == 0`; B does not access `x`, and taking the snapshot is not an access, so no race excuses it, 5.1.2.4p4, p35). So until C6 defines a concurrent snapshot relation, a C6 obligation proved in C7d, the concurrency statements compare traces with every `retOut`'s snapshot erased: only the comparison changes, and the source still takes the snapshot under `SnapOK`, which contracts still see. The candidates, neither chosen, are agreement on the bytes that every thread's buffer overlay leaves fixed, and agreement with the returning thread's view. That schedule is the required regression, and C9 does not open the profile before the relation is proved. The sequential statements keep #493's snapshot unchanged.
 The `Behaviour.lean` notions (`Refines`, `Improves`, `Safe`) are reused
-unchanged, since both sides are `LTS`s over the same event type; until C6's concurrent snapshot relation (above), they are applied to both machines' traces with every `retOut`'s snapshot erased (replaced by one fixed value on both sides).
+unchanged, since both sides are `LTS`s over the same event type; until C6's concurrent snapshot relation (above), they are applied to both machines' traces with every `retOut`'s snapshot erased (replaced by one fixed value on both sides): the sketches above write `LTS.eraseSnap`, which relabels each `retOut` so and leaves the steps unchanged, so a source contract still sees the raw snapshot, and `Safe` is the raw source machine's. In `ConcSafeAt` the erasure reaches `bt = bs` and both `HasPrefix` comparisons through the erased behaviours.
 **That holds only until decision 50:b's switch**
 (`docs/design/ABI-MATCH.md`, its PR C). After it, `Open.lts` is
 labelled by machine events (`X64Event`), and traces are compared
@@ -4759,7 +4759,7 @@ statements are stated the same way, over thread-tagged events:
   their `X64Event` counterparts, which `AbiMatch` relates by identity;
 - the relation is the **thread-aware lift** `Abi.TEvMatch X live (t, x)
   cs`. It holds when every event of `cs` is tagged `t` and
-  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, except that until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
+  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, except that until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at
@@ -4843,8 +4843,7 @@ recorded address is the pinned `libatomic`'s definition is TRUST's link premise)
 a separately compiled worker may call `__atomic_load` itself (GCC lowers
 a load of a 24-byte atomic object so), and that call is the worker's,
 under its environment contract. `HelperRefsOK` also carries 2.2's
-link-time `call_once` check: the function argument of every direct
-`call_once` in the units, an identifier, resolves, in `L`, to a definition in one of
+link-time `call_once` check: the flag of every direct `call_once` in the units resolves, in `L`, to that unit's own `ONCE_FLAG_INIT` definition (a weak-only link is the positive control, a strong override in another unit the negative), and the function argument, an identifier, resolves, in `L`, to a definition in one of
 `units` (a per-unit check cannot tell a verified definition from a
 foreign one). **The checked table reaches both
 machines**, since neither can recover it: lowering erases which route
@@ -5842,6 +5841,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 155: **the model may define some C17 races in exit processing** (a documented departure, `docs/C-SEMANTICS.md` c17-142): part 1's P1 (a release sequence continued across `threadEnd` by a handler's store, ordinary or after a release fence) is P3 under the round-154 freeze, the corollary missing a C17 race, not a C17-defined program made wrong; C6's exclusion checks add both witnesses to 3.1's removal test. Part 1's P3s (the direct `pthread_create` of an exported unit function, `calloc`'s early `ENOMEM` for products that fit, `readRep` for `mremap`'s moved prefix) and part 2's (the seeded `errno` example's `__errno_location` call, TRUST's termination premise for a peer's `abort`, 6.1's silent helper thread under item 16, 7.2's relaxed read before a boundary, the post-#228 generic-symbol gate wording, the `idiv` fault in the Kraken request, the frontend alias test, the once-reset fixture).
+- Round 171: part 1's P3s (1.2.13's `__atomic_test_and_set_N` byte access stated for an admitted symbol; 1.2's inventory points to the exit-processing departure, `c17-142`; 2.1's start-return and hosted-`main` rules spell `Event.retOut v mem`, whose snapshot contracts see) and part 2's (SOURCES' POSIX row indexes XSH `_exit`, `wait`/`waitpid` and 2.9.2, and XBD 4.12; TRUST's system-call named instances say a futex outcome adds no fatal path and completion follows the contracts' own conditions, so a valid join of a non-terminating worker may wait forever; the rest repeat earlier rounds'); C6 tests the `__libc_single_threaded` refusal (a reference refused, a unit without one admitted), and C4c's `strerror` boundary test (round 162) uses a foreign wrapper returning a copy that outlives the thread as the positive control.
 - Round 170: C4c checks the futex-retry case of TRUST's system-call premise by placing a worker's termination between `thrd_join`'s TID load and its wait (the pinned `__pthread_clockjoin_ex` reloads the TID on `EAGAIN`), with contended `mtx_lock`, `call_once`, `cnd_wait` and `cnd_destroy` as further instances; C6's regression for the concurrent snapshot relation is the buffered-peer return (6.2).
 - Round 169: part 1's P3s (2.1's start-argument retention limited to values a source call supplies, a foreign `pthread_create` argument decoded by `callIn`'s ABI rule; the rest repeat earlier rounds') and part 2's (SOURCES' pinned-glibc index gives the `rseq` registration's fatal path and the probe behind TRUST's system-call premise; the rest repeat earlier rounds', among them the seeded-record example, round 141 #8; the guard summary, round 161; the helper example's termination premise, round 143 #5).
 - Round 168: part 1's P3s repeat earlier rounds' (the C4c/C6 test split, round 135 #13; the round-125 once-flag citation, round 134 #1; the hosted-startup citation, round 162; `tss_create`'s "on success", round 151; the last-thread self-join summary, round 161; `calloc`'s early `ENOMEM`, round 155; the by-value aggregate wording, round 134 #9), and so do part 2's except one: 2.5's event-interface summary says that concurrency tags events, adds `threadEnd` and extends the call constructors.
