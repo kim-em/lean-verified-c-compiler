@@ -6224,6 +6224,17 @@ def _id_rest(c):
         0x2080 <= v <= 0x2089 or 0x2090 <= v <= 0x209c or 0x1d62 <= v <= 0x1d6a or v == 0x2c7c)
 
 
+def _unique_members(pairs):
+    """A JSON object's members, refusing a repeated one (json.load would
+    keep the last, hiding the others)."""
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"the member {k!r} is repeated")
+        out[k] = v
+    return out
+
+
 def _components(name):
     """NAME's components, a `«»` component whole (`«N.t»` is one, `«N».t`
     two); None for a component with an unclosed `«`."""
@@ -6284,16 +6295,20 @@ def decl_range(base, tfile, name):
     rel = os.path.relpath(path, base)
     try:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError) as e:  # ValueError: not UTF-8 or not JSON
+            data = json.load(f, object_pairs_hook=_unique_members)
+    except (OSError, ValueError) as e:  # ValueError: not UTF-8, not JSON or a member repeated
         raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")
     v = data.get("version", "absent") if isinstance(data, dict) else "absent"
     if type(v) is not int or v != ILEAN_VERSION:
         raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
                         f"so decl_range must be checked against it (ILEAN_VERSION)")
     mod = module_of(tfile)
-    if not isinstance(data.get("directImports"), list):
-        raise SpanError(f"{rel} has no `directImports` list (not an ilean of version {ILEAN_VERSION}'s format)")
+    imports = data.get("directImports")
+    if not isinstance(imports, list) or not all(
+            isinstance(i, list) and len(i) == 4 and isinstance(i[0], str) and all(type(x) is bool for x in i[1:])
+            for i in imports):
+        raise SpanError(f"{rel} has no `directImports` list of [module, isPrivate, isAll, isMeta] entries "
+                        f"(not an ilean of version {ILEAN_VERSION}'s format)")
     if data.get("module") != mod:
         raise SpanError(f"{rel} is the ilean of module {data.get('module')!r}, not {mod}")
     decls, refs = data.get("decls"), data.get("references")
@@ -6314,12 +6329,15 @@ def decl_range(base, tfile, name):
     # Every declaration the module defines, with a recorded range or not;
     # one whose definition names another as its parent (a constructor, a
     # field) is nested in it.
-    defined, inner = set(decls), set()
+    defined, parents, seen = set(decls), {}, set()
     for key, val in zip(refs[0::2], refs[1::2]):
         if not (isinstance(key, list) and len(key) == 3 and type(key[0]) is int and key[0] in (0, 1)
                 and all(isinstance(x, str) for x in key[1:]) and isinstance(val, dict) and "definition" in val
                 and isinstance(val.get("usages"), list) and all(_location(u, lines) for u in val["usages"])):
             raise SpanError(f"{rel}: a reference entry is malformed or does not fit {tfile} ({key!r})")
+        if tuple(key) in seen:  # Lean writes a map: one entry per key
+            raise SpanError(f"{rel}: the reference {key!r} is recorded twice")
+        seen.add(tuple(key))
         d = val["definition"]
         if d is not None and not _location(d, lines):
             raise SpanError(f"{rel}: the definition of the reference {key!r} is malformed or does not fit "
@@ -6327,12 +6345,23 @@ def decl_range(base, tfile, name):
         if key[0] == 0 and key[1] == mod and d is not None:
             defined.add(key[2])
             if len(d) == 5 and d[4] not in ("", key[2]):
-                inner.add(key[2])
+                parents[key[2]] = d
+    # A declaration whose definition names another as its parent is nested
+    # in it, if the parent is inside it when it has a range of its own (a
+    # `mutual` block's later declarations name the first as their parent,
+    # outside its range). A parent the module does not define is malformed.
+    inner = set()
+    for child, d in parents.items():
+        if d[4] not in defined:
+            raise SpanError(f"{rel}: the reference {child} names {d[4]}, which {mod} does not define, as its parent")
+        r = decls.get(d[4])
+        if r is None or ((r[0], r[1]) <= (d[0], d[1]) and (d[2], d[3]) <= (r[2], r[3])):
+            inner.add(child)
 
-    def nested(full):  # another declaration its parent, or its range inside another's
+    def nested(full):  # its parent's, or its range strictly inside another's (an equal one is not)
         p = pos.get(full)
         return full in inner or (p is not None and any(q is not p and q[0] <= p[0] and p[1] <= q[1]
-                                                       for q in pos.values()))
+                                                       and (q[0], q[1]) != (p[0], p[1]) for q in pos.values()))
     # A private name is `_private.<module>.<n>.<name as declared>`, so it
     # also ends in `.<name>`.
     hits = sorted(f for f in defined if isinstance(f, str) and (f == name or f.endswith("." + name))
@@ -6603,7 +6632,8 @@ def setup_errors(base, muts, built):
     # Paths in normal form, as trusted() requires: the same-file rule below
     # compares the mutation's file with its test's by path.
     bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
-           for m in muts for p in (m["file"], m["test"][0]) if os.path.isabs(p) or os.path.normpath(p) != p]
+           for m in muts for p in (m["file"], m["test"][0])
+           if os.path.isabs(p) or any(c in ("", ".", "..") for c in p.split("/"))]
     # A mutation of its named test's own file is refused: Lean writes no
     # ilean for the mutant's file, which fails, and any edit there, even
     # on earlier lines (an unclosed string, say), may move the test's

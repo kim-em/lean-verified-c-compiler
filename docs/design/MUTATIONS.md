@@ -109,9 +109,8 @@ test's last token) is not the test's. Only an error in the test's own
 file counts: a failed build with no error inside the named test is
 `ELSEWHERE`, wherever its errors are, as before. The baseline's
 ranges hold for every mutant's build, whose test module may not
-elaborate far enough to write an ilean of its own: a mutation changes
-trusted code, not a test file, and one whose named test is in the file
-it changes is a setup error before the build (name a test in another
+elaborate far enough to write an ilean of its own: a mutation whose
+named test is in the file it changes is a setup error before the build (name a test in another
 file). Any edit there, even a line-preserving one on earlier lines (an
 unclosed string, say) or one after the test (an indented tactic), could
 move the test's extent away from the baseline's range, and Lean writes
@@ -128,12 +127,18 @@ Lean prints it (a name spelled with `«»` or `_root_` is refused; names
 that need `«»` are not supported), against every declaration the
 module defines (the ilean's `references`, so a duplicate whose other
 declaration has no recorded range is still found); a declaration whose
-range lies inside another's (a `where` or `let rec` helper) is no
-candidate, nor is one whose `references` definition names another
-declaration as its parent (a constructor, a structure field); a
-malformed `references` entry (a tag other than 0 or 1, no `definition`
-member, a location that is not four naturals with an optional parent,
-or does not fit the source) is refused. The test's range may not cross
+range lies strictly inside another's (a `where` or `let rec` helper)
+is no candidate (one sharing its range with a generated declaration,
+as `Lean.Level` does with `Lean.Level.data`, or `register_option` with
+its initializer, is), nor is one whose `references` definition names
+another declaration as its parent (a constructor, a structure field),
+if that parent's range, when it has one, holds the definition (a
+`mutual` block's later declarations name the first, outside its
+range). A malformed `references` entry (a tag other than 0 or 1, no
+`definition` member, a location that is not four naturals with an
+optional parent, or does not fit the source, a parent the module does
+not define, a key recorded twice) is refused, as is an ilean repeating
+a JSON member (which would hide the others). The test's range may not cross
 another declaration's. Every record must fit the source, and the source
 at the test's recorded name position must spell the name, component by
 component (a `«»` component whole, so `«N.t»` is not `N.t`; a leading
@@ -145,15 +150,16 @@ loudly instead of being misread. After a baseline build that passes, a
 named test with no recorded range or more than one candidate, a test
 file that cannot be read or is not UTF-8, or an ilean that is missing,
 not JSON, of another module, without `decls`, `references` or a
-`directImports` list, with a malformed record (eight natural numbers,
+`directImports` list of `[module, isPrivate, isAll, isMeta]` entries,
+with a malformed record (eight natural numbers,
 each range non-empty, the name's inside the declaration's) or not
 matching the source is a setup error (exit 2), before any mutant is
 built. A named-test file that does not exist, or that Lean cannot parse
-(bytes that are not UTF-8 where Lean reads code, say), makes the
+(an unterminated string, say), makes the
 baseline build itself fail (`BASELINE FAIL`, exit 1) if setup reaches
 the build: a mutation's file or test file that is not a path in normal
-form (as `trusted` requires; the same-file rule compares them as
-strings) or a stale hunk in a repository file stops the run before it
+form (relative, with no empty, `.` or `..` component, as `trusted`
+requires; the same-file rule compares them as strings) or a stale hunk in a repository file stops the run before it
 (exit 2), and so does a named test's earlier ilean or trace that cannot
 be removed from the private copy; a package's hunks are checked after
 the baseline build, as under `NOPATCH`.

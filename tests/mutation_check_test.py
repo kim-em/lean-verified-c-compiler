@@ -96,10 +96,25 @@ try:
           rng(b) == ((3, 0), (3, 27)))
     b = tree("ctor2", "inductive S where\n  | t\ntheorem t : True := trivial\n",
              {"S.t": [1, 4, 1, 5, 1, 4, 1, 5], "t": [2, 0, 2, 27, 2, 8, 2, 9]},
-             refs=[[0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
+             refs=[[0, "T.X", "S"], {"definition": [0, 10, 0, 11], "usages": []},
+                   [0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
                    [0, "T.X", "t"], {"definition": [2, 8, 2, 9], "usages": []}])
     check("decl_range: a constructor with a range of its own, naming its parent, is no candidate",
           rng(b) == ((3, 0), (3, 27)))
+    b = tree("mutpar", "theorem u : True := trivial\ntheorem t : True := trivial\n",
+             {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [1, 0, 1, 27, 1, 8, 1, 9]},
+             refs=[[0, "T.X", "u"], {"definition": [0, 8, 0, 9], "usages": []},
+                   [0, "T.X", "t"], {"definition": [1, 8, 1, 9, "u"], "usages": []}])
+    check("decl_range: a declaration whose parent's range does not hold it (a `mutual` block's) is a candidate",
+          rng(b) == ((2, 0), (2, 27)))
+    b = tree("eqspan", "structure L where\n  x : Nat\n", {"L": [0, 0, 1, 9, 0, 10, 0, 11], "L.data": [0, 0, 1, 9, 0, 10, 0, 11]},
+             refs=[[0, "T.X", "L"], {"definition": [0, 10, 0, 11], "usages": []},
+                   [0, "T.X", "L.data"], {"definition": [0, 10, 0, 11], "usages": []}])
+    check("decl_range: a declaration sharing its range with a generated one (Lean.Level and Level.data) is found",
+          rng(b, "L") == ((1, 0), (2, 9)))
+    b = tree("imp", "theorem t : True := trivial\n", {"t": [0, 0, 0, 27, 0, 8, 0, 9]},
+             imports=[["Init", False, False, False]])
+    check("decl_range: an ilean with a well-formed import is read", rng(b) == ((1, 0), (1, 27)))
     check("decl_range: a defined name with no recorded range is None (no recorded range)",
           rng(tree("noref", src, {"N.u": U0}, defined=["t"])) is None)
     b = tree("root", "theorem _root_.t : True := trivial\n", {"t": [0, 0, 0, 34, 0, 8, 0, 16]})
@@ -199,6 +214,18 @@ try:
             ("an ilean without `directImports`", tree("di0", one, {"t": T0}, imports=ABSENT), "no `directImports`"),
             ("an ilean whose `directImports` is null", tree("din", one, {"t": T0}, imports=None),
              "no `directImports`"),
+            ("an ilean with a malformed import", tree("dim", one, {"t": T0}, imports=[None]), "no `directImports`"),
+            ("an ilean with an import of the wrong shape",
+             tree("dim2", one, {"t": T0}, imports=[["Init", False, False]]), "no `directImports`"),
+            ("a reference naming a parent the module does not define (hiding a duplicate)",
+             tree("badpar", "theorem t : True := trivial\nnamespace N\ndef t := 0\nend N\n", {"t": T0},
+                  refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                        [0, "T.X", "N.t"], {"definition": [2, 4, 2, 5, "N.typo"], "usages": []}]),
+             "which T.X does not define"),
+            ("a reference key recorded twice",
+             tree("dupkey", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
+                                                  [0, "T.X", "t"], {"definition": None, "usages": []}]),
+             "recorded twice"),
             ("a reference without a `definition` member (hiding a duplicate)",
              tree("rnd", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": []},
                                                [0, "T.X", "N.t"], {"usages": []}]), "is malformed"),
@@ -246,6 +273,12 @@ try:
     with open(mc.ilean_path(b, "T/X.lean"), "wb") as f:
         f.write(b"\xff")
     check("decl_range: an ilean that is not UTF-8 is refused", "cannot be read" in rng(b))
+    for order, label in [('"t": [], "t": [0, 0, 0, 27, 0, 8, 0, 9]', "a malformed one first"),
+                         ('"t": [0, 0, 0, 27, 0, 8, 0, 9], "t": []', "a malformed one last")]:
+        with open(mc.ilean_path(b, "T/X.lean"), "w", encoding="utf-8") as f:
+            f.write('{"version": 6, "module": "T.X", "directImports": [], "references": [], "decls": {%s}}' % order)
+        check(f"decl_range: an ilean repeating a declaration's member is refused ({label})",
+              "cannot be read" in rng(b) and "repeated" in rng(b))
     b = tree("ok", one, {"t": T0})
     ranges, bad = mc.test_ranges(b, [dict(id="a", file="F.lean", hunks=[], test=("T/X.lean", "t")),
                                      dict(id="b", file="F.lean", hunks=[], test=("T/X.lean", "gone")),
@@ -361,7 +394,7 @@ try:
         "namespace N\n"
         "theorem t14 : True := trivial\n"
         "end N\n"
-        "theorem 𝔸 : True := trivial theorem t15 : True := trivial\n"  # 25 an astral character
+        "theorem 𝔸 : True := trivial theorem t15 : (2 : Nat) = 2 := rfl\n"  # 25 an astral character
         "theorem t16 : True := (True.intro)#guard true\n"  # 26 a command right after the range's end
         "theorem 𝔸𝔹 : True := (True.intro)#guard 1 = 1\n"  # 27 the same after astral characters
         "@[simp]\n"                                             # 28 a leading attribute on its own line
@@ -377,7 +410,7 @@ try:
             "t6": ((15, 2), (15, 30)), "s7": ((16, 0), (16, 28)), "t8": ((17, 3), (17, 31)),
             "t9": ((18, 0), (18, 45)), "t10": ((19, 5), (19, 34)), "r11": ((20, 0), (20, 26)),
             "t12": ((20, 27), (20, 56)), "p13": ((21, 0), (21, 37)), "t14": ((23, 0), (23, 29)),
-            "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 57)), "t16": ((26, 0), (26, 34)),
+            "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 62)), "t16": ((26, 0), (26, 34)),
             "𝔸𝔹": ((27, 0), (27, 33)), "t28": ((28, 0), (29, 46))}
     if p.returncode == 0:
         got = {n: rng(e2e, n, "T/E.lean") for n in want}
@@ -388,7 +421,7 @@ try:
     # t16 and 𝔸𝔹 end: Lean's messages (as Lake prints them) count for t6,
     # t15 and t28 only.
     badsrc = (fixture.replace('" theorem t6 : True := trivial', '" theorem t6 : True := (rfl : 1 = 2)')
-              .replace("theorem t15 : True := trivial", "theorem t15 : (2 : Nat) = 3 := rfl")
+              .replace("theorem t15 : (2 : Nat) = 2 := rfl", "theorem t15 : (2 : Nat) = 3 := rfl")
               .replace("#guard true", "#guard false").replace("#guard 1 = 1", "#guard 1 = 2")
               .replace("@[simp]\n", "@[simp, nosuchattr]\n"))
     with open(os.path.join(e2e, "Bad.lean"), "w", encoding="utf-8") as f:
@@ -435,11 +468,13 @@ try:
                 "  deriving noncomputable instance Repr for Nat)\n"
                 "local syntax \"@q\\\"\" : term\nmacro_rules | `(@q\") => `(0)\n"
                 "def q2 : Nat := @q\" /- note\n-/ theorem q3 : True := trivial\n"
-                "def q4 : String := s!\"{r#\"}\"#}\" theorem q5 : True := trivial\n")
+                "def q4 : String := s!\"{r#\"}\"#}\" theorem q5 : True := trivial\n"
+                "register_option q6 : Bool := { defValue := true }\n")
     il = mc.ilean_path(e2e, "T/Q.lean")
     p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "Q.lean")])
     want = {"q1": ((3, 0), (4, 47)), "q2": ((7, 0), (7, 19)), "q3": ((8, 3), (8, 31)),
-            "q4": ((9, 0), (9, 31)), "q5": ((9, 32), (9, 60))}
+            "q4": ((9, 0), (9, 31)), "q5": ((9, 32), (9, 60)),
+            "q6": ((10, 0), (10, 49))}  # sharing its range with its generated initializer
     for n in want:
         check(f"end to end (#417): the range of {n}", p.returncode == 0 and rng(e2e, n, "T/Q.lean") == want[n])
 
@@ -1202,10 +1237,29 @@ try:
         mc.run = fake_run
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         calls.clear()
-        mc.MUTATIONS = [dict(id="r", file="T/H.lean", hunks=[("theorem gone", "")], test=("T/H.lean", "t"), what="")]
-        rc = mc.main(["r"])
-        check("main: a stale repository hunk stops the run before the baseline build (status 2)",
-              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
+        mc.MUTATIONS = [dict(id="r", file="T/F.lean", hunks=[("def gone", "")], test=("T/H.lean", "t"), what="")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["r"])
+        check("main: a stale repository hunk stops the run before the baseline build (status 2), naming it",
+              rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls
+              and "setup error: r: hunk occurs 0 times in T/F.lean" in err.getvalue())
+        calls.clear()
+        dropped = []
+        saved_drop = mc.drop_test_metadata
+        mc.drop_test_metadata = lambda *a: dropped.append(1)
+        mc.MUTATIONS = [dict(id="sf", file="T/H.lean", hunks=[("theorem u", "theorem u")], test=("T/H.lean", "t"),
+                             what="")]
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                rc = mc.main(["sf"])
+        finally:
+            mc.drop_test_metadata = saved_drop
+        check("main: a mutation of its named test's own file stops the run before metadata removal and the "
+              "baseline build (status 2), naming it",
+              rc == 2 and ["lake", "build"] not in calls and dropped == []
+              and "setup error: sf changes its named test's own file T/H.lean" in err.getvalue())
         calls.clear()
         stub["ilean"] = False
         mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
@@ -1270,6 +1324,10 @@ try:
         check("setup_errors: a named test's path not in normal form is a setup error, naming it",
               any("the path T/./H.lean is not in normal form" in e for e in mc.setup_errors(
                   dtree, [dict(id="a2", file="T/F.lean", hunks=[], test=("T/./H.lean", "t"))], built=False)))
+        for bad_path in ("../dtree/T/H.lean", "T//H.lean", "T/H.lean/", "/T/H.lean"):
+            check(f"setup_errors: the mutation path {bad_path} is a setup error",
+                  any(f"the path {bad_path} is not in normal form" in e for e in mc.setup_errors(
+                      dtree, [dict(id="a3", file=bad_path, hunks=[], test=("T/H.lean", "t"))], built=False)))
         check("main: a mutation path not in normal form stops the run before the baseline build (status 2), "
               "naming it",
               rc == 2 and ["lake", "build"] not in calls and "the path T/./H.lean is not in normal form" in err.getvalue())
