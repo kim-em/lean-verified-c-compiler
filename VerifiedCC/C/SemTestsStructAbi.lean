@@ -1991,7 +1991,7 @@ def Lh : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `h` as block 0. -/
 def hMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "h") .unit none false) else none, next := 1,
-    clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `h(t)` for a `struct pt t` already read. -/
 def hCall : ExprNode := .call (.mk (.var (.global "h")) (.mk (.pointer (.mk (.function hTy) {} none)) {} none) .rvalue default)

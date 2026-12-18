@@ -256,7 +256,7 @@ def arr : Block :=
   { size := 16, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memArr : Mem := { blocks := fun b => if b = 0 then some arr else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Slot 0 is block 0. -/
 def ctxArr : Cfg.Ctx := { sym := fun _ => none, slot := fun s => if s = 0 then some 0 else none }
@@ -280,7 +280,7 @@ holding a pointer ambiguous between them (one past block 0, or the start
 of block 1). -/
 def memAmb : Mem :=
   { blocks := fun b => if b = 0 then some arr else if b = 1 then some { arr with size := 4 } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 abbrev ρAmb : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))
 
@@ -296,7 +296,7 @@ theorem lc_ptrAdd_member_small :
     have e : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
-    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, memAmb, Mem.aliveB, arr]
+    have hn : memAmb.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb, Mem.aliveB, arr]
     rw [hn] at hq
     cases hq with
     | ambUp hb _ _ h₂ => simp [memAmb] at hb; subst hb; simp at h₂
@@ -305,7 +305,7 @@ theorem lc_ptrAdd_member_small :
 /-- Two adjacent blocks of 16 bytes, and temporary 1 ambiguous between
 them. -/
 def memAmb2 : Mem :=
-  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 ∨ b = 1 then some arr else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A member `ptrAdd` with a negative offset has no step, even where the
 whole object fits after the pointer and the offset fits before it: the
@@ -328,12 +328,12 @@ theorem lc_ptrAdd_member_commits :
     (memAmb2.commitAdd (.amb 0 1 0) 16).ambChoice 0 = some true ∧
     InstrStep ctxArr ρAmb (.ptrAdd ⟨2⟩ (.temp ⟨1⟩) (off 0) 1 none) memAmb2
       (ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 0))) memAmb2 := by
-  have hn : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, memAmb2, Mem.aliveB, arr]
+  have hn : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
   have hz : memAmb2.PtrAdd (memAmb2.norm (.amb 0 1 0)) (0 * (1 : Nat)) (.amb 0 1 0) := by
     rw [hn]; exact .ambZero ⟨arr, by simp [memAmb2], rfl⟩
   have hp : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmb = some (.ptr (.amb 0 1 0)) := by decide
   have hk : (off 0).eval ctxArr ρAmb = some (.int 0) := by decide
-  refine ⟨?_, by simp [Mem.commitAdd, Mem.commit, memAmb2], ?_⟩
+  refine ⟨?_, by simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, memAmb2], ?_⟩
   · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := some 16) hp hk
       (fun sz h => by
         cases h
@@ -404,10 +404,10 @@ theorem lc_ptrAdd_member_committed_lo :
     rw [e] at hp; cases hp
     obtain ⟨-, ⟨q, hq⟩, -⟩ := hw 16 rfl
     have hn : memAmb2Lo.norm (.amb 0 1 0) = .blk 0 16 := by
-      simp [Mem.norm, memAmb2Lo, Mem.commit, memAmb2, Mem.blockSize, arr]
+      simp [Mem.norm, Mem.choiceOf, memAmb2Lo, Mem.commit, memAmb2, Mem.blockSize, arr]
     rw [hn] at hq
     cases hq with
-    | blk hb _ _ _ _ h₂ => simp [memAmb2Lo, Mem.commit, memAmb2] at hb; subst hb; simp [arr] at h₂
+    | blk hb _ _ _ _ h₂ => simp [memAmb2Lo, Mem.commit, Mem.choiceOf, memAmb2] at hb; subst hb; simp [arr] at h₂
 
 /-- A member `ptrAdd` may reach the end of its structure (a flexible
 array member, at offset `whole`): `&a[0] + 16` with `whole = some 16`
@@ -461,7 +461,7 @@ theorem lc_store_load :
 /-- A read-only (`const`) `int[4]`, block 0. -/
 def arrRO : Block := { arr with kind := .object false }
 
-def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memRO : Mem := { blocks := fun b => if b = 0 then some arrRO else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The initialisation of a `const` object writes it (`InstrStep.init`,
 `Mem.Initialise`, as the C semantics' `Step.initV`), but a store into it
@@ -648,7 +648,7 @@ def obj (addr : Option Nat) : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memObj (addr : Option Nat) : Mem := { blocks := fun b => if b = 0 then some (obj addr) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Temporary 1 holds a pointer to block 0. -/
 abbrev ρp : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))
@@ -717,7 +717,7 @@ def blkF : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 100, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "f" }
 
-def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def memF : Mem := { blocks := fun b => if b = 0 then some blkF else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment calls a function by its address (`C.CallInTarget`):
 a call-in at 100 runs `f`, one at 200 runs nothing. -/

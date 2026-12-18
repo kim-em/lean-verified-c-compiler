@@ -646,7 +646,7 @@ theorem enum_compat_cast_bytes : VolTouch XE (some uintOfE) (blk 8) 0 4 :=
 def vxMem : Mem :=
   { blocks := fun b => if b = 0 then some { SemTestsAsm.blkAt 16 (SemTestsAsm.intBytes 7) with volatile := [(0, 4)] }
       else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def rwInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite] #[]
 
@@ -789,7 +789,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
 def bufBlk : Block := SemTests.blk0 8 2 (.object true) .unit none false
 def ovpMem : Mem :=
   { blocks := fun b => if b = 0 then vxMem.blocks 0 else if b = 1 then some bufBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)buf), "=r"(*(int *)buf),
 "=r"(*(int *)(buf + 2)), "=r"(*(int *)(buf + 2)))`. -/
@@ -976,7 +976,7 @@ def varS : Ast.Expr := .mk (.var (.local "s")) sbTy .lvalue default
 
 /-- Block 0 with the volatile bytes `vol`. -/
 def memB (vol : List (Nat × Nat)) : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 with volatile := vol } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem bfAt0 (vol : List (Nat × Nat)) : BFAt (XB.L.comps XB.act.unit) (memB vol) 0 0 (.blk 0 0) bfF0 0 0 :=
   ⟨_, 8, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))⟩
@@ -1061,7 +1061,7 @@ theorem volRanges_unnamed_bitfield : volRanges T #[ubfComp] 4 (.mk (.composite 0
 /-- `ap` (block 0) with its 24 bytes volatile. -/
 def vapMem : Mem :=
   { blocks := fun b => if b = 0 then some { SemTestsVarargs.blkOf 24 8 16 with volatile := [(0, 24)] } else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`va_start(*(va_list *)&ap, n)` for `volatile va_list ap`** writes
 the structure through a non-volatile lvalue, and is undefined
@@ -1394,7 +1394,7 @@ def avCas : RExpr :=
 def avMem (vol : List (Nat × Nat)) : Mem :=
   { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := vol }
       else if b = 1 then some { blk 4 with volatile := [] } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem avMem_resolve (vol : List (Nat × Nat)) : (avMem vol).Resolve (.blk 0 4) 4 4 0 4 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))

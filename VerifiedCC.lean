@@ -400,6 +400,7 @@ import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
+import VerifiedCC.C.MemRep
 import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot

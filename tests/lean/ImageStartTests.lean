@@ -80,7 +80,7 @@ def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
 
-def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mU_cases (b : BlockId) (blk : Block) (h : mU.blocks b = some blk) : b = 0 ∧ blk = bMain := by
   by_cases hb : b = 0
@@ -93,7 +93,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
   have hfd : (Main.srcOf .x86_64_linux unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
   have hst : (Main.srcOf .x86_64_linux unitsU).strs = [] := rfl
   refine ⟨by rw [syms_U, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_U] at h
     match b, h with
@@ -216,7 +216,7 @@ def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
-def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Without the image's placement, `b` may be right after `a` or apart. -/
 theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) false := by
@@ -302,7 +302,7 @@ def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
     exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
 
-def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem addr_y : Target.Open.addrNat (Target.ImageTests.yL 4 0) "y" = some 0x403100 := by
   decide +kernel
@@ -346,7 +346,7 @@ def bMainY : Block :=
     born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
 
 def mYr (b0 : BitVec 8) : Mem :=
-  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mYr_cases (b0 : BitVec 8) (b : BlockId) (blk : Block) (h : (mYr b0).blocks b = some blk) :
     (b = 0 ∧ blk = bYr b0) ∨ (b = 1 ∧ blk = bMainY) := by
@@ -370,7 +370,7 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
   have hst : (Main.srcOf .x86_64_linux unitsY).strs = [] := rfl
   refine ⟨by rw [syms_Y, hst]; exact Nat.le_refl 2, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h,
     fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb ho _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨fun b => if b = 0 then 0x403100 else 0x401000, ?_, ?_, by simp [mYr]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_Y] at h
     match b, h with

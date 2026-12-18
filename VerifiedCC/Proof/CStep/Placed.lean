@@ -47,7 +47,8 @@ theorem fillAddr_blocks (m m' : Mem) (b : BlockId) :
 
 theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next) (h₃ : m.clock = n.clock)
     (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
-    (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive) : m = n := by
+    (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive)
+    (h₁₀ : m.ambRep = n.ambRep) : m = n := by
   cases m; cases n; simp_all
 
 
@@ -124,20 +125,22 @@ theorem fillAddr_livePtr (m X : Mem) (p : Ptr) : (fillAddr m X).LivePtr p ↔ m.
 theorem fillAddr_commit (m X : Mem) (p : Ptr) (s : Bool) : (fillAddr m X).commit p s = fillAddr (m.commit p s) X := by
   cases p with
   | amb b₁ b₂ i =>
-    by_cases h : m.ambChoice i = none
-    · simp only [commit, fillAddr, h, ↓reduceIte]
-    · simp only [commit, fillAddr, h, ↓reduceIte]
+    by_cases h : m.choiceOf i = none
+    · have h' : (fillAddr m X).choiceOf i = none := h
+      simp only [commit, h, h', ↓reduceIte]; rfl
+    · have h' : (fillAddr m X).choiceOf i ≠ none := h
+      simp only [commit, h, h', ↓reduceIte]
   | _ => rfl
 
 theorem fillAddr_bumpAmb (m X : Mem) : fillAddr m X.bumpAmb = fillAddr m X := rfl
 
 theorem fillAddr_self (m : Mem) : fillAddr m m = m := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases m.blocks b <;> rfl
 
 theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases hn : n.blocks b with
   | none => rfl
@@ -149,7 +152,7 @@ theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n :
 /-- Changing one block's address does not change `fillAddr`. -/
 theorem fillAddr_update_addr (m X : Mem) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (a : Option Nat) :
     fillAddr (m.update b { blk with addr := a }) X = fillAddr m X := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rw [hb]; rfl
@@ -322,7 +325,7 @@ theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : 
 
 theorem fillAddr_update (M X : Mem) (b : BlockId) (B : Block) :
     fillAddr (M.update b B) X = (fillAddr M X).update b { B with addr := addrAt X b } := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rfl

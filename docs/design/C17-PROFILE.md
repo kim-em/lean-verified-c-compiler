@@ -1238,18 +1238,14 @@ folded program never reaches the slice).
 short of refusing common programs keeps out, each waiting for a ruling
 or its agreed fix;
 docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
-*The profile and its costs*' less-defined table): among them a
-`__builtin_memcpy` through a pointer read from an object or returned by
-a call, aimed past a member of a
-structure or union holding a pointer, where the gap is a later
-relational comparison of reloaded pointers that are distinct, unresolved
-ambiguous pointers sharing a candidate under which it is defined (the
-direct forms are
-`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
-relational comparisons of distinct unresolved ambiguous pointers that
-share a candidate under which the comparison is defined, which
-the byte, member and union views through converted pointers can reach
-(#440).
+*The profile and its costs*' less-defined table): among them
+`__builtin_expect`'s erased sequencing (#358). Relational comparisons of
+distinct unresolved ambiguous pointers that share a candidate, which a
+`__builtin_memcpy` aimed past a member through a reloaded pointer and the
+byte, member and union views through converted pointers could reach,
+are defined as TS 6010 does since #440 PR 2 (`Mem.SameObj.ambLink`,
+`ambUpLow`, `ambLowUp`); the direct forms stay refused by
+`slice.ptr-bytes` until #440 PR 3.
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in

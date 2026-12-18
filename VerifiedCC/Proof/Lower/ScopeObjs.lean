@@ -214,7 +214,7 @@ theorem funBack_loadAgg {m m' : Mem} {n al p b off bs} (h : m.LoadAgg n al p b o
   | mk _ _ => exact funBack_commit _ _ _
 
 theorem funBack_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) : FunBack m m' := by
-  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _
+  cases h <;> first | exact .refl _ | exact funBack_commit _ _ _ | exact (funBack_commit _ _ _).trans (funBack_commit _ _ _) | exact .of_blocks rfl
 
 theorem funBack_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') : FunBack m m' := by
   cases h <;> first | exact .refl _ | (rename_i h; exact funBack_ptrToInt h) | exact .of_blocks rfl

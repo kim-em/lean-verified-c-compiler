@@ -1410,7 +1410,7 @@ theorem union_cplx_members_defined :
 start of block 1) whose choice is not made yet. -/
 def ambMem : Mem :=
   { blocks := fun b => if b = 0 ∨ b = 1 then some (blk0 16 8 (.object true) .unit none false) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `__real__ *p` with `p` ambiguous commits it to the object after it,
 the only one that holds a whole `double _Complex` from `p`: later
@@ -1423,7 +1423,7 @@ theorem complexPart_amb_commits (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' 
     rw [hX] at hsz
     have e : scalarSize T zLv.ty.ty = some 16 := rfl
     rw [e] at hsz; cases hsz
-    simp [Mem.commitAdd, Mem.commit, ambMem]
+    simp [Mem.commitAdd, Mem.commit, Mem.choiceOf, ambMem]
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- ... and `__real__ *p` with `p` ambiguous does step
@@ -1435,19 +1435,19 @@ theorem complexPart_amb_steps (X : Ctx) (hX : X.L.target = T) :
   have hsz : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
   have hal : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
   refine ⟨.amb 0 1 0, .complexPartLoc (q := .blk 1 16) rfl hf hsz ?_ hal ?_ ?_, ?_⟩
-  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
     rw [hn]
     exact .ambUp (blk := blk0 16 8 (.object true) .unit none false) (by simp [ambMem]) (by simp [blk0])
       (by decide) (by simp [blk0])
   · exact .inl fun pl hc => by
       have hb : ambMem.blocks 1 = some (blk0 16 8 (.object true) .unit none false) := by simp [ambMem]
       have h := (hc.1 1 _ hb).1
-      have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+      have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
       rw [hn]; simpa [Mem.locOf, blk0] using h
-  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, ambMem, Mem.aliveB, blk0]
     rw [hn]
     exact .ambZero (by simp [Mem.isAlive, ambMem, blk0])
-  · simp [Mem.norm, Mem.commitAdd, Mem.commit, ambMem]
+  · simp [Mem.norm, Mem.choiceOf, Mem.commitAdd, Mem.commit, ambMem]
 
 /-- Invalid volatile accesses of a complex object stay undefined
 (`RedUB.volCplxLoad`, `volCplxStore`, through `Step.exprUBSome`): a
@@ -2509,7 +2509,7 @@ def actC : Act := Act.start 0 cidFd cidBody
 
 def mF : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cid") .unit none false) else none,
-    next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callC : ExprNode :=
   .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy

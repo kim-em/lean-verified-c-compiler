@@ -17567,7 +17567,7 @@ MUTATIONS += [
          file=C_MEM,
          hunks=[("  | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0",
                  "  | ambSame {b₁ b₂ i j} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
-         test=(C_TESTS_PB, "sameObj_distinct_amb_none")),
+         test=(C_TESTS_PB, "sameObj_distinct_amb")),
     dict(id="c440-ptrints-no-bump",
          what="Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity",
          file=C_MEM,
@@ -17629,6 +17629,49 @@ MUTATIONS += [
          hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
                  "        if s.ty != .void && !(s.ty matches .function _) && false then")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
+]
+
+# --- Issue #440, PR 2: distinct unresolved ambiguities that share a
+# candidate (`Mem.SameObj.ambLink`, `ambUpLow`, `ambLowUp`), and the
+# representatives that make linked ones pick alike (`Mem.ambRep`,
+# `Mem.choiceOf`, `Mem.link`).
+MUTATIONS += [
+    dict(id="c440-link-dropped",
+         what="SameObj.ambLink: the two ambiguities are not linked, so a later use of one can pick the other candidate for the other",
+         file=C_MEM,
+         hunks=[("      SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) (m.link i j) b₂ 0 0",
+                 "      SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
+         test=(C_TESTS_PB, "sameObj_distinct_amb")),
+    dict(id="c440-link-choice-premise",
+         what="SameObj.ambLink: the first may already have a recorded choice, which the link would overwrite",
+         file=C_MEM,
+         hunks=[("  | ambLink {b₁ b₂ i j} : i ≠ j → m.choiceOf i = none → m.choiceOf j = none → m.isLiveObject b₂ →",
+                 "  | ambLink {b₁ b₂ i j} : i ≠ j → True → m.choiceOf j = none → m.isLiveObject b₂ →")],
+         test=(C_TESTS_PB, "sameObj_amb_committed_none")),
+    dict(id="c440-uplow-one-commit",
+         what="SameObj.ambUpLow: only the first records the shared candidate, so the second can later pick its other one",
+         file=C_MEM,
+         hunks=[("      SameObj m (.amb a b i) (.amb b c j) ((m.commit (.amb a b i) true).commit (.amb b c j) false) b 0 (m.blockSize b)",
+                 "      SameObj m (.amb a b i) (.amb b c j) (m.commit (.amb a b i) true) b 0 (m.blockSize b)")],
+         test=(C_TESTS_PB, "sameObj_shared_amb")),
+    dict(id="c440-link-noop",
+         what="Mem.link: changes nothing, so linked ambiguities do not pick alike",
+         file=C_MEM,
+         hunks=[("  { m with ambRep := fun k => if m.ambRep k = m.ambRep j then m.ambRep i else m.ambRep k }",
+                 "  { m with ambRep := fun k => if False then m.ambRep i else m.ambRep k }")],
+         test=(C_TESTS_PB, "link_picks_alike")),
+    dict(id="c440-commit-key-self",
+         what="Mem.commit: records the choice for the identifier itself, not its representative, so the others linked to it do not follow",
+         file=C_MEM,
+         hunks=[("      { m with ambChoice := fun j => if j = m.ambRep i then some second else m.ambChoice j } else m",
+                 "      { m with ambChoice := fun j => if j = i then some second else m.ambChoice j } else m")],
+         test=(C_TESTS_PB, "link_picks_alike")),
+    dict(id="c440-choiceof-self",
+         what="Mem.choiceOf: reads the identifier's own choice, not its representative's, so a link has no effect on reading",
+         file=C_MEM,
+         hunks=[("def choiceOf (m : Mem) (i : Nat) : Option Bool := m.ambChoice (m.ambRep i)",
+                 "def choiceOf (m : Mem) (i : Nat) : Option Bool := m.ambChoice i")],
+         test=(C_TESTS_PB, "link_picks_alike")),
 ]
 
 if __name__ == "__main__":

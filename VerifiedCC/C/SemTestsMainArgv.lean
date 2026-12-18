@@ -95,7 +95,7 @@ def mainBlk : Block :=
 /-- The startup memory: `main`'s function block (block 0), shared with
 the environment and at `0x1000`, as `main` has external linkage
 (`InitMem`, `startup_mem`). -/
-def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The arguments `"a"` and `"xy"`. -/
 def args2 : ProgArgs := [[0x61], [0x78, 0x79]]
@@ -294,7 +294,7 @@ theorem startup_mem : InitMem (LAV) m₀ := by
     rcases b with _ | b <;> simp [m₀, mainBlk] at hb <;> subst hb <;> simp
   have hst : (LAV).strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
     ⟨_, consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · intro b s h
     rw [hs] at h
@@ -350,7 +350,7 @@ theorem args2_initial : closedInit (LAV) (.start m₀ args2) :=
 /-- `main`'s block at address 1. -/
 def mainBlk1 : Block := { mainBlk with addr := some 1 }
 
-def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A string of `2 ^ 47 - 19` characters at 2 and `argv` at `2 ^ 47 - 16`
 fill the address space beside `main`'s block at 1. -/
