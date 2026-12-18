@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Driver behaviour against the host gcc, flag family by flag family
-# (docs/DRIVER.md). This checks argument parsing and pass-through, not code
-# generation: wherever lean-cc hands a step to the host toolchain (the
+# (docs/DRIVER.md). This checks argument parsing and pass-through, and,
+# for the code-generation settings, the verified backend's refusals and
+# its no-op settings (the assembly unchanged, its sections, its probed
+# frame growth); otherwise not code generation: wherever lean-cc hands a step to the host toolchain (the
 # user's assembly, preprocessing of assembly, dependency files, linking),
 # lean-cc and gcc are run with the same arguments in the same directory,
 # and their exit statuses (zero or not), their standard output and every
@@ -242,38 +244,62 @@ int big(int i) {
   return a[i & 1023] + fa(i);
 }
 EOF
-# probes_ok FILE: big's prologue is a run of steps, each a decrement of
-# %rsp by at most 4096 bytes followed at once by its probe, two of them
-# full, which together cover its 12000-byte array; no other instruction
-# of big moves %rsp down (a call's push aside); and every %rsp
-# decrement in the unit is such a step.
+# probes_ok FILE: in every function, the prologue is a run of steps,
+# each a decrement of %rsp by at most 4096 bytes followed at once by its
+# probe; every return restores exactly that frame (addq of the total);
+# nothing else writes %rsp (a call's push aside); and big's frame takes
+# two full steps and covers its 12000-byte array.
 probes_ok() {
   python3 -I - "$1" <<'PY'
 import re, sys
 ls = open(sys.argv[1]).read().split("\n")
 step = re.compile(r"\tsubq \$(\d+), %rsp")
 probe = "\tcmpb $0, (%rsp)"
-down = re.compile(r"\t(sub|lea|add|mov|and)[a-z]* [^#]*, %rsp$")
-for i, l in enumerate(ls):
-    m = step.fullmatch(l)
-    if m and (int(m[1]) > 4096 or i + 1 >= len(ls) or ls[i + 1] != probe): sys.exit(1)
-i = ls.index("big:") + 1
-total = full = 0
-while step.fullmatch(ls[i]) and ls[i + 1] == probe:
-    n = int(step.fullmatch(ls[i])[1]); total += n; full += n == 4096; i += 2
-if full < 2 or total < 12000: sys.exit(1)
-while i < len(ls) and not re.fullmatch(r"\.Lv\w*_end:", ls[i]):
-    if down.fullmatch(ls[i]) and not re.fullmatch(r"\taddq \$\d+, %rsp", ls[i]): sys.exit(1)
+writes = re.compile(r"\t[a-z]+ [^#]*, %rsp")
+label = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:")
+frames, cur, i = {}, None, 0
+while i < len(ls):
+    l = ls[i]
+    if label.fullmatch(l):
+        cur, total, i = l[:-1], 0, i + 1
+        while i + 1 < len(ls) and step.fullmatch(ls[i]) and ls[i + 1] == probe:
+            n = int(step.fullmatch(ls[i])[1])
+            if n > 4096: sys.exit(1)
+            frames.setdefault(cur, []).append(n); total += n; i += 2
+        frames.setdefault(cur, []); continue
+    if re.fullmatch(r"\.Lv\w*_end:", l): cur = None
+    elif writes.fullmatch(l):
+        m = re.fullmatch(r"\taddq \$(\d+), %rsp", l)
+        if cur is None or not m or int(m[1]) != sum(frames[cur]) or not frames[cur]: sys.exit(1)
     i += 1
-sys.exit(0 if i < len(ls) else 1)
+big = frames.get("big", [])
+sys.exit(0 if big.count(4096) >= 2 and sum(big) >= 12000 else 1)
 PY
 }
 # sections_ok OBJECT: the assembled object's text and data sections are
 # exactly one of each kind the unit populates (two live objects of each
-# data kind), whatever directive spelled them.
+# data kind), whatever directive spelled them, and every function and
+# object symbol is in one of them.
 sections_ok() {
-  [ "$(LC_ALL=C readelf -SW "$1" | sed -n 's/^ *\[ *[0-9]*\] \([^ ]*\) .*/\1/p' \
-       | grep -E '^\.(text|rodata|data|bss)(\.|$)' | LC_ALL=C sort | paste -sd' ' -)" = ".bss .data .rodata .text" ]
+  python3 -I - "$1" <<'PY'
+import subprocess, sys
+env = {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}
+secs = {}
+for l in subprocess.run(["readelf", "-SW", sys.argv[1]], capture_output=True, text=True, env=env, check=True).stdout.split("\n"):
+    l = l.replace("[ ", "[")
+    if l.strip().startswith("[") and "]" in l:
+        k, rest = l.strip()[1:].split("]", 1)
+        if k.strip().isdigit(): secs[int(k)] = rest.split()[0]
+kinds = sorted(n for n in secs.values() if n.split(".")[1:2] and n.split(".")[1] in ("text", "rodata", "data", "bss"))
+if kinds != [".bss", ".data", ".rodata", ".text"]: sys.exit(1)
+syms = 0
+for l in subprocess.run(["readelf", "-sW", sys.argv[1]], capture_output=True, text=True, env=env, check=True).stdout.split("\n"):
+    f = l.split()
+    if len(f) >= 8 and f[3] in ("FUNC", "OBJECT") and f[6].isdigit():
+        syms += 1
+        if secs.get(int(f[6])) not in kinds: sys.exit(1)
+sys.exit(0 if syms >= 10 else 1)
+PY
 }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
@@ -284,7 +310,8 @@ else
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
     rm -f "$work/v.s"
     # shellcheck disable=SC2086
-    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s) 2>"$out/cg.err" || ! cmp -s "$work/base.s" "$work/v.s"; then
+    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err" \
+       || ! cmp -s "$work/base.s" "$work/v.s" || ! sections_ok "$work/v.o"; then
       nop_ok=0; nop_err="$nop_err [$v: $(head -1 "$out/cg.err")]"; fi
   done
 fi

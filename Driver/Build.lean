@@ -1035,7 +1035,8 @@ def outputTarget (final : String) : IO ((String × String) × String × Publish)
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
 `verifiedRefusal`), so that none is accepted without being carried
-out. `preflight` refuses, after planning (so that a planning refusal is
+out, but for the documented exceptions there (the section flags, kept
+as layout no-ops, and `-fstack-clash-protection`). `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the

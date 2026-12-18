@@ -292,11 +292,13 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 #guard (cg ["-fdata-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (false, true)
 #guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-function-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (false, true)
-#guard (cg ["-fno-function-sections", "-ffunction-sections", "-fdata-sections", "x.c"]).map
+#guard (cg ["-fdata-sections", "-fno-function-sections", "-ffunction-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+#guard (cg ["-fdata-sections", "-ffunction-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (true, true)
 #guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-data-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (true, false)
-#guard (cg ["-fno-data-sections", "-fdata-sections", "-ffunction-sections", "x.c"]).map
+#guard (cg ["-ffunction-sections", "-fno-data-sections", "-fdata-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (true, true)
 -- -fstack-clash-protection: accepted under the dated exception of
 -- decision 62:b (no further stack probes until milestone 11), recorded.
@@ -331,6 +333,8 @@ private def leancFlags : List String :=
 -- optimisation is specific to it) is checked on the assembly
 -- (tests/driver/flags.sh).
 #guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map (·.optLevel) == some .O3
+#guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map
+  (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
 #guard (refusal ["f.c", "-fasynchronous-unwind-tables"]).isSome

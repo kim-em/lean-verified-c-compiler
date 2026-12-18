@@ -768,7 +768,9 @@ Flags that don't affect semantics are accepted and ignored. Anything that
 would change semantics is rejected. The layout requests
 `-ffunction-sections` and `-fdata-sections` are accepted though, under
 GCC, they can change observations that depend on placement (C17
-6.5.9p6); `lean-cc` keeps its layout for them (docs/DRIVER.md).
+6.5.9p6); `lean-cc` keeps its layout for them (docs/DRIVER.md). And
+`-fstack-clash-protection` is accepted before milestone 11 under the
+dated exception of *Hardening options* (decision 62:b).
 
 ## Testing
 

@@ -864,17 +864,20 @@ also replaces the compiler of the C that Lean emits for every module and
 the compiler of Lake's link commands, which `lean-cc` is not.
 
 **The trace.** `buildO` traces the source file, the platform and the
-`traceArgs`; `computeTrace cc` adds `lean-cc`'s digest (the file's hash,
-`extraDepTrace`), so that switching to `lean-cc`, or upgrading it,
-rebuilds the object. The `-I` path is a `weakArgs`, as Lake advises for
+`traceArgs`; `computeTrace cc` adds the digest of the file `cc` names
+(its hash, `extraDepTrace`; Lake keeps the path only as a caption), so
+that a change of that hash, as when another `lean-cc` is installed
+there or `cc` names a different one, rebuilds the object. The `-I` path is a `weakArgs`, as Lake advises for
 system-dependent paths: `weakArgs` contribute nothing to the trace, so
 the pattern treats the include path as a place for equivalent inputs,
 and pointing it at another directory with another header does not
 rebuild the object. Lake's object build does not find the headers a
-C file includes: editing only a header does not rebuild the object, and
-neither does a change in what a `__has_include` probe finds. A lakefile
-that needs that tracks its headers itself (an `extraDepTrace` over
-them).
+C file includes: editing only a header does not rebuild the object. A
+lakefile that needs that tracks its known headers itself (an
+`extraDepTrace` over them). Header availability is another matter: a
+change in what a `__has_include` probe finds (a header that appears
+later) is not caught by tracing the headers present, and `computeTrace`
+of an absent path fails; tracking it is outside this pattern.
 
 **The flags.** `leanc --print-cflags` gives, at `v4.37.0` (and the same
 at `v4.38.0-rc1`): `-I <toolchain>/include -fstack-clash-protection
@@ -897,7 +900,8 @@ So the whole set is not accepted yet; with the two replaced as the table
 says, the build, the link and the program's tests pass (`tests/run.sh`,
 area `lake`). **The C file must not include `lean.h`** today:
 `lean-cc` refuses it, for its atomic types (`[profile.atomics]`,
-atomics being milestone 9). At `v4.37.0`, with the host GCC's headers,
+atomics being milestone 9). At `v4.37.0`, with GCC 11.5's headers on
+x86-64 Linux,
 the first diagnostic is in `<stdatomic.h>`, which `lean.h` includes, on
 `typedef _Atomic _Bool atomic_bool` (C17 7.17.6, 6.7.3); the first in
 `lean.h` itself is `lean_thunk_object`'s `_Atomic(lean_object *)
