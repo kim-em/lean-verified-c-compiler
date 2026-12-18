@@ -1310,12 +1310,14 @@ ambiguous pointers that share a candidate still live after `Mem.norm` at the com
 aimed past a member through a reloaded pointer and the byte, member and
 union views through converted pointers could reach, are defined as TS
 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
-`ambUpLow`, `ambLowUp`); member accesses to a union with at least two members that contains a pointer at any depth and
-guarded copies to or from pointer-bearing objects stay refused by
-`slice.ptr-bytes` (docs/C-SEMANTICS.md, *The decision-72 refusals*), and
-integer-to-pointer conversions (`(int *)n`) by `slice.conv`, retained
-intake restrictions, until #440 PR 3 (`slice.pun` and the other
-`slice.conv` refusals stay).
+`ambUpLow`, `ambLowUp`). #440 PR 3 lifts `slice.ptr-bytes`, so member
+accesses to a union with at least two members that contains a pointer
+at any depth, and copies to or from pointer-bearing objects, are
+admitted where the other intake checks pass (docs/C-SEMANTICS.md,
+*Lifted by #440 PR 3*);
+integer-to-pointer conversions (`(int *)n`) stay refused by
+`slice.conv`, a retained intake restriction, until #440 PR 3b
+(`slice.pun` and the other `slice.conv` refusals stay).
 
 - planned (milestone 10, #149): the profile's other stated restrictions
   (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object
