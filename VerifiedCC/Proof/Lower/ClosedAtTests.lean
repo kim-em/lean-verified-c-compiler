@@ -1,0 +1,156 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.StmtAt
+
+/-!
+# A closed instance of the lowering's refinement with the floats slice
+
+The unit of
+
+```c
+double g(double, float);
+double f(double x, int n) {
+  double s = x;
+  if (s < 1.0) s += 2.0;
+  switch ((int)s) { case 1: s = s * 0.5; break; default: break; }
+  return g(s, (float)n);
+}
+```
+
+as the frontend elaborates it (written out here, with its `__va_list_tag`
+composite and its declarations' locations dropped),
+with a floating parameter and a floating local, a floating initialiser, a
+floating test, a floating compound assignment, a `switch` on a
+conversion of a `double` to `int` (`ftoi`), a floating product, a
+conversion of an `int` to `float` (`itof`), and a call of an external
+function with `double` and `float` arguments and a `double` result. The
+lowering at `true` accepts it and the lowering without the floats slice
+refuses it, both by the kernel (`decide +kernel`). Its linking facts
+(`C.Linked.WF`) are proved, which closes `SettingAt true` for it
+(`settingAt`), and `correctAt` gives the refinement from any startup
+memory of the C source, in any environment: every behaviour of the
+lowered unit is one of the C unit, or C reaches undefined behaviour or an
+environment contract violation after a prefix of its trace.
+-/
+
+namespace VerifiedCC.Proof.Lower.ClosedAtTests
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Sem
+
+def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
+def dblTy : QualType := .mk (.float .double) {} none
+def fltTy : QualType := .mk (.float .float) {} none
+def intTy : QualType := .mk (.int .int) {} none
+
+/-- An rvalue of type `ty`. -/
+def rv (n : ExprNode) (ty : QualType) : Expr := .mk n ty .rvalue pos0
+/-- The local `x`, an lvalue of type `ty`. -/
+def lv (x : String) (ty : QualType) : Expr := .mk (.var (.local x)) ty .lvalue pos0
+/-- The value of the local `x` of type `ty` (an lvalue conversion). -/
+def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false) ty
+/-- A `double` constant, by its bits. -/
+def dc (b : BitVec 64) : Expr := rv (.floatConst (.binary64 b)) dblTy
+/-- A cast of `e` to `ty`. -/
+def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false) ty
+
+/-- `double (double, float)`. -/
+def gTy : FunType := .mk dblTy [dblTy, fltTy] false true
+def gFnTy : QualType := .mk (.function gTy) {} none
+
+/-- `double g(double, float);`, a declaration. -/
+def cG : FunctionDecl :=
+  { name := "g", symbol := "g", type := gTy, linkage := .external, definition := .none, isInline := false,
+    noreturn := false, body := none, loc := pos0 }
+
+/-- The body of `f`, as the frontend elaborates it. -/
+def cBody : FunctionBody :=
+  { params := #[{ var := { name := "x", source := "x", type := dblTy, align := 8, loc := pos0 }, incoming := dblTy },
+      { var := { name := "n", source := "n", type := intTy, align := 4, loc := pos0 }, incoming := intTy }],
+    locals := #[{ name := "s", source := "s", type := dblTy, align := 8, loc := pos0 }],
+    body := .block #["s"] #[
+      -- `double s = x;`
+      .init "s" #[.store #[] (rd "x" dblTy)],
+      -- `if (s < 1.0) s += 2.0;`
+      .ite (rv (.cmp .lt .double (rd "s" dblTy) (dc 0x3ff0000000000000) false) intTy)
+        (.expr (rv (.compoundAssign .add .double (lv "s" dblTy) (dc 0x4000000000000000) dblTy .usualArith .assign false)
+          dblTy))
+        .null,
+      -- `switch ((int)s) { case 1: s = s * 0.5; break; default: break; }`
+      .switch (cast (rd "s" dblTy) intTy)
+        (.block #[] #[
+          .case 1 1 (.expr (rv (.assign (lv "s" dblTy)
+            (rv (.arith .mul .double (rd "s" dblTy) (dc 0x3fe0000000000000) false) dblTy)) dblTy)),
+          .break,
+          .default .break]),
+      -- `return g(s, (float)n);`
+      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false)
+          (.mk (.pointer gFnTy) {} none))
+        #[rd "s" dblTy, cast (rd "n" intTy) fltTy] gTy false) dblTy))] }
+
+/-- `double f(double x, int n)`, the definition. -/
+def cF : FunctionDecl :=
+  { name := "f", symbol := "f", type := .mk dblTy [dblTy, intTy] false true, linkage := .external,
+    definition := .external, isInline := false, noreturn := false, body := some cBody, loc := pos0 }
+
+/-- The unit. -/
+def cUnit : Program := { (default : Program) with target := "x86_64-linux", functions := #[cG, cF] }
+
+/-- The lowered unit. -/
+def cLcs : List Lc.Unit := match [cUnit].mapM (lowerAt true) with | .ok u => u | .error _ => []
+
+/-- The lowering at `true` accepts the unit. -/
+theorem cUnit_ok : ([cUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
+
+/-- The lowering without the floats slice refuses it. -/
+theorem cUnit_refused : (lower cUnit).isOk = false := by decide +kernel
+
+theorem cUnit_lowers : [cUnit].mapM (lowerAt true) = .ok cLcs := by
+  have h := cUnit_ok
+  unfold cLcs
+  revert h
+  cases [cUnit].mapM (lowerAt true) with
+  | ok u => intro _; rfl
+  | error e => intro h; cases h
+
+instance : Profiles [cUnit] := ⟨fun _ => C.Profile.base⟩
+
+/-- **The unit links** (`C.Linked.WF`). -/
+theorem cUnit_wf : (srcL [cUnit]).WF := by
+  have hs : (srcL [cUnit]).syms = [⟨none, "g"⟩, ⟨none, "f"⟩] := by decide +kernel
+  have hog : (srcL [cUnit]).objDecls ⟨none, "g"⟩ = [] := by decide +kernel
+  have hof : (srcL [cUnit]).objDecls ⟨none, "f"⟩ = [] := by decide +kernel
+  have hodg : (srcL [cUnit]).objDefs ⟨none, "g"⟩ = [] := by decide +kernel
+  have hodf : (srcL [cUnit]).objDefs ⟨none, "f"⟩ = [] := by decide +kernel
+  have hfg : (srcL [cUnit]).funDecls ⟨none, "g"⟩ = [(0, cG)] := rfl
+  have hff : (srcL [cUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
+  have hfdg : (srcL [cUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
+  have hfdf : (srcL [cUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_⟩
+  case tlsNoRef =>
+    intro u P hP g hg
+    rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.getElem?_nil, reduceCtorEq, Option.some.injEq] at hP
+    subst hP
+    rw [show cUnit.globals = #[] from rfl] at hg; simp at hg
+  · intro P hP; simp only [List.mem_singleton] at hP; subst hP; rfl
+  all_goals intro s hs'; rw [hs] at hs'; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
+  all_goals rcases hs' with rfl | rfl
+  all_goals simp only [hog, hof, hodg, hodf, hfg, hff, hfdg, hfdf, List.mem_cons, List.not_mem_nil, or_false,
+    forall_eq, false_implies, implies_true, List.length_nil, List.length_cons]
+  all_goals first | decide | trivial | rfl |
+    exact C.Linked.compatTy_none (by decide +kernel) |
+    (intro h; exact absurd h (by decide)) |
+    (intro h; simp [cF, cG] at h)
+
+/-- **The setting at `true`, closed**, for the unit. -/
+theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt cUnit_lowers cUnit_wf
+
+/-- **The closed refinement at `true`**: from any startup memory of the C
+unit, in any environment, the lowered unit refines it. -/
+theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
+    Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
+  correctAt cUnit_lowers cUnit_wf hm
+
+end VerifiedCC.Proof.Lower.ClosedAtTests
