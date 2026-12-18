@@ -624,104 +624,128 @@ try:
         check(f"demos: {src_}'s leading comment names its unblocker ({wit_})",
               head_m_ is not None and f"The {wit_} demo:" in head_m_.group(1))
     if shutil.which("gcc"):
-        # The signals run_bounded takes synchronously: Ctrl-C, the SIGALRM
-        # the group check below raises KeyboardInterrupt from, and SIGCHLD
-        # to wake its wait when the leader exits.
-        TAKEN_ = {signal.SIGINT, signal.SIGALRM, signal.SIGCHLD}
+        # The interrupts run_bounded takes synchronously, if the caller
+        # has not blocked them: Ctrl-C, and the SIGALRM the group check
+        # below raises KeyboardInterrupt from.
+        INTERRUPTS_ = {signal.SIGINT, signal.SIGALRM}
         NO_INPUT_ = object()
 
-        def wait_leader_(pid, deadline):
-            """Wait, with TAKEN_ blocked, for leader PID to exit, without
-            reaping it, until DEADLINE (monotonic; None for none): whether
-            it timed out. A SIGINT or SIGALRM that arrives runs its
-            handler here, which may raise; one with no Python handler
-            ends the wait, to be raised again once the group is killed."""
-            kill_on = []
+        def wait_leader_(pid, deadline, taken):
+            """Wait for leader PID to exit, without reaping it, until
+            DEADLINE (monotonic; None for none), with the signals TAKEN
+            blocked and taken here (sigtimedwait, in slices of at most
+            10 ms and never past the deadline). Returns (timed out, a
+            signal to raise again once the group is killed, or None).
+
+            The leader has timed out only if it is seen still running at
+            or after the deadline: an exit first seen after it, the leader
+            last seen running before it, counts as in time (as in
+            subprocess.run, nothing tells when it exited). A taken signal
+            runs its Python handler here, with the current frame: if the
+            handler raises, the exception goes on from the wait; if it
+            returns, the wait goes on. One that is ignored is dropped; one
+            with no Python handler (default) ends the wait, and is
+            returned."""
             while True:
                 if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-                    return False, kill_on
-                if deadline is None:
-                    info = signal.sigwaitinfo(TAKEN_)
-                else:
+                    return False, None
+                step = 0.01
+                if deadline is not None:
                     left = deadline - time.monotonic()
                     if left <= 0:
-                        # Once more past the deadline: a leader that exited
-                        # in time has not timed out.
-                        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None, kill_on
-                    info = signal.sigtimedwait(TAKEN_, left)
-                if info is None or info.si_signo == signal.SIGCHLD:
+                        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None, None
+                    step = min(step, left)
+                if not taken:
+                    time.sleep(step)
+                    continue
+                info = signal.sigtimedwait(taken, step)
+                if info is None:
                     continue
                 h = signal.getsignal(info.si_signo)
                 if callable(h):
-                    h(info.si_signo, None)
+                    h(info.si_signo, sys._getframe())
                 elif h != signal.SIG_IGN:
-                    kill_on.append(info.si_signo)
-                    return False, kill_on
+                    return False, info.si_signo
 
         def run_bounded(cmd, timeout, input=NO_INPUT_, text=False):
             """subprocess.run(CMD, input=INPUT, capture_output=True,
-            text=TEXT, timeout=TIMEOUT) in a process group of its own, so that
-            on a timeout or an interrupt the whole process group (a
-            compiler driver's cc1, as and ld too) is killed and its leader
-            reaped before the exception goes on, the exception unchanged.
+            text=TEXT, timeout=TIMEOUT, start_new_session=True), with
+            two differences: on a timeout or an interrupt the whole
+            process group (a compiler driver's cc1, as and ld too) is
+            killed and its leader reaped before the exception goes on,
+            the exception unchanged; and an INPUT of None gives an empty
+            stdin, as it did here before (only an omitted INPUT inherits
+            this process's stdin). A TIMEOUT that is not a finite,
+            nonnegative number is refused before anything is run.
 
             collect.py's Program.generate runs its step on the same
             pattern: the leader is waited for without being reaped
             (waitid WNOWAIT), so its pid, the group's id, cannot be
             reused before the group is signalled; only then is it reaped.
-            Here SIGINT, SIGALRM and SIGCHLD are blocked from before the
-            launch until the group is killed and the leader reaped, and
-            taken in the wait by sigtimedwait: a handler that raises does
-            so inside the wait, and a signal that arrives during the
-            launch or the cleanup stays pending until the mask is
-            restored, then goes to its handler. The child gets the
-            caller's mask and dispositions as subprocess gives them
-            (os.posix_spawnp, SIGPIPE and SIGXFSZ at default), and SIGCHLD
-            is at SIG_DFL meanwhile (an ignored one would have the kernel
-            reap the leader). Input and output are files, not pipes, so
-            the wait is for the leader alone: a child left holding the
-            output open cannot hold it up; the group kill ends it."""
-            if timeout is not None and not 0 <= timeout < float("inf"):
+            Here SIGINT and SIGALRM, unless the caller has them blocked,
+            are blocked from the launch on and taken in the wait
+            (wait_leader_): a signal that arrives during the launch is
+            taken there too, with the leader running. Once the wait is
+            left, by its end or an exception, they stay blocked while the
+            group is killed and the leader reaped; one that arrives then
+            goes to its handler when the caller's mask is restored, and an
+            exception its handler raises goes on, with the one already
+            going on as its context, as from any finally. The child gets
+            the caller's mask (preexec_fn), and an ignored SIGCHLD stays
+            ignored in it; in this process SIGCHLD is at SIG_DFL
+            meanwhile, so the leader stays waitable. Output goes to files,
+            read by position once the leader is reaped, so the wait is for
+            the leader alone: a child left holding the output open cannot
+            hold it up; the group kill ends it."""
+            try:
+                bound = None if timeout is None else float(timeout)
+            except (TypeError, ValueError, OverflowError) as e:
+                raise ValueError(f"run_bounded: timeout {timeout!r} is not a number") from e
+            if bound is not None and not 0 <= bound < float("inf"):
                 raise ValueError(f"run_bounded: timeout {timeout!r} is not a finite, nonnegative number")
             enc = locale.getpreferredencoding(False)
+            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+            taken = INTERRUPTS_ - old_mask
+            ign_chld = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
+
+            def child_setup():
+                signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+                if ign_chld:
+                    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
             with tempfile.TemporaryFile(dir=work) as fi, tempfile.TemporaryFile(dir=work) as fo, \
                     tempfile.TemporaryFile(dir=work) as fe:
-                actions = [(os.POSIX_SPAWN_DUP2, fo.fileno(), 1), (os.POSIX_SPAWN_DUP2, fe.fileno(), 2)]
-                if input is not NO_INPUT_:
-                    if input is not None:
-                        fi.write(input.encode(enc) if text else input)
-                        fi.seek(0)
-                    actions.append((os.POSIX_SPAWN_DUP2, fi.fileno(), 0))
-                kill_on = []
-                old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, TAKEN_)
+                if input is not NO_INPUT_ and input is not None:
+                    fi.write(input.encode(enc) if text else input)
+                    fi.seek(0)
+                pr, again = None, None
                 try:
-                    old_chld = signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                    signal.pthread_sigmask(signal.SIG_BLOCK, taken)
+                    if ign_chld:
+                        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                    deadline = None if bound is None else time.monotonic() + bound
+                    pr = subprocess.Popen(cmd, stdin=None if input is NO_INPUT_ else fi, stdout=fo, stderr=fe,
+                                          start_new_session=True, preexec_fn=child_setup)
+                    timed_out, again = wait_leader_(pr.pid, deadline, taken)
+                finally:
                     try:
-                        deadline = None if timeout is None else time.monotonic() + timeout
-                        pid = os.posix_spawnp(cmd[0], cmd, os.environ, file_actions=actions, setpgroup=0,
-                                              setsigmask=old_mask, setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))
-                        try:
-                            timed_out, kill_on = wait_leader_(pid, deadline)
-                        finally:
+                        if pr is not None:
                             try:
-                                os.killpg(pid, signal.SIGKILL)
+                                os.killpg(pr.pid, signal.SIGKILL)
                             except (ProcessLookupError, PermissionError):
                                 pass
-                            status = os.waitpid(pid, 0)[1]
+                            pr.wait()
                     finally:
-                        signal.signal(signal.SIGCHLD, old_chld)
-                finally:
-                    for sig in kill_on:
-                        signal.raise_signal(sig)
-                    signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
-                fo.seek(0)
-                fe.seek(0)
-                out, err = fo.read(), fe.read()
+                        if ign_chld:
+                            signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+                        if again is not None:
+                            signal.raise_signal(again)
+                        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+                out, err = (os.pread(f.fileno(), os.fstat(f.fileno()).st_size, 0) for f in (fo, fe))
                 if timed_out:
                     raise subprocess.TimeoutExpired(cmd, timeout, out or None, err or None)
                 if text:
                     out, err = (b.decode(enc).replace("\r\n", "\n").replace("\r", "\n") for b in (out, err))
-                return subprocess.CompletedProcess(cmd, os.waitstatus_to_exitcode(status), out, err)
+                return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
 
         # The fixture's orphans are its own to reap. When the shell is
         # killed, its sleeps are reparented to the nearest subreaper, else
@@ -851,101 +875,203 @@ try:
               not group_left_("timeout") and not group_left_("interrupt"))
 
         # An interrupt goes on as the very exception its handler raised,
-        # with the leader still unreaped when its group is killed. The
-        # leader itself sends the SIGALRM, so it is running then, and
-        # exits 50 ms later: on main, Popen.communicate()'s own wait after
-        # a KeyboardInterrupt (0.25 s) reaped it, and killpg raised
-        # ProcessLookupError in the interrupt's place.
+        # with the leader still waitable when its group is killed. The
+        # leader sends the SIGALRM itself and exits; the handler (which
+        # reads its frame, as a handler may) waits until the leader has
+        # exited, unreaped, then raises. On main, Popen.communicate()'s
+        # own wait after a KeyboardInterrupt reaped the leader, and killpg
+        # raised ProcessLookupError in the interrupt's place.
         def interrupt_kept_():
             mine = KeyboardInterrupt("run_bounded test")
+            pidf = os.path.join(work, "rb-leader.pid")
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pidf)
+            framed = []
 
-            def interrupt(*_):
+            def interrupt(_signum, frame):
+                framed.append(frame.f_lineno > 0)
+                with open(pidf) as f:
+                    os.waitid(os.P_PID, int(f.read()), os.WEXITED | os.WNOWAIT)
                 raise mine
-            waitable = []
+            exited_at_kill = []
             real_killpg = os.killpg
 
             def killpg(pg, sig):
                 try:
-                    os.waitid(os.P_PID, pg, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-                    waitable.append(True)
+                    exited_at_kill.append(
+                        os.waitid(os.P_PID, pg, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None)
                 except ChildProcessError:
-                    waitable.append(False)
+                    exited_at_kill.append(False)
                 return real_killpg(pg, sig)
             old_h = signal.signal(signal.SIGALRM, interrupt)
             os.killpg = killpg
             try:
-                run_bounded(["sh", "-c", "kill -ALRM $PPID; sleep 0.05"], 30)
+                run_bounded(["sh", "-c", f'echo $$ >| "{pidf}"; kill -ALRM $PPID; exit 0'], 30)
             except KeyboardInterrupt as e:
                 if e is not mine:
                     raise
-                return e.__context__ is None and waitable == [True]
+                return e.__context__ is None and framed == [True] and exited_at_kill == [True]
             except Exception:
                 return False
             finally:
                 os.killpg = real_killpg
                 signal.signal(signal.SIGALRM, old_h)
             return False
-        check("demos: run_bounded: an interrupt goes on as raised, the leader unreaped when its group is killed",
-              interrupt_kept_())
+        check("demos: run_bounded: an interrupt goes on as raised, the exited leader unreaped when its "
+              "group is killed", interrupt_kept_())
 
-        # Its result is subprocess.run's: an exit status under an inherited
-        # ignored SIGCHLD (restored after), an empty stdin for input=None,
-        # TimeoutExpired with what was captured (None for nothing), and a
-        # bound that is not a finite, nonnegative number refused before
-        # anything is run.
+        # An interrupt the caller has blocked is left to it: a SIGINT the
+        # leader sends stays pending, and the call returns as usual.
+        def blocked_kept_():
+            old = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+            try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+                r = run_bounded(["sh", "-c", "kill -INT $PPID; exit 0"], 30)
+                kept = signal.SIGINT in signal.sigpending()
+                signal.sigtimedwait({signal.SIGINT}, 0)
+                return r.returncode == 0 and kept
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, old)
+        check("demos: run_bounded: an interrupt the caller has blocked stays pending", blocked_kept_())
+
+        # Its result is subprocess.run's: the exit status under an
+        # inherited ignored SIGCHLD, which stays ignored in the child and
+        # is restored after; input=None an empty stdin and an omitted one
+        # this process's; TimeoutExpired with the bytes captured on both
+        # streams (None for nothing); and a bound that is not a finite,
+        # nonnegative number refused before anything is started.
         def results_():
+            res = []
             old = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
             try:
-                status_kept = run_bounded(["sh", "-c", "exit 3"], 30).returncode == 3
-                restored = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
+                r = run_bounded(["sh", "-c", "exit 3"], 30)
+                g = run_bounded(["grep", "^SigIgn:", "/proc/self/status"], 30)
+                res.append(signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN)
             finally:
                 signal.signal(signal.SIGCHLD, old)
-            empty_in = run_bounded(["cat"], 30, input=None).stdout == b""
+            res.append(r.returncode == 3 and int(g.stdout.split()[1], 16) & (1 << (signal.SIGCHLD - 1)) != 0)
+            saved = os.dup(0)
             try:
-                run_bounded(["sh", "-c", "printf 'X\\r\\n'; exec sleep 77"], 0.5, text=True)
-                timed = False
-            except subprocess.TimeoutExpired as e:
-                timed = e.stdout == b"X\r\n" and e.stderr is None
-            refused = []
-            for bad in (float("nan"), float("inf"), -1):
+                with tempfile.TemporaryFile(dir=work) as f:
+                    f.write(b"inherited")
+                    f.seek(0)
+                    os.dup2(f.fileno(), 0)
+                    r0 = run_bounded(["cat"], 30, input=None)
+                    r1 = run_bounded(["cat"], 30)
+            finally:
+                os.dup2(saved, 0)
+                os.close(saved)
+            res.append((r0.returncode, r0.stdout, r1.returncode, r1.stdout) == (0, b"", 0, b"inherited"))
+            for cmd_, bound_, want_ in ((["sh", "-c", "printf 'X\\r\\n'; printf E >&2; exec sleep 77"], 2,
+                                         (b"X\r\n", b"E")),
+                                        (["sleep", "77"], 0.2, (None, None))):
                 try:
-                    run_bounded(["sh", "-c", f'echo ran > "{os.path.join(work, "rb-ran")}"'], bad)
-                    refused.append(False)
-                except ValueError:
-                    refused.append(not os.path.exists(os.path.join(work, "rb-ran")))
-            return [status_kept, restored, empty_in, timed] + refused == [True] * 7
-        check("demos: run_bounded: the exit status under an ignored SIGCHLD, input=None, "
-              "TimeoutExpired's captures, and a bad bound refused", results_())
+                    run_bounded(cmd_, bound_, text=True)
+                    res.append(False)
+                except subprocess.TimeoutExpired as e:
+                    res.append((e.stdout, e.stderr) == want_)
+            res.append(run_bounded(["true"], 1e10).returncode == 0)
+            started = []
+            real_popen = subprocess.Popen
+
+            def popen(*a, **k):
+                started.append(a)
+                return real_popen(*a, **k)
+            subprocess.Popen = popen
+            try:
+                for bad in (float("nan"), float("inf"), -1, 10 ** 400, "soon"):
+                    try:
+                        run_bounded(["true"], bad)
+                        res.append(False)
+                    except ValueError:
+                        res.append(not started)
+            finally:
+                subprocess.Popen = real_popen
+            return res == [True] * 11
+        check("demos: run_bounded: the exit status and SIGCHLD under an ignored SIGCHLD, input=None and "
+              "omitted, TimeoutExpired's captures, and a bad bound refused before the launch", results_())
+
+        # The child is in a session of its own, does not get an inheritable
+        # descriptor of this process's, and gets its input with this
+        # process's stdout or stderr closed (the files may take fd 1 or 2).
+        def child_fds_():
+            res = []
+            r = run_bounded(["sh", "-c", "exec cat /proc/self/stat"], 30)
+            f_ = r.stdout[r.stdout.rindex(b")") + 2:].split()
+            res.append(int(r.stdout.split()[0]) == int(f_[3]))
+            rd, wr = os.pipe()
+            saved9 = None
+            with contextlib.suppress(OSError):
+                saved9 = os.dup(9)
+            try:
+                os.dup2(rd, 9, inheritable=True)
+                r = run_bounded(["sh", "-c", "if true <&9; then echo open; else echo closed; fi 2>/dev/null"], 30)
+                res.append(r.stdout == b"closed\n")
+            finally:
+                if saved9 is None:
+                    os.close(9)
+                else:
+                    os.dup2(saved9, 9)
+                    os.close(saved9)
+                os.close(rd)
+                os.close(wr)
+            for fd in (1, 2):
+                sys.stdout.flush()
+                saved = os.dup(fd)
+                try:
+                    os.close(fd)
+                    r = run_bounded(["cat"], 30, input=b"hello")
+                finally:
+                    os.dup2(saved, fd)
+                    os.close(saved)
+                res.append((r.returncode, r.stdout) == (0, b"hello"))
+            return res == [True] * 4
+        check("demos: run_bounded: the child is a session leader, gets no inheritable descriptor, and gets "
+              "its input with fd 1 or 2 closed", child_fds_())
 
         # A leader that exits while a child of its own keeps the output
         # open is done at once, its output captured, and that child is
         # killed with the group. This process adopts the child (a
-        # subreaper, as group_left_ is) and so sees it die of SIGKILL.
+        # subreaper, as group_left_ is) and so sees it die of SIGKILL,
+        # waiting at most 10 s; SIGINT is blocked meanwhile, and teardown
+        # kills and reaps the child only while it is this process's own,
+        # unreaped (so its pid cannot have been reused).
         def held_output_():
+            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
             was_subreaper = subreaper_()
-            old_chld = signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+            old_chld = signal.getsignal(signal.SIGCHLD)
             child = None
             try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
                 prctl_(36, 1)  # PR_SET_CHILD_SUBREAPER
                 t0 = time.monotonic()
-                r = run_bounded(["sh", "-c", "sleep 77 & echo $!; exit 0"], 30)
+                r = run_bounded(["sh", "-c", "set +m; sleep 77 & echo $!; exit 0"], 30)
                 quick = time.monotonic() - t0 < 10
                 child = int(r.stdout)
-                st = os.waitpid(child, 0)[1]
-                child = None
-                return (quick and r.returncode == 0 and os.WIFSIGNALED(st)
-                        and os.WTERMSIG(st) == signal.SIGKILL)
+                for _ in range(1000):
+                    pid_, st = os.waitpid(child, os.WNOHANG)
+                    if pid_:
+                        child = None
+                        return (quick and r.returncode == 0 and os.WIFSIGNALED(st)
+                                and os.WTERMSIG(st) == signal.SIGKILL)
+                    time.sleep(0.01)
+                return False
             except (ValueError, ChildProcessError, subprocess.TimeoutExpired):
                 return False
             finally:
-                if child is not None:
-                    with contextlib.suppress(ProcessLookupError, ChildProcessError):
-                        os.kill(child, signal.SIGKILL)
-                        os.waitpid(child, 0)
                 try:
+                    try:
+                        if child is not None:
+                            os.waitid(os.P_PID, child, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                            os.kill(child, signal.SIGKILL)
+                            os.waitpid(child, 0)
+                    except ChildProcessError:
+                        pass
                     prctl_(36, was_subreaper)
                 finally:
                     signal.signal(signal.SIGCHLD, old_chld)
+                    signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         check("demos: run_bounded: a leader done while its child holds the output returns at once; "
               "the child is killed", held_output_())
 
