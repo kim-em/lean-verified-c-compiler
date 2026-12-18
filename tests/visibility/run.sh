@@ -118,6 +118,29 @@ globals "$out/lean-hinstr.o" | has -x "hx GLOBAL HIDDEN UND" \
 "$cc" -fvcc-require-image-check -no-pie "$src/hinstr.c" "$src/hdef.c" -o "$out/hinstr" 2>"$out/hinstr.err" \
   && [ ! -s "$out/hinstr.err" ] && [ "$(runrc "$out/hinstr")" = 7 ] \
   && pass "hinstr.c: linked, checked, with its lean-cc definition (7)" || fail "hinstr: $(head -3 "$out/hinstr.err")"
+# Two units, the definition default, the other unit's declaration
+# hidden and its only use discarded (round 8): gcc emits no reference and
+# its image keeps x default; lean-cc's reference would make it hidden, so
+# the checked link is refused (ImageCheck.hiddenByReference). The live
+# control: hinstr.c's read of hx, with hdef.c's hidden definition, is
+# hidden in both images.
+if gcc -O0 -no-pie "$src/dref.c" "$src/ddef.c" -o "$out/gcc-dref" && LC_ALL=C readelf -sW "$out/gcc-dref" > "$out/gcc-dref.s"; then
+  awk '$8 == "x" { print $5, $6 }' "$out/gcc-dref.s" > "$out/gcc-dref.x"
+  has -x "GLOBAL DEFAULT" < "$out/gcc-dref.x" && pass "dref.c+ddef.c: gcc's image keeps x default (it drops the discarded load)" \
+    || fail "dref.c: gcc's x: $(tr '\n' ' ' < "$out/gcc-dref.x")"
+else fail "dref.c: gcc link"; fi
+if "$cc" -fvcc-require-image-check -no-pie "$src/dref.c" "$src/ddef.c" -o "$out/dref" 2>"$out/dref.err"; then
+  fail "dref.c+ddef.c: a definition made hidden only by a reference must be refused"
+else has "our units make x hidden only by a hidden declaration's reference" < "$out/dref.err" \
+  && pass "dref.c+ddef.c: refused (hiddenByReference)" || fail "dref: $(head -3 "$out/dref.err")"; fi
+if gcc -O0 -no-pie "$src/hinstr.c" "$src/hdef.c" -o "$out/gcc-hinstr" && LC_ALL=C readelf -sW "$out/gcc-hinstr" > "$out/gcc-hinstr.s" \
+   && LC_ALL=C readelf -sW "$out/hinstr" > "$out/lean-hinstr.s"; then
+  awk '$8 == "hx" { print $5, $6 }' "$out/gcc-hinstr.s" > "$out/gcc-hinstr.x"
+  awk '$8 == "hx" { print $5, $6 }' "$out/lean-hinstr.s" > "$out/lean-hinstr.x"
+  has -x "GLOBAL HIDDEN" < "$out/gcc-hinstr.x" && cmp -s "$out/gcc-hinstr.x" "$out/lean-hinstr.x" \
+    && pass "hinstr.c+hdef.c: hx is hidden in gcc's image and in lean-cc's (live control)" \
+    || fail "hinstr: gcc $(tr '\n' ' ' < "$out/gcc-hinstr.x"), lean-cc $(tr '\n' ' ' < "$out/lean-hinstr.x")"
+else fail "hinstr: gcc link or readelf"; fi
 globals "$out/lean-hobj.o" | has -x "hx GLOBAL HIDDEN UND" \
   && pass "hobj.c: a hidden object referred to only by an initialiser's address is hidden and undefined" \
   || fail "hobj.c: hx"
@@ -125,10 +148,11 @@ globals "$out/lean-hobj.o" | has -x "hx GLOBAL HIDDEN UND" \
 # with and without the flag, also with a visibility attribute.
 for vis in -fvisibility=hidden ""; do
   "$cc" $vis -c "$src/api.c" -o "$out/loc.o" && "$cc" $vis -c "$src/lib.c" -o "$out/loc2.o" \
-    && LC_ALL=C readelf -sW "$out/loc.o" > "$out/loc.txt" && LC_ALL=C readelf -sW "$out/loc2.o" >> "$out/loc.txt" \
+    && LC_ALL=C readelf -sW "$out/loc.o" > "$out/loc.txt" && LC_ALL=C readelf -sW "$out/loc2.o" > "$out/loc2.txt" \
     || { fail "api.c, lib.c ${vis:-(no flag)}: the local symbols"; continue; }
-  awk '$8 ~ /\.twice2?$/ { print $5, $6 }' "$out/loc.txt" > "$out/loc.g"
-  [ "$(sort -u "$out/loc.g")" = "LOCAL DEFAULT" ] && [ "$(wc -l < "$out/loc.g")" = 2 ] \
+  # Each table on its own: api.c's twice, lib.c's twice2.
+  { awk '$8 ~ /\.twice$/ { print "twice", $5, $6 }' "$out/loc.txt"; awk '$8 ~ /\.twice2$/ { print "twice2", $5, $6 }' "$out/loc2.txt"; } > "$out/loc.g"
+  [ "$(cat "$out/loc.g")" = "$(printf 'twice LOCAL DEFAULT\ntwice2 LOCAL DEFAULT')" ] \
     && pass "api.c, lib.c ${vis:-(no flag)}: the internal twice and twice2 (with a hidden attribute) are LOCAL DEFAULT" \
     || fail "api.c, lib.c ${vis:-(no flag)}: internal symbols: $(tr '\n' ' ' < "$out/loc.g")"
 done

@@ -171,7 +171,9 @@ ruling 10). Also refused: an explicit hidden in a unit with an
 assembler label (`EXT int v __asm__("real") __attribute__((visibility("hidden")));`,
 `EXT` the storage-class keyword for external linkage): GCC 11 emits
 the asm-named undefined symbol `real` default, the backend would hide
-it; workaround: drop the label, or the attribute. GCC accepts the first
+it; workaround: drop the label, or the attribute. The scan counts
+conservatively an `asm` statement after a `)` (`if (c) __asm__("");`)
+as a possible label (the slice refuses `asm` statements anyway). GCC accepts the first
 (it keeps each symbol's first visibility and refuses only two on one
 symbol). The pinned frontend keeps a symbol's last visibility, and the
 AST does not say which declaration gave it, so with one explicit
@@ -188,6 +190,17 @@ Lean's generated C passes.
 Lifted by per-declaration tracking of visibility attributes in a later
 PR (a frontend that keeps each declaration's attributes, or the driver
 checking per declaration).
+
+**Refused: a definition made hidden only by another unit's hidden
+declaration** (#245, `ImageCheck.hiddenByReference`, round 8 of PR
+#469). A checked link in which a unit declares `x` hidden and refers to
+it, while `x`'s definition (another unit's, or foreign) is not hidden,
+is refused: the reference would make the linked definition hidden, and
+GCC, which drops references in code it discards (`(void)x`, `0 &&
+f()`, `if (0) f();`, an unused `static inline` body), can leave it
+default. Workaround: give the definition the same hidden visibility
+(`visibility("hidden")` or `-fvisibility=hidden` in its unit), or drop
+the attribute from the declaration.
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
 `Driver.VisAttr`, settled ruling 10 of PR #469). The check is an

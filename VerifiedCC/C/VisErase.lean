@@ -324,8 +324,10 @@ theorem deadStaticIn_visOnly (h : L.VisOnly) {P : Program} (hP : P ∈ L.units) 
 erasure, in every environment where `nullSym` is false of every name
 (not only of the units' references: `LinkEnv.plain` is one), and for
 every choice (there are no inline-only definitions to
-choose for). A plain link resolves to itself (`Linked.resolveWith`); one
-with a visibility attribute on a symbol of the link is not plain. -/
+choose for). For a plain link `Linked.resolveWith` returns the input;
+whether that is a resolution (`Linked.Resolves`) is `ResolveOK`'s (an
+environment overriding a strong definition admits none). One with a
+visibility attribute on a symbol of the link is not plain. -/
 theorem resolveWith_visOnly (h : L.VisOnly) (hn : ∀ s, L.nullSym LE s = false) (hp : L.plain = false) :
     L.resolveWith LE ch = L.eraseAttrs := by
   simp only [Linked.resolveWith, hp, Bool.false_eq_true, ite_false, Linked.eraseAttrs]

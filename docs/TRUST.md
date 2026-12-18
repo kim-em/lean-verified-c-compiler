@@ -1712,14 +1712,25 @@ written, `Driver.VisAttr`, below). What is trusted:
   every definition of ours in `.dynsym`. The ELF reader's visibility
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
   by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
-  in `.symtab` (lld always; GNU ld under an export selection or a
-  localisation rule naming it, as `--export-dynamic-symbol`,
+  in `.symtab` (lld always; GNU ld, in a dynamically linked
+  executable, under an export selection or a localisation rule naming
+  it, as `--export-dynamic-symbol`,
   `--dynamic-list` or a version script's `local:`, and under `--export-dynamic` in a dynamically linked
   executable (a static non-PIE link keeps them global), and in a
   PIE for a symbol an `R_X86_64_PLT32` relocation refers to, a call's or a
   tail call's branch; measured with the executables of tests/visibility) is refused for now
   (`hiddenLocalized`, issue #245's second part); a PIE whose hidden
   definitions stay global is checked.
+* **References a compiler may drop (closed by the image check).** A
+  hidden declaration's undefined symbol makes the linked definition
+  hidden (the linker takes the most constraining visibility), and
+  whether a compiler emits it depends on the references its code keeps:
+  GCC drops one in code it discards (`(void)x`, `0 && f()`, an unused
+  `static inline` body) where this compiler may keep it. So the image
+  check refuses a name our units make hidden that no unit of ours
+  defines hidden itself (`hiddenByReference`; tests/visibility's
+  dref.c with ddef.c): every hidden definition in an admitted image is
+  one its own unit makes hidden, whatever references are kept.
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where

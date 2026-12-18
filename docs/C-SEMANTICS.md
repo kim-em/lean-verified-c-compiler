@@ -8827,9 +8827,12 @@ relocation for, still needs a definition in a C unit, a restriction; `ResolveOK.
 (`liveTypedRefs`), so a reference only there (`_Bool b = s;`, whose
 flattened form is the byte 1) needs a definition for resolution and
 not for `Linked.WF`, and such a link, admitted by `Linked.WF`, has no
-resolution. The driver refuses every initialiser that could convert a
-pointer to `_Bool` (`Driver.BoolInit`), the frontend's only typed-only
-reference. Once a link is admitted, its steps and `ExportReach` do not
+resolution. The driver refuses every initialiser of an integer,
+structure or union object that could convert a pointer to `_Bool` and
+so retain a typed-only reference (`Driver.BoolInit`), the frontend's
+only source of one; a pointer object's initialiser whose `_Bool`
+conversion the frontend folds away (`(_Bool)&a[0] ? a : a + 1`)
+retains none. Once a link is admitted, its steps and `ExportReach` do not
 read visibility. Resolving units whose only attributes are
 visibilities, on their primary entries (`globals`, `functions`), with
 no inline-only definition, merged zero runs, not `Linked.plain`, in an

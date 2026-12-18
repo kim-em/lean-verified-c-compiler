@@ -64,7 +64,9 @@ structure Opts where
   default, where GNU ld would require a definition of an undefined hidden
   symbol). GCC emits no symbol for a declaration it
   does not refer to; it may discard more uses than this compiler
-  (`(void)x` on a non-volatile object, which this compiler loads). It does not change the source semantics (`Main.srcOf` does
+  (`(void)x` on a non-volatile object, which this compiler loads), so the
+  image check refuses a definition made hidden only by such a reference
+  (`ImageCheck.hiddenByReference`). It does not change the source semantics (`Main.srcOf` does
   not read it): in the executables the theorems are about, no definition
   can be interposed, and the environment may reach every external
   definition by name whatever its visibility (`C.ExportReach`, an

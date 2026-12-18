@@ -395,9 +395,11 @@ code or data refers to it; issue #245). A checked link of hidden code
 needs a linker that keeps the hidden definitions global in `.symtab`:
 GNU ld without `--export-dynamic` in a dynamically linked executable
 (where it makes every hidden definition local; a static non-PIE,
-freestanding link keeps them global, `--export-dynamic` or not), without an export
-selection or localisation rule naming one (`--export-dynamic-symbol`,
-`--dynamic-list`, a version script's `local:` make it local too), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
+freestanding link keeps them global, `--export-dynamic` or not, and so
+do the export and localisation options below), in a dynamically linked
+one without an export selection or localisation rule naming one
+(`--export-dynamic-symbol`, `--dynamic-list`, a version script's
+`local:` make it local there; measured with GNU ld 2.41), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
 or a tail call's branch) refers to a hidden definition (GNU ld makes such a one local; lld
 makes every one local); the
 check refuses a localised one for now, by name

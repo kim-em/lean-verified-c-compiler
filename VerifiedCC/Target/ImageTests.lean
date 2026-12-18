@@ -397,6 +397,14 @@ theorem visibility_checked : True := by
       [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
       [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
+  -- Hidden only by another unit's reference (round 8): `aux` defined
+  -- default by `aux`, made hidden by a unit that only refers to it, and
+  -- linked hidden, is refused; so is a hidden reference to a definition
+  -- no unit of ours has (`ext`, global in the image).
+  run_tac (expectEq (visProblems (auxVis 2) [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
+      (auxPlaced (auxVis 2))) [.hiddenByReference "aux"])
+  run_tac (expectEq (visProblems ({ symAt "ext" 0x401100 with other := 2 } :: auxVis 0)
+      [{ ImageUnits.aux with hidden := ["ext"] }] (auxPlaced (auxVis 0))) [.hiddenByReference "ext"])
   trivial
 
 /-! ### Our pieces' alignment (PR 21's first review) -/
@@ -451,7 +459,7 @@ def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
 
 /-- The problem is about visibility (`visProblems`'). -/
 def Problem.isVis : Problem → Bool
-  | .visibility .. | .hiddenUndefined _ | .hiddenLocalized _ => true
+  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenLocalized _ => true
   | _ => false
 
 /-- **`model` checks our symbols' visibility** (`visProblems`, #245): it

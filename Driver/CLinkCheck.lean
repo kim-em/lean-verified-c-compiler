@@ -793,8 +793,9 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
 
 /-- Each unit's references (`usedSyms`), as a set: `Linked.unitUses`
 (`unitUsesIn_useSets`). Lazily: a unit's set is computed the first time
-a hidden declaration of it reaches the undefined-name check, and then
-once; a link with no such declaration walks no body. -/
+`visDefB` queries the references of a hidden declaration of it (defined
+or not: the definitions are looked up after), and then once; a link
+with no hidden declaration walks no body. -/
 def useSets (L : Linked) : Array (Thunk (Std.HashSet String)) :=
   L.units.toArray.map fun P => Thunk.mk fun _ => Std.HashSet.ofList (usedSyms P)
 

@@ -220,6 +220,16 @@ inductive Problem where
   only; a mix with registry units does not, `CheckImage`). A weak
   definition is outside `SymbolAttrs.visOnly` (`visProblems`). -/
   | hiddenUndefined (name : Label)
+  /-- A name our units make hidden only by a hidden declaration's
+  undefined reference: no unit of ours defines it hidden (its definition
+  is a default one of ours, or foreign), yet the reference makes the
+  linked definition hidden (the linker merges a symbol's visibilities to
+  the most constraining). Whether a compiler emits the reference is not
+  fixed by the source: GCC drops one in code it discards (`(void)x`,
+  `0 && f()`, an unused `static inline` body), leaving the definition
+  default, so the linked visibility would depend on the compiler;
+  refused (a restriction: round 8 of PR #469). -/
+  | hiddenByReference (name : Label)
   /-- A name one of our units makes hidden is defined in the image by a
   local symbol only: the linker made the hidden definition local in the
   output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
@@ -228,9 +238,10 @@ inductive Problem where
   in a position-independent executable, one an `R_X86_64_PLT32`
   relocation refers to (a call's or a tail call's branch); lld does so
   always (measured with the executables of tests/visibility). These are
-  examples: an export selection or a localisation rule naming the symbol
-  (`--export-dynamic-symbol`, `--dynamic-list`, a version script's
-  `local:`) makes it local too. Not supported yet: the
+  examples: in a dynamically linked executable, an export selection or a
+  localisation rule naming the symbol (`--export-dynamic-symbol`,
+  `--dynamic-list`, a version script's `local:`) makes it local too (a
+  static non-PIE link keeps it global under them). Not supported yet: the
   check reads our definitions from the image's global symbols (issue
   #245's second part). Whatever the link kind, an image whose hidden
   definitions stay global passes this check (the image is checked when
@@ -345,8 +356,10 @@ instance : ToString Problem where
       s!"our symbol {n} has visibility {g} in the image, not {w} (STV_DEFAULT 0, STV_HIDDEN 2) as our units give it"
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link)"
+    | .hiddenByReference n =>
+      s!"our units make {n} hidden only by a hidden declaration's reference, and no unit of ours defines it hidden: the linked definition would be hidden or default as the compiler keeps or drops the reference (GCC drops one in code it discards), so the check refuses it (issue #245): give the definition the same hidden visibility (visibility(\"hidden\") or -fvisibility=hidden in its unit), or drop the attribute from the declaration"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
+      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -538,6 +551,10 @@ name has such a definition, and a strong one (`STB_GLOBAL`, not
 default definitions hidden is refused, conservatively. The visibility
 wanted comes from the symbol lists of the compiled (or replayed) units'
 assembly (`CUnit.unitOfObj`), not from an object file.
+A name our units make hidden must also be defined hidden by one of our
+units (`hiddenByReference`): otherwise only a hidden declaration's
+reference makes it hidden, and whether a compiler keeps that reference
+is not fixed by the source.
 Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image
@@ -545,7 +562,7 @@ is `LinkCheck.symErrors`'s, not this check's. A hidden definition
 must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so, in the links measured, in a
 static non-PIE executable (a static PIE under `--export-dynamic` makes
 it local), in a dynamically linked non-PIE one without
-`--export-dynamic` and without an export selection or localisation rule
+`--export-dynamic` and without an export selection or localisation rule (in such a link)
 naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
 refers to it; otherwise it, and lld, make it local, which
 `hiddenLocalized` refuses); a hidden one is never in
@@ -562,6 +579,9 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   -- In hash maps: a list scan per name would make the check quadratic in
   -- the number of our definitions.
   let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
+  -- The names a unit of ours defines strongly and makes hidden itself.
+  let hiddenDefs : Std.HashSet String := units.foldl (fun h u =>
+    (u.defs.filter fun d => !d.weak && u.hidden.contains d.name).foldl (fun h d => h.insert d.name) h) {}
   let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
     if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
   let localDef : Std.HashSet String := syms.foldl (fun h s =>
@@ -576,6 +596,7 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
     match globalDef[l]? with
     | some s =>
       if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)
+      else if hidden.contains l && !hiddenDefs.contains l then some (.hiddenByReference l)
       else if s.vis == want then none else some (.visibility l want s.vis)
     | none =>
       if !hidden.contains l then none

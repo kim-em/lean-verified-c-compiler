@@ -203,14 +203,20 @@ that is unreferenced or referred to only by address (RIP-relative or in
 data). The bundled `lld` always makes it `LOCAL HIDDEN`. These are
 examples, not the whole rule: an export selection or a localisation
 rule naming the symbol (`--export-dynamic-symbol`, `--dynamic-list`, a
-version script's `local:`) makes it `LOCAL DEFAULT` in a non-PIE too;
+version script's `local:`) makes it `LOCAL DEFAULT` in a dynamically
+linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
+under all three, measured with GNU ld 2.41);
 what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`. The check
 refuses a localised one by name for now (`hiddenLocalized`), since it
 reads our definitions from the image's global symbols, and checks an
 image whose hidden definitions stay global, PIE or not; accepting them
 (a local symbol of the name, which no static of ours has, since our
 internal symbols carry the unit tag, at the model's address inside our
-pieces) is #245's second part, with #244's `lld` support.
+pieces) is #245's second part, with #244's `lld` support. A name our
+units make hidden must also be one a unit of ours defines hidden
+(`hiddenByReference`): a hidden declaration's reference alone would make
+a default definition hidden, and whether a compiler keeps the reference
+is not fixed by the source (GCC drops one in code it discards).
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with

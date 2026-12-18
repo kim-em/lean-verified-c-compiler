@@ -2554,6 +2554,12 @@ theorem unit_records : True := by
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
     "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-4' (rebuild the objects and archives an older lean-cc compiled)")
+  -- The immediately preceding format, complete (its layout: this one's
+  -- without the visibility field), is named as such before any field is
+  -- read.
+  run_tac (expectEq (match UnitRecord.decode (({ sampleRecord with hidden := true }.encode.replace "vcc-unit-4" "vcc-unit-3").replace "\x00hidden\x00" "\x00") with
+      | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0)) (some true)
   run_tac expectEq ((UnitRecord.decode "").toOption.isNone) true
