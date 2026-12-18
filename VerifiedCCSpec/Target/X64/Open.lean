@@ -897,11 +897,16 @@ startup code's `rsp` is at least `stackLo + 8` (`Step.callIn`), so
 def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn
 
 /-- A pending call out that never returns in the closed program: a call
-of `exit` (C17 7.22.4.4p6), at the address of the label `exit`, or the
-exit processing after `main` returns (`Dest.noReturn`). -/
+of `exit` (C17 7.22.4.4p6), at the address of the label `exit` when the
+interface names it (a unit declares and uses `exit`, which C17 7.1.3p1
+reserves with external linkage for the library's function; with
+`Boundary.extInj` no other function our units call shares that address,
+so a foreign label `exit` our units do not name, such as a component's
+own `static` function, suppresses no return), or the exit processing
+after `main` returns (`Dest.noReturn`). -/
 def NoReturn (I : Image) : Dest → Prop
   | .noReturn => True
-  | .at pc => I.base.addr "exit" = some pc
+  | .at pc => "exit" ∈ I.extNames ∧ I.base.addr "exit" = some pc
 
 /-- **The steps of the closed program** (the target side of
 `C.closedLTS`): the startup code calls `main` once, silently, at the
