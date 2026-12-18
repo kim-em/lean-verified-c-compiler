@@ -872,9 +872,9 @@ preprocess (`.S`, `-x assembler-with-cpp`) the dialect is the host
 preprocessor's, and every accepted one is passed on.
 
 **`<threads.h>` in a C99 unit** (decision 70(b)). A C99 unit (`c99`,
-`gnu99`, `iso9899:1999`) whose preprocessing reads `threads.h` from one
-of the host's system include directories (the probed `#include <...>`
-search list) is refused, by compilation, `-fsyntax-only` and every other
+`gnu99`, `iso9899:1999`) whose preprocessing reads a file that is
+`threads.h` in one of the host's system include directories (the probed
+`#include <...>` search list), by resolved identity, is refused, by compilation, `-fsyntax-only` and every other
 path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
 `<threads.h>` is C11's thread support library (C11 7.26), which C99 does
 not have, so C99 supplies no ISO contract of its functions
@@ -887,8 +887,9 @@ path, taken just before and just after the read, a path retargeted
 during it counting as either file; so through a symbolic link, `.` or
 `..`, or a relative spelling too), however the header is read (`#include
 <threads.h>`, through another header, `-include`, a path; in a GNU
-dialect also `#embed` and `__has_embed`, which read the file's contents
-whatever their `limit`) and whatever conditional inclusion keeps of it;
+dialect also `#embed`, and `__has_embed` when it finds the file and
+accepts its parameters, a `limit(0)` included; one with a parameter it
+does not support answers 0 without reading) and whatever conditional inclusion keeps of it;
 a header only named in a skipped group, or only looked up
 (`__has_include`), is not read. A file whose identity is that of no
 probed `threads.h` (a user's own `threads.h`, through `-I` or beside
@@ -896,8 +897,8 @@ the source) is not refused, whatever it says of itself (`#pragma GCC
 system_header`, `#line`), and a file whose identity is that of a probed
 one is refused wherever it was found (through `-I` too); compilation refuses
 `-isystem` with C input. The host preprocessor (`--cpp=external`, for
-frontend API callers; lean-cc uses the built-in one) does not report
-the files it reads, so a C99 unit it would preprocess is refused
+frontend API callers; lean-cc uses the built-in one) leaves the intake
+no record of the files whose contents it reads, so a C99 unit it would preprocess is refused
 before it runs (`threadsUnknownRefusal`). The refusal comes before the
 refusal of a GNU case range. `-E`, `-M` and `-MM` of C99 input make no
 unit and are the host's, so they do not refuse it. This edition check

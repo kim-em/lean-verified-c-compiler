@@ -3345,27 +3345,38 @@ theorem threads_identity : True := by
   run_tac do expectEq (← threadsIdentity) [true, true, true, true, false, false, false]
   trivial
 
-/-- The read hook (`threadsReadHook`; Codex's fourth and fifth reviews of
-PR #500), in a scratch directory with a system directory `sys` and a
-user directory `user`, each with a `threads.h`, and a symbolic link
-`alias.h`: whether the check refuses (1) the alias to the user header,
-read unchanged; (2) the alias retargeted from the system header to the
-user one during its read, and (3) the reverse; (4) whether a lookup
-after the read of (2) would name the user header (so that (2) tells the
-snapshot from a late lookup); (5) whether a read that returns none is
-pushed; (6) whether the probed identities stay those taken before the
-pass after the probed entry is retargeted. -/
+/-- The read hook (`threadsReadHook`) and the pass around it
+(`withThreadsCheck`; Codex's fourth to sixth reviews of PR #500), in a
+scratch directory with a system directory `sys` and a user directory
+`user`, each with a `threads.h`, a probed directory `sys2` whose
+`threads.h` links to `sys`'s, a second probed directory `sys3` with its
+own `threads.h`, and a symbolic link `alias.h`: whether every link was
+made; whether the check refuses (1) the alias to the user header, read
+unchanged; (2) the alias retargeted from the system header to the user
+one during its read, and (3) the reverse; (4) whether a lookup after
+the read of (2) names the user header (so that (2) tells the snapshot
+from a late lookup); (5) whether a read that returns none is pushed;
+(6) whether a pass that retargets the probed `sys2/threads.h` to the
+user header before reading the system one is refused (the probed
+identities taken before the pass), (7) a fresh lookup then naming the
+user header; (8) whether a read of the second probed header is
+refused. -/
 def threadsHook : IO (List Bool) := do
   let d ← scratchDir "thrhk"
   try
-    IO.FS.createDirAll (d ++ "/sys"); IO.FS.createDirAll (d ++ "/user"); IO.FS.createDirAll (d ++ "/sys2")
+    for sub in ["/sys", "/user", "/sys2", "/sys3"] do IO.FS.createDirAll (d ++ sub)
     IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
     IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
-    let ln (t l : String) := discard <| IO.Process.output { cmd := "ln", args := #["-sfn", t, l] }
+    IO.FS.writeFile (d ++ "/sys3/threads.h") "int thr_sys3;\n"
+    let lnOk ← IO.mkRef true
+    let ln (t l : String) : IO Unit := do
+      let o ← IO.Process.output { cmd := "ln", args := #["-sfn", t, l] }
+      if o.exitCode != 0 then lnOk.set false
     let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
     let alias := d ++ "/alias.h"
+    let user := (← fileIdentity (d ++ "/user/threads.h")).getD ""
     ln (d ++ "/sys/threads.h") (d ++ "/sys2/threads.h")
-    let sys ← threadsSysHeaders c99 #[d ++ "/sys2"]
+    let sys ← threadsSysHeaders c99 #[d ++ "/sys2", d ++ "/sys3"]
     let readThen (after? : Option String) (p : String) : IO (Option ByteArray) := do
       let c ← IO.FS.readBinFile p
       if let some t := after? then ln t alias
@@ -3377,19 +3388,25 @@ def threadsHook : IO (List Bool) := do
       return (threadsHeaderIn c99 sys (← ids.get).toList).isSome
     let r1 ← run (d ++ "/user/threads.h") none
     let r2 ← run (d ++ "/sys/threads.h") (some (d ++ "/user/threads.h"))
-    let late := !sys.contains ((← fileIdentity alias).getD alias)
+    let late := (← fileIdentity alias) == some user
     let r3 ← run (d ++ "/user/threads.h") (some (d ++ "/sys/threads.h"))
     let ids ← IO.mkRef #[]
     discard <| threadsReadHook sys ids (fun _ => pure none) (d ++ "/sys/threads.h")
     let pushed := !(← ids.get).isEmpty
-    ln (d ++ "/user/threads.h") (d ++ "/sys2/threads.h")
-    let kept := (threadsHeaderIn c99 sys [("x", (← fileIdentity (d ++ "/sys/threads.h")).getD "")]).isSome
-    return [r1, r2, r3, late, pushed, kept]
+    let fresh ← IO.mkRef false
+    let (_, h?) ← withThreadsCheck c99 #[d ++ "/sys2"] fun hook => do
+      ln (d ++ "/user/threads.h") (d ++ "/sys2/threads.h")
+      fresh.set ((← fileIdentity (d ++ "/sys2/threads.h")) == some user)
+      hook (fun p => return some (← IO.FS.readBinFile p)) (d ++ "/sys/threads.h")
+    let ids3 ← IO.mkRef #[]
+    discard <| threadsReadHook sys ids3 (fun p => return some (← IO.FS.readBinFile p)) (d ++ "/sys3/threads.h")
+    let second := (threadsHeaderIn c99 sys (← ids3.get).toList).isSome
+    return [← lnOk.get, r1, r2, r3, late, pushed, h?.isSome, ← fresh.get, second]
   finally
     IO.FS.removeDirAll d
 
 theorem threads_hook : True := by
-  run_tac do expectEq (← threadsHook) [false, true, true, true, false, true]
+  run_tac do expectEq (← threadsHook) [true, false, true, true, true, false, true, true, true]
   trivial
 
 /-- The intake under the host preprocessor (`--cpp=external`), which
@@ -3415,7 +3432,18 @@ def externalThreads (dl : LeanCFrontend.Dialect) (realCc : Bool) : IO String := 
   finally
     IO.FS.removeDirAll d
 
+/-- The external C99 refusal comes before the refusals of a macro prefix
+map and of a dependency variable (`frontendSliceFull`'s first check). -/
+def externalThreadsFirst : IO (Bool × Bool) := do
+  let fo : LeanCFrontend.Options := { dialect := ⟨.c99, false⟩, cpp := .external, hostCC := "/nonexistent/cc" }
+  let f := "/nonexistent/m.c"
+  let a ← frontendSliceFull fo f (fun _ => pure none) ["-fmacro-prefix-map=a=b"]
+  let b ← frontendSliceFull fo f (fun v => pure (if v == "DEPENDENCIES_OUTPUT" then some "x.d" else none))
+  let isU (r : Except String Intake) := match r with | .error e => e == threadsUnknownRefusal f | .ok _ => false
+  return (isU a, isU b)
+
 theorem external_threads : True := by
+  run_tac do expectEq (← externalThreadsFirst) (true, true)
   run_tac do expectEq (← externalThreads ⟨.c99, false⟩ false) "unknown"
   run_tac do expectEq (← externalThreads ⟨.c17, false⟩ false) "probe"
   run_tac do expectEq (← externalThreads ⟨.c17, false⟩ true) "ok"

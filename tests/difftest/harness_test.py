@@ -55,6 +55,8 @@ def driver_cases():
                   "completed: the program depends on the leniency the frontend gives system "
                   "headers, and elaborated without it, it is rejected (y [e]); "
                   "outside the verified subset")
+    THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
+           "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
     PROBE = "the frontend's preprocessor probe failed: cannot run gcc [cpp.probe]"
     WARN = "warning: ignoring #pragma foo [pragma.unknown]"
 
@@ -72,6 +74,10 @@ def driver_cases():
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
+        ([f"lean-cc: {P}: {THR}", SUM], "out", "the refusal of <threads.h> in a C99 unit is a rejection"),
+        ([f"{P}:1:2: warning: thr-warn [cpp.warning]", f"lean-cc: {P}: {THR}", SUM], "out",
+         "the <threads.h> refusal after the frontend's warnings is a rejection"),
+        ([f"lean-cc: {P}: {THR}; more", SUM], "error", "the <threads.h> refusal with text appended is no rejection"),
         ([f"{P}:1:1: {WARN}", f"lean-cc: {P}:2:12: {REM}", SUM], "out",
          "a subset refusal after the frontend's warnings is a rejection"),
         ([f"{P}:1:9: warning: cannot run until input is ready [pragma.message]", f"lean-cc: {P}:2:12: {REM}", SUM],

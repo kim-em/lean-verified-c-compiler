@@ -261,6 +261,11 @@ INCOMPLETE = re.compile(
     r"the check for overflowing constant expressions \(C11 6\.6p4\) could not be completed: "
     r"the program depends on the leniency the frontend gives system headers, and elaborated "
     r"without it, it is rejected \(.*\); outside the verified subset")
+# A C99 unit that reads the system <threads.h> (decision 70(b);
+# Driver/Frontend.lean, `threadsRefusal`): a subset refusal.
+THREADS_C99 = re.compile(
+    r"<threads\.h> \(.+\) is not supported in a C99 unit: it is the thread support library of C11 "
+    r"\(C11 7\.26\), which C99 does not have; compile with -std=c11 or -std=c17 \(or gnu11, gnu17\)")
 # Those located at a source position, FILE:L or FILE:L:C:
 FOLDED_REM_MSG = (
     "a '%' (or '%=') that the program does not evaluate at run time is outside the verified "
@@ -317,7 +322,7 @@ def subset_reason(line, path):
     if path and rest.startswith(path + ": "):
         msg = rest[len(path) + 2:]
         if (msg == OVERFLOW_MSG or OVERFLOW_SYS.fullmatch(msg)
-                or INCOMPLETE.fullmatch(msg)):
+                or INCOMPLETE.fullmatch(msg) or THREADS_C99.fullmatch(msg)):
             return True
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with

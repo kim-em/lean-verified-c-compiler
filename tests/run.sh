@@ -2886,8 +2886,12 @@ if [ -n "$thr_hdr" ]; then
      && thr_has "$out/thr-err.c" "$out/thr.err"; then
     pass "edition: a preprocessing error after <threads.h> is read is shown before the refusal"
   else fail "edition: #error after <threads.h>: $(head -3 "$out/thr.err")"; fi
-  # Before the refusal of a GNU case range.
-  if thr_cc -std=gnu99 -fsyntax-only -include threads.h "$root/tests/intake/reject/case-range.c" 2>"$out/thr.err" \
+  # Before the refusal of a GNU case range (which gnu99 gives without
+  # the header).
+  if thr_cc -std=gnu99 -fsyntax-only "$root/tests/intake/reject/case-range.c" 2>"$out/thr.err" \
+     || ! grep -qF "[slice.case-range]" "$out/thr.err"; then
+    fail "edition: the gnu99 case-range control: $(head -3 "$out/thr.err")"
+  elif thr_cc -std=gnu99 -fsyntax-only -include threads.h "$root/tests/intake/reject/case-range.c" 2>"$out/thr.err" \
      || ! thr_has "$root/tests/intake/reject/case-range.c" "$out/thr.err" || grep -qF "[slice.case-range]" "$out/thr.err"; then
     fail "edition: <threads.h> with a GNU case range must be refused for the header: $(head -3 "$out/thr.err")"
   else pass "edition: <threads.h> in a C99 unit is refused before a GNU case range"; fi
@@ -2947,18 +2951,22 @@ if [ -n "$thr_hdr" ]; then
     fail "edition: <threads.h> with its body skipped: $(head -2 "$out/thr.err")"
   else pass "edition: <threads.h> refused in a C99 unit with its body skipped"; fi
   # The header as the primary input: this check does not apply.
-  if thr_cc -std=c99 -fsyntax-only -x c "$thr_hdr" 2>"$out/thr.err"; thr_rc=$?; ! grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
-    pass "edition: <threads.h> as the primary input of a C99 check is not refused for the header (exit $thr_rc)"
+  if thr_cc -std=c99 -fsyntax-only -x c "$thr_hdr" 2>"$out/thr.err" && ! grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
+    pass "edition: <threads.h> as the primary input of a C99 check is accepted"
   else fail "edition: <threads.h> as the primary input: $(head -3 "$out/thr.err")"; fi
   # Read by the GNU resource extensions (#embed of one byte, a
-  # zero-limit __has_embed): refused in gnu99.
+  # zero-limit __has_embed): refused in gnu99; a __has_embed with a
+  # parameter it does not support answers 0 without reading: accepted.
   printf 'const unsigned char thr_e[] = {\n#embed <threads.h> limit(1)\n};\nint main(void) { return thr_e[0] == 0; }\n' > "$out/thr-emb.c"
   printf '#if __has_embed(<threads.h> limit(0))\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb.c"
   if thr_cc -std=gnu99 -fsyntax-only "$out/thr-emb.c" 2>"$out/thr.err" || ! thr_has "$out/thr-emb.c" "$out/thr.err"; then
     fail "edition: #embed <threads.h> in gnu99: $(head -2 "$out/thr.err")"
   elif thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb.c" 2>"$out/thr.err" || ! thr_has "$out/thr-hemb.c" "$out/thr.err"; then
     fail "edition: __has_embed(<threads.h>) in gnu99: $(head -2 "$out/thr.err")"
-  else pass "edition: #embed and __has_embed of <threads.h> refused in gnu99"; fi
+  elif printf '#if __has_embed(<threads.h> limit(1) vendor::unsupported)\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb2.c" \
+       && ! thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb2.c" 2>"$out/thr.err"; then
+    fail "edition: __has_embed(<threads.h>) with an unsupported parameter must be accepted: $(head -2 "$out/thr.err")"
+  else pass "edition: #embed and __has_embed of <threads.h> refused in gnu99, a __has_embed that does not read it accepted"; fi
   # Named in a skipped group, or only looked up (__has_include, whose
   # answer the unit needs): not read, accepted.
   printf '#if 0\n#include <threads.h>\n#endif\nint main(void) { return 0; }\n' > "$out/thr-if0.c"
