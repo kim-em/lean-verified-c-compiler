@@ -781,8 +781,10 @@ def erasedSrc : String :=
   "  return s + g + h + k + z + b[0];\n" ++
   "}\n"
 
-/-- The locals of `erasedSrc`'s `f` by source name, with whether each is
-`register`-like. -/
+/-- The locals of `erasedSrc`'s `f` by source name, each with, in order:
+whether it is `register`-like, whether the frontend marks it
+`notRegisterable`, and whether it would be `register`-like with the mark
+cleared (the body's walk and `explicitAlign` alone). -/
 def erasedLikes : Except String (List (String × Bool × Bool × Bool)) :=
   match parse erasedSrc with
   | .error ids => .error s!"rejected: {ids}"
@@ -798,8 +800,8 @@ association, `&h` in a `_Generic` controlling expression, the decay of
 no trace in the body the frontend builds, and none of the six could have
 been declared `register` (6.5.3.2p1, 6.7.5p2): the frontend marks each
 `notRegisterable`, and the mark alone takes it out of the case (the body's
-walk, with the mark cleared, would take it as `register`-like). `b`,
-assigned through its element, is out by the walk. -/
+walk, with the mark cleared, would take it as `register`-like). `b` is
+out by the walk: its kept decay (`b[0]`, 6.3.2.1p3). -/
 theorem frontend_regLike_erased : True := by
   run_tac do
     match erasedLikes with
@@ -851,8 +853,10 @@ def erasedSrc2 : String :=
   "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + n + arr[0] + u.y + E;\n" ++
   "}\n"
 
-/-- The locals of `erasedSrc2`'s `f` by source name, with whether each is
-`register`-like. -/
+/-- The locals of `erasedSrc2`'s `f` by source name, each with, in order:
+whether it is `register`-like, whether the frontend marks it
+`notRegisterable`, and whether it would be `register`-like with the mark
+cleared (the body's walk and `explicitAlign` alone). -/
 def erasedLikes2 : Except String (List (String × Bool × Bool × Bool)) :=
   match parse erasedSrc2 with
   | .error ids => .error s!"rejected: {ids}"
@@ -874,10 +878,10 @@ def erasedAlignD : Except String Bool :=
 /-- **The further erased uses** (round 4 of #532): each of `a1`..`a16`
 has its address taken where the body keeps no trace, and none could have
 been declared `register` (6.5.3.2p1): the frontend marks each
-`notRegisterable`, and the mark alone takes it out of the case. `n`, whose
-`&n` is kept, and `d`, never assigned, with its explicit alignment
-(`_Alignas` of a type name, which is checked directly too), are out by
-the walk. -/
+`notRegisterable`, and the mark alone takes it out of the case. `n` is out
+by the walk (its kept `&n`), and `d`, never assigned, by the
+`explicitAlign` test (`_Alignas` of a type name, which is checked
+directly too). -/
 theorem frontend_regLike_erased2 : True := by
   run_tac do
     match erasedLikes2 with
@@ -914,7 +918,7 @@ def erasedAsmLikes : Except String (List (String × Bool × Bool)) :=
     | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv, lv.notRegisterable))
     | _ => .error "no function f with a body"
 
-/-- **Today's behaviour for an erased `asm` operand** (`c17-140`, less
+/-- **Today's behaviour for an erased `asm` operand** (`c17-148`, less
 defined than GNU C): a memory operand of an `asm` in a statement
 expression that is not evaluated (`c` under `sizeof`, `d` in an
 unselected `_Generic` association) leaves no trace in the body, and the
