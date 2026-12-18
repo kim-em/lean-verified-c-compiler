@@ -457,6 +457,99 @@ same_as_gcc "-S -MD on two .S inputs" -S -MD main.S "odd name.S"
 same_as_gcc "-M -MF t.c -Wp,-MF,dep.d t.c: only dep.d is written" -M -MF t.c -Wp,-MF,dep.d t.c
 same_as_gcc "-M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S" -M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S
 same_as_gcc "-c -Wa,--MD=f.s,--MD=dep.d: only the last --MD is written" -c -Wa,--MD=f.s,--MD=dep.d main.S f.s
+# A dependency option without a dependency mode is refused for C, as by
+# GCC's preprocessor (#385, a8), though not by -###, which runs none.
+# -MF, -MT, -MQ and -MP are taken with -MD or -MMD; -MG only with -M or
+# -MM (GCC refuses -MD -MG itself).
+for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
+  # shellcheck disable=SC2086
+  same_as_gcc "-c $f t.c, no -MD: refused" -c $f t.c -o t.o
+  has -- "'$f': to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" \
+    && pass "-c $f t.c: refused for the dependency mode" || fail "-c $f t.c: wrong refusal: $(head -1 "$out/l.stderr")"
+done
+same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
+grep -q -- '"-cc1" "t.c"' "$out/l.stderr" && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
+# Not a dry run: refused for -S too, no assembly written; and -MT's operand
+# -MD is a target, not a mode.
+for a in "-S -MP t.c" "-c -MT -MD t.c -o t.o"; do
+  # shellcheck disable=SC2086
+  same_as_gcc "$a: refused" $a
+  has -- "to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" && [ ! -e "$out/l/t.s" ] \
+    && pass "$a: refused for the dependency mode" || fail "$a: wrong refusal: $(head -1 "$out/l.stderr")"
+done
+LC_ALL=C same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
+has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
+  && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
+# Refused before the freestanding startup is assembled (no gcc runs).
+rm -rf "$work" "$out/glog"; cp -a "$tmpl" "$work"; mkdir -p "$out/glog"
+GLOG_LOG="$out/glog/log" GLOG_GCC=$(type -P gcc); case $GLOG_GCC in /*) ;; *) GLOG_GCC="$PWD/$GLOG_GCC" ;; esac; export GLOG_LOG GLOG_GCC
+printf '#!/bin/sh\necho "$*" >> "$GLOG_LOG"\nexec "$GLOG_GCC" "$@"\n' > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
+# The wrapper logs (its control), then the refusal runs none.
+"$out/glog/gcc" --version > /dev/null && [ -s "$out/glog/log" ] || fail "-nostdlib -fno-pie -MP: the logging gcc does not run"
+rm -f "$out/glog/log"
+if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -nostdlib -fno-pie -MP a.c -o app 2>"$out/mpfree.err") \
+   && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
+  pass "-nostdlib -fno-pie -MP a.c: refused before any gcc runs"
+else fail "-nostdlib -fno-pie -MP a.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
+# And with the default PIE level, before its probe runs gcc.
+rm -rf "$work"; cp -a "$tmpl" "$work"; rm -f "$out/glog/log"
+if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -c -MP t.c 2>"$out/mpfree.err") \
+   && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ]; then
+  pass "-c -MP t.c: refused before any gcc runs (the PIE probe too)"
+else fail "-c -MP t.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
+# A C unit including a header not yet generated: -MG names it, without
+# -MG the preprocessor fails.
+printf '#include "gen.h"\nint g;\n' > "$tmpl/mgc.c"
+for m in -M -MM; do
+  same_as_gcc "$m -MG mgc.c: accepted" $m -MG mgc.c
+  has 'gen\.h' < "$out/l.stdout" && pass "$m -MG mgc.c: the missing header in the rule" || fail "$m -MG mgc.c: no gen.h in the rule"
+  same_as_gcc "$m mgc.c: refused (gen.h is missing)" $m mgc.c
+  [ -s "$out/l.stderr" ] && ! [ -s "$out/l.stdout" ] || fail "$m mgc.c: not refused for the missing header"
+done
+rm -f "$tmpl/mgc.c"
+for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
+  rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  (cd "$work" && gcc "${base[@]}" -c $f t.c -o t.o) && cp "$work/x.d" "$out/gdep"
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -c $f t.c -o t.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/x.d"; then
+    pass "-c $f t.c: the dependency file GCC writes"
+  else fail "-c $f t.c: the dependency file differs from GCC's"; fi
+done
+# -MF - is standard output, never the object's file ./- (#385, a6).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && gcc "${base[@]}" -c -MD -MF - -o ./- t.c > "$out/mfgcc" 2>/dev/null && file -b ./- | has '^ELF') || fail "-c -MD -MF - -o ./-: gcc's reference run failed"
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 'hdr\.h' < "$out/mfgcc" && cmp -s "$out/mfgcc" "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
+  pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"
+else fail "-c -MD -MF - -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
+# The control: -MF ./- names the object's file explicitly, and the object
+# wins that collision, as GCC's: no rule is printed.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF ./- -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && [ ! -s "$out/mfstdout" ] && file -b "$work/-" | has '^ELF'; then
+  pass "-c -MD -MF ./- -o ./- t.c: nothing on standard output, the object at ./-"
+else fail "-c -MD -MF ./- -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
+# The same-file guard as GCC's: /dev/null as both is no collision, and an
+# absent input named as the output is (#385, a7).
+same_as_gcc "-E -x c /dev/null -o /dev/null" -E -x c /dev/null -o /dev/null
+same_as_gcc "-### -S missing.c -o missing.c: refused" -### -S missing.c -o missing.c
+has 'same as output' < "$out/l.stderr" && pass "-### -S missing.c -o missing.c: the same-file refusal" || fail "-### -S missing.c -o missing.c: wrong refusal: $(head -1 "$out/l.stderr")"
+same_as_gcc "-### -S missing.c -o other.s: accepted" -### -S missing.c -o other.s
+# The boundaries: names that do not resolve compare by spelling, and the
+# two exceptions are literal (#442's fifth review).
+same_as_gcc "-### -S missing.c -o ./missing.c: accepted" -### -S missing.c -o ./missing.c
+same_as_gcc "-### -E -x c /dev/null -o /dev/./null: refused" -### -E -x c /dev/null -o /dev/./null
+has 'same as output' < "$out/l.stderr" && pass "-o /dev/./null: the same-file refusal" || fail "-o /dev/./null: wrong refusal: $(head -1 "$out/l.stderr")"
+cp "$tmpl/t.c" "$tmpl/-"
+same_as_gcc "-### -E -x c ./- -o -: accepted" -### -E -x c ./- -o -
+rm -f "$tmpl/-"
+# By real path: an output that is a symlink to the input is the input.
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s t.c "$work/ln.c"
+(cd "$work" && gcc "${base[@]}" -### -S t.c -o ln.c >/dev/null 2>&1); rg=$?
+if (cd "$work" && ! "$cc" -### -S t.c -o ln.c > /dev/null 2>"$out/ln.err") && [ "$rg" -ne 0 ] && has 'same as output' < "$out/ln.err"; then
+  pass "-### -S t.c -o ln.c, ln.c a symlink to t.c: refused, as by GCC"
+else fail "-### -S t.c -o ln.c (gcc exit $rg): $(head -1 "$out/ln.err")"; fi
 
 echo "# -save-temps"
 same_as_gcc "-c -save-temps" -c -save-temps main.S f.s
@@ -1095,9 +1188,11 @@ done
 rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2.o) || fail "-c du2.c: the fixture is not compiled"
 for args in "-fvcc-require-image-check du.c -Wl,--target-help" "solo.S du2.o -Wl,--version"; do
   rm -f "$work/app.d"; echo old > "$work/app.d"; cp "$work/app.d" "$out/du.seed"
+  case $args in *target-help) ans=elf_x86_64 ;; *) ans='GNU ld' ;; esac
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" -MD $args -o app.d > /dev/null 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
-  elif ! grep -q "the linker wrote no output\|the linker wrote no map" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  if (cd "$work" && "$cc" -MD $args -o app.d > "$out/du.out" 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
+  elif ! grep -q "the linker wrote no output" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  elif ! grep -q "$ans" "$out/du.out"; then fail "-MD $args -o app.d: ld did not answer before the refusal"
   elif cmp -s "$work/app.d" "$out/du.seed"; then pass "-MD $args -o app.d, a staged query: refused after the link, the earlier app.d left as it was"
   else fail "-MD $args -o app.d, a staged query: app.d replaced ($(head -1 "$work/app.d"); $(head -1 "$out/du.err"))"; fi
 done

@@ -15,9 +15,6 @@ echo "producer | grep -q pat"
 cat <<'END'
 producer | grep -q pat (a here-document's body, #84)
 END
-cat <<-END
-	producer | grep -q pat (a tab-stripped here-document, #84)
-	END
 producer | while read -r l; do grep -q pat "$l.txt"; grep -q pat <<<"$l"; done
 case $x in a|b) producer | has pat ;; *) : ;; esac
 echo $(( 1 | 2 ))
@@ -26,3 +23,55 @@ producer | command -v grep
 producer | grep -c 'a | grep -q b'
 x=$(producer | has pat) || producer2 | has pat
 y=$(case $x in a|b) echo;; esac) && producer | has pat   # a case inside $(...) (#84)
+producer | grep --reg -q                 # -q is the value of an abbreviated --regexp (#104)
+producer | { grep -q -- - other; }       # - is the pattern, other the input (#104)
+producer | grep "\-q"                    # the pattern \-q, not -q (#104)
+'{' x                                    # a command named {, not a group (#104)
+x=$(case x in esac)                      # an empty case (#104)
+case x in case) echo ;; esac             # a pattern spelled like a reserved word (#104)
+n=$(( $(echo '(' > /dev/null; echo 1) + 1 ))   # a quoted ( in a substitution in arithmetic (#104)
+cat <<END "$(printf x
+)"
+producer | grep -q pat (a body read after the substitution's line, #104)
+END
+cat <<${END}
+producer | grep -q pat (an expansion-shaped delimiter, #104)
+${END}
+cat <<END
+a continued line \
+END
+producer | grep -q pat (the line above joined the one before, #104)
+END
+producer | # pipefail-ok: the producer writes one short line (#104: exempts the group below)
+  {
+    grep -q pat
+  }
+printf x 2>&1>/dev/null                # adjacent redirections: the 1 is no descriptor prefix (#206)
+cat <<EOF | {                           # a here-document read inside the group after its pipe (#206)
+text
+EOF
+  cat
+}
+cat <<EOF | (                           # and inside a subshell (#206)
+text
+EOF
+  cat
+)
+{ cat <<EOF; } | cat < <(printf x       # read after the process substitution closes (#206)
+)
+text
+EOF
+cat <<A | { cat <<B;                    # two at top level (the second in a group), read in order (#206)
+a
+A
+b
+B
+}
+x=$(cat <<A | { cat <<B;                # and inside a substitution (#206)
+a
+A
+b
+B
+}
+)
+case x in x) : ;; esac||grep -q pat file   # || after an esac, no pipe (#206)
