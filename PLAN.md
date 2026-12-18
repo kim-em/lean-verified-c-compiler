@@ -1166,8 +1166,10 @@ Csmith seeds with zero disagreements.
    shared-object reader, the checked dynamic-load model and the modelled
    RELRO pages (`docs/design/CODE-MODELS.md`) are part of the PIC slice
    and prerequisites of its exit; the reader and the RELRO pages have
-   landed (PIC PRs 2, 4a and 4b), and the dynamic-load model comes with
-   the library statement (PIC PR 5).
+   landed (PIC PRs 2, 4a and 4b), and so has the library statement's
+   start (PIC PR 5, #647: `Link.Profile.lib`); the part after the start
+   (caller-owned stack buffers and the simulation, #645) and the
+   checked `-shared` link (PIC PR 6b) remain.
 7. **SSA and the proved allocator:** SSA construction and destruction, the
    proved SSA-based register allocator, and rule-based instruction
    selection with the coverage check.
@@ -1557,10 +1559,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       with the base address, extent and writability, all block-level
       facts: a C17 precondition about a designated subobject (`memset`
       over a `const` member, C17 6.7.3p6; `strlen` of a member array,
-      whose scan may not pass its end, 6.5.6p8, 7.24.6.3p2) needs a
-      separate designated-region or mutability witness (the block's
-      permission, so that `memset`'s precondition can tell a writable
-      buffer from a read-only object with the same bytes), allocation kind
+      whose scan may not pass its end, 6.5.6p8, 7.24.6.3p2; a union's
+      const and writable members share an address, extent and block
+      permission) needs a separate witness about the designated range,
+      and until that evidence exists such a contract is restricted to
+      whole-block preconditions (the block's permission tells a writable
+      buffer from a read-only object with the same bytes, not a member
+      from its enclosing block), allocation kind
       and allocator identity (origin evidence that `EnvOp.alloc`, which
       today carries only address and size and also announces writable
       static storage, does not supply: an origin on the announcing
@@ -1660,12 +1665,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       and #237 keeps `AsmContract.allowed` as it is too, but
       `AsmContract.allowed` must later receive the shared view (#699): it
       sees the global trace, the block's inputs and its own history
-      only today, so for a callback from a pending `asmMemory` block it
-      cannot require the callee's precondition of memory the block's
-      earlier `asmStep`s wrote (a callback's own `callIn` may carry only
-      input and output operations, `asmRespOK`), which `toImage`'s
-      callback coverage needs (*Prerequisites*); its fixture writes the
-      flag in an earlier `asmStep`. The trace
+      only today. The history records the block's earlier `asmStep`
+      operations, so some facts about bytes they wrote are expressible
+      already, but a precondition on the current shared state (a byte an
+      ordinary C store set before the block, which no input or history
+      shows) is not, and for a callback from a pending `asmMemory` block
+      (whose own `callIn` may carry only input and output operations,
+      `asmRespOK`) `toImage`'s callback coverage needs it
+      (*Prerequisites*); its fixture requires both a byte an earlier
+      `asmStep` changed and a byte set by a C store before the block. The trace
       is a second route to memory: contracts and `CallSpec`'s
       predicates receive it, and since #493 each `retOut` event carries
       a `Snapshot` that AbiMatch relates to the target's whole data
@@ -1689,7 +1697,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       accept others (a contract requiring a 16-byte-aligned address for
       a local with 4-byte alignment), so contract UB is checked for each
       chosen placement, keeping the non-angelic placement rule
-      (`docs/C-SEMANTICS.md`), not only by the absence of a call step. The check of a proposed
+      (`docs/C-SEMANTICS.md`), not only by the absence of a call step.
+      The domain guards that keep a call outside the ABI domain from
+      being classified as UB (`FltCallOut`, a `long double` argument;
+      `CallReady`, an aggregate of unknown layout) cannot wait for a
+      successful `ToAbiList`, so they use `ExtPreOK`: `pre` at every
+      `ExposeClosure` outcome from the call's memory, vacuous when there
+      is none (#237's ruling); a call such as `f(1.0L, buf)` with a
+      precondition on `buf` is still outside the domain, not UB. The check of a proposed
       `extRet`, `envStep`, `exit` or `abort` (`allowed`, `topLevel`) sees
       the memory of the waiting state immediately before that response,
       so it includes environment steps that wrote or freed memory after
@@ -1730,7 +1745,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       IR. Exit: contracts whose responses
       read memory (`strlen`, a decrement that frees at zero) and a
       top-level contract that requires a valid object behind an argument,
-      each tested in C, `Lc` and `Cfg`. The valid-object requirement
+      each tested in C, `Lc` and `Cfg`. `Lc` and `Cfg` check only
+      `EnvSpec.topLevel`, not the library clauses (`pre`, `allowed`),
+      which need the calling unit's edition they do not carry; so for
+      the library contracts the lower-IR tests show that the IR takes
+      the response unchecked and that the contract's verdict on that
+      IR's own shared view is the one C reaches, and the refinement
+      proofs carry the C verdict. The valid-object requirement
       on a call in's argument is that `callIn`'s `topLevel` check, on
       the memory after its operations, so an object the same event
       allocates and initialises is seen, and one it frees is not; the
@@ -1743,10 +1764,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       permits, while `Inv` and `CallAdmits` stay obligations of every
       outcome (`CImplementsFrom` changes with #237 to match). An event
       of the wrong shape (a 64-bit value where the target expects an
-      `int`) has no step at all, whatever the contract says; the shape
-      is judged in the memory before the operations for an `EnvBadOps`
-      list and in their outcome for a successful one (a read can expose
-      the callee, so the two can differ). Otherwise a
+      `int`) has no step in an outcome where the target expects that
+      shape, whatever the contract says; the shape is judged per
+      outcome, in the memory before the operations for an `EnvBadOps`
+      list and in each outcome for a successful one, and an outcome with
+      no target at that address accepts any argument list, so the same
+      event can have an `envBad` step through another outcome (a read
+      that reveals the `int`-parameter function at 64 or at 320); the
+      fixture covers that case beside one with a fixed target. Otherwise a
       `callIn` the contract forbids is the environment's violation
       (`envBad`), as is an operation list with a classified violation
       (`Mem.EnvBadOps`, freeing the callee's block, say), a call in
@@ -1926,7 +1951,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       `_Noreturn` from another unit's declaration, 6.7.4p8), every
       unit-table entry the proof reads (a literal object `.str.0` names
       different contents in two units, C17 6.4.5p6; an enum's entry
-      fixes its compatible integer type, 6.7.2.2p4), the target
+      fixes its compatible integer type, 6.7.2.2p4), the linked lookup
+      facts the proof uses (complete declaration sets, as `ExtDefOK`
+      checks every linked declaration of an external against its
+      environment definition, so adding `int ext(double);` in another
+      unit can make a proved `ext(1)` call UB, C17 6.2.7p2, 6.5.2.2p9;
+      and negative lookups, such as no eligible target for a callback),
+      the target
       and the unit's
       effective semantic profile (its edition: `ContractOK` selects a
       contract's clauses by the calling unit's profile, so an identical
@@ -2160,7 +2191,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         interposition and for which symbols the environment can reach, so
         the two sides agree about an unannotated definition compiled with
         `-fvisibility=hidden`, and extends the image check's localised
-        definitions to shared objects (refused today, `hiddenLocalized`);
+        definitions to shared objects (refused today, `hiddenLocalized`).
+        Besides `C.Linked.WF.visDef` (a compiled definition for each
+        referenced hidden external, possibly in another unit), the image
+        check requires the defining unit itself to make it hidden
+        (`ImageCheck.visProblems`, `hiddenByReference`: a reference
+        alone can make GNU ld hide a default definition), as the
+        `tests/visibility` fixtures `hinstr.c`/`hdef.c` and
+        `dref.c`/`ddef.c` show;
       - shared objects (`-shared` with PIC), with dynamic symbol
         resolution in the link model. The standalone check must accept
         a Lake `.so`. A Lake `.so` linked with the pinned Clang sysroot
@@ -2173,10 +2211,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         interpreter takes the shared-object path, with no executable
         startup symbol, and `ImageCheck.sharedExportProblems` accepts a
         compiled default-visibility function exported at its checked
-        address), and #304 models the RELRO pages. What PIC still owes
-        is the library statement (PIC PR 5), with the checked
-        dynamic-load model, and `lean-cc`'s own checked `-shared` link
-        (PIC PR 6b); they are prerequisites of both PIC's exit and this
+        address), #304 models the RELRO pages, and #647 (PIC PR 5) states
+        the library profile's start (`Link.Profile.lib`). What PIC still
+        owes is the library statement after the start (#645) and
+        `lean-cc`'s own checked `-shared` link (PIC PR 6b), and the
+        standalone check of a `.so` still builds an executable-style link
+        (with `_fini` as its placeholder), so a passing check does not by
+        itself supply the library profile's handoff; they are prerequisites of both PIC's exit and this
         milestone's `.so` exits, and PIC cannot close waiting on this
         milestone. This milestone adds only the Lake-specific
         integration and compatibility. The executable exit needs no
@@ -2422,9 +2463,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         `lean_io_result_is_ok` and `lean_io_result_is_error` reach
         `lean_ptr_tag`'s `m_tag` read, which the intake and lowering
         reject today;
-      - milestone 6's PIC slice, for the `.so` exits: its library
-        statement with the dynamic-load model (PIC PR 5) and the checked
-        `-shared` link (PIC PR 6b); PIE (#150, #169, #187), the
+      - milestone 6's PIC slice, for the `.so` exits: the library
+        statement after the start (#645; its start, PIC PR 5, landed in
+        #647) and the checked `-shared` link (PIC PR 6b); PIE (#150, #169, #187), the
         shared-object reader (PIC PRs 4a, 4b), the RELRO pages (#304,
         #550) and `-fPIC` objects for executables (PIC PR 6a), which the
         Lake PIE link needs, have landed;
@@ -2481,8 +2522,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         assembly entry, steps and return, and the memory-aware
         extension of `AsmContract.allowed` with the shared state (#699,
         deferred from #237; it sees the global trace, the block's inputs
-        and its own history only today, so it cannot require a callee's
-        precondition of memory the block's earlier `asmStep`s wrote), before `toImage` covers callbacks from a
+        and its own history only today, so it cannot state a callee's
+        precondition on the current shared state that no input or
+        history shows), before `toImage` covers callbacks from a
         pending assembly block; until both land the image corollary
         rejects bound units with a block for which `asmMemory` holds
         (the only kind `asmRespOK` lets call back,
