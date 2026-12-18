@@ -770,15 +770,18 @@ names another, and that PR may refine, merge or replace them.
   `-Wl,-soname,libfoo.so.1`.
 * **The bias** is handled as for a PIE (sections 3 to 5), with the
   same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
-  and encoding lemmas. The transfer itself does not carry over
-  unchanged: `PieTransfer.checkFile_nil_at` goes through `AtBias.entry`,
-  which asks for executable bytes at `e_entry`. A GNU ld shared object
+  and encoding lemmas. The transfer did not carry over unchanged:
+  `AtBias.entry` asked for executable bytes at `e_entry`. A GNU ld shared object
   has `e_entry = 0` by default, but not always: `gcc -shared -Wl,-e,f`
-  puts `f`'s address there. The library gets a transfer that does not
-  read the entry, whatever its value. A fixture links with a nonzero
+  puts `f`'s address there. Since PIC PR 4b the library's transfer does
+  not read the entry, whatever its value: `AtBias.entry` holds of an
+  executable (`isShared = false`), and `PieTransfer.checkFile_nil_at`
+  covers every `isPie` file at every bias `BiasOk` admits (for a shared
+  object, a multiple of the page). A fixture links with a nonzero
   `e_entry` outside every loadable segment (`-Wl,-e,0x12345678`): the
-  library must pass the check and load normally, which shows that no
-  executable bytes are required at a nonzero entry either. The bias
+  library passes the check and loads and runs normally
+  (`tests/link-image.sh`), which shows that no executable bytes are
+  required at a nonzero entry either. The bias
   is a `Nat`, as for a PIE: the check carries over the PIE requirement
   that the first loadable segment's `p_vaddr` is 0 (section 4), so
   that a mapping address is the bias plus a link-time address and is
@@ -1279,8 +1282,7 @@ today by `wp_lea` (`VerifiedCC/Proof/Emit/Access.lean`) with
 rebases it like the PIE's: `PieTransfer.checkFile_nil_at` runs the
 model as `L.rebase β` (section 5), so a PC-relative address computed
 in the rebased image is the rebased object address. The library's
-version of that transfer (the entry-free one above) must keep this
-property, and reusing it is part of the criterion. It holds for
+transfer is that same theorem (PIC PR 4b), so it keeps this property. It holds for
 either boundary. With today's `Open`, the machine's `extCall` at the
 PLT entry is the bridge. If AbiMatch's PR C lands first, the machine
 emits an address-based `callOut` at that entry instead, and `AbiMatch`
@@ -1503,11 +1505,13 @@ exception or keeps the old interception rule alive.
   extent, whenever it starts below the range's end, and a PIE's
   unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
   dynamic loader*; and every page is mapped); the header is optional:
-  the shared-object check (PR 4) is to require the
-  protection its rules ask for, the `JUMP_SLOT` slots a modelled call
-  uses wholly on `PT_GNU_RELRO` pages, and the lookup metadata on
-  protected or initially read-only pages (section 10, *The PR
-  series*). `Linked.relro` holds the kept, nonempty candidate
+  the shared-object check (PR 4b) requires the
+  protection its rules ask for: every `JUMP_SLOT` slot wholly on
+  `PT_GNU_RELRO` pages (the coordinator's ruling: every slot, not only
+  those a modelled call uses), and the lookup metadata, the dynamic
+  section and the initialiser and finaliser tables on protected or
+  initially read-only pages (`ImageCheck.sharedLoadProblems`; section 10,
+  *The PR series*). `Linked.relro` holds the kept, nonempty candidate
   ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
@@ -1822,10 +1826,12 @@ Each PR is reported before it starts.
    (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
    only for undefined names; `Elf.File.selfObjects` has no object of a
    shared object, so an `R_X86_64_64` naming the library's own object is
-   not a bias relocation), every `JUMP_SLOT` slot and the lookup
-   metadata on protected pages (`ImageCheck.sharedLoadProblems`; every
-   slot, the coordinator's ruling, so `-z norelro` is a recorded
-   refusal, docs/COMPLETENESS.md), the initialiser and finaliser
+   not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
+   pages and the loader metadata (lookup tables, `.dynamic`, the
+   initialiser and finaliser tables) there or in an initially read-only
+   segment (`ImageCheck.sharedLoadProblems`; every slot, the
+   coordinator's ruling, so a layout that leaves a slot unprotected, as
+   `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser
    targets in foreign code outside our pieces
    (`ImageCheck.initFiniProblems`, each tag at most once), the bias
    transfer of a library (`Elf.File.BiasOk` a multiple of `biasAlign`,
@@ -1833,7 +1839,9 @@ Each PR is reported before it starts.
    every `isPie` file, the entry point's facts an executable's), and the
    loaded-run fixtures of `tests/link-image.sh` (an import from a
    separate dependency under `RTLD_LAZY`, an unresolved import failing
-   at `dlopen`, and our relocated `R_X86_64_RELATIVE` word). The refusal
+   at `dlopen` with a `-z lazy` control that loads, our relocated
+   `R_X86_64_RELATIVE` word, and a library with `e_entry` outside every
+   loadable segment). The refusal
    of other foreign objects (`link.shared.foreign`), which also
    authenticates the initialiser and finaliser targets as GCC's CRT
    code, needs the link map and goes with the driver (PR 6).

@@ -1645,6 +1645,16 @@ theorem shared_bias_align : True := by
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) soAligned none).map toString) []
   trivial
 
+/-- **`BiasOk` admits a page bias for a shared object** (ruling 1): a
+shared object whose loadable segment asks `p_align` `0x200000` may be
+loaded at `0x1000`, which its PIE counterpart (with a program
+interpreter) may not; both may be loaded at `0x200000`. -/
+theorem shared_bias_ok :
+    (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x1000 ∧ ¬ (soF [] (segments := soPieLoads)).BiasOk 0x1000 ∧
+      (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x200000 ∧ (soF [] (segments := soPieLoads)).BiasOk 0x200000 := by
+  unfold Elf.File.BiasOk
+  decide
+
 /-! ### Shared objects (PIC PR 4b)
 
 The slots, lookup metadata, initialisers and finalisers of a shared
@@ -1675,10 +1685,20 @@ def soRelaSec (index : Nat) (name : String) (relocs : List Elf.Reloc) : Elf.Relo
 
 /-- A shared object with those segments and sections and one
 `R_X86_64_JUMP_SLOT` at `slot`, for the undefined `labs`. -/
-def soLoadF (slot : Nat) (ds : Nat := 0x100) (str : Nat := 0x200) (relro : Bool := true) (shared : Bool := true) :
-    Elf.File :=
-  let f := soF [soSym0, soSym "labs" 0 (shndx := 0)] shared (sections := soLoadSecs ds str) (segments := soLoadSegs relro)
-  { f with dynRelocs := [soRelaSec 7 ".rela.plt" [{ offset := slot, type := 7, sym := 1, addend := 0 }]] }
+def soLoadF (slot : Nat) (ds : Nat := 0x100) (str : Nat := 0x200) (relro : Bool := true) (shared : Bool := true)
+    (more : List Nat := []) (secs : List Elf.Section := []) (dynamic : List (Nat × Nat) := [])
+    (segs : List Elf.Segment := []) : Elf.File :=
+  let f := soF [soSym0, soSym "labs" 0 (shndx := 0)] shared (sections := soLoadSecs ds str ++ secs)
+    (segments := soLoadSegs relro ++ segs) (dynamic := dynamic)
+  { f with dynRelocs := [soRelaSec 7 ".rela.plt" ((slot :: more).map fun o => { offset := o, type := 7, sym := 1, addend := 0 })] }
+
+/-- A section `name` of type `ty` at `a` of `n` bytes, allocated. -/
+def soSecAt (name : String) (ty a n : Nat) : Elf.Section :=
+  { sec0 with index := 3, name, type := ty, flags := 2, addr := a, size := n }
+
+/-- A `PT_DYNAMIC` of `0x100` bytes at `a`. -/
+def soDynSegAt (a : Nat) : Elf.Segment :=
+  { index := 4, type := Elf.PT_DYNAMIC, flags := 6, offset := a, vaddr := a, filesz := 0x100, memsz := 0x100, align := 8 }
 
 /-- A `.gnu.hash` of 16 bytes at `a`. -/
 def soGnuHashAt (a : Nat) : Elf.Section :=
@@ -1689,11 +1709,12 @@ def soSlotMsg (a : String) : List String :=
     "the checker requires every slot of a shared object to be read-only after relocation (link with -z relro -z now)"]
 
 def soMetaMsg (n lo hi : String) : List String :=
-  [s!"the dynamic loader's lookup table {n} at [{lo}, {hi}) is in a writable loadable segment outside the pages PT_GNU_RELRO protects"]
+  [s!"the dynamic loader's metadata {n} at [{lo}, {hi}) has bytes on writable pages and is not wholly on the pages PT_GNU_RELRO protects"]
 
 /-- **Every slot on the protected pages** (ruling 2): a slot inside the
-`PT_GNU_RELRO` range passes; one past it, one straddling its end, and any
-slot of a file with no range are refused. An executable's slots are not
+`PT_GNU_RELRO` range passes; one past it, one straddling its end, one
+below it, a second slot after a protected first, and any slot of a file
+with no range are refused. An executable's slots are not
 this rule's. -/
 theorem shared_slots : True := by
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8)).map toString) []
@@ -1701,6 +1722,9 @@ theorem shared_slots : True := by
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x4000)).map toString) (soSlotMsg "0x4000")
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ffc)).map toString) (soSlotMsg "0x3ffc")
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (relro := false))).map toString) (soSlotMsg "0x3ff8")
+  -- Below the protected pages; and every slot, not only the first.
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x2ff8)).map toString) (soSlotMsg "0x2ff8")
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff0 (more := [0x4008]))).map toString) (soSlotMsg "0x4008")
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x4000 (shared := false))).map toString) []
   -- The full check's `dynamicProblems` and the loader's view both run it.
   run_tac (expectEq (((dynamicProblems (soLoadF 0x4000) fixtureL).map toString).filter (·.startsWith "the R_X86_64_JUMP_SLOT"))
@@ -1709,10 +1733,13 @@ theorem shared_slots : True := by
     (·.startsWith "the R_X86_64_JUMP_SLOT")) (soSlotMsg "0x4000"))
   trivial
 
-/-- **The lookup metadata stays read-only**: `.dynsym` and its string
+/-- **The loader metadata stays read-only**: `.dynsym` and its string
 table in a read-only segment, or on the protected pages, pass; either in
 the writable segment outside them is refused (the string table only as
-`.dynsym`'s: another string table there is not read by lookups). -/
+`.dynsym`'s: another string table there is not read by lookups); so are
+each lookup and version table, the dynamic section, `PT_DYNAMIC`, a
+table only partly protected, and a nonempty initialiser or finaliser
+table (an empty one is not read). -/
 theorem shared_meta : True := by
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x3100) (str := 0x3200))).map toString) []
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x4100))).map toString) (soMetaMsg ".dynsym" "0x4100" "0x4130")
@@ -1720,8 +1747,27 @@ theorem shared_meta : True := by
   run_tac (expectEq ((sharedLoadProblems { soLoadF 0x3ff8 (str := 0x4200) with
       sections := (soLoadSecs 0x100 0x4200).map fun s => if s.index == 1 then { s with link := 0 } else s }).map toString) [])
   -- A hash table: `metaWritable` for any of the lookup and version types.
-  run_tac (expectEq ((sharedLoadProblems { soLoadF 0x3ff8 with
-      sections := soLoadSecs 0x100 0x200 ++ [soGnuHashAt 0x4300] }).map toString) (soMetaMsg ".gnu.hash" "0x4300" "0x4310"))
+  -- Each lookup and version table type, and the dynamic section, in
+  -- the writable segment outside the protected pages; each passes on
+  -- them.
+  run_tac do
+    for (nm, ty) in [(".hash", Elf.SHT_HASH), (".gnu.hash", Elf.SHT_GNU_HASH), (".gnu.version", Elf.SHT_GNU_VERSYM),
+        (".gnu.version_d", Elf.SHT_GNU_VERDEF), (".gnu.version_r", Elf.SHT_GNU_VERNEED), (".dynamic", Elf.SHT_DYNAMIC)] do
+      expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (secs := [soSecAt nm ty 0x4300 16]))).map toString)
+        (soMetaMsg nm "0x4300" "0x4310")
+      expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (secs := [soSecAt nm ty 0x3300 16]))).map toString) []
+  -- A table whose start is protected and whose tail is not.
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (secs := [soSecAt ".gnu.hash" Elf.SHT_GNU_HASH 0x3ff8 16]))).map toString)
+    (soMetaMsg ".gnu.hash" "0x3ff8" "0x4008"))
+  -- `PT_DYNAMIC`, and the nonempty initialiser and finaliser tables.
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (segs := [soDynSegAt 0x4400]))).map toString)
+    (soMetaMsg "PT_DYNAMIC" "0x4400" "0x4500"))
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (segs := [soDynSegAt 0x3400]))).map toString) []
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x4800), (27, 8), (26, 0x3800), (28, 8)]))).map toString)
+    (soMetaMsg "DT_INIT_ARRAY" "0x4800" "0x4808"))
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(26, 0x4800), (28, 16)]))).map toString)
+    (soMetaMsg "DT_FINI_ARRAY" "0x4800" "0x4810"))
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x4800), (27, 0)]))).map toString) []
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x4100) (shared := false))).map toString) []
   trivial
 
@@ -1746,9 +1792,10 @@ def soInitMsg (w why : String) : List String := [s!"the shared object's {w}: {wh
 `DT_INIT` and `DT_FINI` at foreign code pass, in our pieces or in no
 executable section are refused; a `DT_INIT_ARRAY` whose entries are each
 relocated by one relative relocation to foreign code passes; an entry
-to our code, one with no relocation, a table meeting our pieces or not
-inside one section, a size not a multiple of 8 and a table without its
-size are refused. An executable's are not this rule's. -/
+to our code, to data, of negative target, or with no relocation, a
+table meeting our pieces or not inside one section, a size not a
+multiple of 8 and a table without its size are refused, for both
+tables; a table of size 0 passes wherever it is. An executable's are not this rule's. -/
 theorem shared_init_fini : True := by
   run_tac expectEq (soInitWhy (soInitF [(12, 0x401010), (13, 0x401011)])) []
   run_tac expectEq (soInitWhy (soInitF [(12, 0x401000)])) (soInitMsg "DT_INIT" "its target 0x401000 is in our pieces")
@@ -1760,6 +1807,17 @@ theorem shared_init_fini : True := by
     (soInitMsg "DT_INIT_ARRAY entry 1" "its target 0x401000 is in our pieces"))
   run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 16)] [(0x3000, 0x401010)]))
     (soInitMsg "DT_FINI_ARRAY entry 1" "not relocated by exactly one R_X86_64_RELATIVE (the loader ignores the file's word)"))
+  -- A finaliser entry relocated to our code, to data, and to a negative
+  -- addend.
+  run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x401000)]))
+    (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x401000 is in our pieces"))
+  run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x3008)]))
+    (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x3008 is in no executable section"))
+  run_tac (expectEq (soInitWhy (soInitF [(26, 0x3000), (28, 8)] [(0x3000, -8)]))
+    (soInitMsg "DT_FINI_ARRAY entry 0" "a negative target -8"))
+  -- A table of size 0 holds no entry: inside our pieces, it passes.
+  run_tac expectEq (soInitWhy (soInitF [(25, 0x401000), (27, 0)])) []
+  run_tac expectEq (soInitWhy (soInitF [(26, 0x9000), (28, 0)])) []
   run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 12)] [(0x3000, 0x401010)]))
     (soInitMsg "DT_INIT_ARRAY" "its size 12 is not a multiple of 8"))
   run_tac (expectEq (soInitWhy (soInitF [(25, 0x3000), (27, 24)] [(0x3000, 0x401010), (0x3008, 0x401010), (0x3010, 0x401010)]))

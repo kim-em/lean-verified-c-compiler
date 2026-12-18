@@ -4450,20 +4450,26 @@ The rules PIC PR 4b adds to the check of a shared object
 (`docs/design/CODE-MODELS.md`, section 10): no `R_X86_64_COPY`, an
 `R_X86_64_JUMP_SLOT` only for an undefined name, no `R_X86_64_64` taken
 for a bias relocation, and the initialiser and finaliser tags at most
-once, in `Target/Elf`; every slot and the lookup metadata on protected
-pages (`sharedLoadProblems`, in the full check and `--loader-only`) and
-the initialiser and finaliser targets (`initFiniProblems`) in
+once, in `Target/Elf`; every slot on the `PT_GNU_RELRO` pages and the
+loader metadata there or in an initially read-only segment
+(`sharedLoadProblems`, in the full check and `--loader-only`) and the
+initialiser and finaliser targets (`initFiniProblems`) in
 `Target/ImageCheck`. One mutation per rule. `Elf.File.BiasOk`, now a
 multiple of `biasAlign`, has none: it is a `Prop` no test evaluates, and
 `PieTransfer.checkFile_nil_at` is what uses it (a mutant back to
 `loadAlign` breaks that proof, not a test). tests/link-image.sh links and
-loads shared objects with GCC's toolchain and covers these rules on real
-files too.
+loads shared objects with GCC's toolchain. Its real files cover the
+unprotected slot (`-z norelro`), the initialiser and finaliser targets
+(`-init`, `-fini`, CRT data, `DT_INIT` at 0, a relocated `.init_array`
+and `.fini_array` entry), the `R_X86_64_64` address word and the
+defined slot (`callplt`). The writable loader metadata, `.dynamic` and
+tables, the `R_X86_64_COPY`, the repeated tags, a missing size tag and
+an unrelocated entry are covered by the Lean tests alone.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sb-copy` | Target/Elf | dynRelocErrors: an R_X86_64_COPY passes in a shared object | Target/ElfTests `shared_relocs` | |
-| `sb-slot-defined` | Target/Elf | dynRelocErrors: a shared object's R_X86_64_JUMP_SLOT may name a definition of its own | Target/ElfTests `shared_relocs` | |
+| `sb-slot-defined` | Target/Elf | dynRelocErrors: a shared object's R_X86_64_JUMP_SLOT may name a definition of its own (by its symbol or by its name) | Target/ElfTests `shared_relocs` | |
 | `sb-self-objects` | Target/Elf | selfObjects: a shared object's R_X86_64_64 naming its own object is a bias relocation | Target/ElfTests `shared_relocs` | |
 | `sb-initfini-once` | Target/Elf | dynamicErrors: a shared object's initialiser and finaliser tags may repeat | Target/ElfTests `shared_relocs` | |
 | `sb-slot-relro` | Target/ImageCheck | sharedLoadProblems: a JUMP_SLOT slot need not be on the protected pages | Target/ImageTests `shared_slots` | |
@@ -4471,11 +4477,11 @@ files too.
 | `sb-slot-norelro` | Target/ImageCheck | sharedLoadProblems: with no PT_GNU_RELRO range, every slot passes | Target/ImageTests `shared_slots` | |
 | `sb-load-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's slots and metadata are not checked | Target/ImageTests `shared_slots` | |
 | `sb-load-loader` | Target/ImageCheck | loaderFileProblems: the loader's view does not check a shared object's slots and metadata | Target/ImageTests `shared_slots` | |
-| `sb-meta` | Target/ImageCheck | sharedLoadProblems: the lookup metadata may be in a writable segment | Target/ImageTests `shared_meta` | |
-| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: lookup metadata on the protected pages is refused too | Target/ImageTests `shared_meta` | |
-| `sb-meta-strtab` | Target/ImageCheck | sharedLoadProblems: .dynsym's string table is not lookup metadata | Target/ImageTests `shared_meta` | |
-| `sb-meta-strtab-any` | Target/ImageCheck | sharedLoadProblems: every allocated string table is lookup metadata | Target/ImageTests `shared_meta` | |
-| `sb-meta-hash` | Target/ImageCheck | sharedLoadProblems: .gnu.hash is not lookup metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta` | Target/ImageCheck | sharedLoadProblems: the loader metadata may be in a writable segment | Target/ImageTests `shared_meta` | |
+| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: loader metadata on the protected pages is refused too | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab` | Target/ImageCheck | sharedLoadProblems: .dynsym's string table is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab-any` | Target/ImageCheck | sharedLoadProblems: every allocated string table is loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-hash` | Target/ImageCheck | sharedLoadProblems: .gnu.hash is not loader metadata | Target/ImageTests `shared_meta` | |
 | `sb-init-ours` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser may be our code | Target/ImageTests `shared_init_fini` | |
 | `sb-init-code` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser need not be in an executable section | Target/ImageTests `shared_init_fini` | |
 | `sb-init-reloc` | Target/ImageCheck | initFiniProblems: a table entry without one relative relocation passes | Target/ImageTests `shared_init_fini` | |
@@ -4485,6 +4491,18 @@ files too.
 | `sb-init-pair` | Target/ImageCheck | initFiniProblems: a table without its size tag (or the reverse) passes | Target/ImageTests `shared_init_fini` | |
 | `sb-init-fini` | Target/ImageCheck | initFiniProblems: DT_FINI is not checked | Target/ImageTests `shared_init_fini` | |
 | `sb-init-finiarray` | Target/ImageCheck | initFiniProblems: DT_FINI_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-slot-name` | Target/Elf | dynRelocErrors: a JUMP_SLOT is checked by its own symbol, not by every definition of its name | Target/ElfTests `shared_relocs` | |
+| `sb-slot-lower` | Target/ImageCheck | sharedLoadProblems: a slot may start below the protected pages | Target/ImageTests `shared_slots` | |
+| `sb-slot-first` | Target/ImageCheck | sharedLoadProblems: only the first slot is checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-sysv-hash` | Target/ImageCheck | sharedLoadProblems: .hash is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-versym` | Target/ImageCheck | sharedLoadProblems: .gnu.version is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-verdef` | Target/ImageCheck | sharedLoadProblems: .gnu.version_d is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-verneed` | Target/ImageCheck | sharedLoadProblems: .gnu.version_r is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynamic` | Target/ImageCheck | sharedLoadProblems: the dynamic section is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays` | Target/ImageCheck | sharedLoadProblems: the initialiser and finaliser tables are not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser table is loader metadata too | Target/ImageTests `shared_meta` | |
+| `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
 | `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics

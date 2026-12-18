@@ -1192,8 +1192,10 @@ which `isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
 predicate) and which the reader then accepts: `dynamicErrors` and
 `toRawImage` require its dynamic linking information without
 `DF_1_PIE` (with it, the file is a static PIE, refused). It is read as a PIE is,
-at bias 0, with the same bias relocations: `ld.so` maps it at one
-page-aligned bias of its choosing (docs/TRUST.md, *The dynamic loader*).
+at bias 0, with the PIE's bias relocations but for an `R_X86_64_64`
+naming its own object, which is not one in a shared object
+(`selfObjects`): `ld.so` maps it at one page-aligned bias of its choosing
+(docs/TRUST.md, *Shared objects*).
 What differs: no program interpreter and no requirement of a
 `PT_PHDR` first (one, when present, is validated as for a PIE), `e_entry`
 (decoded with the header) not validated as a startup address
@@ -1426,10 +1428,12 @@ syms` of the symbol and its name (the same `lookupStart` of the same
 `lookupTable`, read once, and `lookupWalk` of the same bucket), so
 `selfObjectAt` of this map is `selfObjectIn` of the dynamic symbol
 table. None in a shared object (PIC PR 4b): an object a library defines
-with default visibility can be preempted by the executable's, so an
-`R_X86_64_64` naming it is not resolved into the library, and our
-address words there are `R_X86_64_RELATIVE` alone
-(docs/design/CODE-MODELS.md, section 10). -/
+with default visibility may be preempted by an earlier definition in the
+lookup scope (the executable's, say), so the file alone does not
+establish that an `R_X86_64_64` naming it resolves into the library,
+and the reader does not take it for a bias relocation; our address words
+there are then `R_X86_64_RELATIVE` alone (docs/design/CODE-MODELS.md,
+section 10). -/
 def selfObjects : Std.HashMap Nat Symbol := Id.run do
   if !f.isPie || f.isShared then return {}
   let syms := f.dynsyms.toArray
@@ -1517,8 +1521,10 @@ which the reader requires to be 0 (`toRawImage`), so the bias is `A`;
 `maximum_alignment` counts only powers of two, and the reader requires
 every `p_align` above 1 to be one. The segments' bound holds for every
 base the kernel may choose because the reader keeps them within
-`pieSpan` (`pieLayoutErrors`). A shared object's mapping is one `mmap`
-of the whole span in user space, below `2 ^ 47`. -/
+`pieSpan` (`pieLayoutErrors`). For a shared object, glibc's first
+`mmap` reserves the whole span at a page boundary the kernel chooses in
+user space, below `2 ^ 47`, which fixes the bias; the later segments are
+mapped at fixed offsets inside it. -/
 def BiasOk (β : Nat) : Prop :=
   if f.isPie then β % f.biasAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0
 
@@ -1540,6 +1546,12 @@ def relaCountOk : Bool :=
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
+  -- The dynamic symbols as an array, indexed once per relocation, and a
+  -- shared object's defined names (PIC PR 4b), its slot's own symbol's
+  -- included when that is defined.
+  let syms := f.dynsyms.toArray
+  let defNames : Std.HashSet String :=
+    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}
   -- The executable's objects the relocations name, once (#169's seventh
   -- and eighth reviews).
   let selves := f.selfObjects
@@ -1554,20 +1566,26 @@ def dynRelocErrors : R Unit := do
         throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)")
       if r.type == 7 && rs.index != jmp then throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT outside the DT_JMPREL table")
       -- A shared object (PIC PR 4b; docs/design/CODE-MODELS.md,
-      -- section 10, D1): no `R_X86_64_COPY` (GNU ld emits none in a
-      -- library, and glibc does not apply one there), and a
-      -- `R_X86_64_JUMP_SLOT` only for a name it does not define, so that
-      -- no call of ours goes through a slot a definition of the library
-      -- fills, whatever PLT entry uses it.
+      -- section 10, D1): no `R_X86_64_COPY`, which GNU ld does not emit
+      -- in an ordinary shared link and the checker's profile refuses
+      -- (glibc 2.34's x86-64 `elf_machine_rela` would copy for one, from
+      -- whatever definition its lookup finds; the reader models no such
+      -- copy into a library). An `R_X86_64_JUMP_SLOT` is allowed only for
+      -- a name no defined dynamic symbol of the library has: its own
+      -- symbol undefined, and no other entry of `.dynsym` (under another
+      -- version, say) defining that name. So no call of ours goes
+      -- through a slot that a definition of the library could fill,
+      -- whatever PLT entry uses it.
       if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")
-      if f.isShared && r.type == 7 && ((f.dynsyms[r.sym]?).map (·.defined)).getD false then
+      if f.isShared && r.type == 7 &&
+          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then
         throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT for a name the shared object defines")
       if r.type != 7 && rs.index == jmp then throw (.dynReloc rs.index i "only R_X86_64_JUMP_SLOT in the DT_JMPREL table")
       -- A relative relocation names no symbol (`β + r_addend`); every other kind names one.
       if (r.sym == 0) != (r.type == R_X86_64_RELATIVE) then
         throw (.dynReloc rs.index i (if r.sym == 0 then "no symbol" else "R_X86_64_RELATIVE with a symbol"))
       if r.type != 1 && r.type != R_X86_64_RELATIVE && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
-      if r.type == 5 && !((f.dynsyms[r.sym]?).map (·.defined)).getD false then
+      if r.type == 5 && !((syms[r.sym]?).map (·.defined)).getD false then
         throw (.dynReloc rs.index i "R_X86_64_COPY against an undefined symbol")
       let n := f.dynFieldSize r
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
@@ -2379,10 +2397,10 @@ end File
 
 /-! ## The loader's memory of a PIE at a bias (milestone 6)
 
-docs/design/CODE-MODELS.md, sections 3 and 4; trusted (docs/TRUST.md,
-*The dynamic loader*). An executable the reader accepts, loaded at a
-bias `β` the kernel may choose (`File.BiasOk`; a shared object's bias,
-`ld.so`'s, and its transfer are PIC PR 4b's), holds at `a + β` what its loader
+docs/design/CODE-MODELS.md, sections 3, 4 and 10; trusted (docs/TRUST.md,
+*The dynamic loader* and *Shared objects*). A PIE or shared object the
+reader accepts, loaded at a bias `β` that `File.BiasOk` admits (the
+kernel's for a PIE, `ld.so`'s for a shared object), holds at `a + β` what its loader
 view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
 `RawSection.withBias`) holds at `a`, except
 in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which

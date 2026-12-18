@@ -69,8 +69,9 @@ units and the declared foreign components:
    symbol's (`entryProblems`; a shared object's `e_entry` is read with
    the header but not validated as a startup address, and it has no
    startup symbol, `entryProblemsOf`); in a shared object, every
-   `R_X86_64_JUMP_SLOT` slot and the lookup metadata are on protected
-   pages (`sharedLoadProblems`) and the initialisers and finalisers are
+   `R_X86_64_JUMP_SLOT` slot is on the `PT_GNU_RELRO` pages and the
+   loader metadata is on them or in an initially read-only segment
+   (`sharedLoadProblems`), and the initialisers and finalisers are
    foreign code (`initFiniProblems`), both part of `dynamicProblems`;
    our direct
    branches, resolved at their addresses, reach a declared foreign
@@ -289,9 +290,10 @@ inductive Problem where
   name `name`, is not wholly on the pages its one `PT_GNU_RELRO` range
   protects (`sharedLoadProblems`, PIC PR 4b). -/
   | slotUnprotected (addr : Nat) (name : String)
-  /-- A shared object's lookup table `name` at `[lo, hi)` meets a
-  writable loadable segment's pages outside its `PT_GNU_RELRO` range
-  (`sharedLoadProblems`). -/
+  /-- A shared object's loader metadata `name` at `[lo, hi)` (a lookup
+  table, the dynamic section, or an initialiser or finaliser table) has
+  bytes on a writable loadable segment's pages and is not wholly on the
+  pages its `PT_GNU_RELRO` range protects (`sharedLoadProblems`). -/
   | metaWritable (name : String) (lo hi : Nat)
   /-- A shared object's initialiser or finaliser `what` (a tag, or an
   entry of a table one names) fails `initFiniProblems` for the reason
@@ -334,7 +336,7 @@ instance : ToString Problem where
       s!"the R_X86_64_JUMP_SLOT slot at {Elf.hex a} (of {n}) is not on the pages the shared object's PT_GNU_RELRO range protects: " ++
         "the checker requires every slot of a shared object to be read-only after relocation (link with -z relro -z now)"
     | .metaWritable n lo hi =>
-      s!"the dynamic loader's lookup table {n} at [{Elf.hex lo}, {Elf.hex hi}) is in a writable loadable segment outside the pages PT_GNU_RELRO protects"
+      s!"the dynamic loader's metadata {n} at [{Elf.hex lo}, {Elf.hex hi}) has bytes on writable pages and is not wholly on the pages PT_GNU_RELRO protects"
     | .initFini w why => s!"the shared object's {w}: {why}"
     | .relroDropped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a PT_GNU_RELRO header describes meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
     | .relroUnmapped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) has a page no loadable segment maps"
@@ -1020,19 +1022,29 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   ((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
     if relroMeetsExec f lo hi then some (.relro lo hi) else none
 
-/-- **A shared object's slots and lookup metadata stay read-only**
+/-- **A shared object's slots and loader metadata stay read-only**
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10; docs/TRUST.md,
-*Shared objects*). Every `R_X86_64_JUMP_SLOT` field lies wholly on the
-pages the one `PT_GNU_RELRO` range protects (`relroRanges`; with more
-than one, `relroCountProblems` refuses): `-z now` fixes when glibc fills a
-slot, not that it stays as filled, and a foreign constructor could
-otherwise redirect a call of ours after binding. Every slot, not only
-those of modelled calls: a restriction of the checker's profile, which a
-`-z relro -z now` link meets (docs/COMPLETENESS.md). The tables glibc
-rereads on later lookups (`.dynsym`, its string table, the hash tables
-and the version tables) each meet no writable loadable segment's pages
-(`Elf.Segment.pages`, of a nonempty segment), or lie on the protected
-pages. It depends on the file alone, so the loader's view
+*Shared objects*).
+* Every `R_X86_64_JUMP_SLOT` field lies wholly on the pages the one
+  `PT_GNU_RELRO` range protects (`relroRanges`; with more than one,
+  `relroCountProblems` refuses). `-z now` fixes when glibc fills a slot,
+  not that it stays as filled, and a foreign constructor could otherwise
+  redirect a call of ours after binding. This covers every slot, not only
+  those of modelled calls: a restriction of the checker's profile, which a
+  `-z relro -z now` link meets (docs/COMPLETENESS.md).
+* The ranges glibc reads again after relocation each lie in no writable
+  loadable segment's pages (`Elf.Segment.pages`, of a nonempty segment)
+  or wholly on the protected pages. A range in an initially read-only
+  segment needs no `PT_GNU_RELRO`. These ranges are:
+  - the lookup tables: `.dynsym`, its string table, the hash tables and
+    the version tables;
+  - the dynamic section and `PT_DYNAMIC`, whose `DT_SYMTAB`, `DT_STRTAB`
+    and other entries `do_lookup_x` and `dlclose` read;
+  - the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables, which
+    `ld.so` reads when it runs them.
+  A range partly on writable pages outside the protected ones is
+  refused, even if its other bytes are protected.
+It depends on the file alone, so the loader's view
 (`loaderFileProblems`) checks it too. -/
 def sharedLoadProblems (f : Elf.File) : List Problem :=
   if !f.isShared then [] else
@@ -1040,19 +1052,25 @@ def sharedLoadProblems (f : Elf.File) : List Problem :=
   let onProt (lo hi : Nat) : Bool := match prot with
     | some (a, b) => a ≤ lo && hi ≤ b
     | none => false
+  let syms := f.dynsyms.toArray
   let slots := (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>
     if r.type == 7 && !onProt r.offset (r.offset + 8) then
-      some (Problem.slotUnprotected r.offset (((f.dynsyms[r.sym]?).map (·.name)).getD ""))
+      some (Problem.slotUnprotected r.offset (((syms[r.sym]?).map (·.name)).getD ""))
     else none
   let dsym := f.dynsymSection
-  let tables := f.sections.filter fun s => s.alloc && s.size > 0 &&
-    ([Elf.SHT_DYNSYM, Elf.SHT_HASH, Elf.SHT_GNU_HASH, Elf.SHT_GNU_VERSYM, Elf.SHT_GNU_VERDEF, Elf.SHT_GNU_VERNEED].contains s.type ||
-      s.type == Elf.SHT_STRTAB && (dsym.map (·.link == s.index)).getD false)
+  let tables := (f.sections.filter fun s => s.alloc && s.size > 0 &&
+    ([Elf.SHT_DYNSYM, Elf.SHT_HASH, Elf.SHT_GNU_HASH, Elf.SHT_GNU_VERSYM, Elf.SHT_GNU_VERDEF, Elf.SHT_GNU_VERNEED,
+      Elf.SHT_DYNAMIC].contains s.type ||
+      s.type == Elf.SHT_STRTAB && (dsym.map (·.link == s.index)).getD false)).map fun s => (s.name, s.addr, s.addr + s.size)
+  let dynSeg := (f.segments.filter fun g => g.type == Elf.PT_DYNAMIC && g.memsz > 0).map fun g =>
+    ("PT_DYNAMIC", g.vaddr, g.vaddr + g.memsz)
+  let arrays := [(25, 27, "DT_INIT_ARRAY"), (26, 28, "DT_FINI_ARRAY")].filterMap fun (t, tsz, nm) =>
+    match f.tag t, f.tag tsz with
+    | some a, some n => if n > 0 then some (nm, a, a + n) else none
+    | _, _ => none
   let writable := (f.loads.filter fun g => g.write && g.memsz > 0).map (·.pages)
-  slots ++ tables.filterMap fun s =>
-    let lo := s.addr
-    let hi := s.addr + s.size
-    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable s.name lo hi) else none
+  slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>
+    if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none
 
 /-- **A shared object's initialisers and finalisers are foreign code**
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10). `ld.so` calls
@@ -1063,15 +1081,19 @@ and outside our pieces. A tag's target is its value (glibc adds the
 bias); a table entry's is the addend of the one `R_X86_64_RELATIVE` at
 it (the loader writes the bias plus the addend, and ignores the file's
 word), and an entry without exactly one is refused. A table and its size
-tag come together, the size a multiple of 8, the table inside one
-allocated section with file contents (which bounds it) and meeting none
-of our pieces. That the targets are GCC's CRT code is not checked here:
+tag come together; a table of size 0 holds no entry and passes; a
+nonempty one has a size that is a multiple of 8, lies inside one
+allocated section with file contents (which bounds it) and meets none of
+our pieces (and stays read-only, `sharedLoadProblems`). That the targets are GCC's CRT code is not checked here:
 it is the driver's, with the link map (PIC PR 6; docs/TRUST.md,
 *Shared objects*). -/
 def initFiniProblems (f : Elf.File) (L : Linked) : List Problem :=
   if !f.isShared then [] else
   let ours := L.pieces.filter (!·.foreign)
-  let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
+  -- A nonempty interval (every caller's: a target's byte, a nonempty
+  -- table) meets a nonempty piece of ours: an empty piece has no byte
+  -- to share.
+  let meetsOurs (lo hi : Nat) := ours.any fun p => p.base < p.hi && lo < p.hi && p.base < hi
   let code (a : Nat) := f.sections.any fun s => s.alloc && s.exec && !s.nobits && s.addr ≤ a && a < s.addr + s.size
   let target (what : String) (a : Nat) : List Problem :=
     if !code a then [.initFini what s!"its target {Elf.hex a} is in no executable section"]
@@ -1086,7 +1108,8 @@ def initFiniProblems (f : Elf.File) (L : Linked) : List Problem :=
     match f.tag t, f.tag tsz with
     | none, none => []
     | some a, some n =>
-      if n % 8 != 0 then [.initFini nm s!"its size {n} is not a multiple of 8"]
+      if n == 0 then []
+      else if n % 8 != 0 then [.initFini nm s!"its size {n} is not a multiple of 8"]
       else if !f.sections.any (fun s => s.alloc && !s.nobits && s.addr ≤ a && a + n ≤ s.addr + s.size) then
         [.initFini nm s!"the table at {Elf.hex a} of {n} bytes is not inside one allocated section with file contents"]
       else if meetsOurs a (a + n) then [.initFini nm s!"the table at {Elf.hex a} meets our pieces"]
@@ -1164,7 +1187,7 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f ++
-  -- A shared object's slots, lookup metadata, initialisers and
+  -- A shared object's slots, loader metadata, initialisers and
   -- finalisers (PIC PR 4b).
   sharedLoadProblems f ++ initFiniProblems f L
 

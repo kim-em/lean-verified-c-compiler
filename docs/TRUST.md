@@ -1890,7 +1890,9 @@ library statement is PR 5's (D4), and the driver does not link one with
 facts it trusts, are recorded here for that statement.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
-  same bias relocations (`Elf.File.isPie` holds of it), and with these
+  PIE's bias relocations but for an `R_X86_64_64` naming the file's own
+  object, which is symbolic in a shared object (`Elf.File.selfObjects`,
+  below; `Elf.File.isPie` holds of it), and with these
   differences: no program interpreter, no requirement of a `PT_PHDR`
   first (`ld.so` takes a shared object's bias from its own mapping; a
   `PT_PHDR`, when present, is validated as for a PIE), `e_entry`
@@ -1952,15 +1954,24 @@ facts it trusts, are recorded here for that statement.
     library does not define (D1), whatever PLT entry uses it;
     `R_X86_64_GLOB_DAT` fields, like every symbolic one, meet none of
     our pieces (`ImageCheck.dynamicProblems`).
-  - **Protected slots and lookup metadata**
+  - **Protected slots and loader metadata**
     (`ImageCheck.sharedLoadProblems`): every `R_X86_64_JUMP_SLOT`
     field lies wholly on the pages the one `PT_GNU_RELRO` range
-    protects, so the slot keeps its eager binding after relocation
-    (every slot, not only those of modelled calls: a restriction of the
-    checker's profile, which `-z relro -z now` meets and `-z norelro`
-    does not, docs/COMPLETENESS.md); `.dynsym`, its string table, the
-    hash tables and the version tables meet no writable loadable
-    segment, or lie on the protected pages.
+    protects, so no write after protection changes the binding the
+    loader made (every slot, not only those of modelled calls: a
+    restriction of the checker's profile, which `-z relro -z now` meets
+    and a layout leaving a slot unprotected, as `-z norelro` does, does
+    not, docs/COMPLETENESS.md). What the slot holds when protection
+    starts is the loader's binding only if nothing changed it during
+    relocation, before the modelled start (a dependency's IFUNC resolver
+    runs then, for one): that is the "no call into our units before
+    relocation ends" condition of docs/design/CODE-MODELS.md,
+    section 10, one of the premises below. `.dynsym`, its string table,
+    the hash tables, the version tables, the dynamic section and
+    `PT_DYNAMIC` (whose `DT_SYMTAB` and `DT_STRTAB` glibc's lookups
+    read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
+    each meet no writable loadable segment, or lie wholly on the
+    protected pages.
   - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`):
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
@@ -1977,20 +1988,30 @@ facts it trusts, are recorded here for that statement.
   - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
     (`mprotect(PROT_READ)`, `_dl_protect_relro`) after relocating it and
     before running its initialisers, as for an executable, so the slots
-    and metadata `sharedLoadProblems` places there are read-only from
-    then on (and the ongoing premise below keeps them so).
+    and metadata `sharedLoadProblems` places there are read-only when the
+    loader is done with them. That they keep their bytes, mappings and
+    the access the loader's use needs afterwards is the ongoing premise
+    below, not this fact.
   - **`ld.so` maps a shared object** at one bias of its choosing, a
     multiple of the page, every `PT_LOAD` at `p_vaddr` plus the bias
     (the relative layout kept), below `2 ^ 47`; upstream glibc 2.34
     guarantees no larger alignment for a shared object
-    (`_dl_map_segments` maps the whole span with one `mmap`, which the
-    kernel places at a page boundary), so the check does not rely on
+    (`_dl_map_segments`'s first `mmap` reserves the whole span at a page
+    boundary the kernel chooses, which fixes the bias, and maps the
+    later segments at fixed offsets inside it), so the check does not rely on
     `p_align` beyond the page. `Elf.File.BiasOk` states this fact: a
     bias is a multiple of `Elf.File.biasAlign`, the page for a shared
     object (docs/design/CODE-MODELS.md, section 10), and
-    `PieTransfer.checkFile_nil_at` carries a passing check to every
-    such bias (the entry point's facts only for an executable). It
-    writes each `R_X86_64_RELATIVE` field as for a PIE, the bias plus
+    `PieTransfer.checkFile_nil_at` gives, at every such bias, the facts
+    `PieTransfer.AtBias` lists for the rebased model (its link,
+    well-formedness and initial data, code bytes, segment permissions
+    over the code and `.rodata` hull, the boundary's addresses, the
+    exports' fetches, the pieces' placement and alignment, the foreign
+    definitions' fit, and the entry point's facts only for an
+    executable). It does not restate the checker's own results at the
+    bias: lookup, slot protection and the initialisers are the checks'
+    at the link addresses, and that a library loads at all (its imports
+    resolve) is the loader's. `ld.so` writes each `R_X86_64_RELATIVE` field as for a PIE, the bias plus
     its addend. An `R_X86_64_64` naming the file's own object is not a
     bias relocation in a shared object (`Elf.File.selfObjects` has
     none there): a default-visible object a library defines can be

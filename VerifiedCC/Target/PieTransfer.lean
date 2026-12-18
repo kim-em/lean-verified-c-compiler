@@ -7,7 +7,7 @@ import VerifiedCC.Target.PieTransfer.Data
 import VerifiedCC.Target.PieTransfer.Code
 
 /-!
-# The linked-image check of a PIE, at every load bias (milestone 6)
+# The linked-image check of a PIE or a shared object, at every load bias (milestone 6)
 
 docs/design/CODE-MODELS.md, sections 5 and 10. The check (`ImageCheck.checkFile`)
 reads a position-independent executable, or a shared object, at its link
@@ -15,11 +15,12 @@ addresses. The kernel loads a PIE, and `ld.so` a shared object, at a
 bias `β` of its choosing (`Elf.File.BiasOk`: a multiple of
 `Elf.File.biasAlign`, a shared object's page), where the
 loader's memory is `Elf.dataByteAt` and `Elf.codeByteAt` (trusted,
-docs/TRUST.md, *Position-independent executables*), and the linked
+docs/TRUST.md, *Position-independent executables* and *Shared
+objects*), and the linked
 program the theorems are about is the model placed at its run-time
 addresses: every piece moved by `β` (`Linked.rebase`).
-`checkFile_nil_at` proves that a passing check of a PIE gives, at every
-such bias, the facts `AtBias` lists, the conclusions of `checkFile_nil`
+`checkFile_nil_at` proves that a passing check of a PIE or a shared
+object gives, at every bias `BiasOk` admits, the facts `AtBias` lists, the conclusions of `checkFile_nil`
 about the program at its addresses, moved by the bias:
 the link of the moved components, the well-formedness and initial data
 of `Link.LinkLoaded`, the code bytes, the unmapped code, the segments'
@@ -167,8 +168,9 @@ theorem mem_placements {units : List CompiledUnit} {ours : List Component} {x : 
 /-- **A passing check of a PIE or a shared object holds at every load
 bias** (see the module
 documentation): the file, its loader view, the model and its components
-are `checkFile_nil`'s, and at every bias `β` the kernel may choose
-(`Elf.File.BiasOk`) the model moved by `β` has the facts `AtBias` lists,
+are `checkFile_nil`'s, and at every bias `β` that `Elf.File.BiasOk`
+admits (the kernel's for a PIE, `ld.so`'s for a shared object) the model
+moved by `β` has the facts `AtBias` lists,
 those `checkFile_nil` gives about the program at the link addresses, for the loader's memory at `β`
 (`Elf.dataByteAt`, `Elf.codeByteAt`). -/
 theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List CompiledUnit}
