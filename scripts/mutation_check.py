@@ -30,15 +30,16 @@ A test's range is Lean's own: the half-open range its module's .ilean
 records for the declaration (decl_range), read after the baseline
 build, which rebuilds the named tests' modules from their current text
 (drop_test_metadata); a mutation may change the test's own file only
-after the test, or on earlier lines keeping their count (after_range).
+wholly before the test, on earlier lines keeping their count, or from
+the next declaration on (after_range).
 An error in the test's file counts for the test if it starts inside
 that range, by line and column; an error in another file never does.
 A named test with no recorded range or more than one candidate, whose
 file cannot be read, or whose ilean is missing, malformed, stale or of
 another version than ILEAN_VERSION is a setup error (exit 2) after the
 baseline build, before any mutant is built. A named-test file that does
-not exist fails the baseline build (exit 1), unless a mutation's hunks
-in that file already stopped the run before it (exit 2).
+not exist fails the baseline build (exit 1) if setup reaches the
+build (a stale hunk anywhere stops the run before it, exit 2).
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -6157,13 +6158,14 @@ def make_copy(dest):
 
 
 # Declaration ranges come from Lean itself. Building a module writes its
-# .ilean (under .lake/build/lib/lean/), whose "decls" map gives each
-# declaration's range as the elaborator recorded it (doc comment,
+# .ilean (under .lake/build/lib/lean/), whose "decls" map gives the
+# range of each declaration Lean records (most, not all) as the
+# elaborator recorded it (doc comment,
 # attributes, modifiers and any `deriving` clause included), in 0-based
 # lines and UTF-16 columns. The baseline build rewrites them for the
 # named tests' modules (drop_test_metadata); a mutation may change its
-# test's own file only after the test, or on earlier lines keeping their
-# count (after_range), so the ranges hold for every mutant's build. The
+# test's own file only wholly before the test, on earlier lines keeping
+# their count, or from the next declaration on (after_range), so the ranges hold for every mutant's build. The
 # format is pinned (ILEAN_VERSION): an ilean of another version is a
 # setup error, so a toolchain bump fails loudly rather than being
 # misread.
@@ -6202,12 +6204,13 @@ def _ilean_record(r):
             and (r[0], r[1]) <= (r[4], r[5]) and (r[6], r[7]) <= (r[2], r[3]))
 
 
-IDENT_CHAR = re.compile(r"[\w'!?.₀-₉ₐ-ₜᵢ-ᵪⱼ«»]")
+IDENT_CHAR = re.compile(r"[\w'!?.₀-₉ₐ-ₜᵢ-ᵪⱼ«»\u2100-\u214f]")  # Lean's isIdRest, with `.` and `«»`
 
 
 def decl_range(base, tfile, name):
     """The range ((line, column), (line, column)), start included and end
-    excluded (Lean's ranges are half-open), of the declaration NAME in the
+    excluded (Lean's ranges are half-open), and the start of the next
+    other recorded declaration (None if none), of the declaration NAME in the
     test file TFILE of the built tree BASE, from its module's ilean:
     1-based lines and 0-based code-point columns, as Lean's messages give
     them. NAME is matched by its last name components (any namespace or
@@ -6253,16 +6256,30 @@ def decl_range(base, tfile, name):
             pos[full] = [(r[i] + 1, code_point_column(lines[r[i]], r[i + 1])) for i in (0, 2, 4, 6)]
         except SpanError as e:
             raise SpanError(f"{rel}: the record of {full} does not fit {tfile}: {e} (a stale ilean?)")
-    # Every declaration the module defines, with a recorded range or not.
-    defined = set(decls)
+    # Every declaration the module defines, with a recorded range or not;
+    # one whose definition names another as its parent (a constructor, a
+    # field) is nested in it.
+    defined, inner = set(decls), set()
     for key, val in zip(refs[0::2], refs[1::2]):
-        if (isinstance(key, list) and len(key) == 3 and key[0] == 0 and key[1] == mod
-                and isinstance(val, dict) and val.get("definition") is not None):
+        if not (isinstance(key, list) and len(key) == 3 and type(key[0]) is int
+                and all(isinstance(x, str) for x in key[1:]) and isinstance(val, dict)
+                and isinstance(val.get("usages"), list)):
+            raise SpanError(f"{rel}: a reference entry is malformed ({key!r})")
+        d = val.get("definition")
+        if d is not None and not (isinstance(d, list) and len(d) in (4, 5)
+                                  and all(type(x) is int and x >= 0 for x in d[:4])
+                                  and (len(d) == 4 or isinstance(d[4], str))):
+            raise SpanError(f"{rel}: the definition of the reference {key!r} is malformed ({d!r})")
+        if key[0] == 0 and key[1] == mod and d is not None:
             defined.add(key[2])
+            if len(d) == 5 and d[4] not in ("", key[2]):
+                inner.add(key[2])
 
-    def nested(full):  # its range inside another declaration's
+    def nested(full):  # its range inside another declaration's, or another its parent
         p = pos.get(full)
-        return p is not None and any(q is not p and q[0] <= p[0] and p[1] <= q[1] for q in pos.values())
+        if p is None:
+            return full in inner
+        return any(q is not p and q[0] <= p[0] and p[1] <= q[1] for q in pos.values())
     # A private name is `_private.<module>.<n>.<name as declared>`, so it
     # also ends in `.<name>`.
     hits = sorted(f for f in defined if isinstance(f, str) and (f == name or f.endswith("." + name))
@@ -6273,6 +6290,12 @@ def decl_range(base, tfile, name):
         return None
     full = hits[0]
     start, end, sel, sel_end = pos[full]
+    for other, q in pos.items():  # another range: apart from it or inside it (none holds it: not nested)
+        if q is not pos[full] and q[0] < end and start < q[1] and not (start <= q[0] and q[1] <= end):
+            raise SpanError(f"{rel}: the range of {full} crosses that of {other} (a malformed ilean)")
+    # The first other declaration starting at or after the test's end: text
+    # from there on cannot be part of the test (after_range).
+    after = min((q[0] for q in pos.values() if q[0] >= end), default=None)
     line = lines[sel[0] - 1]
     spelled = line[sel[1]:sel_end[1]]
     plain, word = full.replace("«", "").replace("»", ""), spelled.replace("«", "").replace("»", "")
@@ -6283,7 +6306,7 @@ def decl_range(base, tfile, name):
             or (sel[1] > 0 and IDENT_CHAR.match(line, sel[1] - 1))):
         raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
                         f"(a stale ilean?)")
-    return start, end
+    return start, end, after
 
 
 def drop_test_metadata(base, muts):
@@ -6309,14 +6332,16 @@ def drop_test_metadata(base, muts):
                 pass
 
 
-def after_range(base, m, rng):
+def after_range(base, m, rng, after):
     """Whether every hunk of M, a mutation of its named test's own file,
-    lies after the test's range RNG, or wholly on lines before the
+    lies wholly before the test or wholly after it, so that the
+    baseline's range RNG is also the mutant's: on lines before the
     test's first line, not touching the line break that ends them, and
-    keeping its line count (in turn, as `apply`
-    applies them), so that the baseline's range is also the mutant's. A
-    file holding a CR (whose line breaks the hunks would not count as
-    Lean does) is refused."""
+    keeping its line count; or at or after AFTER, the start of the next
+    recorded declaration (text between the test's end and AFTER could
+    continue the test, an indented tactic, say). In turn, as `apply`
+    applies them. A file holding a CR (whose line breaks the hunks
+    would not count as Lean does) is refused."""
     with open(os.path.join(base, m["file"]), encoding="utf-8", newline="") as f:
         s = f.read()
     if "\r" in s:
@@ -6324,11 +6349,10 @@ def after_range(base, m, rng):
     for old, new in m["hunks"]:
         split = s.split("\n")
         first = sum(len(x) + 1 for x in split[:rng[0][0] - 1])  # where the test's first line starts
-        end = sum(len(x) + 1 for x in split[:rng[1][0] - 1]) + rng[1][1]
+        nxt = None if after is None else sum(len(x) + 1 for x in split[:after[0] - 1]) + after[1]
         i = s.find(old)
-        # After the range, or before the line break ending the line before
-        # the test's first line, keeping the line count.
-        if i < 0 or not (i >= end or (old.count("\n") == new.count("\n") and i + len(old) < first)):
+        if i < 0 or not ((nxt is not None and i >= nxt)
+                         or (old.count("\n") == new.count("\n") and i + len(old) < first)):
             return False
         s = s[:i] + new + s[i + len(old):]
     return True
@@ -6338,9 +6362,8 @@ def test_ranges(base, muts):
     """The named tests' ranges in the built unmutated copy BASE, by
     (file, name), and the setup errors: a test missing, declared twice,
     or whose file or ilean cannot be used, and a mutation of a test's
-    own file other than after the test's range or on earlier lines
-    keeping their count (after_range)."""
-    ranges, bad = {}, []
+    own file other than wholly before or after the test (after_range)."""
+    ranges, follows, bad = {}, {}, []
     for tfile, tdecl in sorted({m["test"] for m in muts}):
         try:
             r = decl_range(base, tfile, tdecl)
@@ -6354,12 +6377,13 @@ def test_ranges(base, muts):
             bad.append(f"no recorded range for {tdecl} in {tfile}'s ilean (no such declaration, or Lean "
                        f"recorded none)")
         else:
-            ranges[(tfile, tdecl)] = r
+            ranges[(tfile, tdecl)], follows[(tfile, tdecl)] = r[:2], r[2]
     for m in muts:
-        if m["file"] == m["test"][0] and m["test"] in ranges and not after_range(base, m, ranges[m["test"]]):
-            bad.append(f"{m['id']} changes its named test's own file {m['file']} before the end of "
-                       f"{m['test'][1]} (other than on earlier lines, keeping their count), or the file holds a CR: "
-                       f"name a test in another file")
+        if (m["file"] == m["test"][0] and m["test"] in ranges
+                and not after_range(base, m, ranges[m["test"]], follows[m["test"]])):
+            bad.append(f"{m['id']} changes its named test's own file {m['file']} other than wholly before "
+                       f"{m['test'][1]} (on earlier lines, keeping their count) or from the next declaration on, "
+                       f"or the file holds a CR: name a test in another file")
     return ranges, bad
 
 
@@ -7332,7 +7356,12 @@ def main(argv):
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
-        drop_test_metadata(base, muts)
+        try:
+            drop_test_metadata(base, muts)
+        except (OSError, CopyError) as e:
+            print(f"mutation-check: setup error: cannot remove a named test's earlier ilean or trace: {e}",
+                  file=sys.stderr)
+            return 2
         rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
         if rc != 0:
             print(out[-4000:])

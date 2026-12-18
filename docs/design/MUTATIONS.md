@@ -111,12 +111,14 @@ file counts: a failed build with no error inside the named test is
 ranges hold for every mutant's build, whose test module may not
 elaborate far enough to write an ilean of its own: a mutation changes
 trusted code, not a test file, and one whose named test is in the file
-it changes must change it only after the test's range, or on lines
-wholly before the test's first line (not the line break ending them)
-without adding or removing a line
-(`after_range`; `la-section-decls`), so that the test's coordinates do
-not move; any other, or such a file holding a CR, is a setup error
-(name a test in another file).
+it changes must change it only wholly before the test, on lines before
+its first line (not the line break ending them) without adding or
+removing a line (`la-section-decls`), or wholly after it, from the start
+of the next recorded declaration on (text between the test's end and
+that start could continue the test, an indented tactic say)
+(`after_range`), so that the test's coordinates and extent do not
+change; any other, or such a file holding a CR, is a setup error (name
+a test in another file).
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -130,7 +132,10 @@ that need `«»` are not supported), against every declaration the
 module defines (the ilean's `references`, so a duplicate whose other
 declaration has no recorded range is still found); a declaration whose
 range lies inside another's (a `where` or `let rec` helper) is no
-candidate. Every record must fit the source, and the source at the
+candidate, nor is one whose `references` definition names another
+declaration as its parent (a constructor, a structure field); a
+malformed `references` entry is refused. The test's range may not cross
+another declaration's. Every record must fit the source, and the source at the
 test's recorded name position must be exactly the name (a leading
 `_root_.` aside), which also catches an ilean left from an older text.
 The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
@@ -142,9 +147,10 @@ without `decls` or `references`, with a malformed record (eight natural
 numbers, each range non-empty, the name's inside the declaration's) or
 not matching the source is a setup error (exit 2) after the baseline
 build, before any mutant is built. A named-test file that does not
-exist makes the baseline build itself fail (`BASELINE FAIL`, exit 1),
-unless a mutation's hunks in that file already stopped the run before
-the build (exit 2).
+exist makes the baseline build itself fail (`BASELINE FAIL`, exit 1)
+if setup reaches the build: a stale hunk anywhere stops the run before
+it (exit 2), and so does a named test's earlier ilean or trace that
+cannot be removed from the private copy.
 
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,

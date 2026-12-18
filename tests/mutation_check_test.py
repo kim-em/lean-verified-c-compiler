@@ -34,7 +34,7 @@ try:
     import subprocess  # noqa: E402
     ABSENT = object()
 
-    def tree(name, src, decls, version=6, module=None, defined=()):
+    def tree(name, src, decls, version=6, module=None, defined=(), refs=None):
         """A tree WORK/NAME with T/X.lean holding SRC and the ilean of T.X
         (VERSION ABSENT: no version key; DECLS None: no `decls`), whose
         `references` define DEFINED besides DECLS's names."""
@@ -44,11 +44,14 @@ try:
             f.write(src)
         il = mc.ilean_path(base, "T/X.lean")
         os.makedirs(os.path.dirname(il), exist_ok=True)
-        refs = []
-        for n in list(decls or {}) + list(defined):
-            refs += [[0, module or "T.X", n], {"definition": [0, 0, 0, 1], "usages": []}]
-        refs += [[0, "Init.Core", "True"], {"definition": None, "usages": []}]
-        data = {"module": module or "T.X", "directImports": [], "references": refs}
+        if refs is None:
+            refs = []
+            for n in list(decls or {}) + list(defined):
+                refs += [[0, module or "T.X", n], {"definition": [0, 0, 0, 1], "usages": []}]
+            refs += [[0, "Init.Core", "True"], {"definition": None, "usages": []}]
+        data = {"module": module or "T.X", "directImports": []}
+        if refs is not ABSENT:
+            data["references"] = refs
         if version is not ABSENT:
             data["version"] = version
         if decls is not None:
@@ -57,11 +60,13 @@ try:
             json.dump(data, f)
         return base
 
-    def rng(base, name="t", tfile="T/X.lean"):
+    def rng(base, name="t", tfile="T/X.lean", follow=False):
+        """decl_range's range (with FOLLOW, also the next declaration's start)."""
         try:
-            return mc.decl_range(base, tfile, name)
+            r = mc.decl_range(base, tfile, name)
         except mc.SpanError as e:
             return "refused: " + str(e)
+        return r if r is None or follow else r[:2]
 
     src = "theorem t : True := trivial\nnamespace N\ntheorem u : True := trivial\nend N\n"
     T0, U0 = [0, 0, 0, 27, 0, 8, 0, 9], [2, 0, 2, 27, 2, 8, 2, 9]
@@ -78,6 +83,12 @@ try:
           rng(b, "N.uu") is None and rng(tree("r1b", src, {"ut": T0}), "t") is None)
     check("decl_range: a name spelled with «» or _root_ is refused, not missed",
           "spell it as Lean prints it" in str(rng(b, "«t»")) and "spell it as" in str(rng(b, "_root_.t")))
+    b = tree("ctor", "inductive S where\n  | t\ntheorem t : True := trivial\n",
+             {"S": [0, 0, 1, 5, 0, 10, 0, 11], "t": [2, 0, 2, 27, 2, 8, 2, 9]},
+             refs=[[0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
+                   [0, "T.X", "t"], {"definition": [2, 8, 2, 9], "usages": []}])
+    check("decl_range: a constructor (a reference naming its parent, no range) is no candidate",
+          rng(b) == ((3, 0), (3, 27)))
     check("decl_range: a defined name with no recorded range is None (no recorded range)",
           rng(tree("noref", src, {"N.u": U0}, defined=["t"])) is None)
     b = tree("root", "theorem _root_.t : True := trivial\n", {"t": [0, 0, 0, 34, 0, 8, 0, 16]})
@@ -96,6 +107,17 @@ try:
               "t": [2, 0, 2, 27, 2, 8, 2, 9]})
     check("decl_range: a `where` helper inside another declaration is no candidate",
           rng(b, "go") is None and rng(b) == ((3, 0), (3, 27)))
+    check("decl_range: a declaration holding a `where` helper is found", rng(b, "roObj") == ((1, 0), (2, 19)))
+    b = tree("selfpar", "namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n",
+             {"A.t": [1, 0, 1, 27, 1, 8, 1, 9]},
+             refs=[[0, "T.X", "A.t"], {"definition": [1, 8, 1, 9], "usages": []},
+                   [0, "T.X", "B.t"], {"definition": [4, 8, 4, 9, "B.t"], "usages": []}])
+    check("decl_range: a reference naming itself as its parent is a candidate (here a duplicate)",
+          str(rng(b)).startswith("refused: t is declared more than once"))
+    b = tree("abut", "theorem t : True := trivialtheorem u : True := trivial\n",
+             {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [0, 27, 0, 54, 0, 35, 0, 36]})
+    check("decl_range: a next declaration starting at the test's end is the next one",
+          rng(b, follow=True) == ((1, 0), (1, 27), (1, 27)))
     b = tree("r4", "theorem 𝔸 : True := trivial theorem t : True := trivial\n", {"t": [0, 29, 0, 56, 0, 37, 0, 38]})
     check("decl_range: UTF-16 columns become code-point columns (an astral character before)",
           rng(b) == ((1, 28), (1, 55)))
@@ -127,6 +149,32 @@ try:
              tree("dupref", one, {"t": T0}, defined=["N.t"]), "t is declared more than once (N.t, t)"),
             ("a stale ilean whose name is a prefix of the source's",
              tree("pre", "theorem t' : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a stale ilean whose name a letter-like symbol continues in the source",
+             tree("ll", "theorem t℀ : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a range crossing another declaration's",
+             tree("cross", "theorem u : True := trivial\n" + one,
+                  {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 20, 1, 27, 1, 8, 1, 9]}), "crosses that of u"),
+            ("an ilean without `references`", tree("nor", one, {"t": T0}, refs=ABSENT), "no `references`"),
+            ("`references` that is no list", tree("rd", one, {"t": T0}, refs={}), "no `references`"),
+            ("`references` of odd length", tree("ro", one, {"t": T0}, refs=[[0, "T.X", "t"]]), "no `references`"),
+            ("a reference entry that is no triple", tree("r3x", one, {"t": T0}, refs=[3, 7]), "is malformed"),
+            ("a reference entry with no information", tree("rn", one, {"t": T0}, refs=[[0, "T.X", "N.t"], None]),
+             "is malformed"),
+            ("a reference whose name is a list",
+             tree("rl", one, {"t": T0}, refs=[[0, "T.X", ["t"]], {"definition": [0, 0, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference with a Boolean tag",
+             tree("rb", one, {"t": T0}, refs=[[False, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference with an empty definition",
+             tree("re", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [], "usages": []}]),
+             "is malformed"),
+            ("a reference with a negative definition coordinate",
+             tree("rneg", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [0, -1, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference whose usages are no list",
+             tree("ru", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": None}]),
+             "is malformed"),
             ("a stale ilean whose name ends the source's",
              tree("suf", "theorem xt : True := trivial\n", {"t": [0, 0, 0, 28, 0, 9, 0, 10]}), "a stale ilean"),
             ("an empty range", tree("fe", one, {"t": [0, 0, 0, 0, 0, 8, 0, 9]}), "is malformed"),
@@ -172,15 +220,24 @@ try:
     # test's range, or on earlier lines keeping their count; any other, or
     # such a file holding a CR, is refused.
     gsrc = "def gate : Bool := true\ntheorem t : True := (True.intro)\ndef after : Bool := true\n"
-    b = tree("same", gsrc, {"t": [1, 0, 1, 32, 1, 8, 1, 9]})
+    G3 = {"gate": [0, 0, 0, 23, 0, 4, 0, 8], "t": [1, 0, 1, 32, 1, 8, 1, 9], "after": [2, 0, 2, 24, 2, 4, 2, 9]}
+    b = tree("same", gsrc, G3)
+    check("decl_range: the next declaration's start", rng(b, follow=True) == ((2, 0), (2, 32), (3, 0)))
 
     def same(hunks, file="T/X.lean"):
         _, bad = mc.test_ranges(b, [dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t"))])
         return bad
     check("after_range: hunks after the test's range pass, in turn",
           same([("def after : Bool := true", "def after : Bool := false"), (":= false", ":= false\n")]) == [])
-    check("after_range: a hunk starting at the range's end passes",
-          same([(")\ndef after", ")\n\ndef after")]) != [] and same([("\ndef after", "\n\ndef after")]) == [])
+    check("after_range: a hunk between the test's end and the next declaration is refused (it may continue "
+          "the test: an indented tactic)",
+          same([("\ndef after", "\n  exact True.intro\ndef after")]) != [] and same([(")\n", ") \n")]) != [])
+    check("after_range: a hunk at the next declaration's start passes",
+          same([("def after", "def later")]) == [])
+    b = tree("lastdecl", "theorem t : True := (True.intro)\n-- end\n", {"t": [0, 0, 0, 32, 0, 8, 0, 9]})
+    check("after_range: with no declaration after the test, a hunk after it is refused",
+          same([("-- end", "-- the end")]) != [])
+    b = tree("same", gsrc, G3)
     check("after_range: a hunk on earlier lines keeping their count passes, as does one after it in turn",
           same([("gate : Bool := true", "gate : Bool := false")]) == []
           and same([("gate : Bool := true", "gate : Bool := false"), ("def after", "def later")]) == [])
@@ -197,10 +254,9 @@ try:
                          ("after the range, then before it adding a line", [("def after", "def later"), ("gate :", "gate\n :")])]:
         e = same(hunks)
         check(f"after_range: a hunk {label} is refused, naming the mutation",
-              len(e) == 1 and e[0].startswith("s changes its named test's own file T/X.lean before the end of t "))
+              len(e) == 1 and e[0].startswith("s changes its named test's own file T/X.lean other than wholly before t "))
     check("after_range: another file's mutation is not checked", same([("x", "y")], "F.lean") == [])
-    b = tree("samecr", gsrc.replace("def after : Bool := true", "def after : Bool := true\r"),
-             {"t": [1, 0, 1, 32, 1, 8, 1, 9]})
+    b = tree("samecr", gsrc.replace("def after : Bool := true", "def after : Bool := true\r"), G3)
     check("after_range: a same-file mutation of a file holding a CR is refused",
           len(same([("def after", "def later")])) == 1)
 
@@ -279,7 +335,8 @@ try:
         "theorem t14 : True := trivial\n"
         "end N\n"
         "theorem 𝔸 : True := trivial theorem t15 : True := trivial\n"  # 25 an astral character
-        "theorem t16 : True := (True.intro)#guard true\n")  # 26 a command right after the range's end
+        "theorem t16 : True := (True.intro)#guard true\n"  # 26 a command right after the range's end
+        "theorem 𝔸𝔹 : True := (True.intro)#guard 1 = 1\n")  # 27 the same after astral characters
     with open(os.path.join(e2e, "T", "E.lean"), "w", encoding="utf-8") as f:
         f.write(fixture)
     il = mc.ilean_path(e2e, "T/E.lean")
@@ -291,7 +348,8 @@ try:
             "t6": ((15, 2), (15, 30)), "s7": ((16, 0), (16, 28)), "t8": ((17, 3), (17, 31)),
             "t9": ((18, 0), (18, 45)), "t10": ((19, 5), (19, 34)), "r11": ((20, 0), (20, 26)),
             "t12": ((20, 27), (20, 56)), "p13": ((21, 0), (21, 37)), "t14": ((23, 0), (23, 29)),
-            "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 57)), "t16": ((26, 0), (26, 34))}
+            "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 57)), "t16": ((26, 0), (26, 34)),
+            "𝔸𝔹": ((27, 0), (27, 33))}
     if p.returncode == 0:
         got = {n: rng(e2e, n, "T/E.lean") for n in want}
         for n in want:
@@ -301,19 +359,20 @@ try:
     # Lean's messages (as Lake prints them) count for t6 and t15 only.
     badsrc = (fixture.replace('" theorem t6 : True := trivial', '" theorem t6 : True := (rfl : 1 = 2)')
               .replace("theorem t15 : True := trivial", "theorem t15 : (2 : Nat) = 3 := rfl")
-              .replace("#guard true", "#guard false"))
+              .replace("#guard true", "#guard false").replace("#guard 1 = 1", "#guard 1 = 2"))
     with open(os.path.join(e2e, "Bad.lean"), "w", encoding="utf-8") as f:
         f.write(badsrc)
     q = lean_run([os.path.join(e2e, "Bad.lean")], ok=False)
     out = "".join(f"error: T/E.lean:{g.group(1)}:{g.group(2)}: x\n" for g in
                   (re.match(r".*?Bad\.lean:(\d+):(\d+): error", ln) for ln in q.stdout.split("\n")) if g)
-    check("end to end: the erroneous copy has errors on lines 15 and 25, and at 26:34",
-          q.returncode != 0 and ":15:" in out and ":25:" in out and ":26:34:" in out)
+    check("end to end: the erroneous copy has errors on lines 15 and 25, and at 26:34 and 27:33 (code points)",
+          q.returncode != 0 and ":15:" in out and ":25:" in out and ":26:34:" in out and ":27:33:" in out)
     if p.returncode == 0:
         res = {n: mc.classify(got[n], dict(test=("T/E.lean", n)), 1, out)[0]
-               for n in ("s5", "t6", "𝔸", "t15", "t16")}
-        check("end to end: the errors are t6's and t15's, not s5's, 𝔸's or t16's",
-              res == {"s5": "ELSEWHERE", "t6": "KILLED", "𝔸": "ELSEWHERE", "t15": "KILLED", "t16": "ELSEWHERE"})
+               for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹")}
+        check("end to end: the errors are t6's and t15's, not s5's, 𝔸's, t16's or 𝔸𝔹's",
+              res == {"s5": "ELSEWHERE", "t6": "KILLED", "𝔸": "ELSEWHERE", "t15": "KILLED", "t16": "ELSEWHERE",
+                      "𝔸𝔹": "ELSEWHERE"})
     # #410's declaration heads, in a `module` file (where a declaration
     # not `public` is private).
     with open(os.path.join(e2e, "T", "M.lean"), "w", encoding="utf-8") as f:
@@ -1041,12 +1100,22 @@ try:
     mc.drop_test_metadata(dm, [dict(test=("T/H.lean", "t"))])
     check("drop_test_metadata: unlinks the module's ilean and trace, read-only ones too",
           not os.path.exists(il) and not os.path.exists(il[:-len(".ilean")] + ".trace"))
+    fake_root = os.path.join(work, "checkout")  # stands in for the source checkout, with sentinels
+    il = mc.ilean_path(fake_root, "T/H.lean")
+    os.makedirs(os.path.dirname(il))
+    for ext in (".ilean", ".trace"):
+        with open(il[:-len(".ilean")] + ext, "w", encoding="utf-8") as f:
+            f.write("{}")
+    saved_root, mc.ROOT = mc.ROOT, fake_root
     try:
-        mc.drop_test_metadata(mc.ROOT, [dict(test=("T/H.lean", "t"))])
+        mc.drop_test_metadata(os.path.join(fake_root, "T", ".."), [dict(test=("T/H.lean", "t"))])
         refused = False
     except mc.CopyError:
         refused = True
-    check("drop_test_metadata: refuses the source checkout", refused)
+    finally:
+        mc.ROOT = saved_root
+    check("drop_test_metadata: refuses the source checkout, leaving its files",
+          refused and os.path.exists(il) and os.path.exists(il[:-len(".ilean")] + ".trace"))
 
     # --- The driver: a package's hunks are checked after the baseline
     #     build (a stub, which checks the package out at its pin, here
@@ -1102,6 +1171,18 @@ try:
         check("main: a named test whose ilean is missing after a baseline build that passes stops the run, "
               "before any mutant (status 2)",
               rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls)
+        calls.clear()
+        saved_drop = mc.drop_test_metadata
+
+        def bad_drop(base, muts):
+            raise PermissionError(13, "Permission denied", "x.ilean")
+        mc.drop_test_metadata = bad_drop
+        try:
+            rc = mc.main(["g"])
+        finally:
+            mc.drop_test_metadata = saved_drop
+        check("main: an earlier ilean that cannot be removed stops the run before the baseline build (status 2)",
+              rc == 2 and ["lake", "build"] not in calls)
         stub.update(rc=1, ilean=True)
         calls.clear()
         ranges_called = []
