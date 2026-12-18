@@ -491,7 +491,7 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`). Outside it by its options: a user's `-static` or `-z lazy` link. Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these gets a note on standard error, or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`). Outside it by its options: a user's `-static` or `-z lazy` link. Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these gets a note on standard error (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
 | executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects come later (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
@@ -527,7 +527,9 @@ inputs and no C compiled in the invocation gets a note, and is refused
 under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
 `--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
 from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
-from the given sources.
+from the given sources. The record-based check reads `FILE` once and
+its result is about those bytes: a consumer keeps that version of the
+file.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and

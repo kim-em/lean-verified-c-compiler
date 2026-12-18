@@ -968,6 +968,25 @@ def mapDiscardsNotes (text : String) : Bool := Id.run do
     if t == sectionName || t.startsWith (sectionName ++ " ") then return true
   return false
 
+/-- Whether GNU ld's map shows an input's unit record section
+(`sectionName`) placed in an output section of another name (a linker
+script's `.backup : { *(.note.vcc.unit) }`; #467's ninth review): the
+note reader reads `sectionName` alone, so such a note would not be
+counted. In the memory map an output section's row starts in column 0
+with its name, an input section's with a space. -/
+def mapMovesNotes (text : String) : Bool := Id.run do
+  let ls := text.splitOn "\n"
+  let some start := ls.findIdx? (· == "Linker script and memory map") | return false
+  let mut current := ""
+  for l in ls.drop (start + 1) do
+    if l.isEmpty then continue
+    if !l.startsWith " " then
+      current := (l.splitOn " ").headD ""
+    else
+      let t := l.trimAsciiStart.toString
+      if (t == sectionName || t.startsWith (sectionName ++ " ")) && current != sectionName then return true
+  return false
+
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`
 brought in, as well as the inputs given; PR 61's fourth review). -/

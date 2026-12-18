@@ -506,7 +506,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         else if ["-print-map-discarded", "--print-map-discarded"].contains n then some true else none
       | none => none
     if pmd.getLast? == some false then
-      die "lean-cc: a checked link reads the inputs the link discarded from the linker's map; --no-print-map-discarded, which leaves them out, is not supported with it"
+      die "lean-cc: a checked link reads the input sections the link discarded from the linker's map; --no-print-map-discarded, which leaves them out, is not supported with it"
     -- ld 2.39 reads no `%` in a map's name, newer ones replace it by the
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
@@ -621,6 +621,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- refused, whatever input it came from (#467's eighth review).
         if UnitRecord.mapDiscardsNotes mapText then
           die s!"lean-cc: {out}: the linker's map lists a unit record ({UnitRecord.sectionName}) among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
+        if UnitRecord.mapMovesNotes mapText then
+          die s!"lean-cc: {out}: the linker's map shows a unit record ({UnitRecord.sectionName}) placed in another output section (a linker script moved it?), where it would not be read, so a lean-cc unit would not be checked; not supported"
         let owners ← match UnitRecord.mapOwners mapText with
           | .ok ns => pure ns
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"

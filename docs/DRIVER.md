@@ -1182,12 +1182,14 @@ and the unit is compiled with the recorded tag rather than a fresh
 invocation is taken from memory and not replayed. Then the same
 checking runs as for C compiled in the invocation. For `-nostdlib`,
 first `CLinkCheck.mainProblem`, over every unit the link carries: one of
-them must define `main`, with external linkage, taking no arguments
-(`int main(void)`; the check also takes the
-definition `int main()`, whose empty list also declares no parameters,
-C17 6.7.6.3p14, but under `-std=c17` and earlier the intake refuses a
-function without a prototype first, so there it is `int main(void)`;
-C23's `int main()` is a prototype). Then two units with one tag are refused, and the
+them must define `main`, with external linkage, returning `int` and
+taking no arguments. The check takes a definition whose empty list
+declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
+the intake refuses a definition without a prototype in scope, so a bare
+`int main() { ... }` is refused there, but one with a prototype `int
+main(void);` before or after it is taken (its composite type has the
+prototype, 6.2.7p3-4), as is `int main(void) { ... }`; C23's `int
+main()` is a prototype. Then two units with one tag are refused, and the
 discards are read (*Units the link discarded*). Then, over the units the
 link kept: `CLinkCheck.problem`, `ifaceProblems`, the image check, and
 for `-nostdlib` the startup's call of `main`. A unit replayed but
@@ -1284,8 +1286,10 @@ own links: from its map, the driver counts how many times the inputs
 the link included carry each record, those it discarded whole too, and
 the image must carry it as many times, and a unit record among the
 map's discarded input sections (a script's `/DISCARD/` of a note, from
-whatever input) is refused; `--no-print-map-discarded`, which would
-leave the discarded inputs out of the map, is refused with a checked
+whatever input) or placed in an output section other than
+`.note.vcc.unit` (a script moving it, where it is not read) is refused;
+`--no-print-map-discarded`, which would leave the discarded input
+sections out of the map, is refused with a checked
 link; the standalone check has only the image's notes and cannot tell),
 the linker copies them whatever it discards. Before the
 check, the image's symbol tables are read against each recorded unit
@@ -1369,8 +1373,9 @@ would be compared with a model): by `--check-image=FILE`, and by the
 driver's own link, which then publishes nothing, with or without
 `-fvcc-require-image-check`. Such a refusal names the units on standard
 error and lists none on standard output: none is established as
-discarded. Under `-nostdlib` the driver first requires a checked `int
-main(void)` among the units the link carries (*The check after the
+discarded. Under `-nostdlib` the driver first requires a checked
+prototyped, external, zero-parameter `int main` definition among the
+units the link carries (*The check after the
 link*), before the discards are read. An image without a symbol table is refused by
 the reader, as before. The reading assumes the symbol tables are the
 linker's own: a link that edits them unit by unit (GNU ld's
@@ -1437,7 +1442,12 @@ compiled in the invocation is not checked. It gets a note, and
 `--loader-only`) reads the records of `FILE` itself, replays them, and
 checks the image against the units the link kept (*Units the link
 discarded*), refusing units of declarations alone, which leave nothing
-to compare. Code that no record names is foreign there too.
+to compare. Code that no record names is foreign there too. The
+check reads `FILE` once and checks those bytes (its records, the image,
+and the disassembly of a private copy); its result is about that
+version of the file, so a consumer who ties it to a proof must keep
+that version, not read `FILE` again afterwards, which may have been
+replaced.
 
 **Paths in executables.** A record holds build paths (the source, its
 canonical path, the directory, the `-I` arguments), and the linked
@@ -1520,7 +1530,7 @@ then runs it (`execute`), or prints it for `-###`.
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
 | write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
-| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
+| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
 Every host preprocessing and assembly step gets `-march=x86-64
 -mtune=generic` first, so that the predefined feature macros describe the

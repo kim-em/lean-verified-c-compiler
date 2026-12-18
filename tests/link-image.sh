@@ -1265,7 +1265,7 @@ refused() { local img=$1 want=$2; shift 2
 for c in "partial|only a whole unit may be discarded" "partial2|only a whole unit may be discarded|gc-unused" \
          "fpartial|only a whole unit may be discarded|gc-unused" \
          "allgone|@GONE@" \
-         "stripx|whether the link discarded the unit cannot be told" "strips|no symbol table"; do
+         "stripx|no symbol of the lean-cc units $src/gc-unused.c is in the image, and no unit's local anchor is retained in it" "strips|no symbol table"; do
   IFS='|' read -r img want lst <<< "$c"; want=${want//@GONE@/"$gone"}
   if refused "$gc/$img" "$want" $lst; then pass "--gc-sections: $img refused ($want), listing ${lst:-nothing}"
   else fail "--gc-sections: $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
@@ -1302,6 +1302,7 @@ dropsaved() { own "$gc/gc-unused-static.c" "$@" "$src/gc-drop-note.ld"; }
 # note dropped (the map names the object once).
 rm -f "$gc/libthin.a"; (cd "$gc" && ar crT libthin.a "$gc/gc-static.o") || fail "ar crT libthin.a"
 dropthin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-drop-thin.ld"; }
+movethin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-move-thin.ld"; }
 # The last of --print-map-discarded and --no-print-map-discarded wins.
 pmdlast() { own "$@" -Wl,--print-map-discarded,--no-print-map-discarded; }
 if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own" > "$gc/own.out" 2>"$out/err" \
@@ -1364,6 +1365,7 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
          "dropcopyx|own-dropcopyx|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-static gc-unused-copy|" \
          "dropsaved|own-dropsaved|among its discarded input sections|gc-main gc-used saved|" \
          "dropthin|own-dropthin|among its discarded input sections|gc-main gc-used gc-static|" \
+         "movethin|own-movethin|placed in another output section|gc-main gc-used gc-static|" \
          "pmdlast|own-pmd-last|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-unused|" \
          "own|own-copies-listed|the image carries 2 identical records of it but fewer copies|agg gc-static gc-unused|gc-unused"; do
   IFS='|' read -r how img want ins lst <<< "$c"; want=${want//@GONE@/"$gone"}

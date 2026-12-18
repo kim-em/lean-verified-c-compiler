@@ -352,7 +352,9 @@ user.
    (`LinkedFrom` in `Correctness.lean` is the full predicate). That the real linker's output is `L` is
    shown by `lean-cc --check-image` where it applies (for the checked
    units' code, data and placement; foreign code bytes are opaque to the
-   model), provided that the
+   model. What the check shows is about the bytes of the file it read,
+   so the consumer keeps that version of the file rather
+   than reading it again), provided that the
    check's units (its `--c-unit` sources or the unit notes it replays)
    are the consumer's theorem inputs, in the same order (with the image's
    records, no `--c-unit`, the units a `--gc-sections` link discarded
