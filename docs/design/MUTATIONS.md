@@ -6325,7 +6325,7 @@ test.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
-| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: undefined behaviour at the entry callIn is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: undefined behaviour on an empty invocation trace (the entry callIn and silent steps after it) is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
 | `cs-safe-nested` | C/CallSpec | CallInTotal.safe: undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
 | `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
 | `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
@@ -6340,6 +6340,6 @@ test.
 | `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
-| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the pending depth count, so an operation idling for ever has progress | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
 | `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only an unbroken run of turns fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
 | `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |

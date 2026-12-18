@@ -699,7 +699,9 @@ theorem pq_traps :
 
 /-! ### `p` is totally correct
 
-Every state of the call has a step, none is undefined behaviour, and an
+Every state of the call before it ends has a step (`pq_has_step`; the
+ends `EndOK` allows are terminal outcomes, not stuck states), none is
+undefined behaviour, and an
 infinite execution inside the call reaches one of the block's turns,
 `w1` or `w2`, and idles there for ever (`Step.asmIdle`): the environment
 makes no progress, so `CallInTotal.total` excuses it. -/
@@ -826,16 +828,20 @@ theorem pq_trap : ∀ t c, Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps
   rw [hc] at this
   exact ⟨rfl, rfl, rfl, this⟩
 
-/-- **`p` is totally correct for `pqSpec`.** Two fields are tested:
+/-- **`p` is totally correct for `pqSpec`.** Four fields are tested:
 
 * the return field (the `invDepth` premise): `pqSpec`'s postcondition
   holds only of `p`'s own return of 7 after the callback's events; the
   callback's return of 8, and a return after `p`'s (the environment may
   call `q` again at the top level, `pq_runs`), are excluded by the
   premise;
+* the process-end and trap fields: `pqSpec.ends` and `pqSpec.trap` hold
+  only with the call's entry (the trace before it, its operations, its
+  memory) and the invocation's trace, and the block's `exit`
+  (`pq_exits`) and trap (`pq_traps`) happen;
 * the divergence field (the progress premise): the block may idle for
-  ever at either of its turns (`pqIdle`), an infinite execution inside
-  the call that `CallInTotal.total` must excuse. -/
+  ever (`pqIdle`, at its first turn), an infinite execution inside the
+  call that `CallInTotal.total` must excuse. -/
 theorem pq_nested : CallInTotal LPQ cbE pqSpec [] pqMem pqLog 64 [] pqOps :=
   ⟨pq_safe, pq_noStuck, pq_ret, pq_halt, pq_trap, pq_no_div⟩
 
@@ -937,8 +943,12 @@ def wLog : Nat → List Event
   | 0 => [hCall]
   | k + 1 => wLog k ++ (wL (k % 6)).toList
 
+/-- An environment whose `asm` blocks may only end at once, with no
+outputs or operations: no callback can add a divergence of its own. -/
+def wE : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ev = .asmRet [] [] none } }
+
 /-- `w`'s loop, run for ever. -/
-def wLoop : InfExec (openLTS LW EnvSpec.any) (wS 0, [hCall]) where
+def wLoop : InfExec (openLTS LW wE) (wS 0, [hCall]) where
   st k := (wS (k % 6), wLog k)
   lbl k := wL (k % 6)
   start := rfl
@@ -955,7 +965,7 @@ def wLoop : InfExec (openLTS LW EnvSpec.any) (wS 0, [hCall]) where
     · refine Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial
       · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
       · exact asmMemory_nop ▸ .memory (expose_ints_done (by simp) (fnMem_closed _))
-    · exact Step.asmRet trivial .nil .nil .nil
+    · exact Step.asmRet rfl .nil .nil .nil
     · exact Step.nullWhile
 
 /-- **Fresh operations at a reused depth are not excused**
@@ -963,10 +973,11 @@ def wLoop : InfExec (openLTS LW EnvSpec.any) (wS 0, [hCall]) where
 but each operation ends and the depth drops to 0 before the next one
 starts, so the environment makes progress, and `w` diverges (C17
 6.8.5p6: the loop's controlling expression is a constant, so it may not
-be assumed to terminate). -/
-theorem w_loops_rejected : ¬ CallInTotal LW EnvSpec.any anySpec [] (fnMem "w") [] 64 [] [] := by
+be assumed to terminate). In `wE` the blocks cannot call back, so the
+divergence is this loop's alone. -/
+theorem w_loops_rejected : ¬ CallInTotal LW wE anySpec [] (fnMem "w") [] 64 [] [] := by
   intro hT
-  have hs : (openLTS LW EnvSpec.any).step (.wait [] (fnMem "w"), []) (some hCall)
+  have hs : (openLTS LW wE).step (.wait [] (fnMem "w"), []) (some hCall)
       (.stmt wBody.body (.endBlock [] .stop) wAct [] (fnMem "w"), [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "w", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
       (by decide) .nil .nil rfl .nil, rfl⟩
@@ -981,10 +992,10 @@ theorem w_loops_rejected : ¬ CallInTotal LW EnvSpec.any anySpec [] (fnMem "w") 
       have := hD (6 * i) (by omega)
       simp [wLoop, wS, State.depth] at this
 
-/-- `p`'s block idling for ever (`Step.asmIdle`), after `pq_to_block`'s
-two events (from the empty trace). -/
-def pqIdle : InfExec SPQ (.wait [pFr []] pqMem, [.callIn 64 [] [], aEv]) where
-  st _ := (.wait [pFr []] pqMem, [.callIn 64 [] [], aEv])
+/-- `p`'s block idling for ever at its first turn (`Step.asmIdle`),
+after `pq_to_block`'s two events from `pqLog`. -/
+def pqIdle : InfExec SPQ (.wait [pFr []] pqMem, pqLog ++ [.callIn 64 [] pqOps, aEv]) where
+  st _ := (.wait [pFr []] pqMem, pqLog ++ [.callIn 64 [] pqOps, aEv])
   lbl _ := none
   start := rfl
   steps _ := ⟨Step.asmIdle, by simp⟩
@@ -1021,8 +1032,8 @@ def cbLog : Nat → List Event
   | 0 => [.callIn 64 [] [], aEv]
   | k + 1 => cbLog k ++ (cbL (k % 5)).toList
 
-/-- The callbacks, for ever, from `p`'s pending block (reached by
-`pq_to_ret`'s first steps, in any environment that allows them). -/
+/-- The callbacks, for ever, from `p`'s pending block, in `EnvSpec.any`,
+after a call of `p` with no operations from the empty trace. -/
 def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [], aEv]) where
   st k := (cbS (k % 5) (k / 5), cbLog k)
   lbl k := cbL (k % 5)
