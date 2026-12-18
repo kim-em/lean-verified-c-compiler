@@ -1356,7 +1356,9 @@ with the concurrency statements.
   through the C11 `<threads.h>` calls the units make. Thread-library
   state is the TSS keys and their values, the `atexit` and
   `at_quick_exit` handler lists, condition-variable waiters, mutex
-  ownership, once flags, the thread-handle map and the like, together
+  ownership, once flags, the thread-handle map, glibc's
+  `__libc_single_threaded` byte (a foreign component that hands a unit
+  a pointer to it is `envBad`, CONCURRENCY.md 2.2) and the like, together
   with the synchronisation and attribute objects that carry them. If a
   unit and foreign code touch the same such state anyway (a foreign
   `tss_set` of a key a unit created, a foreign `atexit` or `at_quick_exit` registration in a process
