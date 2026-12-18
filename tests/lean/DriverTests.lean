@@ -1158,6 +1158,13 @@ theorem placement_attrs_pragmas : True := by
   run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
   trivial
 
+/-- After a pointer declarator's `*` (and its qualifiers and other
+groups), `section`, `used`, `common` and `nocommon` are refused too;
+elsewhere, and `aligned` there, they are not. -/
+theorem placement_attrs_pointer : True := by
+  run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]
+  trivial
+
 /-- Inside the arguments of a C23 attribute the parser keeps as tokens
 (not under `gnu`, not `deprecated` or `nodiscard`), which GCC ignores,
 nothing is refused, with or without a namespace; inside the parsed

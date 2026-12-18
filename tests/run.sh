@@ -2398,8 +2398,8 @@ else grep -qF "[slice.member-align]" "$out/s1.err" && pa_at "$out/pa-mem.c:3:22"
   && pass "intake: retain is refused alongside a member alignment specifier" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
 # Strict C17 under -w: the reserved spelling __persistent__ is still
 # refused, with no frontend warning shown. A backslash-newline splice in
-# the group does not hide it (its position is the logical line's start:
-# the pinned frontend's provenance has columns, not lines).
+# the group does not hide it (its position can be the logical line's
+# start: the pinned frontend's provenance has no line per token, #458).
 if "$cc" -std=c17 -w -fsyntax-only "$root/tests/intake/reject/placement-persistent.c" 2>"$out/s1.err"; then fail "intake: placement-persistent.c under -std=c17 -w must be refused"
 else grep -qF "[slice.placement-attribute]" "$out/s1.err" && ! grep -qF "[attr.ignored]" "$out/s1.err" \
   && pass "intake: persistent is refused under -std=c17 -w" || fail "intake: placement-persistent.c under -std=c17 -w: $(head -3 "$out/s1.err")"; fi
@@ -2407,6 +2407,25 @@ printf 'int x __attribute__((\\\nretain));\nint main(void) { return x; }\n' > "$
 if "$cc" -fsyntax-only "$out/pa-splice.c" 2>"$out/s1.err"; then fail "intake: retain after a line splice (pa-splice.c) must be refused"
 else grep -F -- "$out/pa-splice.c:" "$out/s1.err" | has -F -- "[slice.placement-attribute]" \
   && pass "intake: retain after a line splice is refused" || fail "intake: pa-splice.c: $(head -3 "$out/s1.err")"; fi
+# After a pointer declarator's '*', where the frontend keeps only
+# 'aligned': 'used' on an unreferenced static function of a system header
+# (which pruning would otherwise remove, though GCC emits it), and
+# 'common' under -w (the frontend's warning hidden) are refused. A
+# placement attribute in a unit that an earlier check refuses (a GNU case
+# range) reports only that check.
+mkdir -p "$out/pa-sys2"
+printf 'static int * __attribute__((used)) pa_helper(void) { return 0; }\n' > "$out/pa-sys2/pa2.h"
+printf '#include <pa2.h>\nint main(void) { return 0; }\n' > "$out/pa-used.c"
+if C_INCLUDE_PATH="$out/pa-sys2" "$cc" -fsyntax-only "$out/pa-used.c" 2>"$out/s1.err"; then fail "intake: used after '*' in a system header (pa-used.c) must be refused"
+else pa_at "$out/pa-sys2/pa2.h:1:29" slice.placement-attribute \
+  && pass "intake: used after a pointer's '*' in a system header is refused" || fail "intake: pa-used.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -w -fsyntax-only "$root/tests/intake/reject/placement-ptr-common.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-common.c under -w must be refused"
+else grep -qF "[slice.placement-attribute]" "$out/s1.err" \
+  && pass "intake: common after a pointer's '*' is refused under -w" || fail "intake: placement-ptr-common.c under -w: $(head -3 "$out/s1.err")"; fi
+printf 'int x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ... 1: return 1; default: return x; } }\nint main(void) { return pick(0) - 1; }\n' > "$out/pa-first.c"
+if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
+else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
+  && pass "intake: an earlier refusal (a case range) is reported alone" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6): every folded '%' is refused, also when its value

@@ -9,9 +9,14 @@ import LeanCFrontend.Frontend
 
 GCC has attributes that change where an object (or a function) is
 placed in the object file. The pinned lean-c-frontend keeps `section`
-and `used` (`Ast.SymbolAttrs`), which the intake refuses on every
-definition and on every declaration that a definition refers to
-(`[slice.attribute]`). It discards `noinit`, `persistent` and `retain`
+and `used` (`Ast.SymbolAttrs`) and `common`/`nocommon`
+(`GlobalVar.common`), which the intake checks on every definition and on
+every declaration that a definition refers to (`[slice.attribute]`,
+`[slice.global]`), except when they are written in the pointer part of a
+declarator, after a `*`: there the frontend's `declarator` keeps only
+`aligned`, and GCC applies them to the declaration
+(`int * __attribute__((section(".bank"))) x;` is in `.bank`). So those
+four are refused in that position (`pointerAttrs`). It discards `noinit`, `persistent` and `retain`
 wherever they are written: its `processAttr` falls through to "attribute
 ignored", with at most a warning (none in some positions, such as on a
 label). GCC 11.5 and 14 on x86-64 honour them on some of the
@@ -57,10 +62,10 @@ ignores with its arguments. The refusals are reported in source order.
 Positions: with the built-in preprocessor's provenance each token gets
 its exact column (`placementAttrsIn`), but its line is its line in the
 preprocessed text. After a backslash-newline splice (C17 5.1.1.2p1,
-phase 2) that is the line where the logical line starts, so the
+phase 2) that can be the line where the logical line starts, so the
 refusal can point at the wrong line of the splice; the unit is refused
-all the same. The pinned frontend's provenance has no lines, and its
-own diagnostics share this limitation.
+all the same. The pinned frontend's provenance has no line for each
+output token, and its own diagnostics share this limitation (#458).
 
 The refusals are reported with the slice's reasons
 (`Driver.frontendSlice`). A unit refused by an earlier check of the
@@ -80,6 +85,15 @@ def placementAttrs : List (String × String) :=
   [("noinit", "can put an object with static storage and no explicit initialiser in .noinit"),
    ("persistent", "can put an initialised object with static storage in .persistent"),
    ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections does not discard, possibly a section of its own such as .data.x or .text.f")]
+
+/-- The placement attributes the frontend keeps elsewhere but discards
+when they are written after a pointer declarator's `*` (its `declarator`
+keeps only `aligned` there), which GCC applies to the declaration. -/
+def pointerAttrs : List (String × String) :=
+  [("section", "applies it after a pointer declarator's '*' and can put the object or function in the named section"),
+   ("used", "applies it after a pointer declarator's '*' and then emits an unreferenced object or function"),
+   ("common", "applies it after a pointer declarator's '*' and can make the object a common symbol"),
+   ("nocommon", "applies it after a pointer declarator's '*' and can make the object an ordinary definition")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
 `Elab.normAttrName`). -/
@@ -186,25 +200,65 @@ def opaqueArgs (toks : Array Token) (e : Entry) : Bool :=
 
 /-- The refused attribute an entry names, with what GCC does with it: a
 GNU entry, or a C23 one under the `gnu` namespace, named after one of
-`placementAttrs`. -/
-def refused? (toks : Array Token) (e : Entry) : Option (String × String) := do
+`placementAttrs`, or, in a group written after a pointer declarator's
+`*` (`ptr`), after one of `pointerAttrs`. -/
+def refused? (toks : Array Token) (ptr : Bool) (e : Entry) : Option (String × String) := do
   let n ← toks[e.name]? >>= nameOf?
   if e.std && !(e.ns == some "gnu" || e.ns == some "__gnu__") then none
   let n := normName n
-  let why ← placementAttrs.lookup n
-  return (n, why)
+  match placementAttrs.lookup n with
+  | some why => return (n, why)
+  | none =>
+    if !ptr then none
+    let why ← pointerAttrs.lookup n
+    return (n, why)
+
+/-- The openers of the attribute groups written in the pointer part of a
+declarator from `j`, just after a `*` (`Parser.declaratorScope`: C23
+attributes, then `Parser.qualifiers`: `const`, `volatile`, `restrict`,
+`_Atomic` and GNU groups), in order. -/
+def pointerRun (toks : Array Token) (j : Nat) : List Nat :=
+  if h : j < toks.size then
+    match toks[j].kind with
+    | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic => pointerRun toks (j + 1)
+    | .kw .attribute =>
+      if kindAt toks (j + 1) == .punct .lparen && kindAt toks (j + 2) == .punct .lparen then
+        j :: pointerRun toks (adv j (groupEnd toks (j + 1) 0))
+      else []
+    | .punct .lbracket =>
+      if kindAt toks (j + 1) == .punct .lbracket then
+        j :: pointerRun toks (adv j (groupEnd toks j 0))
+      else []
+    | _ => []
+  else []
+termination_by toks.size - j
+decreasing_by
+  all_goals first
+    | omega
+    | (have := adv_gt j (groupEnd toks (j + 1) 0); omega)
+    | (have := adv_gt j (groupEnd toks j 0); omega)
+
+/-- The indices of the name tokens of the entries of the groups written
+after a `*` (`pointerRun`). -/
+def pointerNames (toks : Array Token) : List Nat :=
+  (List.range toks.size).flatMap fun i =>
+    if kindAt toks i == .punct .star then
+      (pointerRun toks (i + 1)).flatMap fun j => (groupAt toks j).map (·.name)
+    else []
 
 /-- The refused placement attributes of the tokens `toks`, in source
 order, with their positions, names and what GCC does with them: those
-of the entries of every group, except inside the arguments of an
-`opaqueArgs` entry. -/
+of the entries of every group (`placementAttrs`), and of every group
+written after a pointer declarator's `*` (`pointerAttrs`), except inside
+the arguments of an `opaqueArgs` entry. -/
 def scan (toks : Array Token) : List (SrcPos × String × String) :=
   let es := allEntries toks
   let spans := (es.filter (opaqueArgs toks)).filterMap (·.args)
   let hidden (k : Nat) : Bool := spans.any fun (o, c) => o < k && k < c
+  let ptrs := pointerNames toks
   let hits := es.filterMap fun e =>
     if hidden e.name then none else
-    match toks[e.name]?, refused? toks e with
+    match toks[e.name]?, refused? toks (ptrs.contains e.name) e with
     | some t, some (n, why) => some (e.name, t.pos, n, why)
     | _, _ => none
   (hits.mergeSort fun a b => a.1 ≤ b.1).map (·.2)
