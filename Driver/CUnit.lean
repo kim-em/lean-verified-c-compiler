@@ -239,13 +239,35 @@ def replayCppScript (cc : String) (path : Option String := none) : String :=
     s!"exec {shQuote cc} \"$@\"\n"
 
 /-- The caller's `PATH`, each relative entry (an empty one, the current
-directory, too) made absolute against the caller's directory, if `PATH`
-is set. -/
-def callerPathAbs : IO (Option String) := do
+directory, too) made absolute against `base`, the caller's directory or
+an alias of it, if `PATH` is set. -/
+def absPathEntries (path : String) (base : String) : String :=
+  ":".intercalate (path.splitOn ":" |>.map fun d =>
+    if d.startsWith "/" then d else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
+
+/-- `absPathEntries` of the caller's `PATH` for the replay, written in its
+private directory `dir`. A caller's directory with a `:`, which no `PATH`
+entry can hold, is named through a symbolic link `dir/caller` to it
+(#442's fifth review); a `dir` with a `:` itself then fails. -/
+def callerPathAbs (dir : String) : IO (Option String) := do
   let some p ← IO.getEnv "PATH" | return none
-  let cwd ← IO.currentDir
-  return some (":".intercalate (p.splitOn ":" |>.map fun d =>
-    if d.startsWith "/" then d else if d.isEmpty then cwd.toString else (cwd / d).toString))
+  let cwd := (← IO.currentDir).toString
+  let relative := (p.splitOn ":").any (!·.startsWith "/")
+  if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
+  if dir.contains ':' then
+    throw (IO.userError s!"lean-cc: the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")
+  let link := dir ++ "/caller"
+  let r ← IO.Process.output { cmd := "/bin/ln", args := #["-s", "--", cwd, link] }
+  if r.exitCode != 0 then throw (IO.userError s!"lean-cc: {link}: {r.stderr.trimAscii}")
+  return some (absPathEntries p link)
+
+/-- The files `execvp` would try for the name `cc` (no `/`) on the search
+path `path`, in order: each entry joined with `cc`, an empty entry the
+current directory (`.`), an unset `PATH` `/usr/bin:/bin`, libuv's
+default and so the Lean runtime's (#442's third review). -/
+def hostCCCandidates (path : Option String) (cc : String) : List String :=
+  (path.getD "/usr/bin:/bin").splitOn ":" |>.map fun d =>
+    (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
 
 /-- The host compiler `cc` as the driver's own launch of it finds it,
 made absolute: the replay runs it after entering the recorded directory
@@ -263,8 +285,7 @@ def resolveHostCC (cc : String) : IO String := do
   let cwd ← IO.currentDir
   let abs (p : String) : String := if p.startsWith "/" then p else (cwd / p).toString
   if cc.contains '/' then return abs cc
-  let dirs := ((← IO.getEnv "PATH").getD "/usr/bin:/bin").splitOn ":"
-  let cands := dirs.map fun d => (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
+  let cands := hostCCCandidates (← IO.getEnv "PATH") cc
   -- The first candidate that is a regular file with execute permission,
   -- printed as it is (a newline in it kept), by a shell given no
   -- environment, so that no exported function stands for `[` or
@@ -383,7 +404,7 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
     -- Found from the caller's directory, before the replay leaves it.
-    writeFileChecked script (replayCppScript (← resolveHostCC fo.hostCC) (← callerPathAbs)).toUTF8
+    writeFileChecked script (replayCppScript (← resolveHostCC fo.hostCC) (← callerPathAbs dir)).toUTF8
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally

@@ -196,7 +196,9 @@ def hasDepFile (o : Options) : Bool :=
 /-- A dependency option that needs a dependency mode (`-MF`, `-MT`,
 `-MQ`, `-MP`, `-MG`), given with neither `-MD` nor `-MMD`, as its words:
 GCC's preprocessor refuses it ("to generate dependencies you must
-specify either -M or -MM"). C the frontend compiles is preprocessed by the
+specify either -M or -MM") unless `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` selects a mode, which the driver refuses for
+compiled C anyway (`checkDepEnv`). C the frontend compiles is preprocessed by the
 frontend, and a host pass (for `-save-temps` or `-H`) is planned only for
 some compilations, so the driver refuses it itself, for every C
 compilation alike (#385, a8). -/
@@ -1063,8 +1065,8 @@ change, so a link there counts as written (Codex round 6 on PR 61:
 (`query`, `linkerNoOutput`; Codex round 1 on PR #128, `-pie -Wl,--version
 -o /dev/null`, and round 2, `--print-sysroot`). -/
 def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
-  -- Staged: the reserved file exists whatever ld did, so a query that
-  -- writes nothing is no output there either (#385, a4).
+  -- Staged: the reserved file exists before ld runs, so its existence
+  -- cannot tell a query that wrote nothing from a link (#385, a4).
   if staged then «exists» && !query else if discard then !query else after.isSome && after != before
 
 /-- The destination of a staged link to `final` (issue #65): the output

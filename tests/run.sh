@@ -719,14 +719,14 @@ case $out in *%*) echo "SKIP freestanding: scratch allocation (a '%' in the test
 printf '#!/bin/sh\nif [ -e %s ]; then echo "mktemp: refused" >&2; exit 1; fi\n: > %s\nexec %s "$@"\n' "$(sq "$out/mkt/once")" "$(sq "$out/mkt/once")" "$(sq "$(abs_cmd mktemp)")" > "$out/mkt/bin/mktemp"; chmod +x "$out/mkt/bin/mktemp"
 if TMPDIR="$out/mkt/tmp" PATH="$out/mkt/bin:$PATH" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err"; then
   fail "freestanding: a failing second scratch allocation must fail the build"
-elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && [ -d "$out/mkt/tmp" ] && [ -z "$(ls -A "$out/mkt/tmp")" ] && [ ! -e "$out/mkt/free" ]; then
+elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && left=$(ls -A "$out/mkt/tmp") && [ -z "$left" ] && [ ! -e "$out/mkt/free" ]; then
   pass "freestanding: a failing second scratch allocation leaves no scratch directory behind"
 else fail "freestanding: a failing second scratch allocation: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
 #     The control: the same link with a working mktemp makes both
 #     directories (the map's, the startup's) and removes them.
 rm -rf "$out/mkt/tmp" && mkdir -p "$out/mkt/tmp"
 if TMPDIR="$out/mkt/tmp" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err" \
-   && [ -d "$out/mkt/tmp" ] && [ -z "$(ls -A "$out/mkt/tmp")" ]; then
+   && left=$(ls -A "$out/mkt/tmp") && [ -z "$left" ]; then
   check_run "freestanding: a checked link in its own TMPDIR leaves no scratch directory behind" "$out/mkt/free"
 else fail "freestanding: a checked link in its own TMPDIR: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
 ;; esac
@@ -983,12 +983,15 @@ else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -
 #     finds from the caller's directory, not one the same entry names from
 #     the recorded directory (#385, a1). A decoy gcc at that entry below the
 #     recorded directory fails; the caller's logs its runs from there.
-rm -rf "$sl/rp" "$sl/src/tools"; mkdir -p "$sl/rp/tools/bin" "$sl/src/tools/bin"
+rm -rf "$sl/rp" "$sl/src/tools"; mkdir -p "$sl/rp/tools/bin" "$sl/src/tools/bin" "$sl/rp/nx" "$sl/rp/dg/gcc"
+#     Before it on PATH, a gcc that is not executable and a directory named
+#     gcc, which exec passes over (#442's fifth review).
+printf '#!/bin/sh\nexit 1\n' > "$sl/rp/nx/gcc"; chmod -x "$sl/rp/nx/gcc"
 printf '#!/bin/sh\necho "decoy gcc" >&2\nexit 1\n' > "$sl/src/tools/bin/gcc"; chmod +x "$sl/src/tools/bin/gcc"
 printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$sl/rp/log")" "$(sq "$(abs_cmd gcc)")" > "$sl/rp/tools/bin/gcc"; chmod +x "$sl/rp/tools/bin/gcc"
-if (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
+if (cd "$sl/rp" && PATH="nx:dg:tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
    && [ -s "$sl/rp/log" ] && : > "$sl/rp/log" \
-   && (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") && [ -s "$sl/rp/log" ]; then
+   && (cd "$sl/rp" && PATH="nx:dg:tools/bin:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") && [ -s "$sl/rp/log" ]; then
   check_run "separate link: a relative PATH entry: the link and --check-image replay with the caller's gcc" "$sl/rp/app"
 else fail "separate link: a relative PATH entry: $(head -3 "$out/stage.err")"; fi
 #     The control: with no gcc on the caller's PATH, the check fails before
@@ -999,7 +1002,7 @@ rm -rf "$sl/rp/tools/bin/gcc" "$sl/rp/nogcc" "$sl/rp/decoy"; mkdir -p "$sl/rp/no
 (IFS=: read -r -d '' -a dirs < <(printf '%s' "$PATH"); for d in "${dirs[@]}"; do case $d in /*) ;; *) d="$PWD/$d" ;; esac; for f in "$d"/*; do
   case ${f##*/} in *gcc*|cc|c89|c99) ;; *) [ -x "$f" ] && [ ! -e "$sl/rp/nogcc/${f##*/}" ] && ln -s "$f" "$sl/rp/nogcc/${f##*/}" ;; esac
 done; done) 2>/dev/null
-d=$(PATH="$sl/rp/nogcc" mktemp -d) && rmdir "$d" || fail "separate link: no gcc on the caller's PATH: the fixture's mktemp does not run"
+d=$(PATH="$sl/rp/nogcc" TMPDIR="$sl/rp" mktemp -d) && rmdir "$d" || fail "separate link: no gcc on the caller's PATH: the fixture's mktemp does not run"
 if (cd "$sl/rp" && PATH="tools/bin:$sl/rp/nogcc" "$cc" --check-image=app 2>"$out/stage.err"); then
   fail "separate link: no gcc on the caller's PATH: --check-image must fail"
 elif grep -q "is not found on PATH" "$out/stage.err" && [ ! -e "$sl/rp/decoy" ]; then
@@ -1038,6 +1041,17 @@ if (cd "$sl/ep" && PATH=":tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o"
   check_run "separate link: an empty PATH entry and a wrapper's companion: the replay runs the caller's" "$sl/ep/app"
 else fail "separate link: an empty PATH entry and a companion: $(head -3 "$out/stage.err"); decoy: $(cat "$sl/ep/decoy" 2>/dev/null)"; fi
 rm -rf "$sl/ep" "$sl/src/gcc" "$sl/src/tools"
+#     A caller's directory with a ':', which no PATH entry can hold: the
+#     replay names it through an alias, so its relative entry is not split
+#     into one the recorded directory resolves (here x/tools, a decoy).
+cp="$sl/cp:x"; rm -rf "$cp" "$sl/src/x"; mkdir -p "$cp/tools" "$sl/src/x/tools"
+printf '#!/bin/sh\necho decoy >> %s\nexit 1\n' "$(sq "$cp/decoy")" > "$sl/src/x/tools/companion"; chmod +x "$sl/src/x/tools/companion"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$cp/log")" "$(sq "$(abs_cmd gcc)")" > "$cp/tools/companion"
+printf '#!/bin/sh\nexec companion "$@"\n' > "$cp/tools/gcc"; chmod +x "$cp/tools/gcc" "$cp/tools/companion"
+if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$cp/log" ] && [ ! -e "$cp/decoy" ]; then
+  check_run "separate link: a caller's directory with ':' and a relative PATH entry: the replay runs the caller's companion" "$cp/app"
+else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
+rm -rf "$cp" "$sl/src/x"
 #     PATH unset: the default (/usr/bin:/bin), where the host's gcc is.
 if [ "$(abs_cmd gcc)" = /usr/bin/gcc ]; then
   if (cd "$sl/rp" && env -u PATH "$cc" --check-image=app 2>"$out/stage.err"); then pass "separate link: PATH unset: --check-image replays with /usr/bin/gcc"
@@ -1694,7 +1708,7 @@ chmod 0700 "$r6/hid"; rm -f "$r6/app"
 for m in "$r6/maps" "$r6/m%.map"; do
   rm -f "$r6/app" "$r6/last.map" "$r6/ov.json"
   "$cc" -Wl,-Map="$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
-    && [ -d "$r6/maps" ] && [ -z "$(ls -A "$r6/maps")" ] && ! compgen -G "$r6/m*.map" > /dev/null \
+    && left=$(ls -A "$r6/maps") && [ -z "$left" ] && ! compgen -G "$r6/m*.map" > /dev/null \
     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
     && pass "delivery: a superseded map (${m##*/}) is not judged; the checked link writes the later map" || fail "delivery: superseded -Map=${m##*/}: $(head -3 "$r6/err")"
 done

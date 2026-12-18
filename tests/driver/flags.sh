@@ -332,7 +332,16 @@ for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
     && pass "-c $f t.c: refused for the dependency mode" || fail "-c $f t.c: wrong refusal: $(head -1 "$out/l.stderr")"
 done
 same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
-has -- '"-cc1" "t.c"' < "$out/l.stderr" && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
+CTRL_PLAN=$(grep -c -- '"-cc1" "t.c"' "$out/l.stderr")
+# Not a dry run: refused for -S too, no assembly written; and -MT's operand
+# -MD is a target, not a mode.
+for a in "-S -MP t.c" "-c -MT -MD t.c -o t.o"; do
+  # shellcheck disable=SC2086
+  same_as_gcc "$a: refused" $a
+  has -- "to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" && [ ! -e "$out/l/t.s" ] \
+    && pass "$a: refused for the dependency mode" || fail "$a: wrong refusal: $(head -1 "$out/l.stderr")"
+done
+[ "$CTRL_PLAN" -ge 1 ] && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
 LC_ALL=C same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
 has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
   && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
@@ -374,8 +383,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 'hdr\.h' < "$out/mfgcc" && cmp -s "$out/mfgcc" "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
   pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"
 else fail "-c -MD -MF - -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
-# The control: -MF ./- names the object's file, so no rule is printed and
-# the object is kept (the default .d collision rule).
+# The control: -MF ./- names the object's file explicitly, and the object
+# wins that collision, as GCC's: no rule is printed.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD -MF ./- -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && [ ! -s "$out/mfstdout" ] && file -b "$work/-" | has '^ELF'; then
   pass "-c -MD -MF ./- -o ./- t.c: nothing on standard output, the object at ./-"
@@ -386,6 +395,14 @@ same_as_gcc "-E -x c /dev/null -o /dev/null" -E -x c /dev/null -o /dev/null
 same_as_gcc "-### -S missing.c -o missing.c: refused" -### -S missing.c -o missing.c
 has 'same as output' < "$out/l.stderr" && pass "-### -S missing.c -o missing.c: the same-file refusal" || fail "-### -S missing.c -o missing.c: wrong refusal: $(head -1 "$out/l.stderr")"
 same_as_gcc "-### -S missing.c -o other.s: accepted" -### -S missing.c -o other.s
+# The boundaries: names that do not resolve compare by spelling, and the
+# two exceptions are literal (#442's fifth review).
+same_as_gcc "-### -S missing.c -o ./missing.c: accepted" -### -S missing.c -o ./missing.c
+same_as_gcc "-### -E -x c /dev/null -o /dev/./null: refused" -### -E -x c /dev/null -o /dev/./null
+has 'same as output' < "$out/l.stderr" && pass "-o /dev/./null: the same-file refusal" || fail "-o /dev/./null: wrong refusal: $(head -1 "$out/l.stderr")"
+cp "$tmpl/t.c" "$tmpl/-"
+same_as_gcc "-### -E -x c ./- -o -: accepted" -### -E -x c ./- -o -
+rm -f "$tmpl/-"
 # By real path: an output that is a symlink to the input is the input.
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s t.c "$work/ln.c"
 (cd "$work" && gcc "${base[@]}" -### -S t.c -o ln.c >/dev/null 2>&1); rg=$?

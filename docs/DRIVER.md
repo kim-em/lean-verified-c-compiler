@@ -132,12 +132,14 @@ the checks made before the link (a staged link's own, *Staging*, among
 them), and whose link step then succeeds (ld can still fail on another
 option, which is then the error), fails after ld has answered (`the
 linker wrote no output`; `Driver.linkProduced`), where GCC exits 0: a
-query is not a link, and nothing it would publish has been checked. A
-staged link leaves the file `-o` names as it was; one in place leaves it
-too unless the user's own dependency file has that name, which is then
-written as GCC writes it (*Dependency files*). This holds whether or not
-the check takes the link (staged, or in place outside its scope,
-`-Wl,-z,lazy` say); a partial link
+query is not a link, and nothing it would publish has been checked. It
+publishes no image: a staged link leaves the file `-o` names as it was
+(but for the other outputs the user names, as *Staging* says). This holds
+whether or not the check takes the link (staged, or in place outside its
+scope, `-Wl,-z,lazy` say), with one exception in place: when the user's
+own dependency file has the output's name, it is written as GCC writes
+it (*Dependency files*), and that changed file is taken for the link's
+output, which then succeeds as GCC's does; a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -207,7 +209,8 @@ option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 driver's own, so the write could not be kept private; given directly, the
 same options work, `-MF`, `-MT`, `-MQ`, `-MP` and `-MG` only in a
 dependency mode (`-M`, `-MM`, `-MD`, `-MMD`; `-MG` with `-M` or `-MM`), as
-GCC's preprocessor requires. When the dependency file has
+GCC's preprocessor requires when no dependency variable (refused above)
+selects one. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
