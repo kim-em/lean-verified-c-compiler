@@ -973,9 +973,22 @@ its boundary assumes of the other code in the process:
   parameter; a return or an `asm` block's end carrying one is impossible,
   and `AccsMatch.vol` matches no volatile event of an `unread` value
   (mutant `c1-accs-unread`).
-  `Event.forbidden` is never produced by a C step. Both are C-side
-  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
-  trusted text.
+  `Event.forbidden` is never produced by a C step. `AbiVal.unread`,
+  `Event.callInUncovered` and `Event.forbidden` are C-side vocabulary
+  for the trusted `Abi.EvMatch` relation (`AccsMatch` for a machine
+  memory event, an instruction's accesses; `AbiMatch` for every other
+  machine event), so they are trusted text. The
+  relation has cases for all three since PR C2a: `ArgsInAt` matches an
+  `unread` argument exactly to a stack slot that is not readable (a
+  slot is readable when every value byte, not counting the slot's
+  padding, is mapped and inside the free stack), the
+  `callInUncovered` case a machine call in at the same address with the
+  same operations, and `AccsMatch.forbidden` an unmatched access that
+  touches a range of `Ctx.volRanges` (the static volatile ranges
+  `Open.volRangesOf` selects: those of objects our units define, or
+  declare and use),
+  ending its block. The statements use
+  the relation from PR C2c on.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
