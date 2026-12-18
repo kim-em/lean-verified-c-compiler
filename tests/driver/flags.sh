@@ -309,23 +309,30 @@ for l in run("-sW").split("\n"):
 sys.exit(0 if got == want else 1)
 PY
 }
-# code_of OBJECT: its machine code and data, with their relocations
-# (objdump -d -r and -s of the four sections), without the file name.
+# code_of OBJECT OUT: its machine code and data, with their relocations
+# (objdump -d -r and -s of the four sections), without the file name,
+# then the four sections' headers (name, type, size, flags, alignment),
+# into OUT; fails if either tool does.
 code_of() {
-  LC_ALL=C objdump -d -r -s -j .text -j .rodata -j .data -j .bss "$1" | tail -n +3
+  LC_ALL=C objdump -d -r -s -j .text -j .rodata -j .data -j .bss "$1" > "$2.raw" \
+    && tail -n +3 "$2.raw" > "$2" && LC_ALL=C readelf -SW "$1" > "$2.sh" \
+    && sed 's/^ *\[ *[0-9]*\] //' "$2.sh" | awk '$1 ~ /^\.(text|rodata|data|bss)$/ {print $1, $2, $5, $7, $(NF)}' >> "$2" \
+    && [ "$(grep -cE '^\.(text|rodata|data|bss) ' "$2")" = 4 ]
 }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
 elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err" || ! sections_ok "$work/base.o"; then nop_ok=0; nop_err="the baseline has not one .text, .rodata, .data and .bss each"
+elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf)"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
-    rm -f "$work/v.s"
+    rm -f "$work/v.s" "$work/v.o" "$work/v.code"
     # shellcheck disable=SC2086
     if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err" \
+       || [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ] \
        || ! cmp -s "$work/base.s" "$work/v.s" || ! sections_ok "$work/v.o" \
-       || ! cmp -s <(code_of "$work/base.o") <(code_of "$work/v.o"); then
+       || ! code_of "$work/v.o" "$work/v.code" || ! cmp -s "$work/base.code" "$work/v.code"; then
       nop_ok=0; nop_err="$nop_err [$v: $(head -1 "$out/cg.err")]"; fi
   done
 fi

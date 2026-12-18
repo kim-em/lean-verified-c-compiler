@@ -427,7 +427,7 @@ licence: Apache-2.0 (Lean, Lake and leanc), with the bundled third-party compone
 licence-evidence: LICENSE (the Apache License 2.0 text) and LICENSES (each bundled component with its licence) at the root of the installed toolchain, read by hand; their sha256 are recorded below
 redistributed: nothing; elan installs the release on demand (elan toolchain install), and the test writes and builds a scratch package under /var/tmp, which it deletes unless VCC_KEEP_LAKE is set
 used-by: tests/run.sh, area lake (a Lake package whose extern_lib C file lean-cc compiles; docs/DRIVER.md, *Lean's Lake*)
-note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash is not the one recorded here, or any of whose files below (the licence files, the executables the test runs: lean, lake, leanc, and Lake's clang, ld.lld and llvm-ar, and the shared libraries lean and lake load, which hold Lake's and Lean's code) has another sha256, before it builds anything. Paths are relative to the installed toolchain's root.
+note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash is not the one recorded here, or any of whose files below (the licence files, the executables the test runs: lean, lake, leanc, and Lake's clang, ld.lld and llvm-ar, and every shared library of the toolchain those executables load (lib/lean/, which holds Lake's and Lean's code, and lib/, LLVM's, clang's and their runtimes'; each file a link resolves to)) has another sha256, before it builds anything. Paths are relative to the installed toolchain's root.
 file: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE
 file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
 file: d42bdbe506509e88ecadfef183c0df6f55ddb4dd0c7a9933cb224000c0688490 bin/lean
@@ -442,3 +442,11 @@ file: e1ebdb237caa48af345e587f0856109a61e817d2bac4c34cc5e07b54de35d59e lib/lean/
 file: 88b7e9c6d3d17f06fd97ca25c788afd1d9d7230c150f1a1bbdce453ba2b50ac1 lib/lean/libleanshared_1.so
 file: e6cff642c5c8e2d5e2a04074e26d80ca768b519c9d7d5845f71cbcef02ae7644 lib/lean/libleanshared_2.so
 file: ed13b646a0ee8ee6e5ad2f4563fd6ee28dc93a7cddb67b1b74747e72a93f4164 lib/lean/libleanshared_3.so
+file: 657f6a04181ffc1643b4f14208d80f04ce9025661dc236ef58563e2d2d1951a1 lib/libLLVM.so.23.1
+file: c91f8aef22b1f2caae29931414d6e44b9322139a05bf4e1ce0a79b20ca071d15 lib/libclang-cpp.so.23.1
+file: a5b8f130fa83f8e3ac56785721554122268812c1918d5bb36410dd7049ccc60a lib/libc++.so.1.0
+file: e5ba2e52868afa504f61ca71634f5e7b7f8dfbdc75eeb45c5b4d23d20cd1fbfd lib/libc++abi.so.1.0
+file: 0f0e8cdd1a57811495f30f75bc68007b4e2fb943f57746f9eb2e9112a82aaa36 lib/libunwind.so.1.0
+file: 3f499bb3b14f33c5c321f52015d385c145c7bd4551a66c5fcff4262c833f2d2a lib/libgcc_s.so.1
+file: d0aeafffcfe309a107a857dfa1f9afd0db90796d32c2b735a3959eccb317f5b4 lib/libz.so.1.2.11
+file: b2d3f7d9ebf9a0d5dc9caedcb33a43f6ac1b33221ada1f029147d8a66db43c09 lib/libatomic.so.1.2.0

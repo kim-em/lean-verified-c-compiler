@@ -3039,7 +3039,7 @@ EOF
   # The compiler file (the launcher) with other bytes, its size and
   # modification time (to the nanosecond) kept, recompiles the C file:
   # its digest is in the trace.
-  local before after
+  local before=unread after=unread
   cp -p "$launcher" "$lk/stamp" && before=$(stat -c '%s %y' "$launcher") \
     && sed -i 's/^# revision 1$/# revision 2/' "$launcher" && touch -r "$lk/stamp" "$launcher" \
     && after=$(stat -c '%s %y' "$launcher"); r=$?
@@ -3056,6 +3056,7 @@ EOF
   write_lakefile "${exact[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b4.log" 2>&1; r=$?
   if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
+  elif [ "$r" -ne 1 ]; then fail "lake: the exact leanc set: Lake exited $r, not with its build failure (1): a timeout or a signal"
   elif printf '%s\n' "$pic_why" > "$lk/pic.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/pic.err" "$ccl.err" \
        && args_are "${inc[@]}" "${exact[@]}" \
        && has -F "lakefx/fx.o" < "$lk/b4.log" && [ ! -e "$fxo" ]; then
@@ -3076,8 +3077,10 @@ else
     if [ -n "$lake_pid" ]; then kill -TERM "$lake_pid" 2>/dev/null; wait "$lake_pid" 2>/dev/null; fi
     lake_clean; trap - HUP INT TERM; kill -"$1" $$; }
   trap 'lake_sig HUP' HUP; trap 'lake_sig INT' INT; trap 'lake_sig TERM' TERM
+  # A shell exit inside the area (set -u, say) removes it too.
+  trap 'lake_clean' EXIT
   lake_area "$lake_dir"
-  trap - HUP INT TERM
+  trap - HUP INT TERM EXIT
   lake_clean
 fi
 fi # lake

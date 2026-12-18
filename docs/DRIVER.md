@@ -866,10 +866,13 @@ the compiler of Lake's link commands, which `lean-cc` is not.
 **The trace.** `buildO` traces the source file, the platform and the
 `traceArgs`; `computeTrace cc` adds the digest of the file `cc` names
 (its hash, `extraDepTrace`; Lake keeps the path only as a caption), so
-that a change of that hash, as when another `lean-cc` is installed
-there or `cc` names a different one, rebuilds the object, in Lake's
-default hash-based mode (`lake --old` falls back to modification times
-when a hash differs). The `-I` path is a `weakArgs`, as Lake advises for
+that the hash is part of the object's dependency key: in Lake's default
+hash-based mode, a change of it (as when another `lean-cc` is installed
+there or `cc` names a different one) means Lake builds the object
+unless it already has an artifact for that key (with Lake's artifact
+cache, switching back to an earlier compiler can reuse that compiler's
+object; `lake --old` falls back to modification times when a hash
+differs, `checkHashUpToDate'`). The `-I` path is a `weakArgs`, as Lake advises for
 system-dependent paths: `weakArgs` contribute nothing to the trace, so
 the pattern treats the include path as a place for equivalent inputs,
 and pointing it at another directory with another header does not

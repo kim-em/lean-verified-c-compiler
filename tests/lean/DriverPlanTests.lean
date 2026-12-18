@@ -328,8 +328,10 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 #guard (cg ["x.c"]).map (·.stackClashProtection) == some false
 -- The other hardening options stay refused until milestone 11.
 #guard (msg ["-fstack-protector-strong", "x.c"]).startsWith "lean-cc: '-fstack-protector-strong' is not supported: the hardening options arrive in milestone 11"
--- The flags `leanc --print-cflags` gives at v4.37.0, with Lake's
--- `-O3 -DNDEBUG`: all accepted by the verified backend except `-fPIC`
+-- The flags `leanc --print-cflags` gives at v4.37.0 (the x86-64 Linux
+-- distribution's wrapper; the include path a placeholder), with the
+-- release build's `-O3 -DNDEBUG`, which the Lake fixture's custom target
+-- passes itself: all accepted by the verified backend except `-fPIC`
 -- (PIC PR 6) and `-fvisibility=hidden` (#245).
 private def leancFlags : List String :=
   ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
