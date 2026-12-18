@@ -1510,18 +1510,24 @@ for args in "du.c|undefined reference" "main.S du2.c|undefined reference" "-Wp,-
 done
 #   The control: with the dependency file elsewhere, a forwarded mode's
 #   rule is published (before the link, which fails: main.S is no main).
-for fw in "-Wp,-M" "-Xpreprocessor -M -MD"; do
+for fw in "-Wp,-M -MF sep.d" "-Xpreprocessor -M -MD -MF sep.d" "-MD -Wp,-M"; do
+  case $fw in *sep.d) df=sep.d ;; *) df=app.d ;; esac
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" $fw -MF sep.d main.S du2r.o -o app 2>"$out/du.err"); then fail "$fw -MF sep.d main.S du2r.o -o app: linked"
-  elif grep -q 'undefined reference' "$out/du.err" && grep -q 'main\.S' "$work/sep.d" 2>/dev/null && grep -q 'hdr\.h' "$work/sep.d"; then pass "$fw -MF sep.d main.S du2r.o -o app: sep.d has the rule"
-  else fail "$fw -MF sep.d main.S du2r.o -o app: sep.d $(head -1 "$work/sep.d" 2>&1); $(head -1 "$out/du.err")"; fi
+  if (cd "$work" && "$cc" $fw main.S du2r.o -o app 2>"$out/du.err"); then fail "$fw main.S du2r.o -o app: linked"
+  elif grep -q "undefined reference to \`main'" "$out/du.err" && grep -q 'main\.S' "$work/$df" 2>/dev/null && grep -q 'hdr\.h' "$work/$df"; then pass "$fw main.S du2r.o -o app: $df has the rule"
+  else fail "$fw main.S du2r.o -o app: $df $(head -1 "$work/$df" 2>&1); $(head -1 "$out/du.err")"; fi
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s app "$work/app.d"
 if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> app (dangling): linked"
 elif [ ! -e "$work/app" ] && [ ! -L "$work/app" ] && [ "$(readlink "$work/app.d")" = app ] && grep -q 'undefined reference' "$out/du.err"; then
   pass "-MD du.c -o app, app.d -> app not yet made, a link that fails: no app is made, app.d left"
 else fail "-MD du.c -o app, app.d -> app (dangling): $(head -c 60 "$work/app" 2>/dev/null); $(head -1 "$out/du.err")"; fi
+#   Compared by directory, not by spelling: app.d -> view/app, view -> .
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s . "$work/view"; ln -s view/app "$work/app.d"
+if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> view/app: linked"
+elif grep -q 'undefined reference' "$out/du.err" && [ ! -e "$work/app" ] && [ ! -L "$work/app" ]; then pass "-MD du.c -o app, app.d -> view/app (view -> .), a link that fails: no app is made"
+else fail "-MD du.c -o app, app.d -> view/app: app $(head -c 60 "$work/app" 2>&1)"; fi
 #   Only one link deep (ack 123): through app.d -> x -> app the rule is
 #   written, as documented (unprotected).
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s x "$work/app.d"; ln -s app "$work/x"
@@ -1539,23 +1545,26 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/-"; ln -s ./- "$work/-.
 if (cd "$work" && "$cc" -MD du.c -o - 2>"$out/du.err"); then fail "-MD du.c -o -, -.d -> -: linked"
 elif grep -q 'undefined reference' "$out/du.err" && [ "$(cat "$work/-")" = old ]; then pass "-MD du.c -o -, -.d -> ./-, a link that fails: - is left as it was"
 else fail "-MD du.c -o -, -.d -> ./-: - $(head -c 60 "$work/-")"; fi
-#   The other direction (app -> app.d, the dependency file not yet made)
+#   The other direction (app -> app.d, made or not; an earlier app.d is
+#   refreshed, #654's sixth review)
 #   is gcc's: app.d is written, and a link that succeeds replaces the
 #   link app; one that fails leaves the link app as it was (resolving to
 #   the rule; gcc's ld removes it, as for any staged link that fails).
 for who in gcc lean; do
-  for v in fail ok; do
+  for v in fail ok old; do
     rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s app.d "$work/app"
+    [ $v = old ] && printf 'app: old.c\n' > "$work/app.d"
     if [ $v = fail ]; then src=du.c; else src="solo.S du2.c"; fi
     # shellcheck disable=SC2086
     if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD $src -o app 2>"$out/du.err")
     else (cd "$work" && "$cc" -MD $src -o app 2>"$out/du.err"); fi
-    rc=$?; eval "rv_${who}_$v=\"exit \$rc: \$(file -b \"\$work/app\" | cut -d, -f1); \$(file -bL \"\$work/app\" | cut -d, -f1); \$(file -b \"\$work/app.d\" | cut -d, -f1)\""
+    rc=$?; eval "rv_${who}_$v=\"exit \$rc: \$(file -b \"\$work/app\" | cut -d, -f1); \$(file -bL \"\$work/app\" | cut -d, -f1); \$(file -b \"\$work/app.d\" | cut -d, -f1); old rule \$(grep -c 'old\\.c' \"\$work/app.d\")\""
   done
 done
-case $rv_gcc_fail in "exit 1: "*"; ASCII text") ;; *) fail "-MD du.c -o app, app -> app.d: gcc (the control): $rv_gcc_fail" ;; esac
-case $rv_gcc_ok in "exit 0: ELF"*"; ASCII text") ;; *) fail "-MD solo.S du2.c -o app, app -> app.d: gcc (the control): $rv_gcc_ok" ;; esac
-[ "$rv_lean_fail" = "exit 1: symbolic link to app.d; ASCII text; ASCII text" ] && [ "$rv_lean_ok" = "$rv_gcc_ok" ] \
+case $rv_gcc_fail in "exit 1: cannot open"*"; ASCII text; old rule 0") ;; *) fail "-MD du.c -o app, app -> app.d: gcc (the control): $rv_gcc_fail" ;; esac
+case $rv_gcc_old in "exit 0: ELF"*"; ASCII text; old rule 0") ;; *) fail "-MD solo.S du2.c -o app, app -> app.d (an old app.d): gcc (the control): $rv_gcc_old" ;; esac
+case $rv_gcc_ok in "exit 0: ELF"*"; ASCII text; old rule 0") ;; *) fail "-MD solo.S du2.c -o app, app -> app.d: gcc (the control): $rv_gcc_ok" ;; esac
+[ "$rv_lean_fail" = "exit 1: symbolic link to app.d; ASCII text; ASCII text; old rule 0" ] && [ "$rv_lean_ok" = "$rv_gcc_ok" ] && [ "$rv_lean_old" = "$rv_gcc_old" ] \
   && pass "-MD -o app, app -> app.d: app.d written; app as gcc leaves it after a link that succeeds, the link kept after one that fails" \
   || fail "-MD -o app, app -> app.d: lean-cc $rv_lean_fail / $rv_lean_ok; gcc $rv_gcc_fail / $rv_gcc_ok"
 #   A dependency path that cannot be opened is not taken for the output

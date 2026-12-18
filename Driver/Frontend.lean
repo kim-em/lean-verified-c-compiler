@@ -174,7 +174,8 @@ refused when compiling, as the driver reserves these names to keep the
 profile's definitions and omissions (`-U__STDC_IEC_559__` too).
 Where the host's side pass runs (`-save-temps`' `.i`, `-H`'s list), an
 override could also make it follow another branch than the compiled
-program: the host's implicit `stdc-predef.h` would derive
+program: for a source that does not include `stdc-predef.h` itself
+(through `<features.h>`, say), the host's implicit include would derive
 `__STDC_IEC_559__` from `-D__GCC_IEC_559=2`, which the frontend (without
 that implicit include) would not. (The dependency file of compiled C
 lists the frontend's own reads, issue #540.) -/

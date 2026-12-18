@@ -239,11 +239,12 @@ inductive Step where
   /-- Copy private files, one after the other, to their final place (`-`
   is standard output): a dependency file, published once the compilation
   has succeeded, with the rules of every unit whose dependency file it is
-  (`shareDepFiles`). With `keep` (`-c`'s objects), nothing is copied if
-  `dst` is one of those files when the step runs (another name of it,
-  `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
+  (`shareDepFiles`). With `keep` (`-c`'s objects, a link's saved objects,
+  and a staged link's output, `stagedKeep`), nothing is copied if `dst`
+  is one of those files when the step runs (`isKeptFile`: another name of
+  it, `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
   dependency file written there before it; none is planned when the two
-  are the same path, `normPath`). -/
+  are the same path, `samePath`). -/
   | copy (srcs : Array String) (dst : String) (keep : Array String := #[])
   deriving Repr, BEq, Inhabited
 
@@ -442,6 +443,13 @@ def normPath (p : String) : String :=
   let abs := p.startsWith "/"
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
+
+/-- A staged link's output as an entry of `Step.copy`'s `keep`: marked by
+a leading NUL (no file name has one), as publication replaces the name
+itself, so that an output that is a symbolic link (`app -> app.d`) keeps
+nothing (`isKeptFile`; #654's sixth review): GCC's preprocessor writes
+`app.d`, and the link replaces `app`. -/
+def stagedKeep (p : String) : String := "\x00" ++ p
 
 /-- Whether two names are one output by `normPath`, neither naming a
 directory (ending in `/`, or with a last component `.` or `..`): `out.o/`
@@ -777,7 +785,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
     -- is it under another name (`app.d` a symbolic link to `app`) is not
     -- written, as for `depNamesLinkOutput`'s, so that a link or check
     -- that fails leaves it as it was.
-    if staged then objs := objs.push (o.output.getD "a.out")
+    if staged then objs := objs.push (stagedKeep (o.output.getD "a.out"))
     let mut linkArgs : Array String := #[]
     let mut n := 0
     for it in o.items do
@@ -958,6 +966,11 @@ not followed: its write goes ahead. A `dst` that is no link is written
 (an output `app -> app.d` is replaced by the link, as by GCC's, which
 writes `app.d`). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
+  -- A staged output (`stagedKeep`) that is a symbolic link keeps nothing.
+  let keep : Array String ← keep.filterMapM fun (k : String) => do
+    let some (n : String) := (k.dropPrefix? "\x00").map (·.toString) | return some k
+    let link ← try pure ((← System.FilePath.symlinkMetadata n).type == .symlink) catch _ => pure false
+    return if link then (none : Option String) else some n
   if keep.isEmpty then return false
   let lit (p : String) := if p == "-" then "./-" else p
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst] }

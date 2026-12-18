@@ -331,11 +331,13 @@ made before the build, which keeps the old executable, where GCC's holds
 the rule: a departure). A dangling symbolic link to the output not yet
 made is taken for it too, one link deep (ack 123): `app.d -> app`, its
 text read once and compared by directory (device and inode) and name. A
-longer chain of links (`app.d -> x -> app`) is not followed, and the
-dependency file is written through it, so a link that fails leaves it
-there: those are unprotected (#634). The other
-direction is not (an output `app` that is a symbolic link to `app.d`):
-`app.d` is written, as GCC's preprocessor writes it, and a link that
+longer chain of links to an `app` not yet made (`app.d -> x -> app`) is
+not followed, and the dependency file is written through it, so a link
+that fails leaves it there: those are unprotected (#634; with `app`
+existing, the chain is another name of it, and nothing is written). The other
+direction is not (an output `app` that is a symbolic link to `app.d`,
+whether `app.d` exists or not; `Driver.stagedKeep`): `app.d` is written,
+as GCC's preprocessor writes it, and a link that
 succeeds replaces the link `app`, as GCC's does (one that fails leaves
 the link `app` as it was, now resolving to the rule, where GCC's ld
 removes it, as for any staged link that fails). Assembly with
@@ -363,7 +365,8 @@ a lone `.S` unit's dependency file when that file is published by a copy
 (guarded: `-c`, which has objects to keep, a link that saves its objects,
 or a staged link; `-MD -Wa,--MD=app.d solo.S rec.o -o app` ends with the
 preprocessor's rule, where GCC's ends with the assembler's, a departure,
-#654): the copy replaces what assembler steps before it wrote there,
+#654): a copy that publishes (not one skipped as a kept file's) replaces
+what assembler steps before it wrote there,
 while a later step (another input's assembly, `tail.s` with
 `-Wa,-al=app.d`) can still write over it (the order is #663's). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
