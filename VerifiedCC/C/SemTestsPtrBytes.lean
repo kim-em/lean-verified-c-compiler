@@ -72,9 +72,11 @@ need the byte lemmas of the address encoding, out of this file's scope).
   `boundary_rel` on the operand values with empty footprints, and
   `boundary_rel_reads`, a positive witness with one supplied read of
   `p`'s slot per operand (#440). Two ambiguities that share exactly
-  one candidate, the upper of one and the lower of the other, live, with
-  distinct representatives and no recorded choice, are both in it, in
-  either order, and both record it (`sameObj_shared_amb`; a pair sharing
+  one candidate, the upper of one and the lower of the other, a live
+  object block, with distinct representatives and no recorded choice, are
+  both in it, in either order, and both record it (`sameObj_shared_amb`
+  for identity representatives; VerifiedCC/C/SemTestsPtrBytesRed.lean
+  `shared_rel`, `shared_sameObj_every` for linked aliases; a pair sharing
   it in the same position, or in one class, has no rule). With either raw operand of the same two
   candidates already committed, no rule applies
   (`sameObj_amb_committed_none`), and one past the other candidate (an
@@ -928,7 +930,8 @@ theorem boundary_load_every (n : Nat) (c : Nat → AByte)
     · exact absurd h₁ (by decide)
 
 /-- Two distinct ambiguities with the same candidates, neither with a
-recorded choice, the upper candidate live, are related only by a link at
+recorded choice, the upper candidate a live object block
+(`isLiveObject`), are related only by a link at
 equal offsets (`Mem.SameObj.ambLink`, `Mem.link`), and every result is
 that one. With both candidates live, as after normalisation, they are in
 one object at equal offsets under either common interpretation, so
@@ -965,8 +968,10 @@ theorem sameObj_amb_committed_none (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ 
 `.amb a b i` and the lower of `.amb b c j` (what two reconstructed loads
 of pointers to the start of `b` and one past its end give, for three
 adjacent live, exposed objects `a`, `b`, `c`; the statement takes the two
-values as given), are in `b`, at its start and one past its end, in
-either order, and both record `b`. -/
+values as given), with `i ≠ j`, every identifier its own representative,
+no recorded choice for either, and `b` a live object block, are in `b`,
+at its start and one past its end, in either order, and both record
+`b`. -/
 theorem sameObj_shared_amb (m : Mem) (a b c i j : Nat) (hac : a ≠ c) (hrep : ∀ k, m.ambRep k = k)
     (hij : i ≠ j) (hi : m.ambChoice i = none) (hj : m.ambChoice j = none) (hl : m.isLiveObject b) :
     (∃ m', Mem.SameObj m (.amb a b i) (.amb b c j) m' b 0 (m.blockSize b) ∧

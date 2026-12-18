@@ -11306,8 +11306,9 @@ environment, has no such refusal.
   `(b, c)`, both still ambiguous after `Mem.norm` (a raw pair whose
   other candidate has died normalises to a block pointer, which the block
   and ambiguity rules take when the normalised operands still admit a
-  common live candidate and no earlier choice picked the freed one; with
-  that candidate dead too, or chosen, no rule relates them, 6.2.4p2), need a zero-size block, which no program the intake accepts
+  common live candidate; the comparison has no step if that common
+  candidate is dead too, or if an earlier choice selected the dead
+  alternative, 6.2.4p2), need a zero-size block, which no program the intake accepts
   reaches, and have no rule. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined)* since #440 PR 2; the intake still refuses
