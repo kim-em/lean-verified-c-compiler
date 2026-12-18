@@ -497,8 +497,8 @@ A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.
 
-The *only-blocker demos* among the classics give every unblocker that
-has a `witness` (all but `unclassified`, below) such a program: small programs of our own (Apache-2.0), each written to be
+The *only-blocker demos* among the classics give every unblocker without
+a `no_demo` (all but `unclassified`, below) at least one such program: small programs of our own (Apache-2.0), each written to be
 refused for one unblocker alone (its `witness` in `programs.toml`, an
 unblocker id other than `unclassified`; its leading comment names it
 too), so that a change that removes its refusal can turn a row green whatever

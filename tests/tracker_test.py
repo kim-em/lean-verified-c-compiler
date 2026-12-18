@@ -351,6 +351,10 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
 ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
+alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
+with open(alone_bad_, "w") as f:
+    f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
+            '[[rule]]\ncode = ["slice.type"]\nunblocker = "unclassified"\nalso = true\nalone = true\n')
 check("classify_all: a quoted type naming two restricted features needs both unblockers",
       ca_("slice.type", ty_.format("pointer to double _Complex volatile")) == ["volatile", "complex"]
       and ca_("slice.type", ty_.format("pointer to long double _Complex")) == ["unsupported"]
@@ -396,6 +400,21 @@ check("classify_all: array shapes, floating and function types beside another fe
       == ["varargs-calls"]
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["varargs-defs"])
+# Codex #642 round 4: a GNU name with '$' is a name, not a type; a
+# refusal naming its own cause (alignment, size, provenance, a volatile
+# string destination) takes no other unblocker.
+check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
+      ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
+      == ["aggregates"]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'v$float'")) == ["aggregates"]
+      and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
+      and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
+      and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
+              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
+              "slice") == ["bounds"]
+      and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
+              "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
+      and raises(lambda: gen.load_unblockers(alone_bad_)))
 p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
              diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
                                file="a.c", line=1, col=1)])
@@ -440,6 +459,21 @@ check("reasons: the variadic definition's slice.function goes where the table se
                                                 col=5),
                                            dict(code="slice.abi", message=VD_.format("t"), file="a.c", line=3,
                                                 col=5)]), cru_)) == ["frontend"])
+# Codex #642 rounds 3 and 4: distinct primaries, so that skipping the
+# co-location is caught (the definition's slice.function moves to the
+# ABI category, a call's stays), and an `also` rule matching the
+# replaced primary is kept.
+cru2_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="definitions", also=False),
+         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=False),
+         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=True)]
+vr2_ = lambda *ds: {u_: sorted((d_["line"] for g_ in v_.values() for d_ in g_))
+                    for u_, v_ in gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                                                   diagnostics=[dict(code=c_, message=m_, file="a.c", line=l_, col=5)
+                                                                for c_, m_, l_ in ds]), cru2_).items()}
+check("reasons: in a custom table the co-located definition moves to the ABI category, a call stays, and an "
+      "also rule matching the replaced primary is kept",
+      vr2_(("slice.function", VF_.format("t"), 3), ("slice.abi", VD_.format("t"), 3),
+           ("slice.function", VF_.format("t"), 9)) == {"definitions": [3, 3], "calls": [3, 9]})
 # lean-c-frontend's own refusals, each in its named unblocker with its
 # issue there (ledger decision 76); any other code stays in the catch-all.
 fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "computed-goto"),

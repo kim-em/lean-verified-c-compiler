@@ -34,10 +34,14 @@
 #              (an `also` rule lists its codes exactly)
 #   match      optional regex (Python syntax), searched in the message
 #   quoted     optional regex, searched in each quoted part of the message
-#              ('pointer to const char'), not in the text around them
+#              that can be a type ('pointer to const char'; not a lone
+#              name, such as 'cache$__int128'), not in the text around them
 #   unblocker  the [[unblocker]] id
 #   also       optional, true: an additional unblocker, not a candidate
 #              for the first match (below)
+#   alone      optional, true, on a rule without `also`: a refusal that
+#              names its own cause (an alignment, a size, provenance), whose
+#              first match takes no `also` unblocker beside it
 # The first rule without `also` whose code, match and quoted fit wins, so
 # specific rules come before the catch-all of their code. Every `also` rule
 # that fits adds its unblocker as well: a diagnostic whose quoted type
@@ -484,7 +488,9 @@ unblocker = "fn-ptr"
 also = true
 
 # An array of arrays or a pointer to an array, whatever its element: the
-# intake takes only one-dimensional arrays.
+# intake takes only one-dimensional arrays. (A one-dimensional array's
+# printed type names no length, so a zero-length or incomplete array of a
+# restricted element is credited to that element alone: #666.)
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 quoted = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
@@ -591,16 +597,19 @@ unblocker = "provenance"
 code = "slice.conv"
 match = "until subobject provenance"
 unblocker = "provenance"
+alone = true
 
 [[rule]]
 code = "slice.conv"
 match = "to a pointee the intake's size check takes as larger"
 unblocker = "bounds"
+alone = true
 
 [[rule]]
 code = "slice.conv"
 match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
+alone = true
 
 [[rule]]
 code = "slice.conv"
@@ -746,6 +755,13 @@ unblocker = "aggregates"
 code = "slice.init"
 match = "flexible array member elements"
 unblocker = "flexible-init"
+alone = true
+
+[[rule]]
+code = "slice.init"
+match = "a volatile array, or one inside a volatile object"
+unblocker = "volatile"
+alone = true
 
 [[rule]]
 code = "slice.init"
@@ -756,11 +772,6 @@ unblocker = "attributes"
 code = "slice.init"
 match = "floating"
 unblocker = "floats"
-
-[[rule]]
-code = "slice.init"
-match = "a volatile array, or one inside a volatile object"
-unblocker = "volatile"
 
 [[rule]]
 code = "slice.init"

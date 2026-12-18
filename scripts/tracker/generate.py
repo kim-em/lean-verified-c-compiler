@@ -55,6 +55,9 @@ C_KEYWORDS = frozenset("""auto break case char const continue default do double 
 goto if inline int long register restrict return short signed sizeof static struct switch typedef union
 unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
 _Static_assert _Thread_local""".split())
+# The keywords a type the intake prints can be alone: C's, and GNU C's
+# __int128.
+TYPE_WORDS = C_KEYWORDS | {"__int128"}
 
 
 def esc(x):
@@ -104,6 +107,8 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
         if "also" in r and r["also"] is not True:
             raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
+        if "alone" in r and (r["alone"] is not True or r.get("also")):
+            raise DataError(f"{path}: rule for {r.get('code')!r}: alone must be true, on a rule without also")
         code = r.get("code")
         codes = code if isinstance(code, list) else [code]
         if not codes or not all(isinstance(c, str) and c for c in codes):
@@ -112,7 +117,8 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
         rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
                           quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
-                          unblocker=r["unblocker"], also=r.get("also") is True))
+                          unblocker=r["unblocker"], also=r.get("also") is True,
+                          alone=r.get("alone") is True))
     if "unclassified" not in ubs:
         raise DataError(f"{path}: no 'unclassified' unblocker")
     return ubs, rules
@@ -129,26 +135,40 @@ def fits(r, code, message):
         return False
     if r["match"] is not None and not r["match"].search(message):
         return False
-    return r["quoted"] is None or any(r["quoted"].search(q) for q in QUOTED.findall(message))
+    return r["quoted"] is None or any(r["quoted"].search(q) for q in type_parts(message))
+
+
+def type_parts(message):
+    """The quoted parts of MESSAGE that can be types: not a lone name (an
+    identifier, GNU `$` included, that is not a keyword), whose letters
+    could otherwise read as a type's ('cache$__int128')."""
+    return [q for q in QUOTED.findall(message)
+            if not (re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$.]*", q) and q not in TYPE_WORDS)]
+
+
+def first_rule(code, message, rules):
+    """The first rule without `also` that fits the diagnostic, or None."""
+    if not code:
+        return None
+    return next((r for r in rules if not r.get("also") and fits(r, code, message)), None)
 
 
 def classify(code, message, rules):
     """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that
     fits, of those without `also`."""
-    if not code:
-        return "unclassified"
-    for r in rules:
-        if not r.get("also") and fits(r, code, message):
-            return r["unblocker"]
-    return "unclassified"
+    r = first_rule(code, message, rules)
+    return r["unblocker"] if r else "unclassified"
 
 
-def classify_all(code, message, rules):
+def classify_all(code, message, rules, primary=None):
     """The unblocker ids of the diagnostic CODE/MESSAGE: its first match
-    (classify), then each other unblocker an `also` rule that fits adds,
-    in table order."""
-    out = [classify(code, message, rules)]
-    if code:
+    (classify; or PRIMARY, when the caller has chosen it), then each other
+    unblocker an `also` rule that fits adds, in table order. A first match
+    whose rule is marked `alone` (a refusal naming its own cause) takes no
+    others."""
+    r0 = first_rule(code, message, rules)
+    out = [primary if primary is not None else r0["unblocker"] if r0 else "unclassified"]
+    if code and not (r0 and r0.get("alone")):
         for r in rules:
             if r.get("also") and r["unblocker"] not in out and fits(r, code, message):
                 out.append(r["unblocker"])
@@ -528,7 +548,7 @@ def reasons(p, rules):
         m = VARIADIC_FN.match(d.get("message", "")) if d.get("code") == "slice.function" else None
         key = (d.get("file"), d.get("line"), d.get("col"), m.group(1)) if m else None
         if key in defs:
-            us = [defs[key]] + [u for u in us[1:] if u != defs[key]]
+            us = classify_all(d.get("code"), d.get("message", ""), rules, primary=defs[key])
         for u in us:
             out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
     if program_status(p) != "refused":
