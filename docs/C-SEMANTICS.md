@@ -7162,7 +7162,8 @@ contains a thread start or the end of the main thread.
 The units are open from the start (PLAN.md, *Open semantics*). While the
 environment has control (`State.wait`), it may:
 
-* return from the innermost pending external call (`extRet v ops`);
+* return from the pending external call at the head of the waiting
+  stack (`extRet v ops`);
 * call any function shared with it (`callIn fa args ops`), by its
   address `fa`, as the ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
@@ -7182,7 +7183,8 @@ environment has control (`State.wait`), it may:
   theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
-* compute silently during an external call, for a while or for ever
+* compute silently during an external call at the head of the waiting
+  stack, for a while or for ever
   (`envIdle`), so that a call that never returns is a divergence,
   whatever the call's contract says (`exit_idle_stays`). Computing for
   a while before responding breaks no contract; computing for ever where
@@ -7193,7 +7195,8 @@ environment has control (`State.wait`), it may:
   review). Its behaviour is the silent divergence `Beh.diverge tr`,
   which permits only a target that diverges silently after the same
   trace (`forbidden_idle_immediate_return`, `exit_contract_no_idle`);
-* make operations during an external call and keep control
+* make operations during an external call at the head of the waiting
+  stack and keep control
   (`envStep ops`, an event; the call stays pending), as the call's
   contract allows: a function that writes a byte and then computes for
   ever has the byte in its trace before it diverges
@@ -7206,9 +7209,13 @@ own responses take the place of the successful `extRet`, `envIdle` and
 `envStep`: it ends (`asmRet`), makes operations (`asmStep`), computes
 silently (`asmIdle`) or traps (`asmTrap`), and a callback, `exit` or
 `abort` is checked against the block's contract and permissions
-(*Inline assembly*). An `extRet` or `envStep` there is a violation
-(`EnvViolation`), as an `asmRet` or `asmStep` is with an external call
-at the head (`AsmViolation`).
+(*Inline assembly*). An `extRet` or `envStep` there is no response to
+a call: of the applicable shapes (an `extRet` result not `unread`) and
+with operations permitted or bad, it is a violation (`EnvViolation`),
+and one whose read disagrees with memory before any violation has no
+step; likewise an `asmRet` or `asmStep` with an external call or
+nothing at the head (`AsmViolation`; an `asmRet` with an `unread`
+output has none either).
 
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
@@ -7327,8 +7334,11 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
-  call returns `none`. For a return with no pending call, see `RetShape`,
-  `EnvViolation` and `EnvRespOK`.
+  call returns `none`. For a return with no pending external call at the
+  head of the waiting stack (nothing pending, or an `asm` block there,
+  even one above a suspended external call, where `extRet none []` for
+  an `int` call passes the shape check and is a violation), see
+  `RetShape`, `EnvViolation` and `EnvRespOK`.
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
@@ -7702,9 +7712,12 @@ block), the environment's responses
 `EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
 the responses during a call are against the call's `allowed` and those
 during a block against the block's: a response
-it forbids is the environment's contract violation (`Step.envBad`, to
-`envWrong`, so `Beh.envBad`), never undefined behaviour of the units and
-never a stuck state. The default allows everything, so `EnvSpec.any` is
+it forbids is the environment's contract violation (`Step.envBad`, or
+`Step.asmBad` for a block's own `asmStep` or `asmRet`, to `envWrong`, so
+`Beh.envBad`), never undefined behaviour of the units, when its shapes
+apply and its operations are permitted or bad; one whose read disagrees
+with memory before any violation has no step (`EnvViolation`,
+`AsmViolation`). The default allows everything, so `EnvSpec.any` is
 unchanged. So an exported `int f(int x) { return 1 / x; }` is safe in an
 environment whose top-level caller never passes `0`
 (`SemTestsR5.toplevel_zero_envBad`: the call `f(0)` steps only to
@@ -10840,7 +10853,8 @@ justified*):
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
    (`callIn fa args ops`), `exit` or `abort` (during a C `asm` block,
-   with input and output only, `asmRespOK`); during an external call
+   with input and output only, and a call in only from a block with
+   `asmMemory`, `asmRespOK`); during an external call
    also `envStep` and `extRet`; in the source, during a pending C `asm`
    block, also its assembly responses `asmStep` and `asmRet`, which
    carry its memory operations. With nothing pending
@@ -10878,7 +10892,8 @@ justified*):
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`, I/O only during an `asm` block; with an
+   call in, `exit` or `abort`, I/O only during an `asm` block, and a call
+   in then only from one with `asmMemory`; with an
    external call pending, `envStep` or `extRet`; with an `asm` block
    pending, its `asmStep` or `asmRet`);
    successful top-level activity that no such event follows is in no
@@ -11046,8 +11061,9 @@ justified*):
    checklist covers indirect effects too: a helper that touches only the
    foreign component's private state is still observable, and must be
    announced, if that state decides any response the units see (whether
-   or when a pending external call returns, the value it returns, the
-   operations before it, whether it calls back into the units) or the
+   or when a pending external call returns or a pending `asm` block
+   ends, the value or outputs it returns, the operations before it,
+   whether it calls back into the units) or the
    termination of the process. TODO (concurrency milestone): threads, with their own instances
    (`TlsInstance`, `Linked.resolveIn`, `TlsExit`).
 

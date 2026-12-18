@@ -80,7 +80,9 @@ inductive Event where
   | extCall (f : String) (args : List AbiVal)
   /-- The pending external call at the head of the waiting stack
   returns, after the environment's operations `ops` (with an `asm` block
-  at the head, an `extRet` is no return: `EnvViolation`). -/
+  at the head, an `extRet` is no return: it is a violation when its
+  operations are permitted or bad, and otherwise no step,
+  `EnvViolation`). -/
   | extRet (v : Option AbiVal) (ops : List EnvOp)
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
@@ -94,13 +96,14 @@ inductive Event where
   | retOut (v : Option AbiVal) (mem : Snapshot)
   /-- The process terminates with status `status`, after the operations
   `ops`, as the contract of the head of the waiting stack (an external
-  call or an `asm` block) or, with nothing pending, the top-level
-  caller's allows (`Step.exit`, `ContractOK`). One case is the
-  environment ending an `exit` call (C11 7.22.4.4), including the one
-  that returning from `main` is (5.1.2.2.3, `closedLTS`), after the exit
-  processing its contract specifies, whose operations are then the
-  output of flushing the streams (7.22.4.4p4) and the reads of the
-  buffers it flushes. -/
+  call or an `asm` block, which also limits `ops` to input and output,
+  `asmRespOK`) or, with nothing pending, the top-level caller's allows
+  (`Step.exit`, `ContractOK`). One case is the environment ending an
+  `exit` call (C11 7.22.4.4), including the one that returning from the
+  initial call of `main` is (5.1.2.2.3, `closedLTS`), after the exit
+  processing its contract specifies, whose operations then include, for
+  example, the output of flushing the streams (7.22.4.4p4) and the reads
+  of the buffers it flushes. -/
   | exit (status : BitVec 32) (ops : List EnvOp)
   /-- The process terminates abnormally (`abort`, C11 7.22.4.1), after
   `ops` (whether streams are flushed is implementation-defined,
@@ -108,8 +111,9 @@ inductive Event where
   | abort (ops : List EnvOp)
   /-- During the pending external call at the head of the waiting stack,
   the environment makes the operations `ops` and keeps control: the call
-  is still pending (with an `asm` block at the head, an `envStep` is a
-  violation, `EnvViolation`; a block's are `asmStep`). So
+  is still pending (with an `asm` block at the head, an `envStep` is no
+  step of a call: a violation when its operations are permitted or bad,
+  and otherwise no step, `EnvViolation`; a block's are `asmStep`). So
   a function that writes a byte and then computes for ever has the
   byte in its trace (`Step.envStep`, then `Step.envIdle`). -/
   | envStep (ops : List EnvOp)
@@ -484,7 +488,9 @@ structure EnvSpec where
   `abort`. As `Contract.allowed` for the responses during an external
   call and `AsmContract.allowed` for those during an `asm` block, a
   response it forbids is a contract violation of the environment
-  (`Beh.envBad`), not undefined behaviour: so an exported
+  (`Beh.envBad`), not undefined behaviour, when its operations are
+  permitted or bad (one whose read disagrees with memory before any
+  violation has no step: `EnvViolation`, `AsmViolation`): so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
   top-level caller never passes `0` (`C.ContractOK`). Any response, by
   default. -/

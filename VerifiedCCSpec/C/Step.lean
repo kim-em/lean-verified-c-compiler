@@ -38,11 +38,13 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
   `DefCovered`), and read, write, allocate and free memory as `EnvOps`
   allows (in a block's own responses, as its permissions allow,
   `Mem.AsmOps`); external contracts (`EnvSpec`) restrict its responses
-  to each external call and each `asm` block. Breaking a contract leads
-  to `envWrong` (`Sem.Beh.envBad`), not to undefined behaviour, for a
-  response whose operations are possible: one whose read disagrees with
-  memory before any violation has no step (`EnvViolation`,
-  `AsmViolation`).
+  to each external call and each `asm` block, and the top-level
+  caller's contract (`EnvSpec.topLevel`) its responses with nothing
+  pending. Breaking a contract leads to `envWrong` (`Sem.Beh.envBad`),
+  not to undefined behaviour, for a response of the applicable shapes
+  (`RetShape`, `CallInShape`; no `unread` output of a block) whose
+  operations are permitted or bad: one whose read disagrees with memory
+  before any violation has no step (`EnvViolation`, `AsmViolation`).
 -/
 
 namespace VerifiedCC.C
@@ -1131,9 +1133,10 @@ type: none for `void`, otherwise a value of the type's shape
 are always readable, and for the others (an aggregate result, which SysV
 may return through memory the caller provides) `unread` is excluded
 because it is reserved for a call in's arguments. Any other
-result fits when no call is at the head (nothing pending, or an `asm`
-block): such a return is a violation
-whatever it carries. -/
+result passes the shape check when no call is at the head (nothing
+pending, or an `asm` block): such a return is a violation whatever it
+carries, when its operations are permitted or bad (`EnvViolation`
+classifies them; one whose read disagrees with memory has no step). -/
 def RetShape : List Frame → Option AbiVal → Prop
   | _, some (.unread ..) => False
   | .pending _ _ _ rt _ _ _ a :: _, r =>
@@ -1145,7 +1148,8 @@ def RetShape : List Frame → Option AbiVal → Prop
 
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
-response is not (no pending call to return from, the contract forbids
+response is not (no pending external call at the head of the stack to
+return from, an `asm` block or nothing being there, the contract forbids
 it, an ill-formed value, no such function to call). A call in's target
 and shapes are judged in the memory after its operations, whose reads
 may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
@@ -1169,7 +1173,8 @@ operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
 `envBad` trace (docs/C-SEMANTICS.md, *The environment*). An `envStep`
-needs a pending call, which stays pending. -/
+needs a pending external call at the head of the stack, which stays
+pending; with an `asm` block or nothing at the head it is a violation. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
