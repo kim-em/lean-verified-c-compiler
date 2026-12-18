@@ -248,8 +248,8 @@ theorem Rest.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {a : Mx.Act} {ρ
     · rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
     · refine Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
         (fun y hy => hM y (hy.above hr.frameOK hb)) (fun r hr' _ => hρ r hr'))
-  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
-    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hfr hbo
       (Pend.congr hV hp (fun y hy => hM y (by rw [← hout] at hy; omega)))
     rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
 
@@ -380,14 +380,14 @@ theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitV
     {ctl : List Open.Ctl} (r : Mx.Regs) (h : Rest E M a ρ stk ctl) : Rest E M { a with regs := r } ρ stk ctl := by
   cases h with
   | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
-  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+  | env hok hra hni hsv hsp hout hfr hbo hp => exact .env hok hra hni hsv hsp hout hfr hbo hp
 
 theorem Rest.withRegsHeap {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (h : Rest E M a ρ stk ctl) :
     Rest E M { a with regs := r, heap := hp } ρ stk ctl := by
   cases h with
   | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
-  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+  | env hok hra hni hsv hsp hout hfr hbo hp => exact .env hok hra hni hsv hsp hout hfr hbo hp
 
 theorem not_mem_scratchRegs_of_allocatable {r : Reg64} (h : r ∈ allocatable) : r ∉ scratchRegs := by
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at h

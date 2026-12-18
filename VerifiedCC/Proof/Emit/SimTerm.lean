@@ -263,7 +263,7 @@ theorem Rest.envForeign {E : ECtx} {M : DataMem} :
     ∀ {a : Mx.Act} {ρc : Reg64 → BitVec 64} {stk : List Mx.Frame} {ctl : List Open.Ctl},
       Rest E M a ρc stk ctl → EnvForeign E.I ctl
   | _, _, _, _, .internal _ _ _ _ _ _ hr => Rest.envForeign hr
-  | _, _, _, _, .env _ _ _ _ _ _ _ hfr _ _ => fun _ _ _ he => by cases he; exact hfr
+  | _, _, _, _, .env _ _ _ _ _ _ hfr _ _ => fun _ _ _ he => by cases he; exact hfr
 
 theorem allI_flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ l, AllI (f x)) : AllI (l.flatMap f) := by
   unfold AllI; intro d hd

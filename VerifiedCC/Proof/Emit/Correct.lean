@@ -414,12 +414,6 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Option
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 
-/-- The function's result has width `w` (`none`: `void`), and every
-return with a value returns one of width `w`. -/
-def RetW (a : Mx.Act) (w : Option Nat) : Prop :=
-  w = a.fn.sig.ret.map (fun t => (Mx.width t).n) ∧
-    ∀ l b w' r, a.fn.block l = some b → b.term = .ret (some (w', r)) → w = some w'.n
-
 mutual
 /-- Below the activation `a`, whose caller sees the registers `ρc`: its
 frame's return address, and its caller (an internal call: the caller's
@@ -434,10 +428,10 @@ inductive Rest (E : ECtx) (M : DataMem) :
       CallSite c l k ret is t → ra = contAddr E c l k → a.base = Bridge.Flat.frameBase c.sp →
       ActHomes E c ρc M → Rest E M c (callerView E c ρc M) stk ctl →
       Rest E M a ρc (.internal c ret is t :: stk) ctl
-  | env {a ρc stk ctl sv ra w} :
+  | env {a ρc stk ctl sv ra} :
       FrameOK E a → load64 M (a.base - 8) = some ra →
       (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      SavedAgree sv ρc → sv.rsp.toNat = a.base → a.outSP = Open.bound E.I ctl → RetW a w →
+      SavedAgree sv ρc → sv.rsp.toNat = a.base → a.outSP = Open.bound E.I ctl →
       Open.ForeignRet E.I ra → a.base ≤ a.outSP →
       Pend E M stk ctl →
       Rest E M a ρc stk (.env sv ra :: ctl)
