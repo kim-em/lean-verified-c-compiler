@@ -261,7 +261,7 @@ theorem chk_proj :
         .extCall "__snprintf_chk" [a64 1, a64 2, a32 0, a64 4, a64 5], .extRet none []] =
       [.extCall "memcpy" [a64 1, a64 2, a64 3], .extCall "f" [a64 5], .extCall "snprintf" [a64 1, a64 2, a64 5],
         .extRet none []] := by
-  decide
+  rfl
 
 /-- `__memcpy_chk(d, s, 8, 4)`: the destination would overflow, so the
 call is defined whatever `memcpy` requires, and its only response is
@@ -288,7 +288,7 @@ theorem chk_call_aborts (L : Linked) (E : EnvSpec) (log hist : List Event) (c : 
       ∀ r ops s', Step L E log s (some (.extRet r ops)) s' → s' = .envWrong := by
   refine ⟨.abort (by simp [ContractOK, hE, Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]) .nil, ?_⟩
   intro r ops s' h
-  cases h <;> first | rfl | (simp_all [Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]; done)
+  cases h <;> first | rfl | (simp_all [ContractOK, Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]; done)
 
 /-- `__memcpy_chk(d, s, 4, 4)`: the copy fits, so it may not abort unless
 `memcpy` may; it behaves as `memcpy` does. -/

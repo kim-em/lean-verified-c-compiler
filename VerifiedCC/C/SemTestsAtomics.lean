@@ -2105,15 +2105,12 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     | exact h5 ‹_›
     | exact h6 ‹_› ‹_›
 
-/-- `({ char big[2^47]; })`, whose object cannot be placed
-(`SemTestsCompLit.stmt_expr_alloc_ub`). -/
+/-- A synthetic statement expression of type `int` declaring `char
+big[1UL << 47]` (see `SemTestsCompLit.stmt_expr_alloc_ub`). -/
 def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
 
-/-- **Nor of a statement expression whose objects cannot be placed**
-(`Step.stmtExprUB`): in `x++ + ({ char big[2^47]; })` with `x++`'s store
-pending, the statement expression, which cannot start, does not make
-the expression undefined until the store is made; nothing else does
-either. -/
+/-- **Nor of a statement expression whose objects cannot be placed**:
+see `Step.stmtExprUB`. -/
 theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (m : Mem)
     (hm : ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true) :
     ¬ Step SemTestsCompLit.LS E log (.expr (.op plusNode intTy [.pend stInc (.val v []), .src bigSE]) .discard k
@@ -2313,10 +2310,10 @@ theorem smallAt_consistent (m : Mem) (h : SmallAt m) : Mem.Consistent m (fun b =
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
     have hb8 : (b : Nat) < 8 := h₁
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, ?_⟩
-    · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
-        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    refine Block.placed_of_le (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)))
+      ((fun x : Nat => show 0 < 16 * (x + 1) by omega) b)
+      ((fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
+        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂) ?_
     · intro a ha; rcases h₄ with h₄ | h₄ <;> rw [h₄] at ha <;> cases ha; rfl
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
@@ -2448,9 +2445,10 @@ def actK : Act :=
   Act.start 0 { fd "k" .external .external (some gMainBody) with type := .mk aIntTy [] false true } gMainBody
 
 theorem retOut_atomic (log : List Event) :
-    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)))) (.wait [] Mem.empty) :=
+    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty) :=
   .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
 /-- An atomic floating type is floating (`isFltTy`), and an `_Atomic
 double` argument is read as a `double` one is, from an SSE value
@@ -2529,7 +2527,7 @@ theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2548,7 +2546,7 @@ theorem knr_atomic_bool_bind_atomic_incoming (u : Nat) (d : FunctionDecl) (body 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2568,7 +2566,7 @@ theorem knr_atomic_float_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody)
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ rfl rfl
     (by vdecide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩

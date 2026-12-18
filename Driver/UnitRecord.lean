@@ -21,12 +21,13 @@ checks a separate link by recompiling each recorded unit
 The record is the `--c-unit` data of the unit (`Record`): the source path
 as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
-frontend takes, `Driver.frontendOptions`), the PIE level, the
-optimisation level, the include-path variables (`CPATH`,
+frontend takes, `Driver.frontendOptions`), the code model (the PIE and
+PIC levels), the optimisation level, the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
-canonical path, directory, tag, hash, `-std=`, `-w`, PIE level and
+canonical path, directory, tag, hash, `-std=`, `-w`, the code-model
+word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`) and the
 optimisation level, then `CPATH` and `C_INCLUDE_PATH`, then the count
 of the preprocessor arguments (a decimal) and the arguments, each field
 NUL-terminated. The hash is a mandatory
@@ -77,6 +78,12 @@ structure Record where
   2), resolved from the flags and the host gcc's default then, which the
   replay predefines again (#187's first review). -/
   pie : Nat := 0
+  /-- The compile's PIC-only level (`Options.picLevel`: 0, or 1 for
+  `-fpic` and 2 for `-fPIC`, which come with PIE level 0; when nonzero it
+  seeds `__pic__` and `__PIC__` as it, at 0 the PIE level alone decides
+  the macros), replayed with it: the code-model kind beside the
+  level (docs/design/CODE-MODELS.md, section 10, PR 6). -/
+  pic : Nat := 0
   /-- The optimisation level the unit was compiled at
   (`Codegen.optLevel`), which the replay compiles at again: a unit
   replayed at another level can emit other code (docs/design/OPT.md,
@@ -101,11 +108,26 @@ def hex16 (n : UInt64) : String :=
   let d := Nat.toDigits 16 n.toNat
   String.ofList (List.replicate (16 - d.length) '0' ++ d)
 
+/-- The code-model field of a descriptor: the PIE level (`0`, `1` or
+`2`), or `pic1` or `pic2` for a PIC level without PIE. A pair that is
+not one of those five (both levels nonzero, or a level above 2) gets a
+word `codeModelOfWord` refuses, so that it cannot be read back as
+another. -/
+def codeModelWord (pie pic : Nat) : String :=
+  if pic == 0 then toString pie else if pie == 0 then s!"pic{pic}" else s!"{pie}+pic{pic}"
+
+/-- The PIE and PIC levels of a descriptor's code-model field
+(`codeModelWord`), or none if it is not one. -/
+def codeModelOfWord : String → Option (Nat × Nat)
+  | "0" => some (0, 0) | "1" => some (1, 0) | "2" => some (2, 0)
+  | "pic1" => some (0, 1) | "pic2" => some (0, 2)
+  | _ => none
+
 /-- The record's descriptor: its fields, each followed by a NUL byte (no
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    toString r.pie, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    codeModelWord r.pie r.pic, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -123,8 +145,8 @@ def decode (s : String) : Except String Record := do
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
-    let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
-      | throw "a unit record whose PIE level is not 0, 1 or 2"
+    let some (pie, pic) := codeModelOfWord pie
+      | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
     let some level := optLevelOfName? level
       | throw "a unit record whose optimisation level is not one lean-cc accepts"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
@@ -134,7 +156,7 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, level, cppArgs := args, cpath, cIncludePath }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/

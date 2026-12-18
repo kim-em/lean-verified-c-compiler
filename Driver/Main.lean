@@ -110,8 +110,10 @@ structure Compiled where
   record's, `CUnit.replayDriverOptions`). No default: every unit says. -/
   profile : VerifiedCC.C.Profile
   /-- The effective PIE level it was compiled at (`Options.pieLevel`, or
-  its unit record's); its code model is `CUnit.codeModelOf` of it. -/
+  its unit record's), and its PIC level (`Options.picLevel`, or the
+  record's); its code model is `CUnit.codeModelOf` of the two. -/
   pie : Nat
+  pic : Nat
   /-- The optimisation level it was compiled at (`Codegen.optLevel`, or
   the unit record's, `Record.level`, for a replayed unit): no default, so
   that every construction names it. -/
@@ -145,13 +147,13 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile o.pieLevel settings.optLevel p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) settings.optLevel p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile, pie := o.pieLevel,
+                             asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel,
                              optLevel := settings.optLevel })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
@@ -399,9 +401,9 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie,
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
                                    optLevel := u.optLevel },
-    tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
+    tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
     | .ok text => pure text
@@ -663,7 +665,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             unless same do
               die (CUnit.staleMessage out d)
             -- Recompiled under its record's profile and level, as `compileRecorded` does.
-            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie,
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only

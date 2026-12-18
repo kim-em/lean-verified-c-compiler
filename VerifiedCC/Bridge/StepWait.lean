@@ -699,7 +699,7 @@ theorem badOps_head {A : Nat → Prop} {m : Mem} {op : EnvOp} {ops : List EnvOp}
   | writeBad h => exact .writeBad h
   | write _ _ h => cases h
   | allocBad h => exact .allocBad h
-  | alloc _ _ _ _ h => cases h
+  | alloc _ _ _ _ _ h => cases h
   | freeBad h => exact .freeBad h
   | free _ _ _ _ h => cases h
   | output h => cases h
@@ -712,7 +712,7 @@ theorem badOps_step {A : Nat → Prop} {m m₁ : Mem} {op : EnvOp} {ops : List E
   cases h with
   | read hok h => cases h; exact .read hok hb
   | write he hw h => cases h; exact .write he hw hb
-  | alloc hn hnA hblk hva h => cases h; exact .alloc hn hnA hblk hva hb
+  | alloc hn hnA hblk hva hk h => cases h; exact .alloc hn hnA hblk hva hk hb
   | free hb' hal hown hadd h => cases h; exact .free hb' hal hown hadd hb
   | output h => cases h; exact .output hb
   | input h => cases h; exact .input hb

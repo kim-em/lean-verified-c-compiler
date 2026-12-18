@@ -337,7 +337,7 @@ theorem item_ret_missing (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Na
   refine .inr ⟨a.regs, m, [], by rw [hB.code]; simp [stut, selRest_nil, selTerm_retNone], by simp [stut, selTerm_retNone]; rfl, ?_, ?_⟩
   · cases stk with
     | nil => exact ⟨_, _, Step.retOutMissing (y := 0) (m' := m) (fun _ _ _ _ _ h => by cases h) hat
-        fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+        (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)⟩
     | cons fr stk' =>
       cases fr with
       | internal c ret is t =>
@@ -345,7 +345,7 @@ theorem item_ret_missing (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Na
         exact ⟨_, _, Step.retInt (m' := m) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) hρ⟩
       | pending c ret is t =>
         exact ⟨_, _, Step.retOutMissing (y := 0) (m' := m) (fun _ _ _ _ _ h => by cases h) hat
-          fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+          (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)⟩
   · intro l' t' hs
     cases hs with
     | @retInt _ _ _ _ cc _ _ _ _ _ hfm' hρ =>
@@ -361,14 +361,15 @@ theorem item_ret_missing (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Na
           exact { code := rfl, term := rfl, act := hc.updateH hregs hB.act.heap, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | retOut _ hv _ => rw [hv rfl] at hat; cases hat
-    | @retOutMissing _ t₂ y _ _ m2 hni ht₂ hfm' =>
+    | @retOutMissing _ t₂ y _ _ m2 _ hni ht₂ hfm' hsn =>
       rw [hat] at ht₂; cases ht₂
       have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
       have hcs : a.outSP = fa.callerSp := hB.out hnot
       obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
       refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
       · rw [missing_abi _ ((fn_facts hgs hB.act.mem).2.ret_fltFree ht)]
-        exact Plus.single' (l := some _) (Cfg.FStep.retOutMissing hnot ht (hfm hfm'))
+        exact Plus.single' (l := some _) (Cfg.FStep.retOutMissing hnot ht (hfm hfm')
+          (by rw [Cfg.SnapAt, ← hB.srel.reserved, ← hcs]; exact hsn))
       · rw [← hcs]
         exact R.rs <| R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hB.act.heap
 
@@ -400,7 +401,7 @@ theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : 
   refine .inr ⟨ρs, m, [], by rw [hB.code]; simp [stut, selRest_nil], by simpa [stut] using he, ?_, ?_⟩
   · cases stk with
     | nil => exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) hvoid
-        fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+        (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)⟩
     | cons fr stk' =>
       cases fr with
       | internal c ret is t =>
@@ -408,7 +409,7 @@ theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : 
         exact ⟨_, _, Step.retInt (m' := m) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) hρ⟩
       | pending c ret is t =>
         exact ⟨_, _, Step.retOut (m' := m) (fun _ _ _ _ _ h => by cases h) hvoid
-          fun _ => ⟨fun _ => rfl, fun _ => rfl⟩⟩
+          (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)⟩
   · intro l' t' hs
     cases hs with
     | @retInt _ _ _ _ cc _ _ _ _ _ hfm' hρ =>
@@ -426,12 +427,13 @@ theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : 
           exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | retOutMissing _ ht _ => rw [hvoid rfl] at ht; cases ht
-    | @retOut _ _ _ _ m2 hni _ hfm' =>
+    | @retOut _ _ _ _ m2 _ hni _ hfm' hsn =>
       have hnot : Cfg.NotInternal fstk := hB.srel.notInt.mp hni
       have hcs : a.outSP = fa.callerSp := hB.out hnot
       obtain ⟨hnest, htop⟩ := hB.ainv.2 hni
       refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
-      · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm'))
+      · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm')
+          (by rw [Cfg.SnapAt, ← hB.srel.reserved, ← hcs]; exact hsn))
       · rw [← hcs]
         exact R.rs <| R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
 

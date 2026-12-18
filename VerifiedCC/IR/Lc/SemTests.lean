@@ -428,7 +428,7 @@ theorem lc_ptrAdd_member_at_size :
 /-- Every consistent placement puts block 0 of `memArr` at a multiple of
 4. -/
 theorem memArr_aligned (o : Nat) (h : 4 ∣ o) : Mem.Aligned memArr (.blk 0 o) 4 := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   have := (hc.1 0 arr (by simp [memArr])).1
   simp only [arr] at this
   simp only [Mem.locOf]
@@ -448,7 +448,7 @@ theorem lc_store_load :
   have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
     simp [memArr', Mem.update]
   have hal : Mem.Aligned memArr' (.blk 0 4) 4 := by
-    intro pl hc
+    intro pl ⟨hc, _⟩
     have := (hc.1 0 _ hb).1
     simp only [Mem.setBytes, arr] at this
     simp only [Mem.locOf]
@@ -473,7 +473,7 @@ theorem lc_init_const :
       (memRO.update 0 (Mem.setBytes arrRO 4 ((bytesOfInt 4 7).map .int))) ∧
     ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memRO ρ' m' := by
   have hal : Mem.Aligned memRO (.blk 0 4) 4 := by
-    intro pl hc
+    intro pl ⟨hc, _⟩
     have := (hc.1 0 arrRO (by simp [memRO])).1
     simp only [arrRO, arr] at this
     simp only [Mem.locOf]
@@ -659,7 +659,7 @@ theorem memObj_consistent (a : Nat) (h₁ : a % 4 = 0) (h₂ : 0 < a) (h₃ : a 
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [memObj] at hc⟩
   · by_cases h : b = 0
     · subst h; simp only [memObj, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact ⟨h₁, h₂, h₃, by simp [obj]⟩
+      exact Block.placed_of_le h₁ h₂ h₃ (by simp [obj])
     · simp [memObj, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
@@ -681,7 +681,11 @@ theorem lc_ptrToInt_high_placement_ub :
     have hp := hall _ _ (.blk (b := 0) (off := 0) (a := 4294967296) rfl (by decide)
       (.mk (.fresh rfl rfl rfl ⟨by decide, by decide, by decide,
         fun b' _ _ hne hb _ _ => by simp [memObj, hne] at hb,
-        ⟨_, memObj_consistent 4294967296 (by decide) (by decide) (by decide), rfl⟩⟩) rfl))
+        ⟨_, Mem.placement_of_bounded (memObj_consistent 4294967296 (by decide) (by decide) (by decide))
+          (fun b _ hb => by
+            simp only [memObj] at hb; split at hb
+            · cases hb; simp [obj, Mem.addrBound]
+            · cases hb), rfl⟩⟩) rfl))
     exact absurd hp (by decide)
 
 /-- `(int)p` for `p` pointing to an object placed at 8 converts to 8. -/

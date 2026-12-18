@@ -371,6 +371,12 @@ def recordEv : List Frame → Event → List Frame
   | .asm info ins hist rs ds k a :: stk, ev => .asm info ins (hist ++ [ev]) rs ds k a :: stk
   | [], _ => []
 
+/-- The environment's operations of the responses `Step.envPlaceUB` can
+take (issue #309). -/
+def envRespOps : Event → Option (List EnvOp)
+  | .extRet _ ops | .callIn _ _ ops | .exit _ ops | .abort ops | .envStep ops => some ops
+  | _ => none
+
 /-- The response `ev`, after the trace `log`, is allowed by the contract
 of the innermost pending external call, at the edition of the unit that
 made the call (`Profile.std`), or `asm` block (`EnvSpec.asm`;
@@ -533,12 +539,10 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
   (if holdsComp ty.ty then [.zero #[]] else []) ++ steps.toList
 
 /-- Allocate the automatic objects `xs` of a block (C11 6.2.4p6: each
-entry creates new instances, with indeterminate values, 6.7.9p10). An
-object that no placement can hold is undefined, as an explicit
-restriction of the supported domain ("object too large to place", the
-spike's rule). A `const` object's block is read-only (`localKind`), and
-records the bytes of its volatile-qualified subobjects (`volRanges`,
-`Mem.Block.volatile`); its alignment is `localAlign`'s. -/
+entry creates new instances, with indeterminate values, 6.7.9p10; for
+placement, see `Mem.Consistent`, `Proof.CStep.alloc_consistent` and
+`Step.blockUB`, issue #309; for each block's kind, volatile bytes and
+alignment, see `localKind`, `volRanges` and `localAlign`). -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
@@ -1172,6 +1176,20 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK L E log stk (.envStep ops))
   | _ => False
 
+/-- **A premise of `Step.envPlaceUB`** (issue #309). -/
+def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
+  | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
+      stk = .pending f args hist rt e c k a :: stk' ∧
+      ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
+  | .envStep _ => ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk'
+  | .callIn f args _ => ∃ u d body, CallInTarget L m f u d body ∧
+      DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
+      body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
+        args.map (fun a => some a.shape) ∧
+      ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic))
+        args m₂ vs
+  | _ => True
+
 /-- The environment broke the contract of the innermost pending `asm`
 block with `ev` (docs/C-SEMANTICS.md, *Inline assembly*): an `asmRet` or
 `asmStep` when no block is pending; operations outside the block's
@@ -1405,6 +1423,14 @@ inductive Step : State → Option Event → State → Prop
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
+  /-- The resource fallback of `initZeroVol` (explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
+  | initZeroVolUB {b ty path rest k a stk m off sty n blk w} :
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      ¬ IsCplx L.target sty.ty → objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk →
+      blk.alive → off + n ≤ blk.size → (scalarSize L.target sty.ty).map (8 * ·) = some w → sty.ty ≠ .nullptr →
+      (¬ ∃ m₁ base, (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) →
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
   /-- Zero initialisation of an array with volatile parts (`volatile int
   a[2] = {}`): the zero initialisation of each element in turn, in its
   place (6.7.9p10 zeroes each element; each volatile scalar's is then
@@ -1458,6 +1484,13 @@ inductive Step : State → Option Event → State → Prop
       m.BFWrite bf b off 0 m' →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk m')
+  /-- The resource fallback of `initZeroBF` (explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309). -/
+  | initZeroBFUB {b ty path rest k a stk m off bf} :
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
+      (¬ ∃ m', m.BFWrite bf b off 0 m') →
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
   /-- A bit-field's initialiser, already converted to the field's declared
   type, is written in the field's width (`Mem.BFWrite`, as by
   assignment, `Red.bfAssign`); a floating initialiser (`fl`,
@@ -1578,14 +1611,9 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none
         (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).2) stk
           (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1)
-  /-- A variable length array whose computed size is not its exact size
-  (the `size_t` product wrapped) or exceeds `PTRDIFF_MAX` is undefined
-  (`VlaSizeOk`), and so is one that no placement can hold, as for any
-  automatic object (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1). One whose exact size is not known (`VlaSizeKnown`:
-  an element type the frontend does not size) is stuck, outside the
-  slice. The semantics has no other bound on the stack: the
-  target's stack exhaustion is its own behaviour (PLAN.md, *Finite
+  /-- An undefined allocation of a variable length array (see the
+  premises, `VlaSizeOk` and `VlaSizeKnown`; explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (a); PLAN.md, *Finite
   stack*). -/
   | vlaAllocUB {v fp x al k a stk m lv} : a.localVar x = some lv → VlaSizeKnown L a m lv.type.ty →
       (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧
@@ -1629,9 +1657,8 @@ inductive Step : State → Option Event → State → Prop
       (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
       Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
         (m.alloc (vlaBytes n) allocaAlign []).1)
-  /-- An `alloca` that no placement can hold is undefined (explicit
-  restriction, as `vlaAllocUB`; the C side has no stack bound), as is one
-  of an indeterminate size. -/
+  /-- An undefined `alloca` (see the premises; explicit restriction, as
+  `vlaAllocUB`). -/
   | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
       Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
       (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
@@ -1731,23 +1758,11 @@ inductive Step : State → Option Event → State → Prop
   is in progress. -/
   | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
-  /-- A call whose operands are evaluated but which cannot be made is
-  undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
-  its type is not compatible with the function's or the arguments do not
-  agree with the parameters (6.5.2.2p6, p9), an argument is indeterminate
-  or a dangling pointer (explicit restriction), the contract's
-  precondition fails (the library's clause), or the parameters cannot be
-  placed (explicit restriction). A call that passes a `long double` to
-  or from the environment is outside the domain (`FltCallOut`: no rule),
-  not undefined, and so is a call to a variadic definition of the units
-  with a floating argument or parameter, or a structure or union result
-  (`VaCallOut`). So is a call that could be made but for a structure or
-  union argument whose padding layout is unknown (`AggsLaidOut`,
-  `CallReady`), or that passes one to the environment as a variadic
-  argument (`ExtVarAggs`): no rule passes or binds it. Not while a
-  read-modify-write is in progress (`RExpr.rmwOpen`): the call, which does
-  not start then (`call`), is not judged on the memory between its read
-  and its store. -/
+  /-- For when a call is undefined, see
+  `CallStep`, `CallUBGuard`, `FltCallOut` and `VaCallOut` (C11 6.5.2.2p1,
+  p6, p9, 6.3.2.3p8; the library's clause for a contract's precondition;
+  docs/C-SEMANTICS.md, *Restrictions*, 1), and for a read-modify-write in
+  progress, `RExpr.rmwOpen`. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       CallUBGuard L E log a.unit m args fty kids →
@@ -1890,10 +1905,14 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a (.internal e c k' a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
-  environment can reach is shared (the spike's `retTop` and `retOut`). -/
-  | retOut {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  environment can reach is shared (the spike's `retTop` and `retOut`).
+  The event carries the memory at the return, as bytes (`Mem.SnapOK`:
+  every byte of a live shared object is mapped, to its value wherever
+  `intByte` defines one; #36's snapshot part). -/
+  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
+      m₃.SnapOK s →
+      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r s)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
   `long double` to it is outside the domain (no ABI value, as for
@@ -1901,6 +1920,14 @@ inductive Step : State → Option Event → State → Prop
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
       (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
+  /-- The resource fallback of `retOut`'s sharing closure
+  (`ExposeClosure`; explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309). -/
+  | retOutShareUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+      noAbiTy L.target a.fn.type.ret.ty = false →
+      (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) →
+      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
@@ -1975,6 +2002,12 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  /-- The resource fallback of an environment response (explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
+  see the premises and `envRespOps`. -/
+  | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log stk ev → EnvRespOK L stk m ev →
+      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
+      Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
   /-- A statement expression `({ ... })` at an evaluable position (GCC's
   manual, *Statement Exprs*): as with a function call, its evaluation is
@@ -2072,20 +2105,8 @@ inductive Step : State → Option Event → State → Prop
         (.expr (.src e) (.asmOp info outs ins (res.set i (some r)) j) k a stk m)
   /-- Every operand evaluated, the block starts (GCC manual, *Extended
   Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
-  sequenced after the operands' evaluation): what it receives is
-  `AsmArgs`'s, the operands have a meaning (`AsmItemsOK`; a block whose
-  operands have none is outside the semantics, a refusal), their accesses
-  (and the read of a read-write register output) do not conflict (C11
-  6.5p2), the register outputs designate objects with no byte in common
-  (`AsmDisjoint`; overlapping ones are a refusal too), a `"memory"` clobber shares what the values reach
-  (`AsmShare`), and the contract's precondition holds. The bytes of its
-  write-only memory outputs that no other memory operand covers become
-  indeterminate first (`asmKill`), so their dead values reach nothing.
-  As for the undefined cases, the addresses of the live blocks are fixed
-  first (`Mem.RevealMore`, `Mem.AllPlaced`), so the precondition holds in
-  the execution's placement, which no later reveal changes. The event is
-  recorded for a pending external call (the block runs during it, in a
-  callback), and the environment has control. -/
+  sequenced after the operands' evaluation; see the premises; C11 6.5p2
+  for the accesses; for the outputs' old values, see `asmKill`). -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
@@ -2117,21 +2138,8 @@ inductive Step : State → Option Event → State → Prop
       ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.prog a.unit) r m evs r' m' →
       (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
-  /-- Every operand evaluated, and the block cannot start: an operand's
-  lvalue designates no object of its type, or a memory output's a
-  read-only one (C11 6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6; a register
-  output's is checked by its store, `asmStoreUB`), an input has no ABI value
-  (restriction 2), the operands' accesses conflict (6.5p2), or the
-  contract's precondition fails. Only for operands with a meaning
-  (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`, on
-  the items alone: overlapping ones are a refusal, whatever the
-  precondition and whether or not the other operands can be prepared). As for `volUB`, the addresses of more blocks may be
-  fixed first (`Mem.RevealMore`), so that a precondition on a memory
-  operand's address that one placement meets and another does not is
-  undefined in the executions with the other. The placement is then
-  complete (`Mem.AllPlaced`): a precondition is undefined only where it
-  fails in an execution's placement, not because an address is not fixed
-  yet. -/
+  /-- See the premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB` (C11
+  6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
@@ -2145,6 +2153,18 @@ inductive Step : State → Option Event → State → Prop
   `Mem.AllPlaced`, as for `asmUB`). -/
   | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
+      Step (.stmt (.asm info outs ins) k a stk m) none .wrong
+  /-- The resource fallback of an `asm` block's start (`asmEnter`; see
+  `Mem.AllPlaced`; explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309). -/
+  | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
+      res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
+      AsmOutsApart L.target m (asmItems info outs ins rs) →
+      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- The resource fallback of `asmS0`. -/
+  | asmS0PlaceUB {info outs ins k a stk m} : outs.size + ins.size = 0 →
+      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- The block ends, after its operations, within its memory
   permissions (`Mem.AsmOps`), as its contract allows, falling through:
@@ -2288,21 +2308,10 @@ inductive Step : State → Option Event → State → Prop
   -- Milestone 4, volatile.
   /-- A read-write register output of an `asm` statement through a
   non-volatile lvalue that touches an object defined `volatile`
-  (`VolTouch`, as `RedUB.volObj` judges an access): `"+r"(*(int *)&v)`
-  for `volatile int v`. The semantics reads it before the block
-  (`AsmArgs.outRW`), as an ordinary lvalue of its type, so the program
-  accesses the object through a non-volatile lvalue (C17 6.7.3p6):
-  undefined once every operand is evaluated, at the bytes the read would
-  touch (`Mem.Resolve`, as `asmEnter`'s `AsmArgs` resolves them), whether
-  or not the block could start, when the operands have a meaning
-  (`AsmItemsOK`) and the register outputs do not overlap
-  (`AsmOutsDisjoint`; otherwise the block is a refusal, as for `asmUB`),
-  all in one complete placement (`Mem.RevealMore`, `Mem.AllPlaced`, as
-  for `asmUB`: an output aligned in only some placements resolves, and
-  may overlap another, only once the placement is fixed). A
-  write-only one (`"=r"`) is only stored
-  to after the block (`asmRetVolUB`); a memory operand is accessed by the
-  block itself, not by the program's C code. -/
+  (`"+r"(*(int *)&v)` for `volatile int v`). The semantics reads it
+  before the block (`AsmArgs.outRW`), so the program accesses the object
+  through a non-volatile lvalue (C17 6.7.3p7). For a write-only one, see
+  `asmRetVolUB`. -/
   | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
       it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →

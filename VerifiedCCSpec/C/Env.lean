@@ -60,7 +60,18 @@ inductive EnvOp where
   | threadExit
   deriving DecidableEq, Repr
 
-/-- Trace events. `none` values are the results of `void` functions. -/
+/-- **A snapshot of memory at a return to the environment** (#36's
+snapshot part, decision 61:a): for each address, a byte or `none`. On
+the target it is the machine's data memory at the return (`X64.byte`,
+`none` for an unmapped address). In the C semantics only the bytes of
+live objects shared with the environment are constrained
+(`Mem.SnapOK`): each is mapped, to its integer value where that is
+defined. Elsewhere a source snapshot may hold any byte or `none`, so
+`none` there is no evidence that the address is unmapped. -/
+abbrev Snapshot := Nat → Option (BitVec 8)
+
+/-- Trace events. A `none` result of a successful return (`extRet` of a
+pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
   | extCall (f : String) (args : List AbiVal)
@@ -72,8 +83,11 @@ inductive Event where
   `CallInTarget`; two units' static functions of one name are different
   addresses), after `ops`. -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
-  /-- A function the environment called returns. -/
-  | retOut (v : Option AbiVal)
+  /-- A function the environment called returns, with the memory `mem`
+  at the return (`Mem.SnapOK`: every byte of a live object shared with
+  the environment is mapped in `mem`, and is the object's byte where
+  that is defined). -/
+  | retOut (v : Option AbiVal) (mem : Snapshot)
   /-- The process terminates with status `status`: the environment
   ends an `exit` call (C11 7.22.4.4), including the one that returning
   from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
@@ -152,24 +166,14 @@ inductive Event where
   event with such an access chop into a block of source events that ends
   there, keeping the prefix of matched accesses before it. -/
   | forbidden
-  deriving DecidableEq, Repr
 
 namespace Mem
 
-/-- The environment's operations, applied in order, each in the memory
-the earlier ones left (the spike's `EnvAccesses`, with allocation), for
-the image's area `A` (`EnvSpec.imageArea`: the addresses the loaded
-program occupies, at which the environment never allocates):
-* a read sees a byte of a live shared object (`ReadOK`);
-* a write hits a byte of a live, shared, writable object;
-* an allocation creates an object owned by the environment (`.envHeap`),
-  of positive size, outside the image's area, at an address valid for it,
-  shared and exposed from the start: the units can reach it only through
-  the addresses the environment gives them; not volatile (allocated
-  storage has no declared type, so it is no object defined with a
-  volatile type, C17 6.7.3p6, 6.5p6);
-* a free ends the lifetime of a live object the environment allocated,
-  given its address. -/
+/-- The environment's permitted operations, for the image's area `A`
+(`EnvSpec.imageArea`): see the constructors. An
+allocated object is not volatile: allocated storage has no declared
+type, so it is no object defined with a volatile type (C17 6.7.3p7,
+6.5p6). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
@@ -178,6 +182,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
       EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
@@ -186,13 +192,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
-/-- The environment's operations break its contract: the first operation
-that is not permitted (a read or write outside live shared memory, a
-write to a read-only object, an allocation that meets the image's area
-or has no valid address, a free of something that is not a live object
-it allocated) comes after operations that were. As in the spike, a read that disagrees with the
-memory before any violation makes the response impossible: it is neither
-accepted nor a violation. -/
+/-- The environment's operations break its contract: see the
+constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
@@ -202,10 +203,15 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
       ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
+      ¬ (ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+          { blk with addr := some a, exposed := true, shared := true }))) →
+      EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
       EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
@@ -224,6 +230,32 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   /-- Ending the main thread before the process (`EnvOp.threadExit`) is
   never permitted either. -/
   | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
+
+/-- **The environment's operations fail at a read's exposure or
+closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): see the
+constructors and `Step.envPlaceUB`. -/
+inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
+  | readExpose {m a v ops b blk base} : SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →
+      ByteMayRead m (blk.contents (a - base)) v →
+      (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)
+  | readClosure {m m₁ a v ops b blk base} : SharedAt m a b blk base → ExposeFrags m [blk.contents (a - base)] m₁ →
+      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
+      (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
+  | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+      EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
+  | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
+      EnvPlaceFail A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) ops →
+      EnvPlaceFail A m (.alloc a n :: ops)
+  | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
+      EnvPlaceFail A (m.free b blk) ops → EnvPlaceFail A m (.free a :: ops)
+  | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
+  | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
 
 /-- **The memory as the environment sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
@@ -256,12 +288,17 @@ source semantics. It has two parts:
   given the trace of the whole execution so far (`log`: every event
   before the response, so the earlier calls and their responses too: an
   `exit` can see the handlers that `atexit` calls registered, and in
-  which order), the call's arguments, and everything that has happened
-  during the call so far (`hist`: the earlier responses, `callIn` events,
-  the units' `retOut` events of the callbacks, and the volatile accesses
-  the units make in the callbacks and the functions they call, each in
-  the nearest pending external call's `hist` only, `Step.recordEv`; a
-  suffix of `log`). A
+  which order), the call's arguments, and the call's history (`hist`:
+  the ordered events recorded for that pending frame, `Step.recordEv`:
+  its earlier `envStep` responses, and, while it is the innermost
+  pending frame, its callbacks' `callIn` and `retOut` events, the
+  volatile accesses the units make in them and the functions they call,
+  and the start and end of an `asm` block they run (the start is
+  recorded before the block's frame is pushed, a successful end after
+  it is popped); each event goes to the innermost pending frame only,
+  an external call or an `asm` block, so `hist` omits the events
+  recorded while an external call or `asm` block nested in a callback
+  is pending, and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
 
@@ -412,8 +449,13 @@ structure EnvSpec where
   stack, and the static storage and code of the image (the units' objects
   and functions, and the objects and functions of the environment that
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
-  from every other object; System V: `mmap` and `brk` return no range
-  already mapped, so never the stack or a loaded segment. An allocation
+  from every other object; Linux: absent `MAP_FIXED` (which may replace
+  an existing mapping), `mmap` returns no range already mapped, and
+  `brk` only moves the program break, which starts after the
+  executable's data segment. That keeps allocations off mapped
+  segments, but not off every address of the footprint, which may
+  include unmapped bytes (below the stack): the area is an explicit
+  premise, not a consequence of Linux's behaviour. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
   revealed, and over the stack, which the semantics does not know

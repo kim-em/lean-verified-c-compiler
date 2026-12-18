@@ -68,18 +68,18 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof pie lvl p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, optLevel := lvl } p)`:
-  the profile it is given, the code model of the PIE level it is given
-  (`CUnit.codeModelOf`) and the optimisation level it is given reach the
-  `Opts` of the statements (the pin fixes the application of
-  `codeModelOf`, not its level-to-model mapping, which
-  `tests/lean/DriverTests.lean` checks); that the driver gives the
-  profile, the PIE level and the optimisation level its flags, its
-  `-std=` or a record select (`Codegen.profile`, `Options.withStd`,
-  `Options.pieLevel`, `Codegen.optLevel`, a record's dialect and levels)
-  is trusted driver behaviour outside this check, *The optimisation
-  level* below), with the standard axioms only,
+  (`compileProgram path tag prof cm lvl p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, optLevel := lvl } p)`:
+  the profile, the code model and the optimisation level it is given
+  reach the `Opts` of the statements; that the driver gives the profile
+  its flags, its `-std=` or a record select (`Codegen.profile`,
+  `Options.withStd`, a record's dialect), the code model of the PIE and
+  PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
+  `Options.picLevel`, or of a record's levels, a mapping
+  `tests/lean/DriverTests.lean` checks), and the optimisation level its
+  flags or a record select (`Codegen.optLevel`, a record's levels), is
+  trusted driver behaviour outside this check, *The optimisation level*
+  below), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -665,7 +665,23 @@ with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` (`res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
-depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
+depth (`initStep_of`). A string step (`InitStep.string path units
+count`, an array initialised from a literal, PR #226) widens the
+predicates under `NoStuckStatement`, `TotalIntakeStatement` and
+`TotalWTStatement` (`InSlice`, `Typed.initStep`; their golden files in
+`tests/statement-deps` were regenerated). Three parts, separately.
+The frontend elaborates the literal and the destination type: it
+chooses `units` (the literal's code units with its terminating null
+last, C17 6.4.5p6, or fewer under its permissive truncation of an
+overlong literal) and `count` (`char s[2] = "ab"` gives `units = [97,
+98, 0]`, `count = 2`, no null copied); for its check of the literal's
+prefix against the element type see `LeanCFrontend.Elab.stringInitFor?`.
+The AST carries no prefix, so that the prefix suits the element type
+(6.7.9p14, p15) is an obligation of the elaboration,
+relating the C source to the AST the theorems are about. For the judgement's check on the AST see
+`StringStepOK`; for what the slice adds see `Slice.strArrOk` and
+`Slice.compInitStep`; for the rule see `C.Step.initString`; for the
+facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`. `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),
@@ -1013,9 +1029,22 @@ its boundary assumes of the other code in the process:
   parameter; a return or an `asm` block's end carrying one is impossible,
   and `AccsMatch.vol` matches no volatile event of an `unread` value
   (mutant `c1-accs-unread`).
-  `Event.forbidden` is never produced by a C step. Both are C-side
-  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
-  trusted text.
+  `Event.forbidden` is never produced by a C step. `AbiVal.unread`,
+  `Event.callInUncovered` and `Event.forbidden` are C-side vocabulary
+  for the trusted `Abi.EvMatch` relation (`AccsMatch` for a machine
+  memory event, an instruction's accesses; `AbiMatch` for every other
+  machine event), so they are trusted text. The
+  relation has cases for all three since PR C2a: `ArgsInAt` matches an
+  `unread` argument exactly to a stack slot that is not readable (a
+  slot is readable when every value byte, not counting the slot's
+  padding, is mapped and inside the free stack), the
+  `callInUncovered` case a machine call in at the same address with the
+  same operations, and `AccsMatch.forbidden` an unmatched access that
+  touches a range of `Ctx.volRanges` (the static volatile ranges
+  `Open.volRangesOf` selects: those of objects our units define, or
+  declare and use),
+  ending its block. The statements use
+  the relation from PR C2c on.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
@@ -1056,7 +1085,19 @@ its boundary assumes of the other code in the process:
   units' exported state, or writing output, for ever after the last
   return) has those operations in no trace, so the theorems say nothing
   about them; the behaviour they relate ends at that return
-  (docs/C-SEMANTICS.md, *Restrictions*, 10).
+  (docs/C-SEMANTICS.md, *Restrictions*, 10). The memory those reads
+  start from is constrained, though: the return carries the data memory
+  at the return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), and
+  a return the source witness actually matches (one before the source's
+  trace is cut off, by undefined behaviour or by an environment
+  violation) has a source return whose snapshot
+  satisfies `C.Mem.SnapOK`: every byte of a live shared object is
+  mapped, even one with no value in the source, and agrees with the
+  source's byte wherever `intByte` defines one (#36's snapshot part,
+  decision 61:a). That fixes
+  the bytes at the boundary; later environment activity is in a trace
+  only as the operations of a later event that carries them, and
+  top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`; the closed C semantics boots that form and `int
@@ -1249,6 +1290,22 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Objects that cannot all be placed below the bound** (issue #309,
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
+  `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
+  `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
+  `EnvBadOps.allocBad` and `ArgsMem.mk` (and the proved lemma
+  `Proof.CStep.alloc_consistent`). The trust is that these rules are the
+  model's, not C17's: C17
+  sets no limit on the number of objects (5.2.4.1 gives minimum
+  capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
+  `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
+  the rules of restriction 1, see `SemTestsRestriction1.table` (issue
+  #313; the legacy per-placement rules, #375). For the target's
+  addresses, see `Bridge.MemInv.placement` and `MemInv.keepsBound`. The
+  statement text of `Correctness.lean` is unchanged (its dependency fingerprints
+  change). Proof-level interfaces, such as the bridge's placement
+  witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the
@@ -2410,11 +2467,14 @@ These come with later milestones (PLAN.md, *The correctness theorems*).
 None of them is used by `spike_correct`:
 
 - the frontend's elaboration and the external preprocessor;
-  of a static initialiser, the theorems are about its flattened items
-  (`GlobalInit.flat`, which the lowering, emission and the C semantics'
-  startup memory all read); that they agree with its typed form
-  (`GlobalInit.typed`, which only the slice check reads) is the
-  frontend's obligation;
+  of a static initialiser, the flattened items (`GlobalInit.flat`)
+  supply the startup bytes (the lowering, emission and the C semantics'
+  startup memory read them); its typed form (`GlobalInit.typed`) is
+  read by the slice check and by the frontend's checker, whose `WellTyped`
+  requires the two to agree (`InitAgrees`, checked); for the semantics'
+  startup check see `C.InitExprsOK` (in `C.StartupOK`);
+  that they are faithful to the source is the elaboration's
+  obligation;
 - the asm library's printer;
 - the linker, the C library and the startup objects (including the
   driver's startup code for freestanding links, `Driver.startupAsm`);

@@ -125,8 +125,10 @@ describe what this compiler targets. No code-model flag: the step's
 `__pie__`, `__PIE__`, `__pic__` and `__PIC__` are gcc's own default,
 which the frontend's follow (`Options.hostPieLevel`,
 `Frontend.pieMacros`), so a plan (`-###`) needs no probe of it (#187's
-fourth review). A user's `-mtune=`, `-fpie` or `-fno-pie` comes later
-and wins; any other `-march=` is rejected by the parser. -/
+fourth review). A user's `-mtune=` comes later and wins; so does a code-model flag
+(any of the eight `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`,
+`-f[no-]PIC`) in the steps that take the user's preprocessing options
+(`cppUser`), not in the assembly of generated text; any other `-march=` is rejected by the parser. -/
 def hostBaseline (_o : Options) : Array String :=
   #["-march=x86-64", "-mtune=generic"]
 
@@ -629,8 +631,9 @@ def pieLevelIn : List (Option String) → Option Nat
   | _ => none
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
-its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0, from
-`pieDump?` of `args`. A default of `-fpic` or
+its `__PIE__` given none of the eight code-model flags (`-f[no-]pie`,
+`-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`), or 0, from `pieDump?` of
+`args`. A default of `-fpic` or
 `-fPIC` without PIE (`__PIC__` without `__PIE__`), which no supported
 host has, is refused, and a failure of gcc's is this driver's. -/
 def hostPieLevel (args : Array String := #[]) : IO Nat := do

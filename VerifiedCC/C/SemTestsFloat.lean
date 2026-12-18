@@ -750,7 +750,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
-  | asmConflictUB | asmUB | asmVolUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
   | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
@@ -780,6 +780,7 @@ theorem retOut_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {v k a m}
     rcases hg with hg | hg
     · rw [hf] at hg; cases hg
     · exact hg hp
+  | retOutShareUB _ hg _ _ => rw [hf] at hg; cases hg
 
 /-- A store of a negative NaN with a payload, loaded back: its bytes
 (`Mem.encode`) decode (`Decode.flt`) to the same value. -/
@@ -827,6 +828,7 @@ theorem callIn_flt_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
   | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
   | envBad h => exact hns h.1
   | asmBad h => cases h
+  | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hnc _ _ _ h] at hc; cases hc
 
 /-- A `double` argument is read from an SSE value only: for parameters
 `(int, double)`, `[i, .sse 64 x]` is read. `[i, .mk 64 x]`, an INTEGER
@@ -860,18 +862,18 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
       cases h with
       | cons h _ => cases h
 
-/-- **A callback whose arguments cannot be read has no step to undefined
-behaviour**: `Step.callInUB` needs them read (a callback into a function
-with a `long double` parameter is outside the domain; one whose other
-arguments are not readable is the environment's violation,
-`EnvViolation.callIn`). -/
+/-- **A callback whose arguments cannot be read has no step to `.wrong`**
+(see `Step.callInUB`, `callIn_dbl_readable`, `EnvViolation`). The
+operations are permitted (`hok`; see `Step.envPlaceUB`). -/
 theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops}
+    (hok : ∃ m₁, m.EnvOps E.imageArea ops m₁)
     (hno : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
       ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
   | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
 
 /-- **An old-style `float` parameter holds its promoted `double`
 argument rounded to `float`** (C17 6.9.1p10, 6.5.16.1p2, 6.3.1.5): any
@@ -945,6 +947,13 @@ theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
+  | envPlaceUB _ _ hr =>
+    obtain ⟨u, d, body, ht, hc, -⟩ := hr
+    obtain ⟨q, hq, hi, -⟩ := hld _ _ _ ht
+    have hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false := by
+      simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
+      exact .inr ⟨q, by simp [hq], by rw [hi, hT]; simp [show abiScalar T (L.enums u) (.float .longDouble) = false from rfl]⟩
+    rw [hnc] at hc; cases hc
   | callInUB _ ht _ _ hv _ =>
     obtain ⟨q, hq, hi, -⟩ := hld _ _ _ ht
     rw [hq] at hv
@@ -1104,11 +1113,12 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
 /-- **A `double` function returns to the environment** with its result's
 SSE value, its bits unchanged (`Step.retOut`). -/
 theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {k a stk m m₃} (x : BitVec 64) (hs : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
-    (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃) :
-    Step L E log (.ret (.f64 x) k a stk m) (some (.retOut (some (.sse 64 x))))
-      (.wait (recordEv stk (.retOut (some (.sse 64 x)))) m₃) := by
-  refine .retOut hs ?_ hcl
+    {k a stk m m₃ sn} (x : BitVec 64) (hs : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
+    (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃)
+    (hsn : m₃.SnapOK sn) :
+    Step L E log (.ret (.f64 x) k a stk m) (some (.retOut (some (.sse 64 x)) sn))
+      (.wait (recordEv stk (.retOut (some (.sse 64 x)) sn)) m₃) := by
+  refine .retOut hs ?_ hcl hsn
   rw [hr]
   exact .val (.f64 (by rw [hT]; rfl))
 

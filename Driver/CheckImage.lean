@@ -296,9 +296,10 @@ with their operand in the next argument. -/
 def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
 
 /-- The code-model flags `--check-image` takes for its `--c-unit`s, as the
-driver reads them (`Flags`, `Options.pieLevel`): they set the PIE macros
-the unit is elaborated with (#187's first review). -/
-def pieArgs : List String := ["-fpie", "-fPIE", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
+driver reads them (`Flags`, `Options.pieLevel`, `Options.picLevel`):
+they set the code-model macros the unit is elaborated with (#187's first
+review) and its code model (`CUnit.codeModelOf`). -/
+def pieArgs : List String := ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
 
 /-- The optimisation levels `--check-image` and `--emit-c-unit` take, as
 the driver spells them (`Flags`: `-O` is `-O1`). A level applies to the
@@ -361,12 +362,10 @@ options `o`, at that unit's own level (`cUnitLevels`). -/
 def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
   cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL] [-O<level>]` (a code-model
-flag, one of `pieArgs`: `-fpie`, `-fPIE`, `-fno-pie`, `-fno-PIE`,
-`-fno-pic`, `-fno-PIC`): the
-verified pipeline's assembly
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-O<level>]`
+(`pieArgs`): the verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
-when none is), its PIE macros the host gcc's default's
+when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
 once, whatever the unit's other options; #187's first review and #324),
 unless a code-model flag (`pieArgs`) gives the level (#187's third
@@ -382,7 +381,7 @@ def emitC (hostPieLevel : Options → IO Nat)
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
       if pieArgs.contains a || levelArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, a code-model flag (-fpie, -fPIE, -fno-pie, -fno-PIE, -fno-pic or -fno-PIC), and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -421,9 +420,8 @@ status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
 host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
 as the driver reads it for a compile; #324), which a C unit
-given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
-driver compiles it (#187's first review); a unit record carries its
-level. -/
+given none of the code-model flags is compiled with, as the driver
+compiles it (#187's first review); a unit record carries its levels. -/
 def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
@@ -476,7 +474,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread and the code-model flags) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
