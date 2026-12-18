@@ -306,7 +306,8 @@ example : ∃ q, cLcs = [q] ∧ Lc.Ok q := by
   exact ⟨q, Except.ok.inj h, hok⟩
 
 /-- At `false`, `total` is the theorem without the floats slice: its
-premises are `InSlice` and `Typed`, and its lowering is `lower`. -/
+flag-indexed premises are `InSlice` and `Typed` (with `Bounds`, `Names`
+and `Scoped`), and its lowering is `lower`. -/
 example {p : Program} (h1 : Frontend.Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
     (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q :=
   total (fl := false) h1 h2 hn h3 h4

@@ -69,34 +69,15 @@ theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
   | none => rw [hm] at h; cases h
   | some ps => rw [hm] at h; cases h; rfl
 
-/-- The lowered result type of a function type whose result is not
-`void`: the lowered type of its result type. -/
-theorem sigOf?_ret_eq {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
-    (hv : f.ret.ty ≠ .void) : sig.ret = styOf? T f.ret.ty fl := by
-  unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
-  | none => rw [hm] at h; cases h
-  | some ps =>
-    rw [hm] at h
-    simp only [Option.bind_eq_bind, Option.bind_some] at h
-    cases hs : styOf? T f.ret.ty fl <;> rw [hs] at h <;> cases h; rfl
-
-/-- A function type of the typing at the flag has a signature. -/
-theorem sigOf?_okAt {f : FunType} {fl : Bool} (h : Typed.funTypeOk f fl = true) :
-    ∃ sig, sigOf? Target.x86_64_linux f fl = some sig := by
-  cases fl
-  · obtain ⟨sig, hs, -⟩ := sigOf?_ok h; exact ⟨sig, hs⟩
-  · exact sigOfT_ok h
-
 /-- The lowered result type of a function type agrees with its C one. -/
 theorem retOk_sig {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
     RetOk fl f.ret sig.ret := by
   refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_⟩
   · have hv : f.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
-    rw [sigOf?_ret_eq h hv, styOf?_sliceFl hτ]
+    rw [sigOf?_ret_of h hv, styOf?_sliceFl hτ]
   · have hv : f.ret.ty ≠ .void := by rw [flt?_ty hk]; nofun
     subst_vars
-    rw [sigOf?_ret_eq h hv, (flt_sty hk).1]
+    rw [sigOf?_ret_of h hv, (flt_sty hk).1]
 
 theorem ex_mapM_map {α β γ ε : Type} {f : α → Except ε β} {g : β → γ} {k : α → γ} :
     ∀ {l : List α}, (∀ a ∈ l, ∃ b, f a = .ok b ∧ g b = k a) → ∃ bs, l.mapM f = .ok bs ∧ bs.map g = l.map k

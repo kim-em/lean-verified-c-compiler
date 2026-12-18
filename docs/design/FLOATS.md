@@ -1410,9 +1410,11 @@ predicates at the flag (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`,
 `Scoped`), and it gives the successful lowering. `Lower.correct`'s
 conclusion holds at either flag (`correctAt`, part C), from the
 successful lowerings, the linked source's `WF` and a startup memory
-(`InitMem`). It assembles `refinesAt` and `bsimAt` from the setting at
-the flag (`settingAt`), the startup memory's `ObjPos` (`objPos_init`)
-and the facts of the expression match (`exprFactsAt fl`). The parts it
+(`InitMem`). It builds the setting at the flag (`settingAt`) and the
+startup memory's `ObjPos` (`objPos_init`) and applies `refinesAt`, which
+takes the setting, `InitMem` and `ObjPos`. `refinesAt` uses `bsimAt`,
+which takes the setting and an environment and obtains the facts of the
+expression match (`exprFactsAt fl`) itself. The parts it
 assembles hold at either flag too: the expression step
 (`exprMatch_step_all`), the calls (`exprMatch_call`, `call_reach`), the
 returns and the environment (`ret_step`, `wait_step`), the target's
@@ -1428,13 +1430,15 @@ units' facts, the lowering, `DefsOKAt fl` and the resumption of external calls
 (`ResumesExt`). Each also has its own local premises: the step theorems
 (`stmtAt_reach`, `msAt_reach`, `exprMatch_step_all`, the latter with a
 `NotCall` statement, `ret_step`, `wait_step`) take a match, its
-invariant and the target's step; `call_reach` also a ready call
-(`CallReadyAt`); `exprMatch_call`, which gives that readiness or a
-handoff, a match and its invariant, with no target step; and
+invariant and the target's step; `call_reach` also `CallReadyAt` (a
+ready call, or C's silent failure before it); `exprMatch_call`, which
+gives `CallReadyAt` or a handoff, a match and its invariant, with no
+target step; and
 `rel_progress` a related pair whose target is not final (3b-2h4 and the
 assembly's parts A, B and C). Still open: the step-by-step run
 listed above. Before the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
+in a definition, a declaration that is used, or a call's type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
 registers would pass, are refused.
 

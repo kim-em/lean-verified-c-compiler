@@ -12,9 +12,10 @@ One lemma per form of `Typed.node'`, from the success of its operands
 (`node_*`), at either value of the lowering's flag: in a lowering
 context compatible with the typing context (`Compat`), lowering the
 form with the typing facts of `Typed` succeeds from every state with
-`OutOk` and keeps it (`Succ`), with a value of the lowered type of its
-slice type (`ValOk`). The forms of `Typed.nodeF`, the calls and the
-mutual induction that combines them are in `RvalueAt.lean`.
+`OutOk` and keeps it (`Succ`), and when the form's type is in the slice
+its value has the lowered type of that slice type (`ValOk`). The forms
+of `Typed.nodeF`, the call (a form of `Typed.node'`) and the mutual
+induction that combines them are in `RvalueAt.lean`.
 
 Owner: lane A.
 -/

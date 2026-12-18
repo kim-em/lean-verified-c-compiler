@@ -8,21 +8,25 @@ import VerifiedCC.Proof.Lower.CodeInv
 /-!
 # The lowering of `Typed` expressions succeeds, with or without the floats slice
 
-The floats slice's lemmas (`nodeF_*`), one per form of `Typed.nodeF`,
-the call's (`node_call`, `list_cons`) and the mutual induction over
-expressions (`rvalue_ok`, `node_ok`, `lvalue_succ`, `args_succ`,
-`list_succ`), at either value of the lowering's flag: in a lowering
+The floats slice's lemmas (`nodeF_*`, at `true`), one per form of
+`Typed.nodeF`, the call's (`node_call`, `list_cons`, at either flag) and
+the mutual induction over expressions (`rvalue_ok`, `node_ok`,
+`lvalue_succ`, `args_succ`, `list_succ`), at either value of the
+lowering's flag (`node_ok` takes the `nodeF_*` lemmas once the flag is
+`true`): in a lowering
 context compatible with the typing context (`Compat`), lowering an
 expression with the typing facts of `Typed` (with the same flag)
 succeeds from every state with `OutOk` and keeps it (`Succ`). The
-wrappers `rvalue_succ` and `rvalue_succT` add the result's type: a
-value of the lowered type of its slice type (`ValOk`) and, with the
-flag, of its floating type (`FltOk`).
+wrappers `rvalue_succ` and `rvalue_succT` add the result's type: when
+the expression's type is in the slice, a value of its lowered type
+(`ValOk`) and, with the flag, when it is floating, a value of its
+floating type (`FltOk`); for a `void` expression both hold of any
+result.
 
 A node's lemma here proves only that its lowering succeeds; the type of
 the result comes from the lowered code's description (`rvalue_inv`,
 `LowRAt`) and `lowR_valOk`, `lowR_valOkT` (`succ_typed`). The forms of
-`Typed.node'` are `Rvalue.lean`'s, at either flag.
+`Typed.node'` but the call are `Rvalue.lean`'s, at either flag.
 
 Owner: lane A.
 -/
@@ -112,8 +116,9 @@ theorem succ_fltConvFresh {v : AExpr} {t : Sty}
 
 /-! ### The induction hypotheses with the flag -/
 
-/-- The value of a lowered expression of type `ty`, with the floats
-slice: of its slice type's lowered type, or of its floating type's. -/
+/-- The result of a lowered expression of type `ty`, with the floats
+slice: a value of its slice type's lowered type when `ty` is in the
+slice, and of its floating type's when `ty` is floating. -/
 abbrev ValOkT (ty : QualType) (r : Option AExpr) : Prop := ValOk ty r ∧ FltOk ty r
 
 /-- The induction hypothesis for an operand, with the flag. -/
@@ -495,13 +500,17 @@ theorem sigOfT_ok {f : FunType} (h : Typed.funTypeOk f true = true) :
       obtain ⟨t, qs, w⟩ := f.ret
       cases t <;> simp [Slice.isVoidTy, QualType.ty]
 
+/-- A function type of the typing at the flag has a signature. -/
+theorem sigOf?_okAt {f : FunType} {fl : Bool} (h : Typed.funTypeOk f fl = true) :
+    ∃ sig, sigOf? Target.x86_64_linux f fl = some sig := by
+  cases fl
+  · obtain ⟨sig, hs, -⟩ := sigOf?_ok h; exact ⟨sig, hs⟩
+  · exact sigOfT_ok h
+
 theorem succ_sigOf {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h : Typed.funTypeOk f fl = true) :
     Succ (sigOf T f fl) (fun sig => f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) = some sig.params) := by
   subst hT
-  obtain ⟨sig, hs⟩ : ∃ sig, sigOf? Target.x86_64_linux f fl = some sig := by
-    cases fl
-    · obtain ⟨sig, hs, -⟩ := sigOf?_ok h; exact ⟨sig, hs⟩
-    · exact sigOfT_ok h
+  obtain ⟨sig, hs⟩ := sigOf?_okAt h
   unfold sigOf; rw [hs]; exact Succ.pure (sigOf?_params hs)
 
 /-- The arguments have the lowered types of the parameters `qs`. -/
@@ -813,11 +822,13 @@ theorem list_succ (hc : Compat X Y) : ∀ (es : List Ast.Expr) (fl : Bool) (qs :
 end
 
 /-- **Expressions**: lowering a `Typed` expression succeeds, with a
-value of the lowered type of its slice type. -/
+value of the lowered type of its slice type when its type is in the
+slice (`ValOk`). -/
 theorem rvalue_succ (hc : Compat X Y) (e : Ast.Expr) : IH X Y e fl :=
   ih_of hc (rvalue_ok hc e fl)
 
-/-- **Expressions, with the flag**: and of its floating type's. -/
+/-- **Expressions, with the flag**: also, when its type is floating, a
+value of its floating type (`FltOk`). -/
 theorem rvalue_succT (hc : Compat X Y) (e : Ast.Expr) : IHT X Y e :=
   ihT_of hc (rvalue_ok hc e true)
 

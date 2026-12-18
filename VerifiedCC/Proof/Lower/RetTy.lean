@@ -29,20 +29,6 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
-/-- The lowered result type of a function type of a result other than
-`void`, at either flag: the lowered type of its result type. -/
-theorem sigOf?_ret_of {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
-    (hv : f.ret.ty ≠ .void) : sig.ret = styOf? T f.ret.ty fl := by
-  unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
-  | none => rw [hm] at h; cases h
-  | some ps =>
-    rw [hm] at h
-    simp only [Option.bind_eq_bind, Option.bind_some] at h
-    cases hs : styOf? T f.ret.ty fl with
-    | none => rw [hs] at h; cases h
-    | some t => rw [hs] at h; cases h; rfl
-
 /-- **`return e` as it starts**, at the flag `fl`: the lowered result of
 `e` has the lowered function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the

@@ -16,7 +16,10 @@ The success half of `Lower.total` (`docs/design/COMPILER-ARCH.md`,
 `total` and `lower_succeeds` (`Total.lean`), whose premises are the
 slice at the lowering's flag (`Slice.InSliceAt`), `Bounds`, `Names`,
 `TypedAt` at the same flag and `Scoped`. A statement here lowers from
-every state with `OutOk` (`Succ`), with the typing facts of `TypedAt`.
+every state with `OutOk` (`Succ`), with the typing facts of `TypedAt`
+and the local premises of `stmt_succ`: a compatible context (`Compat`),
+the return and jump facts (`RetOk`, the depths of `exit`s) and the
+resolution of its labels.
 A floating store of an initialiser
 (`succ_initStoreT`), a floating test (`CondOk`) and a floating result
 (`RetOk`) are the flag's own cases.
@@ -61,13 +64,15 @@ theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
   unfold exprStmt
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
-/-- A controlling expression: of a scalar type of the slice, or, with
-the flag, of a floating type. -/
+/-- The controlling expression of an `if` or a loop (C17 6.8.4.1p1,
+6.8.5p2): of a scalar type of the slice, or, with the flag, of a
+floating type. A `switch`'s selector is an integer (6.8.4.2p1,
+`succ_switchVal`). -/
 def CondOk (Y : Typed.Ctx) (fl : Bool) (c : Ast.Expr) : Prop :=
   Typed.expr Y c fl = true ∧ (Typed.isScalar c = true ∨ (fl = true ∧ Typed.isFlt c = true))
 
-/-- The typing facts of a statement with a controlling expression, at
-either flag. -/
+/-- The typing facts of an `if` or a loop with its controlling
+expression, at either flag. -/
 theorem condOk_of {Y : Typed.Ctx} {fl : Bool} {c : Ast.Expr} {P : Prop}
     (h0 : fl = false → (Typed.expr Y c = true ∧ Typed.isScalar c = true) ∧ P)
     (h1 : fl = true → (Typed.expr Y c true = true ∧ (Typed.isScalar c || Typed.isFlt c) = true) ∧ P) :
@@ -466,7 +471,9 @@ theorem seqList_gotoTargets : ∀ l : List Lc.Stmt, gotoTargets (seqList l) = l.
 /-- A lowered statement: it passes `Stmt.check` at every depth where its
 `exit`s leave only enclosing constructs, its scopes bind the slots of the
 source's blocks' objects, in order, its labels are numbered from
-`X.lb` in order, it has no `goto`, and its `case` labels (outside nested
+`X.lb` in order, each `goto`'s target corresponds to a source label
+(`GotoOkL`; `func_ok` checks that the lowered target is found), and its
+`case` labels (outside nested
 `switch`es) are the source's. -/
 def SOk (sret : Option Sty) (X : SCtx) (s : Ast.Stmt) (st : Lc.Stmt) : Prop :=
   (∀ d, DepthOk X d → st.check sret d = true) ∧ st.binders = (Typed.blockVars s).filterMap X.E.slotOf ∧

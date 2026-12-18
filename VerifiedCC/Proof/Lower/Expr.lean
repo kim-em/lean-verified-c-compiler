@@ -9,10 +9,11 @@ import VerifiedCCSpec.Frontend.Typed
 # The lowering of expressions does not fail on `Typed` expressions
 
 Part of `Lower.total` (`docs/design/COMPILER-ARCH.md`, *Lowering*,
-*Totality*): on an expression with the typing facts of `Typed`, the
+*Totality*): on an expression with the typing facts of `Typed`, in a
+lowering context compatible with the typing context (`Compat`), the
 lowering of the expression succeeds from every state with `OutOk` and
-keeps it (`Succ`), and its value has the lowered type of the
-expression's slice type.
+keeps it (`Succ`), and when the expression's type is in the slice its
+value has the lowered type of that slice type (`ValOk`).
 
 Owner: lane A.
 -/
@@ -124,7 +125,8 @@ theorem alignOf_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = so
 `styOf?` with `floats` differs from `styOf?` without only on floating
 types (`styOf?_true`, for a C type that is not floating), so it agrees
 with it on every slice type (`slice_not_float`), and `sigOf?` agrees on
-every signature with `Typed.funTypeOk` (`sigOf?_fl`). -/
+every signature with `Typed.funTypeOk f false = true`, the typing
+without the floats slice (`sigOf?_fl`). -/
 
 theorem styOf?_true {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? T c true = styOf? T c := by
   cases c with
@@ -403,6 +405,20 @@ theorem sigOf?_params {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : si
     split at h
     · cases h; rfl
     · cases hs : styOf? T f.ret.ty fl <;> rw [hs] at h <;> cases h; rfl
+
+/-- The lowered result type of a function type of a result other than
+`void`, at either flag: the lowered type of its result type. -/
+theorem sigOf?_ret_of {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
+    (hv : f.ret.ty ≠ .void) : sig.ret = styOf? T f.ret.ty fl := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    cases hs : styOf? T f.ret.ty fl with
+    | none => rw [hs] at h; cases h
+    | some t => rw [hs] at h; cases h; rfl
 
 theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
     ∃ sig, sigOf? Target.x86_64_linux f = some sig ∧
