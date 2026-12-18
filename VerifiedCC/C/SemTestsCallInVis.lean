@@ -101,8 +101,8 @@ theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d bod
 /-- **`Step.callInUB` with a target only after the operations**: such a
 callback whose parameters cannot be placed is still undefined. The
 premises on the target and the operations hold together
-(`after_ops_premises`); the binding premise involves neither, and is the
-#309 placement failure (`SemTestsPlacement`). -/
+(`after_ops_premises`); the failure to bind, `hno`, involves neither and
+is a premise here, as in `Step.callInUB` (a concrete witness is #350's). -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d body m₁ m₂ vs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log stk (.callIn f args ops)) (ht : CallInTarget L m₁ f u d body)
@@ -380,9 +380,10 @@ def vDecl : FunctionDecl := { fDecl with type := .mk voidTy [vIntTy] false true,
 def LV : Linked := { LF with units := [{ unitF with functions := #[vDecl] }] }
 
 /-- **A target only after the operations, of a covered callee with a
-volatile parameter and its argument read**: the premises of
-`callInVol_after_ops` before its binding (`BindParams`, as for any
-callback), and those of `callInUB_after_ops` before its failure to bind. -/
+volatile parameter and its argument read**: of the premises of
+`callInVol_after_ops` and `callInUB_after_ops`, those on the target, the
+operations, coverage, volatility and the argument read. Not `ContractOK`,
+which depends on the contract, nor the binding premises. -/
 theorem after_ops_premises : (¬ ∃ u d body, CallInTarget LV m₀ 64 u d body) ∧ m₀.EnvOps EnvSpec.any.imageArea [.read 128 64] m₂ ∧
     CallInTarget LV m₂ 64 0 vDecl vBody ∧
     DefCovered LV.target (LV.comps 0) (LV.enums 0) vDecl.type vBody = true ∧ hasVolParam vBody = true ∧

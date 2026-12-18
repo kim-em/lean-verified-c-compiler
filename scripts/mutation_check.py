@@ -18264,9 +18264,9 @@ MUTATIONS += [
 ]
 
 # --- A call in's target is judged after its operations (issue #487):
-# `Step.callIn` and `EnvViolation`'s call-in arm read the target and the
-# shapes in the memory the response's reads leave, which may share the
-# callee.
+# `Step.callIn`, `Step.callInVol` and `Step.callInUB` judge `CallInTarget`
+# and `OfAbiList` in the memory after the permitted operations; see
+# `EnvViolation`'s two arms for which memory each of its checks uses.
 C_TESTS_CV = "VerifiedCC/C/SemTestsCallInVis.lean"
 MUTATIONS += [
     dict(id="cv-callin-before",
