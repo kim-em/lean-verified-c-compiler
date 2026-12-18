@@ -197,6 +197,7 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .stringLit s => .stringLit s
   | .sizeofType t v => .sizeofType t v
   | .alignofType t v => .alignofType t v
+  | .labelAddr f l => .labelAddr f l
   | .vlaSizeof t e => .vlaSizeof t (mapExpr r e)
   | .conv .arrayDecay e a b =>
       -- An undefined weak array decays to a null pointer (the ELF linker's
@@ -281,6 +282,7 @@ def mapStmt (r : RefMap) : Stmt → Stmt
   | .default s => .default (mapStmt r s)
   | .label n s => .label n (mapStmt r s)
   | .goto n => .goto n
+  | .computedGoto e => .computedGoto (mapExpr r e)
   | .break => .break
   | .continue => .continue
   | .ret e => .ret (mapOpt r e)
