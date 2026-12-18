@@ -1458,12 +1458,15 @@ else
       local_tx=$(LC_ALL=C readelf -S -W "$ld2/lake-np" | sed -n 's/^ *\[ *[0-9]*\] //p' | awk '$1 == ".text" { print $3, $4 }')
       if [ -n "$local_sum" ] && [ -n "$local_tx" ]; then
         off=$(( 16#$local_sum - 16#${local_tx% *} + 16#${local_tx#* } ))
-        cp "$ld2/lake-np" "$ld2/lake-np-b"
-        b=$(od -An -tu1 -j "$off" -N1 "$ld2/lake-np-b" | tr -d ' ')
-        printf "\\$(printf '%03o' $(( (b + 1) % 256 )))" | dd of="$ld2/lake-np-b" bs=1 seek="$off" conv=notrunc status=none
-        if "$cc" --check-image="$ld2/lake-np-b" > "$ld2/lake-np-b.chk" 2>&1; then
-          fail "lld: lake-np-b: an image whose second unit's code differs from its record must be refused"
-        else pass "lld: lake-np-b: the second unit's code is compared with its record (a changed byte of sum is refused)"; fi
+        if cp "$ld2/lake-np" "$ld2/lake-np-b" && b=$(od -An -tu1 -j "$off" -N1 "$ld2/lake-np-b" | tr -d ' ') && [ -n "$b" ] \
+            && printf "\\$(printf '%03o' $(( (b + 1) % 256 )))" | dd of="$ld2/lake-np-b" bs=1 seek="$off" conv=notrunc status=none \
+            && ! cmp -s "$ld2/lake-np" "$ld2/lake-np-b"; then
+          if "$cc" --check-image="$ld2/lake-np-b" > "$ld2/lake-np-b.chk" 2>&1; then
+            fail "lld: lake-np-b: an image whose second unit's code differs from its record must be refused"
+          elif has -F "decoder at $(printf '0x%x' $(( 16#$local_sum )))" < "$ld2/lake-np-b.chk"; then
+            pass "lld: lake-np-b: the second unit's code is compared with its record (a changed byte of sum is refused at sum)"
+          else fail "lld: lake-np-b: refused, but not at sum: $(head -3 "$ld2/lake-np-b.chk")"; fi
+        else fail "lld: lake-np-b: cannot prepare the changed image"; fi
       else fail "lld: lake-np-b: no sum or .text in lake-np"; fi
     fi
   else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi

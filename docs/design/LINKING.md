@@ -326,8 +326,10 @@ review).
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
   maps below `.text`, and are not part of the program. Bytes the ELF
-  file maps outside every section of the view are not described by any
-  section check. Inside the model's code range (a gap between `.text`
+  file maps outside every section of the view are not compared with the
+  model (the comparison reads `RawImage.sections`; an omitted note or
+  `.relro_padding` still had its header, load, permissions and overlaps
+  checked by the reader first). Inside the model's code range (a gap between `.text`
   and `.init`, say) they are no data memory (`Loaded.code`), and no
   instruction there is fetched as ours. Outside it, where the model maps
   them as data memory, they are environment data, under two separate

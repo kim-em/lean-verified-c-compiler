@@ -711,7 +711,8 @@ that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
-pieces do not overlap and come in section order (`SecKind.rank`:
+each piece, empty or not, starts at or after the previous one's
+exclusive end, and the pieces come in section order (`SecKind.rank`:
 `.text` and `.rodata` share a rank, so their pieces may come in any
 order, interleaved too, then `.data`, `.bss`; the image check still
 refuses any non-executable section meeting the code range,
@@ -859,8 +860,11 @@ runs it after the links docs/TRUST.md, *Which links get the check*, lists
 (`Driver/CheckImage.lean`); its other final links of an executable
 that are otherwise admissible, such as one with `-z lazy`, run with a
 note that the link was not checked, or are refused under
-`-fvcc-require-image-check` (a freestanding link, `-nostdlib`, without a
-checked `main` is refused whatever the flags). A partial
+`-fvcc-require-image-check` (a freestanding link the driver links with
+its own checked startup code, one with C input or unit records, is
+refused without a checked `main` whatever the flags; a `-nostdlib` link
+of objects with neither, which supply their own `_start`, gets the
+note). A partial
 link (`-r`) makes an object, checked when `lean-cc` links it into an
 executable that meets those rules; a link `lean-cc` does not run (Lake's
 own `clang`, say) gets neither, and can be given to the standalone

@@ -230,9 +230,7 @@ between its code and the foreign code, which links. -/
 def unitIL : Component :=
   { unitA with
     pieces := unitA.pieces.map fun p =>
-      if p.kind == .rodata then { p with base := 0x40100d }
-      else if p.kind == .data then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "msg"), 8⟩] }
-      else p }
+      if p.kind == .rodata then { p with base := 0x40100d } else p }
 
 def ilL : Linked := match link [unitIL, libc] envRetL with
   | .ok L => L
