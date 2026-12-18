@@ -1041,7 +1041,11 @@ Lake's link of a Lean executable is checked the same way, with
 `moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
 the check refuses): `tests/run.sh`'s `lake` area builds a Lean
 executable whose `extern_lib` is lean-cc's and checks it with
-`--check-image`. The Lean runtime it links has objects in
+`--check-image`. Compiled with Lake's exact set, `-fPIC` and
+`-fvisibility=hidden` together, its hidden functions have local aliases
+in a PIE, which the check refuses (`ImageCheck.hiddenAliased`, #245):
+the area checks that refusal, and the passing check without
+`-fvisibility=hidden`. The Lean runtime it links has objects in
 `PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
 vtables), which our units do not mention; the check
 (`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
@@ -1829,7 +1833,10 @@ so no artifact for the new key exists; the test's lakefile
   naming `lean-cc` itself, as above, traces `lean-cc`'s); and that
   `--check-image` refuses Lake's default (lazy) link of the executable,
   and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
-  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244). Skipped
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244), for
+  the set without `-fvisibility=hidden`; with the exact set the eager
+  link is a PIE whose hidden functions have local aliases, which the
+  check refuses (`ImageCheck.hiddenAliased`, #245). Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson

@@ -4411,7 +4411,23 @@ EOF
     else fail "lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 "$lk/chk-lazy.log" | tr '\n' ' ')"; fi
   fi
   lake_link=(-Wl,-z,now)
+  # With the exact set (-fPIC and -fvisibility=hidden), Lake's eager link
+  # is a PIE whose hidden functions have local aliases, which the check
+  # refuses, conservatively (ImageCheck.hiddenAliased, #245).
+  local hc=none
   write_lakefile "${interim[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
+  lake_run lake build > "$lk/b6.log" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link of the exact set: build exit $r: $(tail -3 "$lk/b6.log" | tr '\n' ' ')"
+  else
+    lake_bg "$cc" --check-image="$exe" > "$lk/chk-hid.log" 2>&1; hc=$?
+    if [ "$hc" = 1 ] && has -F "our units make vcc_lake_add hidden and define it with a local alias" < "$lk/chk-hid.log"
+    then pass "lake: --check-image refuses the exact set's eager PIE link (hidden functions with local aliases)"
+    else fail "lake: the exact set's eager link: check exit $hc, not 1 with the local-alias diagnostic: $(head -2 "$lk/chk-hid.log" | tr '\n' ' ')"; fi
+  fi
+  # The foreign-RELRO check (#244) on the set without -fvisibility=hidden.
+  local novis=() f
+  for f in "${interim[@]}"; do [ "$f" = -fvisibility=hidden ] || novis+=("$f"); done
+  write_lakefile "${novis[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b5.log" 2>&1; r=$?
   if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link: build exit $r: $(tail -3 "$lk/b5.log" | tr '\n' ' ')"
   else
