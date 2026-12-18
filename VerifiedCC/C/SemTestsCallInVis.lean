@@ -20,15 +20,15 @@ the memory after the operations; for `EnvViolation`'s arms, see
   `callInVol_of_before`, `callInUB_of_before`; see their premises): a
   target before the operations is one after them
   (`callInTarget_envOps`). With a target only after them, the volatile
-  and undefined variants still step (`callInVol_after_ops`,
+  and undefined variants can step (`callInVol_after_ops`,
   `callInUB_after_ops`).
-* **A free of the callee is the environment's violation**
+* **An attempt to free the callee is the environment's violation**
   (`free_callee_envWrong`). For what permitted operations keep, and under
   which premises, see `callInTarget_envOps`.
-* **The callback the reads make callable steps** (`callIn_after_reads`):
+* **A call in whose own read makes its callee callable steps** (`callIn_after_reads`):
   a static function's pointer, its bytes at stride 2 in a shared buffer
-  (no whole pointer for the closure to see), read by the environment in
-  the call in's own operations, at top level. However the read's closure
+  (no whole pointer for the closure to see), one fragment of it read by
+  the environment in the call in's own operations, at top level. However the read's closure
   goes, the call in is no violation (`callIn_after_reads_ok`), and an
   argument `f` does not take is no violation and has no step
   (`callIn_after_reads_arity`). Its uncovered variant is the
@@ -84,7 +84,7 @@ theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops u d body
 
 /-- **`Step.callInVol` with a target only after the operations**: a
 callback with volatile parameters whose operations make its callee
-callable (as `callIn_after_reads` for `Step.callIn`) still starts. The
+callable (as `callIn_after_reads` for `Step.callIn`) starts. The
 premises on the target and the operations hold together
 (`after_ops_premises`); the binding premise involves neither, and is met
 as in `SemTestsAtomics.callInVol_atomic_param`. -/
@@ -99,7 +99,7 @@ theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops u d bod
   .callInVol hc ht hcov hops hv hvol hb
 
 /-- **`Step.callInUB` with a target only after the operations**: such a
-callback whose parameters cannot be placed is still undefined. The
+callback whose parameters cannot be placed is undefined. The
 premises on the target and the operations hold together
 (`after_ops_premises`); the failure to bind, `hno`, involves neither and
 is a premise here, as in `Step.callInUB`. No test yet gives a concrete
@@ -182,7 +182,7 @@ theorem read_shares : Mem.ReadOK m₀ 128 64 m₂ := by
 /-- `f` is the target at 64 after the read. -/
 theorem target_m₂ : CallInTarget LF m₂ 64 0 fDecl fBody := ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-! ### The callback the reads make callable steps -/
+/-! ### A call in whose own read makes its callee callable steps -/
 
 /-- **The environment's top-level call of `f`, whose own operations read
 the buffer's first byte, enters `f`** (`Step.callIn`, issue #487): the
@@ -395,9 +395,9 @@ theorem after_ops_premises : (¬ ∃ u d body, CallInTarget LV m₀ 64 u d body)
   ⟨no_target_m₀, .read read_shares .nil, ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide, rfl,
     _, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
 
-/-! ### A free of the callee -/
+/-! ### An attempt to free the callee -/
 
-/-- **A call in whose operations free `f`'s block has only the step to
+/-- **A call in whose operations attempt to free `f`'s block has only the step to
 `envWrong`**: `EnvOps.free` needs a live block with owner `.envHeap` at
 the address, and `f`'s block has owner `.unit`, so the free is
 `EnvBadOps.freeBad` and this response is the environment's violation.

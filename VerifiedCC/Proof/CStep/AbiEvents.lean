@@ -63,10 +63,10 @@ theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams body) : DefCover
   exact .inr ⟨q, hq, by simp [isEnum, he]⟩
 
 /-- No step enters, or is undefined at, a call in to a definition that is
-not covered: `Step.callIn`, `Step.callInVol` and `Step.callInUB` need
-`DefCovered` (of the target in the memory after the operations, issue
-#487), and `Step.envPlaceUB` gets it from `EnvRespOK` (in the memory
-before them). -/
+not covered: the step's covered target is in `m` or in a memory after
+the operations (`m' = m ∨ m.EnvOps … m'`). For which memory each rule
+uses, see `Step.callIn`, `Step.callInVol`, `Step.callInUB` and
+`Step.envPlaceUB` (issue #487). -/
 theorem Step.callIn_covered {L E log stk m f args ops s} (h : Step L E log (.wait stk m) (some (.callIn f args ops)) s)
     (hs : s ≠ .envWrong) : ∃ m' u d body, (m' = m ∨ m.EnvOps E.imageArea ops m') ∧ CallInTarget L m' f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true := by
