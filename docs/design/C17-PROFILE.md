@@ -1240,7 +1240,8 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 a call, aimed past a member of a
 structure or union holding a pointer (the direct forms are
 `slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
-relational comparisons of separately decoded ambiguous pointers, which
+relational comparisons of distinct unresolved ambiguous pointers that
+share a candidate, which
 the byte, member and union views through converted pointers can reach
 (#440).
 

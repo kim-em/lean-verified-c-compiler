@@ -17175,7 +17175,7 @@ MUTATIONS += [
          file=C_MEM,
          hunks=[("  | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'",
                  "  | fragDead {m m' p i bs} : ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'")],
-         test=(C_TESTS_PB, "expose_frag7")),
+         test=(C_TESTS_PB, "expose_known")),
     dict(id="c440-cand-unexposed",
          what="Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p",
          file=C_MEM,
