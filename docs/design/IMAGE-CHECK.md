@@ -625,9 +625,15 @@ different things under two revisions of the semantics, and nor can the
 record's executable digest. The same revision is not enough by itself:
 the definitions must be the same effective ones, including the resolved
 dependency revisions (Kraken and the others `lake-manifest.json` pins),
-which a downstream workspace could override. So the premise is
-agreement of the consumer's resolved pins with the record's `pins`
-(`Driver.Pins`), and it is a premise of the consumer's gate.
+which a downstream workspace could override. The record's `pins`
+(`Driver.Pins`) and its executable digest are what the build claims,
+not evidence of what it used. So the consumer's gate takes a trusted
+premise: the replaying `lean-cc` was built from that revision's sources
+unmodified, with exactly its pinned dependency checkouts
+(`scripts/check-pins.sh`). Then its `compileObj` is the theorem's
+`Compile.compileObj`, and the consumer's resolved pins equal those pins.
+A modified or overridden build establishes placement only for its own
+compiler, not the `LinkedFrom` that `toImage` takes.
 
 **Theorem options and driver settings.** The identity compares
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
