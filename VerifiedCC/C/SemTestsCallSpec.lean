@@ -1297,9 +1297,9 @@ an empty basic `asm`, a return, or a turn of a pending operation
 `yields_admissible`.) -/
 theorem yields_cases :
     Yields (.extCall "g" []) ∧ Yields (.asm memInfo []) ∧ Yields (.asm nopInfo []) ∧ ¬ Yields (.asm xInfo []) ∧
-      ¬ Yields (.retOut none) ∧ (∀ ops, ¬ Yields (.envStep ops)) ∧ ∀ ops, ¬ Yields (.asmStep ops) :=
+      (∀ r, ¬ Yields (.retOut r)) ∧ (∀ ops, ¬ Yields (.envStep ops)) ∧ ∀ ops, ¬ Yields (.asmStep ops) :=
   ⟨trivial, (by decide +kernel : asmMemory memInfo = true), (by decide : asmMemory nopInfo = true),
-    by simp only [Yields]; decide, id, fun _ => id, fun _ => id⟩
+    by simp only [Yields]; decide, fun _ => id, fun _ => id, fun _ => id⟩
 
 def yBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .asm nopInfo #[] #[] }
 
@@ -1336,8 +1336,9 @@ theorem expose_y : Mem.ExposeClosure [] yMem yShared := by
 
 /-- An environment whose contract for `y`'s block refuses every event
 `AsmContract.allowed` checks: the block's end (`asmRet`), so `y` never
-returns, and every callback (a trap, `AsmContract.trap`, stays
-permitted). -/
+returns, its operations (`asmStep`), every callback (`callIn`) and the
+end of the process (`exit`, `abort`). A trap (`AsmContract.trap`, a
+field of its own) stays permitted. -/
 def Eno : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
 
 /-- The steps of a call of `y` at 64 to its `asm` block, which shares
@@ -1372,5 +1373,15 @@ theorem y_breaks_priv : ¬ KeepsInv LY Eno PrivOne [] yMem [] 64 [] [] := by
   simp [yShared, Mem.update] at hb
   rw [← hb] at hs
   cases hs
+
+/-! ### Startup -/
+
+/-- **`StartupEstablishes` assumes the startup checks** (`StartupOK`):
+`int x; int *p = &x + 2;` (`SemTestsR1.LP`) fails the address check in
+every startup memory (`static_addr_out_of_bounds_ub`), so its startup
+establishes any invariant, `False` included; were the checks not
+assumed, this would say that it has no startup memory. -/
+theorem startup_needs_ok : StartupEstablishes SemTestsR1.LP (fun _ => False) :=
+  fun m hm hok => SemTestsR1.static_addr_out_of_bounds_ub m hm hok.1
 
 end VerifiedCC.C.SemTestsCallSpec

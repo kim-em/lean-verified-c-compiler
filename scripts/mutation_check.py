@@ -18105,6 +18105,11 @@ MUTATIONS += [
          file=C_CALLSPEC,
          hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, StartupOK L m → Inv m\n")],
          test=(PROOF_CS, "startupEstablishes_envClosed")),
+    dict(id="cs-startup-nook",
+         what="StartupEstablishes: every startup memory, not only one passing the startup checks",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, InitMem L m → Inv m\n")],
+         test=(C_TESTS_CS, "startup_needs_ok")),
 ]
 
 if __name__ == "__main__":

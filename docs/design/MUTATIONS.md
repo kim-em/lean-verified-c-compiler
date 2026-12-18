@@ -6264,9 +6264,11 @@ scripts/mutation_check.py -j 4` followed by the 23 identifiers, with
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
 
 The proofs that the semantics keeps `Mem.EnvClosed`
-(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add four mutants: three
-name general proofs there, and `cs-keepsinv-yield` names the fixture
-`y_breaks_priv` of `SemTestsCallSpec`, which does not import the proofs,
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add five mutants: three
+name general proofs there, and `cs-keepsinv-yield` and `cs-startup-nook`
+name the fixtures `y_breaks_priv` and `startup_needs_ok` (`int x; int *p
+= &x + 2;`, whose startup establishes `False` only through the startup
+checks) of `SemTestsCallSpec`, which does not import the proofs,
 so a mutant that breaks a proof still reaches it. All the identifiers
 of both tables were run together (`python3 scripts/mutation_check.py
 -j 4` followed by the identifiers, with `LAKE_ARTIFACT_CACHE=false`),
@@ -6278,3 +6280,4 @@ each killed by the named test.
 | `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
 | `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
 | `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
+| `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |

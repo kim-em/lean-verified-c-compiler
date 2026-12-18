@@ -935,8 +935,9 @@ are written to be read.
   diverging loop are rejected; the invariant is taken after the call's
   operations, and the precondition and the admission condition
   assumed; a call that binds a parameter is admitted; another
-  function's block at the address is not the symbol's; an `asm` block
-  that breaks an invariant before yielding is rejected), and
+  function's block at the address is not the symbol's; a call whose
+  `asm` block breaks an invariant before yielding does not keep it; the
+  startup checks are assumed), and
   `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a
   real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.

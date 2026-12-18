@@ -21,8 +21,10 @@ so that it costs a user nothing:
   basic `asm`), from a state
   satisfying `Good`. A step that makes a new waiting memory where a
   callback is admissible makes it by an
-  `ExposeClosure` (an external call, a return to the environment, an
-  `asm` block with `asmMemory`), or by the environment's operations at
+  `ExposeClosure` (an external call, followed on its first call by
+  `bindExt`'s record of the definition, `envClosed_bindExt`; a return to
+  the environment; an `asm` block with `asmMemory`), or by the
+  environment's operations at
   a waiting state, which keep it (`envClosed_envOps`, `envClosed_asmOps`);
   the idle steps keep the memory, and startup supplies the first one
   (`envClosed_of_init`). A block without `asmMemory` waits in a memory
