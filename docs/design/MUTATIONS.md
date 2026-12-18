@@ -111,13 +111,11 @@ file counts: a failed build with no error inside the named test is
 ranges hold for every mutant's build, whose test module may not
 elaborate far enough to write an ilean of its own: a mutation changes
 trusted code, not a test file, and one whose named test is in the file
-it changes must change it only wholly before the test, on lines before
-its first line (not the line break ending them) without adding or
-removing a line (`before_test`; `la-section-decls`), so that the test's
-coordinates and extent do not change. A hunk after the test is refused,
-even one at the next declaration: text there could continue the test
-(an indented tactic, say). Any other, or such a file holding a CR, is a
-setup error (name a test in another file).
+it changes is a setup error before the build (name a test in another
+file). Any edit there, even a line-preserving one on earlier lines (an
+unclosed string, say) or one after the test (an indented tactic), could
+move the test's extent away from the baseline's range, and Lean writes
+no ilean for the mutant's file, which fails, to read the mutant's own.
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -163,7 +161,7 @@ the baseline build, as under `NOPATCH`.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,
 a nested helper, UTF-16 columns, Lean's lines and a lone CR's column,
-each refused ilean and name), `before_test`, the classifier by
+each refused ilean and name), the same-file refusal, the classifier by
 position (the range's ends, the same line before and after it,
 another file, errors in both), the driver (each mutant's own range),
 and, end to end, ranges Lean writes (`lean -R ... -i`, no build) for
@@ -204,7 +202,7 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list, 2733 mutations at
+It is not part of `tests/run.sh`. The whole list, 2732 mutations at
 about 40 s per mutant per core, takes about 7.6 hours of four cores, so
 locally one runs the mutations of the definitions one changed (by
 identifier) or a shard.
@@ -218,7 +216,7 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-the 2733 mutations' 341 or 342 takes about 57 minutes on a hosted
+the 2732 mutations' 341 or 342 takes about 57 minutes on a hosted
 runner's four cores, after a `lake build` of about 15 minutes with a
 warm cache: more than the timeout, so at that rate a shard does not
 finish (the shard count was sized for about 710 mutations).
@@ -235,10 +233,8 @@ imports only `Spike.Lang`, and checks the definitions directly. Likewise
 guard checks of `CodegenProof/Guard.lean` sit behind the codegen proofs,
 which survive the X64 mutations named against them.
 
-A mutation must keep the mutated file itself compiling, unless its named
-test is in that file and is what rejects it (`la-section-decls`, which
-`resolveOK_plain` kills in the file it changes). For example,
-`Spike/Mem.lean`
+A mutation must keep the mutated file itself compiling (its named test
+is never in that file: the harness refuses that): `Spike/Mem.lean`
 proves `reveal_of_consistent` from `Consistent` and `ValidAddr`, so a
 change to one of their clauses that this proof does not survive (for
 example making overlapping live blocks need not be disjoint) is rejected
@@ -3229,7 +3225,6 @@ not look at other declarations).
 | `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
 | `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
 | `la-fresh-strings` | C/LinkAttrs | ResolveOK.fresh: a copy may take a string literal's symbol | C/SemTestsLinkAttrs `inline_fresh_string_refused` | not measured |
-| `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit); related: C/SemTestsLinkAttrs `section_uses_defs`, which imports that module and so is not built once it fails | not measured |
 | `la-section-dead` | C/LinkAttrs | sectionUses: a block-scope static GCC does not emit counts as a section's contents | C/SemTestsLinkAttrs `section_dead_static` | not measured |
 | `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
 | `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
@@ -3328,6 +3323,13 @@ not look at other declarations).
 | `la-used-ext-live` | C/LinkAttrs | Linked.usedExt: the uses of a pack-using inline-only body count | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
 | `la-space-syms` | C/LinkAttrs | symChar: a space is kept in a symbol | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
 | `la-sym-spell-glob` | C/LinkAttrs | ResolveOK.symSpell: an object's symbol need not be spelt as GNU as names it | C/SemTestsLinkAttrs `quote_sym_refused` | not measured |
+
+Removed, same-file: `la-section-decls` (sectionUses: a declaration counts
+as a section's contents). Its only kill was `resolveOK_plain`, in the
+file it changes, and the harness now refuses a mutation of its named
+test's own file (#468). `section_uses_defs` imports that file, so it is
+not built once that proof fails. #478 restores the coverage with a test
+in another module.
 
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 

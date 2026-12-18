@@ -267,46 +267,25 @@ try:
     check("test_ranges: a test file missing beside its ilean is a setup error, not a traceback",
           len(bad) == 1 and "T/NoSrc.lean" in bad[0] and "cannot be read" in bad[0])
 
-    # A mutation of its test's own file must change it only on earlier
-    # lines, keeping their count; any other, or such a file holding a CR,
-    # is refused.
-    gsrc = "def gate : Bool := true\ntheorem t : True := (True.intro)\ndef after : Bool := true\n"
-    G3 = {"gate": [0, 0, 0, 23, 0, 4, 0, 8], "t": [1, 0, 1, 32, 1, 8, 1, 9], "after": [2, 0, 2, 24, 2, 4, 2, 9]}
-
-    def same(hunks, file="T/X.lean"):
-        _, bad = mc.test_ranges(b, [dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t"))])
-        return bad
-    b = tree("byp1", "theorem t : True := by\n  trivial\ndef later : Nat := 0\n",
-             {"t": [0, 0, 1, 9, 0, 8, 0, 9], "later": [2, 0, 2, 20, 2, 4, 2, 9]})
-    check("before_test: a hunk at the next declaration that continues the test is refused (r4's input)",
-          len(same([("def later", "  exact True.intro\ndef later")])) == 1)
-    b = tree("same", gsrc, G3)
-    check("before_test: a hunk on earlier lines keeping their count passes, as do two in turn",
-          same([("gate : Bool := true", "gate : Bool := false")]) == []
-          and same([("gate : Bool := true", "gate : Bool := false"), ("false", "true ")]) == [])
-    for label, hunks in [("before the range adding a line", [(":= true\ntheorem", ":= false\n\ntheorem")]),
-                         ("wholly on earlier lines, adding a line", [("def gate : Bool := true", "def gate : Bool :=\n  true")]),
-                         ("before the range removing a line", [("true\ntheorem", "true theorem")]),
-                         ("ending on the test's first line", [("\ntheorem", "\n theorem")]),
-                         ("changing the line break before the test's first line",
-                          [("true\n", "\n  missing ")]),
-                         ("inside the range, after one on earlier lines lengthening them",
-                          [("gate : Bool := true", "gate : Bool := true || true"), ("intro)", "intro )")]),
-                         ("ending on the test's first line, keeping the line count",
-                          [("true\ntheorem t", "false\ntheorem t")]),
-                         ("inside the range", [("(True.intro)", "trivial")]),
-                         ("after the range", [("def after : Bool := true", "def after : Bool := false")]),
-                         ("between the test's end and the next declaration", [(")\n", ") \n")]),
-                         ("at the next declaration's start", [("def after", "def later")]),
-                         ("before the range, then after it", [("gate : Bool := true", "gate : Bool := false"),
-                                                              ("def after", "def later")])]:
-        e = same(hunks)
-        check(f"before_test: a hunk {label} is refused, naming the mutation",
-              len(e) == 1 and e[0].startswith("s changes its named test's own file T/X.lean other than wholly before t "))
-    check("before_test: another file's mutation is not checked", same([("x", "y")], "F.lean") == [])
-    b = tree("samecr", gsrc.replace("def after : Bool := true", "def after : Bool := true\r"), G3)
-    check("before_test: a same-file mutation of a file holding a CR is refused",
-          len(same([("gate : Bool := true", "gate : Bool := false")])) == 1)
+    # A mutation of its named test's own file is refused before the build,
+    # wherever its hunks are: even a line-preserving edit on earlier lines
+    # can move the test's extent (r5's unclosed string).
+    def same(src, hunks, file="T/X.lean"):
+        b = tree("same", src, {})
+        e = mc.setup_errors(b, [dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t"))], built=False)
+        return [x for x in e if "changes its named test's own file" in x]
+    r5 = 'def gate : String := "ok"\ntheorem t : ("]" : String) = "]" := rfl\n'
+    for label, src, hunks in [
+            ("an unclosed string on an earlier line (r5's input)", r5, [('"ok"', '"ok')]),
+            ("a hunk at the next declaration that continues the test (r4's input)",
+             "theorem t : True := by\n  trivial\ndef later : Nat := 0\n", [("def later", "  exact True.intro\ndef later")]),
+            ("a line-preserving hunk on an earlier line", r5, [('"ok"', '"no"')])]:
+        e = same(src, hunks)
+        check(f"setup_errors: a mutation of its test's own file is refused: {label}",
+              e == ["s changes its named test's own file T/X.lean: name a test in another file"])
+    check("setup_errors: a mutation of another file is not refused as same-file", same(r5, [("x", "y")], "F.lean") == [])
+    check("the mutation list has no mutation of its named test's own file",
+          [m["id"] for m in mc.MUTATIONS if m["file"] == m["test"][0]] == [])
 
     # classify: by position inside the half-open range; another file
     # never counts.

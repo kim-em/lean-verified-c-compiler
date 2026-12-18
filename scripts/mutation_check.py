@@ -29,9 +29,9 @@ directory; a dangling or cyclic symlink is refused (exit 2).
 A test's range is Lean's own: the half-open range its module's .ilean
 records for the declaration (decl_range), read after the baseline
 build, which rebuilds the named tests' modules from their current text
-(drop_test_metadata); a mutation may change the test's own file only
-wholly before the test, on earlier lines keeping their count
-(before_test).
+(drop_test_metadata); a mutation may not change its named test's own
+file (a setup error before the build), so the baseline's range is the
+mutant's.
 An error in the test's file counts for the test if it starts inside
 that range, by line and column; an error in another file never does.
 After a baseline build that passes, a named test with no recorded range
@@ -6166,9 +6166,9 @@ def make_copy(dest):
 # elaborator recorded it (doc comment,
 # attributes, modifiers and any `deriving` clause included), in 0-based
 # lines and UTF-16 columns. The baseline build rewrites them for the
-# named tests' modules (drop_test_metadata); a mutation may change its
-# test's own file only wholly before the test, on earlier lines keeping
-# their count (before_test), so the ranges hold for every mutant's build. The
+# named tests' modules (drop_test_metadata); a mutation may not change
+# its test's own file (setup_errors), so the ranges hold for every
+# mutant's build. The
 # format is pinned (ILEAN_VERSION): an ilean of another version is a
 # setup error, so a toolchain bump fails loudly rather than being
 # misread.
@@ -6383,34 +6383,10 @@ def drop_test_metadata(base, muts):
                 pass
 
 
-def before_test(base, m, rng):
-    """Whether every hunk of M, a mutation of its named test's own file,
-    lies wholly before the test, so that the baseline's range RNG is also
-    the mutant's: on lines before the test's first line, not touching the
-    line break that ends them, and keeping its line count, in turn, as
-    `apply` applies them. A hunk after the test is refused: text after its
-    range, even at the next declaration, could continue it (an indented
-    tactic, say). A file holding a CR (whose line breaks the hunks would
-    not count as Lean does) is refused."""
-    with open(os.path.join(base, m["file"]), encoding="utf-8", newline="") as f:
-        s = f.read()
-    if "\r" in s:
-        return False
-    for old, new in m["hunks"]:
-        split = s.split("\n")
-        first = sum(len(x) + 1 for x in split[:rng[0][0] - 1])  # where the test's first line starts
-        i = s.find(old)
-        if i < 0 or old.count("\n") != new.count("\n") or i + len(old) >= first:
-            return False
-        s = s[:i] + new + s[i + len(old):]
-    return True
-
-
 def test_ranges(base, muts):
     """The named tests' ranges in the built unmutated copy BASE, by
     (file, name), and the setup errors: a test missing, declared twice,
-    or whose file or ilean cannot be used, and a mutation of a test's
-    own file other than wholly before the test (before_test)."""
+    or whose file or ilean cannot be used."""
     ranges, bad = {}, []
     for tfile, tdecl in sorted({m["test"] for m in muts}):
         try:
@@ -6426,12 +6402,6 @@ def test_ranges(base, muts):
                        f"recorded none)")
         else:
             ranges[(tfile, tdecl)] = r
-    for m in muts:
-        if (m["file"] == m["test"][0] and m["test"] in ranges
-                and not before_test(base, m, ranges[m["test"]])):
-            bad.append(f"{m['id']} changes its named test's own file {m['file']} other than wholly before "
-                       f"{m['test'][1]} (on earlier lines, keeping their count), or the file holds a CR: "
-                       f"name a test in another file")
     return ranges, bad
 
 
@@ -6624,14 +6594,22 @@ def setup_errors(base, muts, built):
     """The hunks' setup errors before the baseline build (`built` false:
     the hunks outside packages) or after it (`built` true: the packages'
     hunks, at the pin the build checked out, every target required:
-    `check` opens it). The named tests' ranges are checked after the
-    build too (test_ranges), since they come from its ileans."""
+    `check` opens it), and before it, a path not in normal form and a
+    mutation of its named test's own file. The named tests' ranges are
+    checked after the build (test_ranges), since they come from its
+    ileans."""
     if built:
         return hunk_errors(base, [m for m in muts if in_package(m["file"])], require_packages=True)
-    # Paths in normal form, as trusted() requires: test_ranges compares the
-    # mutation's file with its test's by path.
+    # Paths in normal form, as trusted() requires: the same-file rule below
+    # compares the mutation's file with its test's by path.
     bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
            for m in muts for p in (m["file"], m["test"][0]) if os.path.isabs(p) or os.path.normpath(p) != p]
+    # A mutation of its named test's own file is refused: Lean writes no
+    # ilean for the mutant's file, which fails, and any edit there, even
+    # on earlier lines (an unclosed string, say), may move the test's
+    # extent away from the baseline's range.
+    bad += [f"{m['id']} changes its named test's own file {m['file']}: name a test in another file"
+            for m in muts if m["file"] == m["test"][0]]
     return bad + hunk_errors(base, [m for m in muts if not in_package(m["file"])])
 
 
@@ -14828,11 +14806,6 @@ MUTATIONS += [
          file=C_LINK_ATTRS,
          hunks=[("      (∀ d ∈ Q.strings.toList, d.symbol ≠ ch.copy u f.symbol)", "      (∀ d ∈ Q.strings.toList, True)")],
          test=(C_TESTS_LA, "inline_fresh_string_refused")),
-    dict(id="la-section-decls",
-         what="sectionUses: a declaration counts as a section's contents",
-         file=C_LINK_ATTRS,
-         hunks=[("  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ deadStaticIn P live g then none else", "  P.globals.toList.filterMap (fun g => if deadStaticIn P live g then none else")],
-         test=(C_LINK_ATTRS, "resolveOK_plain")),
     dict(id="la-gone-tls",
          what="ResolveOK.goneDecls: a removed symbol's declarations may disagree on _Thread_local",
          file=C_LINK_ATTRS,
