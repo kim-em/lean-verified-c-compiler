@@ -135,7 +135,7 @@ rmtree() { opendirs "$1"; rm -rf "$1" || echo "daily-main: could not remove all 
 
 # err MESSAGE: a setup error, kept in the run's setup.txt as soon as there
 # is a run directory (so that an interrupted run still has it).
-errs=(); run=; reuse=; rrc=2
+errs=(); run=
 err() {
   errs+=("$*"); echo "daily-main: setup: $*" >&2
   [ -z "$run" ] || printf '%s\n' "$*" >> "$run/setup.txt" || echo "daily-main: cannot write $run/setup.txt" >&2
@@ -239,7 +239,7 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # Each version lives in its own directory; $bin/daily-main.sh is a
     # symbolic link to the installed one, switched in one rename.
     ver=v-$(cat "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" | sha256sum | cut -c1-16)
-    cand=$bin/$ver; proof=$bin/proof.$$; crunf=$bin/run.$$; crc=staging; pr=; crun=; n0=${#errs[@]}
+    cand=$bin/$ver; proof=$bin/proof.$$; crunf=$bin/run.$$; crc=staging; pr=; crun=
     if rm -rf "$cand" && mkdir -p "$cand" && cp "$wt/scripts/daily-main.sh" "$wt/scripts/daily_main.py" "$cand/" \
        && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py" && rm -f "$proof" "$crunf"; then
       echo "daily-main: running main's version of this script"
@@ -261,12 +261,12 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # then its staging goes.
     clear_scopes
     if [ "$clear" = 1 ]; then rm -rf "$cand" "$proof" "$crunf"; else have=; fi
-    # A candidate that ran the whole suite and failed only to report it:
-    # this version reports that run (below), with why, rather than running
-    # the suite again on the same revision.
-    if [ "$clear" = 1 ] && [ -n "$crun" ] && [ -f "$crun/meta.json" ] && [ ! -f "$crun/report.json" ] \
-       && [ "$(cat "$crun/state.txt" 2> /dev/null)" = done ]; then
-      printf '%s\n' "${errs[@]:n0}" >> "$crun/setup.txt" && reuse=$crun
+    # A candidate that ran the whole suite (reported or not) is not
+    # followed by another: its run is reported as it is (below, if it was
+    # not), and this version's run reports only why (a setup failure).
+    if [ -n "$crun" ] && [ -f "$crun/meta.json" ] && [ "$(cat "$crun/state.txt" 2> /dev/null)" = done ]; then
+      echo "daily-main: main's version ran the suite (run $(basename "$crun")); not running it again"
+      have=
     fi
   else
     err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; the installed version ran instead"
@@ -286,9 +286,12 @@ done
 [ "$clear" = 1 ] && for d in "$state"/runs/2*; do
   [ -d "$d" ] && [ -f "$d/meta.json" ] && [ ! -f "$d/report.json" ] || continue
   echo "daily-main: reporting the earlier run $(basename "$d"), left unreported"
-  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue; drc=$?
-  [ "$d" != "$reuse" ] || rrc=$drc
+  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue
+  # Kept (retention keeps unreported runs) and retried; until then each
+  # run says so. (The run's name is not in the message: one failure.)
+  [ -f "$d/report.json" ] || { echo "daily-main: $(basename "$d") is still unreported" >&2; unrep=1; }
 done
+[ -z "${unrep:-}" ] || err "the report step failed on an earlier run, left unreported (see the log)"
 
 # --- Keep the newest 30 runs, and every one not yet reported.
 prune() {
@@ -296,12 +299,6 @@ prune() {
   mapfile -t old < <(find "$state/runs" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | head -n -30)
   for d in "${old[@]}"; do [ -f "$d/report.json" ] || [ ! -f "$d/meta.json" ] || continue; rmtree "$d"; done
 }
-if [ -n "$reuse" ] && [ -f "$reuse/report.json" ]; then
-  prune  # (lock skips read above stay for the next run)
-  echo "daily-main: $(date -u) done (main's version's run $(basename "$reuse"), reported here)"
-  exit "$rrc"
-fi
-
 # --- The run directory, made afresh.
 id=$(date -u +%Y%m%dT%H%M%SZ)-${rev:0:12}
 run=$state/runs/$id; i=1
