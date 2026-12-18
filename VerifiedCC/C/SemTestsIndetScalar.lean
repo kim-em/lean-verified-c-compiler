@@ -43,7 +43,7 @@ Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
 `saved`.
 
 * `x_read_mixed`: the lvalue conversion of `x` gives
-  `mixed [undef, 0, 0, 0]`, and nothing else;
+  `mixed [undef, 1, 2, 3]`, and nothing else;
 * `saved_copy`: the assignment `saved = x` of that value has a step,
   which writes `x`'s bytes into `saved` unchanged;
 * `return_saved_wrong`: returning that value into `main` goes `wrong`,
@@ -55,7 +55,9 @@ Block 0 is `x` (4 bytes: byte 0 `.undef`, bytes 1 to 3 zero), block 1 is
   an integer it has one (`add_saved_control`).
 
 These pin today's behaviour. When #574 is lifted (#267's C3 widened to
-scalars, or a dedicated follow-up), `x_read_mixed` fails. The consumer
+scalars, or a dedicated follow-up) by changing the load's result,
+`x_read_mixed` fails; a lift that keeps `mixed` at the load and resolves
+it at the use leaves it passing, and fails the consumer tests instead. The consumer
 tests take `xVal` as given, so they may still pass: they are then
 reassessed against the chosen fix and replaced by tests of the defined
 uses.
@@ -74,12 +76,14 @@ def obj4 (bytes : Nat → AByte) : Block :=
   { size := 4, align := 4, contents := bytes, alive := true, addr := none, exposed := false, born := 0,
     died := none, kind := .object true, volatile := [] }
 
-/-- `x` after `p[1] = 0; p[2] = 0; p[3] = 0;`: byte 0 never written. -/
-def xBlk : Block := obj4 fun j => if j = 0 then .undef else .int 0
+/-- `x` after its bytes 1 to 3 are written: byte 0 never written. The
+fixture's known bytes are 1, 2 and 3 (the program writes zeros), so the
+copy is seen to keep each of them. -/
+def xBlk : Block := obj4 fun j => if j = 0 then .undef else .int (BitVec.ofNat 8 j)
 
-/-- `saved` before `saved = x` (sentinel bytes `0xaa`, a fixture
-simplification: the program leaves it uninitialised, but the trace
-writes it before any read; the sentinel shows each byte of the copy). -/
+/-- `saved` before the synthetic assignment `saved = x` (sentinel bytes
+`0xaa`, standing for its storage before the copy; the sentinel shows
+each byte of the copy). -/
 def savedBlk : Block := obj4 fun _ => .int 0xaa
 
 /-- The memory before `saved = x`. -/
@@ -88,7 +92,7 @@ def isMem : Mem :=
     next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The value the read of `x` gives. -/
-def xVal : Val := .mixed [.undef, .int 0, .int 0, .int 0]
+def xVal : Val := .mixed [.undef, .int 1, .int 2, .int 3]
 
 /-- `x` as an lvalue. -/
 def xL : Ast.Expr := .mk (.var (.local "x")) uQT .lvalue default
@@ -116,7 +120,7 @@ theorem aligned_x : Mem.Aligned isMem (.blk 0 0) 4 := aligned_of _ 0 xBlk 0 4 rf
 theorem aligned_saved : Mem.Aligned isMem (.blk 1 0) 4 := aligned_of _ 1 savedBlk 0 4 rfl (by decide) (by decide)
 
 /-- The bytes of `x`. -/
-def xBytes : List AByte := [.undef, .int 0, .int 0, .int 0]
+def xBytes : List AByte := [.undef, .int 1, .int 2, .int 3]
 
 theorem xBytes_eq : Mem.getBytes xBlk 0 (Chunk.int 4 false).size = xBytes := by decide
 
@@ -148,7 +152,7 @@ theorem decode_x_ok (m : Mem) : Mem.Decode m (.int 4 false) xBytes m xVal := by
   simpa [xBytes, xVal, Chunk.isByte, Chunk.size, Mem.intAByte, Mem.intByte] using h
 
 /-- **The read of `x`**: the lvalue conversion of `x` (`unsigned int`,
-chunk `.int 4 false`) gives `mixed [undef, 0, 0, 0]`, with the read of
+chunk `.int 4 false`) gives `mixed [undef, 1, 2, 3]`, with the read of
 `x` as its footprint, and nothing else, where C17 gives an unspecified
 value (6.2.6.1p5: `unsigned int` has no trap representation here). -/
 theorem x_read_mixed :
@@ -181,7 +185,7 @@ no determinate value). -/
 theorem saved_copy (a : Ast.Expr) :
     ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0) [], .val xVal [xTouch]]) isMem r m' ∧
       r = .val xVal [xTouch, savedTouch] ∧
-      (m'.blocks 1).map (fun blk => Mem.getBytes blk 0 4) = some [.undef, .int 0, .int 0, .int 0] := by
+      (m'.blocks 1).map (fun blk => Mem.getBytes blk 0 4) = some [.undef, .int 1, .int 2, .int 3] := by
   refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl rfl (by decide) aligned_saved) rfl rfl rfl) ?_, rfl, ?_⟩
   · rintro (_ | _ | i) (_ | _ | j) f g hne hi hj ⟨u, hu, v, hv, -⟩ <;> simp_all
   · simp [WriteClash, xTouch]

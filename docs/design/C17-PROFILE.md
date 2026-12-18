@@ -1248,10 +1248,11 @@ or its agreed fix;
 docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 *The profile and its costs*' less-defined table): among them
 `__builtin_expect`'s erased sequencing (#358), and `c17-147` (#574: a
-plain multi-byte integer read, not volatile, atomic or of a bit-field,
-of an object with an indeterminate byte gives `mixed`, so a use that
-needs a determinate value is undefined where C17 6.2.6.1p5 gives an
-unspecified value; a non-volatile copy or a discard is not).
+plain multi-byte integer read, not volatile, atomic, of a bit-field or
+of an enumerated type, of an object with an indeterminate byte gives
+`mixed`, so a use that needs a determinate value is undefined where C17
+6.2.6.1p5 gives an unspecified value and defines the use; a copy into a
+non-volatile object of the same type, or a discard, is not).
 
 **Resolved by #440 PR 2**: relational comparisons of distinct unresolved
 ambiguous pointers that share a candidate still live after `Mem.norm` at the comparison (docs/C-SEMANTICS.md restriction 3), which a `__builtin_memcpy`

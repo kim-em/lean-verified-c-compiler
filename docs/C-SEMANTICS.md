@@ -418,8 +418,9 @@ undefined; a copy into a non-volatile object of the same type, or
 discarding it, is not. These types have no padding bits and no trap
 representation on this target, so where 6.3.2.1p2 does not apply C17
 gives the value read an unspecified value, and such a use is undefined
-only where its own conditions make it so for every value it may have
-(`1u / (x & 0u)`, 6.5.5p5). No refusal keeps it out (`slice.init`,
+only where its own conditions make it so for the value that execution
+reads (`1u / (x & 1u)` is undefined in an execution whose `x` is even,
+6.5.5p5, and defined in the others). No refusal keeps it out (`slice.init`,
 `Slice.checkCompInit`, covers automatic structure and union objects,
 not scalars): with `int main(void) { return (int)f(); }`, lean-cc
 accepts `unsigned f(void) { unsigned x; unsigned char *p = (unsigned
@@ -1345,11 +1346,13 @@ permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
 6.8.6.1 constrain only jumps into a variably modified object's scope; a
 block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c). An uninitialised scalar
 (an `unsigned char` buffer, say) is still indeterminate, and a use of
-its value that needs a determinate value undefined (a copy or a discard
-is not), the semantics' general choice (*Bytes and the
+its value that needs a determinate value undefined (a copy into a
+non-volatile object of the same type, or a discard, is not), the
+semantics' general choice (*Bytes and the
 uninitialised-read rule*), less defined than C17 where C17 gives an
-unspecified value and not yet kept out (*Not yet kept out*, *Using an
-indeterminate value*; for a plain multi-byte integer read, `c17-147`).
+unspecified value and defines the use, and not yet kept out (*Not yet kept out*, *Using an
+indeterminate value*; for a plain multi-byte integer read of a
+non-enumerated type, `c17-147`).
 
 **Pointer arithmetic within a structure.** As for arrays (*Pointer
 operations*), pointer arithmetic and comparisons are bounded by the
@@ -10983,7 +10986,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
-| [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
+| [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*;
 tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c,
@@ -11887,7 +11890,8 @@ profile refusal):
   `unsigned char` always) C17 gives an unspecified value unless 6.3.2.1p2
   applies. Keeping it out means refusing every read of an object that
   may be uninitialised. Its case of a plain multi-byte integer read (not
-  volatile, atomic or of a bit-field) is `c17-147` (#574).
+  volatile, atomic, of a bit-field or of an enumerated type) is
+  `c17-147` (#574).
 * *The placement of unrevealed internal blocks* (restriction 9, issue
   #29; baseline: the loaded image's placement, a claim distinct from
   C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
