@@ -19,7 +19,7 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   definition of the units or to the environment;
 * `lc_of_c`: **whenever C can make the call, so can `Lc`**, the same
   way (the converse of the step lemmas): the callee block is the same,
-  the definition's lowering `Lc` runs (`funcIn_of_funDefIn`) has the
+  the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
   call's signature (`call_sig`), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); an external call has the same ABI values
@@ -36,6 +36,14 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   no call step and goes silently `wrong` (`C.Step.callUB`), the bad
   prefix that every continuation of `Lc` refines. An undefined call of
   `Lc` is C's (`lc_of_c`).
+
+Each holds at the flag `fl` of the lowering (`SettingAt fl`, `MSAt`,
+`InvAt fl`, `CallReadyAt fl`, `ReachAt fl`): at `true` a call passes and
+returns floating values (`AbiTyRAt`, `RetTyRAt` at `true`), the
+received types of the callee's parameters slice as the declared ones
+(`SF.defIncomingAt`, from `Slice.checkFunction` at the flag), and the
+units' calls have types with ABI values (`Progress.argList_noAbiAt`,
+`funType_noAbiAt`).
 
 `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
 `call_reach` and the target's progress (`rel_progress`).
@@ -95,18 +103,20 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen t
     exact .inr ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hext, hpre, hta, hlen, hx⟩
 
 /-- The definition C calls, and its lowering, with their facts. -/
-theorem def_facts (hS : Setting ps us) {u sym d body} (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body = .ok fn ∧
-      DefOK P d body fn ∧ Typed.func Target.x86_64_linux P d body = true := by
-  obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefIn hS.lower hdef
+theorem def_facts {fl : Bool} (hS : SettingAt fl ps us) {u sym d body}
+    (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body fl = .ok fn ∧
+      DefOKAt fl P d body fn ∧ Typed.func Target.x86_64_linux P d body fl = true := by
+  obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefInAt hS.lower hdef
   obtain ⟨P', hP', ht⟩ := typed_funDefIn hS.units.typed hdef
   rw [hP] at hP'; cases hP'
   exact ⟨P, fn, hP, hfi, hf, hS.defs u sym P d body fn hP hdef hf, ht⟩
 
-/-- The definition C calls passes the facts of `Slice.check`
-(`DefSlice`). -/
-theorem defSlice_funDefIn (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    SF.DefSlice d body := by
+/-- The received parameter types of the definition C calls slice as the
+declared ones, at either flag (`Slice.checkFunction`). -/
+theorem incoming_slice {fl : Bool} (hS : SettingAt fl ps us) {u sym d body}
+    (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -117,35 +127,40 @@ theorem defSlice_funDefIn (hS : Setting ps us) {u sym d body} (hd : (srcL ps).fu
     | some f =>
       simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hd
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
-      exact SF.defSlice hS.lower hP (List.mem_of_find?_eq_some hf) hfb
+      exact SF.defIncomingAt hS.lower hP (List.mem_of_find?_eq_some hf) hfb
 
-/-- The received parameter types of the definition C calls slice as the
-declared ones. -/
-theorem incoming_slice (hS : Setting ps us) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type := fun p hp => by
-  obtain ⟨τ, hτ, hinc, -⟩ := (defSlice_funDefIn hS hd).params p hp
-  rw [hτ, hinc]
+/-- The parameters of a definition `Typed.func` accepts have slice
+types, or at `true` floating ones. -/
+theorem slice_params {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed.func Target.x86_64_linux P d body fl = true) :
+    ∀ p ∈ body.params.toList, (Slice.QualType.slice? p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome := by
+  cases fl with
+  | false =>
+    simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at ht
+    exact fun p hp => .inl (ht.1.1.1.1.1.1.1.2 p hp)
+  | true =>
+    simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at ht
+    exact ht.1.1.1.1.1.1.1.1.2
 
-theorem slice_params {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed.func Target.x86_64_linux P d body = true) :
-    ∀ p ∈ body.params.toList, (Slice.QualType.slice? p.var.type).isSome := by
-  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at ht
-  exact ht.1.1.1.1.1.1.1.2
-
-theorem params_not_bool {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed.func Target.x86_64_linux P d body = true) :
+theorem params_not_bool {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (ht : Typed.func Target.x86_64_linux P d body fl = true) :
     ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false := by
-  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
-  exact ht.1.1.1.1.1.1.1.1.1.1
+  cases fl with
+  | false =>
+    simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
+    exact ht.1.1.1.1.1.1.1.1.1.1
+  | true =>
+    simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
+    exact ht.1.1.1.1.1.1.1.1.1.1.1
 
 /-- **Whenever C can make the call, so can `Lc`.** -/
-theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
-    cargs fty vp vs fps Y} (hm₁ : MemEq m₁ m')
+theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
+    cargs fty vp vs fps} (hm₁ : MemEq m₁ m')
     (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
-    (habi : Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
-    (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty = some sig)
-    (hal : Typed.argList Y cargs.toList fty.params = true) (hft : Typed.funTypeOk fty = true)
+    (habi : Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
+    (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty fl = some sig)
+    (hft : Typed.funTypeOk fty fl = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
@@ -153,8 +168,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
-    have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
-      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1.2])
+    have hsg := call_sig htf hf hft hsig hcomp
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (by rw [hcs]; exact hok.entry.params) hids
@@ -167,9 +181,9 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
     have hproto : fty.prototyped = true := by
-      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1.2
+      cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> exact hft.1.1.2
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
-      (decls_proto hS.lower sym)
+      (decls_protoAt hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
       hes hta' hlen (hx.ext _)⟩
 
@@ -187,28 +201,28 @@ theorem calleeBlock_c {m₁ m' : C.Mem} (hm : MemEq m₁ m') {p b blk b' kind} (
   exact ⟨rfl, hk⟩
 
 /-- **The calls of `Lc`, from a ready call of C** (`StmtFacts.call`). -/
-theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
-    (hms : MS EM ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
+theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
+    (hinv : InvAt fl ps (.expr e c k a stk m)) (hR : CallReadyAt fl EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
-    Reach EM ps us E i (.expr e c k a stk m, log) l t' := by
+    ReachAt fl EM ps us E i (.expr e c k a stk m, log) l t' := by
   rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
     hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hst hinv
+  have hinv₁ : InvAt fl ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
-  have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
+  have hsusp' : SuspRAt EM ps us fl e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
-      (Progress.not_fltCallOut (fun x hx => CStep.noAbiTy_false (Progress.argList_notFlt hal x hx))
-        (CStep.noAbiTy_false (Progress.funType_notFlt hft)))
+      (Progress.not_fltCallOut (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
+        (by rw [hS.units.target]; exact (Progress.funType_noAbiAt hft).1))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
-      ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
-          Progress.extVarAggs_args (Progress.argList_notComp hal),
+      ⟨Or.inl ⟨Progress.aggsLaidOut_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
+          Progress.extVarAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
           Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units),
           Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hS.units)⟩,
         Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
@@ -219,7 +233,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   cases h with
   | instr hi => cases hi
   | instrUB hc _ => simp [Cfg.isCall] at hc
-  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hal hft hinfo) hno
+  | callUB _ hno => exact absurd (lc_of_c hS hm₁ hcv hev habi hfits hsig hft hinfo) hno
   | call hcall => ?_
   cases hcall with
   | internal hcv' hev' hcb hfi hsg _ hb =>
@@ -238,10 +252,10 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [← hm₁.eq_withExt] at hbC
       rw [← hok.variadic, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
-        hok.variadic hcomp hargs hpass (Typed.func_noVolParam htf) hbC) hrmw
+        hok.variadic hcomp hargs hpass (Typed.func_noVolParamAt htf) hbC) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
-        (.run hS' (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
+        (.run hS' (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
         (Nat.le_refl _) (.cons (.internal hsusp') hstk) ⟨by dsimp only [Lc.Act.start]; rw [hsg]; exact hdst, hdc⟩⟩
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
@@ -257,7 +271,8 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-        (CStep.noAbiTy_false (Progress.funType_notFlt hft)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'
+        (by rw [hS.units.target]; exact (Progress.funType_noAbiAt hft).1)
+        (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
         hlen (hx.ext m₁.extDefs)) hrmw
       exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩

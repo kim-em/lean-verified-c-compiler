@@ -208,12 +208,12 @@ end
 
 /-! ### The start of a string step -/
 
-variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
 /-- **`StrH`**: C's step of the string step (`C.Step.initString`, from the
 facts of `Typed.initStep`), and the lowered stores and zero fill (see
 `StrH`). -/
-theorem strH (hS : Setting ps us) : StrH ps us E := by
+theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
   intro log a' X P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂ hA hX hb hinv hm hsub hka hst hf
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
@@ -293,17 +293,17 @@ theorem strH (hS : Setting ps us) : StrH ps us E := by
 /-- **The start of a zero initialisation** (`ZeroH`): the object's block
 is a block of a scope, so an object (`InvAt.objs`); with the string steps
 (`strH`). -/
-theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
+theorem zeroH (hS : SettingAt fl ps us) : ZeroHAt fl ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,
     strH hS⟩
 
 /-- **`StmtFacts.stmt`**, from `ExprFacts`, `Setting` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
-theorem stmtFacts_stmt_of_call (F : ExprFacts)
-    (hcall : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E) :
-    ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MS (F.EM ps us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m) → Inv ps (.stmt s k a stk m) →
-      Lc.Step us E log (.stmt S K a' stk' m') l t' → Reach (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
+theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
+    (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :
+    ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl ps (.stmt s k a stk m) →
+      Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS
 
 

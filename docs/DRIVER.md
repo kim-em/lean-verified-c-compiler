@@ -168,10 +168,15 @@ query is not a link, and nothing it would publish has been checked. It
 publishes no image: a staged link leaves the file `-o` names as it was
 (but for the other outputs the user names, as *Staging* says). This holds
 whether or not the check takes the link (staged, or in place outside its
-scope, `-Wl,-z,lazy` say), with one exception in place: when the user's
-own dependency file has the output's name (not `/dev/null`), it is
-written as GCC writes it (*Dependency files*), and that write's changed
-stamp is taken for the link's output, which then succeeds as GCC's does; a partial link
+scope, `-Wl,-z,lazy` say), with one exception in place: when a
+dependency file is the output (by its name, the user's `-MF` or the
+default one, `-MD x.S -o app.d`, or as another name of it, a symbolic
+link; not `/dev/null`) and is written there (not when it is also a kept
+object, *Dependency files*), its rule as *Dependency files* says, that
+write's changed stamp is taken for the link's output (not for an output
+named `-`, #634), which is then read for records as a written output is (*Checking
+separate links*; so is any other write there before the link, an
+assembler listing `-Wa,-al=app` say); a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -308,14 +313,50 @@ the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
 planning, `.` and empty components dropped (`./out.o` is `out.o`;
-`Driver.normPath`), and with `-c` again as files when the dependency
+`Driver.normPath`), though a name of a directory (ending in `/`, `/.` or
+`/..`) is no output's (`Driver.samePath`: `-MF out.o/` fails to be
+written, as in GCC; #634), and with `-c` again as files when the dependency
 file is published (after its unit's object, or the last sharing unit's,
 is written): a dependency path that is another name of an object of the
 invocation (`sub/../out.o`, a symbolic link to it; a `-c` object, or a
 link's object kept by `-save-temps`) is not copied there, so the object
 is kept, as GCC keeps its own unit's (#572; GCC's preprocessor of a later
 unit does replace an earlier unit's object, `-c -MD -MF a.o a.c b.c`, a
-departure). When compiling, assembling or linking (not `-E`, `-M` or
+departure). The same holds for a staged link's earlier output (#634:
+`app.d` a symbolic link to `app`, with `-MD a.c -o app`): the
+dependency file is not written through it, so a link or check that fails
+leaves `app` as it was (GCC's preprocessor writes it), and one that
+succeeds ends as GCC's, `app` the new executable (but for a hard link
+made before the build, which keeps the old executable, where GCC's holds
+the rule: a departure). A dangling symbolic link to the output not yet
+made is taken for it too, one link deep (ack 123): `app.d -> app`, its
+text read once and compared by directory (device and inode) and name. A
+longer chain of links to an `app` not yet made (`app.d -> x -> app`) is
+not followed, and the dependency file is written through it, so a link
+that fails leaves it there: those are unprotected (#634; with `app`
+existing, the chain is another name of it, and nothing is written). Only a
+regular file is protected (ack 129; `Driver.stagedKeep`): a staged
+output that is itself a symbolic link (`app -> app.d`, `app -> old-app`)
+adds no protection of its own (a saved object it links to, `-save-temps`,
+is still kept; and `/dev/null`, no link, stays kept, to no effect), and
+the dependency file is written as GCC's preprocessor writes
+it, through any link (with `app -> old-app` and `app.d -> app`, a link
+that fails leaves `old-app` holding the rule, as GCC's does). A link
+that succeeds replaces the link `app`, as GCC's does; one that fails
+leaves the link `app` as it was, where GCC's ld removes it, as for any
+staged link that fails. (The default dependency file named as the
+output itself, `-MD x.c -o app.d`, is never written, whatever `app.d`
+is: `depNamesLinkOutput`, planned before anything is looked up.) The
+one-level comparison of a dangling link does not establish that the
+kernel could create its target (a read-only directory, say), nor follow
+the kernel's own limits on a lookup; those are outside the protection
+(ack 123, #634). Assembly with
+preprocessing is covered when a forwarded option only sets the mode
+(`-Wp,-M`, `-Wp,-MM`), with `-MD` or with a direct `-MF` (which gcc's
+preprocessor then writes); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
+leaves that file to gcc, and so does one that `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` selects for assembly (gcc's preprocessor writes it
+directly, unprotected; #634). When compiling, assembling or linking (not `-E`, `-M` or
 `-MM`, whose host preprocessor writes each unit's in turn), several units
 with one dependency file (a link of several inputs with `-o`, each
 unit's `OUT.d`, one `-MF` for several inputs, or two inputs with one
@@ -330,8 +371,16 @@ forwarded to the preprocessor of assembly (`-Wp,-MF,F`, `-Xpreprocessor`,
 which take precedence over a direct `-MF`) stays gcc's; with `-MD` or
 `-MMD` given directly, gcc ignores `DEPENDENCIES_OUTPUT` and
 `SUNPRO_DEPENDENCIES`, and so do the shared files. An assembler
-dependency file (`-Wa,--MD=F`) at the same path as a shared one is
-replaced by it. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+dependency file (`-Wa,--MD=F`), or any other assembler output, at the
+same path as a shared one is replaced by it, and so is one at the path of
+a lone `.S` unit's dependency file when that file is published by a copy
+(guarded: `-c`, which has objects to keep, a link that saves its objects,
+or a staged link; `-MD -Wa,--MD=app.d solo.S rec.o -o app` ends with the
+preprocessor's rule, where GCC's ends with the assembler's, a departure,
+#654): a copy that publishes (not one skipped as a kept file's) replaces
+what assembler steps before it wrote there,
+while a later step (another input's assembly, `tail.s` with
+`-Wa,-al=app.d`) can still write over it (the order is #663's). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -1300,8 +1349,9 @@ tag's logical inputs and no source fields: *Frozen units*):
   `-pthread`), as `frontendOptions` reads them.
 
 The check never trusts a record for soundness: it recompiles the unit
-(a source unit from its source; a frozen unit, under `--check-image`,
-from its AST record: docs/LVCC-COMPILE.md, *Checking an image of frozen
+(a source unit from its source; a frozen unit from its AST record,
+`-fvcc-frozen-record=` in a link, `--ast-record=` under `--check-image`:
+*Frozen units*, docs/LVCC-COMPILE.md, *Checking an image of frozen
 units*), and the image must match the recompiled model, as with `--c-unit`. A
 unit that recompiles to assembly of another hash than the recorded one
 is refused (PR 61's third review): the image holds the old object's
@@ -1449,8 +1499,9 @@ code is foreign, as lean-cc's objects are never LTO bytecode (PR 61's
 fifth review). A link
 outside the check's scope (a user's `-static` or `-z lazy`)
 replays nothing: it gets the note, and `-fvcc-require-image-check`
-refused it before it ran. Each other record is replayed
-(`CUnit.compileRecorded`): the frontend runs with the recorded options,
+refused it before it ran. Each other source unit's record is replayed
+(`CUnit.compileRecorded`; a frozen unit's from its AST record, *Frozen
+units*): the frontend runs with the recorded options,
 and the unit is compiled with the recorded tag rather than a fresh
 `uniqueTag`, with the code model of the recorded PIE or PIC level, and
 with the recorded visibility (`hidden`: `Opts.hiddenDefault`), whatever
@@ -1485,7 +1536,13 @@ note, and `-fvcc-require-image-check` refuses it after the link,
 publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
-`-Wl,--version` neither reads nor removes an existing output. At
+`-Wl,--version` neither reads nor removes an existing output, with the
+exception *Inputs* gives: when an earlier step writes the output, a
+dependency file say (`-MD -MF app main.S -Wl,--version -o app`, the
+default of `-MD main.S -Wl,--version -o app.d`, or another name of it),
+that write's changed stamp is taken for the link's output (not for an
+output named `-`, whose stamp is read as standard input's, #634), so the file
+(now the dependency file) is read for records as a written output is. At
 `/dev/null`, whose stamp a write does not change, the link counts as
 written unless the linker is given an option after which GNU ld writes
 nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,
@@ -1502,7 +1559,9 @@ included (with the exceptions of *The pre-scan*: a member not for the
 target, a thin member whose file is gone, an input a linker script
 brings in, which the checks after the link catch within the reach
 *Inputs* states); only the units the
-link included are replayed. The files the replay reads are not
+link included are replayed (and, in a checked link, every
+`-fvcc-frozen-record=` given, when the image carries a frozen note:
+*Frozen units*). The files the replay reads are not
 protected from the build's own writes: a write before the replay that
 clobbers one (a dependency file named over a recorded unit's header,
 say) and so stops its recompilation or changes its assembly refuses the
@@ -1619,7 +1678,7 @@ is refused before the discards are read, so nothing is listed then; two copies o
   they are):
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
   hash HASH, compiled in CWD): ...` for a source unit (a frozen unit's,
-  under `--check-image --ast-record=`, is `lean-cc: IMAGE: discarded
+  replayed from its AST record, in a link or under `--check-image`, is `lean-cc: IMAGE: discarded
   frozen unit ROOT/PATH (namespace NAMESPACE, tag TAG, hash HASH): ...`,
   its logical root and path), where `HASH` is the record's
   FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
@@ -1891,9 +1950,29 @@ assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
 earlier compile of the same inputs, or with other provenance-only
 settings, `-O` or the section flags, can have written such a record. The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
-link by lean-cc replays the image's units from their source and refuses
-it by name (its replay of frozen units is PR 6's second part,
-docs/design/IMAGE-CHECK.md section 9). `--check-image` without explicit
+link by lean-cc (*Checking separate links*), hosted or freestanding,
+replays each frozen note the image carries from its AST record, given
+with `-fvcc-frozen-record=FILE` (repeatable; only in a final link), never
+from source: the record whose replay gives exactly the note (its tag,
+assembly hash, PIE level, namespace, root and path), as `--check-image
+--ast-record=` binds it. A frozen note with no such record (none given,
+or a stale one, of a unit rebuilt since, or one of another PIE level)
+refuses the link, by name, before the image and the linker map are
+published. When the image carries a frozen note, every record given is
+read and replayed first, so one that cannot be replayed (unreadable,
+of an incompatible version, toolchain or pins, a C source's) refuses the link, and so does a record
+given twice; a replayed record of a unit the link did not include (an
+archive member it took nothing from, say) is then neither used nor
+refused (unlike `--check-image`, which
+refuses an `--ast-record=` of a unit the image does not have: there the
+records are of one image's units, here of the link's inputs). The replayed frozen units are then checked with
+the link's source units, as source units are: one tag per unit (two
+distinct frozen notes of one tag are refused, identical ones following
+the copy rules; two frozen units of one package name, manifest and path have one tag, so
+two packages' units of one path link only under distinct package names
+or manifests), the
+discards (a frozen unit's line is the frozen form above), the C units'
+link (`C.Linked.WF`) and the image's code and data. `--check-image` without explicit
 units (`--unit=`, `--c-unit=`) and without `--loader-only` replays it
 from its AST record (`--ast-record=`), and refuses it, by name, without
 one (docs/LVCC-COMPILE.md, *Checking an image of frozen units*). A partial link (`-r`)
