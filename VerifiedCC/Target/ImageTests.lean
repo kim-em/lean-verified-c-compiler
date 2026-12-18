@@ -1645,19 +1645,26 @@ theorem shared_bias_align : True := by
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) soAligned none).map toString) []
   trivial
 
+/-- Two loadable segments, `[0, 0x1000)` and `[0x10000, 0x11000)`. -/
+def soTwoLoads : List Elf.Segment :=
+  [{ index := 0, type := Elf.PT_LOAD, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0x1000, align := 0x1000 },
+   { index := 1, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x10000, filesz := 0, memsz := 0x1000, align := 0x1000 }]
+
 /-- **`BiasOk` admits a page bias for a shared object** (ruling 1): for
 this synthetic shared object, whose loadable segment asks `p_align`
 `0x200000`, `BiasOk` admits the bias `0x1000`, and for its PIE
 counterpart (with a program interpreter) it does not; it admits
 `0x200000` for both. It rejects a shared object's bias off the page
 (`0x1001`), and admits the last page bias whose segment ends at `2 ^ 47`
-but not the next. -/
+but not the next; with two loads, the bound holds of the second too. -/
 theorem shared_bias_ok :
     (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x1000 ∧ ¬ (soF [] (segments := soPieLoads)).BiasOk 0x1000 ∧
       (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x200000 ∧ (soF [] (segments := soPieLoads)).BiasOk 0x200000 ∧
       ¬ (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x1001 ∧
       (soF [] (segments := soPieLoads.drop 1)).BiasOk (2 ^ 47 - 0x1000) ∧
-      ¬ (soF [] (segments := soPieLoads.drop 1)).BiasOk (2 ^ 47) := by
+      ¬ (soF [] (segments := soPieLoads.drop 1)).BiasOk (2 ^ 47) ∧
+      (soF [] (segments := soTwoLoads)).BiasOk (2 ^ 47 - 0x11000) ∧
+      ¬ (soF [] (segments := soTwoLoads)).BiasOk (2 ^ 47 - 0x2000) := by
   unfold Elf.File.BiasOk
   decide
 
@@ -1821,6 +1828,20 @@ theorem shared_meta : True := by
     (soMetaMsg "DT_INIT_ARRAY" "0x6010" "0x6018"))
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x6010), (27, 8)]) (segs := [soRwLoadAt 0x6000 0]))).map toString)
     [])
+  -- An aligned empty load has no page, even inside a range across it.
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x5ff8), (27, 16)]) (segs := [soRwLoadAt 0x6000 0]))).map toString)
+    [])
+  -- A file with no `JUMP_SLOT` still has its metadata checked, by both
+  -- entry points.
+  run_tac (expectEq (((loaderFileProblems { soLoadF 0x3ff8 (ds := 0x4100) with dynRelocs := [] } { sections := [], symbols := [] } none).map toString).filter
+    (·.startsWith "the dynamic loader's metadata")) (soMetaMsg ".dynsym" "0x4100" "0x4130"))
+  run_tac (expectEq (((dynamicProblems { soLoadF 0x3ff8 (ds := 0x4100) with dynRelocs := [] } fixtureL).map toString).filter
+    (·.startsWith "the dynamic loader's metadata")) (soMetaMsg ".dynsym" "0x4100" "0x4130"))
+  -- Only `JUMP_SLOT` fields must be protected: a `GLOB_DAT` and a
+  -- symbolic `R_X86_64_64` in writable storage outside it pass.
+  run_tac (expectEq ((sharedLoadProblems { soLoadF 0x3ff8 with dynRelocs := (soLoadF 0x3ff8).dynRelocs ++
+      [soRelaSec 8 ".rela.dyn" [{ offset := 0x4800, type := 6, sym := 1, addend := 0 }, { offset := 0x4808, type := 1, sym := 1, addend := 0 }]] }).map toString)
+    [])
   -- The protected pages of a header over `[0x3100, 0x4100)`: a table
   -- below `0x3100` passes, one at `0x4000` inside the header does not.
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x3008) (segs := [soRelroOddSeg]) (relro := false))).map toString)
@@ -1838,6 +1859,15 @@ before our `main`. -/
 def soExecBefore : Elf.Section :=
   { sec0 with index := 4, name := ".plt", type := 1, flags := 6, addr := 0x400ff0, size := 0x10 }
 
+/-- An executable load over `soExecBefore`'s page `[0x400000, 0x401000)`. -/
+def soExecLoadBefore : Elf.Segment :=
+  { index := 7, type := Elf.PT_LOAD, flags := 5, offset := 0, vaddr := 0x400000, filesz := 0x1000, memsz := 0x1000, align := 0x1000 }
+
+/-- A section `.init_array.0` at `0x2ff0` of 16 bytes, just before
+`soInitArraySec`. -/
+def soInitBeforeSec : Elf.Section :=
+  { sec0 with index := 5, name := ".init_array.0", type := 14, flags := 3, addr := 0x2ff0, size := 0x10 }
+
 /-- An executable section at `0x5000` that is not allocated
 (`SHF_EXECINSTR` without `SHF_ALLOC`). -/
 def soNoAllocExec : Elf.Section :=
@@ -1848,8 +1878,8 @@ def soNoAllocExec : Elf.Section :=
 a writable `.init_array` at `0x3000` of `n` bytes, the tags `tags`, and
 the relative relocations at `(offset, addend)` `rel`. -/
 def soInitF (tags : List (Nat × Nat)) (rel : List (Nat × Int) := []) (n : Nat := 16) (shared : Bool := true)
-    (sym : List (Nat × Int) := []) (more : List Elf.Section := []) : Elf.File :=
-  let f := soF [soSym0, soSym "helper" 0x401010] shared (segments := soLoadSegs)
+    (sym : List (Nat × Int) := []) (more : List Elf.Section := []) (segs : List Elf.Segment := []) : Elf.File :=
+  let f := soF [soSym0, soSym "helper" 0x401010] shared (segments := soLoadSegs ++ segs)
     (sections := [sec0, textSec, soInitArraySec n] ++ more)
     (dynamic := tags)
   { f with dynRelocs := [soRelaSec 8 ".rela.dyn" ((rel.map fun (o, v) => { offset := o, type := 8, sym := 0, addend := v }) ++
@@ -1874,7 +1904,7 @@ theorem shared_init_fini : True := by
   run_tac expectEq (soInitWhy (soInitF [(12, 0x2000)])) (soInitMsg "DT_INIT" "its target 0x2000 is in no allocated executable section with file contents")
   -- Foreign code right before and right after our piece `main`
   -- (`[0x401000, 0x40100d)`) passes.
-  run_tac expectEq (soInitWhy (soInitF [(12, 0x400fff)] (more := [soExecBefore]))) []
+  run_tac expectEq (soInitWhy (soInitF [(12, 0x400fff)] (more := [soExecBefore]) (segs := [soExecLoadBefore]))) []
   run_tac expectEq (soInitWhy (soInitF [(12, 0x40100d)])) []
   -- An executable section that is not allocated is not mapped: no code.
   run_tac (expectEq (soInitWhy (soInitF [(12, 0x5000)] (more := [soNoAllocExec])))
@@ -1929,6 +1959,11 @@ theorem shared_init_fini : True := by
       expectEq (soInitWhy (soInitF [(t, 0x3000)])) (soInitMsg nm "a table without its size tag, or a size tag without its table")
       expectEq (soInitWhy (soInitF [(tsz, 8)])) (soInitMsg nm "a table without its size tag, or a size tag without its table")
       expectEq (soInitWhy (soInitF [(t, 0x9000), (tsz, 0)])) []
+      -- A table inside its section but not at its start passes; one
+      -- crossing from one section into the next is refused.
+      expectEq (soInitWhy (soInitF [(t, 0x3008), (tsz, 8)] [(0x3008, 0x401010)])) []
+      expectEq (soInitWhy (soInitF [(t, 0x2ff8), (tsz, 16)] [(0x2ff8, 0x401010), (0x3000, 0x401010)] (more := [soInitBeforeSec])))
+        (soInitMsg nm "the table at 0x2ff8 of 16 bytes is not inside one allocated section with file contents")
   -- The full check's `dynamicProblems` runs it.
   run_tac (expectEq (((dynamicProblems (soInitF [(12, 0x401000)]) fixtureL).map toString).filter (·.startsWith "the shared object's"))
     (soInitMsg "DT_INIT" "its target 0x401000 is in our pieces"))

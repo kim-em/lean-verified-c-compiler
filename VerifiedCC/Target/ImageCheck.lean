@@ -70,8 +70,9 @@ units and the declared foreign components:
    the header but not validated as a startup address, and it has no
    startup symbol, `entryProblemsOf`); in a shared object, every
    `R_X86_64_JUMP_SLOT` slot is on the `PT_GNU_RELRO` pages and the
-   loader metadata is on them or in an initially read-only segment
-   (`sharedLoadProblems`; the reader makes `.dynamic` writable at load,
+   loader metadata meets no writable load's pages or lies wholly on them
+   (`sharedLoadProblems`; that a range is backed by a load is not
+   checked there; the reader makes `.dynamic` writable at load,
    and the full check's relative-relocation rule for the nonempty
    arrays' entries makes them so, so in the full check only the lookup
    tables can take the second choice), and the initialisers and finalisers are
@@ -1044,8 +1045,10 @@ def relroExecProblems (f : Elf.File) : List Problem :=
 * The loader metadata, the checker's protection policy, each lie in no writable
   loadable segment's pages (`Elf.Segment.pages`, of every writable load,
   an empty one at an unaligned address included)
-  or wholly on the protected pages. A range in an initially read-only
-  segment needs no `PT_GNU_RELRO`. These ranges are:
+  or wholly on the protected pages. A range meeting no writable page
+  needs no `PT_GNU_RELRO`; that it is backed by a load at all is not
+  this check's (for the arrays it is the full check's,
+  `initFiniProblems`). These ranges are:
   - the lookup tables: `.dynsym`, its string table, the hash tables and
     `.gnu.version` (through `l_versyms`), which glibc's lookups reread,
     and `.gnu.version_d` and `.gnu.version_r`, from which it builds the
@@ -1091,17 +1094,18 @@ def sharedLoadProblems (f : Elf.File) : List Problem :=
     match f.tag t, f.tag tsz with
     | some a, some n => if n > 0 then some (nm, a, a + n) else none
     | _, _ => none
-  -- Every writable load's pages, an empty one's included: glibc maps
-  -- the page of an unaligned `p_vaddr` even when `p_memsz` is 0.
-  let writable := (f.loads.filter (·.write)).map (·.pages)
+  -- Every writable load's nonempty page interval, an empty load's
+  -- included: glibc maps the page of an unaligned `p_vaddr` even when
+  -- `p_memsz` is 0 (an aligned empty load has no page).
+  let writable := ((f.loads.filter (·.write)).map (·.pages)).filter fun (a, b) => a < b
   slots ++ (tables ++ dynSeg ++ arrays).filterMap fun (nm, lo, hi) =>
     if writable.any (fun (a, b) => lo < b && a < hi) && !onProt lo hi then some (.metaWritable nm lo hi) else none
 
 /-- **A shared object's initialisers and finalisers are foreign code**
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10). `ld.so` calls
 `DT_INIT`, each entry of `DT_INIT_ARRAY`, and at unload or at normal
-process exit `DT_FINI_ARRAY`'s entries and `DT_FINI`, outside any call
-in, so none may be our code:
+process exit `DT_FINI_ARRAY`'s entries and `DT_FINI`, as loader
+callbacks, not calls in, so the checker requires none to be our code:
 each target is in an allocated executable section with file contents
 and outside our pieces. A tag's target is its value (glibc adds the
 bias); a table entry's is the addend of the one `R_X86_64_RELATIVE` at

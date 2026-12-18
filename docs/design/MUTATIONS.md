@@ -4451,8 +4451,8 @@ The rules PIC PR 4b adds to the check of a shared object
 `R_X86_64_JUMP_SLOT` only for a name the object does not define, no `R_X86_64_64` taken
 for a bias relocation, and the initialiser and finaliser tags at most
 once, in `Target/Elf`; every slot on the `PT_GNU_RELRO` pages and the
-loader metadata there or in an initially read-only segment
-(`sharedLoadProblems`, in the full check and `--loader-only`) and the
+loader metadata meeting no writable load's pages or wholly on the
+protected ones (`sharedLoadProblems`, in the full check and `--loader-only`) and the
 initialiser and finaliser targets (`initFiniProblems`) in
 `Target/ImageCheck`. At least one mutation per rule. `Elf.File.BiasOk`, now a
 multiple of `biasAlign`, has one (`sb-bias-ok`, back to `loadAlign`),
@@ -4507,6 +4507,7 @@ an unrelocated entry are covered by the Lean tests alone.
 | `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
 | `sb-init-code-alloc` | Target/ImageCheck | initFiniProblems: an executable section need not be allocated to hold a target | Target/ImageTests `shared_init_fini` | |
 | `sb-meta-empty-load` | Target/ImageCheck | sharedLoadProblems: an empty writable load maps no page, even at an unaligned address | Target/ImageTests `shared_meta` | |
+| `sb-meta-empty-pages` | Target/ImageCheck | sharedLoadProblems: an aligned empty writable load counts as writable pages | Target/ImageTests `shared_meta` | |
 | `sb-bias-ok` | Target/Elf | BiasOk: a shared object's bias must be a multiple of `loadAlign` | Target/ImageTests `shared_bias_ok` | |
 | `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
 

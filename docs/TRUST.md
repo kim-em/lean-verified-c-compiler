@@ -1970,14 +1970,18 @@ facts it trusts, are recorded here for that statement.
     that: no call into our units before relocation ends and the
     `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
     the last relocation write), and the checked
-    pieces, filled slots, metadata and PLT bytes are preserved until the
-    modelled start (a dependency's IFUNC resolver runs during relocation
-    without calling us, and could change a filled slot). `.dynsym`, its string table,
+    pieces, filled slots, metadata, PLT bytes and the relocation records
+    the loader has yet to apply are preserved until the modelled start,
+    with the mappings and permissions the loader set up still in place
+    then (a dependency's IFUNC resolver runs during relocation without
+    calling us, and could change any of them). `.dynsym`, its string table,
     the hash tables, the version tables, the dynamic section and
     `PT_DYNAMIC` (whose `DT_SYMTAB` and `DT_STRTAB` glibc's lookups
     read), and the nonempty `DT_INIT_ARRAY` and `DT_FINI_ARRAY` tables
-    each meet no writable loadable segment, or lie wholly on the
-    protected pages. Two more layers: the reader requires the dynamic
+    each meet no writable loadable segment's pages, or lie wholly on the
+    protected pages (that a range is backed by a load is not checked
+    here; for the arrays the full check's section rule checks it). Two
+    more layers: the reader requires the dynamic
     section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
     (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)
     requires each nonempty array entry's relative relocation
@@ -1991,8 +1995,8 @@ facts it trusts, are recorded here for that statement.
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
     the one `R_X86_64_RELATIVE` at it) are in allocated executable
-    sections with file contents, outside our pieces: `ld.so` runs them outside any call in, so none
-    is our code. Each of those tags and the two size tags occurs at most
+    sections with file contents, outside our pieces: `ld.so` runs them as loader callbacks, not calls
+    in, so the checker requires their entries to be foreign code. Each of those tags and the two size tags occurs at most
     once (`Elf.File.initFiniTags`; glibc reads the last), and a table
     comes with its size. A table of size 0 has no entry and passes; a
     nonempty one has a size that is a multiple of 8, lies inside one

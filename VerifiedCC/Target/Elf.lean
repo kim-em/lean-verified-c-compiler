@@ -2423,7 +2423,8 @@ and `.dynamic`, some of whose address entries the loader adjusts in
 place, holds the loader's values. The last two are foreign data, which the
 model leaves open.
 For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
-and `R.codeByte`. That the code bytes are unwritten by any relocation is
+and `R.codeByte`, with the same symbolic-field and `.dynamic`
+exceptions (a `COPY` field, `DT_DEBUG`). That the code bytes are unwritten by any relocation is
 the image check's (its relocation-field and writable-or-executable
 checks), not the reader's alone. -/
 

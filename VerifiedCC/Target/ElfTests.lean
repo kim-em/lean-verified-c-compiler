@@ -2262,7 +2262,9 @@ def twinSlotSyms : List Elf.Symbol :=
 def laterSlotSyms : List Elf.Symbol :=
   dynSyms.map fun d => if d.index == 2 then { d with name := "twice", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
 
-/-- `sharedF`'s relocations with a second slot, for `twice`. -/
+/-- `sharedF`'s relocations with a second slot, for `twice`: a focused
+test of the relocation loop (`dynamicErrors`), whose table size tags
+still describe one slot. -/
 def laterSlotRelocs : List Elf.RelocSection :=
   [{ index := 7, name := ".rela.plt", target := 3, relocs := [plt7, { plt7 with offset := 0x400108, sym := 2 }] },
    { index := 8, name := ".rela.dyn", target := 0, relocs := [rel8] }]
@@ -2296,6 +2298,18 @@ theorem shared_relocs : True := by
   -- second names `twice`, which the library defines.
   run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs })
     (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  -- A twin of type `STT_NOTYPE`, and a slot whose own symbol is a
+  -- defined local, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with bind := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  -- An `ET_EXEC`'s defined slot is not this rule's.
+  run_tac expectEq (dynErr { dynF with dynsyms := defSlotSyms }) none
+  -- A COPY after a relative relocation is refused at its index.
+  run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
+      if rs.index == 8 then { rs with relocs := [rel8, { copy5 with offset := 0x400188 }] } else rs })
+    (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object")))
   -- A weak, and a hidden, definition of the name count too.
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with bind := 2 } else d })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
@@ -2314,6 +2328,9 @@ theorem shared_relocs : True := by
     for t in [12, 13, 25, 26, 27, 28] do
       for v in [0x400058, 0x400050] do
         expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- Not adjacent: another of the six between the repetitions.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (if t == 12 then 13 else 12, 0x400060), (t, v)])))
           (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
   run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (13, 0x400050)]))) none
   -- An executable's may repeat, each of the six, in a PIE and in a

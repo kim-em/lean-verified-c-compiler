@@ -1377,10 +1377,14 @@ if [ -e "$so/plain.so" ]; then
       checkso norelro lib
     # The loader's view alone (`--loader-only`) refuses the slot and the
     # writable metadata too.
-    reject "shared object: --loader-only, a JUMP_SLOT slot not protected (-z norelro)" \
-      "is not on the pages the shared object's PT_GNU_RELRO range protects" "$cc" --check-image="$so/norelro.so" --loader-only
-    reject "shared object: --loader-only, .dynamic not protected (-z norelro)" \
-      "the dynamic loader's metadata .dynamic at" "$cc" --check-image="$so/norelro.so" --loader-only
+    if "$cc" --check-image="$so/norelro.so" --loader-only 2>"$so/err" >/dev/null; then
+      fail "shared object: --loader-only on norelro.so: accepted"
+    else
+      for want in "is not on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
+        if grep -qF -- "$want" "$so/err"; then pass "shared object: --loader-only on norelro.so: rejected ($want)"
+        else fail "shared object: --loader-only on norelro.so: missing \"$want\": $(head -3 "$so/err")"; fi
+      done
+    fi
   fi
   # The initialiser and finaliser targets: GNU ld's -init and -fini name
   # an export of ours, or CRT data (__dso_handle); DT_INIT at 0 is no
@@ -1472,7 +1476,7 @@ int main(int argc, char **argv) {
 }
 HOST
 runso() {
-  (unset LD_PROFILE LD_AUDIT LD_PRELOAD LD_BIND_NOW LD_DEBUG LD_DEBUG_OUTPUT LD_TRACE_LOADED_OBJECTS
+  (unset LD_PROFILE LD_AUDIT LD_PRELOAD LD_BIND_NOW LD_DEBUG LD_DEBUG_OUTPUT LD_TRACE_LOADED_OBJECTS LD_SHOW_AUXV
    LD_LIBRARY_PATH="$so" exec "$so/host" "$so/$1.so" "${@:2}")
 }
 # `dynsyms_has SO RE`: SO's .dynsym has a row matching RE.

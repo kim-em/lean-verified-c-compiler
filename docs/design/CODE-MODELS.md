@@ -876,8 +876,10 @@ names another, and that PR may refine, merge or replace them.
   the main theorems' statements. A plain
   `gcc -shared -Wl,-z,now` link, with no custom entry or
   return label, is among the fixtures (plain `gcc -shared` sets neither
-  `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). It is loaded and run: an executable
-  opens it, calls an export and gets the result back, a loaded
+  `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). The loaded
+  runs (tests/link-image.sh) use the dependency, pointer and `e_entry`
+  fixtures linked the same way, not `plain.so` itself: an executable
+  opens each, calls an export and gets the result back, a loaded
   call-and-return trace, not only the checker's acceptance.
 * **The environment calls our entries.** The executable, the other
   libraries and `ld.so` are the environment. The existing statements
@@ -1523,7 +1525,8 @@ exception or keeps the old interception rule alive.
   `PT_GNU_RELRO` pages (the coordinator's ruling: every slot, not only
   those a modelled call uses), and the lookup metadata, the dynamic
   section, the `PT_DYNAMIC` extent and the nonempty initialiser and
-  finaliser tables on protected or initially read-only pages
+  finaliser tables meeting no writable load's pages or wholly on the
+  protected ones
   (`ImageCheck.sharedLoadProblems`; the reader requires the dynamic
   section, and the full check the arrays' relocated entries, writable
   at load, so in the full check for them it means protected pages; section 10, *The PR series*). `Linked.relro` holds the kept, nonempty candidate
@@ -1867,8 +1870,8 @@ Each PR is reported before it starts.
    pages and the loader metadata (lookup tables, `.dynamic`,
    `PT_DYNAMIC`, the nonempty initialiser and finaliser tables; the
    reader's rules and the full check's relative-relocation rule make all
-   but the lookup tables writable at load) there or in an initially read-only
-   segment (`ImageCheck.sharedLoadProblems`; every slot, the
+   but the lookup tables writable at load) meeting no writable load's
+   pages or wholly on the protected ones (`ImageCheck.sharedLoadProblems`; every slot, the
    coordinator's ruling, so a layout that leaves a slot unprotected, as
    `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser
    targets in foreign code outside our pieces, with the table and size
