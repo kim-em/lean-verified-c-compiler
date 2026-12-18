@@ -86,8 +86,9 @@ theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Opt
 /-- `SlotsOK` reads only the activation's function body. -/
 theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slotOf decls a)
     (hb : a₁.body = a.body) : SlotsOK T cs slotOf decls a₁ := by
-  refine ⟨h.1, fun x s lv hx hlv => h.2 x s lv hx ?_⟩
-  unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
+  refine ⟨h.1, fun x s lv hx hlv => ?_⟩
+  have hlv' : a.localVar x = some lv := by unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
+  rw [hb]; exact h.2 x s lv hx hlv'
 
 /-- A scope's allocation, related as `block_step` relates it. -/
 theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.Act} {σ : Slots}
