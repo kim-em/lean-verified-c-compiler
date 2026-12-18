@@ -1045,7 +1045,8 @@ and the unit is compiled with the recorded tag rather than a fresh
 invocation is taken from memory and not replayed. Then the same
 checking runs as for C compiled in the invocation. For `-nostdlib`,
 first `CLinkCheck.mainProblem`, over every unit the link carries: one of
-them must define `main` taking no arguments (`int main(void)`, or the
+them must define `main`, with external linkage, taking no arguments
+(`int main(void)`, or the
 definition `int main()`, whose empty list also declares no parameters,
 C17 6.7.6.3p14). Then two units with one tag are refused, and the
 discards are read (*Units the link discarded*). Then, over the units the
@@ -1148,8 +1149,9 @@ check, the image's symbol tables are read against each recorded unit
 (`ImageCheck.discards`, `unitDiscarded`, `discardsOf`):
 
 The symbols read are the symbol table's defined ones (`.symtab`, of any
-binding, but for section, file and thread-local symbols,
-`Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
+binding, but for section, file and thread-local symbols and the
+linker's markers at the end of a TLS segment that `Elf.File.tlsBound`
+accepts, `Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
 (`.dynsym`); an undefined symbol (a weak reference, say) is a reference,
 not evidence. The anchors and the local labels are looked for in the
 symbol table alone, the names the unit defines in both.
@@ -1174,10 +1176,14 @@ symbol table alone, the names the unit defines in both.
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
   hash HASH, compiled in CWD): ...`, where `HASH` is the record's
   FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
-  holds it, for matching the line with a record from another invocation
-  (a consumer's object, say). Within one image the tag identifies the
-  record: two records with one tag are refused (below), and identical
-  records give identical lines. **A discarded unit's record certifies
+  holds it. The fields help identify the discarded record; within one
+  image the tag identifies it (two records with one tag are refused,
+  below), and identical records give identical lines. They do not
+  identify an object across invocations: two compiles of one source
+  whose options differ but change nothing in the assembly (an unused
+  `-D`) have one path, tag, directory and hash. A consumer establishing
+  that its object's record is the one listed compares the records
+  themselves, its object's `.note.vcc.unit` descriptor with the image's. **A discarded unit's record certifies
   nothing**: no theorem is about that unit in this image, and nothing of
   it is compared with the image. A consumer of a record
   (docs/LVCC-COMPILE.md) must check that its unit is not among them;

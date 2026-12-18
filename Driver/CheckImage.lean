@@ -147,31 +147,33 @@ def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) :
       | .error _ => true
     if defined then defaultEnvRet else start.getD defaultStart
 
-/-- `listing` of the file `path`, or, with its bytes `bytes` read already,
-of a private copy of them, so that the disassembler sees the bytes the
-check reads (#467's third review). -/
-def listingOf (objdump path : String) : Option ByteArray → IO (Except String String)
+/-- `listing` of the file `path`, or, with its bytes read already (`b`),
+of a private copy of them in a directory `scratch` makes (the driver's
+`mkTempDir`, with its `TMPDIR` fallback; #467's fifth review), removed
+after, so that the disassembler sees the bytes the check reads (#467's
+third review). -/
+def listingOf (objdump path : String) : Option (ByteArray × IO String) → IO (Except String String)
   | none => listing objdump path
-  | some b => do
-    let (h, tmp) ← IO.FS.createTempFile
+  | some (b, scratch) => do
+    let dir ← scratch
     try
-      h.write b
-      h.flush
-      listing objdump tmp.toString
+      let tmp := dir ++ "/image"
+      IO.FS.writeBinFile tmp b
+      listing objdump tmp
     finally
-      IO.FS.removeFile tmp
+      IO.FS.removeDirAll dir
 
 /-- Check the linked file `path`; the problems, as lines. Without a
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
-    (bytes : Option ByteArray := none) : IO (List String) := do
-  let b ← match bytes with
-    | some b => pure b
+    (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
+  let b ← match snapshot with
+    | some (b, _) => pure b
     | none => IO.FS.readBinFile path
   let envRet := envRetFor b envRet start
-  let (lst, err) := match ← listingOf objdump path bytes with
+  let (lst, err) := match ← listingOf objdump path snapshot with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
   return err ++ (checkFile b lst units foreign envRet start iface).map toString
@@ -282,8 +284,9 @@ def oneLine (s : String) : String :=
 record (docs/DRIVER.md, *Units the link discarded*): the unit is no part
 of the checked program, and its record certifies nothing. Each field is
 kept on one line (`oneLine`). The record's assembly hash (`fnv1a64`, as in
-the object's `.note.vcc.unit`) tells apart two records of one source,
-path, tag and directory compiled with other options. -/
+the object's `.note.vcc.unit`) helps identify the record; it does not
+tell apart two compiles whose options change nothing in the assembly
+(docs/DRIVER.md: a consumer compares the descriptors). -/
 def discardedLine (display : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {oneLine display}: discarded unit {oneLine d.path} (canonical {oneLine d.canonical}, tag {d.tag}, " ++
     s!"hash {d.hash}, compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
@@ -510,9 +513,11 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
       -- after the established discards are listed (`ImageCheck.discards`).
       if !units.isEmpty then
         let (ds, ps) := discardFlags b units.toList (recs.toList.map (·.2))
-        for ((d, n), gone) in recs.toList.zip ds do
-          if gone then
-            for _ in [0:n] do IO.println (discardedLine path d)
+        -- Written and flushed before any diagnostic (#467's fifth
+        -- review): a listing that cannot be written fails the check.
+        let lines := (recs.toList.zip ds).flatMap fun ((d, n), gone) =>
+          if gone then List.replicate n (discardedLine path d ++ "\n") else []
+        unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines).toUTF8
         unless ps.isEmpty do
           IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
           for p in ps do IO.eprintln s!"  {p}"
@@ -551,7 +556,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         let wf := if registryUnits then [] else
           ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
-          envRet start objdump ifc imageBytes))
+          envRet start objdump ifc (imageBytes.map (·, scratch))))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

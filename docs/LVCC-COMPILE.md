@@ -359,10 +359,12 @@ user.
    whole are not among them: the check lists each by its record on
    standard output, and such a record certifies nothing, so the
    consumer's unit must not be listed; the line names the record's path,
-   canonical path, tag, assembly hash and directory: two records with
-   one tag are refused, so within a checked image the tag identifies the
-   record, and the hash matches the line with the consumer's own object's
-   record; with `--c-unit`, every piece of
+   canonical path, tag, assembly hash and directory, which help identify
+   the discarded record (within a checked image the tag identifies it,
+   two records with one tag being refused), but do not identify the
+   consumer's object: two compiles whose options change nothing in the
+   assembly share them all, so the consumer compares its object's
+   `.note.vcc.unit` descriptor with the image's records; with `--c-unit`, every piece of
    each given unit must be placed in the image, and nothing is listed;
    docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and

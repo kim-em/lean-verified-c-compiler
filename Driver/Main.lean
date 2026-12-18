@@ -674,13 +674,23 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- discarded every unit, is refused, after the established
         -- discards are listed (`ImageCheck.discards`).
         let copies : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, n) => m.insert r n) {}
+        -- A unit compiled in the invocation whose record is not in the
+        -- image (a linker script discarded its note) is refused, as for a
+        -- recorded input (#467's fifth review): its discard could not be
+        -- listed by a record the image carries.
+        if let some u := here.find? fun u => !copies.contains u.record then
+          die s!"lean-cc: {out}: the unit {u.path}, compiled in this invocation, is linked but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
         let (ds, ps) := CheckImage.discardFlags (← IO.FS.readBinFile path) (us.map fun u => CUnit.unitOfObj u.path u.obj)
           (us.map fun u => copies.getD u.record 1)
+        let mut lines : Array String := #[]
         for (u, gone) in us.zip ds do
           if gone then
             match UnitRecord.decode u.record with
-            | .ok d => for _ in [0:copies.getD u.record 1] do IO.println (CheckImage.discardedLine out d)
+            | .ok d => lines := lines ++ (List.replicate (copies.getD u.record 1) (CheckImage.discardedLine out d ++ "\n")).toArray
             | .error e => die s!"lean-cc: {out}: {e}"
+        -- Written and flushed before any diagnostic and before the output
+        -- is published (#467's fifth review).
+        unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines.toList).toUTF8
         unless ps.isEmpty do
           die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map fun p => s!"  {p}"))
         let us := ((us.zip ds).filter (!·.2)).map (·.1)

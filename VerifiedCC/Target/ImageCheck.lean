@@ -483,11 +483,17 @@ def localWitness (ix : SymIndex) (u : CompiledUnit) : Bool :=
 object), kept by `unitDiscarded`: with `n > 1`, every anchor must be
 there `n` times (every copy kept; `place` then refuses the anchors'
 ambiguity), else some copies, or parts of them, were discarded and
-others kept, and which cannot be told (#467's fourth review). -/
+others kept, and which cannot be told (#467's fourth review). A unit
+with a piece that has no anchor is left to `place`. -/
 def copiesProblem (ix : SymIndex) (u : CompiledUnit) (n : Nat) : Option Problem :=
   if n ≤ 1 then none
-  else if (u.pieces.filterMap UnitPiece.anchor?).any (ix.counts.getD · 0 < n) then some (.discardCopies u.name n)
-  else none
+  else
+    let anchors := u.pieces.map UnitPiece.anchor?
+    -- A piece with no anchor is `place`'s to refuse (`noAnchor`), as in
+    -- `unitDiscarded` (#467's fifth review).
+    if anchors.any Option.isNone then none
+    else if (anchors.filterMap id).any (ix.counts.getD · 0 < n) then some (.discardCopies u.name n)
+    else none
 
 /-- **The units the link discarded** (`unitDiscarded`), one flag per unit
 of `units`, in order, with the problems found; `copies` is how many
@@ -509,8 +515,9 @@ def discardsOf (hasSymtab : Bool) (syms dynsyms : List Elf.Symbol) (units : List
     (copies : List Nat := []) : List Bool × List Problem :=
   if !hasSymtab then (units.map fun _ => false, []) else
   let ix := SymIndex.of syms dynsyms
+  let cs := copies.toArray
   let rs : List (Except Problem Bool) := units.mapIdx fun i u => match unitDiscarded ix u with
-    | .ok false => match copiesProblem ix u (copies.getD i 1) with
+    | .ok false => match copiesProblem ix u (cs[i]?.getD 1) with
       | some p => .error p
       | none => .ok false
     | r => r
@@ -543,12 +550,13 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
   s!"{if p.foreign then "a foreign" else "our"} {kindName p.kind} piece [{Elf.hex p.base}, {Elf.hex p.hi}){sec}"
 
 /-- **The layout check's failing pairs** (`LinkError.layout`,
-`Linked.wfErrors`): of the pieces `ps` in address order (one stable sort),
+`Linked.wfErrors`): of the pieces `ps` in address order (one stable sort,
+`sortByFast`, which is `sortBy`, `sortByFast_eq`),
 each adjacent pair the check refuses, in order, with why: whether they
 overlap or are out of the section order `.text`, `.rodata`, `.data`,
 `.bss`. -/
 def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
-  let sorted := sortBy (·.base) ps
+  let sorted := sortByFast (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
     if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
     else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")

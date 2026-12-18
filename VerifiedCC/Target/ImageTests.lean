@@ -51,8 +51,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   only with a unit's local anchor in the image as a witness (a partly
   kept unit's counts); an
   image without a symbol table discards nothing; a link whose units all
-  seem discarded is refused; a refusal still flags the units discarded
-  whole, so that they are listed;
+  seem discarded, or some with no witness, is refused and flags none;
+  any other refusal (a unit kept in part, say) still flags the units
+  established as discarded whole, so that they are listed; a unit
+  carried twice must be kept in every copy;
 * `layout_why`, `layout_why_empty`, `layout_why_same_base`: the layout's diagnostic names the
   two pieces, their kinds, ranges and sections, and whether they overlap
   or are out of order, one failing pair per error at one address;
@@ -485,6 +487,10 @@ theorem discards_copies : True := by
     | ([false, false], [.discardCopies "aux" 2]) => true | _ => false) true
   run_tac expectEq (match discardsOf true [symLocal "bux_t" 0x401000, symAt "aux" 0x401020, symLocal "aux_data" 0x403010,
       symAt "aux" 0x401030, symLocal "aux_data" 0x403020] [] [ImageUnits.aux, bux] [2, 1] with
+    | ([false, false], []) => true | _ => false) true
+  -- A unit with a piece that has no anchor, carried twice, is left to
+  -- `place` (`noAnchor`), not refused as kept in part.
+  run_tac expectEq (match discardsOf true [symLocal "bux_t" 0x401000] [] [auxNoTextAnchor, bux] [2, 1] with
     | ([false, false], []) => true | _ => false) true
   trivial
 

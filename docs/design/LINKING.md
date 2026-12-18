@@ -491,7 +491,7 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation, and of objects with unit records, which it replays (docs/DRIVER.md, *Checking separate links*), against the units the link kept (*Units the link discarded* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`); only a user's `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation, and of objects with unit records, which it replays (docs/DRIVER.md, *Checking separate links*), against the units the link kept (*Units the link discarded* there); a link whose recorded units the link did not include (an archive of which it took no member), or whose units have no code or data (declarations alone), is not checked, and gets a note, which `-fvcc-require-image-check` turns into a refusal; freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`); only a user's `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
 | executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects come later (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
@@ -518,20 +518,23 @@ outside its scope (`Driver.uncheckedReason`): a static glibc
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
-docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) are
-foreign to a later link (the driver does not know them as ours): any
-final link of an executable for which the build plan compiles no C in
-the invocation (objects, archives, `-l` libraries, assembly alone;
-`Driver.uncheckedFinalLink`) gets a note, and is refused under
-`-fvcc-require-image-check` (PR 21's ninth and tenth reviews);
-`--check-image --c-unit=FILE.c...` checks such an image.
+docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+records (`.note.vcc.unit`), and a later link of them is checked from
+those records, replayed (docs/DRIVER.md, *Checking separate links*),
+against the units the link kept; a final link with no record in its
+inputs and no C compiled in the invocation gets a note, and is refused
+under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
+`--check-image=FILE` without `--unit` or `--c-unit` checks an image
+from its records the same way, and `--check-image --c-unit=FILE.c...`
+from the given sources.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
-mode). Without a `--unit` every byte would be foreign and the
-comparisons vacuous, so the check refuses to run unless `--loader-only`
+mode). Without a unit with code or data (a `--unit`, a `--c-unit` or a
+record) every byte would be foreign and the comparisons vacuous, so the
+check refuses to run unless `--loader-only`
 asks for the loader's view alone (`ImageCheck.loaderProblems`: the
 reader's loader view, no writable and executable section, the
 startup symbol, and, for a dynamically loaded file, the RELRO checks
