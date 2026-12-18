@@ -2427,6 +2427,21 @@ printf 'int x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ..
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
 else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
   && pass "intake: an earlier refusal (a case range) is reported alone" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
+# Feature queries the built-in preprocessor answers 0 and GCC 1 are
+# refused (the guarded attribute would otherwise vanish before the scan);
+# one it answers as GCC does is not. Accepted units: an identifier or an
+# argument spelling a refused name, 'aligned' after '*' and a function
+# hint after '*' are not refused.
+printf '#if __has_attribute(noinit)\n__attribute__((noinit))\n#endif\nint x;\nint main(void) { return x; }\n' > "$out/pa-q1.c"
+printf '#if __has_c_attribute(gnu::retain)\n#define KEEP __attribute__((retain))\n#else\n#define KEEP\n#endif\nKEEP int y = 1;\nint main(void) { return y - 1; }\n' > "$out/pa-q2.c"
+for q in pa-q1 pa-q2; do
+  if "$cc" -std=gnu17 -fsyntax-only "$out/$q.c" 2>"$out/s1.err"; then fail "intake: $q.c (a feature query on a placement attribute) must be refused"
+  else grep -qF "[slice.placement-attribute]" "$out/s1.err" \
+    && pass "intake: $q.c, a feature query on a placement attribute, is refused" || fail "intake: $q.c: $(head -3 "$out/s1.err")"; fi
+done
+printf '#if __has_attribute(section)\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*' and a query GCC answers alike are accepted"
+else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6): every folded '%' is refused, also when its value

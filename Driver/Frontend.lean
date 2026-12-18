@@ -584,6 +584,14 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     { id := "slice.placement-attribute", loc := some pos,
       message := s!"the attribute '{n}' is outside the slice: {why}" }
 
+/-- The rejections of the feature queries on placement attributes that
+the built-in preprocessor answers differently from GCC
+(`PlacementAttr.queryRefused`), once each. -/
+def queryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (qs.toList.eraseDups.filterMap fun q => (PlacementAttr.queryRefused q).map (q, ·)).toArray.map fun (q, n) =>
+    { id := "slice.placement-attribute", loc := none,
+      message := s!"the preprocessor query {q} is outside the slice: lean-c-frontend's preprocessor answers 0 for the attribute '{n}', which it does not honour everywhere GCC does, and GCC answers 1, so the unit could select different code from GCC's" }
+
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
 `__BASE_FILE__`, `__FILE_NAME__` and `__builtin_FILE ()` expand to:
@@ -665,6 +673,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- or `__has_include` that only asks whether a file exists, or its name
   -- or timestamp, opens nothing more and is not one.
   let readsRef ← IO.mkRef (#[] : Array String)
+  -- The feature queries the preprocessor makes, which `Host.query?`
+  -- records without answering any (`PlacementAttr.queryRefused`).
+  let queriesRef ← IO.mkRef (#[] : Array String)
   let (pdiags, full?, reads?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
       | some d => pure (#[d], none, none)
@@ -676,7 +687,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         let env ← InternalCpp.envOf checked.env fo'
         let base := InternalCpp.ioHost env.lookup none
         let host : InternalCpp.Host IO.RealWorld :=
-          { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p }
+          { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p,
+                      query? := some fun q => do queriesRef.modify (·.push q); pure none }
         let (r, _) ← InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
           env.preIncludes path (← InternalCpp.readMain path)
         pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList)
@@ -772,7 +784,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons.
-  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2))
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    queryRejections (← queriesRef.get)
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no

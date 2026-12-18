@@ -11128,7 +11128,11 @@ frontend, the intake refusing a resulting common symbol,
 of them there): there the driver
 refuses them, and the other symbol attributes the frontend keeps
 elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
-too, `[slice.placement-attribute]`); a
+too, `[slice.placement-attribute]`; and so is a `__has_attribute`,
+`__has_cpp_attribute` or `__has_c_attribute(gnu::...)` query on
+`noinit`, `persistent`, `retain`, `common` or `nocommon`, to which the
+built-in preprocessor answers 0 and GCC 1, so that a feature guard
+would select a branch without the attribute); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) whose type is volatile-qualified or an array
 of such a type (`Slice.QualType.volatileHeld`; `Driver/VolInit.lean`,

@@ -100,7 +100,8 @@ declaration: every symbol attribute the frontend keeps other than
 `gnu_inline`). GCC does not always honour them there (it ignores
 `visibility` there, `used` on an object declaration that is no
 definition, and `nocommon` makes no difference under the default
-`-fno-common`, which is the only mode `lean-cc` accepts); they are
+`-fno-common`, which is the only mode `lean-cc` accepts, unless it
+overrides an explicit `common` on the same declaration); they are
 refused all the same, conservatively. The function hints `noinline`,
 `always_inline` and `noreturn` are not refused there: they change no
 linkage and no symbol resolution (whether a local out-of-line copy of an
@@ -110,7 +111,7 @@ def pointerAttrs : List (String × String) :=
   [("section", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and put the object or function in the named section, so lean-cc could place it differently from GCC"),
    ("used", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and force an otherwise unreferenced definition to be emitted, so lean-cc could omit it"),
    ("common", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the object a common symbol, so lean-cc could emit an ordinary definition instead"),
-   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing, but it is refused with the other symbol attributes written there"),
+   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing unless it overrides an explicit 'common'; it is refused with the other symbol attributes written there"),
    ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
    ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so lean-cc could emit a different symbol"),
    ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),
@@ -294,5 +295,50 @@ for a token of a macro's replacement), not its column in the text. -/
 def placementAttrsIn (d : Dialect) (file text : String) (prov? : Option InternalCpp.Provenance := none) :
     List (SrcPos × String × String) :=
   scan (Syntax.liftPragmas (lexPreprocessed d file text prov?).1).1
+
+/-! ## Feature queries
+
+The built-in preprocessor answers `__has_attribute(a)` (and
+`__has_c_attribute(gnu::a)`) from what the frontend honours: 0 for
+`noinit`, `persistent`, `retain`, `common` and `nocommon`, to which GCC
+answers 1. So `#if __has_attribute(noinit)` selects, under `lean-cc`, a
+branch without the attribute, which the scan never sees. The driver
+records the queries the preprocessor makes (its `Host.query?`, which
+answers none of them, so the frontend's own answers stand) and refuses
+a unit that makes one on such a name (`queryRefused`). -/
+
+/-- The attributes of `placementAttrs` and `pointerAttrs` to which the
+built-in preprocessor's `__has_attribute` answers 0
+(`InternalCpp.hasAttribute`), and GCC 1. -/
+def queryAttrs : List String :=
+  ((placementAttrs ++ pointerAttrs).map (·.1)).filter fun n => InternalCpp.hasAttribute n == 0
+
+/-- The attribute that a recorded feature query `q` (`op(arg)`, as the
+preprocessor writes it, `Engine.query`) asks about, when it is one of
+`queryAttrs`: `__has_attribute(a)`, `__has_cpp_attribute(a)` or
+`__has_c_attribute(gnu::a)`, in any `__a__` spelling. -/
+def queryRefused (q : String) : Option String :=
+  -- Surrounding blanks, and (for the operand) the closing parenthesis.
+  let strip (p : Char → Bool) (x : String) : String :=
+    String.ofList (((x.toList.dropWhile p).reverse.dropWhile p).reverse)
+  let blank (c : Char) : Bool := c.isWhitespace
+  match q.splitOn "(" with
+  | op :: rest =>
+    let arg := strip (fun c => c.isWhitespace || c == ')') ("(".intercalate rest)
+    let name? : Option String :=
+      if strip blank op == "__has_attribute" || strip blank op == "__has_cpp_attribute" then
+        match arg.splitOn "::" with
+        | [a] => some a
+        | [ns, a] => if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (strip blank a) else none
+        | _ => none
+      else if strip blank op == "__has_c_attribute" then
+        match arg.splitOn "::" with
+        | [ns, a] => if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (strip blank a) else none
+        | _ => none
+      else none
+    match name? with
+    | some a => let n := normName a; if queryAttrs.contains n then some n else none
+    | none => none
+  | [] => none
 
 end Driver.PlacementAttr
