@@ -876,14 +876,18 @@ preprocessor's, and every accepted one is passed on.
 `threads.h` is refused, by compilation, `-fsyntax-only` and every other
 path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
 `<threads.h>` is C11's thread support library (C11 7.26), which C99 does
-not have, so a C99 unit has no contract of its functions to be held to
+not have, so C99 supplies no ISO contract of its functions
 (docs/C-SEMANTICS.md, *Edition-indexed library clauses*). The question
-is asked of the unit's tokens, not its `#include` lines: a header that
-conditional inclusion skips entirely gives the unit none of its
-facilities, and a user's own `threads.h` found through `-I` is no system
-header (`-isystem` is refused with C input). `-E`, `-M` and
-`-MM` make no unit and are the host's, so they do not refuse it. A C11
-or C17 unit may include it.
+is asked of the provenance of the unit's tokens (the presumed names of
+system-header tokens), not of its `#include` lines: a header whose body
+conditional inclusion skips entirely gives the unit no token and is not
+refused, and neither is a user's own `threads.h` found through `-I`, nor
+a header named by an absolute path in `#include "..."`, which are no
+system headers (compilation refuses `-isystem` with C input). `-E`,
+`-M` and `-MM` make no unit and are the host's, so they do not refuse
+it. This edition check permits the header in a C11 or C17 unit (what
+the unit then uses of it is subject to the slice: `__STDC_NO_THREADS__`
+is defined, and starting a thread is outside the semantics).
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,

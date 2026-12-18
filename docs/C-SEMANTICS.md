@@ -7622,9 +7622,11 @@ the symbol, shared by every unit whatever its edition. The call of
 edition (`CStep.mainRet`). Tests: `SemTestsEdition`. A C99 unit with
 tokens of the system header `<threads.h>`, C11's thread support library
 (C11 7.26), which C99 lacks, is refused by the driver (docs/DRIVER.md,
-*`<threads.h>` in a C99 unit*): no C99 unit uses that header's
-declarations (a function of the same name declared by the unit itself is
-an ordinary external function, whose contract is the environment's).
+*`<threads.h>` in a C99 unit*: the presumed names of its system-header
+tokens are checked). A C99 unit that declares a function of the same
+name itself (`thrd_yield`) calls an ordinary function: one of the units
+if one defines it, otherwise the environment's, whose contract, if any,
+the environment supplies (C99 has no ISO contract of it).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to

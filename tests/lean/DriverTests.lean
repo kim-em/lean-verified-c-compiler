@@ -3303,6 +3303,18 @@ private def buildHostArgs (args : List String) : Option (Array (Array String)) :
   threadsHeaderIn d (Std.HashSet.ofList ["/usr/include/threads.h"]) == none
 #guard threadsHeaderIn ⟨.c99, false⟩ (Std.HashSet.ofList ["/usr/include/pthread.h", "/opt/mythreads.h", "/opt/threads.h.in"]) == none
 #guard threadsHeaderIn ⟨.c99, false⟩ {} == none
+-- Through the options of each accepted spelling (`frontendOptions`), and
+-- the default: refused exactly when `editionOf` gives C99.
+private def threadsRefusedAt (args : List String) : Option Bool :=
+  match parse args with
+  | .error _ => none
+  | .ok o => match frontendOptions o with
+    | .error _ => none
+    | .ok fo => some (threadsHeaderIn fo.dialect (Std.HashSet.ofList ["/usr/include/threads.h"])).isSome
+#guard (knownStd.filter (!c23Std.contains ·)).all fun s =>
+  threadsRefusedAt [s!"-std={s}", "-c", "x.c"] == some (editionOf (some s) == some .c99)
+#guard threadsRefusedAt ["-c", "x.c"] == some false
+#guard (knownStd.filter fun s => editionOf (some s) == some .c99).length == 3
 -- The profile a compile helper uses is the dialect's, whatever the
 -- options' codegen profile (`Options.cProfile`).
 #guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99
