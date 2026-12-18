@@ -105,9 +105,13 @@ inductive Event where
   example, the output of flushing the streams (7.22.4.4p4) and the reads
   of the buffers it flushes. -/
   | exit (status : BitVec 32) (ops : List EnvOp)
-  /-- The process terminates abnormally (`abort`, C11 7.22.4.1), after
-  `ops` (whether streams are flushed is implementation-defined,
-  7.22.4.1p2: the contract says). -/
+  /-- The process terminates abnormally, after `ops`, as the contract of
+  the head of the waiting stack (an external call or an `asm` block,
+  which also limits `ops` to input and output, `asmRespOK`) or, with
+  nothing pending, the top-level caller's allows (`Step.abort`,
+  `ContractOK`). One case is the environment ending an `abort` call
+  (C11 7.22.4.1), where whether streams are flushed is
+  implementation-defined (7.22.4.1p2: the contract says). -/
   | abort (ops : List EnvOp)
   /-- During the pending external call at the head of the waiting stack,
   the environment makes the operations `ops` and keeps control: the call

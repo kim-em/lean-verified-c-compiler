@@ -1061,7 +1061,8 @@ or from the width of its bit-field. Nothing is stored.
     permitted response is an abort after output alone (`ChkAbort`: the
     diagnostic, whose text and stream are the library's; no memory is
     read or written). It may not diverge (`Contract.diverge`). This
-    constrains the responses only: as for any pending external call, the
+    constrains the responses only: as for any pending external call at
+    the head of the waiting stack, the
     environment may also stay idle forever (`Step.envIdle`), which is
     not a response, so a trace that is silent after the call remains
     possible. When `os ≥ n`, the size check
@@ -10854,9 +10855,9 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops`), `exit` or `abort` (during a C `asm` block,
-   with input and output only, and a call in only from a block with
-   `asmMemory`, `asmRespOK`); with an external call at the head of the
+   (`callIn fa args ops`), `exit` or `abort` (with a C `asm` block at
+   the head of the waiting stack, with input and output only, and a
+   call in only from a block with `asmMemory`, `asmRespOK`); with an external call at the head of the
    waiting stack also `envStep` and `extRet`; in the source, with a C
    `asm` block at the head, also its assembly responses `asmStep` and
    `asmRet`, which carry its memory operations. With nothing pending
@@ -10894,8 +10895,9 @@ justified*):
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`, I/O only during an `asm` block, and a call
-   in then only from one with `asmMemory`; with an
+   call in, `exit` or `abort`, I/O only with an `asm` block at the head
+   of the waiting stack, and a call in then only from one with
+   `asmMemory`; with an
    external call at the head of the waiting stack, `envStep` or
    `extRet`; with an `asm` block at the head, its `asmStep` or
    `asmRet`);

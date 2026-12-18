@@ -1175,7 +1175,9 @@ violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
 `envBad` trace (docs/C-SEMANTICS.md, *The environment*). An `envStep`
 needs a pending external call at the head of the stack, which stays
-pending; with an `asm` block or nothing at the head it is a violation. -/
+pending; with an `asm` block or nothing at the head it is a violation
+when its operations are permitted or bad, and otherwise no step, as
+above. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
@@ -1331,7 +1333,9 @@ def ExprCont.asmConflict : ExprCont → Footprint → Prop
   | _, _ => False
 
 /-- The step relation, after the trace `log` of the execution so far
-(which the contracts see, `Contract.allowed`; `openLTS` keeps it). -/
+(which the contracts see: `Contract.pre` and `allowed`, the `asm` contracts'
+`AsmContract.pre`, `allowed` and `trap`, and `EnvSpec.topLevel`;
+`openLTS` keeps it). -/
 inductive Step : State → Option Event → State → Prop
   -- Statements.
   | nullSeq {s rest k a stk m} : Step (.stmt .null (.seq (s :: rest) k) a stk m) none (.stmt s (.seq rest k) a stk m)

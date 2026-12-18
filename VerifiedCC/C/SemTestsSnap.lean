@@ -651,9 +651,10 @@ theorem nested_call_own_hist (f g : String) (args args' : List AbiVal) (hf hg : 
         .pending g args' hg rt' e' c' k' a'] := rfl
 
 /-- **The closed semantics forwards a callback's return**, with its
-snapshot, while an external call (`exit` included, as during the
-`atexit` handlers) is pending: the event is in the trace, and in the
-pending call's history (`callback_snapshot_in_hist`). -/
+snapshot, to an external call at the head of the stack (`exit`
+included, as during the `atexit` handlers): the event is in the trace,
+and in that call's history (`callback_snapshot_in_hist`; for either
+kind of frame, `closed_callback_retOut_any`). -/
 theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v k a f args hist rt e c k' a'
     stk m r sn s'}
     (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :

@@ -123,7 +123,10 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   nothing is pending (`.wait []`: no external call and no `asm` block; a
   callback during either is a step the open semantics already allows,
   by the contract and, for a block, its permissions, `asmRespOK`), a return
-  from `exit` (C11 7.22.4.4p6), or the return of `main`. -/
+  from `exit` (C11 7.22.4.4p6), or the return of the initial call of
+  `main` (a `retOut` to `.wait []`, which `mainRet` makes a call of
+  `exit`, C11 5.1.2.2.3; a return from a later call of `main`, a
+  callback during an external call or a block, is forwarded). -/
   | step {s log l s'} : Step L E log s l s' → s' ≠ .envWrong →
       (∀ f args ops m, l = some (.callIn f args ops) → s ≠ .wait [] m) →
       (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →
