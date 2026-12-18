@@ -11033,9 +11033,11 @@ attribute that GCC can honour, or answers a feature query differently,
 GCC's object can differ from `lean-cc`'s in where an object or function
 is placed (`section`, `noinit`, `persistent`, `retain`), in how its
 symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
-`tls_model`, `gnu_inline`; without `alias`, a unit can fail to link, the
-alias having no definition, C17 6.9p5), or in which branch of the unit
-is compiled (a feature query). `lean-cc` refuses, as
+`gnu_inline`; without `alias`, a unit can fail to link, the alias having
+no definition, C17 6.9p5), in the code that accesses a thread-local
+object (`tls_model`, under `-fPIC`; such an object is refused anyway,
+`[slice.global]`), or in which branch of the unit is compiled (a feature
+query). `lean-cc` refuses, as
 `[slice.placement-attribute]` (`Driver/PlacementAttr.lean`):
 
 * `noinit`, `persistent` and `retain`, which the frontend discards
@@ -11071,8 +11073,10 @@ Elsewhere, where the frontend records `section` and `used` on a symbol
 entry (`Ast.SymbolAttrs`), the intake's existing check refuses them on
 the entries and references it walks (`[slice.attribute]`; with GNU
 `__asm__` names, see *Linking*: a kept other name's own body is not
-checked), and `common` and `nocommon` act through the common symbol
-they give, which the intake refuses (`[slice.global]`). A position
+checked), and `common` and `nocommon` set whether the object is a
+common symbol (`GlobalVar.common`), the intake refusing a resulting
+common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
+gives none). A position
 where the frontend drops `section` and GCC rejects it (a `typedef`) is
 outside this refusal. The refusals are reported with the intake's
 reasons, so a unit that an earlier check refuses (a preprocessing,
