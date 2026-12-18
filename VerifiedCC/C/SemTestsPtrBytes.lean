@@ -194,8 +194,9 @@ theorem read_every {M : Mem} {c : Nat → AByte} (hB : M.blocks 1 = some (pBlk c
   | int hE hi => exact ⟨rfl, rfl, hE, fun ints h => by rw [hi] at h; cases h; rfl⟩
   | indet _ _ hE hi => exact ⟨rfl, rfl, hE, fun ints h => by rw [hi] at h; cases h⟩
 
-/-- Reading the fragment of `&x`, for `x` revealed, exposes it, and
-changes nothing else, in every execution. -/
+/-- Reading the fragment of `&x`, for `x` live and revealed, exposes it,
+and changes nothing else, in every execution (`Mem.ExposeFrags`; a dead
+block's fragment would be skipped, `fragDead`). -/
 theorem expose_known {M m' : Mem} {X : Block} {a : Nat} (hX : M.blocks 0 = some X) (hl : X.alive = true)
     {o : Nat} (ha : X.addr = some a) (h : Mem.ExposeFrags M [.frag (.blk 0 o) 7] m') :
     m' = M.update 0 { X with exposed := true } := by
@@ -213,8 +214,8 @@ theorem expose_known {M m' : Mem} {X : Block} {a : Nat} (hX : M.blocks 0 = some 
   | fragDead hl' => exact absurd (show Mem.isAlive M 0 from ⟨X, hX, hl⟩) hl'
   | other hne => exact absurd rfl (hne _ _)
 
-/-- Reading the fragment of `&x` exposes `x` in every execution, revealed
-or not. -/
+/-- Reading the fragment of `&x`, for `x` live, exposes `x` in every
+execution, revealed or not (`Mem.ExposeFrags`). -/
 theorem expose_any {M m' : Mem} {X : Block} (hX : M.blocks 0 = some X) (hl : X.alive = true)
     (h : Mem.ExposeFrags M [.frag (.blk 0 0) 7] m') : (m'.blocks 0).map (·.exposed) = some true := by
   cases h with

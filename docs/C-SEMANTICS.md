@@ -1656,7 +1656,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is in the *Not yet kept out* entry for converted-pointer views, whose remaining gap is a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined (#440).
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is in the *Not yet kept out* entry for converted-pointer views; where such a store rewrites pointer storage, the remaining gap is a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined (#440).
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -10780,9 +10780,9 @@ over-approximation, and refuses more than the programs it is for:
   refused, conservatively (issue #369); a pointer read from an object,
   or returned by a call, aimed at the subobject is not seen (*Not yet
   kept out*), nor is the conversion behind a pointer held in a variable
-  or returned by a call: a copy through a character view so obtained
-  passes, though the static type and size checks below still apply to
-  the pointer's own type (*Not yet kept out*: the gap is a later
+  or returned by a call: the chain check does not see it, and the other
+  operand checks (the type and size rules above, a pointer-typed
+  source) still govern admission (*Not yet kept out*: the gap is a later
   relational comparison of distinct unresolved ambiguous pointers that
   share a candidate under which it is defined, #440). The type
   rule is checked at every type the operand is computed through, down
@@ -10895,9 +10895,10 @@ profile refusal):
   `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
   converted pointer held in a variable or returned by a call are the
   entry *Byte, member and union views through converted
-  pointers* below, whose remaining gap is a later relational comparison
-  of distinct unresolved ambiguous pointers that share a candidate under
-  which it is defined (#440).
+  pointers* below: member-aware accesses through them are #455, and
+  where they rewrite pointer storage the remaining gap is a later
+  relational comparison of distinct unresolved ambiguous pointers that
+  share a candidate under which it is defined (#440).
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
@@ -11004,9 +11005,10 @@ profile refusal):
   that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The form
   left in is a relational comparison of two distinct, still unresolved
   ambiguous pointers that share a candidate under which the comparison
-  is defined (6.5.8p5: a common block is necessary, not sufficient, as
-  both must still point into, or one past, one array object, or to
-  members of one structure, later-declared members comparing greater,
+  is defined (6.5.8p4–5: a common block is necessary, not sufficient,
+  as both must still point to the same object (a scalar counting as a
+  one-element array, so `&x` and `&x + 1` included), into, or one
+  past, one array object, or to members of one structure, later-declared members comparing greater,
   or of one union, comparing equal; a subtraction of them, under 6.5.6p9's
   same-array requirement, is the same gap in the semantics only: the intake
   refuses an `int *` subtraction by `slice.expr`, one of variably
@@ -11035,10 +11037,11 @@ profile refusal):
   comparison does not tell which was taken. The same holds of `p <= p`
   for a pointer one of whose fragments was replaced by an integer byte
   through a converted pointer: after `v[7] = v[7]` with `unsigned char
-  *v = (unsigned char *)&p`, or a `__builtin_memcpy(v + 7, &zero, 1)`
-  (copying an integer byte; `Red.memcpy` copies a fragment as it is),
-  at such a boundary (`boundary_stored_chain`,
-  `boundary_two_loads_stored`); the copy through the loaded `v`, or
+  *v = (unsigned char *)&p` at such a boundary (`boundary_stored_chain`,
+  `boundary_two_loads_stored`), or a `__builtin_memcpy(v + 7, &zero,
+  1)` (copying an integer byte; `Red.memcpy` copies a fragment as it
+  is, so this form rests on `Red.memcpy`'s byte copy, not on those
+  theorems); the copy through the loaded `v`, or
   through a call's result, is past `Slice.memcpyChainOk`. And of two
   ambiguities that share only one candidate: for three adjacent exposed
   objects `A`, `B`, `C`, with `B` a complete array, the reloads of a pointer to the start of `B`
@@ -11048,8 +11051,9 @@ profile refusal):
   6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined): not yet kept out* (#440; the fix is a
   `Mem.SameObj` rule for two unresolved ambiguities that share a
-  candidate under which the comparison is defined, as above (within the
-  block `Mem.SameObj`, as for block pointers, compares offsets): a unique common candidate commits both identifiers to it,
+  candidate under which the comparison is defined, as above: it selects
+  an admissible interpretation and supplies its block and the two
+  offsets, which `Red.ptrRel` then compares; a unique common candidate commits both identifiers to it,
   so that a later use cannot pick another, while two indistinguishable
   common interpretations leave the candidate undecided but record that
   the two identifiers choose alike, so that later accesses through
@@ -11096,8 +11100,10 @@ profile refusal):
     which the fixed-placement chain continues. The tests fix the
     placement; every placement would need the byte lemmas of the
     address encoding. Where a separate exposed block ends at the start
-    of `x`'s block (`Mem.IntToPtr.two`; the elements of `int a[2]` are
-    one block, so `&a[1]` has the one candidate), the reload is an
+    of `x`'s block and the reconstructed address is that boundary
+    (`Mem.IntToPtr.two`; the elements of `int a[2]` are one block, and
+    `&a[1]`, at `0x1004`, has the one candidate even with such a block
+    below `a`), the reload is an
     ambiguity, and `*p` accesses its upper candidate, `x`, and records
     that choice (`boundary_deref`, `boundary_deref_every`). A store into `p` of a byte that was not read
     from the fragment, `v[7] = 0` (the same value), or a
@@ -11108,9 +11114,11 @@ profile refusal):
     environment would share `p`, the call's sharing closure would
     expose `x`, `Mem.ExposeClosure`, and the bytes and live candidates
     after the call decide the reload; if the call ends the referent's
-    lifetime and any fragment of the old pointer survives until the
-    reload, that fragment is indeterminate, 6.2.4p2, and so is the
-    reload, `Mem.Decode.ptrIndet`), so, where
+    lifetime and a surviving fragment's pointer still designates a dead
+    object after `Mem.norm`, that fragment is indeterminate, 6.2.4p2,
+    and so is the reload, `Mem.Decode.ptrIndet`, while a fragment of an
+    unresolved ambiguity one of whose candidates survives normalises to
+    that candidate and stays determinate), so, where
     the reconstructed bytes are determinate, the reload of `p` has
     empty provenance exactly when the address its bytes spell has no
     live, exposed candidate (`charwrite_reload`, `charwrite_no_access`,

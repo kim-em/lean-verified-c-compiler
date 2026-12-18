@@ -5947,7 +5947,7 @@ was run once and killed by its named test.
 `C/SemTestsPtrBytes.lean` pins what the memory model does with `int x =
 0; int *p = &x; unsigned char *v = (unsigned char *)&p`, where `x` is
 not yet exposed. With `x` a scalar revealed at the fixed address
-`0x1000` and the only candidate, every step of `v[7] = v[7]` then `*p`
+`0x1000` and, after the read exposes it, the only candidate, every step of `v[7] = v[7]` then `*p`
 (the read exposes `x`, the store, the reload as `&x`, the read of 0) is
 checked for every execution; with `x`'s address not yet revealed, every
 read exposes it. After `v[7] = 0` with no read, at the fixed address
