@@ -2,14 +2,14 @@
    range: GCC's two's complement (docs/C-SEMANTICS.md, c17-137), at 32
    and 64 bits, by << and <<=, the int result widened to long, from a
    promoted unsigned short and signed char, and the value of a <<=
-   expression. The shifts are in ordinary expressions (not constant
-   expressions, which the driver refuses: #450); globals keep the main
-   examples data-dependent (original work, Apache-2.0). */
+   expression. The shifts are evaluated at run time (#450 covers these
+   shifts where the frontend evaluates a constant expression); globals
+   keep the main examples data-dependent (original work, Apache-2.0). */
 int putchar(int c);
 
 int one = 1, neg = -1, big = 0x7fffffff, half = 0x40000001, nmax = -2147483647, imin = -2147483647 - 1;
-long lone = 1, lneg = -1;
-unsigned short us1 = 1;
+long lone = 1, lneg = -1, lmax = 9223372036854775807L, lmin = -9223372036854775807L - 1;
+unsigned short us1 = 1, ushi = 0x8001u;
 signed char scm1 = -1;
 int c0 = 0, c1 = 1, c2 = 2, c31 = 31;
 long c63 = 63;
@@ -36,6 +36,10 @@ static int check(void) {
   long z = lone;
   z <<= c63;
   if (z != -9223372036854775807L - 1) return 14;
+  if ((lmin << c1) != 0) return 18;
+  if ((lmax << c1) != -2) return 19;
+  if ((ushi << c1) != 65538) return 20;
+  if ((scm1 << c1) != -2) return 21;
   long wu = us1 << c31;
   if (wu != -2147483647L - 1) return 15;
   signed char sc = scm1;

@@ -89,7 +89,11 @@ theorem shift_signed_gcc :
       intArith .shl true 32 0 32 = none ∧ intArith .shl true 32 (-1) (-1) = none ∧
       intArith .shl true 128 1 127 = some (-170141183460469231731687303715884105728) ∧
       intArith .shl true 128 (-1) 127 = some (-170141183460469231731687303715884105728) ∧
-      intArith .shl true 128 1 128 = none := by
+      intArith .shl true 128 1 128 = none ∧
+      intArith .shl true 64 9223372036854775807 1 = some (-2) ∧
+      intArith .shl true 64 (-9223372036854775808) 1 = some 0 ∧
+      intArith .shl true 128 170141183460469231731687303715884105727 1 = some (-2) ∧
+      intArith .shl true 128 (-170141183460469231731687303715884105728) 1 = some 0 := by
   decide
 
 /-- Negation: of `LLONG_MIN` undefined (6.5p5); of an unsigned `long`,
