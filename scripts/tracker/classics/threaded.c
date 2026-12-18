@@ -2,8 +2,8 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  *
  * scripts/tracker/classics/threaded.c: a tiny register-machine
- * interpreter with direct threading (GNU labels as values and computed
- * goto), the dispatch technique of CPython's and Lua's fast paths
+ * interpreter with token-threaded dispatch (numeric opcodes looked up in a
+ * table of GNU label addresses, then a computed goto), the technique of CPython's and Lua's fast paths
  * (software tracker, docs/TRACKER.md).
  *
  * The computed-goto demo: its only construct outside lean-cc's intake is

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2026 Lean FRO, LLC.
  *
- * scripts/tracker/classics/tentative.c: a word-frequency tally, built with
+ * scripts/tracker/classics/tentative.c: a letter-frequency tally, built with
  * -fcommon as pre-GCC-10 makefiles built old Unix code (software tracker,
  * docs/TRACKER.md).
  *

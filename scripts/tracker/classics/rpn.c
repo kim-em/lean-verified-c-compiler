@@ -5,8 +5,9 @@
  * fixed program of integer tokens, dispatching each operator through a
  * table of function pointers (software tracker, docs/TRACKER.md).
  *
- * The fn-ptr demo: its only construct outside lean-cc's intake is calls
- * through pointers to functions (C17 6.5.2.2), so it needs no other
+ * The fn-ptr demo: its only construct outside lean-cc's intake is pointers
+ * to functions: the table of them and its initialiser (function-to-pointer
+ * conversion, C17 6.3.2.1p4) and the calls through them (6.5.2.2), so it needs no other
  * unblocker. Its tokens are integer codes, and it prints with putchar.
  */
 #include <stdio.h>

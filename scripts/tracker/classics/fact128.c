@@ -5,8 +5,8 @@
  * in GCC's 128-bit integers (software tracker, docs/TRACKER.md).
  *
  * The unsupported demo: its only construct outside lean-cc's intake is
- * unsigned __int128, which lvcc does not support by design (PLAN.md,
- * Language scope), so it needs no other unblocker. It prints with
+ * unsigned __int128, outside the intake's integer kinds (the
+ * unsupported unblocker: no plan to admit it), so it needs no other unblocker. It prints with
  * putchar.
  */
 #include <stdio.h>

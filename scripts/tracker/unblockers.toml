@@ -139,7 +139,7 @@ issues = []
 
 [[unblocker]]
 id = "jumps"
-title = "goto into and out of blocks with initialised objects"
+title = "goto into and out of blocks with initialised objects, and back over uninitialised ones"
 order = 23
 plan = "milestones"
 milestone = "4 (switch/goto)"
@@ -375,7 +375,6 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-no_demo = "a structure with a flexible array member is itself outside the slice (slice.type and slice.member, under aggregates), so every program with such an initialiser has aggregates too; the forms the frontend refuses outright (a nested member, a compound literal) GCC refuses as well"
 note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
 
 [[unblocker]]
@@ -423,7 +422,7 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 [[rule]]
 code = "slice.function"
-match = "variadic"
+match = "\\bis variadic\\b"
 unblocker = "varargs-calls"
 
 [[rule]]
@@ -454,11 +453,13 @@ code = "slice.type"
 quoted = "function type"
 unblocker = "fn-ptr"
 
-# long double and __int128 are not supported (PLAN.md, Language scope),
-# before the floating rule that 'long double' would match.
+# long double (PLAN.md, Language scope: not supported) and __int128 (the
+# intake's integer kinds) wherever they appear in the type, qualified,
+# pointed to or as an element, before the floating rule that 'long
+# double' would match.
 [[rule]]
 code = "slice.type"
-quoted = "^(long double|__int128|unsigned __int128)$"
+quoted = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
 [[rule]]
@@ -476,6 +477,12 @@ unblocker = "void-ptr"
 code = "slice.type"
 quoted = "\\benum\\b|enumerated type"
 unblocker = "enums-abi"
+
+# An explicitly aligned type ('aligned(32) array of int').
+[[rule]]
+code = "slice.type"
+quoted = "\\baligned\\("
+unblocker = "attributes"
 
 [[rule]]
 code = "slice.type"
@@ -505,32 +512,9 @@ unblocker = "d72-sequencing"
 code = "slice.pun"
 unblocker = "provenance"
 
-# A conversion from or to a type of its own unblocker: complex first
-# (its 'double' would be floats), then the unsupported types ('long
-# double' would be floats), then enumerated types.
-[[rule]]
-code = "slice.conv"
-quoted = "_Complex"
-unblocker = "complex"
-
-[[rule]]
-code = "slice.conv"
-quoted = "^(long double|__int128|unsigned __int128)$"
-unblocker = "unsupported"
-
-[[rule]]
-code = "slice.conv"
-quoted = "enumerated type"
-unblocker = "enums-abi"
-
-# An array decaying to a pointer to its first element (C17 6.3.2.1p3)
-# where the slice does not take it, a member array's: arrays as values,
-# not a pointer conversion.
-[[rule]]
-code = "slice.conv"
-match = "array-to-pointer decay"
-unblocker = "aggregates"
-
+# A conversion the intake refuses for a reason it names (provenance, a
+# larger pointee, a stricter alignment), whatever its operand types: these
+# come first, as a separate diagnostic from the conversion's own.
 [[rule]]
 code = "slice.conv"
 match = "until subobject provenance"
@@ -545,6 +529,38 @@ unblocker = "bounds"
 code = "slice.conv"
 match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
+
+# A conversion from or to a type of its own unblocker: complex first
+# (its 'double' would be floats), then the unsupported types ('long
+# double' would be floats), then enumerated types.
+[[rule]]
+code = "slice.conv"
+quoted = "_Complex"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.conv"
+quoted = "\\b(long double|__int128)\\b"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.conv"
+quoted = "enumerated type"
+unblocker = "enums-abi"
+
+# An array decaying to a pointer to its first element (C17 6.3.2.1p3)
+# in a form the slice does not take (an explicitly aligned array type:
+# attributes; an array of incomplete type, such as an external array of
+# unknown size, or a flexible array member: arrays as objects, aggregates).
+[[rule]]
+code = "slice.conv"
+match = "array-to-pointer decay of '[^']*\\baligned\\("
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.conv"
+match = "array-to-pointer decay"
+unblocker = "aggregates"
 
 [[rule]]
 code = "slice.expr"
@@ -615,7 +631,7 @@ unblocker = "complex"
 
 [[rule]]
 code = "slice.expr"
-quoted = "^(long double|__int128|unsigned __int128)$"
+quoted = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
 [[rule]]
@@ -653,6 +669,11 @@ unblocker = "flexible-init"
 code = "slice.init"
 match = "floating"
 unblocker = "floats"
+
+[[rule]]
+code = "slice.init"
+match = "a volatile array, or one inside a volatile object"
+unblocker = "volatile"
 
 [[rule]]
 code = "slice.init"
@@ -897,6 +918,11 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "profile.long-double"
+unblocker = "unsupported"
+
+# The frontend's own code for long double _Complex values.
+[[rule]]
+code = "unsupported.long-double"
 unblocker = "unsupported"
 
 [[rule]]

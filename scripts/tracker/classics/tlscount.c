@@ -14,7 +14,7 @@
 static _Thread_local int parse_errors;
 
 /* The value of the decimal digits in s[0..n), counting a non-digit as an
-   error and skipping it. */
+   error and skipping it. The value must fit in a long. */
 static long parse(const char *s, int n) {
   long v = 0;
   int i;

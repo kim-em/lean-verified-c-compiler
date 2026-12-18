@@ -15,7 +15,7 @@ static char small[6];
 static char large[40];
 static const char word[] = "verification";
 
-/* Copies src into dst, stopping one short of cap (and of src's end),
+/* Copies src into dst (cap, its size, at least 1), stopping one short of cap (and of src's end),
    and returns the length copied. */
 static unsigned long copy(char *dst, unsigned long cap, const char *src) {
   unsigned long n = 0;

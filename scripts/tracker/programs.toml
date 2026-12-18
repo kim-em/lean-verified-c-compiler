@@ -852,3 +852,14 @@ srcs = ["defaults.c"]
 link = true
 run = true
 witness = "frontend"
+
+[[program]]
+name = "packet"
+title = "A frame with an empty flexible payload"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["packet.c"]
+link = true
+run = true
+witness = "flexible-init"

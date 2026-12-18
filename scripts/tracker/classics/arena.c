@@ -24,7 +24,7 @@ static uintptr_t top;
 static unsigned char *alloc(uintptr_t n, uintptr_t align) {
   uintptr_t base = (uintptr_t)arena_words;
   uintptr_t at = (base + top + align - 1) & ~(align - 1);
-  if (at - base + n > sizeof arena_words)
+  if (at - base > sizeof arena_words || n > sizeof arena_words - (at - base))
     return 0;
   top = at - base + n;
   return (unsigned char *)at;

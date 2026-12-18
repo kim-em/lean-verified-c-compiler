@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  *
  * scripts/tracker/classics/dot.c: integer dot products, the inner loop
- * unrolled by a pragma as hand-tuned kernels do (software tracker,
+ * marked by a pragma for unrolling, as hand-tuned kernels do (whether it
+ * is unrolled is the implementation's choice) (software tracker,
  * docs/TRACKER.md).
  *
  * The pragma demo: its only construct outside lean-cc's intake is

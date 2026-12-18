@@ -488,12 +488,13 @@ A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.
 
-The *only-blocker demos* among the classics give every unblocker such a
-program: small programs of our own (Apache-2.0), each written to be
+The *only-blocker demos* among the classics give every unblocker that
+has a `witness` (all but `unclassified`, below) such a program: small programs of our own (Apache-2.0), each written to be
 refused for one unblocker alone (its `witness` in `programs.toml`, an
 unblocker id other than `unclassified`; its leading comment names it
-too), so that its landing can turn a row green whatever order the others
-land in (whether it then compiles is to be seen, as above). Each is an
+too), so that a change that removes its refusal can turn a row green whatever
+order the others land in (whether it then compiles is to be seen, as
+above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
 with a string literal is both `varargs-calls` and `strings`, so most
@@ -505,13 +506,16 @@ option for its construct (`-fvisibility=hidden` for `pic`,
 (`varargs-defs`) is a library unit, compiled with `-c` and neither linked
 nor run: a variadic definition that reads its arguments needs a
 `va_list` object, which lean-cc refuses for another reason, so it
-defines a variadic function that ignores them. A few demos are GNU C, not
-strict C17 (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
-`fact128.c`, `defaults.c`, `wrap.c`): their construct is an extension.
-An unblocker with no possible demo says why in its `no_demo` (in
-`unblockers.toml`): `flexible-init`, whose forms that lean-c-frontend
-refuses GCC rejects too, while the struct type it would need is itself
-refused under `aggregates`; and `unclassified`.
+defines a variadic function that ignores them. The test's strict syntax check
+(`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
+GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
+`fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and
+`floorprobe.c` pass it but still rely on GCC builtins. `packet.c`
+(`flexible-init`) is refused by lean-c-frontend, its first refusing
+stage; the structure type with a flexible array member that it needs
+would be refused by the intake under `aggregates` too, hidden behind the
+frontend's refusal (as above). An unblocker with no possible demo says
+why in its `no_demo` (in `unblockers.toml`): only `unclassified`.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its
@@ -531,8 +535,8 @@ unblocker (one summary line for each of the two, with its count, when
 there are any).
 
 `tests/tracker_test.py` checks that every unblocker has a demo or a
-`no_demo`, the demos' rows, and that each demo builds with gcc and runs
-to its expected output (`NAME.expected`, or a reference computed in the
+`no_demo`, the demos' rows, and that each demo builds with gcc and that
+each linked one runs to its expected output (`NAME.expected`, or a reference computed in the
 test). It then runs `collect.py` over all the demos with a built lean-cc
 (`VCC_TRACKER_LEAN_CC`, or `.lake/build/bin/lean-cc`; the test fails if
 there is none) and checks that each is refused at `-O1` for its witness

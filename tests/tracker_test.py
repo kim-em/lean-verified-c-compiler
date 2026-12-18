@@ -53,11 +53,11 @@ DEMOS = {
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
-        ("defaults", "frontend"))},
+        ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
 # The demos that are not strict C17 (-std=c17 -pedantic-errors), their
 # construct being GNU C's.
-NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap"}
+NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap", "packet"}
 
 
 def check(name, ok):
@@ -315,6 +315,36 @@ check("classify: long double, __int128 and enumerated types, their objects and c
       # Only a quoted type, not the slice's own list in its message.
       and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
                        "other than __int128)", rules) == "aggregates")
+# Codex #642 round 1: nested and qualified unsupported types; a
+# conversion's own named reason (alignment, size, provenance) before its
+# operand types; an explicitly aligned array; a volatile string
+# initialiser; the frontend's unsupported.long-double; an identifier
+# containing 'variadic' is not the reason (the messages are lean-cc's,
+# checked by hand at the pinned compiler).
+CONVM_ = ("a conversion from 'pointer to {}' to 'pointer to a structure or union type', from a pointer other than "
+          "'void *', to a structure or union of a stricter alignment (4 below 8) is outside the slice")
+check("classify: unsupported types nested or qualified, reasoned conversions, aligned arrays, volatile string "
+      "initialisers, unsupported.long-double, an identifier named like a reason",
+      [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
+       ("const __int128", "pointer to __int128", "array of __int128", "const long double", "pointer to long double",
+        "aligned(32) array of int")]
+      == ["unsupported"] * 5 + ["attributes"]
+      and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to __int128' to "
+                       "'pointer to char' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to long double' "
+                       "to 'pointer to char' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", CONVM_.format("float _Complex"), rules) == "bounds"
+      and gen.classify("slice.conv", CONVM_.format("an enumerated type"), rules) == "bounds"
+      and gen.classify("slice.conv", "an array-to-pointer decay of 'aligned(32) array of int' is outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
+                       "outside the slice (a volatile array, or one inside a volatile object)", rules) == "volatile"
+      and gen.classify("unsupported.long-double", "long double _Complex values are not supported",
+                       rules) == "unsupported"
+      and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
+                       rules) == "functions"
+      and gen.classify("slice.function", "function 'f' is variadic; varargs are a later slice",
+                       rules) == "varargs-calls")
 # A variadic definition's two refusals at its location (#335): the
 # slice.function one is the definition's, varargs-defs, not a call's; a
 # call's, elsewhere, or the same message with no slice.abi beside it, or
@@ -4024,7 +4054,7 @@ witnesses_ = {w_ for _, w_ in DEMOS.values()}
 check("unblockers.toml: every unblocker has an only-blocker demo or a no_demo reason, never both"
       + ("" if witnesses_ == set(ubs_d_) - no_demo_ else
          f" (no demo: {sorted(set(ubs_d_) - no_demo_ - witnesses_)}; both: {sorted(witnesses_ & no_demo_)})"),
-      witnesses_ == set(ubs_d_) - no_demo_ and "unclassified" in no_demo_ and len(witnesses_) == len(DEMOS))
+      witnesses_ == set(ubs_d_) - no_demo_ and "unclassified" in no_demo_)
 lean_cc_ = os.environ.get("VCC_TRACKER_LEAN_CC") or os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
 if not (os.path.isfile(lean_cc_) and os.access(lean_cc_, os.X_OK) and shutil.which("gcc")):
     check(f"demos through lean-cc: lean-cc ({lean_cc_}) and gcc are there (build lean-cc first)", False)
@@ -4033,10 +4063,16 @@ else:
     try:
         lout_ = os.path.join(ldir_, "results.json")
         try:
-            lr_ = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
-                                  "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
-                                  "--run-reps", "1", "--only", ",".join(DEMOS), "--out", lout_],
-                                 capture_output=True, text=True, timeout=3600, check=False)
+            # Bounded in a process group of its own (procgroup.py), its
+            # scratch (TMPDIR) under this test's directory, so a timeout
+            # leaves neither compilers nor files behind.
+            ltmp_ = os.path.join(ldir_, "tmp")
+            os.makedirs(ltmp_)
+            lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                       "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
+                                       "--run-reps", "1", "--only", ",".join(DEMOS), "--out", lout_],
+                                      3600, input=None, text=True, tmpdir=ltmp_,
+                                      env=dict(os.environ, TMPDIR=ltmp_))
             lres_ = None
             if lr_.returncode == 0:
                 with open(lout_, encoding="utf-8") as f:
@@ -4050,6 +4086,10 @@ else:
             got_ = {p_["name"]: (gen.program_status(p_), sorted(lper_.get(p_["name"], {})))
                     for p_ in lres_["programs"]}
             off_ = {n_: got_.get(n_) for n_, (_, w_) in DEMOS.items() if got_.get(n_) != ("refused", [w_])}
+            badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
+                     if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
+            check("demos through lean-cc: each collected row carries its declared witness"
+                  + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
                   + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(DEMOS))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])

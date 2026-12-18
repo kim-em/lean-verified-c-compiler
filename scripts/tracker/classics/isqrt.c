@@ -8,6 +8,8 @@
  * The codegen-settings demo: its only obstacle is the
  * -fno-omit-frame-pointer option, which the verified backend does not
  * implement yet, so it needs no other unblocker. It prints with putchar.
+ * Its inputs stay below ULONG_MAX, where the first estimate (n + 1) / 2
+ * would wrap (C17 6.2.5p9).
  */
 #include <stdio.h>
 

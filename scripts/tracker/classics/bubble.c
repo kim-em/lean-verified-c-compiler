@@ -6,8 +6,8 @@
  * docs/TRACKER.md).
  *
  * The jumps demo: its only construct outside lean-cc's intake is a goto
- * that jumps back into a block over the declaration of an object without
- * an initialiser (C17 6.8p3, 6.8.6.1), so it needs no other unblocker. It
+ * that jumps back, within the block that contains them, over the
+ * declaration of an object without an initialiser (C17 6.8p3, 6.8.6.1), so it needs no other unblocker. It
  * prints with putchar.
  */
 #include <stdio.h>
