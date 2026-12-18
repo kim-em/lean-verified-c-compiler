@@ -9,7 +9,8 @@ timed. Where every unit compiles and the program links, it is linked; a
 row with `run = true` (a classic, or a package row such as sqlite3-shell)
 is also run, and its output is compared with gcc -O1's. lean-cc's
 diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
-uncoded refusals as driver.option or driver.refusal) are recorded, with
+own refusals under their driver.* codes, a refused option as driver.option)
+are recorded, with
 their locations relative to the program's record, to this repository or,
 for a file under the generation directory, as generated/FILE (system headers keep their path). The fetched
 inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
@@ -249,11 +250,19 @@ def failure_in(lines):
     return any(failure_line(x) for x in lines)
 
 
+# The codes of the driver's own refusals that say "outside the verified
+# subset" (Driver/Frontend.lean,
+# Driver/CUnit.lean: "lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]";
+# each built by Driver.subsetRefusal, Driver/Refusal.lean, whose codes
+# tests/tracker_test.py checks are these).
+DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
+                        "hidden-library", "hidden-sysdef")
+DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
+DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
-    r"; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|"
-    r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$",
+    + DRIVER_CODED + r")$",
     re.S)  # `.` crosses the newlines of a refusal join_refusals put back together
 # REJECTED's ending alone, which the last line of a split refusal holds
 # (the newlines are in the `#line` name, before the message).
@@ -267,15 +276,17 @@ REJECTED_END = re.compile(REJECTED.pattern[len("^lean-cc: .*"):])
 # looks like a failure.
 OPEN_REFUSAL = re.compile(r"^lean-cc: .*: a constant expression overflows \(C11 6\.6p4\) at ")
 OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the verified subset "
-                              r"\(checked in system headers too\)$")
+                              r"\(checked in system headers too\) \[driver\.overflow\]$")
 
 
 # The endings only the driver's located refusals have (the folded '%' and
 # the _Bool initialiser, Driver/Frontend.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
-# (`part (as of sizeof), which is discarded\nlean-cc: other.c`), not a
+# (`part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
+# other.c`), not a
 # whole refusal.
-LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded|no typedef name of _Bool\))$")
+LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
+                              r"|no typedef name of _Bool\) \[driver\.bool-init\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
@@ -327,7 +338,8 @@ def join_refusals(lines, src=None):
     loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
     # A line with REJECTED's ending; but one with only a located refusal's
     # ending and no located start is a fragment of a name, not an end
-    # (`first\npart (as of sizeof), which is discarded\nlean-cc: other.c`).
+    # (`first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
+    # other.c`).
     # And given the unit SRC as lean-cc was given it, a line with that
     # ending and no located start must name SRC: every such refusal of the
     # driver (its summaries, the file-only folded constant) is
@@ -428,8 +440,8 @@ def join_refusals(lines, src=None):
     return out
 
 
-# The driver's own refusals without a diagnostic code are recorded with
-# this code, so that they are classified like the others.
+# driver_refusal's code for a rejection line without a driver code (a
+# fallback: every rejection REJECTED takes that is not a summary has one).
 DRIVER_CODE = "driver.refusal"
 # The driver's or backend's refusal of a requested option or setting
 # (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
@@ -549,23 +561,28 @@ DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 def driver_refusal(line, src=None):
     """A diagnostic for one of the driver's rejection lines (REJECTED),
-    "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE. A line
+    "lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]", with that code (the
+    message without it), or DRIVER_CODE for a rejection without one. A line
     naming the unit SRC as given, then `: `, is file-only whatever its
     message holds (the driver's overflow-check refusal embeds another
     diagnostic, coordinates and all: Driver/Frontend.lean), unless it is
     one of the driver's located refusals (DRIVER_LOCATED), whose `#line`
     name may itself begin with SRC and `: `."""
+    c = re.search(DRIVER_CODED + "$", line)
+    code = c.group("dcode") if c else DRIVER_CODE
+    if c:
+        line = line[:c.start()]
     m = DRIVER_LOCATED.match(line)
     if m is None and src is not None and line.startswith(f"lean-cc: {src}: "):
-        return dict(code=DRIVER_CODE, message=line[len(f"lean-cc: {src}: "):], file=src)
+        return dict(code=code, message=line[len(f"lean-cc: {src}: "):], file=src)
     m = m or DRIVER_LINE.match(line)
     if m:
-        return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
+        return dict(code=code, message=m.group("msg"), file=m.group("file"),
                     line=int(m.group("line")), col=int(m.group("col")))
     m = DRIVER_FILE_LINE.match(line)
     if not m:
-        return dict(code=DRIVER_CODE, message=line)
-    return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
+        return dict(code=code, message=line)
+    return dict(code=code, message=m.group("msg"), file=m.group("file"))
 
 
 def lines_of(text):
@@ -584,7 +601,11 @@ def parse_diagnostics(text, lean=False, lines=None):
     if lines is None:
         lines = join_refusals(lines_of(text)) if lean else lines_of(text)
     for line in lines:
-        m = DIAG.match(line)
+        # A driver refusal ends in its own code, and one may quote a
+        # located diagnostic (the overflow check's `rejected (x.h:3:4:
+        # error: ...)`): it is the driver's refusal (driver_refusal), not
+        # that diagnostic under the driver's code.
+        m = None if lean and DRIVER_CODED_LINE.match(line) else DIAG.match(line)
         if m:
             d = dict(code=m.group("code"), message=m.group("msg"))
             if m.group("file") is not None:
