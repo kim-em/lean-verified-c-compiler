@@ -398,9 +398,11 @@ not be enough if the macro told source code otherwise. So:
   dependency-only modes): the host's `stdc-predef.h`
   would derive `__STDC_IEC_559__` again from an overridden
   `__GCC_IEC_559`, and the passes would diverge. The same host pass
-  writes the dependency file and the `.i` of `-save-temps` beside a
-  compilation, so these follow the compiled program's branches too
-  (`tests/run.sh`, *the profile's feature macros*). Checked with the
+  writes the `.i` of `-save-temps` beside a compilation, so for these
+  macros it follows the compiled program's branches too; the dependency
+  file is written from the frontend's own preprocessing (issue #540), so
+  it follows them whatever the host pass does (`tests/run.sh`, *the
+  profile's feature macros*). Checked with the
   host GCC 11.5: with these, `gcc -E -dM` defines neither
   `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
   modes (`stdc-predef.h` derives them from `__GCC_IEC_559` and

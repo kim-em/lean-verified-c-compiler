@@ -325,9 +325,10 @@ else fail "code model: the -no-pie fallback for &environ: $(head -3 "$out/fakepi
 #     -fsyntax-only with a code-model flag (no probe is needed).
 printf 'int main(void) {\n#ifdef __PIE__\n  return 3;\n#else\n  return 4;\n#endif\n}\n' > "$out/fakepie/pm.c"
 fp() { PATH="$out/fakepie:$PATH" FAKE_PIE=$1 "${@:2}"; }
-#     Under a PIE compile default the host preprocessing step (-MD)
-#     follows it too: the program and its dependency file take the PIE
-#     branch, with and without -MD (#187's twenty-eighth review).
+#     Under a PIE compile default the dependency file (-MD, written from
+#     the frontend's own preprocessing, issue #540) follows it too: the
+#     program and its dependency file take the PIE branch, with and
+#     without -MD (#187's twenty-eighth review).
 mkdir -p "$out/fakepie/pd"
 printf '#if __PIE__ == 2\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pd/pd.c"
 printf '#define V 2\n' > "$out/fakepie/pd/two.h"; printf '#define V 7\n' > "$out/fakepie/pd/none.h"
@@ -528,8 +529,9 @@ if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c"
    && [ "$(cat "$out/fakepie/probes.log")" = level ]; then
   pass "code model: -fPIC (a compile, --c-unit, --emit-c-unit) and the record-only check probe no compile default; a bare compile probes once"
 else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' 2>/dev/null < "$out/fakepie/probes.log")"; fi
-# The host preprocessing pass (-MD) follows the last code-model flag
-# and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
+# The dependency file (-MD) follows the last code-model flag and the
+# user's -U, as the frontend's preprocessing does (it is written from
+# that preprocessing, issue #540): -fPIE -fpic is PIC level 1,
 # and -fPIC -U__PIC__ leaves __PIC__ undefined and __pic__ 2 (still PIC,
 # no PIE macro: any other combination is an #error), in either order (the
 # macros are seeded before every -U, wherever it is); the dependency file
@@ -1825,14 +1827,23 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 #     A rebuild of C with -MD over its earlier outputs (with a recorded
 #     archive member) asks gcc for no plan and no -M read either (#378's
-#     eighth review: no pre-pass comes back for rebuilds).
+#     eighth review: no pre-pass comes back for rebuilds), and gcc
+#     preprocesses nothing for the dependency file (issue #540: the
+#     compilation writes it).
 rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
+# The earlier .d is replaced by a stale one first, so the rule checked is
+# the rebuild's.
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
+  && printf 'stale:\n' > "$sl/cnt/mdapp.d" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
-  && grep -F -- " -MD " "$sl/cnt/log" | has -F "mm.c" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+# A gcc run that preprocesses the source (-E, with mm.c by any path) or
+# writes a dependency file (-MD).
+mmpp=$(awk '{ e = 0; m = 0; d = 0; for (i = 1; i <= NF; i++) { if ($i == "-E") e = 1; if ($i ~ /(^|\/)mm\.c$/) m = 1; if ($i == "-MD") d = 1 }
+             if ((e && m) || d) { print; exit } }' "$sl/cnt/log")
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && ! grep -q '^stale:' "$sl/cnt/mdapp.d" \
+  && [ "$(calls libfoo.a)" -ge 1 ] && [ -z "$mmpp" ] && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
-  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
+  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times, preprocessed by: ${mmpp:-none}: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
 #     wrote its output is judged by the output's stamp: a linker query
 #     with an earlier output there is no output of this link.
@@ -2530,7 +2541,9 @@ else pass "driver: semantics-changing flag rejected"; fi
 "$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
 "$cc" -E -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
-"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
+# -MM lists system headers too (read as -M: the host's implicit
+# <stdc-predef.h> after p.c), a deliberate departure from GCC.
+"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +([^ ]* +)*[^ ]*/stdc-predef\.h +([^ ]* +)*[^ ]*h\.h *$" && pass "driver: -MM emits a make rule, system headers listed" || fail "driver: -MM"
 "$cc" -MM -MF"$out/dep.d" -I"$out" "$out/p.c" && grep -q "h.h" "$out/dep.d" && pass "driver: joined -MF" || fail "driver: joined -MF"
 # Mode precedence: -E wins over -c whatever the order.
 "$cc" -E -c -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E takes precedence over -c" || fail "driver: mode precedence"
@@ -2926,20 +2939,22 @@ if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(wc 
 else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
-# 6.10.8.3): a program selects its fallbacks; the host preprocessing pass
-# that writes the dependency file and the .i sees the same macros
-# (profileCppArgs), so the dependency file names the header that is
-# compiled. A missing or wrong macro is a preprocessing error in either
+# 6.10.8.3): a program selects its fallbacks; the host side pass that
+# writes the .i of -save-temps sees the same macros (profileCppArgs), and
+# the dependency file, written from the frontend's own preprocessing
+# (issue #540), names the header that is compiled. A missing or wrong macro is a preprocessing error in either
 # pass. A user's -D or -U of one of them is refused (profileMacroNames).
 mkdir -p "$out/prof"
 printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
 { printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n'
+  printf '#if !defined __GCC_IEC_559 || !defined __GCC_IEC_559_COMPLEX\n#error missing __GCC_IEC_559\n#endif\n'
+  printf '#if defined __STDC_IEC_559_COMPLEX__\n#error __STDC_IEC_559_COMPLEX__\n#endif\n'
   printf '#if __GCC_IEC_559 != 0 || __GCC_IEC_559_COMPLEX != 0\n#error __GCC_IEC_559\n#endif\n'
   for x in __STDC_NO_VLA__ __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__; do
-    printf '#ifndef %s\n#error missing %s\n#endif\n' "$x" "$x"; done
+    printf '#if !defined %s || %s != 1\n#error %s is not 1\n#endif\n' "$x" "$x" "$x"; done
   printf 'int main(void) { return noiec; }\n'; } > "$out/prof/m.c"
 if (cd "$out/prof" && "$cc" -MMD -save-temps -c m.c -o m.o 2>"$out/s1.err") \
-   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "noiec" "$out/prof/m.i"; then
+   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "int noiec = 0" "$out/prof/m.i" && ! grep -q "int iec = 1" "$out/prof/m.i"; then
   pass "intake: the profile's feature macros select the fallbacks, and the dependency file and .i follow them"
 else fail "intake: profile macros: $(head -3 "$out/s1.err") $(cat "$out/prof/m.d" 2>/dev/null)"; fi
 for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_VLA__=0"; do
@@ -3629,7 +3644,8 @@ if [ -n "$thr_hdr" ]; then
     pass "edition: <threads.h> accepted, its thrd_t used, under -std=c11, -std=gnu17 and the default"
   else fail "edition: <threads.h> outside a C99 unit: $(head -3 "$out/thr.err")"; fi
   # The host's -E (the header's line markers in its text), -M (the rule
-  # of thr.o lists the header) and -MM (it lists thr.c, not the header),
+  # of thr.o lists the header) and -MM (read as -M, so it lists thr.c and
+  # the header too: lean-cc's -MM lists system headers, docs/DRIVER.md),
   # the rules' prerequisites decoded (`thr_deps`: continuation lines
   # joined, the target dropped, split at unescaped spaces, `\ `, `\#`
   # and `$$` decoded).
@@ -3639,11 +3655,11 @@ if [ -n "$thr_hdr" ]; then
      && thr_cc -std=c99 -M "$out/thr.c" > "$out/thr.d" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.d" \
      && thr_deps "$out/thr.d" "$out/thr.dl" && grep -qxF "$thr_hdr" "$out/thr.dl" \
      && thr_cc -std=c99 -MM "$out/thr.c" > "$out/thr.dd" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.dd" \
-     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && ! grep -qxF "$thr_hdr" "$out/thr.ddl"; then
-    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed, the system header omitted)"
+     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && grep -qxF "$thr_hdr" "$out/thr.ddl"; then
+    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed by both)"
   else fail "edition: -E, -M or -MM with <threads.h>: $(head -3 "$out/thr.err")"; fi
-  # With the host's side pass (-MD): refused, no object or dependency
-  # file published.
+  # With a dependency file (-MD): the intake's refusal publishes neither
+  # the object nor the dependency file.
   mkdir -p "$out/thr-md"; cp "$out/thr.c" "$out/thr-md/m.c"
   if ! thr_cc -std=c99 -c -MD "$out/thr-md/m.c" -o "$out/thr-md/m.o" 2>"$out/thr.err" && thr_has "$out/thr-md/m.c" "$out/thr.err" \
      && [ ! -e "$out/thr-md/m.o" ] && [ ! -e "$out/thr-md/m.d" ]; then
@@ -3858,9 +3874,9 @@ for pa in "-pthread" "-pthread -U_REENTRANT" "-U_REENTRANT -pthread" "-pthread -
       || fail "intake: C with '$pa': exit $lrc, gcc's $grc"
   else fail "intake: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
 done
-# Where the driver host-preprocesses C (a dependency file, -save-temps),
-# the frontend still checks the C source itself: a rejected program is
-# reported as such, and no dependency file is published.
+# With a dependency file, the frontend still checks the C source: a
+# rejected program is reported as such, and no dependency file is
+# published.
 mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
