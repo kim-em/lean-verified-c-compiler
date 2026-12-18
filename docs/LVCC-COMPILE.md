@@ -412,7 +412,8 @@ root and the path. `--check-image` without explicit units (`--unit=`,
 `--loader-only` replays it from its AST record (`--ast-record=`,
 *Checking an image of frozen units*) and refuses it by name without one;
 a checked link by lean-cc (one that runs the linked-image check)
-refuses it by name, until PR 6's second part replays it there. A partial link (`-r`) replays no note, so it
+replays it from its AST record too, given with `-fvcc-frozen-record=`
+(docs/DRIVER.md, *Frozen units*), and refuses it by name without one. A partial link (`-r`) replays no note, so it
 neither checks nor refuses it; an unchecked final link replays none
 either, but its inventory of the output's notes (each must be a unit
 compiled in the invocation or one the pre-scan found in its inputs; a
