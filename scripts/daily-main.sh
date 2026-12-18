@@ -420,7 +420,19 @@ if [ -n "$have" ]; then
   envs=(HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"
         LAKE_ARTIFACT_CACHE="$LAKE_ARTIFACT_CACHE" LAKE_CACHE_DIR="$LAKE_CACHE_DIR")
   [ -n "${LANG:-}" ] && envs+=(LANG="$LANG")
-  envs+=(ELAN_HOME="$elan_home")  # the one checked above
+  # elan's home for the suite is the run's own: elan's settings, and a
+  # symbolic link to each toolchain checked above in the shared home, so
+  # that what elan writes (known-projects, tmp) stays in it. The frontend's
+  # header cache (XDG_CACHE_HOME) is this state's too.
+  priv=$state/elan
+  [ ! -e "$priv" ] || rmtree "$priv"  # (find and rm do not follow its links)
+  mkdir -p "$priv/toolchains" "$state/xdg-cache" || err "cannot make $priv"
+  [ ! -f "$elan_home/settings.toml" ] || cp "$elan_home/settings.toml" "$priv/" || err "cannot copy elan's settings"
+  for tc in "${tcs[@]}"; do
+    t=$(printf '%s' "$tc" | sed 's|/|--|; s|:|---|')
+    [ -e "$priv/toolchains/$t" ] || ln -s "$elan_home/toolchains/$t" "$priv/toolchains/$t" || err "cannot link $tc into $priv"
+  done
+  envs+=(ELAN_HOME="$priv" XDG_CACHE_HOME="$state/xdg-cache")
   # In the background, so that a signal to this script is handled at
   # once (by `wait`), not when the suite ends.
   trap 'systemctl --user stop "$unit.scope"; wait; [ ! -d "$run/tmp" ] || rmtree "$run/tmp"; exit 2' INT TERM HUP
