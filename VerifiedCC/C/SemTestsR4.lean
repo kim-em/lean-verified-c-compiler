@@ -54,6 +54,8 @@ semantics*):
 
 namespace VerifiedCC.C.SemTestsR4
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2 VerifiedCC.C.SemTestsR3
 
@@ -161,7 +163,7 @@ def LO : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- `f` may be called once (as `exit`, C11 7.22.4.4p2). -/
 def onceSpec : EnvSpec :=
-  { contract := fun g => if g = "f" then { pre := fun log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
+  { contract := fun g => if g = "f" then { pre := fun _ log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
 
 /-- After a first call, the precondition, which sees the trace, rejects a
 second one: undefined behaviour of the units, not a response the
@@ -201,7 +203,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
 
 /-- `exit` may not be called with status 0. -/
 def noZeroExit : EnvSpec :=
-  { contract := fun f => if f = "exit" then { pre := fun _ vs _ => vs ≠ [.int 0] } else Contract.any }
+  { contract := fun f => if f = "exit" then { pre := fun _ _ vs _ => vs ≠ [.int 0] } else Contract.any }
 
 /-- Returning 0 from `main` calls `exit(0)`, whose precondition fails:
 undefined, as the explicit call is. -/
@@ -321,10 +323,12 @@ theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ b
 
 def voidQT : QualType := .mk .void {} none
 
-/-- The conversion back from `void *` is defined, though the pointer is
-not aligned for `int` (C11 6.3.2.3p1). -/
+/-- The conversion back from `void *` steps in the model, though the
+pointer is not aligned for `int`: the model's exemption (`fromVoidPtr`),
+more defined than C17, where 6.3.2.3p7 makes the misaligned result
+undefined (docs/C-SEMANTICS.md `c17-4`). -/
 theorem void_ptr_round_trip :
-    Conv T Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
+    Conv T P Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inl rfl)
 
 /-! ### Qualification conversions of a foreign pointer: `int *raw(void);` returning address 1 -/
@@ -339,13 +343,13 @@ alignment; a C producer can make one, C11 6.3.2.3p5) converts to
 `const int *` (6.3.2.3p2). -/
 theorem qual_conv_misaligned_ok :
     OfAbi T #[] #[] Mem.empty (.pointer intTy) (.mk 64 1) Mem.empty.bumpAmb (.ptr (.addr 1)) ∧
-      Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cIntQT) (.ptr (.addr 1))
+      Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cIntQT) (.ptr (.addr 1))
         Mem.empty.bumpAmb (.ptr (.addr 1)) :=
   ⟨.ptr (fun _ h => nomatch h) (.none fun _ _ _ h => nomatch h.1), .ptrToPtr rfl (.inr (.inl rfl))⟩
 
 /-- ... but not to `const unsigned *`, a different object type (6.3.2.3p7). -/
 theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cUIntQT) (.ptr (.addr 1)) m' v := by
+    ¬ Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cUIntQT) (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -355,6 +359,7 @@ theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
     · exact absurd hv (by decide)
     have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
       fun _ _ _ h => (nomatch h)⟩
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, cUIntQT, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -364,7 +369,7 @@ theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
 /-- ... nor from `const int *` to `int *`, which removes a qualifier
 (6.3.2.3p2 does not cover it). -/
 theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer cIntQT) (.pointer intTy) (.ptr (.addr 1)) m' v := by
+    ¬ Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer cIntQT) (.pointer intTy) (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -374,6 +379,7 @@ theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
     · exact absurd hv (by decide)
     have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
       fun _ _ _ h => (nomatch h)⟩
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -383,7 +389,7 @@ theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
 /-- ... nor from `int *` to `const A *` for `typedef int A
 __attribute__((aligned(16)))`, another GNU alignment. -/
 theorem qual_conv_align_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cA16QT) (.ptr (.addr 1)) m' v := by
+    ¬ Conv T P Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cA16QT) (.ptr (.addr 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -393,6 +399,7 @@ theorem qual_conv_align_ub (m' : Mem) (v : Val) :
     · exact absurd hv (by decide)
     have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
       fun _ _ _ h => (nomatch h)⟩
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, cA16QT, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -448,7 +455,7 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 forbids computing for ever. -/
 def putcharMustSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ => False }
+      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- A silent step of the environment during an external call keeps the
@@ -728,17 +735,17 @@ the memory without it (`Mem.envView`). -/
 /-- A precondition that would distinguish the bookkeeping: it holds only
 once a call has bound a definition of `f`. -/
 def boundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" ≠ none } }
 
 /-- A precondition that holds only while no call has bound one. -/
 def unboundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" = none } }
+  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" = none } }
 
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
-theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
+theorem env_view_ignores_extDefs (c : Contract) (std : Std) (vs : List Val) (m : Mem)
     (d : String → Option (Nat × FunType × Bool)) :
-    c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
+    c.pre std log vs (Mem.envView { m with extDefs := d }) ↔ c.pre std log vs m.envView := Iff.rfl
 
 /-- ... and has none: `boundSpec`'s precondition never holds, so no call
 to the environment is made, whatever the memory, also one in which an

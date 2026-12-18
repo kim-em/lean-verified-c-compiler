@@ -21,7 +21,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- C's allocation of a block's objects, with other external
 definitions. -/

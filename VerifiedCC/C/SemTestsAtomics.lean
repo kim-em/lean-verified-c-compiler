@@ -79,6 +79,8 @@ mutations. The frontend's side (which C gives which node) is in
 
 namespace VerifiedCC.C.SemTestsAtomics
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
 
@@ -224,7 +226,7 @@ theorem atomic_ldbl64_rmw (m : Mem) :
     AtomicNodeIn Target.x86_64_linux_ldbl64 (.atomicRMW (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false)
       (lv (.mk (.atomic (.float .longDouble) 8 8) {} none)) vE false .seqCst) ∧
     ¬ AtomicRMWOpIn T (.float .longDouble) (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) ∧
-    AtomicRMWNew Target.x86_64_linux_ldbl64 (.float .longDouble)
+    AtomicRMWNew Target.x86_64_linux_ldbl64 default (.float .longDouble)
       (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) m
       (.f64 SemTestsFloat.two24d) (.f64 SemTestsFloat.one64) m (.f64 SemTestsFloat.two24p1d) := by
   have href : IEEEFloat.C.BinOp.ref .binary64 .add SemTestsFloat.two24d SemTestsFloat.one64 = SemTestsFloat.two24p1d :=
@@ -439,7 +441,7 @@ def rmwR (op : AtomicRMWOp) (old : Bool) (y : Int) (t : QualType := aIntTy) (o :
 
 theorem conv_int {m : Mem} {k : ConvKind} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨
     k = .assign ∨ k = .cast) (k₁ k₂ : IntKind) (v : Int) :
-    Conv T m k (.int k₁) (.int k₂) (.int v) m (.int (convInt T k₂ v)) :=
+    Conv T P m k (.int k₁) (.int k₂) (.int v) m (.int (convInt T k₂ v)) :=
   .int hk rfl rfl
 
 /-- `x += 2` with `x` 5: the new value 7 is stored and is the value; the
@@ -646,7 +648,7 @@ theorem rmw_ptr_oob_ub :
 GCC's (`sz` 1), with no undefined behaviour: from a null pointer, the
 address 1 (7.17.7.5p3). -/
 theorem rmw_ptr_address :
-    AtomicRMWNew T (.pointer intTy) (.ptrAdd 1 false true) (aMem 5 0) (.ptr (.addr 0)) (.int 1)
+    AtomicRMWNew T P (.pointer intTy) (.ptrAdd 1 false true) (aMem 5 0) (.ptr (.addr 0)) (.int 1)
       (aMem 5 0).bumpAmb (.ptr (.addr 1)) :=
   .ptrAddr (.ptrToInt rfl trivial .addr (by decide))
     (.intToPtr rfl (fun _ h => by cases h) (.none (by
@@ -1174,7 +1176,7 @@ def aDblTy : QualType := .mk (.atomic (.float .double) 8 8) {} none
 /-- `d += 1.0` on an `_Atomic double` holding `2^24`: `2^24 + 1`, exact
 (6.5.16.2p3, F.3). -/
 theorem rmw_double_add (m : Mem) :
-    AtomicRMWNew T (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
+    AtomicRMWNew T P (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
       (.f64 SemTestsFloat.two24d) (.f64 SemTestsFloat.one64) m (.f64 SemTestsFloat.two24p1d) := by
   have href : IEEEFloat.C.BinOp.ref .binary64 .add SemTestsFloat.two24d SemTestsFloat.one64 = SemTestsFloat.two24p1d :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
@@ -1191,7 +1193,7 @@ truncation. -/
 def half64 : BitVec 64 := 0x3FE0000000000000
 
 theorem rmw_bool_double (m : Mem) :
-    AtomicRMWNew T (.int .bool) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
+    AtomicRMWNew T P (.int .bool) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) m
       (.int 0) (.f64 half64) m (.int 1) := by
   have h0 : intToFlt T .bool .f64 0 = .f64 SemTestsFloat.zero64 := by decide +kernel
   have href : IEEEFloat.C.BinOp.ref .binary64 .add SemTestsFloat.zero64 half64 = half64 :=

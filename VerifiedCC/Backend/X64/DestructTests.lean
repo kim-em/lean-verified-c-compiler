@@ -269,7 +269,7 @@ def dxUnit : Mx.Unit where
 
 /-- The destructed unit's assembly. -/
 def dxAsm : Except String String := do
-  match emit { unitTag := "dx", profile := VerifiedCC.C.Profile.base } (Destruct.unit dxUnit) spillAll with
+  match emit { unitTag := "dx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (Destruct.unit dxUnit) spillAll with
   | .error e => throw s!"the destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -277,7 +277,7 @@ def dxAsm : Except String String := do
 it, under other names. -/
 def dxAllocAsm : Except String String := do
   let m := { dxUnit with funcs := dxUnit.funcs.map fun f => { f with name := { name := f.name.name ++ "_ra" } } }
-  match emit { unitTag := "dxra", profile := VerifiedCC.C.Profile.base } (prepare m) place with
+  match emit { unitTag := "dxra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (prepare m) place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -295,5 +295,20 @@ theorem callInd_discarded_no_move (c : SCtx) (f : Mx.VReg) (args : List Mx.Arg) 
 theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VReg) :
     c.instr (.call f args (some (.b32, some v))) ≠ c.instr (.call f args none) := by
   simp [SCtx.instr, callSeq, callRet, Mx.Instr.retReg, zext]
+
+/-- Every call sets `%al` to `0` (`alZero`, `xor eax, eax`) just before
+the `call` (psABI §3.5.7; decision 50), direct or indirect, after the
+argument moves and, for an indirect call, after the target's load into
+`r10`, so the zeroing cannot clobber an argument or the target. -/
+theorem call_sets_al (c : SCtx) (f : SymRef) (args : List Mx.Arg) (r : Option (Bits × Option Mx.VReg)) :
+    c.instr (.call f args r) = argMoves c.toFCtx args ++
+      [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
+  rfl
+
+theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Option Mx.VReg)) :
+    c.instr (.callInd g args r) = argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
+      [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
+  rfl
+
 
 end VerifiedCC.Backend.X64.DestructTests

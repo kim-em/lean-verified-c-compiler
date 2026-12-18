@@ -77,8 +77,9 @@ resolve_path() {
 
 # safe_chain DIR: every directory from / to DIR (resolved) is owned by
 # this user or root, and is not writable by its group or others unless it
-# is sticky (the driver's rule for its staging directory), so that no other
-# user can replace an entry made in DIR (PR 50's sixth review).
+# is sticky (this harness's own rule for its fixtures; the driver checks
+# no directory for other users, docs/DRIVER.md), so that no other user can
+# replace an entry made in DIR (PR 50's sixth review).
 safe_chain() {
   local d=$1 p="" part m u me
   me=$(id -u)

@@ -194,7 +194,7 @@ theorem AtomicVolStep.unitOK {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r'
   | exchange _ _ _ h₁ h₂ =>
     exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
 
-theorem VolRMW.unitOK {T r m evs r' m'} (h : VolRMW T r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
+theorem VolRMW.unitOK {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
   cases h <;>
   · intro ev hm
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm

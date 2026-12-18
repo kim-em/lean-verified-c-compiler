@@ -43,6 +43,8 @@ C semantics*):
 
 namespace VerifiedCC.C.SemTestsR1
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
@@ -438,7 +440,7 @@ def charQT : QualType := .mk (.int .char) {} none
 /-- `(int *)((char *)&x + 1)` is undefined at the conversion (C11
 6.3.2.3p7), even if the result is never used. -/
 theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
-    ¬ Conv T intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
+    ¬ Conv T P intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -448,6 +450,7 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     · cases hv
     · exact absurd hv (by decide)
     have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -562,7 +565,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
 environment then has control during `exit`, so `atexit` handlers can
 run and call back, and the process has not terminated yet. -/
-theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre log [.int 0] Mem.empty) :
+theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std log [.int 0] Mem.empty) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) ∧
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=

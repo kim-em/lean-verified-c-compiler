@@ -53,6 +53,12 @@ usage: corrupt.py IN OUT KIND ARG...
   symword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V
   gnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol
                     SYM (its chain-end bit kept), so that a lookup of SYM misses
+  tls FIELD D       add D to FIELD (offset, vaddr, filesz, memsz or align) of PT_TLS
+  tlsat SECTION     set PT_TLS's p_offset, p_vaddr (and p_paddr) and p_filesz to SECTION's, and
+                    p_memsz to its p_filesz plus the old tail
+  tlsdup            turn PT_GNU_STACK into a copy of PT_TLS (a second PT_TLS)
+  dynbind SYM B     set the binding of the dynamic symbol SYM (.dynsym) to B
+  dynother SYM V    set st_other (the visibility) of the dynamic symbol SYM to V
 """
 import struct
 import sys
@@ -81,9 +87,9 @@ def section_index(b, name):
     return next(i for i, h in enumerate(sections(b)) if h["name"] == name)
 
 
-def symbol(b, name):
+def symbol(b, name, table=2):
     ss = sections(b)
-    symtab = next(h for h in ss if h["type"] == 2)
+    symtab = next(h for h in ss if h["type"] == table)
     strtab = ss[symtab["link"]]
     for i in range(symtab["size"] // 24):
         o = symtab["off"] + 24 * i
@@ -139,6 +145,12 @@ def main():
     elif kind == "symtype":
         o = symbol(b, args[0])
         b[o + 4] = (b[o + 4] & 0xF0) | int(args[1], 0)
+    elif kind == "dynbind":
+        o = symbol(b, args[0], 11)
+        b[o + 4] = (b[o + 4] & 0x0F) | (int(args[1], 0) << 4)
+    elif kind == "dynother":
+        o = symbol(b, args[0], 11)
+        b[o + 5] = int(args[1], 0)
     elif kind == "symshndx":
         o = symbol(b, args[0])
         struct.pack_into("<H", b, o + 6, int(args[1], 0))
@@ -243,6 +255,23 @@ def main():
                 n += 1
         if n == 0:
             raise SystemExit(f"no dynamic tag {args[0]}")
+    elif kind in ("tls", "tlsat", "tlsdup"):
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        types = [struct.unpack_from("<I", b, phoff + 56 * i)[0] for i in range(phnum)]
+        o = phoff + 56 * types.index(7)
+        if kind == "tls":
+            at = dict(offset=8, vaddr=16, filesz=32, memsz=40, align=48)[args[0]]
+            v, = struct.unpack_from("<Q", b, o + at)
+            struct.pack_into("<Q", b, o + at, v + int(args[1], 0))
+        elif kind == "tlsat":
+            h = section(b, args[0])
+            filesz, memsz = struct.unpack_from("<QQ", b, o + 32)
+            struct.pack_into("<QQQ", b, o + 8, h["off"], h["addr"], h["addr"])
+            struct.pack_into("<QQ", b, o + 32, h["size"], h["size"] + memsz - filesz)
+        else:
+            d = phoff + 56 * types.index(0x6474E551)
+            b[d:d + 56] = b[o:o + 56]
     elif kind == "relro":
         phoff, = struct.unpack_from("<Q", b, 32)
         phnum, = struct.unpack_from("<H", b, 56)

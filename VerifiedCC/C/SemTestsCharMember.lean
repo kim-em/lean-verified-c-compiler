@@ -73,6 +73,7 @@ partial def accs (e : Ast.Expr) : List String :=
 def src : String :=
   "union u { unsigned i; unsigned char b[4]; char c; }; union u g;\n" ++
   "struct s { union u m; }; struct t { union u a[1]; }; unsigned x;\n" ++
+  "void *v; char *cp;\n" ++
   "void f(union u *p, unsigned char *q, int k) {\n" ++
   "  ((g.i = 2) != 0) + g.c;\n" ++
   "  ((g.i = 2) != 0) + g.b[1];\n" ++
@@ -120,6 +121,36 @@ def src : String :=
   "  ((g.i = 2) != 0) + *(unsigned char *)g.b;\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)g.b)[1];\n" ++
   "  ((x = 2) != 0) + ((union u *)(unsigned long)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(void *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(void *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(void *)g.b)[1];\n" ++
+  "  ((x = 2) != 0) + ((union u *)(void *)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(char *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(const void *)(const char *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(0, (void *)&g))->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(0, (void *)&g.c);\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(0, (void *)g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(0, (void *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.c);\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(k ? (void *)&g : (void *)&g))->c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(k ? (void *)g.b : (void *)g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(v = &g.c);\n" ++
+  "  ((g.i = 2) != 0) + *(cp = &g.c);\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(v = g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(v = &g))->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(v = &g.i);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)&*(unsigned char *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)&*(unsigned char *)(void *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)&*(char *)(void *)g.b)[1];\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)&*(char *)(void *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)((unsigned char *)&g.c + 0);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)((unsigned char *)&g + 0))->c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)((char *)g.b + 0))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)((char *)&g.i + 0);\n" ++
+  "  ((g.i = 2) != 0) + (q = g.b)[1];\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(void *)(&g - 0))->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -217,6 +248,75 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 41 ["w", "w", "r*"]
     expectStmt 42 ["w", "r*"]
     expectStmt 45 ["w", "r*"]
+  trivial
+
+/-- **Through `void *` and back** (the void-pointer intake, #221): a chain of
+pointer conversions is judged by the pointer it starts from
+(`ptrConvQualOnly`; C17 6.3.2.3p1, p7: the round trip compares equal to
+the original, and in this model it is the same pointer value,
+`Conv.ptrToPtr` and `Conv.castPtr` keeping it). So `((union u *)(void *)&g)->c`, `*(char *)(void *)&g.c`,
+`((unsigned char *)(void *)g.b)[1]`, `((union u *)(char *)(void *)&g)->c`
+and `*(char *)(const void *)(const char *)&g.c` are member accesses, and
+so are these through a comma expression, whose value is its right
+operand's (6.5.17p2: `((union u *)(0, (void *)&g))->c`,
+`*(char *)(0, (void *)&g.c)`, `((unsigned char *)(0, (void *)g.b))[1]`),
+and through a conditional both of whose arms are such chains (6.5.15p4:
+`*(char *)(k ? (void *)&g.c : (void *)&g.c)`, and so for `&g` and
+`g.b`), and through an assignment, whose value is the pointer it stores
+(6.5.16p3: `*(char *)(v = &g.c)`, `*(cp = &g.c)`, and so for `g.b` and
+`&g`; `(q = g.b)[1]`, by `C.arrRepr`, with no conversion), and through
+`&*q`, which is `q` (6.5.3.2p3:
+`((union u *)&*(unsigned char *)(void *)&g)->c`,
+`*(char *)&*(unsigned char *)(void *)&g.c`,
+`((unsigned char *)&*(char *)(void *)g.b)[1]`), and through `q + 0`,
+which, when defined, is `q` (6.5.6p8, for `q` pointing into an object
+or one past it;
+the classifier looks through the literal 0 whatever `q` is:
+`*(char *)((unsigned char *)&g.c + 0)`,
+`((union u *)((unsigned char *)&g + 0))->c`,
+`((unsigned char *)((char *)g.b + 0))[1]`),
+as `g.c` and `g.b[1]` are (their reads do not conflict with the store to
+`g.i`: `member_byte_read_step`), while `*(unsigned char *)(void *)&g.i`
+(and `*(unsigned char *)(0, (void *)&g.i)`, and
+`*(unsigned char *)(v = &g.i)`, and `*(unsigned char *)&*(char *)(void
+*)&g.i`, and `*(unsigned char *)((char *)&g.i + 0)`) is still a character view of `g.i`,
+`*(char *)(k ? (void *)&g.c : (void *)&g.i)` is flagged conservatively
+because one of its arms points into `g.i` (whichever arm is chosen; the
+intake refuses it, `Slice.checkCondArms`), and `((union u *)(void *)&x)->c`
+reaches a union through a pointer converted from another type (both
+flagged: `repr_byte_read_ub`). -/
+theorem void_roundtrip_lvalues : True := by
+  run_tac do
+    expectStmt 46 ["w", "r"]
+    expectStmt 47 ["w", "r*"]
+    expectStmt 48 ["w", "r"]
+    expectStmt 49 ["w", "r"]
+    expectStmt 50 ["w", "r*"]
+    expectStmt 51 ["w", "r"]
+    expectStmt 52 ["w", "r"]
+    expectStmt 53 ["w", "r"]
+    expectStmt 54 ["w", "r"]
+    expectStmt 55 ["w", "r"]
+    expectStmt 56 ["w", "r*"]
+    expectStmt 57 ["w", "r", "r"]
+    expectStmt 58 ["w", "r", "r*"]
+    expectStmt 59 ["w", "r", "r"]
+    expectStmt 60 ["w", "r", "r"]
+    expectStmt 61 ["w", "w", "r"]
+    expectStmt 62 ["w", "w", "r"]
+    expectStmt 63 ["w", "w", "r"]
+    expectStmt 64 ["w", "w", "r"]
+    expectStmt 65 ["w", "w", "r*"]
+    expectStmt 66 ["w", "r"]
+    expectStmt 67 ["w", "r"]
+    expectStmt 68 ["w", "r"]
+    expectStmt 69 ["w", "r*"]
+    expectStmt 70 ["w", "r"]
+    expectStmt 71 ["w", "r"]
+    expectStmt 72 ["w", "r"]
+    expectStmt 73 ["w", "r*"]
+    expectStmt 74 ["w", "w", "r"]
+    expectStmt 75 ["w", "r"]
   trivial
 
 /-! ### Unsequenced accesses -/
@@ -327,6 +427,22 @@ representation. -/
 theorem load_deref_touch :
     Red X (.op (.conv .lvalue derefQ false false) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) unionObj :=
+  .load rfl rfl union_pun_low_byte (by simp [WriteClash])
+
+/-- `*(char *)(void *)&g.c`, a round trip through `void *` (#221): the
+load records a member access, as for `g.c` (`load_member_touch`), so the
+unsequenced store to `g.i` in `((g.i = 2) != 0) + *(char *)(void *)&g.c`
+does not conflict with it (`member_byte_read_step`). -/
+def derefRoundTrip : Ast.Expr :=
+  let pc : QualType := .mk (.pointer charTy) {} none
+  let pv : QualType := .mk (.pointer (.mk .void {} none)) {} none
+  ex (.deref (.mk (.conv .pointerToPointer (.mk (.conv .pointerToPointer
+    (.mk (.addrOf gMemberC) pc .rvalue default) true false) pv .rvalue default) true false)
+    pc .rvalue default) false) charTy
+
+theorem load_roundtrip_touch :
+    Red X (.op (.conv .lvalue derefRoundTrip false false) charTy [.loc (.blk 0 0) []]) unionObj
+      (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl union_pun_low_byte (by simp [WriteClash])
 
 /-- The shape of the frontend's `g.b[1]` (`frontend_member_lvalues`):
@@ -500,7 +616,7 @@ the volatile read-modify-write's implicit read of the byte conflicts
 with the write to `g.i` as for `compound_repr_over_wide_ub`, so
 `VolRMW.compound` has no step. -/
 theorem vol_compound_repr_over_wide_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolRMW X.L.target (.op (.compoundAssign .add kInt derefQv (.mk (.intConst 1) intTy .rvalue default) intTy
+    ¬ VolRMW X.L.target (X.L.prog X.act.unit) (.op (.compoundAssign .add kInt derefQv (.mk (.intConst 1) intTy .rvalue default) intTy
       .intPromotion .assign false) vcharTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
       unionObj evs r' m' := by
   intro h
@@ -577,7 +693,7 @@ theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (S
 write are both recorded as accesses that may be to a representation
 (`VolRMW.compound`), so an enclosing expression checks them against an
 unsequenced wider access. -/
-theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
+theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.compoundAssign .add kInt derefQv (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
       [.loc (.blk 0 4) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
     (.val (.int 8) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' :=
@@ -616,7 +732,7 @@ theorem vol_deref_clash_ub :
 its read and write are recorded as accesses that may be to a
 representation (`VolRMW.incDec`), so they conflict with a read of a
 wider object at the same place (`(*q)++ + g.i`, C17 6.5p2). -/
-theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
+theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.incDec false true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) []])
     (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
     (.val (.int 7) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' ∧
@@ -663,7 +779,7 @@ theorem vol_member_pending_wide_ok :
 /-- The volatile `++*q` through `q` into `g.i`'s representation, with a
 store to `g.i` pending in its designator: the update clashes with it,
 no step (`VolRMW.incDec`'s `WriteClash`). -/
-theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target
+theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.incDec true true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
     (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs r' m' := by
   rintro ⟨evs, r', m', h⟩
@@ -690,13 +806,13 @@ read and store guards pass and each update takes its step
 (`VolRMW.compound`, `VolRMW.incDec`; through `q`,
 `vol_compound_repr_over_wide_ub`, `vol_incdec_repr_pending_wide_ub`). -/
 theorem vol_member_update_pending_wide_ok :
-    (∃ evs m', VolRMW SemTestsVolatile.L.target
+    (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.compoundAssign .add kInt gMemberV (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
         [.loc (.blk 0 4) [], .val (.int 1) [⟨true, 0, 4, 4, true, false, false, .plain⟩]])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
       (.val (.int 8) [⟨true, 0, 4, 4, true, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,
         ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') ∧
-    (∃ evs m', VolRMW SemTestsVolatile.L.target
+    (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.incDec true true gMemberV kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
       (.val (.int 8) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,

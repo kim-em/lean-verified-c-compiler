@@ -43,7 +43,10 @@ theorem ctype_slice {t : CType} {τ : Slice.Ty} (h : Slice.CType.slice? t = some
   · split at h
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
-  · rename_i q _
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · rename_i q _ _
     cases h' : Slice.QualType.slice? q <;> simp [h'] at h
     exact .inr ⟨q, _, rfl, h.symm⟩
   · cases h

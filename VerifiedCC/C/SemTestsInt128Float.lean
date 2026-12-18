@@ -33,6 +33,8 @@ zero, undefined out of range and for NaNs and infinities (6.3.1.4p1,
 
 namespace VerifiedCC.C.SemTestsInt128Float
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsFltCompound
 
@@ -92,9 +94,9 @@ theorem fromInt128_float :
 /-- So `(double)x` for the `__int128` `x` with the value `2^64`, and
 `(float)UINT128_MAX`, convert: to `2^64` and `+∞`. -/
 theorem conv_fromInt128 (m : Mem) :
-    Conv T m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64d) ∧
-      Conv T m .assign (.int .uint128) (.float .float) (.int (2 ^ 128 - 1)) m (.f32 SemTestsFloat.inf32) ∧
-      Conv T m .usualArith (.int .int128) (.float .double) (.int (-2 ^ 127)) m (.f64 negTwo127d) :=
+    Conv T P m .cast (.int .int128) (.float .double) (.int (2 ^ 64)) m (.f64 two64d) ∧
+      Conv T P m .assign (.int .uint128) (.float .float) (.int (2 ^ 128 - 1)) m (.f32 SemTestsFloat.inf32) ∧
+      Conv T P m .usualArith (.int .int128) (.float .double) (.int (-2 ^ 127)) m (.f64 negTwo127d) :=
   ⟨.wideToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel),
     .wideToFlt (.inr (.inl rfl)) rfl (by decide) rfl rfl (by decide +kernel),
     .wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)⟩
@@ -139,14 +141,14 @@ theorem toInt128_float_boundaries :
 
 /-- So `(__int128)1.0` is `1` and `(unsigned __int128)0x1p127` is `2^127`. -/
 theorem conv_toInt128 (m : Mem) :
-    Conv T m .cast (.float .double) (.int .int128) (.f64 SemTestsFloat.one64) m (.int 1) ∧
-      Conv T m .assign (.float .double) (.int .uint128) (.f64 two127d) m (.int (2 ^ 127)) :=
+    Conv T P m .cast (.float .double) (.int .int128) (.f64 SemTestsFloat.one64) m (.int 1) ∧
+      Conv T P m .assign (.float .double) (.int .uint128) (.f64 two127d) m (.int (2 ^ 127)) :=
   ⟨.fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel),
     .fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel)⟩
 
 /-- `(__int128)0x1p127` has no conversion: undefined (6.3.1.4p1). -/
 theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.float .double) (.int .int128) (.f64 two127d) m' v := by
+    ¬ Conv T P m .cast (.float .double) (.int .int128) (.f64 two127d) m' v := by
   intro h
   cases h with
   | fltToFlt _ _ _ hd => cases hd
@@ -160,8 +162,8 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
 /-- `(unsigned __int128)-1.0f` and `(unsigned __int128)NAN` have no
 conversion: undefined (6.3.1.4p1, 4p2). -/
 theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
-    ¬ Conv T m .cast (.float .float) (.int .uint128) (.f32 0xBF800000) m' v ∧
-      ¬ Conv T m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.qnan64) m' v := by
+    ¬ Conv T P m .cast (.float .float) (.int .uint128) (.f32 0xBF800000) m' v ∧
+      ¬ Conv T P m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.qnan64) m' v := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
     | fltToFlt _ _ _ hd => cases hd

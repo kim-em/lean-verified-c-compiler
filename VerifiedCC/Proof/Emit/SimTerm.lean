@@ -342,7 +342,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
   have hcpar : c.params e.target = b'.params := by
-    rw [← hcdef]; simp only [ectxOf, sctxOf, block_lookup _ _ _ hb']; rfl
+    rw [← hcdef]; simp only [ectxOf, sctxOf, SCtx.ofFunc, block_lookup _ _ _ hb']; rfl
   rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm] at hpl hrun
   have hterm' : (c.term (2 * (blocksBefore l a.fn.blocks).length) (.jmp e)).1 =
       (c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)]) ++ [jmpR .r11] := by

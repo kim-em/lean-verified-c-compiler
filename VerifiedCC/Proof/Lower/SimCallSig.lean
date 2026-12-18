@@ -46,27 +46,53 @@ theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice
       obtain rfl := IntKind.eq_of_beq' hc; rfl
     · simp [C.tyCompat] at hc
     · simp [C.tyCompat] at hc
-    · rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩ <;>
-        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩ <;> cases he₁ <;> cases he₂
-      · simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true, beq_iff_eq] at hc
-        rw [hc.2]
-      · obtain ⟨t', qs', w'⟩ := q'
+    · -- A slice type compatible with a pointer to `void` (or a
+      -- structure) has the same target, and no other slice type does.
+      have noS₂ : ∀ {t qs w σ₂}, Slice.QualType.slice? q' = some σ₂ →
+          C.qtCompat (.mk t qs w) q' = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) → False := by
+        intro t qs w σ₂ h₂ hc ht hp
+        obtain ⟨t', qs', w'⟩ := q'
         have h₂' := slice_ctype h₂
         simp only [QualType.ty] at h₂'
-        rcases ctype_slice h₂' with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
-          simp [C.tyCompat, C.qtCompat] at hc
-      · obtain ⟨t, qs, w⟩ := q
+        rcases ctype_slice h₂' with ⟨k, -, rfl, -⟩ | ⟨r, _, rfl, -⟩ <;>
+          cases t <;> simp_all [C.tyCompat, C.qtCompat]
+      have noS₁ : ∀ {t qs w σ₁}, Slice.QualType.slice? q = some σ₁ →
+          C.qtCompat q (.mk t qs w) = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) → False := by
+        intro t qs w σ₁ h₁ hc ht hp
+        obtain ⟨t', qs', w'⟩ := q
         have h₁' := slice_ctype h₁
         simp only [QualType.ty] at h₁'
-        rcases ctype_slice h₁' with ⟨_, -, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;>
-          simp [C.tyCompat, C.qtCompat] at hc
-      · obtain ⟨t, qs, w⟩ := q
-        obtain ⟨t', qs', w'⟩ := q'
-        have h₁' := slice_ctype h₁
-        have h₂' := slice_ctype h₂
-        simp only [QualType.ty] at h₁' h₂'
-        simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
-        rw [slice_compat _ h₁' h₂' hc.2]
+        rcases ctype_slice h₁' with ⟨k, -, rfl, -⟩ | ⟨r, _, rfl, -⟩ <;>
+          cases t <;> simp_all [C.tyCompat, C.qtCompat]
+      rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩
+      · cases he₁
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
+        · cases he₂
+          simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true, beq_iff_eq] at hc
+          rw [hc.2]
+        · simp [C.tyCompat, C.qtCompat] at hc
+        · simp only [C.tyCompat] at hc
+          exact (noS₂ h₂ hc (by simp) (by simp)).elim
+      · cases he₁
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
+        · simp [C.tyCompat, C.qtCompat] at hc
+        · cases he₂; rfl
+        · simp only [C.tyCompat] at hc
+          exact (noS₂ h₂ hc (by simp) (by simp)).elim
+      · cases he₁
+        rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
+        · simp only [C.tyCompat] at hc
+          exact (noS₁ h₁ hc (by simp) (by simp)).elim
+        · simp only [C.tyCompat] at hc
+          exact (noS₁ h₁ hc (by simp) (by simp)).elim
+        · cases he₂
+          obtain ⟨t, qs, w⟩ := q
+          obtain ⟨t', qs', w'⟩ := q'
+          have h₁' := slice_ctype h₁
+          have h₂' := slice_ctype h₂
+          simp only [QualType.ty] at h₁' h₂'
+          simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
+          rw [slice_compat _ h₁' h₂' hc.2]
 
 /-- `argList`: the arguments have the parameters' slice types. -/
 theorem argList_slices {Y : Typed.Ctx} :

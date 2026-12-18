@@ -43,7 +43,7 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
-theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids x e'}
+theorem call_typed {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids x e'}
     (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') :
     ∃ Y, Typed.argList Y cargs.toList fty.params = true ∧ Typed.funTypeOk fty = true := by
   obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
@@ -56,7 +56,7 @@ theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs ft
   · simp [Typed.callee] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {ps : List Program} (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
+theorem typed_funDefIn {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed P) {u : Nat} {sym : String} {d : FunctionDecl}
     {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body = true := by
   unfold C.Linked.funDefIn at hd
@@ -211,7 +211,8 @@ theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q
   refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
   have := slice_ctype h
   rw [hq] at this
-  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  · simp [QualType.ty] at hf
   · simp [QualType.ty] at hf
   have := slice_ctype hσ
   rw [hf] at this

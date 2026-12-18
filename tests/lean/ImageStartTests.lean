@@ -40,15 +40,18 @@ namespace ImageStartTests
 open VerifiedCC VerifiedCC.C VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTests
 
 /-- The unit of `SemTestsR1.LE`, with a tag. -/
-def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base }, unitE)]
+def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
 
-theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := rfl
+theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := by
+  -- The one unit's profile is `Profile.base`, and so is that of an index past it.
+  simp only [Main.srcOf, SemTestsR1.LE, C.Linked.mk.injEq, true_and]
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
 
 /-- `mE`, with the environment's private block, is a startup memory of
 the source but matches no loaded image. -/
 theorem env_static_not_image (L : Target.Link.Linked) (s₀ : MachineState) :
     InitMem (Main.srcOf .x86_64_linux unitsE) mE ∧ ¬ Main.ImageMem .x86_64_linux unitsE L s₀ mE := by
-  refine ⟨env_static_startup, fun h => ?_⟩
+  refine ⟨srcOf_unitsE ▸ env_static_startup, fun h => ?_⟩
   have h1 := h.1
   have : (Main.srcOf .x86_64_linux unitsE).syms.length = 2 := by decide
   rw [this] at h1
@@ -71,9 +74,12 @@ states are not accidentally empty. (A compiled unit cannot be the
 fixture here: the kernel does not evaluate `compileUnit`,
 `Compile/LinkPipelineTests.lean`.) -/
 
-def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base }, unitU)]
+def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
 
-theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := rfl
+theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
+  -- The one unit's profile is `Profile.base`, and so is that of an index past it.
+  simp only [Main.srcOf, SemTestsR1.LU, C.Linked.mk.injEq, true_and]
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
 
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
@@ -138,7 +144,7 @@ theorem image_start_witness (s₀ : MachineState) :
     Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mU, []) ∧
       Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mU, [])
         (.term [.callIn 0x401000 [] [], .retOut (some (.mk 32 0))]) := by
-  refine ⟨⟨unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
+  refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
   have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mU 0x401000 0 (mainFd mainRet0) mainRet0 :=
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mU) (some (.callIn 0x401000 [] []))
@@ -202,7 +208,7 @@ def abL : Target.Link.Linked :=
 
 def unitAB : LeanCFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
 
-def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base }, unitAB)]
+def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
 
 /-- The symbols are `a`, `b` (blocks 0 and 1) and `main`. -/
 theorem syms_AB : (Main.srcOf .x86_64_linux unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
@@ -299,7 +305,7 @@ def unitY : LeanCFrontend.Ast.Program where
   globals := #[gv "y" .external .declaration]
   functions := #[mainFd { params := #[], locals := #[], body := .ret (some yRead) }]
 
-def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base }, unitY)]
+def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
 
 theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
 

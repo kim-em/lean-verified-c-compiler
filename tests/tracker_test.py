@@ -10,6 +10,7 @@ no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
+import ctypes
 import glob
 import io
 import json
@@ -237,6 +238,32 @@ check("classify: a qualified type is refused for what is not const",
       == "void-ptr"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
+# The #221 interim refusals are provenance work (decision 52); GNU
+# arithmetic on 'void *' is a GNU extension.
+check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size and alignment refusals",
+      gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
+                   "neither of that type nor a pointer read from an object or returned by a call (an address, "
+                   "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
+                   rules) == "provenance"
+      and gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
+      == "provenance"
+      and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
+                       "differently (one a member access, the other a possible representation access) is "
+                       "outside the slice", rules) == "provenance"
+      and gen.classify("slice.expr", "arithmetic on a 'void *' (a GNU extension) is outside the slice", rules)
+      == "gnu-ext"
+      and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
+                       "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
+                       "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
+      == "bounds"
+      and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
+                       "type', from a pointer other than 'void *', to a structure or union of a stricter "
+                       "alignment (1 below 4; to struct S), is outside the slice (see Slice.checkCompCast; for an address known "
+                       "to be suitably aligned, converting through 'void *' clears this alignment refusal)",
+                       rules) == "bounds"
+      and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
+                       "function' is outside the slice (only between pointer types of the slice, 'void *' "
+                       "included)", rules) == "void-ptr")
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 the catch-all. The intake tests in
@@ -313,6 +340,105 @@ check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart
       == "'return' with a value, in function '…' returning void"
       and gen.norm("'x' has type 'double'") == "'…' has type 'double'"
       and gen.norm("'x' has type 'double'") != gen.norm("'x' has type 'float_t'"))
+
+# The decision-72 refusals (#279) reach their own unblockers, with no
+# earlier rule shadowing them: one message of each, both of slice.ptr-bytes.
+d72_msgs = [
+    ("slice.ptr-bytes", "a member access to a union of two or more members that holds a pointer: a pointer "
+     "could be read from bytes that are not a pointer's (docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
+    ("slice.ptr-bytes", "a __builtin_memcpy that copies to or from an object holding a pointer, other than between "
+     "objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the "
+     "member within a structure or union holding a pointer: a pointer's bytes could come from an integer's "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-ptr-bytes"),
+    ("slice.union-addr", "the address of a member of a union, or of a subobject of one: the semantics cannot tell "
+     "an access through it from one to the representation of the union's other members, where C17 has distinct "
+     "objects (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.union-unseq", "an expression with a write, not at its root, through a union member or a pointer, and a "
+     "union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with "
+     "the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
+    ("slice.builtin-rmw", "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or "
+     "compound assignment inside it: the semantics lets the builtin run between the read and the store of the "
+     "read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+    ("slice.call-order", "an expression with a call, and a write inside it with another access that may be to the "
+     "same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested "
+     "operator's own access included and the root's not, counted conservatively, any write inside it): the "
+     "semantics treats the two as unsequenced even when the call's body orders them, where C17 does not "
+     "(docs/C-SEMANTICS.md, decision 72)", "d72-sequencing"),
+]
+with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
+    slice_src_ = f.read()
+def lean_code_(src_):
+    # The source with its comments blanked, string literals kept.
+    out_, i_, n_, depth_ = [], 0, len(src_), 0
+    while i_ < n_:
+        if depth_ == 0 and src_[i_] == '"':
+            j_ = i_ + 1
+            while j_ < n_ and src_[j_] != '"':
+                j_ += 2 if src_[j_] == "\\" else 1
+            out_.append(src_[i_:j_ + 1]); i_ = j_ + 1
+        elif src_.startswith("/-", i_):
+            depth_ += 1; out_.append("  "); i_ += 2
+        elif depth_ > 0 and src_.startswith("-/", i_):
+            depth_ -= 1; out_.append("  "); i_ += 2
+        elif depth_ > 0:
+            out_.append("\n" if src_[i_] == "\n" else " "); i_ += 1
+        elif src_.startswith("--", i_):
+            j_ = src_.find("\n", i_)
+            j_ = n_ if j_ < 0 else j_
+            out_.append(" " * (j_ - i_)); i_ = j_
+        else:
+            out_.append(src_[i_]); i_ += 1
+    return "".join(out_)
+slice_code_ = lean_code_(slice_src_)
+# The message template Slice.checkCompCast emits (its `reject` in its own
+# definition, interpolations filled in) classifies as the alignment rule's.
+cc_body = slice_code_.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
+cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
+check("classify: Slice.checkCompCast's emitted template is the alignment rule's (bounds)",
+      cc_msg is not None and cc_msg.group(1) == "slice.conv"
+      and gen.classify(cc_msg.group(1), re.sub(r"\{[^}]*\}", "x", cc_msg.group(2)), rules) == "bounds"
+      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
+              and r["code"] == "slice.conv" and r["match"].search(cc_msg.group(2)) for r in rules))
+LIT_ = r'"(?:[^"\\]|\\.)*"'
+LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
+# A message expression: string literals joined by ++, optionally in
+# parentheses; its value, or None for any other form.
+def str_value_(expr_):
+    e_ = expr_.strip()
+    while e_.startswith("(") and e_.endswith(")"):
+        e_ = e_[1:-1].strip()
+    m_ = re.fullmatch(LITS_, e_)
+    if not m_:
+        return None
+    return "".join(x_[1:-1] for x_ in re.findall(LIT_, e_))
+IDENT_ = r"[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*"
+def emitted_(code_, msg_):
+    # The message is the argument of a `reject "code" loc` call: written
+    # there (literals joined by ++, possibly parenthesised), or the String
+    # definition the call names, whose whole right-hand side must be such
+    # an expression.
+    arg_re_ = (r'reject\s+"' + re.escape(code_) + r'"\s+(?:\([^()]*\)|' + IDENT_ + r')\s+'
+               r'(\(\s*' + LITS_ + r'\s*\)|' + LITS_ + r'|' + IDENT_ + r'(?![A-Za-z0-9_\'!?.]))')
+    for m_ in re.finditer(arg_re_, slice_code_):
+        arg_ = m_.group(1)
+        if arg_.lstrip("(").lstrip().startswith('"'):
+            if str_value_(arg_) == msg_:
+                return True
+        else:
+            d_ = re.search(r"(?m)^def\s+" + re.escape(arg_) + r"\s*:\s*String\s*:=(.*?)(?=^\S|\Z)",
+                           slice_code_, re.S)
+            if d_ and str_value_(d_.group(1)) == msg_:
+                return True
+    return False
+check("lean_code_: comments blanked, strings with -- kept",
+      lean_code_('a -- c\n/- b /- n -/ -/ "x -- y" z') .split() == ["a", '"x', "--", 'y"', "z"])
+for code_, msg_, _ in d72_msgs:
+    check(f"classify: the {code_} fixture ({msg_[:40]}...) is the message Slice.lean's reject of {code_} emits",
+          emitted_(code_, msg_))
+for code_, msg_, want_ in d72_msgs:
+    got_ = gen.classify(code_, msg_, rules)
+    check(f"classify: {code_} ({msg_[:40]}...) is {want_}" + ("" if got_ == want_ else f" (got {got_})"),
+          got_ == want_)
 
 # Every intake diagnostic code of this repository has a rule without a
 # match (its catch-all), so no reason of ours is left unclassified.
@@ -513,34 +639,130 @@ try:
                     raise
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
 
+        # The fixture's orphans are its own to reap. When the shell is
+        # killed, its sleeps are reparented to the nearest subreaper, else
+        # PID 1, and a PID 1 that never reaps (a container job's `tail -f
+        # /dev/null` on the hosted runner) keeps them as zombies for good,
+        # which killpg(PG, 0) still finds. While the fixture runs, this
+        # process is a child subreaper (prctl PR_SET_CHILD_SUBREAPER,
+        # Linux) with SIGCHLD at SIG_DFL, so on every host each member the
+        # shell leaves is its child and stays one, a zombie once dead,
+        # until it reaps it.
+        def prctl_(op, arg):
+            libc = ctypes.CDLL(None, use_errno=True)
+            ulong = ctypes.c_ulong
+            if libc.prctl(ctypes.c_int(op), ulong(arg), ulong(0), ulong(0), ulong(0)) != 0:
+                e = ctypes.get_errno()
+                raise OSError(e, os.strerror(e))
+
+        def subreaper_():
+            """This process's PR_GET_CHILD_SUBREAPER flag."""
+            flag = ctypes.c_int(0)
+            prctl_(37, ctypes.addressof(flag))  # PR_GET_CHILD_SUBREAPER
+            return flag.value
+
+        def group_live_(pg):
+            """Reap PG's members that are this process's dead children;
+            whether one is still running. It asks only of this process's
+            children, whose ids an unreaped child keeps allocated, so a
+            recycled PG cannot answer."""
+            while True:
+                try:
+                    pid, _ = os.waitpid(-pg, os.WNOHANG)
+                except ChildProcessError:
+                    return False
+                if pid == 0:
+                    return True
+
+        def group_kill_(pg):
+            """Kill and reap PG's members that are this process's children;
+            whether none is left once 30 s of polling, and a last reap
+            after it, are done. The running one group_live_ found keeps PG
+            allocated until it is reaped, so the signal reaches PG and no
+            other group."""
+            if group_live_(pg):
+                os.killpg(pg, signal.SIGKILL)
+            deadline = time.monotonic() + 30
+            while group_live_(pg):
+                if time.monotonic() > deadline:
+                    return False
+                time.sleep(0.01)
+            return True
+
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
+        # The pid file is made here, readable, and the sleeps start only
+        # once the shell has written it, so teardown knows their group.
+        # The shell then lets go of the captured pipes before it forks, so
+        # run_bounded's communicate() returns once the shell is gone,
+        # whatever is left, and turns job control off (bash as sh with an
+        # exported SHELLOPTS=monitor would put each sleep in a group of its
+        # own); `>|` writes the pid file under an inherited noclobber.
+        # SIGINT is blocked for the whole fixture (the interrupt case is a
+        # SIGALRM), so a Ctrl-C waits until it has reaped and restored.
         def group_left_(how):
+            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+            try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+                return group_left_masked_(how)
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+        def group_left_masked_(how):
             pidf = os.path.join(work, "run-bounded.pid")
-            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 & sleep 77; wait']
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pidf)
+            fd = os.open(pidf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
+            cmd = ["sh", "-c", f'echo $$ >| "{pidf}" || exit 1; exec >/dev/null 2>&1; set +m; '
+                               'sleep 77 & sleep 77; wait']
 
             def interrupt(*_):
                 raise KeyboardInterrupt
-            old_h = signal.signal(signal.SIGALRM, interrupt)
+            was_subreaper = subreaper_()
+            old_chld = signal.getsignal(signal.SIGCHLD)
+            pg = None
+            cleaned = True
             try:
-                if how == "interrupt":
-                    signal.setitimer(signal.ITIMER_REAL, 0.5)
-                run_bounded(cmd, 1 if how == "timeout" else 30)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                pass
-            finally:
-                signal.setitimer(signal.ITIMER_REAL, 0)
-                signal.signal(signal.SIGALRM, old_h)
-            with open(pidf) as f:
-                pg = int(f.read())
-            for _ in range(50):
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                prctl_(36, 1)  # PR_SET_CHILD_SUBREAPER
+                old_h = signal.signal(signal.SIGALRM, interrupt)
                 try:
-                    os.killpg(pg, 0)
-                except ProcessLookupError:
-                    return False
-                time.sleep(0.1)
-            os.killpg(pg, signal.SIGKILL)
-            return True
+                    if how == "interrupt":
+                        signal.setitimer(signal.ITIMER_REAL, 0.5)
+                    run_bounded(cmd, 1 if how == "timeout" else 30)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    pass
+                finally:
+                    try:
+                        signal.setitimer(signal.ITIMER_REAL, 0)
+                    finally:
+                        signal.signal(signal.SIGALRM, old_h)
+                with open(pidf) as f:
+                    pg = int(f.read())
+                left = True
+                for i in range(51):
+                    if not group_live_(pg):
+                        left = False
+                        break
+                    if i < 50:
+                        time.sleep(0.1)
+            finally:
+                try:
+                    if pg is None:
+                        with contextlib.suppress(OSError, ValueError), open(pidf) as f:
+                            pg = int(f.read())
+                    if pg is not None:
+                        cleaned = group_kill_(pg)
+                finally:
+                    try:
+                        prctl_(36, was_subreaper)
+                    finally:
+                        signal.signal(signal.SIGCHLD, old_chld)
+            return left or not cleaned
         check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
               not group_left_("timeout") and not group_left_("interrupt"))
 

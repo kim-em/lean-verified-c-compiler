@@ -509,6 +509,16 @@ theorem memcpy_type_unqualified :
       [["slice.expr"], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
 
+/-- The `slice.type` messages of `check` of a C23 unit (GNU), or `none`
+if elaboration failed. -/
+private def sig23? (src : String) : Option (List String) :=
+  let d : Dialect := { std := .c23, gnu := true }
+  let (tu, ds, sys) := Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else
+    some (((check p).toList.filter (·.id == "slice.type")).map (·.message))
+
 /-- The rejection identifiers of `check` of a C23 unit (GNU), or `none`
 if elaboration failed. -/
 private def ids23? (src : String) : Option (List String) :=
@@ -1171,6 +1181,16 @@ Each new node, statement and flag of the frontend's AST is rejected with
 a named reason, except `sizeof` and `_Alignof` of a type, which the
 frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
 
+/-- The `slice.type` messages of `check`, or `none` if elaboration failed. -/
+private def sig? (src : String) : Option (List String) :=
+  (elab? src).map fun p => ((check p).toList.filter (·.id == "slice.type")).map (·.message)
+
+/-- The `slice.type` messages of `check` with their lines, or `none` if
+elaboration failed. -/
+private def sigAt? (src : String) : Option (List (String × Nat)) :=
+  (elab? src).map fun p => ((check p).toList.filter (·.id == "slice.type")).map fun r =>
+    (r.message, (r.loc.map (·.line)).getD 0)
+
 /-- The rejection identifiers contain `id`. -/
 private def has (id : String) (src : String) : Bool :=
   (ids? src).map (·.contains id) == some true
@@ -1239,6 +1259,10 @@ private def has (id : String) (src : String) : Bool :=
 -- An update of a `volatile` pointer to a VLA, one volatile read-modify-write
 -- (`vmPtrIncDec`, `VolRMW.vmPtrIncDec`): refused, as a `volatile` type.
 #guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
+-- At `p`'s own declaration (line 3), not only at the VLA, `t` or the
+-- initializer (line 4).
+#guard (sigAt? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] =\n    a;\n  (void)((p++, 0) + *t); return 0; }").map
+  (·.any fun (_, l) => l == 3) == some true
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
@@ -1247,9 +1271,14 @@ private def has (id : String) (src : String) : Bool :=
 -- Atomic operations, also without an atomic object.
 #guard ids? "int f(void) { __atomic_thread_fence(5); return 0; }" == some ["slice.atomic"]
 #guard has "slice.atomic" "_Atomic int g; int f(void) { return g; }"
--- GCC's buffer form on `_Bool`, which the pinned frontend lowers as a
--- typed load (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
+-- GCC's buffer form on `_Bool`, which the pinned frontend elaborates to a
+-- buffer node with no rule (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
 #guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A statement expression around the value form, whose write before it the
+-- semantics does not settle as a call would (decision 72; *Known
+-- imprecisions*, tests/intake/reject/atomic-stmtexpr-value.c): refused for
+-- the statement expression, which intake does not look inside.
+#guard ids? "int x; int f(void) { int i = 0; i += (i = 1, ({ __atomic_load_n(&x, 5); })); return i; }" == some ["slice.expr"]
 -- A parameter of atomic structure type, which no rule binds (spurious
 -- undefined behaviour in the semantics, docs/C-SEMANTICS.md, *Known
 -- imprecisions*): refused in a definition and in a called external
@@ -1259,11 +1288,19 @@ private def has (id : String) (src : String) : Bool :=
   " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
 -- And a result of atomic structure type (`Step.retOutUB`, same entry).
 #guard has "slice.type" "struct S { int a; }; _Atomic(struct S) g(void) { struct S s = {1}; return s; }"
+-- Each by the signature check itself (its message names the role): a
+-- called declaration (its call needs an atomic argument, refused too), and
+-- a definition with no rejected expression in its body.
+#guard (sigAt? ("struct S { int a; };\n" ++ "ext" ++ "ern" ++
+    " int g(_Atomic(struct S) arg);\nint f(void) { _Atomic(struct S) s; return g(s); }")).map
+  (·.any fun (m, l) => m.startsWith "a parameter of 'g'" && l == 2) == some true
+#guard (sig? "struct S { int a; }; _Atomic(struct S) g(void) { for (;;) ; }").map
+  (·.any (·.startsWith "the result of 'g'")) == some true
 -- A lock-free query the frontend folds to a constant leaves no atomic
 -- node, so `check` alone accepts it, its side effect kept as
 -- `((void)p, 1)` (kim-em/lean-c-frontend#147, fixed in 83f9764); the
--- driver's profile (`frontendProfile`, without atomics) refuses the
--- builtin before the fold.
+-- driver's profile (`frontendProfile`, without atomics) records an error
+-- for the builtin during elaboration, and the driver rejects that result.
 #guard ids? "int x, side; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }" == some []
 -- `asm`: a statement, at file scope, and an explicit register variable.
 #guard ids? "int f(void) { __asm__(\"nop\"); return 0; }" == some ["slice.asm"]
@@ -1297,13 +1334,21 @@ of their mutation checks. -/
 private def ulQ : QualType := .mk (.int .ulong) {} none
 private def ex (n : ExprNode) (q : QualType) : Expr := .mk n q .rvalue (at_ "t.c")
 
+/-- `p`, an lvalue of type `int (*)[n]`, a pointer to a variable length array. -/
+private def vlaPtrLv : Expr :=
+  .mk (.var (.local "p")) (.mk (.pointer (.mk (.array (.mk (.int .int) {} none) (.variable "__vla_bound.0")) {} none)) {} none)
+    .lvalue (at_ "t.c")
+
 /-- The frontend's three VLA nodes are refused by their own rule
-(`slice.vla`), not only by their operands' types. -/
+(`slice.vla`), not only by their operands' types; the updates on a
+modifiable pointer-to-VLA lvalue, as the frontend builds them. The
+decision-72 traversals (`Slice.ExprNode.facts`) do not count these nodes'
+own writes, which is sound only while this refusal stands. -/
 theorem vla_nodes_forbidden :
     ((ExprNode.forbidden? (.vlaBoundExpr "__vla_bound.0" (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1),
-      (ExprNode.forbidden? (.vmPtrCompoundAssign (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ)
+      (ExprNode.forbidden? (.vmPtrCompoundAssign vlaPtrLv (ex (.intConst 1) ulQ)
         (ex (.intConst 1) ulQ) false)).map (·.1),
-      (ExprNode.forbidden? (.vmPtrIncDec true true (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1)) =
+      (ExprNode.forbidden? (.vmPtrIncDec true true vlaPtrLv (ex (.intConst 1) ulQ))).map (·.1)) =
     (some "slice.vla", some "slice.vla", some "slice.vla") := by
   decide +kernel
 
@@ -1532,6 +1577,10 @@ private def idsPerm? (src : String) : Option (List String) :=
 -- C23 `nullptr_t`: an object, a volatile one, and a volatile array
 -- zero-initialised.
 #guard ((ids23? "void f(void) { typeof(nullptr) x = nullptr; (void)x; }").map (·.contains "slice.type")) == some true
+-- ... and in signatures: a parameter and a result (decision 72), each
+-- refused by the signature check itself (its message names the role).
+#guard (sig23? "void f(typeof(nullptr) p) { }").map (·.any (·.startsWith "a parameter of 'f'")) == some true
+#guard (sig23? "typeof(nullptr) g(void) { for (;;) ; }").map (·.any (·.startsWith "the result of 'g'")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) x = nullptr; (void)x; }").map
   (·.contains "slice.type")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) a[2] = {}; (void)a; }").map

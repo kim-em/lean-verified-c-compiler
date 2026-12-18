@@ -323,14 +323,14 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr} {n r
 
 /-- `2.5` converts back to `int` as `2`, in C as in the lowered `ftoi`. -/
 example (m : C.Mem) :
-    C.Conv Target.x86_64_linux m .assign (.float .double) (.int .int) (.f64 0x4004000000000000) m (.int 2) :=
+    C.Conv Target.x86_64_linux default m .assign (.float .double) (.int .int) (.f64 0x4004000000000000) m (.int 2) :=
   lcv_conv (t₁ := .flt .f64) (t₂ := .int .b32 true) (by decide) (by decide) (fun h => by cases h)
     (fun h => by cases h) (.inl rfl) (.ftoi (by decide +kernel))
 
 /-- `3e9` has no conversion back to `int` in C (`int i = 0; i += 3e9;`), as
 the lowered `ftoi` has no value. -/
 example (m : C.Mem) : ¬ ∃ m' v,
-    C.Conv Target.x86_64_linux m .assign (.float .double) (.int .int) (.f64 0x41E65A0BC0000000) m' v := by
+    C.Conv Target.x86_64_linux default m .assign (.float .double) (.int .int) (.f64 0x41E65A0BC0000000) m' v := by
   rintro ⟨m', v, h⟩
   obtain ⟨-, hv⟩ := conv_lcv (FltConvR.ftoi (x := (.temp ⟨0⟩ : Expr (.flt .f64))) (w := .b32) (s := true) (n := 1))
     (by decide) (by decide) (fun h => by cases h) (fun h => by cases h) (.inr rfl) h
@@ -342,7 +342,7 @@ example (m : C.Mem) : ¬ ∃ m' v,
 /-- `16777217` converts to `float` as `16777216` (rounded to nearest),
 in C as in the lowered `itof`. -/
 example (m : C.Mem) :
-    C.Conv Target.x86_64_linux m .usualArith (.int .int) (.float .float) (.int 16777217) m (.f32 0x4B800000) := by
+    C.Conv Target.x86_64_linux default m .usualArith (.int .int) (.float .float) (.int 16777217) m (.f32 0x4B800000) := by
   have h : intToFltS true .f32 16777217 = .f32 0x4B800000 := by decide +kernel
   rw [← h]
   exact lcv_conv (t₁ := .int .b32 true) (t₂ := .flt .f32) (by decide) (by decide) (fun h => by cases h)

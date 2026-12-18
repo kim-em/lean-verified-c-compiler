@@ -10,7 +10,12 @@ import VerifiedCCSpec.C.Profile
 `lean-cc` accepts the GCC flags that real builds pass, under one rule
 (PLAN.md, *The compiler*, *Driver*): a flag that does not affect the
 semantics of the generated code is accepted; a flag that would change
-semantics is rejected, with the reason. This file is the single place that
+semantics is rejected, with the reason. Two kinds of accepted flag
+qualify this (docs/DRIVER.md, *The rule*): the layout requests
+`-ffunction-sections` and `-fdata-sections`, which change no C rule but
+can change placement-dependent observations under GCC, and which the
+verified backend accepts and keeps its layout for; and
+`-fstack-clash-protection`, a dated exception. This file is the single place that
 decides, for the single-word flag families: `-O…`, `-g…`, `-f…`, `-m…`,
 `-W…` (warnings), `-w`, `-pedantic…` and `--param`.
 
@@ -21,8 +26,12 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`); `docs/DRIVER.md` lists what each field promises and which the
-current backend honours.
+`refusal`), with two documented exceptions, accepted though the backend
+does nothing for them: the layout requests `-ffunction-sections` and
+`-fdata-sections` (the backend keeps its layout), and
+`-fstack-clash-protection` (the dated exception of decision 62:b);
+`docs/DRIVER.md` lists what each field promises and which the current
+backend honours.
 
 A rejected flag is rejected for one of these reasons, each with its own
 message:
@@ -31,8 +40,9 @@ message:
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
 * it asks for a guarantee that a later milestone provides (`-fPIC`:
-  milestone 6; the hardening options: milestone 11; `-ftls-model=`:
-  milestone 9);
+  milestone 6; the hardening options: milestone 11, except
+  `-fstack-clash-protection`, accepted before then under the dated
+  exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
   (`-fsanitize=`, `-fprofile-arcs`, `-pg`, …);
 * it is unknown. Unknown flags are rejected because they may change
@@ -59,15 +69,33 @@ structure Codegen where
   debugLevel : Nat := 0
   /-- `-gdwarf-N`. -/
   dwarfVersion : Option Nat := none
-  /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
-  (0), the last given; none (the host gcc's default,
-  `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
-  only (`Options.pieLevel`, `Frontend.pieMacros`): the backend's code is
-  position-independent at every level. -/
+  /-- The flag's PIE level: that of `-fpie` (1), `-fPIE` (2) or `-fno-pie`,
+  `-fno-PIE`, `-fno-pic`, `-fno-PIC` (0), the last given; `none` if none
+  is. The effective level is `Options.pieLevel` (this one, else the host
+  gcc's default, `hostPieLevel`). The effective level seeds the
+  predefined PIE macros (`Driver.pieMacros`), before the preprocessing
+  options apply, and selects the code model (`CUnit.codeModelOf`), whose
+  code is the same at every level for one elaborated unit. -/
   pie : Option Nat := none
   visibility : Visibility := .default
+  /-- `-ffunction-sections` and `-fdata-sections`: object-layout requests
+  (GCC puts each eligible function and object of static storage
+  duration in its own section, those given a section attribute aside, which lets the linker drop unused
+  ones and can change which objects end up adjacent).
+  The verified backend accepts them and leaves its layout as it is
+  without them: at most one section of each kind per unit
+  (docs/DRIVER.md, *Code-generation settings*; the per-symbol split is
+  #244's). -/
   functionSections : Bool := false
   dataSections : Bool := false
+  /-- `-f[no-]stack-clash-protection`. Accepted before milestone 11 under
+  a dated exception (decision 62:b, PLAN.md *Hardening options*;
+  docs/TRUST.md, *The finite stack*): no stack probes are emitted for it
+  beyond those of every compiled prologue, which grows its frame in
+  probed steps of at most `guardSize`. That is not the flag's own
+  guarantee for the allocations it covers (PLAN.md, *Hardening
+  options*), which milestone 11 gives, ending the exception. -/
+  stackClashProtection : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none
   /-- `-f[no-]unwind-tables`: (synchronous) unwind tables. Kept apart from
@@ -99,12 +127,14 @@ structure Codegen where
   a program, and this compiler's optimiser does not read them; they are
   recorded so that nothing is dropped unseen. -/
   tuning : Array String := #[]
-  /-- The profile of C17's choices the unit is compiled under
-  (`VerifiedCC.C.Profile`, `Compile.Opts.profile`): what the flags of
-  `profileVerdict` select. Every field has one value today, so a flag
-  either selects it, or asks for less defined semantics that it refines
-  (`-fstrict-aliasing`, `-ffp-contract=fast`, `-ffinite-loops`), or
-  needs a value that does not exist yet and is rejected (`-fwrapv`). -/
+  /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
+  `Compile.Opts.profile`): its edition of C, which `-std=` selects
+  (`Options.withStd`, `editionOf`; C17 without one), and the choices
+  that the flags of `profileVerdict` select. Every choice field has one
+  value today, so a flag either selects it, or asks for less defined
+  semantics that it refines (`-fstrict-aliasing`, `-ffp-contract=fast`,
+  `-ffinite-loops`), or needs a value that does not exist yet and is
+  rejected (`-fwrapv`). -/
   profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
   deriving Repr, BEq, Inhabited
 
@@ -248,12 +278,16 @@ def classifyF (a body : String) : Verdict :=
   | "excess-precision=standard" | "excess-precision=fast" | "no-allow-store-data-races"
   | "delete-null-pointer-checks" | "aggressive-loop-optimizations" | "no-gnu89-inline"
   | "no-merge-all-constants" | "no-stack-protector" | "cf-protection=none"
-  | "no-stack-clash-protection" | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
+  | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
   | "no-profile-arcs" | "no-test-coverage" | "no-instrument-functions" | "no-openmp"
   | "extended-identifiers" | "dollars-in-identifiers" | "input-charset=UTF-8"
   | "input-charset=utf-8" | "exec-charset=UTF-8" | "exec-charset=utf-8" | "no-lto"
   | "no-ms-extensions" | "no-plan9-extensions" | "no-short-enums" | "no-short-wchar"
   | "no-pack-struct" | "no-leading-underscore" | "no-fast-math-only" => acc id
+  -- `leanc` passes it (v4.37.0 and v4.38.0-rc1, x86-64 Linux), so `lean-cc` accepts it before milestone 11
+  -- under the dated exception of decision 62:b (`Codegen.stackClashProtection`).
+  | "stack-clash-protection" => acc fun c => { c with stackClashProtection := true }
+  | "no-stack-clash-protection" => acc fun c => { c with stackClashProtection := false }
   | "visibility=default" => acc fun c => { c with visibility := .default }
   | "visibility=hidden" => acc fun c => { c with visibility := .hidden }
   | "visibility=internal" => acc fun c => { c with visibility := .internal }
@@ -278,7 +312,7 @@ def classifyF (a body : String) : Verdict :=
   | "short-enums" | "short-wchar" | "pcc-struct-return" | "reg-struct-return"
   | "leading-underscore" | "strict-volatile-bitfields" | "no-strict-volatile-bitfields" => rej whyAbi
   | "stack-protector" | "stack-protector-strong" | "stack-protector-all"
-  | "stack-protector-explicit" | "stack-clash-protection" | "stack-check" | "cf-protection"
+  | "stack-protector-explicit" | "stack-check" | "cf-protection"
   | "cf-protection=full" | "cf-protection=branch" | "cf-protection=return"
   | "split-stack" => rej whyHardening
   | "profile-arcs" | "test-coverage" | "instrument-functions" | "branch-probabilities"
@@ -305,12 +339,12 @@ def classifyF (a body : String) : Verdict :=
     else if body.startsWith "lto" || body.startsWith "use-ld=" || body.startsWith "use-linker-plugin"
         || body == "no-use-linker-plugin" then
       Verdict.other  -- link-line flags, handled by the parser
-    -- Diagnostic formats that write a file (`json-file`, `sarif-file`,
-    -- GCC 15's added outputs): the file is named after the input, which
-    -- the overwrite check (`Driver/Build.lean`) cannot see in gcc's plan.
+    -- Diagnostic output selectors (`=…-file`, GCC 15's added and set
+    -- outputs), refused as a family: `json-file` and `sarif-file` write a
+    -- file named after the input, outside the driver's plan.
     else if (body.startsWith "diagnostics-format=" && body.endsWith "-file")
         || body.startsWith "diagnostics-add-output" || body.startsWith "diagnostics-set-output" then
-      rej "a diagnostic format that writes a file beside the input is not supported (its file is not in gcc's plan, so it could overwrite an input)"
+      rej "a diagnostic output selector is not supported (json-file and sarif-file write a file named after the input, outside the driver's plan)"
     else if isDiagnosticF body then acc id
     else if isTuning body then acc fun c => { c with tuning := c.tuning.push a }
     else Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"

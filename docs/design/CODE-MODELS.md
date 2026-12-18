@@ -1,7 +1,8 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10).** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304), 3 and 4a implemented (PIC PR 4a reads
+and checks a shared object, section 10).** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -308,7 +309,9 @@ of these hold:
   run as an executable, but the marker, which GNU ld gives every PIE, is
   what tells a PIE from a shared library, so the reader requires it
   (#169's thirteenth review). So is one without an interpreter
-  (`-static-pie`, which relocates itself);
+  (`-static-pie`, which relocates itself). These are the rules for a
+  PIE; since PIC PR 4a an `ET_DYN` file without an interpreter or
+  `DF_1_PIE` is read as a shared object, by section 10's rules;
 * eager binding, as today;
 * its first program header is its one `PT_PHDR`, matching the table as
   today, so glibc has the bias before it reads any address from a
@@ -337,12 +340,11 @@ of these hold:
   (it would cross the `2 ^ 47` user space), but with five-level paging
   it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
-  no symbol. Its field is 8 bytes, under the same rules as the others:
-  inside one writable non-executable section, not in the loader's
-  metadata, and overlapping no other field. A bias relocation's field
-  (a `RELATIVE` one, or a symbolic one that resolves to the PIE itself)
-  must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
-  ours or foreign: the reader's view at bias 0 writes its link-time
+  no symbol. Its field is 8 bytes, under the same rules as the others
+  (see `File.dynRelocErrors`). A bias relocation's field (a `RELATIVE`
+  one, or a symbolic one that resolves to the PIE itself) must also
+  hold file bytes, not lie in a nonempty `SHT_NOBITS` section of the
+  view, ours or foreign: the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
   `@nobits` section has none of. The restriction follows the check's
   classification (`isBiasRelocIn`), which is conservative, not where
@@ -360,7 +362,10 @@ of these hold:
   `PT_GNU_RELRO` and the `.dynamic` placement.
 
 Everything else is refused with a reader error naming it. That covers
-`R_X86_64_IRELATIVE`, TLS, lazy binding and text relocations. The
+`R_X86_64_IRELATIVE`, thread-local dynamic symbols and TLS dynamic
+relocations (another object's `PT_TLS` is accepted: *Foreign
+thread-local storage* in `Target/Elf.lean`), lazy binding and text
+relocations. The
 retained relocations (`--emit-relocs`) are not required, in a PIE as in
 a non-PIE: the check compares the image's bytes with the model, and uses
 the retained relocations it finds only to refuse unsupported static
@@ -500,7 +505,9 @@ does not read the link default: the link gets no `-pie` or `-no-pie` of
 the driver's, so it is gcc's own, and the check reads the kind from the
 image: its ELF type and its marker `DF_1_PIE` (in `DT_FLAGS_1`). An
 `ET_DYN` image with the marker is a PIE; an `ET_EXEC` image without it
-is not; an `ET_DYN` image without it (a shared object) is refused, and
+is not; an `ET_DYN` image without it is refused as an executable (a
+shared object is read by section 10's rules since PIC PR 4a, but the
+driver does not link one before PR 6), and
 so is a fixed-address `-pie` link, which GNU ld makes an `ET_EXEC` with
 the marker (`docs/DRIVER.md`; #187's sixth, twenty-eighth and
 twenty-ninth reviews). A `specs` file
@@ -547,23 +554,26 @@ Then:
   default (a `specs` file may set the two differently): 2 under a
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
   (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
-  pass gets no code-model flag but the user's, so it has the same
-  default, `Driver.hostBaseline`). The default is read with the target
-  baseline alone. A `specs` file that selects the code model by another
-  option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
-  `-o`, `-v`, the alias scan's `-M`) is an unsupported toolchain setup: two more
-  probes with the invocation's options, as the host preprocessing step
-  and as the alias scan get them, must give the same level, or the
-  invocation is refused (`Driver.pieLevelOf`; the coordinator, on
-  #187's twelfth review, after rounds five to eleven had passed each
-  such option to the probe in turn). Both are given the user's `-D` and
-  `-U` of the PIE macros too, and must define the four macros exactly as
-  a reference run of gcc's preprocessor prints the frontend's (the level
-  with those applied over it; docs/DRIVER.md, *Known restriction*;
-  #187's sixteenth to twentieth reviews). The flags change nothing else: for the same
-  preprocessed translation unit the code is the same (section 1), though
-  a source that branches on these macros compiles the branch its level
-  selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+  pass gets no code-model flag but the user's, so it starts from the
+  same predefined PIE macros, `Driver.hostBaseline` (how a unit then
+  uses them can differ with the other predefined macros, docs/DRIVER.md),
+  unless a `specs` file or a header gcc
+  alone includes changes the value or the definedness of one of the
+  macros, the restriction below). The default is read with the target
+  baseline alone, in one probe that reads no header (`-nostdinc`), the
+  four macros' replacements compared exactly (`1` in all four, `2` in
+  all four, or none). A `specs` file that selects the code
+  model by another option of the invocation, or a header gcc's
+  preprocessor alone includes (its implicit `stdc-predef.h`) that
+  defines, redefines or `#undef`s one of the macros, is an unsupported toolchain
+  setup that the probe does not detect (docs/DRIVER.md, *Known
+  restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
+  select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
+  and the level the unit record holds: for the same preprocessed
+  translation unit the code is the same (section 1), though
+  a source that branches on these macros compiles the branch the
+  macros' values select (its level's, unless an override such as
+  `-U__PIE__` changes them). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
@@ -692,11 +702,17 @@ open:
 1. **The driver's code model is the host gcc's default** (decided on
    PR 3, refining the first decision, "PIE by default, as GCC does").
    This host's gcc does not default to PIE, and a fixed PIE default
-   broke plain `gcc -c` objects there. A hosted link is `-pie` on a
-   PIE-default host and `-no-pie` elsewhere, then `-Wl,-z,now
-   -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
-   kind, and both kinds are checked. Freestanding links stay static and
-   non-PIE (section 6).
+   broke plain `gcc -c` objects there. A hosted link is the kind gcc
+   links by default (a PIE on a PIE-default host; the driver adds no
+   `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`
+   for a final hosted executable link when the driver compiles C in it or finds unit records among its
+   inputs (a link of foreign objects alone gets neither flag; its `-o`
+is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects the kind
+   it names, and both kinds are checked, for a hosted link within the
+   check's scope: `-static` overrides `-pie` and stays outside the
+   check, as does an effective `-z lazy` (section 6). A freestanding executable link of the driver's
+   units is static and non-PIE (section 6); a foreign-only one keeps
+   GCC's kind.
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are
@@ -745,11 +761,12 @@ names another, and that PR may refine, merge or replace them.
 
 * **The image** is an `ET_DYN` file without `DF_1_PIE` and without
   `PT_INTERP`, which `ld.so` maps at a bias of its choosing, as a
-  `DT_NEEDED` dependency or through `dlopen`. `e_entry` is not read.
-  `DT_SONAME` is optional. The reader's `Elf.File.dynamicErrors`
-  refuses tags outside `knownTags` today, so the shared-object rules add
-  `DT_SONAME`, with its offset checked to name a NUL-terminated string
-  in `DT_STRTAB` (within `DT_STRSZ`), and a fixture links with
+  `DT_NEEDED` dependency or through `dlopen`. `e_entry` is not
+  validated as a startup address. `DT_SONAME` is optional. The
+  reader's `Elf.File.dynamicErrors` refuses tags outside `knownTags`,
+  and since PIC PR 4a accepts `DT_SONAME` besides them in a shared
+  object, with its offset checked to name a NUL-terminated UTF-8 string
+  in `DT_STRTAB` (within `DT_STRSZ`; UTF-8 is the checker's restriction), and a fixture links with
   `-Wl,-soname,libfoo.so.1`.
 * **The bias** is handled as for a PIE (sections 3 to 5), with the
   same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
@@ -773,12 +790,16 @@ names another, and that PR may refine, merge or replace them.
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
   The loader fact is page alignment only. `PieTransfer.dvd_bias`'s
-  premise is stronger (the bias a multiple of `Elf.File.loadAlign`,
+  premise was stronger (the bias a multiple of `Elf.File.loadAlign`,
   which comes from `PT_LOAD`'s `p_align` and is 2 MiB in an ordinary
-  GNU ld link with a 2 MiB maximum page size). Upstream glibc 2.34
-  guarantees no more than a page for a shared object, though this
-  host's 2.34 build, with a backport, honoured a 2 MiB `p_align` in a
-  `dlopen` probe. So the library check does not rely on `loadAlign`.
+  GNU ld link with a 2 MiB maximum page size); since PIC PR 4a it is
+  stated over `Elf.File.biasAlign`, the page for a shared object. Upstream glibc 2.34
+  guarantees no more than a page for a shared object. A `dlopen` probe on
+  this host's 2.34 build once returned a 2 MiB-aligned address, but one
+  such address is consistent with page-only alignment, and the build now
+  installed (`glibc-2.34-231.amzn2023.0.8`) maps `PT_LOAD` with page
+  alignment and checks page congruence without reading `p_align`; the
+  probe established nothing beyond the page. So the library check does not rely on `loadAlign`.
   It checks directly that every alignment a compiled piece requires
   (the alignments `ImageCheck.biasAlignProblems` reads) divides 4096,
   and the transfer uses that fact with a page-aligned bias. A fixture
@@ -788,10 +809,13 @@ names another, and that PR may refine, merge or replace them.
   `_Alignas(8192)` would not reach the check, since `Slice.checkAlign`
   refuses it first. Separately,
   the check requires each `PT_LOAD`'s `p_align` to be a positive
-  multiple of the page size, as glibc 2.34's `dl-load.c` does before it
-  maps a shared object. `Elf.parseSegment` allows `p_align = 1`, and 0,
-  when the address and offset are page-congruent. glibc refuses
-  `p_align = 1` in a shared object. It does not refuse 0 outright: it
+  multiple of the page size, as upstream glibc 2.34's `dl-load.c` does
+  before it maps a shared object (a distribution build may check page
+  congruence alone, as this host's does; the rule is then the checker's
+  own). `Elf.parseSegment` allows `p_align = 1`, and 0,
+  when the address and offset are page-congruent. Upstream glibc 2.34
+  refuses `p_align = 1` in a shared object. It does not refuse 0
+  outright: it
   masks the difference of address and offset with `p_align - 1`, so a
   segment with equal address and offset passes. Refusing 0 is the
   checker's own, stricter requirement. The refusal fixture covers both
@@ -799,7 +823,9 @@ names another, and that PR may refine, merge or replace them.
 * **The environment's return label.** The check of an executable takes
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
-  in the file). A shared object has neither. Dropping the lookup is not
+  in the file). An ordinary shared object has neither: since PIC PR 4a
+  the driver takes `_fini` for one (`CheckImage.sharedEnvRet`), unless
+  `--env-ret` names a label or the image defines `__vcc_env_ret`. Dropping the lookup is not
   enough: `Link.link` requires `envRet` to label a foreign `.text`
   piece, and `Link.LinkLoaded` inherits `X64.Boundary`, which requires
   the resolved `envRet` in the code range. A model-only foreign `.text`
@@ -1497,7 +1523,7 @@ exception or keeps the old interception rule alive.
   too, so the helper that reads the ranges (`ImageCheck.relroRanges`,
   which read them only with `PT_INTERP` before PR 2) also reads them
   for an `ET_DYN` file, which a shared object is, with no `PT_INTERP`;
-  the executable reader does not yet pass it one (below). glibc 2.34 keeps one address and size, and
+  since PIC PR 4a the reader passes it one (below). glibc 2.34 keeps one address and size, and
   overwrites them as it walks the headers: in `dl-load.c` for a shared
   object, and in `rtld.c` for the main executable. Only the last header
   takes effect. Both executable entry points therefore refuse a
@@ -1505,10 +1531,10 @@ exception or keeps the old interception rule alive.
   header, rather than mark pages read-only that the loader leaves
   writable (`ImageCheck.relroCountProblems`, which classifies a
   constructed shared-object input the same way). It is a trusted PR.
-  The shared-object case is exercised by the helpers alone until PR 4:
-  both image-check entry points read the file with
-  `Elf.File.toRawImage`, which still refuses every `ET_DYN` file
-  without a `PT_INTERP`.
+  Before PIC PR 4a the shared-object case was exercised by the helpers
+  alone; both image-check entry points now read a supported shared
+  object with `Elf.File.toRawImage` and apply these checks to it, and
+  still refuse a static PIE.
 
 ### Constraints
 
@@ -1543,12 +1569,12 @@ Each PR is reported before it starts.
 
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
-3. The compiler: a local alias for every exported function, with its
-   emission proofs (D1), and the code model's call lowering theorem
-   over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
-   only for a non-weak definition. Verified emission then depends on
-   the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
-   today) does not hold. PR 3 adds it to `Opts`
+3. **TRUSTED**: the compiler: when `Compile.Opts.codeModel = .pic`
+   only, a local alias for every emitted non-weak function definition
+   with external linkage, with its emission proofs (D1); and, for every
+   code model, the import call's lowering theorem over `SimCall`'s
+   proof (*What GCC emits*, above; `importCall_lowering`). Verified emission then depends on
+   the unit's code model, which PR 3 adds to `Opts`
    (`VerifiedCCSpec/Compile/Error.lean`). That moves the statements'
    dependency fingerprints and goldens but leaves the text of
    `VerifiedCCSpec/Correctness.lean` unchanged. So PR 3 waits for Kim
@@ -1566,6 +1592,29 @@ Each PR is reported before it starts.
    `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
+   Status: implemented. `Opts.codeModel` is the asm library's
+   `CodeModel`, with no default; the driver sets `nonPic` or `pie`
+   (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
+   function's zero-based position in `Mx.Unit.funcs`, the unit's function
+   definitions, internal ones included; an earlier declaration can set
+   where a definition comes in that order, as in `srcFwd` of
+   `Compile/CodeModelTests.lean`) just before an external
+   function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
+   its own external functions to it. The compiler emits no weak
+   definition. The call lowering theorem is `importCall_lowering`
+   (`Proof/Emit/SimCall.lean`; see it for its premises): an import
+   call is `call f.name`, and its step is one `Open.Step` to
+   `Image.addr f.name`, with the return address pushed.
+   `ev_call_direct` uses its effect (`importCall_wp`), and takes the
+   push fault apart (`ev_call_pushFault`). In a checked ELF image that
+   gives the import a PLT symbol (`Elf.File.pltSymbols`, for
+   dynamically linked executables and, since PIC PR 4a, shared objects) that address
+   is the PLT entry; for a foreign function linked into the image it is
+   the function's own. The tests
+   (`Compile/CodeModelTests.lean`) check the emitted labels and calls,
+   and the placed targets of the calls in model links (PIC with PIC, with
+   non-PIC, and with a foreign `imp`).
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
    ELF exports. Three lists stay distinct. The model's symbols
@@ -1599,22 +1648,27 @@ Each PR is reported before it starts.
    boundary nor `TotalStatement`'s. GNU ld 2.41 makes such a
    hidden definition `STB_LOCAL` in `.symtab` and drops it from
    `.dynsym`, and the same happens to an external data definition
-   hidden to comply with D2. `Elf.File.rawSymbols` discards local
-   definitions today, so `LinkCheck.symErrors` would report the model
-   symbol missing. The shared profile therefore validates localised
+   hidden to comply with D2. `Elf.File.rawSymbols` discarded local
+   definitions before PIC PR 4a, so `LinkCheck.symErrors` reported the
+   model symbol missing; it now keeps a shared object's qualifying
+   locals (`Elf.File.localCandidate`). The shared profile therefore validates localised
    definitions separately from the dynamic exports. A model symbol of
    ours that is not in `.dynsym` must be a `.symtab` definition, local
    or global, under its own name, at its checked address, in our
    pieces. A library without `.symtab` (stripped) is refused.
-   `dynExport` no longer refuses our
-   own function symbols in `.dynsym`, but still refuses our exported
-   objects (D2). Each `.dynsym` symbol defined in our pieces must be an
-   entry: a definition of our units with external linkage (a
-   function that the boundary's call-in rule admits, `Open.entriesOf`
-   today; the export policy is a check of the image, separate from that
-   rule, and does not change with AbiMatch), under
-   its own name, at its checked address. It must also be a section-backed
-   `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
+   `dynExport` no longer runs on a shared object; our exported objects
+   are refused by `ImageCheck.sharedExportProblems` (D2). Each `.dynsym` symbol defined with an ordinary
+   section index (not `SHN_ABS`, whose rule follows) in our pieces must
+   be an entry: a definition of our units with external linkage (when
+   an interface is supplied, a function that the boundary's call-in
+   rule admits, `Open.entriesOf` today; the driver supplies one for C
+   units alone, so a mix of `--unit` and `--c-unit` checks the
+   definitions only; the export policy is a check of the image,
+   separate from that rule, and does not change with AbiMatch), under
+   its own name, at its checked address. It must also be an `STT_FUNC`
+   definition with an ordinary section index whose address is in our
+   `.text` piece (the address is checked, not which section the index
+   names), so that `ld.so` adds the
    load bias to it as to the entry. Every lookup-visible `SHN_ABS`
    symbol in `.dynsym` is refused, wherever its value lies and whatever
    its type: `STT_FUNC`, `STT_OBJECT` or `STT_NOTYPE`, all of which
@@ -1746,6 +1800,29 @@ Each PR is reported before it starts.
    pointer in a checked unit's data, so that a loaded run exercises the
    transfer of a relocated `R_X86_64_RELATIVE` word of our own pieces.
    The CRT's relative relocations lie outside them.
+
+   Status: split in two (the coordinator). PR 4a, implemented: the
+   reader (`Elf.File.isShared`, `sharedLayoutErrors`, `DT_SONAME`,
+   `e_entry` not validated as a startup address, a static PIE told by `DF_1_PIE`), the bias
+   alignment of the page (`Elf.File.biasAlign`), the exports and the
+   `SHN_ABS` refusal (`ImageCheck.sharedExportProblems`), the localised
+   definitions (`Elf.File.rawSymbols`), no startup symbol
+   (`ImageCheck.sharedStartProblems`), and the placeholder return label
+   (`CheckImage.sharedEnvRet`), with `tests/link-image.sh` fixtures (the
+   units compiled at the PIE level, which emits the PIC code for units
+   with no alias call; `call.c`'s same-unit call, which PIC code would
+   send through the local alias, makes its pair a PIE-mode test of what
+   the linker and the reader make of a direct call to an export) and
+   mutants; docs/TRUST.md, *Shared objects*,
+   records the premises of 4a's checks that PR 5's statement takes (the
+   relocation premises, the conditions before the modelled start and
+   those on import destinations at each use stay with their scheduled
+   work above). PR 4b: the relocation
+   rules, the slots and lookup metadata on protected pages, the
+   initialiser and finaliser targets, the library's bias transfer
+   without an entry point, and the loaded-run fixtures. The refusal of
+   other foreign objects (`link.shared.foreign`) needs the link map and
+   goes with the driver (PR 6).
 5. The library statement (D4), through Kim's review.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
@@ -1771,7 +1848,22 @@ Each PR is reported before it starts.
    public `f` names the foreign body while a local alias still calls
    ours. The image check refuses that link: the symbol's address does
    not match our checked definition. A fixture covers that override
-   case, and another links a `-fPIC -c` unit into a PIE and checks it. Tests compile a unit
+   case, and another links a `-fPIC -c` unit into a PIE and checks it.
+   For each driver call site that compiles a unit (`compileToAsm`,
+   `compileCSrc`, `compileRecorded`, `AstRecord.checkWith`), a test at a
+   PIC level observes the code model reaching that compile (PR 3's tests
+   observe only the level, since `nonPic` and `pie` emit the same code):
+   for `compileToAsm` and `compileCSrc`, the assembly carries the
+   aliases; for the replays (`compileRecorded`, `checkWith`), the
+   fixture is an alias-bearing compile, checked so on its own, and the
+   test asserts the replay's assembly-hash comparison (the record's
+   stale-unit gate in `--check-image`, the asm digest in the record
+   check), which a replay under another model fails even where the
+   linked bytes agree (`call g` and `call .Lv…_a` can link alike). For
+   `checkWith`, that needs the AST record to name the PIC kind too: its
+   `config.codegen` gets the code-model kind beside the level, the proof
+   identity and the writer take `pic` from it, and the checker replays
+   under it. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.

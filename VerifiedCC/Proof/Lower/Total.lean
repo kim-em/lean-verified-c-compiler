@@ -14,8 +14,8 @@ import VerifiedCC.Proof.CStep.Size
 `lower_succeeds`: the success half of `Lower.total`
 (`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*): `lower`
 succeeds on every unit in the first slice (`Slice.InSlice`), within the
-bounds of `Bounds`, with the symbol names of `Names` and the typing
-facts of `Typed`.
+bounds of `Bounds`, with the symbol names of `Names` and the facts of
+`Typed` and `Scoped`.
 
 Owner: lane A.
 -/

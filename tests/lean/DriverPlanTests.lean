@@ -76,9 +76,11 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-fno-strict-overflow", "x.c"]
 #guard rejected ["-ffast-math", "x.c"]
 #guard rejected ["-Ofast", "x.c"]
--- The profile (docs/DRIVER.md, *The profile*): flags that ask for less
--- defined semantics than the one profile are compiled under it (sound by
--- refinement); `-fwrapv` needs a profile value that does not exist yet.
+-- The profile (docs/DRIVER.md, *The profile*): each choice field has one
+-- value, and flags that ask for less defined semantics are compiled under
+-- it (sound by refinement); `-fwrapv` needs a profile value that does not
+-- exist yet. These tests use the default dialect, so the edition is C17
+-- (`Profile.base`); `-std=c99` gives the same choices at C99.
 #guard (cg ["-ffp-contract=fast", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard (cg ["-ffinite-loops", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard (cg ["-fno-finite-loops", "-fstrict-aliasing", "-fno-strict-aliasing", "x.c"]).map (·.profile) ==
@@ -139,7 +141,7 @@ private def has (xs : Array String) (w : List String) : Bool :=
 -- dependency file, with the target gcc chooses; the file is copied to the
 -- name gcc chooses once the compilation has succeeded.
 private def copies (args : List String) : Option (Array (String × String)) :=
-  (steps args).map fun ss => ss.filterMap fun | .copy s d _ => some (s, d) | _ => none
+  (steps args).map fun ss => ss.filterMap fun | .copy s d => some (s, d) | _ => none
 #guard (hostArgs "preprocess" ["-c", "-MD", "x.c"]).map (·.map (has · ["-MF", "/T/0-x.d", "-MQ", "x.o", "-o", "/T/0-x.i"])) == some #[true]
 #guard copies ["-c", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
 #guard compiles ["-c", "-MD", "x.c"] == some #[("/T/0-x.i", "/T/0-x.s")]
@@ -167,8 +169,7 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard (planErr ["-c", "-Wp,-MD,g.d", "x.c"]).startsWith "lean-cc: '-MD' is not supported"
 #guard (planErr ["-S", "-Wp,-MMD,g.d", "x.c"]).startsWith "lean-cc: '-MMD' is not supported"
 #guard planErr ["-c", "-MD", "-Wp,-MT,t", "x.c"] == ""
--- ... but not for assembly, which the host gcc handles (and the overwrite
--- check reads gcc's own plan).
+-- ... but not for assembly, which the host gcc preprocesses itself.
 #guard planErr ["-c", "-Wp,-MD,g.d", "x.S"] == ""
 -- -save-temps keeps the preprocessed source, as gcc does.
 #guard (hostArgs "preprocess" ["-c", "-save-temps", "-MD", "x.c"]).map (·.map (has · ["-o", "x.i"])) == some #[true]
@@ -266,11 +267,6 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard dropExt "a.b/y" == "a.b/y"
 #guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""
 
--- The files a plan writes, which are checked against its inputs.
-#guard (steps ["-c", "-save-temps", "a.c", "a.s"]).map (·.toList.flatMap Step.writes) ==
-  some ["a.i", "a.s", "a.o", "a.o"]
-#guard (steps ["-c", "-MD", "x.c"]).map (·.toList.flatMap Step.writes) == some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
-
 -- The tool-selection options reach the assembly of generated code.
 #guard (hostArgs "assemble" ["-B", "/p/", "--sysroot=/s", "-c", "x.c"]).map (·.map (has · ["-B/p/", "--sysroot=/s"])) == some #[true]
 
@@ -283,24 +279,90 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- What the verified backend refuses, for C inputs only.
 private def refusal (args : List String) : Option String :=
   (ok args).bind fun o => o.inputs.findSome? (verifiedRefusal o.codegen)
-#guard refusal ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"] == none
+/-- Parsed, and not refused by the verified backend (`refusal` alone is
+`none` on a parse failure too). -/
+private def honoured (args : List String) : Bool := (ok args).isSome && refusal args == none
+#guard honoured ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"]
 #guard (refusal ["f.c", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend") == some true
-#guard (refusal ["f.c", "-ffunction-sections"]).map (·.startsWith "lean-cc: '-ffunction-sections' is not supported") == some true
-#guard (refusal ["f.c", "-fdata-sections"]).isSome
+-- Per-function and per-object sections are layout requests, honoured as
+-- no-ops (one section of each kind per unit; the split is #244's).
+#guard honoured ["f.c", "-ffunction-sections"]
+#guard honoured ["f.c", "-fdata-sections"]
+#guard honoured ["f.c", "-ffunction-sections", "-fdata-sections", "-fno-function-sections"]
+-- Each pair, both orders: the last wins, and the other field is kept.
+#guard (cg ["-ffunction-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (true, false)
+#guard (cg ["-fdata-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (false, true)
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-function-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (false, true)
+#guard (cg ["-fdata-sections", "-fno-function-sections", "-ffunction-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+#guard (cg ["-fdata-sections", "-ffunction-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+-- A disable with its companion off leaves the companion off.
+#guard (cg ["-ffunction-sections", "-fno-function-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (false, false)
+#guard (cg ["-fdata-sections", "-fno-data-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (false, false)
+-- Either stack-clash spelling after the section flags keeps them.
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fstack-clash-protection", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, false)
+#guard (cg ["-ffunction-sections", "-fdata-sections", "-fno-data-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, false)
+#guard (cg ["-ffunction-sections", "-fno-data-sections", "-fdata-sections", "x.c"]).map
+  (fun c => (c.functionSections, c.dataSections)) == some (true, true)
+-- -fstack-clash-protection: accepted under the dated exception of
+-- decision 62:b (no further stack probes until milestone 11), recorded.
+#guard honoured ["f.c", "-fstack-clash-protection"]
+-- Accepted flags are forwarded to the host steps of the user's own
+-- preprocessing and assembly, these as others.
+#guard (ok ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "x.c"]).map (·.cppFlags) ==
+  some #["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"]
+-- ... and reach the planned host commands for a user's `.S` input.
+#guard (hostArgs "assemble" ["-c", "-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "m.S"]).map
+  (·.map fun a => ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"].all a.contains) == some #[true]
+#guard (hostArgs "preprocess" ["-S", "-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "m.S"]).map
+  (·.map fun a => ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"].all a.contains) == some #[true]
+#guard (cg ["-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
+#guard (cg ["-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map (·.stackClashProtection) == some false
+#guard (cg ["-fno-stack-clash-protection", "-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
+#guard (cg ["x.c"]).map (·.stackClashProtection) == some false
+-- The other hardening options stay refused until milestone 11.
+#guard (msg ["-fstack-protector-strong", "x.c"]).startsWith "lean-cc: '-fstack-protector-strong' is not supported: the hardening options arrive in milestone 11"
+-- The flags `leanc --print-cflags` gives at v4.37.0 (the x86-64 Linux
+-- distribution's wrapper; the include path a placeholder), with the
+-- release build's `-O3 -DNDEBUG`, which the Lake fixture's custom target
+-- passes itself: all accepted by the verified backend except `-fPIC`
+-- (PIC PR 6) and `-fvisibility=hidden` (#245).
+private def leancFlags : List String :=
+  ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
+   "-ffunction-sections", "-fPIC", "-fvisibility=hidden", "-O3", "-DNDEBUG"]
+#guard msg (leancFlags ++ ["f.c"]) == "lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
+#guard (ok ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).isSome
+#guard refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"]) ==
+  some "lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles 'f.c' does not implement it (docs/DRIVER.md, Code-generation settings)"
+#guard honoured ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["-fPIE", "f.c"])
+-- `-O3` is recorded as given; that it means `-O2` (no optional
+-- optimisation is specific to it) is checked on the assembly
+-- (tests/driver/flags.sh).
+#guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map (·.optLevel) == some .O3
+#guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map
+  (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
 #guard (refusal ["f.c", "-fasynchronous-unwind-tables"]).isSome
 -- The two kinds of unwind tables are separate requests, as in gcc.
 #guard (refusal ["f.c", "-funwind-tables", "-fno-asynchronous-unwind-tables"]).map (·.startsWith "lean-cc: '-funwind-tables'") == some true
 #guard (refusal ["f.c", "-fasynchronous-unwind-tables", "-fno-unwind-tables"]).map (·.startsWith "lean-cc: '-fasynchronous-unwind-tables'") == some true
-#guard refusal ["f.c", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] == none
+#guard honoured ["f.c", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"]
 #guard (cg ["-funwind-tables", "-fno-asynchronous-unwind-tables", "x.c"]).map (fun c => (c.unwindTables, c.asyncUnwindTables)) == some (some true, some false)
 -- The verified backend's frames are addressed from %rsp: no frame pointer.
 #guard (refusal ["f.c", "-fno-omit-frame-pointer"]).map (·.startsWith "lean-cc: '-fno-omit-frame-pointer'") == some true
 #guard (refusal ["f.c", "-fexceptions"]).isSome
 #guard (refusal ["f.c", "-fno-plt"]).isSome
 -- Other inputs are not compiled by it.
-#guard refusal ["x.s", "lib.o", "-fvisibility=hidden", "-g"] == none
+#guard honoured ["x.s", "lib.o", "-fvisibility=hidden", "-g"]
 
 -- The link of C compiled here: freestanding with -nostdlib (static,
 -- non-PIE, the driver's startup first, relocations kept), refused with
@@ -350,31 +412,7 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard (ok ["-fuse-ld=gold", "-B", "p/", "x.o"]).map hostQueryArgs == some #["-m64", "-fuse-ld=gold", "-Bp/"]
 #guard (hostArgs "assemble" ["-fuse-ld=gold", "-c", "x.c"]).map (·.map fun a => !a.contains "-fuse-ld=gold") == some #[true]
 
-/-- The files a planned command writes, no operand naming a directory. -/
-private def commandWrites (tool : Tool) (args : List String) : List String :=
-  (toolWrites tool args).filterMap (·.resolve fun _ => false)
-
--- The outputs read from gcc's own plan (`gcc -###`).
-#guard commandWrites .cpp ["-E", "-MD", "x.d", "-MF", "y.d", "a.S", "-o", "a.s"] == ["y.d", "a.s"]
-#guard commandWrites .as ["--64", "-alh=list.txt", "--MD", "dep.d", "-o", "a.o", "a.s"] == ["list.txt", "dep.d", "a.o"]
-#guard commandWrites .ld ["-o", "prog", "-Map", "m.map", "--Map=n.map", "--dependency-file=d", "x.o"] ==
-  ["prog", "n.map", "d"]
-#guard commandWrites .cpp ["-auxbase", "x", "-dumpbase", "x.c"] == []
-
 -- Round 3: one operand-aware model for every tool's arguments.
--- Joined output spellings in gcc's planned command lines.
-#guard commandWrites .cpp ["-E", "-MFdep.d", "x.c", "-ox.i"] == ["dep.d", "x.i"]
-#guard commandWrites .as ["--MD=dep.d", "-o", "a.o", "a.s"] == ["dep.d", "a.o"]
--- GNU as takes long options with one dash too.
-#guard commandWrites .as ["-MD", "dep.d"] == ["dep.d"]
-#guard commandWrites .ld ["-Map=m.map", "--output=p", "-plugin-opt=-fresolution=r", "x.o"] == ["m.map", "p"]
--- Operands are consumed with their options: `-MT -MF` names the target `-MF`.
-#guard commandWrites .cpp ["-E", "-M", "-MT", "-MF", "t.c"] == []
-#guard commandWrites .cpp ["-MQ", "-o", "-MT", "-MFx", "t.c"] == []
-#guard driverWrites ["-E", "-M", "-MT", "-MF", "t.c"] == []
-#guard driverWrites ["-E", "-include", "-ofoo", "-MFd", "-o", "out"] == ["d", "out"]
-#guard (steps ["-c", "-MD", "-MT", "-MF", "x.c"]).map (·.toList.flatMap Step.writes) ==
-  some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
 -- The dependency helpers read the parsed options: `-MT -MFcustom`'s target is `-MFcustom`.
 #guard copies ["-c", "-MD", "-MT", "-MFcustom", "x.c"] == some #[("/T/0-x.d", "x.d")]
 #guard (hostArgs "preprocess" ["-c", "-MD", "-MT", "-MFcustom", "x.c"]).map
@@ -383,11 +421,18 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (match parse ["-MM", "-c", "-MD", "x.c", "-o", "all.d"] with
   | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => has a ["-MF", "all.d", "-MQ", "x.o"] | _ => false)
   | .error _ => none) == some #[true]
+-- A dependency file the driver names as the link's output is not
+-- written there: not published for C, `/dev/null` for `.S`.
+#guard copies ["-MD", "x.c", "-o", "app.d"] == some #[]
+#guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ => has a ["-MF", "/dev/null"] | _ => false) == some true
+#guard (copies ["-MD", "x.c", "-o", "app"]).map (·.map (·.2)) == some #["app.d"]
+-- Without -MD there is no dependency option to give: none for `.S`.
+#guard (steps ["x.S", "-o", "app.d"]).map (·.any fun | .host "assemble" _ a _ => a.contains "-MF" | _ => false) == some false
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
-#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ _ k => k | _ => none) ==
-  some ["o.o"]
+#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ d => some d | _ => none) ==
+  some ["../d/o.o"]
 -- -save-temps names for a single input with the output's stem, as GCC 11's.
 #guard compiles ["-save-temps", "main.c", "-o", "sub/main"] == some #[("sub/main.i", "sub/main.s")]
 #guard compiles ["-save-temps", "main.c", "-o", "sub/main.exe"] == some #[("sub/main.i", "sub/main.s")]
@@ -408,32 +453,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (hostArgs "assemble" ["-B", "", "-c", "x.c"]).map (·.map (has · ["-c", "-B", "", "-x"])) == some #[true]
 
 -- Round 4.
--- The last of the options setting one destination wins: gcc's `-M -MF t.c
--- -Wp,-MF,dep.d t.c` writes only dep.d (cc1 reads both, the forwarded one last).
-#guard commandWrites .cpp ["-E", "-M", "-MF", "t.c", "-MF", "dep.d", "t.c"] == ["dep.d"]
-#guard commandWrites .cpp ["-E", "-MD", "a.d", "-MF", "b.d", "x.S", "-o", "o.i"] == ["b.d", "o.i"]
-#guard commandWrites .cpp ["-E", "-MF", "b.d", "-MD", "a.d", "x.S"] == ["a.d"]
-#guard commandWrites .as ["--MD=a.d", "--MD=b.d", "-al=l1", "-alh", "-o", "x.o", "-o", "y.o"] == ["b.d", "l1", "y.o"]
-#guard commandWrites .ld ["-o", "p1", "-Map=m1", "-Map=m2", "--dependency-file=d1", "--dependency-file=d2", "-o", "p2"] ==
-  ["m2", "d2", "p2"]
-#guard driverWrites ["-M", "-MF", "a.d", "-MF", "b.d", "-o", "x", "-o", "y"] == ["b.d", "y"]
--- A link map named by a directory goes inside it, named after the output;
--- `%` stands for the output; `-` is standard output.
-#guard ldMapFile true "maps" "sub/prog" == some "maps/prog.map"
-#guard ldMapFile false "maps" "sub/prog" == some "maps"
-#guard ldMapFile true "maps" "a.out" == some "maps/a.out.map"
-#guard ldMapFile false "%" "sub/prog" == some "sub/prog.map"
-#guard ldMapFile true "m%x" "sub/prog" == some "msub/progx"
-#guard ldMapFile false "q%r%s" "sub/prog" == some "qsub/progr%s"
-#guard ldMapFile true "-" "sub/prog" == none
-#guard toolWrites .ld ["-Map", "maps", "-o", "sub/prog", "x.o"] == [.ldMap "maps" "sub/prog", .file "sub/prog"]
-#guard toolWrites .ld ["-Map=maps", "x.o"] == [.ldMap "maps" "a.out"]
-#guard ((toolWrites .ld ["-Map", "maps", "-o", "sub/prog"]).filterMap (·.resolve (· == "maps"))) == ["maps/prog.map", "sub/prog"]
--- --force-exe-suffix also writes OUT.exe.
-#guard commandWrites .ld ["--force-exe-suffix", "-o", "p", "x.o"] == ["p", "p.exe"]
-#guard commandWrites .ld ["-force-exe-suffix", "-o", "p.EXE", "x.o"] == ["p.EXE"]
 -- One-dash ld options beginning with o are -o with a joined operand.
-#guard commandWrites .ld ["-o", "prog", "-omagic", "x.o"] == ["magic"]
 #guard rejected ["x.o", "-Wl,-omagic"]
 #guard (ok ["x.o", "-Wl,--omagic"]).isSome
 -- The assembler's target switches are refused at option positions only.
@@ -446,7 +466,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- Separate operands of the assembler's options, dash-prefixed too.
 #guard (ok ["-c", "x.s", "-Wa,--debug-prefix-map,-old=/src"]).isSome
 #guard (ok ["-c", "x.s", "-Wa,-march,generic64,-mtune=generic64"]).isSome
-#guard commandWrites .as ["--debug-prefix-map", "-MD=x", "-o", "a.o"] == ["a.o"]
 -- GNU as's legacy and no-op spellings, GNU ld's sysroot and -w.
 #guard (ok ["-c", "x.s", "-Wa,-gdwarf2", "-Wa,-Qy", "-Wa,-Q,n"]).isSome
 #guard (ok ["x.o", "-Wl,--sysroot=/", "-Wl,-w", "-Wl,--no-warnings"]).isSome
@@ -509,14 +528,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (steps ["-c", "-H", "x.c"]).map (·.toList.filterMap fun | .host s _ _ side => some (s, side) | _ => none) ==
   some [("preprocess", true), ("assemble", false)]
 #guard (steps ["-c", "x.S"]).map (·.toList.filterMap fun | .host _ _ _ side => some side | _ => none) == some [false]
--- `-` is standard output for the preprocessor's outputs, a file for the
--- assembler's and the linker's (but for a link map).
-#guard commandWrites .cpp ["-E", "-M", "-MF", "-", "-o", "-", "t.c"] == []
-#guard commandWrites .cpp ["-E", "-MD", "-", "t.c"] == []
-#guard commandWrites .as ["--MD", "-", "-o", "x.o", "x.s"] == ["-", "x.o"]
-#guard commandWrites .as ["-al=-", "-o", "x.o", "x.s"] == ["-", "x.o"]
-#guard commandWrites .ld ["-o", "-", "--dependency-file=-", "x.o"] == ["-", "-"]
-#guard (toolWrites .ld ["-Map", "-", "-o", "p", "x.o"]).filterMap (·.resolve fun _ => false) == ["p"]
 -- Diagnostic formats that write a file are refused; the others are accepted.
 #guard rejected ["-fdiagnostics-format=json-file", "x.c"]
 #guard rejected ["-fdiagnostics-format=sarif-file", "x.c"]
@@ -527,29 +538,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- `--pedantic-errors` is recorded as `-pedantic-errors`.
 #guard (ok ["--pedantic-errors", "x.c"]).map (·.cppFlags) == some #["-pedantic-errors"]
 #guard (ok ["--pedantic", "x.c"]).map (·.cppFlags) == some #["-pedantic"]
--- Dependency files read as make rules (GCC's and GNU as's escapes).
-#guard makePrereqs "t: a.c sp\\ ace.h ha\\#sh.h do$$ll.h \\\n /usr/x.h\n" == ["a.c", "sp ace.h", "ha#sh.h", "do$ll.h", "/usr/x.h"]
-#guard makePrereqs "x.o: ha#sh.h sp\\ ace.h e.s\n" == ["ha#sh.h", "sp ace.h", "e.s"]
--- The reads pre-pass keeps what selects the files read, without any
--- dependency output (also a forwarded one).
-#guard (ok ["-E", "-Iinc", "-I", "-Xpreprocessor", "-Wp,-MD,x.d,-DA", "-Xpreprocessor", "-MF",
-    "-Xpreprocessor", "y.d", "-include", "h.h", "-MD", "x.c"]).map cppReadArgs ==
-  some #["-march=x86-64", "-mtune=generic", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
--- Files named by forwarded assembler and linker words are read.
-#guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
-    "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
--- Issue #19: an operand that names no file (a symbol) is not listed, so
--- `-Wl,-e,main -o main` can be rebuilt. The files ld would find by
--- searching are not tracked: a link that replaces an existing file is
--- refused when ld would search for one (`refuseLinkSearch`).
-#guard (ok ["-Wl,-e,main", "a.o", "-o", "main"]).map forwardedReads == some ["a.o"]
-#guard (ok ["-Wl,--entry=main,--defsym=x=1,-u,y", "a.o"]).map forwardedReads == some ["a.o"]
-#guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads == some ["a.o", "layout.ld"]
-#guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
-  some ["d.lst", "syms.o", "x.ld", "a.o"]
-#guard (ok ["-c", "-T", "l.ld", "a.s"]).map (ldOperandsOf · ldSearchNames true) == some []
-#guard (ok ["-T", "l.ld", "-Wl,--version-script=v.map,--retain-symbols-file=k", "a.o"]).map (ldOperandsOf · ldSearchNames true) ==
-  some ["l.ld", "v.map"]
 -- Issue #19: an assembler option that prints and exits is refused.
 #guard rejected ["-c", "-Wa,--version", "a.s"]
 #guard rejected ["-c", "-Xassembler", "-help", "a.s"]

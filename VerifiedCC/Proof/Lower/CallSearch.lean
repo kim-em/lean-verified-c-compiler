@@ -88,7 +88,8 @@ theorem abiTyR_of_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   simp only [QualType.ty] at hq
   subst hq
-  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  · simp [QualType.ty] at hf
   · simp [QualType.ty] at hf
   · exact slice_not_fun hτ' f hf
 
@@ -138,7 +139,7 @@ end
 
 /-- **The call-node search.** -/
 theorem callSearch : CallSearch := by
-  intro ps us hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
+  intro ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
@@ -218,7 +219,7 @@ theorem callSearch : CallSearch := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFacts.call` for the expression match.** -/
-theorem exprMatch_call {ps us} (hS : Setting ps us)
+theorem exprMatch_call {ps us} [Profiles ps] (hS : Setting ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MS (exprMatch us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : Inv ps (.expr e c k a stk m)) :

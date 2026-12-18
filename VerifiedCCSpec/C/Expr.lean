@@ -66,6 +66,45 @@ def qualOnlyPtrConv (src dst : QualType) : Bool :=
   | .pointer (.mk (.composite a) _ _), .pointer (.mk (.composite b) _ _) => decide (a = b)
   | _, _ => false
 
+/-- Whether a pointer conversion to `dst` of the pointer `x` changes only
+qualifiers once the chain of conversions `x` ends is followed back to
+where it starts. `pointerToPointer` conversions and identity casts
+(`.cast` of a pointer to its own type) are passed through, a comma
+expression is taken to its right operand, whose value it is (C17
+6.5.17p2), an assignment to its converted right operand, whose value it
+stores and is (6.5.16p3, `Red.assign`), a conditional to both of its arms, one of whose values it
+is (6.5.15p4), each judged on its own, `&*q` to `q`, which it is
+(6.5.3.2p3), and `q + 0` to `q`, which it is when it is defined (6.5.6p8:
+`q` points into an object or is one past it; for a null `q` it is
+undefined, whatever its classification): so `&u` for `(union U *)(void *)&u`,
+`(union U *)(0, (void *)&u)`, `(union U *)(k ? (void *)&u : (void
+*)&u)`, `(union U *)&*(unsigned char *)(void *)&u` and `(union U
+*)((unsigned char *)&u + 0)`. A pointer converted to another type and
+back compares equal to the original (C17 6.3.2.3p1, p7; equality alone
+does not fix which object it designates, 6.5.9p6), and in this model
+each conversion keeps the pointer's value (`Conv.ptrToPtr`,
+`Conv.castPtr`), so the object such a chain points to is the one its
+start points to, with the start's type:
+whether the chain changes more than qualifiers is decided against the
+start (`qualOnlyPtrConv`), not against the last conversion's operand.
+Syntactic and conservative: `qualOnlyPtrConv` recognises integer and
+composite pointees only, so a round trip such as `(int **)(void *)&p`
+counts as changing the type.
+(Void-pointer intake, #221: `((union U *)(void *)&u)->c` is a member
+access, as `u.c` is, while `(unsigned char *)(void *)&u.i` is still a
+character view of `u.i`.) This syntactic classification is replaced by
+subobject provenance (ledger decision 52, after the C17-profile
+redesign). -/
+def ptrConvQualOnly (dst : QualType) : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => ptrConvQualOnly dst x
+  | .mk (.conv .cast x _ _) .. => ptrConvQualOnly dst x
+  | .mk (.comma _ r) .. => ptrConvQualOnly dst r
+  | .mk (.assign _ r) .. => ptrConvQualOnly dst r
+  | .mk (.cond _ t e) .. => ptrConvQualOnly dst t && ptrConvQualOnly dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => ptrConvQualOnly dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => ptrConvQualOnly dst q
+  | e => qualOnlyPtrConv e.ty dst
+
 mutual
 /-- Whether the pointer `q` is, syntactically, a conversion of a pointer to
 another type (`(union U *)&x`): a pointer-to-pointer conversion that
@@ -79,7 +118,7 @@ lvalue whose structure or union is reached through one
 (`memberBaseCast`: `&*q` is `q`, 6.5.3.2p3; `&((struct S *)&x)->m`,
 `((struct S *)&x)->a` decayed). -/
 def ptrCast : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || ptrCast x
+  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || ptrCastBase x
   | .mk (.conv .cast x _ _) .. => ptrCast x
   | .mk (.conv .intToPointer _ _ _) .. => true
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
@@ -89,6 +128,29 @@ def ptrCast : Ast.Expr → Bool
   | .mk (.assign _ r) .. => ptrCast r
   | .mk (.addrOf a) .. => memberBaseCast a
   | .mk (.conv .arrayDecay a _ _) .. => memberBaseCast a
+  | _ => false
+
+/-- `ptrCast` of the starts of the chain `q` (as `ptrConvQualOnly`
+follows it), structurally: the pointer conversions and identity casts of
+the chain, the right operands of its comma expressions and assignments,
+both arms of its conditionals and the operand `q'` of its `&*q'` and
+`q' + 0` are
+passed through without a check of their own, and each start is checked
+by `ptrCast`. Whether the chain changes more than qualifiers, its starts
+against its destination type, is `ptrConvQualOnly`'s part of the
+`pointerToPointer` arm of `ptrCast`. -/
+def ptrCastBase : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x' _ _) .. => ptrCastBase x'
+  | .mk (.conv .cast x' _ _) .. => ptrCastBase x'
+  | .mk (.conv .intToPointer _ _ _) .. => true  -- as in `ptrCast`
+  | .mk (.cond _ t' e') .. => ptrCastBase t' || ptrCastBase e'
+  | .mk (.comma _ r') .. => ptrCastBase r'
+  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => ptrCastBase q'
+  | .mk (.ptrAdd q' _ _ _) .. => ptrCast q'
+  | .mk (.assign _ r') .. => ptrCastBase r'
+  | .mk (.addrOf (.mk (.deref q' _) ..)) .. => ptrCastBase q'
+  | .mk (.addrOf a') .. => memberBaseCast a'
+  | .mk (.conv .arrayDecay a' _ _) .. => memberBaseCast a'
   | _ => false
 
 /-- Whether the lvalue `e`, or the structure or union a member access goes
@@ -129,7 +191,8 @@ def lvRepr : Ast.Expr → Bool
 `lvRepr` does not flag (`*&g.c` designates `g.c`, 6.5.3.2p3), points into
 an array designated by such an lvalue (as for `arrRepr`), or is a conditional
 whose two arms are such pointers (6.5.15p4, p6), a comma expression whose
-right operand is one (6.5.17p2), or a conversion of such a
+right operand is one (6.5.17p2), an assignment that stores one (its
+value, 6.5.16p3), or a conversion of such a
 pointer that changes only qualifiers (`*(const char *)&g.c`) or nothing
 (an identity cast, `*(unsigned char *)g.b`), or the
 such a pointer plus the constant 0 (`*(&g.c + 0)`, `*((&g.c + 0) + 0)`,
@@ -138,18 +201,32 @@ def elemRepr : Ast.Expr → Bool
   | .mk (.addrOf a) .. => lvRepr a
   | .mk (.cond _ t e) .. => elemRepr t || elemRepr e
   | .mk (.comma _ r) .. => elemRepr r
+  | .mk (.assign _ r) .. => elemRepr r
   | .mk (.vlaBoundExpr _ _ r) .. => elemRepr r
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x
+  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || elemReprBase x
   | .mk (.conv .cast x _ _) .. => elemRepr x
   | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
   | _ => true
+/-- `elemRepr` of the starts of the chain `q`, structurally (as `ptrCastBase`). -/
+def elemReprBase : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x' _ _) .. => elemReprBase x'
+  | .mk (.conv .cast x' _ _) .. => elemReprBase x'
+  | .mk (.addrOf (.mk (.deref q' _) ..)) .. => elemReprBase q'
+  | .mk (.addrOf a') .. => lvRepr a'
+  | .mk (.cond _ t' e') .. => elemReprBase t' || elemReprBase e'
+  | .mk (.comma _ r') .. => elemReprBase r'
+  | .mk (.assign _ r') .. => elemReprBase r'
+  | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => elemReprBase q'
+  | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
+  | _ => true
 /-- False when the pointer `q` points into an array designated by an
 lvalue that `lvRepr` does not flag: its decay, plus an index, or the
 address of such an element (`&g.b[0] + 1`, `&*q` being `q`, 6.5.3.2p3),
-through conditionals, comma expressions, qualifier-only conversions and
-identity casts. An index added to
+through conditionals, comma expressions, assignments, qualifier-only
+conversions and identity casts. An index added to
 the address of a non-array (`&g.c + 1`) is flagged: the result does not
 point into `g.c` (6.5.6p7, p8). -/
 def arrRepr : Ast.Expr → Bool
@@ -158,9 +235,22 @@ def arrRepr : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q
   | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
   | .mk (.comma _ r) .. => arrRepr r
+  | .mk (.assign _ r) .. => arrRepr r
   | .mk (.vlaBoundExpr _ _ r) .. => arrRepr r
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x
+  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || arrReprBase x
   | .mk (.conv .cast x _ _) .. => arrRepr x
+  | _ => true
+/-- `arrRepr` of the starts of the chain `q`, structurally (as `ptrCastBase`). -/
+def arrReprBase : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x' _ _) .. => arrReprBase x'
+  | .mk (.conv .cast x' _ _) .. => arrReprBase x'
+  | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => arrReprBase q'
+  | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
+  | .mk (.addrOf (.mk (.deref q' _) ..)) .. => arrReprBase q'
+  | .mk (.cond _ t' e') .. => arrReprBase t' || arrReprBase e'
+  | .mk (.comma _ r') .. => arrReprBase r'
+  | .mk (.assign _ r') .. => arrReprBase r'
   | _ => true
 end
 
@@ -680,18 +770,6 @@ def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
   | some c, some al => some (c, al)
   | _, _ => none
 
-/-- The alignment of the innermost element of an array type, which is
-the array's (C11 6.2.5p20, 6.7.6.2): the slice's (`objAlign`), or the
-frontend's layout of the unit `P` for an element the slice has no values
-of (`alignOfTy`: `long double`, complex and enumerated types), and at
-least the alignment the frontend keeps on an element type at any depth
-(`Quals.align`, from an `aligned` attribute on a typedef, a GCC
-extension). -/
-def rowAlign (T : Target) (P : Program) : CType → Nat
-  | .array (.mk t q _) _ => max q.align (rowAlign T P t)
-  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1
-  termination_by structural t => t
-
 /-- The size of a row of an array: of an element (`objSize`, or the
 frontend's layout of the unit `P` for an element the slice has no values
 of, `sizeOfTy`: `long double[2]` is 32 bytes), or of an array of fixed
@@ -1158,8 +1236,19 @@ format has no rule). -/
   indeterminate operand, a pointer to a dead object converted to an
   integer or tested, a pointer whose address does not fit the integer
   type (C11 6.3.2.3p6). -/
-  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target m k e.ty.ty ty.ty v m' v' →
+  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k e.ty.ty ty.ty v m' v' →
       Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
+  /-- An implicit (`cst = false`) pointer-to-pointer conversion between
+  pointers to the same type with the same GNU alignment (`qualsOnly`)
+  keeps the value, aligned or not. One that adds qualifiers also has
+  `Conv.ptrToPtr`'s step (`addsQuals`). The driver's frontend makes one
+  that removes a qualifier only for an operand of a comparison
+  (docs/TRUST.md): `p == q` for `int *p` and `const int *q`, whose result
+  C17 defines with no alignment requirement (6.5.9p2, p6; `p < q`,
+  6.5.8p2, p5). A cast takes `Conv.ptrToPtr`'s step, which checks one
+  that removes a qualifier (6.3.2.3p7). -/
+  | convQualImplicit {e fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →
+      Red X (.op (.conv .pointerToPointer e false fe) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
@@ -1415,8 +1504,8 @@ format has no rule). -/
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
-      intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      intArith o s w a y = some z → Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
       m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
@@ -1781,8 +1870,8 @@ format has no rule). -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
       CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →
-      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
-      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
+      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
+      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
         (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
@@ -1834,7 +1923,7 @@ format has no rule). -/
   | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →
       m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
-      Conv X.L.target (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
+      Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
       m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
@@ -1940,9 +2029,9 @@ format has no rule). -/
   | bfCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a s w z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
       blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
-      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
       arithIntOf k = some (s, w) → intArith op s w a y = some z →
-      Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
+      Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val (.int y) f₂]) m
         (.val (.int (bfWrap bf z')) (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
@@ -1961,9 +2050,9 @@ format has no rule). -/
   | bfFCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a f z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
       blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
-      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
-      Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
+      Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
       m₃.BFWrite bf b o z' m₄ → ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
         (.val (.int z') (f₁ ++ f₂ ++ bfFoot bf false b o ++ bfFoot bf true b o)) m₄
@@ -2284,7 +2373,7 @@ has a volatile member. -/
   `RedUB.enumFlt`). `float f = e;`, `(double)e`, `enum E e = 2.9;`,
   `(enum E)d`. The kinds are those of `Conv`'s floating rules. -/
   | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
-      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →
+      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →
       Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
 
   -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
@@ -3222,8 +3311,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.Load c al p b off m₁ x →
-      Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
-      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
+      Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
+      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
       RedUB X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
   /-- An access to a `nullptr_t` object with no step (`NullptrRedex`),
   also once more addresses are revealed (`Mem.RevealMore`, as for
@@ -3238,9 +3327,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   | bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z} :
       FltCompoundInSlice X.L.target op k l.ty.ty ct.ty tc fc →
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o →
-      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target m₁ tc l.ty.ty ct.ty v m₂ a →
+      (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
-      (¬ ∃ m₃ z', Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →
+      (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') ∧ bfWrap bf z' = z') →
       RedUB X (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val y f₂]) m
   /-- A bit-field access (`BFRedex`) with no step, in this memory or once
   some addresses are revealed (as `placed`), is undefined: the cases of

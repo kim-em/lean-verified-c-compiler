@@ -231,7 +231,7 @@ theorem comp_piece_of (h : emit o m al = .ok obj) (hb : b.length = obj.sections.
 `.text`; elsewhere an object's label or its data. -/
 theorem part_dir {x : Link.SecKind × List EItem} (hx : x ∈ uParts o m al) {dd : Directive}
     (hd : EItem.dir dd ∈ x.2) :
-    (x.1 = .text ∧ ∃ q ∈ m.funcs.zipIdx, dd ∈ emitFunc o q.2 q.1 (al q.1)) ∨
+    (x.1 = .text ∧ ∃ q ∈ m.funcs.zipIdx, dd ∈ emitFunc o (funcNames m) q.2 q.1 (al q.1)) ∨
     (x.1 ≠ .text ∧ ∃ y ∈ uDefined m, y.2.2 = x.1 ∧
       (dd = .label (symLabel o y.1.name) ∨ (x.1 ≠ .bss ∧ ∃ it ∈ y.2.1.toList, EItem.dir dd = dataItem o m it))) := by
   simp only [uParts, List.mem_filter, List.mem_cons, List.not_mem_nil, or_false] at hx
@@ -267,7 +267,7 @@ theorem comp_dir (h : emit o m al = .ok obj) (hm : m.Ok) (hn : NamesOk o m) {p :
     (hp : p ∈ (obj.toObject.component b).pieces) {d : Link.SDir} (hd : d ∈ p.dirs) :
     d.directive = .byteArray ByteArray.empty ∨ (∃ l, d.directive = .label l ∧ d.size = 0) ∨
     (p.kind = .text ∧ ∃ q ∈ m.funcs.zipIdx, ∃ i, d.directive = .instr i ∧
-      InsOk (FuncRef o m (emitFunc o q.2 q.1 (al q.1))) i) ∨
+      InsOk (FuncRef o m (emitFunc o (funcNames m) q.2 q.1 (al q.1))) i) ∨
     (p.kind ≠ .text ∧ p.kind ≠ .bss ∧ ((∃ bs, d.directive = .byteArray bs) ∨
       ∃ y ∈ uDefined m, ∃ s off, LeanCFrontend.Ast.DataItem.addr s off ∈ y.2.1.toList ∧
         d.directive = (match dataItem o m (.addr s off) with | .dir dd => dd | _ => .label "") )) := by
@@ -308,15 +308,16 @@ theorem addr_mods' (s : String) (off : Int) :
   split <;> rfl
 
 theorem labs_uLabels {q : Mx.Func × Nat} (hq : q ∈ m.funcs.zipIdx) {l : String}
-    (hl : l ∈ labs (emitFunc o q.2 q.1 (al q.1))) : l ∈ uLabels o m al := by
-  obtain ⟨L, -, hL⟩ := emitFunc_labs o q.2 q.1 (al q.1)
-  have ht : (labs (emitFunc o q.2 q.1 (al q.1))).tail = L.map (·.str o) := by rw [hL]; rfl
-  rw [hL] at hl
+    (hl : l ∈ labs (emitFunc o (funcNames m) q.2 q.1 (al q.1))) : l ∈ uLabels o m al := by
+  rw [labs_emitFunc] at hl
   unfold uLabels
+  rcases List.mem_append.mp hl with hl | hl
+  · exact List.mem_append_right _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨q, hq,
+      List.mem_append_left _ hl⟩))
   rcases List.mem_cons.mp hl with rfl | hl
   · exact List.mem_append_right _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨q, hq, rfl⟩)))
-  · refine List.mem_append_right _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨q, hq, ?_⟩))
-    rw [ht]; exact hl
+  · exact List.mem_append_right _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨q, hq,
+      List.mem_append_right _ hl⟩))
 
 /-- **What an emitted unit's component refers to**: its own labels, the
 labels of the unit's symbols, and the names its objects' initialisers
@@ -331,9 +332,10 @@ theorem comp_mention (h : emit o m al = .ok obj) (hm : m.Ok) (hn : NamesOk o m) 
   · rw [he] at hl; cases hl
   · rw [he] at hl; cases hl
   · rw [he] at hl
-    rcases hi.2.2.2.2 l hl with hl | hl
+    rcases hi.2.2.2.2 l hl with hl | hl | ⟨q', hq', ha, rfl⟩
     · exact .inl (labs_uLabels hq (mem_labs hl))
     · exact .inr (.inl hl)
+    · exact .inl (labs_uLabels hq' (mem_labs (alias_mem_emitFunc (fns := funcNames m) (a := al q'.1) ha)))
   · rw [he] at hl; cases hl
   · rw [he, addr_dir] at hl
     simp only [addr_refs, List.mem_singleton] at hl
@@ -368,7 +370,7 @@ theorem comp_labelSize (h : emit o m al = .ok obj) (hm : m.Ok) (hn : NamesOk o m
   all_goals first | exact hs | (rw [hl] at he; cases he) | (rw [hl, addr_dir] at he; cases he)
 
 theorem comp_defs (h : emit o m al = .ok obj) : (obj.toObject.component b).defs =
-    ((m.funcs.zipIdx.map fun q => (q.1, emitFunc o q.2 q.1 (al q.1))).filter (!·.1.name.internal)).map
+    ((m.funcs.zipIdx.map fun q => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1))).filter (!·.1.name.internal)).map
       (fun x => ({ name := x.1.name.name, func := true, size := (x.2.map dirSize).sum } : Link.SymDef)) ++
     ((uDefined m).filter (!·.1.name.internal)).map
       (fun x => ({ name := x.1.name.name, func := false, size := x.1.size } : Link.SymDef)) := by
@@ -395,7 +397,7 @@ theorem comp_def_func' (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.f
   rw [comp_defs h]
   obtain ⟨i, hfi⟩ := mem_zipIdx_of hf
   exact ⟨_, List.mem_append_left _ (List.mem_map_of_mem (List.mem_filter.mpr
-    ⟨List.mem_map_of_mem (f := fun q : Mx.Func × Nat => (q.1, emitFunc o q.2 q.1 (al q.1))) hfi, by simp [hi]⟩)),
+    ⟨List.mem_map_of_mem (f := fun q : Mx.Func × Nat => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1))) hfi, by simp [hi]⟩)),
     rfl, rfl⟩
 
 theorem comp_def_func (h : emit o m al = .ok obj) {f : Mx.Func} (hf : f ∈ m.funcs) (hi : f.name.internal = false) :
@@ -435,7 +437,7 @@ theorem comp_defs_names (h : emit o m al = .ok obj) :
   refine List.Sublist.append ?_ ?_
   · have := filter_map_sublist (fun x : Mx.Func × Code => !x.1.name.internal) (fun x => x.1.name.name)
       (fun x => symLabel o x.1.name) (fun x hx => by simp only [Bool.not_eq_true'] at hx; simp [symLabel, hx])
-      (m.funcs.zipIdx.map fun q => (q.1, emitFunc o q.2 q.1 (al q.1)))
+      (m.funcs.zipIdx.map fun q => (q.1, emitFunc o (funcNames m) q.2 q.1 (al q.1)))
     rw [List.map_map] at this
     exact this
   · exact filter_map_sublist _ _ _ (fun x hx => by simp only [Bool.not_eq_true'] at hx; simp [symLabel, hx]) _
@@ -586,6 +588,7 @@ theorem encTag_inj {t t' : String} (h : encTag t = encTag t') : t = t' := by
 
 theorem LocalLbl.tail_us (x : LocalLbl) : '_' ∉ x.tail := by
   cases x <;> simp only [LocalLbl.tail]
+  · decide
   · exact Nat.underscore_not_in_toDigits
   · simp only [List.mem_cons, not_or]; exact ⟨by decide, Nat.underscore_not_in_toDigits⟩
   · decide
@@ -704,7 +707,7 @@ end cross
 section setting
 open LeanCFrontend VerifiedCC.Proof.Iface
 open VerifiedCC.IR hiding Label
-open VerifiedCC.Proof.Lower (srcL lower_ok)
+open VerifiedCC.Proof.Lower (srcL Profiles lower_ok)
 
 /-- The allocated selected linearisation of a lowered unit, as emitted. -/
 abbrev mOf (U : Lc.Unit) : Mx.Unit := prepare (select (middle U))
@@ -1019,7 +1022,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   unfold C.Linked.resolve at hblk
   have hPu : (srcL (units.map (·.2))).units[i]? = some P := hP
   rw [hPu] at hblk
-  obtain ⟨l, hl, hsl⟩ : ∃ l, C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (·.2))).syms := by
+  obtain ⟨l, hl, hsl⟩ : ∃ l, C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (fun u : Opts × Ast.Program => u.2))).syms := by
     cases hdl : C.declLinkage P s with
     | none => simp [hdl, C.Linked.strBlock, hstr] at hblk
     | some l =>

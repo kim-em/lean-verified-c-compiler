@@ -36,7 +36,7 @@ Owner: lane A.
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf lower_ok unit_decls unit_funcs srcL bind_ok
+open VerifiedCC.Proof.Lower (Pw forall₂_of_mapM pw_getElem? FuncsOf lower_ok unit_decls unit_funcs srcL Profiles bind_ok
   liftOpt_ok func_inv)
 
 /-! ### Lists -/
@@ -323,6 +323,7 @@ def stySl : Frontend.Slice.Ty → Sty
   | .int k => Proof.Lower.sty (.int k)
   | .ptr _ => .ptr
   | .comp _ => .ptr
+  | .void => .ptr
 
 theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by

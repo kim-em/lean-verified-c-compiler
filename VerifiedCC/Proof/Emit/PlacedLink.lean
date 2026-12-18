@@ -122,25 +122,25 @@ theorem lower_ofCode : ∀ (pos : Nat) (c : Code), (EItem.lower pos (EItem.ofCod
 theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) {fi : Nat} {f : Mx.Func}
     (hf : u.funcs[fi]? = some f) :
     ∃ s ∈ (emitUnit o u alloc).sections, s.kind = .text ∧ s.start = startLabel o .text ∧
-      ∃ pre post, s.dirs = ⟨.label (startLabel o .text), 0⟩ :: pre ++ sized (emitFunc o fi f (alloc f)) ++ post := by
-  let codes := u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o x.2 x.1 (alloc x.1))
-  have hmem : (f, emitFunc o fi f (alloc f)) ∈ codes := by
+      ∃ pre post, s.dirs = ⟨.label (startLabel o .text), 0⟩ :: pre ++ sized (emitFunc o (funcNames u) fi f (alloc f)) ++ post := by
+  let codes := u.funcs.zipIdx.map fun (x : Mx.Func × Nat) => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))
+  have hmem : (f, emitFunc o (funcNames u) fi f (alloc f)) ∈ codes := by
     refine List.mem_map.mpr ⟨(f, fi), ?_, rfl⟩
     rw [List.mem_zipIdx_iff_getElem?]; simpa using hf
   obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem
   let text : List EItem := codes.flatMap fun (x : Mx.Func × Code) => EItem.ofCode x.2
   have htext : text = EItem.ofCode (A.flatMap fun (x : Mx.Func × Code) => x.2) ++
-      EItem.ofCode (emitFunc o fi f (alloc f)) ++ EItem.ofCode (B.flatMap fun (x : Mx.Func × Code) => x.2) := by
+      EItem.ofCode (emitFunc o (funcNames u) fi f (alloc f)) ++ EItem.ofCode (B.flatMap fun (x : Mx.Func × Code) => x.2) := by
     simp only [text, hAB, List.flatMap_append, List.flatMap_cons, EItem.ofCode, List.map_append, List.map_flatMap,
       List.append_assoc]
   have hne : text ≠ [] := by
-    rw [htext]; unfold emitFunc; simp [EItem.ofCode]
+    rw [htext]; unfold emitFunc entryLabels; simp [EItem.ofCode]
   have hdirs : (EItem.lower 0 (.dir (.label (startLabel o .text)) :: text)).2 =
       ⟨.label (startLabel o .text), 0⟩ :: sized (A.flatMap fun (x : Mx.Func × Code) => x.2) ++
-        sized (emitFunc o fi f (alloc f)) ++ sized (B.flatMap fun (x : Mx.Func × Code) => x.2) := by
+        sized (emitFunc o (funcNames u) fi f (alloc f)) ++ sized (B.flatMap fun (x : Mx.Func × Code) => x.2) := by
     rw [show (EItem.dir (.label (startLabel o .text)) :: text) =
       EItem.ofCode ([.label (startLabel o .text)] ++ (A.flatMap fun (x : Mx.Func × Code) => x.2) ++
-        emitFunc o fi f (alloc f) ++ (B.flatMap fun (x : Mx.Func × Code) => x.2)) by
+        emitFunc o (funcNames u) fi f (alloc f) ++ (B.flatMap fun (x : Mx.Func × Code) => x.2)) by
       rw [htext]; simp [EItem.ofCode]]
     rw [lower_ofCode]
     simp [sized, dirSize]
@@ -186,7 +186,7 @@ theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {fi : Nat} {f : Mx.Func} (hf : u.funcs[fi]? = some f) :
     ∃ p ∈ L.pieces, p.foreign = false ∧ p.kind = .text ∧ ∃ pre post,
-      p.dirs = ⟨.label (startLabel o .text), 0⟩ :: pre ++ sized (emitFunc o fi f (alloc f)) ++ post := by
+      p.dirs = ⟨.label (startLabel o .text), 0⟩ :: pre ++ sized (emitFunc o (funcNames u) fi f (alloc f)) ++ post := by
   obtain ⟨s, hs, hk, -, pre, post, hd⟩ := section_of_func o u alloc hf
   have hsec : obj.sections = (emitUnit o u alloc).sections := (emit_ok_eq hobj).2.1
   rw [← hsec] at hs
@@ -253,7 +253,7 @@ in the `.text` piece `p` of its unit, `j` directives into the executable
 def FuncAt (L : Link.Linked) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (u fi j : Nat) : Prop :=
   ∃ (un : Mx.Unit) (f : Mx.Func) (p : Link.Piece) (pre post X Y : List Link.SDir),
     ms[u]? = some un ∧ un.funcs[fi]? = some f ∧ p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧
-    p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (al f)) ++ post ∧
+    p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) ++ post ∧
     L.exe.program = X ++ p.dirs ++ Y ∧
     (∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k))) ∧
     j = X.length + (1 + pre.length)
@@ -275,13 +275,13 @@ noncomputable def placementOf (L : Link.Linked) (os : List Opts) (ms : List Mx.U
   entry := entryOf L os ms al
   body u fi l k := match funcOf ms u fi with
     | some f => match f.block l with
-      | some b => entryOf L os ms al u fi + instrOff (optsOf os u) fi f (al f) l b k
+      | some b => entryOf L os ms al u fi + instrOff (optsOf os u) (fnsOf ms u) fi f (al f) l b k
       | none => 0
     | none => 0
   cont u fi l k := match funcOf ms u fi with
     | some f => match f.block l with
-      | some b => entryOf L os ms al u fi + instrOff (optsOf os u) fi f (al f) l b k +
-          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) fi f (al f)) i).length).getD 0
+      | some b => entryOf L os ms al u fi + instrOff (optsOf os u) (fnsOf ms u) fi f (al f) l b k +
+          ((b.body[k]?).map fun i => (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) i).length).getD 0
       | none => 0
     | none => 0
 
@@ -322,7 +322,7 @@ theorem funcAt_exists {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
   have hlab : startLabel (optsOf os u) .text ∈ p.labels := by
     rw [piece_labels, hd, List.cons_append, List.cons_append, dirLabels_label]; simp
   obtain ⟨X, Y, hXY, haddr⟩ := exe_split hwf hp hlab
-  exact ⟨_, un, f, p, pre, post, X, Y, hu, hf, hp, hpf, hpk, hd, hXY, haddr, rfl⟩
+  exact ⟨_, un, f, p, pre, post, X, Y, hu, hf, hp, hpf, hpk, by rw [fnsOf_of hu]; exact hd, hXY, haddr, rfl⟩
 
 /-! ## `Placed`, field by field -/
 
@@ -340,7 +340,7 @@ noncomputable abbrev ctxL (os : List Opts) (ms : List Mx.Unit) (objs : List Obj)
 theorem funcAt_of {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
     ∃ (p : Link.Piece) (pre post X Y : List Link.SDir), p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧
-      p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) fi f (al f)) ++ post ∧
+      p.dirs = ⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) ++ post ∧
       L.exe.program = X ++ p.dirs ++ Y ∧
       (∀ k, k ≤ p.dirs.length → L.exe.addrOf (X.length + k) = Int64.ofNat (p.base + sizeOf (p.dirs.take k))) ∧
       j = X.length + (1 + pre.length) := by
@@ -358,26 +358,26 @@ theorem getElem?_mid {α : Type _} (X P C Q Y : List α) {m : Nat} (hm : m < C.l
 /-- `Placed.func` from `FuncAt`. -/
 theorem placedAt_of_funcAt {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
-    PlacedAt (L.toImage st) j (sized (emitFunc (optsOf os u) fi f (al f))) := by
+    PlacedAt (L.toImage st) j (sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f))) := by
   obtain ⟨p, pre, post, X, Y, -, -, -, hd, hXY, -, rfl⟩ := funcAt_of h hu hf
   intro m hm
   show L.exe.program[_]? = _
   rw [hXY, hd, List.cons_append]
   have := getElem?_mid X (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre)
-    (sized (emitFunc (optsOf os u) fi f (al f))) post Y hm
+    (sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f))) post Y hm
   simp only [List.length_cons, List.cons_append] at this
   rw [← this]; congr 1; omega
 
 theorem placed_body {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (k : Nat)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b) :
-    (placementOf L os ms al).body u fi l k = (placementOf L os ms al).entry u fi + instrOff (optsOf os u) fi f (al f) l b k := by
+    (placementOf L os ms al).body u fi l k = (placementOf L os ms al).entry u fi + instrOff (optsOf os u) (fnsOf ms u) fi f (al f) l b k := by
   simp only [placementOf, funcOf_eq hu hf, hb]
 
 theorem placed_cont {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat}
     {i : Mx.Instr} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (hb : f.block l = some b)
     (hi : b.body[k]? = some i) :
     (placementOf L os ms al).cont u fi l k = (placementOf L os ms al).body u fi l k +
-      (callPre (sctxOf (optsOf os u) fi f (al f)) i).length := by
+      (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) i).length := by
   simp only [placementOf, funcOf_eq hu hf, hb, hi, Option.map_some, Option.getD_some]
 
 theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) :
@@ -440,13 +440,46 @@ theorem funcAt_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
     L.addr (symLabel (optsOf os u) f.name) = some (L.exe.addrOf j) := by
   obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
-  have hcode : sized (emitFunc (optsOf os u) fi f (al f)) =
-      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: sized ((emitFunc (optsOf os u) fi f (al f)).drop 1) := by
-    unfold emitFunc; simp [sized, dirSize]
+  have hk : 1 + pre.length ≤ p.dirs.length := by rw [hd]; simp; omega
+  by_cases ha : hasAlias (optsOf os u) f.name = true
+  · have hcode : sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) =
+        ⟨.label (aliasLabel (optsOf os u) fi), 0⟩ :: ⟨.label (symLabel (optsOf os u) f.name), 0⟩ ::
+          sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 2) := by
+      unfold emitFunc entryLabels aliasCode; simp [sized, dirSize, ha]
+    have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++
+        [⟨.label (aliasLabel (optsOf os u) fi), 0⟩]) ++ ⟨.label (symLabel (optsOf os u) f.name), 0⟩ ::
+          (sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 2) ++ post) := by
+      rw [hd, hcode]; simp
+    rw [label_addr hwf hp hd', haddr (1 + pre.length) hk, hd']
+    congr 3
+    rw [List.take_append_of_le_length (by simp; omega), show 1 + pre.length = pre.length + 1 by omega,
+      List.cons_append, List.take_succ_cons, List.take_append_of_le_length (Nat.le_refl _), List.take_length]
+    simp [sizeOf_append, sizeOf_cons, sizeOf]
+  · have hcode : sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) =
+        ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) := by
+      unfold emitFunc entryLabels aliasCode; simp [sized, dirSize, ha]
+    have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
+        ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: (sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) ++ post) := by
+      rw [hd, hcode]; simp
+    rw [label_addr hwf hp hd', haddr (1 + pre.length) hk, hd']
+    congr 3
+    rw [List.take_append_of_le_length (by simp; omega), List.take_of_length_le (by simp; omega)]
+
+/-- The function's alias, when it has one, in the `FuncAt` piece: at
+the function's entry. -/
+theorem funcAt_alias {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
+    {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
+    (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) (ha : hasAlias (optsOf os u) f.name = true) :
+    L.addr (aliasLabel (optsOf os u) fi) = some (L.exe.addrOf j) := by
+  obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
+  have hk : 1 + pre.length ≤ p.dirs.length := by rw [hd]; simp; omega
+  have hcode : sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)) =
+      ⟨.label (aliasLabel (optsOf os u) fi), 0⟩ :: sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) := by
+    unfold emitFunc entryLabels aliasCode; simp [sized, dirSize, ha]
   have hd' : p.dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
-      ⟨.label (symLabel (optsOf os u) f.name), 0⟩ :: (sized ((emitFunc (optsOf os u) fi f (al f)).drop 1) ++ post) := by
+      ⟨.label (aliasLabel (optsOf os u) fi), 0⟩ :: (sized ((emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)).drop 1) ++ post) := by
     rw [hd, hcode]; simp
-  rw [label_addr hwf hp hd', haddr (1 + pre.length) (by rw [hd']; simp; omega), hd']
+  rw [label_addr hwf hp hd', haddr (1 + pre.length) hk, hd']
   congr 3
   rw [List.take_append_of_le_length (by simp; omega), List.take_of_length_le (by simp; omega)]
 
@@ -510,11 +543,12 @@ def FramesPlaced (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (fn : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some fn →
     E.FL.frame (IR.Cfg.symOfRef u fn.name) = some (frameOf fn (E.al fn))
 
-/-- Each function's label is at its entry (`Image.addr` is Kraken's label
+/-- Each function's label, and its alias if it has one, is at its entry (`Image.addr` is Kraken's label
 resolution, `Image.exe.labels.label?`). -/
 def FuncLabels (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (fn : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some fn →
-    E.I.base.addr (symLabel (E.opts u) fn.name) = some (E.addr (E.pl.entry u fi))
+    E.I.base.addr (symLabel (E.opts u) fn.name) = some (E.addr (E.pl.entry u fi)) ∧
+    (hasAlias (E.opts u) fn.name = true → E.I.base.addr (aliasLabel (E.opts u) fi) = some (E.addr (E.pl.entry u fi)))
 
 theorem frame_of_label {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
@@ -571,9 +605,13 @@ theorem funcLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     FuncLabels (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi fn hu hf
   have h := entryOf_spec (funcAt_exists he hl hb hL hwf hcover hu hf)
-  show L.exe.labels.label? _ = some (L.exe.addrOf _)
-  rw [L.addr_eq]
-  exact funcAt_label hwf h hu hf
+  refine ⟨?_, fun ha => ?_⟩
+  · show L.exe.labels.label? _ = some (L.exe.addrOf _)
+    rw [L.addr_eq]
+    exact funcAt_label hwf h hu hf
+  · show L.exe.labels.label? _ = some (L.exe.addrOf _)
+    rw [L.addr_eq]
+    exact funcAt_alias hwf h hu hf ha
 
 /-! ## Block labels -/
 
@@ -585,25 +623,25 @@ theorem split_at {α : Type _} (A : List α) (x : α) (B : List α) :
 
 /-- Block `l`'s label is the directive just before its first body
 position. -/
-theorem emitFunc_label (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
+theorem emitFunc_label (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
     (hb : f.block l = some b) :
-    ∃ n, instrOff o fi f a l b 0 = n + 1 ∧
-      emitFunc o fi f a = (emitFunc o fi f a).take n ++ .label (blockLabel o fi l) :: (emitFunc o fi f a).drop (n + 1) ∧
-      ((emitFunc o fi f a).take n).length = n := by
+    ∃ n, instrOff o fns fi f a l b 0 = n + 1 ∧
+      emitFunc o fns fi f a = (emitFunc o fns fi f a).take n ++ .label (blockLabel o fi l) :: (emitFunc o fns fi f a).drop (n + 1) ∧
+      ((emitFunc o fns fi f a).take n).length = n := by
   obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
-  have hcode : emitFunc o fi f a =
-      (headCode o fi f a ++ blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks)) ++
-        Kraken.Directive.label (blockLabel o fi l) :: (b.body.flatMap (sctxOf o fi f a).instr ++
-          ((sctxOf o fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
-          (blocksCode (sctxOf o fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++
-            trampsCode (sctxOf o fi f a) 0 f.blocks ++ [.label (endLabel o fi)])) := by
+  have hcode : emitFunc o fns fi f a =
+      (headCode o fns fi f a ++ blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks)) ++
+        Kraken.Directive.label (blockLabel o fi l) :: (b.body.flatMap (sctxOf o fns fi f a).instr ++
+          ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
+          (blocksCode (sctxOf o fns fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++
+            trampsCode (sctxOf o fns fi f a) 0 f.blocks ++ [.label (endLabel o fi)])) := by
     rw [emitFunc_eq]
     conv => lhs; rw [hp]
     rw [blocksCode_append]
     simp only [blocksCode, blockCode, headCode, List.append_assoc, Nat.zero_add, List.cons_append,
       List.singleton_append]
     rw [← hp]; rfl
-  refine ⟨(headCode o fi f a ++ blocksCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks)).length, ?_, ?_, ?_⟩
+  refine ⟨(headCode o fns fi f a ++ blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks)).length, ?_, ?_, ?_⟩
   · simp [instrOff]
   · rw [hcode]; exact split_at _ _ _
   · rw [hcode, List.take_left]
@@ -637,8 +675,8 @@ theorem labelsPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
   show L.exe.labels.label? (blockLabel (optsOf os u) fi l) = some (L.exe.addrOf ((placementOf L os ms al).body u fi l 0))
   rw [L.addr_eq, placed_body 0 hu' hf hbl]
   show _ = some (L.exe.addrOf (entryOf L os ms al u fi + _))
-  generalize hc : emitFunc (optsOf os u) fi f (al f) = code at hd
-  obtain ⟨n, hn, hsplit, hlen⟩ := emitFunc_label (optsOf os u) fi f (al f) hbl
+  generalize hc : emitFunc (optsOf os u) (fnsOf ms u) fi f (al f) = code at hd
+  obtain ⟨n, hn, hsplit, hlen⟩ := emitFunc_label (optsOf os u) (fnsOf ms u) fi f (al f) hbl
   rw [hc] at hsplit hlen
   rw [hn]
   generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized (code.take n) : List Link.SDir) = D
@@ -706,9 +744,10 @@ theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c
 theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
   cases i with
   | call f args ret =>
-    exact ((allI_argMoves _ _).append (AllI.one _)).append (allI_callRet _ _)
+    exact ((allI_argMoves _ _).append ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
   | callInd g args ret =>
-    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append (AllI.one _)).append (allI_callRet _ _)
+    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append ((AllI.one _).append (AllI.one _))).append
+      (allI_callRet _ _)
   | div sg w q r x y =>
     rw [div_code]
     exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append
@@ -759,10 +798,16 @@ theorem ilCode_blocksCode (c : SCtx) : ∀ (n : Nat) (bs : List (IR.Label × Mx.
       ht.2.append ih.2⟩
 
 /-- **Every directive of a function's code is an instruction or a label.** -/
-theorem ilCode_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : ILCode (emitFunc o fi f a) := by
+theorem ilCode_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : ILCode (emitFunc o fns fi f a) := by
   rw [emitFunc_eq]
-  have hb := ilCode_blocksCode (sctxOf o fi f a) 0 f.blocks
-  exact (((((ILCode.label _).append (.ofAllI (allI_prologue _ _))).append (.ofAllI (allI_jumpTo _))).append
+  have hb := ilCode_blocksCode (sctxOf o fns fi f a) 0 f.blocks
+  have he : ILCode (entryLabels o fi f) := by
+    unfold entryLabels aliasCode
+    refine ILCode.append ?_ (ILCode.label _)
+    split
+    · exact ILCode.label _
+    · exact fun _ h => nomatch h
+  exact ((((he.append (.ofAllI (allI_prologue _ _))).append (.ofAllI (allI_jumpTo _))).append
     hb.1).append hb.2).append (ILCode.label _)
 
 /-! ## Our instructions in the image -/
@@ -815,19 +860,19 @@ theorem text_hull {L : Link.Linked} (h : L.wfErrors = []) {p : Link.Piece} (hp :
 the next one, inside its piece. -/
 theorem funcAt_dir {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} {u fi j : Nat} {un : Mx.Unit}
     {f : Mx.Func} (h : FuncAt L os ms al u fi j) (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {m : Nat}
-    {c : Link.SDir} (hc : (sized (emitFunc (optsOf os u) fi f (al f)))[m]? = some c) :
+    {c : Link.SDir} (hc : (sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f)))[m]? = some c) :
     ∃ (p : Link.Piece) (a : Nat), p ∈ L.pieces ∧ p.foreign = false ∧ p.kind = .text ∧ c ∈ p.dirs ∧
       L.exe.program[j + m]? = some c ∧ L.exe.addrOf (j + m) = Int64.ofNat a ∧
       L.exe.addrOf (j + m + 1) = Int64.ofNat (a + c.size) ∧ p.base ≤ a ∧ a + c.size ≤ p.hi := by
   obtain ⟨p, pre, post, X, Y, hp, hpf, hpk, hd, hXY, haddr, rfl⟩ := funcAt_of h hu hf
-  have hm : m < (sized (emitFunc (optsOf os u) fi f (al f))).length := by
-    rcases Nat.lt_or_ge m (sized (emitFunc (optsOf os u) fi f (al f))).length with h' | h'
+  have hm : m < (sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f))).length := by
+    rcases Nat.lt_or_ge m (sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f))).length with h' | h'
     · exact h'
     · rw [List.getElem?_eq_none h'] at hc; cases hc
   have hpt : p.dirs[1 + pre.length + m]? = some c := by
     rw [hd, List.cons_append, List.cons_append]
     have := getElem?_mid [] (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre)
-      (sized (emitFunc (optsOf os u) fi f (al f))) post [] hm
+      (sized (emitFunc (optsOf os u) (fnsOf ms u) fi f (al f))) post [] hm
     simp only [List.nil_append, List.append_nil, List.length_cons, List.cons_append, List.length_nil,
       Nat.zero_add] at this
     rw [show 1 + pre.length + m = pre.length + 1 + m by omega, this, hc]
@@ -984,7 +1029,7 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     let E := ctxOf os ms al objs L st F (placementOf L os ms al)
     ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
-      ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) fi f (E.al f)))[m]? = some c →
+      ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))[m]? = some c →
         ∀ i, c.directive = .instr i →
         InstrAt E.I.base (E.pl.entry u fi + m) i ∧
         (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
@@ -1052,7 +1097,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   kinds u un fi f hu hf m c hc := by
     rw [sized_getElem?] at hc
     obtain ⟨d, hd, rfl⟩ := Option.map_eq_some_iff.mp hc
-    rcases ilCode_emitFunc _ fi f _ d (List.mem_of_getElem? hd) with ⟨i, rfl⟩ | ⟨l, rfl⟩
+    rcases ilCode_emitFunc _ _ fi f _ d (List.mem_of_getElem? hd) with ⟨i, rfl⟩ | ⟨l, rfl⟩
     · exact .inl ⟨i, rfl⟩
     · exact .inr rfl
   body u un fi f l b k hu hf hb' := placed_body k hu hf hb'
@@ -1106,7 +1151,7 @@ theorem trampsCode_append (c : SCtx) : ∀ (n : Nat) (xs ys : List (IR.Label × 
 theorem funcAt_inner_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit} (hwf : L.wfErrors = [])
     {u fi j : Nat} {un : Mx.Unit} {f : Mx.Func} (h : FuncAt L os ms al u fi j)
     (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) {A C : Code} {lbl : Kraken.Label}
-    (hsplit : emitFunc (optsOf os u) fi f (al f) = A ++ .label lbl :: C) :
+    (hsplit : emitFunc (optsOf os u) (fnsOf ms u) fi f (al f) = A ++ .label lbl :: C) :
     L.addr lbl = some (L.exe.addrOf (j + (A.length + 1))) := by
   obtain ⟨p, pre, post, X, Y, hp, -, -, hd, hXY, haddr, hj⟩ := funcAt_of h hu hf
   generalize hD : (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++ sized A : List Link.SDir) = D
@@ -1118,16 +1163,16 @@ theorem funcAt_inner_label {L : Link.Linked} {os : List Opts} {ms : List Mx.Unit
   simp [sizeOf]
 
 /-- The trampoline of edge `i` of a `br`: inside the function's code. -/
-theorem emitFunc_tramp (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
+theorem emitFunc_tramp (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
     (hb : f.block l = some b) {w : Bits} {cc : Mx.Cond} {x : Mx.VReg} {y : Mx.Opnd} {t fl : Mx.Edge}
     (ht : b.term = .br w cc x y t fl) {i : Nat} {e : Mx.Edge} (hie : i = 0 ∧ e = t ∨ i = 1 ∧ e = fl)
     (hne : e.args.isEmpty = false) :
-    ∃ A B, emitFunc o fi f a =
-      A ++ .label (trampLabel o fi (2 * (blocksBefore l f.blocks).length + i)) :: ((sctxOf o fi f a).edge e ++ B) := by
+    ∃ A B, emitFunc o fns fi f a =
+      A ++ .label (trampLabel o fi (2 * (blocksBefore l f.blocks).length + i)) :: ((sctxOf o fns fi f a).edge e ++ B) := by
   obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
-  have htr : trampsCode (sctxOf o fi f a) 0 f.blocks = trampsCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks) ++
-      ((sctxOf o fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).2 ++
-      trampsCode (sctxOf o fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest := by
+  have htr : trampsCode (sctxOf o fns fi f a) 0 f.blocks = trampsCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks) ++
+      ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).2 ++
+      trampsCode (sctxOf o fns fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest := by
     conv => lhs; rw [hp]
     rw [trampsCode_append]
     simp only [trampsCode, Nat.zero_add, List.append_assoc]
@@ -1136,25 +1181,25 @@ theorem emitFunc_tramp (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) {l :
   simp only [SCtx.term]
   rcases hie with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · simp only [hne, Bool.false_eq_true, ite_false, Nat.add_zero]
-    exact ⟨[.label (symLabel o f.name)] ++ prologue (sctxOf o fi f a).toFCtx f.params ++
-      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fi f a) 0 f.blocks ++
-      trampsCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks), _, by simp only [List.append_assoc, List.cons_append]; rfl⟩
+    exact ⟨entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params ++
+      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fns fi f a) 0 f.blocks ++
+      trampsCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks), _, by simp only [List.append_assoc, List.cons_append]; rfl⟩
   · simp only [hne, Bool.false_eq_true, ite_false]
-    exact ⟨[.label (symLabel o f.name)] ++ prologue (sctxOf o fi f a).toFCtx f.params ++
-      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fi f a) 0 f.blocks ++
-      trampsCode (sctxOf o fi f a) 0 (blocksBefore l f.blocks) ++
-      (if t.args.isEmpty then [] else .label (trampLabel o fi n) :: (sctxOf o fi f a).edge t), _,
+    exact ⟨entryLabels o fi f ++ prologue (sctxOf o fns fi f a).toFCtx f.params ++
+      jumpTo (blockLabel o fi f.entry) ++ blocksCode (sctxOf o fns fi f a) 0 f.blocks ++
+      trampsCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks) ++
+      (if t.args.isEmpty then [] else .label (trampLabel o fi n) :: (sctxOf o fns fi f a).edge t), _,
       by simp only [List.append_assoc, List.cons_append]; rfl⟩
 
 /-- **Code inside a placed function is placed and runnable.** -/
 theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : Mx.Func}
     (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f) {A C B : Code}
-    (hsplit : emitFunc (E.opts u) fi f (E.al f) = A ++ C ++ B) :
+    (hsplit : emitFunc (E.opts u) (E.fns u) fi f (E.al f) = A ++ C ++ B) :
     PlacedAt E.I.base (E.pl.entry u fi + A.length) (sized C) ∧
       ∀ ctl, EnvForeign E.I ctl → ORunnable E.I ctl (E.pl.entry u fi + A.length) (sized C) := by
   have hpl := hP.func u un fi f hu hf
   have hidx : ∀ m, m < (sized C).length →
-      (sized (emitFunc (E.opts u) fi f (E.al f)))[A.length + m]? = (sized C)[m]? := by
+      (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))[A.length + m]? = (sized C)[m]? := by
     intro m hm
     rw [hsplit, sized_append, sized_append, List.getElem?_append_left (by simp [sized_length] at hm ⊢; omega),
       List.getElem?_append_right (by simp [sized_length]), sized_length, Nat.add_sub_cancel_left]
@@ -1182,12 +1227,12 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
   intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
   have hP := placed_link he hl hb hL hld hg hcov hS hal
   have hu' : ms[u]? = some un := hu
-  obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) fi f (al f) hbl ht hie hne
+  obtain ⟨A, B, hsplit⟩ := emitFunc_tramp (optsOf os u) (fnsOf ms u) fi f (al f) hbl ht hie hne
   have h := entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu' hf)
   have hlab := funcAt_inner_label hld.link.wf h hu' hf hsplit
-  have hsplit' : emitFunc (optsOf os u) fi f (al f) =
+  have hsplit' : emitFunc (optsOf os u) (fnsOf ms u) fi f (al f) =
       (A ++ [.label (trampLabel (optsOf os u) fi (2 * (blocksBefore l f.blocks).length + i))]) ++
-        (sctxOf (optsOf os u) fi f (al f)).edge e ++ B := by
+        (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)).edge e ++ B := by
     rw [hsplit]; simp
   obtain ⟨hpl, hrun⟩ := placed_sub hP hu hf hsplit'
   simp only [List.length_append, List.length_singleton] at hpl hrun

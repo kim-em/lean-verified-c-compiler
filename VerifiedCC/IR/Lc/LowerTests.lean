@@ -487,8 +487,13 @@ def retInner (p : Ast.Program) : Ast.Program :=
 def cSyms (p : Ast.Program) : List (String × Bool) :=
   (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
 
+/-- The fixtures the driver's frontend profile refuses whose tree, elaborated
+without it, is in the slice. -/
+def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
+
 /-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one; an exception fails the build. -/
+reject every rejected one but `profileOnly`'s; an exception fails the
+build. -/
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
@@ -507,6 +512,15 @@ def checkSlice : IO PUnit := do
       -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
       -- so the elaborated program is in the slice).
       if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
+      -- Nor one the driver's frontend profile refuses during elaboration,
+      -- before the slice check, whose unprofiled tree is in the slice
+      -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
+      -- `__atomic_is_lock_free` is in the slice once elaborated, and so
+      -- is atomic-struct.c's tree, whose one `_Atomic` is an unused
+      -- external declaration that the slice check does not see). The
+      -- other profile fixtures that reach `parse` (no `#include`) and
+      -- elaborate are still checked to be rejected.
+      if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.
@@ -748,6 +762,9 @@ are rejected. -/
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- A `void *` source is converted to `const void *`, and accepted.
+#guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
+  (·.startsWith "copy") = ["copy 1"]
 -- Its value (of type `void *`) is admitted only where it is discarded: as
 -- a statement, the third clause of a `for`, the operand of a cast to
 -- `void`, or the left operand of a comma. A use of it is rejected.
@@ -757,12 +774,14 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
   ["slice.expr"]
-#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
-  ["slice.conv", "slice.expr"]
--- A comma of type `void *` (its right operand is the copy) is outside the
--- slice's types.
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" = ["slice.expr"]
+-- A comma whose right operand is the copy, its value compared here.
 #guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
-  ["slice.type", "slice.type"]
+  ["slice.expr"]
+-- Also when the comma's own value is discarded (C17 6.8.3p2): the rule is on the copy's
+-- immediate position (`Slice.checkExpr` passes `discarded` to a comma's
+-- left operand only).
+#guard rejections "void f(char *p, char *q) { (0, __builtin_memcpy(p, q, 4)); }" = ["slice.expr"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",

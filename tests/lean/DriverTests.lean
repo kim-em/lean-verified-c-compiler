@@ -12,6 +12,7 @@ import Driver.UnitRecord
 import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
+import Lean.Data.Json
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -154,9 +155,9 @@ private def feOk (args : List String) : Bool :=
 -- The dialect messages list C99, which the frontend takes: `-ansi`'s, and
 -- that of a dialect the frontend lacks reaching `frontendOptions` directly
 -- (a record's), past the command-line parser.
-#guard ((msg ["-ansi", "x.c"]).splitOn "the C99, C11, C17 and C23 dialects").length == 2
+#guard ((msg ["-ansi", "x.c"]).splitOn "the C99, C11, C17 and C18 dialects").length == 2
 #guard ((ok ["x.c"]).map fun o => match frontendOptions { o with std := some "c89" } with
-  | .error e => e == "lean-cc: '-std=c89' is not supported with C input by lean-c-frontend (it accepts c99, c11, c17, c23 and their gnu forms)"
+  | .error e => e == "lean-cc: '-std=c89' is not supported with C input: lean-cc implements the C99 and C17 editions of C (the C99, C11, C17 and C18 dialects and their GNU forms)"
   | .ok _ => false) == some true
 #guard frontendFeatureMacros.contains "__lean_cfront_has_builtin___builtin_expect"
 #guard !feOk ["-D__has_builtin(x)=0", "x.c"]
@@ -176,7 +177,7 @@ asks of its placement (`ImageCheck.placements`). -/
 `.data` object. -/
 def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
-  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base } p with
+  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
     | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
     | .error _ => none
   | .error _ => none
@@ -214,7 +215,7 @@ driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 the file name `path` (`CUnit.tagOf`). -/
 def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base p).toOption
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base 0 p).toOption
   | .error _ => none
 
 /-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
@@ -250,7 +251,7 @@ theorem unique_tag : True := by
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
-    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base p with
+    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base 0 p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
@@ -445,7 +446,7 @@ def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) 
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p =>
     let i := VerifiedCC.Compile.sourceCheck p
-    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base p
+    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base 0 p
     some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
       c.toBool, (match c with | .error e => e | .ok _ => ""))
   | .error _ => none
@@ -535,47 +536,48 @@ theorem init_lengths_linear : True := by
 name (`stagedLinkProblem`), with `maps` a directory: a map named by a
 directory or with `%`, the linker's dependency file and
 `--force-exe-suffix` are refused; a map named by a file, or written to
-standard output, is not. -/
-def stagedProblems : List Bool :=
+standard output, is not, nor one a later map supersedes. -/
+def stagedProblems : List (Option Bool) :=
   [["-Wl,-Map=maps", "a.c", "-o", "app"], ["-Xlinker", "-Map", "-Xlinker", "maps", "a.c"],
    ["-Wl,-Map,%.map", "a.c"], ["-Wl,--dependency-file=app.d", "a.c", "-o", "app"],
    ["-Wl,--force-exe-suffix", "a.c"],
-   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"]].map fun args =>
+   ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"],
+   -- Superseded by a later map, which ld writes alone (#385, a5).
+   ["-Wl,-Map=maps", "-Wl,-Map=last.map", "a.c"], ["-Wl,-Map,%.map", "-Wl,-Map=last.map", "a.c"]].map fun args =>
     match ok args with
-    | some o => (stagedLinkProblem o (· == "maps")).isSome
-    | none => false
+    | some o => some (stagedLinkProblem o (· == "maps")).isSome
+    | none => none
 
 theorem staged_link_derived : True := by
-  run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
+  run_tac expectEq stagedProblems [some true, some true, some true, some true, some true, some false, some false, some false,
+    some false, some false]
   trivial
 
-/-- The writes of a staged link's plan that are compared with the final
-output (`namedWrites`, before gcc's own plan is added): the dependency
-file of `-MD -MF app` (its copy to its place) and the time report of
-`--time-report=app` are among them. -/
-def namedFor (args : List String) : Option (List String) := do
-  let o ← ok args
-  let p ← (planBuild o hostCpp "/scratch" (some ".app.lean-cc-1.tmp")).toOption
-  pure (namedWrites o p)
-
-theorem staged_writes_named : True := by
-  run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
-    ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
-    ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
+/-- `checkStagedLink` looks up only the user's effective map, never a
+superseded one or the driver's private map (#442's first and sixth
+reviews: a lookup can wait on an unavailable automount). -/
+theorem staged_link_lookup : True := by
+  run_tac do
+    let some o := ok ["-Wl,-Map=old/m.map", "-Wl,-Map=new.map", "a.c", "-Wl,-Map=/p/link.map"]
+      | throwError "the options do not parse"
+    let seen ← IO.mkRef ([] : List String)
+    checkStagedLink o (ours := some "/p/link.map") (isDir := fun v => do seen.modify (· ++ [v]); pure false)
+    expectEq (← seen.get) ["new.map"]
+    -- The private map alone: nothing is looked up.
+    let some o := ok ["a.c", "-Wl,-Map=/p/link.map"] | throwError "the options do not parse"
+    let seen ← IO.mkRef ([] : List String)
+    checkStagedLink o (ours := some "/p/link.map") (isDir := fun v => do seen.modify (· ++ [v]); pure false)
+    expectEq (← seen.get) []
   trivial
 
-/-- A scratch directory (`mktemp -d`, the user's, mode 0700), in a stable
-root (`stagingRoot`: `TMPDIR` if stable, else `/tmp`; issue #65: a test
-of the staging needs its fixtures under a stable ancestor), of the
-user's effective group and not set-group-ID (issue #65: fixtures in it
-start from the user's group, whatever `TMPDIR`'s). The tests that need
-an unstable directory make it in there. -/
+/-- A scratch directory (`freshTempDir`: the user's, mode 0700, in
+`TMPDIR` or `/tmp`), of the user's effective group and not set-group-ID
+(issue #65: fixtures in it start from the user's group, whatever
+`TMPDIR`'s). -/
 def scratchDir (tag : String) : IO String := do
-  let root ← match ← stagingRoot (← IO.getEnv "TMPDIR") with
-    | .ok r => pure r
-    | .error why => throw (IO.userError s!"no stable root for the test fixtures: {why}")
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, s!"lean-cc-{tag}.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
+  let d ← match ← freshTempDir s!"lean-cc-{tag}." with
+    | .ok d => pure d
+    | .error e => throw (IO.userError e)
   let gid := (← IO.Process.output { cmd := "id", args := #["-g"] }).stdout.trimAscii.toString
   discard <| IO.Process.output { cmd := "chgrp", args := #[gid, "--", d] }
   discard <| IO.Process.output { cmd := "chmod", args := #["g-s", "--", d] }
@@ -589,7 +591,7 @@ def leanCcEntries (dir : String) : IO (List String) := do
 independent of the output's name, reserved and private. For an output
 named by 244 bytes (a valid name, too long for a suffix), with a scratch
 directory as the staging root (PR #43's third review: the staging is in
-a stable root, not the output's directory), where an earlier staging
+`TMPDIR`, not the output's directory), where an earlier staging
 name is taken: whether the staged file's directory is a new directory of
 the root, of mode 0700, named `.lean-cc-…`; whether the staged file
 exists (created exclusively) and is empty; whether the path is shorter
@@ -621,17 +623,13 @@ theorem staging_name_short : True := by
   trivial
 
 /-- PR #43's first and third reviews: the staging's cleanup removes only
-what it made, and nothing through a replaced entry. With a scratch
+what it made. With a scratch
 directory as the staging root: (1) a staging cleaned up leaves nothing;
 (2) an intact staging directory holding an unrelated `sentinel` too: the
 cleanup removes `image` and keeps the sentinel and the directory (no
-recursive removal); (3) a staging whose directory entry is replaced by a
-symbolic link to another directory `v` holding a file `image` (and its
-own directory moved away): `ours` is false, the cleanup leaves `v/image`
-and the moved directory's image, and publishing refuses, writing no
-output; (4) a relative output directory whose name starts with a space,
+recursive removal); (3) a relative output directory whose name starts with a space,
 made exclusively (`mktemp -d`) and removed only if empty (`rmdir`): the
-image is published there; (5) a reservation that fails leaves no staging
+image is published there; (4) a reservation that fails leaves no staging
 directory. -/
 def stagingCleanup : IO (List Bool) := do
   let d ← scratchDir "clean"
@@ -644,16 +642,7 @@ def stagingCleanup : IO (List Bool) := do
     g.cleanup
     let sentinel := !(← System.FilePath.pathExists g.path) && (← System.FilePath.pathExists (g.dir ++ "/sentinel"))
     IO.FS.removeFile (g.dir ++ "/sentinel"); IO.FS.removeDir g.dir
-    let g ← stagingPath (d ++ "/app") (tmpdir := some d)
     IO.FS.createDirAll (d ++ "/v")
-    IO.FS.writeFile (d ++ "/v/image") "victim"
-    IO.FS.rename g.dir (d ++ "/moved")
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/v", g.dir] }
-    let ours ← g.ours
-    g.cleanup
-    let kept := (← System.FilePath.pathExists (d ++ "/v/image")) && (← System.FilePath.pathExists (d ++ "/moved/image"))
-    let refused ← try g.publish; pure false catch _ => pure true
-    let noOut := !(← System.FilePath.pathExists (d ++ "/app"))
     let mk ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", ".", " lean-cc-test-XXXXXX"] }
     let lead ← if mk.exitCode != 0 then pure false else do
       let made := String.ofList mk.stdout.toList.dropLast
@@ -672,112 +661,74 @@ def stagingCleanup : IO (List Bool) := do
     let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")) (tmpdir := some (d ++ "/v")); pure false
       catch _ => pure true
     let noLeft := (← leanCcEntries (d ++ "/v")).isEmpty
-    return [clean, sentinel, !ours, kept, refused, noOut, lead, failed, noLeft]
+    return [clean, sentinel, lead, failed, noLeft]
   finally
     IO.FS.removeDirAll d
 
 theorem staging_cleanup : True := by
-  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true]
   trivial
 
-/-- An entry's metadata, for the rule's cases. -/
-def ei (uid mode : Nat) : EntryInfo := { dev := 1, ino := 2, uid, gid := 1000, mode }
-
-/-- Directories kept stable for user 1000: its own, root's, sticky ones. -/
-def stableOk : List EntryInfo := [ei 1000 0o40755, ei 0 0o40755, ei 0 0o41777, ei 1000 0o41777, ei 1000 0o40700]
-
-/-- Not kept stable: another user's, group- or other-writable and not
-sticky, another user's sticky one, a symbolic link, a file. -/
-def stableBad : List EntryInfo :=
-  [ei 1001 0o40755, ei 1000 0o40775, ei 1000 0o40757, ei 1001 0o41777, ei 1000 0o120777, ei 1000 0o100644]
-
-/-- Staging directories: 0700 and 2700 private; 0750, 0701, another
-user's, a file not. -/
-def privateCases : List EntryInfo :=
-  [ei 1000 0o40700, ei 1000 0o42700, ei 1000 0o40750, ei 1000 0o40701, ei 1001 0o40700, ei 1000 0o100700]
-
-/-- PR #43's second review: a directory no other user can rename or
-remove entries of (`unstableReason`, for the effective user 1000): a
-directory of the user's or root's, not writable by group or others, or
-sticky; not another user's, not a group- or other-writable one that is
-not sticky, not a symbolic link or a file. The staging directory itself
-is the user's, mode 0700 (a set-group-ID bit allowed). `stat`'s numeric
-line (`%f` is hexadecimal), and the directories a real path passes. -/
-theorem staging_stable_rule : True := by
-  run_tac expectEq (stableOk.map (unstableReason 1000 · |>.isNone)) [true, true, true, true, true]
-  run_tac expectEq (stableBad.map (unstableReason 1000 · |>.isNone)) [false, false, false, false, false, false]
-  run_tac expectEq (privateCases.map (privateStaging 1000)) [true, true, false, false, false, false]
+/-- `stat`'s numeric line (`%f` is hexadecimal), read by `parseEntryInfo`. -/
+theorem entry_info_parse : True := by
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, gid := 1000, mode := 0o40700 })
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 Verzeichnis") none
-  run_tac expectEq (dirChain "/a/b c/d") ["/", "/a", "/a/b c", "/a/b c/d"]
-  run_tac expectEq (dirChain "/") ["/"]
   trivial
 
-/-- PR #43's second and third reviews: which directories are stable
-(`stableDir`), and the staging root (`stagingRoot`). In a scratch
-directory (the user's, 0700): `w` (0777) is not stable, `s` (1777) is,
-`p/c` (0755 under `p`, 0777) is not, `l` (a symbolic link to `w`) is
-not; the root is `TMPDIR` when it is stable (`s`, also through `ls`, a
-symbolic link to it: judged by its real path), and `/tmp` when it is
-not (`w`, `p/c`), if `/tmp` is stable. -/
-def stagingStable : IO (List Bool) := do
-  let d ← scratchDir "stable"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
-  let isOk : Except String String → Bool := fun | .ok _ => true | .error _ => false
-  try
-    for x in ["w", "s", "p", "p/c"] do IO.FS.createDirAll (d ++ "/" ++ x)
-    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s"); chmod "0777" (d ++ "/p"); chmod "0755" (d ++ "/p/c")
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/w", d ++ "/l"] }
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
-    let real := (← IO.FS.realPath d).toString
-    let tmpOk := isOk (← stableDir "/tmp")
-    let root (t : String) : IO (Option String) := do
-      match ← stagingRoot (some t) with | .ok r => pure (some r) | .error _ => pure none
-    return [!isOk (← stableDir (d ++ "/w")), isOk (← stableDir (d ++ "/s")), !isOk (← stableDir (d ++ "/p/c")),
-      !isOk (← stableDir (d ++ "/l")), (← root (d ++ "/s")) == some (real ++ "/s"),
-      !tmpOk || (← root (d ++ "/w")) == some (← IO.FS.realPath "/tmp").toString,
-      !tmpOk || (← root (d ++ "/p/c")) == some (← IO.FS.realPath "/tmp").toString,
-      (← root (d ++ "/ls")) == some (real ++ "/s")]
-  finally
-    chmod "0700" (d ++ "/w"); chmod "0700" (d ++ "/p")
-    IO.FS.removeDirAll d
-
-theorem staging_stable : True := by
-  run_tac do expectEq (← stagingStable) [true, true, true, true, true, true, true, true]
-  trivial
-
-/-- PR #43's third review (follow-up): the build's scratch directory is
-made in the stable root too (`mkTempDir`): in `TMPDIR` when it is stable
-(`s`, 1777), in `/tmp` when it is not (`w`, 0777), if `/tmp` is stable. -/
-def scratchRoot : IO (List Bool) := do
+/-- The build's scratch directory (`mkTempDir`, `freshTempDir`): a fresh
+directory of mode 0700 in the `TMPDIR` given, two calls giving two
+directories; a `TMPDIR` whose real path is no directory (one that does
+not exist, lies below a regular file, or cannot be looked up, its parent
+not searchable) is passed over for `/tmp`, as on main; in one that
+cannot be written, none is made, and the build is refused. -/
+def scratchTemp : IO (List Bool) := do
   let d ← scratchDir "scratch"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
   try
-    IO.FS.createDirAll (d ++ "/w"); IO.FS.createDirAll (d ++ "/s")
-    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s")
     let real := (← IO.FS.realPath d).toString
     let parentOf (p : String) : Option String := (System.FilePath.mk p).parent.map (·.toString)
-    let inS ← mkTempDir (tmpdir := some (d ++ "/s"))
-    let okS := parentOf inS == some (real ++ "/s")
-    IO.FS.removeDir inS
-    let tmpOk := match ← stableDir "/tmp" with | .ok _ => true | .error _ => false
-    let inW ← mkTempDir (tmpdir := some (d ++ "/w"))
-    let okW := !tmpOk || parentOf inW == some (← IO.FS.realPath "/tmp").toString
-    IO.FS.removeDir inW
-    return [okS, okW, (← System.FilePath.readDir (d ++ "/w")).isEmpty]
+    let a ← mkTempDir (tmpdir := some d)
+    let b ← mkTempDir (tmpdir := some d)
+    let mode := ((← entryInfo a).map (·.mode &&& 0o7777)).getD 0
+    let ok := a != b && parentOf ((← IO.FS.realPath a).toString) == some real && mode == 0o700
+    let fb ← mkTempDir (tmpdir := some (d ++ "/none"))
+    let fellBack := parentOf fb == some (← IO.FS.realPath "/tmp").toString && !(← System.FilePath.pathExists (d ++ "/none"))
+    IO.FS.removeDirAll fb
+    -- Below a regular file (`ENOTDIR`): no directory, so passed over too
+    -- (#378's sixth review).
+    IO.FS.writeFile (d ++ "/reg") "x"
+    let fr ← mkTempDir (tmpdir := some (d ++ "/reg/c"))
+    let fellBackReg := parentOf fr == some (← IO.FS.realPath "/tmp").toString && (← IO.FS.readFile (d ++ "/reg")) == "x"
+    IO.FS.removeDirAll fr
+    IO.FS.createDirAll (d ++ "/ro")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0500", d ++ "/ro"] }
+    -- A directory made anyway (a regression) is removed, wherever it is.
+    let madeAnyway (x : String) : IO Bool := do
+      try IO.FS.removeDirAll x catch _ => pure ()
+      pure false
+    let refused ← try madeAnyway (← mkTempDir (tmpdir := some (d ++ "/ro"))) catch _ => pure true
+    discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/ro"] }
+    -- One below a parent that cannot be searched cannot be resolved:
+    -- passed over too, as on main (#378's checkpoint before round 16).
+    IO.FS.createDirAll (d ++ "/hid/c")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
+    let fh ← try mkTempDir (tmpdir := some (d ++ "/hid/c"))
+      finally discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
+    let fellBackHid := parentOf fh == some (← IO.FS.realPath "/tmp").toString && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty
+    IO.FS.removeDirAll fh
+    return [ok, fellBack, fellBackReg, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
+      fellBackHid]
   finally
-    chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
-theorem scratch_root : True := by
-  run_tac do expectEq (← scratchRoot) [true, true, true]
+theorem scratch_temp : True := by
+  run_tac do expectEq (← scratchTemp) [true, true, true, true, true]
   trivial
 
 /-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with
-the staged file of mode 0751: (1) an output directory writable by others
-(0777) is refused before anything is staged (nothing in `d`'s staging
-root, nothing in it); (2) an output directory named through a symbolic
-link (`ls → s`, 1777) is used by its real path; (3) the checked bytes
+the staged file of mode 0751: (1) an output directory that does not
+exist is refused before anything is staged (nothing in `d`'s staging
+root); (2) an output directory named through a symbolic link (`ls → s`,
+1777) is used by its real path; (3) the checked bytes
 and mode are published, the staged file itself left in the staging (a
 copy: another inode), nothing else left in the output's directory; (4)
 fresh names taken by a symbolic link to `victim` and by a FIFO are
@@ -794,11 +745,7 @@ output has the bits a link by GNU ld there gets (0600 as created, with
 the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
-nothing is published (issue #65); (9) when `stat` cannot be run after
-the copy is written (`info` throws from then on), nothing is published
-and the private directory is left, with the copy in it: it cannot be
-identified, so it is not removed (issue #82; PR #74's first review
-removed it on its type alone). Every published mode is the linker's (`linkerMode`) for
+nothing is published (issue #65). Every published mode is the linker's (`linkerMode`) for
 a file created in the output's directory, as a probe file created there
 shows (so under the umask, or a default access control list `TMPDIR`
 passes on; PR #74's first review), unless stated. -/
@@ -824,9 +771,8 @@ def stagingPublish : IO (List Bool) := do
     pure (do match ← r.get with | n :: t => r.set t; pure n | [] => freshName, r)
   try
     let real := (← IO.FS.realPath d).toString
-    IO.FS.createDirAll (d ++ "/w"); chmod "0777" (d ++ "/w")
-    let refused ← try discard <| stagingPath (d ++ "/w/app") (tmpdir := some d); pure false catch _ => pure true
-    let one := refused && (← leanCcEntries d).isEmpty && (← System.FilePath.readDir (d ++ "/w")).isEmpty
+    let refused ← try discard <| stagingPath (d ++ "/none/app") (tmpdir := some d); pure false catch _ => pure true
+    let one := refused && (← leanCcEntries d).isEmpty
     IO.FS.createDirAll (d ++ "/s"); chmod "1777" (d ++ "/s")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
     let g ← stage (d ++ "/ls/app")
@@ -887,25 +833,12 @@ def stagingPublish : IO (List Bool) := do
       catch _ => pure true
     g.cleanup
     let eight := failed && (← ls (d ++ "/m")) == []
-    IO.FS.createDirAll (d ++ "/st")
-    let g ← stage (d ++ "/st/app")
-    let broken ← IO.mkRef false
-    let info (p : String) : IO (Option EntryInfo) := do
-      if ← broken.get then throw (IO.userError "stat: not found")
-      if p.endsWith ("/" ++ stagedName) && !p.startsWith g.dir then broken.set true; throw (IO.userError "stat: not found")
-      entryInfo p
-    let failed ← try g.publish (info := info); pure false catch _ => pure true
-    g.cleanup
-    let left ← ls (d ++ "/st")
-    let nine := failed && (← broken.get) && left.length == 1 && left.all (·.startsWith ".lean-cc-") &&
-      (← ls (d ++ "/st/" ++ left.headD "")) == [stagedName]
-    return [one, two, three, four, five, six, seven, eight, nine]
+    return [one, two, three, four, five, six, seven, eight]
   finally
-    chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
-  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true]
   trivial
 
 /-- Issue #65: the mode GNU ld gives its output: as created, with the
@@ -941,9 +874,8 @@ theorem staging_resolved : True := by
 
 /-- PR #74's first review: the output is classified on the path as
 resolved (`outputTarget`), not as spelled. `ls → n`, where `n/app` is a
-link to `/dev/null`, is resolved; then `ls` is pointed at `a` (no `app`
-there): the output is the pinned `n/app`, discarded. And the other way:
-`ls → a` resolved, then pointed at `n`: published, at `a/app`. -/
+link to `/dev/null`: the output is `n/app`, discarded; `ls → a` (no
+`app` there): published, at `a/app`. -/
 def outputTargets : IO (List Bool) := do
   let d ← scratchDir "target"
   try
@@ -954,74 +886,15 @@ def outputTargets : IO (List Bool) := do
       discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/" ++ t, d ++ "/ls"] }
     let real := (← IO.FS.realPath d).toString
     point "n"
-    let (_, t1, m1) ← outputTarget (d ++ "/ls/app") (afterResolve := point "a")
+    let (_, t1, m1) ← outputTarget (d ++ "/ls/app")
     point "a"
-    let (_, t2, m2) ← outputTarget (d ++ "/ls/app") (afterResolve := point "n")
+    let (_, t2, m2) ← outputTarget (d ++ "/ls/app")
     return [t1 == real ++ "/n/app" && m1 == .discard, t2 == real ++ "/a/app" && m2 == .file]
   finally
     IO.FS.removeDirAll d
 
 theorem output_target_pinned : True := by
   run_tac do expectEq (← outputTargets) [true, true]
-  trivial
-
-/-- PR #74's first review: the time report is not written where it names
-the output as `build` resolved it (`Timing.output`), through a link
-too, and is written elsewhere or when no output was recorded. -/
-def reportAllowed : IO (List Bool) := do
-  let d ← scratchDir "report"
-  try
-    IO.FS.writeFile (d ++ "/app") ""
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
-    let t : Timing := { output := some (d ++ "/app") }
-    return [← timeReportAllowed (d ++ "/app") t, ← timeReportAllowed (d ++ "/r") t,
-      ← timeReportAllowed (d ++ "/report.json") t, ← timeReportAllowed (d ++ "/app") {}]
-  finally
-    IO.FS.removeDirAll d
-
-theorem time_report_aliases_resolved : True := by
-  run_tac do expectEq (← reportAllowed) [false, false, true, true]
-  trivial
-
-/-! PR 21's seventh review: the alias check of every auxiliary write
-resolves symbolic links, dangling ones included (`samePath`). -/
-
-/-- In a scratch directory, with no `app` yet: `t → app`, a chain
-`u → v → app`, `w → other`, a loop `l1 → l2 → l1`; whether each names
-`app` (`none`: refused). -/
-def danglingAliases : IO (List (Option Bool)) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    for (l, t) in [("t", "app"), ("u", "v"), ("v", "app"), ("w", "other"), ("l1", "l2"), ("l2", "l1")] do
-      discard <| IO.Process.output { cmd := "ln", args := #["-s", t, d ++ "/" ++ l] }
-    let app := d ++ "/app"
-    let q (p : String) : IO (Option Bool) := do
-      try some <$> samePath (d ++ "/" ++ p) app catch _ => pure none
-    return [← q "t", ← q "u", ← q "w", ← q "l1", ← (try some <$> samePath app (d ++ "/t") catch _ => pure none)]
-  finally
-    IO.FS.removeDirAll d
-
-theorem aliases_dangling : True := by
-  run_tac do expectEq (← danglingAliases) [some true, some true, some false, none, some true]
-  trivial
-
-/-- PR 21's eighth review: a dangling link `s → "app "` names `app `
-(the trailing space is the target's, not `readlink`'s terminator), not
-`app`. -/
-def spaceAliases : IO (List (Option Bool)) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", "app ", d ++ "/s"] }
-    let q (p o : String) : IO (Option Bool) := do
-      try some <$> samePath (d ++ "/" ++ p) (d ++ "/" ++ o) catch _ => pure none
-    return [← q "s" "app ", ← q "s" "app"]
-  finally
-    IO.FS.removeDirAll d
-
-theorem aliases_trailing_space : True := by
-  run_tac do expectEq (← spaceAliases) [some true, some false]
   trivial
 
 /-! PR 21's seventh review: the freestanding startup's call reaches the
@@ -1147,103 +1020,46 @@ theorem macro_names : True := by
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
-objects. The options probe's arguments (`pieLevelArgs`, which only
-check that the bare baseline's level is unchanged; #187's twelfth
-review) are the preprocessing step's, without file-reading or forwarded
-words (a `-D` or `-U` of a PIE macro is kept; #187's eighteenth review), each option with
-its operand, and with `-std=` as the frontend's host preprocessor spells
-it (#187's sixth and seventh reviews); without the code-generation flags
-for `pieLevelOf`'s second try. -/
+objects. Its dump is read by value (`pieLevelIn`): the four PIE macros
+all 1, all 2 or none; any other combination (`__PIC__` without
+`__PIE__`, a level that differs between them) is refused. In a dump
+(`pieDefsIn`), a function-like definition is no level, and a longer name
+is not the macro (#378's first review). -/
 theorem pie_probes : True := by
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
       ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
       (ok a).map (·.needsPieLevel))
     [some true, some false, some false, some false, some false, some false, some true, some false, some false])
-  run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
-      "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "/dev/null",
-      "-Iinc", "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-o", "-", "-std=c2x"])))
-  run_tac (expectEq ((ok ["-c", "-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__", "-D", "__PIE__X", "-imacros", "m.h",
-      "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__",
-      "-D", "__PIE__X", "-imacros", "/dev/null", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-D", "/**/__PIE__=1", "-D\x0c__pic__", "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY",
-      "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", "/**/__PIE__=1", "-D\x0c__pic__",
-      "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA", "-o", "-"])))
-  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-", "-std=gnu17"]))
-  -- The dependency options, but `-MG`, with a last `-MF /dev/null`
-  -- (#187's eleventh review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "-MG", "-MT", "-MG", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-MF", "/dev/null", "-o", "-"])))
-  -- As the alias scan: its `-M`, not the user's dependency options
-  -- (#187's thirteenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The driver's own target, and no dependency option out of a
-  -- dependency mode (#187's fifteenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-MP", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-"])))
-  -- The step's output options, not the scan's (#187's sixteenth review).
-  run_tac (expectEq ((ok ["-c", "-H", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The reference run: the frontend's PIE macros, the level and then
-  -- the user's `-D` and `-U` of them, in order, all to the preprocessor
-  -- (#187's eighteenth to twentieth reviews).
-  run_tac (expectEq (pieUserArgs ["-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "-DA", "-D", " __PIC__ =1"])
-    ["-D__PIE__=7", "-U__pic__", "-D __PIC__ =1"])
-  run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D__PIE__(x)=x", "-std=c17", "x.c"]).map (pieRefArgs · 2))
-    (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
-      (#["-Xpreprocessor", ·]) ++ #["-Xpreprocessor", "-std=c17"])))
-  run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
-  -- The first rule of a dependency file, not `-MP`'s phony ones, and a
-  -- dump's definitions one line each (#187's twenty-second review).
-  run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
-    "x: /dev/null \\\n /i/stdc-predef.h")
-  run_tac (expectEq (["A", "B", "C"].map (dumpVal ["#define AB 0", "#define A 1/* x", " z */ + 2", "", "#define B(x) x", ""]))
-    [some " 1/* x\n z */ + 2", some "(x) x", none])
-  -- A rule's prerequisites after its first unescaped colon, and C23's
-  -- digit separator no character literal (#187's twenty-third review).
-  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
-      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null",
-      "$(if yes,app.o,: /dev/null fallback): /dev/null a.h"].map probePrereqs)
-    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null", some " /dev/null a.h"])
-  -- A `.` begins a number after an identifier too; a C23 `-U` line's
-  -- separators; Annex D.2 at an identifier's start; Make's delimiters
-  -- matched (#187's twenty-seventh review).
+  run_tac (expectEq ([[some " 2", some " 2", some " 2", some " 2"], [some " 1", some " 1", some " 1", some " 1"],
+      [none, none, none, none], [none, none, some " 2", some " 2"], [some " 2", some " 1", some " 2", some " 2"],
+      [some " 2", some " 2", some " 2", some " 2L"]].map pieLevelIn)
+    [some 2, some 1, some 0, none, none, none])
+  run_tac (expectEq ([
+      "#define __pie__ 2\n#define __PIE__ 2\n#define __pic__ 2\n#define __PIC__ 2\n",
+      "#define __x86_64__ 1\n",
+      "#define __PIE__(x) 1\n",
+      "#define __PIE__X 1\n#define __pic__1 1\n",
+      -- Defined with an empty replacement list (`-D__PIE__=`): defined,
+      -- so no level, not absent (C17 6.10.3p9; #378's thirteenth review).
+      "#define __pie__ \n#define __PIE__ \n#define __pic__ \n#define __PIC__ \n"].map (pieLevelIn ∘ pieDefsIn))
+    [some 2, some 0, none, some 0, none])
+  run_tac expectEq (pieDefsIn "#define __PIE__(x) 1\n") [none, some "(x) 1", none, none]
+  trivial
+
+/-- Annex D, comments and C23 separators in macro lines (#187's
+twenty-seventh to twenty-ninth reviews). -/
+theorem macro_line_lexing : True := by
   run_tac expectEq ([openComment true "LOCAL 1'000 /*", openComment false "LOCAL 1'000 /*"]) [true, false]
   run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
     [true, false, false, false])
-  run_tac expectEq (probePrereqs "$(if yes,app.o,}: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
-  -- A one-character Make reference, an exponent's sign in a number, and
-  -- UTF-8 at an identifier's start (#187's twenty-eighth review).
-  run_tac expectEq (probePrereqs "app.o$: /dev/null other.o: /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq (["LOCAL 1e+\\u0301", "LOCAL \u0301", "LOCAL a\u0301", "LOCAL 1p-\u0301"].map (badUcn false))
     [false, true, false, false])
-  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
-      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
-    [true, false, false, false, false, true, false, true, false, true, false])
-  -- `\$(` opens a Make reference; the nondigit after a C23 separator
-  -- is no exponent; a trailing UTF-8 character outside Annex D is a
-  -- token of its own; the reference run gets the step probe's `-CC`
-  -- (#187's twenty-ninth review).
-  run_tac expectEq (probePrereqs "\\$(if yes,app.o,: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq ([openComment true "LOCAL 1'e+'a*/' /* x", openComment true "LOCAL 1'ee+'a*/' /* x",
       openComment false "LOCAL 1'e+'a*/' /* x"]) [true, false, false])
   run_tac (expectEq (["LOCAL \u00A0", "LOCAL\u00A0", "LOCAL \u0301"].map (badUcn false)) [false, false, true])
-  run_tac (expectEq ((ok ["-E", "-CC", "x.c"]).map fun o => (pieRefArgs o 0, pieRefArgs o 0 true))
-    (some (#["-Xpreprocessor", "-undef", "-Xpreprocessor", "-CC"], #["-Xpreprocessor", "-undef"])))
-  -- The scan's `-MG` (#187's seventeenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
+  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
+    [true, false, false, false, false, true, false, true, false, true, false])
   trivial
 
 theorem pthread_reentrant : True := by
@@ -2690,6 +2506,15 @@ theorem unit_record_readers : True := by
     (some ["0xab.o", "big.o", "dir with space/b.o", "lib.a(g.o)", "m.o"]))
   run_tac (expectEq (CUnit.replayCppScript "/usr/bin/it's gcc")
     "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nexec '/usr/bin/it'\\''s gcc' \"$@\"\n")
+  -- The candidates the Lean runtime's launcher (libuv) tries: an unset
+  -- PATH is libuv's /usr/bin:/bin, an empty entry the current directory
+  -- (#442's third and fifth reviews).
+  run_tac (expectEq (CUnit.hostCCCandidates none "gcc") ["/usr/bin/gcc", "/bin/gcc"])
+  run_tac (expectEq (CUnit.hostCCCandidates (some ":t/b:/x") "gcc") ["./gcc", "t/b/gcc", "/x/gcc"])
+  run_tac (expectEq (CUnit.absPathEntries ":t:/x:~/bin" "/s/caller") "/s/caller:/s/caller/t:/x:~/bin")
+  -- With the caller's PATH made absolute (#442's fourth review).
+  run_tac (expectEq (CUnit.replayCppScript "/g" (some "/w/tools bin:/usr/bin"))
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nPATH='/w/tools bin:/usr/bin'\nexport PATH\nexec '/g' \"$@\"\n")
   -- PR 61's second review. An extended section count is bounded by the
   -- file, and the name table's index by the count, before any header is
   -- read.
@@ -2734,15 +2559,6 @@ theorem unit_record_readers : True := by
   -- linker script's shared library among them).
   run_tac (expectEq (UnitRecord.mapLoads "Linker script and memory map\n\nLOAD a.o\nLOAD dir with space/libfs.so\nSTART GROUP\nLOAD /l/libc.so.6\nEND GROUP\n .text 0x0 0x0 LOAD x.o\n")
     #["a.o", "dir with space/libfs.so", "/l/libc.so.6"])
-  -- GCC's dependency escaping read back exactly (`makeWords`). A
-  -- backslash before an escaped space is doubled (`a\ b.h` is written
-  -- `a\\\ b.h`); 2N backslashes before a blank end the word with N;
-  -- `\#` keeps the backslashes before it but one; `$$` is `$`; other
-  -- backslashes are themselves.
-  run_tac expectEq (makeWords "t: a\\\\\\ b.h") ["t:", "a\\ b.h"]
-  run_tac expectEq (makeWords "t: a\\\\ b.h") ["t:", "a\\", "b.h"]
-  run_tac expectEq (makeWords "t: a\\\\\\#b.h c$$$$d \\x\\") ["t:", "a\\\\#b.h", "c$$d", "\\x\\"]
-  run_tac expectEq (makeWords "t: a$ b") ["t:", "a$", "b"]
   -- PR 61's fifth review: GCC's LTO partition objects in its temporary
   -- directory, and nothing else.
   run_tac (expectEq (["/tmp/cc9mp1RK.ltrans0.ltrans.o", "/tmp/ccAb12Cd.ltrans12.ltrans.o", "/tmp/cc9mp1RK.ltrans.ltrans.o",
@@ -2872,7 +2688,9 @@ theorem vol_designators_pruned : True := by
   trivial
 
 /-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
-61): a staged link by its staged file; one in place by its output's
+61): a staged link by its staged file, unless the linker was asked a
+query (a link staged for publication reserves the file before ld runs, so
+it exists either way; #385, a4); one in place by its output's
 stamp, except at `/dev/null`, whose stamp does not change, where it is
 written unless the linker was asked a query (Codex round 1 on PR #128:
 `-pie -Wl,--version -o /dev/null`), or another option after which ld
@@ -2881,6 +2699,8 @@ writes nothing (`linkerNoOutput`; round 2: `--print-sysroot`,
 theorem link_produced : True := by
   run_tac expectEq (linkProduced true false false true none none) true
   run_tac expectEq (linkProduced true false false false none none) false
+  -- A staged query: the reserved file exists, but ld wrote nothing (#385, a4).
+  run_tac expectEq (linkProduced true false true true none none) false
   run_tac expectEq (linkProduced false true false true (some "s") none) true
   run_tac expectEq (linkProduced false true true true (some "s") none) false
   run_tac expectEq (linkProduced false false false true (some "s") (some "s")) false
@@ -2938,30 +2758,6 @@ theorem scan_options : True := by
   run_tac (expectEq ([["-T", "s.ld"], ["-Wl,-T,s.ld"], ["-Wl,--script=s.ld"], ["-Wl,-dT,s.ld"], ["-Wl,-nostdlib"],
       ["-nostdlib"], ["-Wl,-Map,-T"], []].map fun ws => (ok (["m.o", "-lc"] ++ ws ++ ["-o", "a"])).map (UnitRecord.ownLinkScript ·.items))
     [some true, some true, some true, some false, some true, some false, some false, some false])
-  trivial
-
-/-- The pre-scan run by `recordScan` (Codex round 1 on PR #128): while it
-runs, and after it fails, the reads are not known, so no time report is
-written; after it returns, its files are reads and the reads are known
-again (as they were before). -/
-def recordScanCases : IO (List Bool) := do
-  let ref ← IO.mkRef ({} : Timing)
-  let scanFails : IO (List String) := throw (IO.userError "refused")
-  let failed ← try
-      discard <| recordScan ref (fun (fs : List String) => fs) scanFails
-      pure false
-    catch _ => pure true
-  let afterFail := (← ref.get).readsKnown
-  let ref2 ← IO.mkRef ({} : Timing)
-  let fs ← recordScan ref2 (fun (fs : List String) => fs) (pure ["m.o", "libf.a"])
-  let t2 ← ref2.get
-  let ref3 ← IO.mkRef ({ readsKnown := false } : Timing)
-  discard <| recordScan ref3 (fun (fs : List String) => fs) (pure ["m.o"])
-  return [failed && !afterFail, fs == ["m.o", "libf.a"] && t2.readsKnown && t2.reads.toList == ["m.o", "libf.a"],
-    !(← ref3.get).readsKnown]
-
-theorem record_scan : True := by
-  run_tac do expectEq (← recordScanCases) [true, true, true]
   trivial
 
 /-- GNU ld's default search directories (`UnitRecord.ldSearchDirs`):
@@ -3023,11 +2819,11 @@ def compatibleCases : IO (List (Option Bool)) := do
     let ar2 ← IO.Process.output { cmd := "ar", args := #["rcST", "thin1.a", "c.o", "a.o"], cwd := d }
     if ar2.exitCode != 0 then throw (IO.userError s!"ar: {ar2.stderr}")
     IO.FS.removeFile (d ++ "/b.o"); IO.FS.removeFile (d ++ "/c.o")
-    return [← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s32.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s64.so"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin.a"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/hash.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/a64.so"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so") (littleEndian := true),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin1.a")]
+    return [← UnitRecord.compatible (d ++ "/s32.so"), ← UnitRecord.compatible (d ++ "/s64.so"),
+      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a"),
+      ← UnitRecord.compatible (d ++ "/hash.so"), ← UnitRecord.compatible (d ++ "/a64.so"),
+      ← UnitRecord.compatible (d ++ "/el.so"), ← UnitRecord.compatible (d ++ "/el.so") (littleEndian := true),
+      ← UnitRecord.compatible (d ++ "/thin1.a")]
   finally IO.FS.removeDirAll d
 
 theorem compatible_cases : True := by
@@ -3063,26 +2859,6 @@ theorem gcc_temp_dir : True := by
   run_tac do expectEq (← gccTempCases) [true, true, true, true, true, true, true]
   trivial
 
-/-- Every file the pre-scan reads is one of its `files`, selected or
-skipped (Codex round 2 on PR #128): for `-L sa -L sb -lf`, `sa/libf.so`,
-a linker script of a 32-bit `OUTPUT_FORMAT` that the search reads and
-skips, as well as `sb/libf.so`, which it selects. -/
-def prescanReadsCases : IO (List Bool) := do
-  let d ← scratchDir "prescan"
-  try
-    IO.FS.createDirAll (d ++ "/sa"); IO.FS.createDirAll (d ++ "/sb")
-    IO.FS.writeFile (d ++ "/sa/libf.so") "OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
-    IO.FS.writeFile (d ++ "/sb/libf.so") "GROUP ( libnone.so )\n"
-    let some o := ok ["-L" ++ d ++ "/sa", "-L" ++ d ++ "/sb", "-lf", "-o", d ++ "/app"]
-      | throw (IO.userError "the options do not parse")
-    let pre ← UnitRecord.prescan o false
-    return [pre.files.contains (d ++ "/sa/libf.so"), pre.files.contains (d ++ "/sb/libf.so")]
-  finally IO.FS.removeDirAll d
-
-theorem prescan_reads : True := by
-  run_tac do expectEq (← prescanReadsCases) [true, true]
-  trivial
-
 /-- What the pre-scan refuses rather than models, for a link with
 records (Codex rounds 2 to 4 on PR #128): the linker's `-Y` path, a
 sysroot spelled otherwise than `--sysroot=DIR` and a default script of
@@ -3114,7 +2890,7 @@ def refusalCases : IO (List Bool) := do
       w "inc.ld" "INCLUDE other.ld\n"; w "file.ld" "INPUT ( INSERT )\n"
       w "files.ld" "INPUT ( INCLUDE )\nGROUP ( INSERT AFTER )\n"
       discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/s/fifo.ld"] }
-      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy UnitRecord.plainRead (d ++ "/s/" ++ n)).isSome
+      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy (d ++ "/s/" ++ n)).isSome
       let progs ← UnitRecord.linkerPrefixes #["-B" ++ d ++ "/c/"]
       pure [(← UnitRecord.linkerOverride [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
         (← UnitRecord.linkerOverride [d ++ "/b"]) == some (d ++ "/b/real-ld"),
@@ -3145,26 +2921,23 @@ theorem prescan_refusals : True := by
   run_tac do expectEq (← refusalCases) (List.replicate 32 true)
   trivial
 
-/-- Issue #82: the output is pinned and classified before its directory
-must be stable, and only a published output needs one. In a directory
-other users can write (0777, not sticky), a link to `/dev/null` is
-discarded, not refused, and a new name there is refused; the pinned path
-is recorded before it is classified, so a FIFO, which `publishMode`
-refuses, is still recorded (for the time report's check). -/
+/-- Issue #82 and #324: the output's directory is not checked for other
+users (DRIVER.md, limits). In a directory other users can write (0777,
+not sticky), a link to `/dev/null` is classified as discarded and a new
+name there as a file to publish; a FIFO is refused (`publishMode`). The
+publication itself is run.sh's (issue #82). -/
 def outputTargetUnstable : IO (List Bool) := do
   let d ← scratchDir "unstable"
   try
     IO.FS.createDirAll (d ++ "/open")
-    discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
+    let ch ← IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
     discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
     let (_, _, m) ← outputTarget (d ++ "/open/app")
-    let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
+    let (_, _, mn) ← outputTarget (d ++ "/open/new")
     discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
-    let rec_ ← IO.mkRef (none : Option String)
-    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo") (record := fun t => rec_.set (some t)); pure false
+    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo"); pure false
       catch _ => pure true
-    let real := (← IO.FS.realPath d).toString
-    return [m == .discard, refused, fifoRefused && (← rec_.get) == some (real ++ "/fifo")]
+    return [ch.exitCode == 0 && m == .discard, mn == .file, fifoRefused]
   finally
     IO.FS.removeDirAll d
 
@@ -3172,71 +2945,80 @@ theorem output_target_unstable : True := by
   run_tac do expectEq (← outputTargetUnstable) [true, true, true]
   trivial
 
-/-- Issue #82: the time report is appended through the file opened, and
-only if that file is none of the forbidden ones (`writeTiming`'s
-`forbidden`): through a link to the output it is not written and the
-output is unchanged; to its own file it is written; through a dangling
-link elsewhere it is written there (the target created, PR 21's eighth
-review); through a dangling link to a forbidden file that does not exist
-(the output of a failed build) it is not written, and that file is not
-created. Codex round 1 on PR #143: a line longer than an argument may be
-(128 KiB) is written, given on the script's input; and with a forbidden
-file whose identity cannot be read (in a directory this process may not
-search; not when this process may search it anyway, as root may), the
-report is not written. Round 2: forbidden names longer in all than a
-process's arguments may be (800 of 4000 bytes) are compared, given in a
-file; eight invocations appending at once to one report each write a
-whole line; a new report named as the output with a trailing newline is
-not taken for it. -/
-def timingThroughHandle : IO (List Bool) := do
+/-- The time report (`writeTiming`): appended to its file; through a
+dangling link it is written there (the target created, PR 21's eighth
+review); a line longer than an argument may be (128 KiB), of ASCII or
+of multibyte characters, is written whole;
+eight invocations appending at once to one report each write a whole
+line (Codex round 2 on PR #143); a report in a directory that does not
+exist is not written, and says why. -/
+def timingAppends : IO (List Bool) := do
   let d ← scratchDir "timing"
   try
-    IO.FS.writeFile (d ++ "/app") "image"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
-    let w1 ← writeTiming (d ++ "/r") ["x"] {} (forbidden := [d ++ "/app"])
-    let same := (← IO.FS.readFile (d ++ "/app")) == "image"
-    let w2 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/app"])
-    let written := (← IO.FS.readFile (d ++ "/t.json")).startsWith "{\"args\":[\"x\"]"
+    writeTiming (d ++ "/t.json") ["x"] {}
+    writeTiming (d ++ "/t.json") ["y"] {}
+    let two := ((← IO.FS.readFile (d ++ "/t.json")).splitOn "\n").filter (· != "")
+    let written := two.length == 2 && two.all (·.startsWith "{\"args\":[\"")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/later", d ++ "/dang"] }
-    let w3 ← writeTiming (d ++ "/dang") ["x"] {} (forbidden := [d ++ "/app"])
+    writeTiming (d ++ "/dang") ["x"] {}
     let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
-    let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
     let big := "".pushn 'a' 200000
-    let w5 ← writeTiming (d ++ "/big.json") [big] {} (forbidden := [d ++ "/app"])
-    let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
-    IO.FS.createDirAll (d ++ "/nox"); IO.FS.writeFile (d ++ "/nox/f") ""
-    discard <| IO.Process.output { cmd := "chmod", args := #["000", d ++ "/nox"] }
-    let denied := (← IO.Process.output { cmd := "stat", args := #[d ++ "/nox/f"] }).exitCode != 0
-    let before ← IO.FS.readFile (d ++ "/t.json")
-    let w6 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/nox/f"])
-    let after6 ← IO.FS.readFile (d ++ "/t.json")
-    discard <| IO.Process.output { cmd := "chmod", args := #["700", d ++ "/nox"] }
-    let comp := "".pushn 'c' 249
-    let long := (List.range 800).map fun i => d ++ "/gone" ++ toString i ++ String.join (List.replicate 16 ("/" ++ comp))
-    let w7 ← writeTiming (d ++ "/many.json") ["x"] {} (forbidden := long ++ [d ++ "/app"])
-    let manyWritten := (← IO.FS.readFile (d ++ "/many.json")).startsWith "{\"args\":[\"x\"]"
+    -- And one of multibyte characters (more bytes than characters, so a
+    -- count of characters would cut the line short; #378's sixth review):
+    -- each decoded in full, the line ended by its newline.
+    let wide := "".pushn 'a' 100000 ++ "".pushn 'é' 60000
+    writeTiming (d ++ "/big.json") [big] {}
+    writeTiming (d ++ "/wide.json") [wide] {}
+    let decodes (f : String) (a : String) : IO Bool := do
+      let s ← IO.FS.readFile f
+      let one := s.endsWith "\n" && (s.splitOn "\n").length == 2
+      pure <| one && match Lean.Json.parse s.trimAscii.toString with
+        | .ok j => (j.getObjValAs? (List String) "args").toOption == some [a]
+        | .error _ => false
+    let bigWritten := (← decodes (d ++ "/big.json") big) && (← decodes (d ++ "/wide.json") wide)
     let tasks ← (List.range 8).mapM fun i =>
-      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {} (forbidden := [d ++ "/app"]))
-    let mut allNone := true
+      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {})
+    let mut allOk := true
     for tk in tasks do
       match ← IO.wait tk with
-      | .ok none => pure ()
-      | _ => allNone := false
+      | .ok _ => pure ()
+      | .error _ => allOk := false
     let ls := ((← IO.FS.readFile (d ++ "/shared.json")).splitOn "\n").filter (· != "")
-    let whole := ls.length == 8 && ls.all fun l => l.startsWith "{\"args\":[\"" && l.endsWith "}" && l.length > 100000
-    let w8 ← writeTiming (d ++ "/app\n") ["x"] {} (forbidden := [d ++ "/app"])
-    let nl := w8.isNone && (← System.FilePath.pathExists (d ++ "/app\n")) && (← IO.FS.readFile (d ++ "/app")) == "image"
-    return [w1.isSome && same, w2.isNone && written, w3.isNone && created,
-      w4.isSome && !(← System.FilePath.pathExists (d ++ "/gone")), w5.isNone && bigWritten,
-      !denied || (w6 == some "whether the file opened is the output or one the build reads cannot be told" && after6 == before),
-      w7.isNone && manyWritten, allNone && whole, nl]
+    -- Each line a whole JSON record, of its own invocation: the eight
+    -- argument lists, each once, in full.
+    let argsOf (l : String) : Option (List String) := do
+      let .ok j := Lean.Json.parse l | none
+      let .ok a := j.getObjValAs? (List String) "args" | none
+      let .ok (_ : Nat) := j.getObjValAs? Nat "peak_rss_kb" | none
+      some a
+    let want := (List.range 8).map fun i => some [toString i, "".pushn 'z' 100000]
+    let whole := ls.length == 8 && want.all fun w => (ls.map argsOf).count w == 1
+    let refused ← try writeTiming (d ++ "/none/t.json") ["x"] {}; pure false
+      catch e => pure ((toString e).length > 0)
+    -- A record larger than a pipe's buffer, to a report that cannot be
+    -- opened: the shell's diagnostic, not a broken pipe, and no hang
+    -- (#378's first review); and a name too long to open, the same.
+    let cause ← try writeTiming (d ++ "/none/t.json") [big] {}; pure ""
+      catch e => pure (toString e)
+    -- A name of 70,000 bytes: the shell's diagnostic (about as long) is
+    -- more than a pipe holds, so a writer that read it only after its
+    -- write would wait forever; bounded at 60 s here.
+    let tk ← IO.asTask (try writeTiming (d ++ "/" ++ "".pushn 'n' 70000) [big] {}; pure ""
+      catch e => pure (toString e))
+    let mut waited := 0
+    while !(← IO.hasFinished tk) && waited < 600 do
+      IO.sleep 100; waited := waited + 1
+    let long := if ← IO.hasFinished tk then (match tk.get with | .ok m => m | .error _ => "") else "hung"
+    return [written, created, bigWritten, allOk && whole,
+      refused && !(← System.FilePath.pathExists (d ++ "/none")),
+      -- bash's or dash's wording (Ubuntu's `sh` is dash; #378's second review)
+      (cause.splitOn "No such file or directory").length > 1 || (cause.splitOn "nonexistent").length > 1,
+      (long.splitOn "too long").length > 1]
   finally
-    discard <| IO.Process.output { cmd := "chmod", args := #["-R", "u+rwx", d] }
     IO.FS.removeDirAll d
 
-theorem timing_through_handle : True := by
-  run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
+theorem timing_appends : True := by
+  run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial
 
 /-! ## SHA-256 (`Driver.Sha256`, the algorithm of FIPS 180-4): NIST's
@@ -3259,36 +3041,282 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e == "the record has no member 'format'" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
--- The version by value: `1.0` is `1` (the check goes on to the producer).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
+-- The version by value: `2.0` is `2` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
--- (and `config` beyond the tag and the profile), and the order of the
+-- (and `config` beyond the tag, the profile and the PIE level's code model), and the order of the
 -- profile's members.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}},\"object\":1}"
-    let b ← LeanCFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"}},\"object\":2}"
+    let a ← LeanCFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}},\"object\":1}"
+    let b ← LeanCFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"std\":\"c17\",\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"},\"codegen\":{\"pie\":0}},\"object\":2}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- The tag is a theorem input: another tag, the same unit and profile, is
 -- another identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
-    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+-- The edition is a theorem input: the same unit and tag under C99 and
+-- under C17 are other identities.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c99\"},\"codegen\":{\"pie\":0}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- A profile this lean-cc does not know has no identity.
 #guard (do
-    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{},\"codegen\":{\"pie\":0}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The code model is a theorem input: PIE level 0 (`nonPic`) and 1 (`pie`)
+-- are other identities, 1 and 2 (both `pie`) the same one.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":2}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
+-- The identity's spelling of the code model, at levels 0 and 1.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":0}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"nonPic\"}}"
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codeModel\":\"pie\"}}"
+-- A record with no PIE level, a fractional, negative, null, string or
+-- Boolean one, or one above 2 has no identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":3}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":\"1\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":true}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- The level's numeric spellings 1, 1.0 and 10e-1 give one identity.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.0}}}"
+    let c ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":10e-1}}}"
+    return (← Driver.AstRecord.sameIdentity a b) && (← Driver.AstRecord.sameIdentity a c) : Except String Bool).toOption == some true
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":-1}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":null}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"pie\":1.5}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- A record's writer refuses a code model other than its PIE level's
+-- (`AstRecord.toJson`), and takes the PIE level's.
+def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord.Source := do
+  let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
+  let ik : Driver.Intake := ⟨p, ∅, p, none⟩
+  let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
+  let cg : Driver.Codegen := {}
+  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty "" { (default : Driver.UnitRecord.Record) with pie }
+#guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+#guard (match (recSource .pic 2).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+#guard (match (recSource .pie 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- The profile's edition must be the note's dialect's: a C99 note with
+-- the C17 profile, and a C17 note (no dialect) with the C99 profile, are
+-- refused; matching ones are written.
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with std := "c99" } }) with
+  | some (.error e) => e == "the profile's edition is not the one the unit record's dialect selects" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
+  | some (.error e) => e == "the profile's edition is not the one the unit record's dialect selects" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode
+    { s with note := { s.note with std := "gnu99" }, opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
+  | some (.ok _) => true | _ => false)
+#guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with | some (.ok _) => true | _ => false)
+-- `.pie` at level 0 is refused too.
+#guard (match (recSource .pie 0).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+-- The model before the note: both wrong at a valid level gets the model's diagnostic.
+#guard (match (recSource .nonPic 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+-- The range before the note: level 3 with a level-2 note gets the level's diagnostic.
+#guard (match (recSource .pie 3).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 2 } }) with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- The range before the model: level 3 with `.nonPic` gets the level's diagnostic.
+#guard (match (recSource .nonPic 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- and a unit record of another PIE level.
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
+  | some (.error e) => e == "the unit record's PIE level is not the compile's" | _ => false)
+#guard (match (recSource .pie 2).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
+        == some ("2", "2", 2)
+  | _ => false)
+-- `.nonPic` at level 0 is written too.
+#guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"nonPic\"").length) : Except String _).toOption
+        == some ("0", "0", 2)
+  | _ => false)
+-- The driver's code model of each PIE level.
+#guard Driver.CUnit.codeModelOf 0 == .nonPic && Driver.CUnit.codeModelOf 1 == .pie && Driver.CUnit.codeModelOf 2 == .pie
 -- `Sha256.word` past the end of its bytes reads zeros (no panic).
 #guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
 #guard Driver.Sha256.word ByteArray.empty 0 == 0
+
+/-! ### The edition (`-std=`, docs/DRIVER.md, *Dialect*)
+
+`knownStd` is the parser's spellings; each C99, C11, C17 or C18 one
+selects its edition in the profile (`Codegen.profile`,
+`Options.withStd`), C17 without `-std=`; the C23
+modes are refused with C input on every path that reads a dialect
+(`cEdition`: `frontendOptions`, the unit record's replay, `-E`, `-M`,
+`-MM`, a forwarded dialect), and passed through with assembly to
+preprocess. -/
+
+private def editionAt (args : List String) : Option VerifiedCC.C.Std :=
+  (ok args).map (·.codegen.profile.std)
+
+#guard editionAt ["x.c"] == some .c17
+#guard ["c99", "gnu99", "iso9899:1999"].all fun s => editionAt [s!"-std={s}", "x.c"] == some .c99
+#guard ["c11", "c17", "c18", "gnu11", "gnu17", "gnu18", "iso9899:2011", "iso9899:2017", "iso9899:2018"].all
+  fun s => editionAt [s!"-std={s}", "x.c"] == some .c17
+-- Every spelling the parser takes is one of the three kinds, and the
+-- C23 ones are exactly those with no edition.
+#guard knownStd.all fun s => (editionOf (some s)).isNone == c23Std.contains s
+-- The last `-std=` wins, and the profile's other fields are kept.
+#guard editionAt ["-std=c99", "-std=gnu17", "x.c"] == some .c17
+#guard editionAt ["-std=gnu17", "-std=c99", "x.c"] == some .c99
+#guard (ok ["-std=c99", "-fstrict-aliasing", "-ffinite-loops", "x.c"]).map (·.codegen.profile) ==
+  some (VerifiedCC.C.Profile.ofStd .c99)
+#guard (ok ["-fstrict-aliasing", "-std=c99", "x.c"]).map (·.codegen.profile) == some (VerifiedCC.C.Profile.ofStd .c99)
+#guard VerifiedCC.C.Profile.ofStd .c99 != VerifiedCC.C.Profile.base
+
+private def feErr (args : List String) : String :=
+  match parse args with
+  | .error e => s!"parse: {e}"
+  | .ok o => match frontendOptions o with | .error e => e | .ok _ => ""
+
+private def ppErr (args : List String) : String :=
+  match parse args with
+  | .error e => s!"parse: {e}"
+  | .ok o => match planPreprocess o hostCpp with | .error e => e | .ok _ => ""
+
+private def c23Msg (w : String) : String :=
+  s!"lean-cc: '{w}' is not supported with C input: lean-cc implements the C99 and C17 editions of C (a C11 or C18 mode is C17), not C23"
+
+-- Compilation (`frontendOptions`), each C23 spelling.
+#guard c23Std.all fun s => feErr [s!"-std={s}", "-c", "x.c"] == c23Msg s!"-std={s}"
+#guard ["c99", "gnu11", "c17", "gnu18", "iso9899:2018"].all fun s => feErr [s!"-std={s}", "-c", "x.c"] == ""
+-- A later dialect of an edition undoes an earlier C23 one, as in a GCC
+-- that recognises both spellings (GCC 11 refuses `-std=c23` itself, and
+-- takes `-std=c2x -std=c17`).
+#guard feErr ["-std=c23", "-std=c17", "-c", "x.c"] == ""
+#guard feErr ["-std=c2x", "-std=c17", "-c", "x.c"] == ""
+#guard feErr ["-std=c17", "-std=c23", "-c", "x.c"] == c23Msg "-std=c23"
+-- `-E`, `-M` and `-MM` of C, and of preprocessed C.
+#guard ppErr ["-std=gnu2x", "-E", "x.c"] == c23Msg "-std=gnu2x"
+#guard ppErr ["-std=c23", "-M", "x.c"] == c23Msg "-std=c23"
+#guard ppErr ["-std=gnu23", "-MM", "x.c"] == c23Msg "-std=gnu23"
+#guard ppErr ["-std=c2x", "-E", "x.i"] == c23Msg "-std=c2x"
+#guard ppErr ["-std=c2x", "-E", "-x", "c", "-"] == c23Msg "-std=c2x"
+#guard ppErr ["-std=c99", "-E", "x.c"] == ""
+-- A dialect forwarded to the preprocessor, named as given.
+#guard ppErr ["-Wp,-std=c23", "-E", "x.c"] == c23Msg "-Wp,-std=c23"
+#guard ppErr ["-Wp,-DX,-std=gnu2x", "-M", "x.c"] == c23Msg "-Wp,-DX,-std=gnu2x"
+#guard ppErr ["-Xpreprocessor", "-std=c2x", "-MM", "x.c"] == c23Msg "-Xpreprocessor -std=c2x"
+#guard ppErr ["-std=c17", "-Xpreprocessor", "-std=c23", "-E", "x.c"] == c23Msg "-Xpreprocessor -std=c23"
+#guard (ppErr ["-Xpreprocessor", "-std=c89", "-E", "x.c"]).startsWith "lean-cc: '-Xpreprocessor -std=c89' is not supported with C input"
+#guard ppErr ["-Wp,-std=gnu99", "-E", "x.c"] == ""
+-- A compile of C refuses the forwarded dialect as C23 (before refusing
+-- the forwarding itself).
+#guard feErr ["-Wp,-std=c23", "-c", "x.c"] == c23Msg "-Wp,-std=c23"
+-- A dialect-like operand of a forwarded option is no dialect: GCC takes
+-- `-std=c23` as `-MT`'s target here.
+#guard ppErr ["-M", "-Wp,-MT,-std=c23", "x.c"] == ""
+#guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "x.c"] == ""
+#guard feErr ["-Wp,-MT,-std=c23", "-c", "x.c"] ==
+  "lean-cc: '-Wp,-MT,-std=c23' is not supported with C input yet (lean-c-frontend does not take it)"
+-- With the same word as an operand and as a dialect, the refusal names
+-- the option that gave the dialect, not the one that gave the operand.
+#guard ppErr ["-M", "-Wp,-MT,-std=c23", "-Xpreprocessor", "-std=c23", "x.c"] == c23Msg "-Xpreprocessor -std=c23"
+#guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "-Wp,-std=c23", "x.c"] == c23Msg "-Wp,-std=c23"
+-- Assembly to preprocess is the host's: the C23 dialect is passed on.
+private def ppArgs (args : List String) : Option (Array (Array String)) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
+#guard ppErr ["-std=c23", "-E", "x.S"] == ""
+#guard ppErr ["-Wp,-std=c23", "-E", "x.S"] == ""
+#guard (ppArgs ["-std=c23", "-E", "x.S"]).map (·.map (·.contains "-std=c23")) == some #[true]
+#guard (ppArgs ["-Wp,-std=c23", "-E", "x.S"]).map (·.map (·.contains "-Wp,-std=c23")) == some #[true]
+-- The host's preprocessing of C is given GNU17 when the user gives no
+-- dialect (`defaultCStd`), not when one is given or forwarded, and
+-- assembly gets none.
+#guard (ppArgs ["-E", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-M", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-std=c99" && !a.contains "-std=gnu17") == some #[true]
+#guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-Wp,-std=c99" && !a.contains "-std=gnu17") == some #[true]
+#guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
+-- The same in a compile's own host preprocessing (`planBuild`: a
+-- dependency file, `-save-temps`), with and without a dialect.
+private def buildHostArgs (args : List String) : Option (Array (Array String)) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
+-- (the host preprocessing step is the one with `-E`).
+#guard (buildHostArgs ["-c", "-MD", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
+  h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
+-- The profile a compile helper uses is the dialect's, whatever the
+-- options' codegen profile (`Options.cProfile`).
+#guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99
+#guard ({ std := some "gnu17" } : Options).cProfile == VerifiedCC.C.Profile.base
+#guard ({ codegen := { profile := VerifiedCC.C.Profile.ofStd .c99 } } : Options).cProfile == VerifiedCC.C.Profile.base
+#guard (match parse ["-std=c2x", "-c", "x.S"] with
+  | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.any fun | .host _ _ a _ => a.contains "-std=c2x" | _ => false)
+  | .error _ => none) == some true
+-- With C and assembly, the C input is refused.
+#guard ppErr ["-std=c23", "-E", "x.S", "y.c"] == c23Msg "-std=c23"
+
+-- The replay of a unit record: its dialect selects its profile's
+-- edition (`CUnit.replayDriverOptions`), and a C23 one is refused.
+#guard (CUnit.replayDriverOptions sampleRecord).codegen.profile == VerifiedCC.C.Profile.ofStd .c99
+#guard (CUnit.replayDriverOptions { sampleRecord with std := "" }).codegen.profile == VerifiedCC.C.Profile.base
+#guard (CUnit.replayDriverOptions { sampleRecord with std := "gnu11" }).codegen.profile == VerifiedCC.C.Profile.base
+#guard (match CUnit.replayOptions { sampleRecord with std := "c23", cppArgs := [] } with
+  | .error e => e == c23Msg "-std=c23" | .ok _ => false)
+#guard (match CUnit.replayOptions { sampleRecord with std := "c89", cppArgs := [] } with
+  | .error e => e.startsWith "lean-cc: '-std=c89' is not supported with C input" | .ok _ => false)
+
+-- An AST record's profile names its edition, read back as written.
+#guard [VerifiedCC.C.Std.c99, .c17].all fun e =>
+  Driver.AstRecord.profileOf? (Driver.AstRecord.profileJson (VerifiedCC.C.Profile.ofStd e)) == some (VerifiedCC.C.Profile.ofStd e)
+#guard Driver.AstRecord.profileOf? (.obj #[("aliasing", .str "unchecked"), ("restrict", .str "ignored"),
+  ("fpContract", .str "off"), ("loops", .str "preserved"), ("overflow", .str "undefined")]) == none

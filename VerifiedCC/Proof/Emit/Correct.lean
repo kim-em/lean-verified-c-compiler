@@ -281,7 +281,7 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 /-- Where the link placed the emitted code: executable indices (of
 `I.base.exe.program`) of the code of instruction `k` of block `l` of
 function `fi` of unit `u` (`k` the body's length: the terminator's code),
-of a function's label, and of the code just after the `call` instruction
+of a function's code (its first entry label), and of the code just after the `call` instruction
 of the call that is instruction `k`. That the code emission gives each
 is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/
@@ -306,6 +306,13 @@ structure ECtx where
 /-- The options of the `u`-th unit. -/
 def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
 
+/-- The symbol references of the `u`-th unit's functions (`emitUnit`'s `funcNames`),
+and `[]` when there is no `u`-th unit. -/
+def fnsOf (ms : List Mx.Unit) (u : Nat) : List SymRef := ((ms[u]?).map funcNames).getD []
+
+theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some un) : fnsOf ms u = funcNames un := by
+  simp [fnsOf, h]
+
 /-- The source semantics. -/
 def ECtx.src (E : ECtx) : LTS Mx.State C.Event := Mx.lts E.P E.FL
 
@@ -314,6 +321,12 @@ def ECtx.tgt (E : ECtx) : LTS Open.OState C.Event := Open.lts E.I
 
 /-- The function's number in its unit (for its labels). -/
 def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs.idxOf a.fn).getD 0
+
+/-- The symbol references of the `u`-th unit's functions (`fnsOf`). -/
+def ECtx.fns (E : ECtx) (u : Nat) : List SymRef := fnsOf E.P u
+
+theorem ECtx.fns_of {E : ECtx} {u : Nat} {un : Mx.Unit} (h : E.P[u]? = some un) : E.fns u = funcNames un :=
+  fnsOf_of h
 
 /-- The address of executable index `k`. -/
 def ECtx.addr (E : ECtx) (k : Nat) : Int64 := E.I.base.exe.addrOf k

@@ -437,9 +437,13 @@ type. Undefined cases:
 * division or remainder by zero (6.5.5p5);
 * a signed quotient that is not representable (`INT_MIN / -1`), which
   makes `%` undefined too (6.5.5p6);
-* a shift by a negative amount or by at least the width (6.5.7p3);
-* a left shift of a negative signed value, or one whose result is not
-  representable (6.5.7p4).
+* a shift by a negative amount or by at least the width (6.5.7p3).
+
+A signed left shift by `0 ≤ b < w` is GCC's (its manual, *Integers
+implementation*): `a * 2 ^ b` reduced modulo `2 ^ w` and read as a
+signed `w`-bit value, also for a negative `a` or
+a result not representable, which C17 leaves undefined (6.5.7p4;
+docs/C-SEMANTICS.md, *More defined than C17*, c17-137).
 Signed division truncates toward zero (6.5.5p6). A right shift of a
 negative signed value is implementation-defined (6.5.7p5); the semantics
 fixes an arithmetic shift (docs/C-SEMANTICS.md,
@@ -458,7 +462,7 @@ def intArith (op : ArithOp) (signed : Bool) (w : Nat) (a b : Int) : Option Int :
   | .rem => if b = 0 then none else
       if signed then (if FitsSigned w (a.tdiv b) then some (a.tmod b) else none) else some (a % b)
   | .shl => if b < 0 ∨ (w : Int) ≤ b then none else
-      if signed then (if a < 0 then none else checkS w (a * 2 ^ b.toNat))
+      if signed then some (wrapS w (a * 2 ^ b.toNat))
       else some (wrapU w (a * 2 ^ b.toNat))
   | .shr => if b < 0 ∨ (w : Int) ≤ b then none else some (a / 2 ^ b.toNat)
   | .bitAnd => some (bit (· &&& ·))
@@ -570,14 +574,6 @@ def IsScalar (T : Target) : CType → Prop
   | .complex k => (cplxFmt T k).isSome
   | _ => False
 
-/-- The element type of an array, through arrays of arrays at any depth
-and of any length (`int` for `int [2][3]` and for `int [][3]`): an
-array's alignment is its element's (System V AMD64 ABI §3.1.2), also
-when its length is unknown; any other type itself. -/
-def arrayBase : CType → CType
-  | .array (.mk t _ _) _ => arrayBase t
-  | t => t
-
 /-- An array type with a run-time length at some depth (`int[n]`,
 `int[2][n]`, `int[*]`): variably modified. -/
 def runtimeArray : CType → Bool
@@ -585,29 +581,36 @@ def runtimeArray : CType → Bool
   | _ => false
   termination_by structural t => t
 
-/-- The alignment of the innermost element type of an array type, which
-is the array's (C11 6.2.5p20, 6.7.6.2): a scalar's, of the slice or in
-the frontend's layout (`alignOfTy`: `long double`, complex types); 1 for
-a structure, union or enumeration (`ptrAlign` has no unit, so no
-composite or enumeration table); and at least the alignment the frontend
-keeps on an element type at any depth (`Quals.align`, from an `aligned`
-attribute on a typedef, a GCC extension). -/
-def innerAlign (T : Target) : CType → Nat
-  | .array (.mk t q _) _ => max q.align (innerAlign T t)
-  | t => ((scalarAlign T t).orElse fun _ => LeanCFrontend.Check.alignOfTy T default t).getD 1
+/-- The alignment of the innermost element of an array type: for a
+complete array, a VLA of a positive bound or of unspecified size
+(`int[*]`) included, the array's (C17 6.5.3.4p3, 6.7.6.2p4), and, as the
+model's layout rule, also for an incomplete array of unknown size
+(`int[]`): `objAlign`'s with the unit's composite
+table, or, where that gives none, the frontend's layout of the unit `P`
+(`alignOfTy`: enumerated, atomic and x87 `long double` types, and the
+complex types `scalarAlign` does not cover). Separately, at least the
+alignment the frontend keeps on an element type at any depth
+(`Quals.align`, from an `aligned` attribute on a typedef, a GCC
+extension). -/
+def rowAlign (T : Target) (P : Program) : CType → Nat
+  | .array (.mk t q _) _ => max q.align (rowAlign T P t)
+  | t => ((objAlign T P.composites t).orElse fun _ => LeanCFrontend.Check.alignOfTy T P t).getD 1
   termination_by structural t => t
 
-/-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
-object type of the slice, an array's its element's at any depth
-(`arrayBase`: a pointer to `int [2][3]`, or to `int []`, must be aligned
-for `int`), and for a variable length array type (or one with such rows)
-that of its innermost element, which needs no run-time length
-(`innerAlign`), and at least the alignment the frontend keeps on
-the pointee type (`Quals.align`); 1 for the types without one here
-(`void`, a function type, the types of later slices), which asks
-nothing. -/
-def ptrAlign (T : Target) (q : QualType) : Nat :=
-  if runtimeArray q.ty then max q.quals.align (innerAlign T q.ty) else (alignOf T (arrayBase q.ty)).getD 1
+/-- The alignment a pointer to `q` must have (C11 6.3.2.3p7), with the
+unit's program `P`: that of the referenced type, an array's its innermost
+element's at any depth, also for an unknown or run-time length (`int
+[2][3]`, `int []`, `int [n]` ask `int`'s; `rowAlign`), a structure's or
+union's its table entry's, an enumerated type's its compatible type's,
+and at least the alignment the frontend keeps on the pointee type
+(`Quals.align`). The natural layout falls back to 1 for the types
+without one here (for example `void`, a function type, an incomplete
+structure or union, an incomplete GNU enumerated type, an `_Atomic`
+incomplete structure or union, recorded at alignment 0) before the
+maximum with `Quals.align`. The result is the
+requirement of the checked branch of `Conv.ptrToPtr`. -/
+def ptrAlign (T : Target) (P : Program) (q : QualType) : Nat :=
+  max q.quals.align (rowAlign T P q.ty)
 
 /-- A pointer to (qualified or unqualified) `void`. -/
 def fromVoidPtr : CType → Bool
@@ -622,50 +625,60 @@ def addsQuals (src : CType) (q : QualType) : Bool :=
   | .pointer q' => CType.same q'.ty q.ty && q.quals.includes q'.quals && q.quals.align == q'.quals.align
   | _ => false
 
+/-- `src` and `dst` are pointers to the same type, differing at most in
+its qualifiers, with the same GNU `aligned` alignment (`Quals.align`):
+`int *` and `const int *`, `void **` and `void *const *`
+(`Red.convQualImplicit`). -/
+def qualsOnly (src dst : CType) : Bool :=
+  match src, dst with
+  | .pointer q', .pointer q => CType.same q'.ty q.ty && q'.quals.align == q.quals.align
+  | _, _ => false
+
 /-- The conversions of the slice, as the frontend tags them
-(`ConvKind`), from type `src` to type `dst`: `Conv T m k src dst v m' v'`.
+(`ConvKind`), from type `src` to type `dst` in the unit `P`: `Conv T P m
+k src dst v m' v'`.
 Lvalue conversion and the decays are not value conversions; the
 expression rules handle them. -/
-inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val → Mem → Val → Prop
+inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CType → Val → Mem → Val → Prop
   /-- Integer to integer (promotions, usual arithmetic conversions,
   default argument promotions, conversion as if by assignment, casts). -/
   | int {k src dst k₁ k₂ v} : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨
       k = .assign ∨ k = .cast → src = .int k₁ → dst = .int k₂ →
-      Conv T m k src dst (.int v) m (.int (convInt T k₂ v))
+      Conv T P m k src dst (.int v) m (.int (convInt T k₂ v))
   /-- A scalar to `_Bool` (C11 6.3.1.2): 0 if it compares equal to 0. -/
-  | toBool {src dst v t} : truth m v = some t → Conv T m .toBool src dst v m (.int (if t then 1 else 0))
+  | toBool {src dst v t} : truth m v = some t → Conv T P m .toBool src dst v m (.int (if t then 1 else 0))
   /-- A null pointer constant to a pointer type (C11 6.3.2.3p3). -/
-  | nullInt {src dst} : Conv T m .nullToPointer src dst (.int 0) m (.ptr (.addr 0))
-  | nullPtr {src dst p} : Conv T m .nullToPointer src dst (.ptr p) m (.ptr p)
+  | nullInt {src dst} : Conv T P m .nullToPointer src dst (.int 0) m (.ptr (.addr 0))
+  | nullPtr {src dst p} : Conv T P m .nullToPointer src dst (.ptr p) m (.ptr p)
   /-- Pointer to integer (C11 6.3.2.3p6), exposing the provenance (TS
   6010). A result that is not representable in the integer type is
   undefined (6.3.2.3p6), so there is no rule for it; neither is there one
   for a pointer to a dead object (6.2.4p2). -/
   | ptrToInt {src dst k p m' a} : dst = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
-      InRange T k a.toNat → Conv T m .pointerToInt src dst (.ptr p) m' (.int a.toNat)
+      InRange T k a.toNat → Conv T P m .pointerToInt src dst (.ptr p) m' (.int a.toNat)
   /-- Integer to pointer to an object type (C11 6.3.2.3p5,
   implementation-defined; TS 6010 PNVI-ae-udi): the integer's 64-bit
   pattern, with the provenance `Mem.IntToPtr` gives it. -/
   | intToPtr {src dst q v p} : dst = .pointer q → (∀ f, q.ty ≠ .function f) → m.IntToPtr (BitVec.ofInt 64 v) p →
-      Conv T m .intToPointer src dst (.int v) m.bumpAmb (.ptr p)
+      Conv T P m .intToPointer src dst (.int v) m.bumpAmb (.ptr p)
   /-- Integer to pointer to a function type (C11 6.3.2.3p5,
   implementation-defined): the function exposed at that address
   (`Mem.IntToFunPtr`). -/
   | intToFunPtr {src dst q f v p} : dst = .pointer q → q.ty = .function f →
-      m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T m .intToPointer src dst (.int v) m (.ptr p)
+      m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T P m .intToPointer src dst (.int v) m (.ptr p)
   /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7). For the model's alignment check, see `fromVoidPtr`, `addsQuals`,
   `ptrAlign` and `Mem.Aligned` (docs/C-SEMANTICS.md, *Alignment*). -/
   | ptrToPtr {src dst q p} : dst = .pointer q →
-      (fromVoidPtr src = true ∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →
-      Conv T m .pointerToPointer src dst (.ptr p) m (.ptr p)
+      (fromVoidPtr src = true ∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T P q)) →
+      Conv T P m .pointerToPointer src dst (.ptr p) m (.ptr p)
   /-- A cast to `void` discards the value (C11 6.3.2.2). -/
-  | toVoid {src dst v} : Conv T m .toVoid src dst v m .void
+  | toVoid {src dst v} : Conv T P m .toVoid src dst v m .void
   /-- An integer of at most 64 bits to a floating type (C11 6.3.1.4p2,
   `intToFlt`): always defined. (The result is named by an equation, so
   that `cases` on a conversion to a given value can unify it.) -/
   | intToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
       T.intWidth k₁ ≤ 64 → dst = .float fk → fltFmt T fk = some f → intToFlt T k₁ f v = r →
-      Conv T m k src dst (.int v) m r
+      Conv T P m k src dst (.int v) m r
   /-- A floating value to an integer type of at most 64 bits other than
   `_Bool` (C11 6.3.1.4p1, `fltToInt`; the wider types are `fltToWide`,
   as for `intToFlt` and `wideToFlt`): undefined when the truncated value is out of
@@ -674,13 +687,13 @@ values; C11 4p2), so there is no rule for those.
   Conversion to `_Bool` is `toBool` (6.3.1.2). -/
   | fltToInt {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
       dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → fltToInt T k₂ f v = some r →
-      Conv T m k src dst v m (.int r)
+      Conv T P m k src dst v m (.int r)
   /-- Between the floating types (C11 6.3.1.5, `FltConv`): any result the
   C view permits; never undefined. -/
   | fltToFlt {k src dst fk₁ fk₂ f₁ f₂ v v'} :
       (k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) → src = .float fk₁ →
       fltFmt T fk₁ = some f₁ → dst = .float fk₂ → fltFmt T fk₂ = some f₂ → FltConv f₁ f₂ v v' →
-      Conv T m k src dst v m v'
+      Conv T P m k src dst v m v'
   -- The complex slice (C11 6.3.1.6, 6.3.1.7; docs/C-SEMANTICS.md,
   -- *Complex types*). A complex value never converts by the integer
   -- promotions or the default argument promotions (6.5.2.2p6 promotes
@@ -690,46 +703,46 @@ values; C11 4p2), so there is no rule for those.
   (`intToFlt`), the imaginary part `+0`. -/
   | intToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
       T.intWidth k₁ ≤ 64 → dst = .complex fk → cplxFmt T fk = some f → intToFlt T k₁ f v = re →
-      cplxOfParts re (f.val f.zero) = some r → Conv T m k src dst (.int v) m r
+      cplxOfParts re (f.val f.zero) = some r → Conv T P m k src dst (.int v) m r
   /-- A real floating value to a complex type (C11 6.3.1.7p1): the real
   part converted to the corresponding real type (`FltConv`), the
   imaginary part `+0`. -/
   | fltToCplx {k src dst fk₁ fk₂ f₁ f₂ v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
       src = .float fk₁ → fltFmt T fk₁ = some f₁ → dst = .complex fk₂ → cplxFmt T fk₂ = some f₂ →
-      FltConv f₁ f₂ v re → cplxOfParts re (f₂.val f₂.zero) = some r → Conv T m k src dst v m r
+      FltConv f₁ f₂ v re → cplxOfParts re (f₂.val f₂.zero) = some r → Conv T P m k src dst v m r
   /-- Between the complex types (C11 6.3.1.6): each part converted
   (`FltConv`). -/
   | cplxToCplx {k src dst fk₁ fk₂ f₁ f₂ v re im re' im' r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
       src = .complex fk₁ → cplxFmt T fk₁ = some f₁ → dst = .complex fk₂ → cplxFmt T fk₂ = some f₂ →
       cplxRe v = some re → cplxIm v = some im → FltConv f₁ f₂ re re' → FltConv f₁ f₂ im im' →
-      cplxOfParts re' im' = some r → Conv T m k src dst v m r
+      cplxOfParts re' im' = some r → Conv T P m k src dst v m r
   /-- A complex value to a real floating type (C11 6.3.1.7p2): the
   imaginary part is discarded and the real part converted (`FltConv`).
   The usual arithmetic conversions never convert a complex operand to a
   real type (6.3.1.8p1: the domain is kept). -/
   | cplxToFlt {k src dst fk₁ fk₂ f₁ f₂ v re r} : (k = .assign ∨ k = .cast) →
       src = .complex fk₁ → cplxFmt T fk₁ = some f₁ → dst = .float fk₂ → fltFmt T fk₂ = some f₂ →
-      cplxRe v = some re → FltConv f₁ f₂ re r → Conv T m k src dst v m r
+      cplxRe v = some re → FltConv f₁ f₂ re r → Conv T P m k src dst v m r
   /-- A complex value to an integer type of at most 64 bits other than
   `_Bool` (C11 6.3.1.7p2, 6.3.1.4p1): the imaginary part is discarded and
   the real part converted (`fltToInt`), undefined where that is. To
   `_Bool` the conversion is `toBool` (6.3.1.2: either part nonzero). -/
   | cplxToInt {k src dst fk f k₂ v re r} : (k = .assign ∨ k = .cast) → src = .complex fk →
       cplxFmt T fk = some f → dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → cplxRe v = some re →
-      fltToInt T k₂ f re = some r → Conv T m k src dst v m (.int r)
+      fltToInt T k₂ f re = some r → Conv T P m k src dst v m (.int r)
   /-- An integer of more than 64 bits (`__int128`, `unsigned __int128`)
   to a complex type (C11 6.3.1.7p1): the real part is the integer
   converted to the corresponding real type (`wideIntToFlt`, as
   `wideToFlt`), the imaginary part `+0`. -/
   | wideToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
       64 < T.intWidth k₁ → dst = .complex fk → cplxFmt T fk = some f → wideIntToFlt f v = re →
-      cplxOfParts re (f.val f.zero) = some r → Conv T m k src dst (.int v) m r
+      cplxOfParts re (f.val f.zero) = some r → Conv T P m k src dst (.int v) m r
   /-- A complex value to an integer type of more than 64 bits (C11
   6.3.1.7p2, 6.3.1.4p1): the imaginary part is discarded and the real
   part converted (`fltToInt`, as `fltToWide`), undefined where that is. -/
   | cplxToWide {k src dst fk f k₂ v re r} : (k = .assign ∨ k = .cast) → src = .complex fk →
       cplxFmt T fk = some f → dst = .int k₂ → 64 < T.intWidth k₂ → cplxRe v = some re →
-      fltToInt T k₂ f re = some r → Conv T m k src dst v m (.int r)
+      fltToInt T k₂ f re = some r → Conv T P m k src dst v m (.int r)
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): identity
   -- casts, and the integer types wider than 64 bits to and from the
   -- floating types.
@@ -742,7 +755,7 @@ values; C11 4p2), so there is no rule for those.
   one (`tyCompat`, which relates a type to itself, a pointer to an atomic
   or complex type included). -/
   | castPtr {src dst q p} : src = .pointer q → tyCompat src dst = true →
-      Conv T m .cast src dst (.ptr p) m (.ptr p)
+      Conv T P m .cast src dst (.ptr p) m (.ptr p)
   /-- An integer of more than 64 bits (`__int128`, `unsigned __int128`) to a
   floating type (C11 6.3.1.4p2, `wideIntToFlt`): rounded to nearest, never
   undefined (F.3: a value that rounds beyond `float`'s range, from
@@ -750,14 +763,14 @@ values; C11 4p2), so there is no rule for those.
   finite `float` and that bound rounds to it). -/
   | wideToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
       64 < T.intWidth k₁ → dst = .float fk → fltFmt T fk = some f → wideIntToFlt f v = r →
-      Conv T m k src dst (.int v) m r
+      Conv T P m k src dst (.int v) m r
   /-- A floating value to an integer type of more than 64 bits (C11
   6.3.1.4p1, `fltToInt`, whose range is the type's): undefined when the
   truncated value is out of range, and for a NaN or an infinity (outside
   6.3.1.4p1's finite values; C11 4p2). -/
   | fltToWide {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
       dst = .int k₂ → 64 < T.intWidth k₂ → fltToInt T k₂ f v = some r →
-      Conv T m k src dst v m (.int r)
+      Conv T P m k src dst v m (.int r)
 
 /-- A floating type with values on the target. -/
 def IsFlt (T : Target) : CType → Prop

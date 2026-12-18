@@ -545,6 +545,85 @@ def run(d):
       raises(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d)))
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
+    # --- A +voidptr case is reduced only under the real slice check: the
+    #     lexical check admits `*(int *)&x`, an identity cast the intake
+    #     refuses (#221).
+    cfgv = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d)
+    cdv = os.path.join(d, "case-voidptr")
+    os.makedirs(cdv, exist_ok=True)
+    with open(os.path.join(cdv, "meta.json"), "w") as f:
+        json.dump({"config": cfgv.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    idc = wfile("idcast.c", "int x;\nint main(void) { return *(int *)&x; }\n")
+    t("lexical slice check: an identity pointer cast is admitted under +voidptr (why the next holds)",
+      difftest.membership(idc, cfgv)[0] == "in")
+    t("reducer: a +voidptr case under the lexical check has no interestingness test",
+      cfgv.lexical_unreducible() is not None
+      and raises(lambda: difftest.make_checker(os.path.join(cdv, "meta.json"), d)))
+    cfgvr = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d,
+                            slice_argv=["lean-cc"])
+    t("reducer: a +voidptr case under the real slice check is reducible", cfgvr.lexical_unreducible() is None)
+    cdr = os.path.join(d, "case-voidptr-real")
+    os.makedirs(cdr, exist_ok=True)
+    with open(os.path.join(cdr, "meta.json"), "w") as f:
+        json.dump({"config": cfgvr.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
+      callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
+    # Under a configured real check, membership asks that check, not the
+    # lexical one, also for +voidptr (a stub check refuses the identity
+    # cast the lexical check admits).
+    saved_sc = harness.slice_check
+    try:
+        harness.slice_check = lambda argv, src: ("out", "x") if "*(int *)&x" in open(src).read() else ("in", "")
+        t("membership: a +voidptr candidate under the real check is judged by it",
+          difftest.membership(idc, cfgvr)[0] == "out")
+    finally:
+        harness.slice_check = saved_sc
+    # The saved case's test hands each candidate to classify with the saved
+    # real check (a stub classify records the checker it is given).
+    seen = []
+    saved_classify = difftest.classify
+    try:
+        difftest.classify = lambda path, cfg, work, want=None: (
+            seen.append(list(cfg.slice_argv or [])) or
+            {"class": "outside" if "*(int *)&x" in open(path).read() else want})
+        chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
+        rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
+        t("reducer: the saved +voidptr case's test passes the saved real check to classify",
+          chk(idc) is False and chk(rt) is True and seen == [["lean-cc"], ["lean-cc"]])
+    finally:
+        difftest.classify = saved_classify
+    # `run --reduce` under the lexical check skips the reduction of a
+    # +voidptr failure (a stub reducer records any call) and still writes
+    # its summary.
+    import argparse
+    calls = []
+    saved = (difftest.run_seed, difftest.reduce_with, difftest.Config.runtime_objs)
+    try:
+        difftest.run_seed = lambda seed, cfg, out_dir, keep: (seed, {"class": "cut-compile-fail", "why": "x"},
+                                                              os.path.join(d, "case-stub"))
+        difftest.reduce_with = lambda case, reducer: calls.append(case) or case
+        difftest.Config.runtime_objs = lambda self: []
+        outr = os.path.join(d, "run-voidptr")
+        args = argparse.Namespace(seeds="0:1", features="+voidptr", out=outr, sanitize="off", slice="off",
+                                  slice_check=None, cc="gcc", size="small", timeout=1.0, interp=None,
+                                  no_deliver=True, jobs=1, keep=False, reduce=True, reduce_max=3,
+                                  reducer="builtin")
+        import contextlib
+        import io
+        runlog = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(runlog):
+                rc = difftest.cmd_run(args)
+        except SystemExit as e:
+            rc = e.code
+        with open(os.path.join(outr, "summary.json")) as f:
+            summ = json.load(f)
+        t("run --reduce: a lexical +voidptr failure is not reduced, the run fails, and the summary is written",
+          rc == 1 and calls == [] and summ["reduced"] == [] and summ["failed_seeds"] == [0]
+          and summ["slice_check"] == "lexical" and "seed 0 not reduced" in runlog.getvalue())
+    finally:
+        difftest.run_seed, difftest.reduce_with, difftest.Config.runtime_objs = saved
+
     # --- The reducer's interestingness script quotes its paths.
     meta = os.path.join(d, "a dir; with $pace", "meta.json")
     line = [ln for ln in reducer.interestingness_script(meta).splitlines() if ln.startswith("exec ")][0]
@@ -633,6 +712,37 @@ def run(d):
       and re.search(nested_decl, "  int (*fp7)(int, int) = f0;", re.M) is None)
     t("generator: +goto,-nested declares nothing in a nested block but counters",
       not any(re.search(nested_decl, x, re.M) for x in gtn))
+    # The void-pointer round trips (#221) declare their pointers in a block
+    # of their own only with nested declarations.
+    gvn = [gen_slice.generate(s, gen_slice.parse_features("+voidptr,-nested"), "large") for s in range(20)]
+    gvy = [gen_slice.generate(s, gen_slice.parse_features("+voidptr"), "large") for s in range(20)]
+    vp_decl = r"(?:^|[{;])\s*void\s*\*\s*\w+\s*[=;]"
+    back = r"\bint\s*\*\s*\w+\s*=\s*vp\d+\s*;"
+    t("generator: the void-pointer declaration pattern sees any spacing and line",
+      re.search(vp_decl, "  {\n    void *vp3 = &x;", re.M) is not None
+      and re.search(vp_decl, "    { void*vp3=&x;", re.M) is not None
+      and re.search(vp_decl, "    x = *(int *)(void *)&g;", re.M) is None
+      and re.search(vp_decl, "    void *vp3;", re.M) is not None
+      and re.search(back, "int *q = vp3;") is not None and re.search(back, "int *p9 = x2;") is None)
+    t("generator: +voidptr,-nested declares no void-pointer locals, nor converts one back implicitly"
+      " (and +voidptr does both, and both convert through void *)",
+      not any(re.search(vp_decl, x, re.M) for x in gvn) and not any(re.search(back, x) for x in gvn)
+      and any(re.search(vp_decl, x, re.M) for x in gvy) and any(re.search(back, x) for x in gvy)
+      and any("(void *)&" in x for x in gvn))
+    t("generator: +voidptr stores through a converted pointer, with and without nested declarations",
+      any(re.search(r"^\s*\*\(int \*\)\(void \*\)&\w+ = ", x, re.M) for x in gvn)
+      and any(re.search(r"\*\(int \*\)vp\d+ = ", x) for x in gvy))
+    # The feature combination the real-intake and differential sweeps of
+    # quick.sh submit (+voidptr,+loops,+switch) keeps its conversions.
+    gvc = {z: [gen_slice.generate(s, gen_slice.parse_features("+voidptr,+loops,+switch"), z) for s in range(20)]
+           for z in ("small", "medium", "large")}
+    t("generator: +voidptr,+loops,+switch programs convert through void * (small, medium and large)",
+      sum("(void *)" in x for x in gvc["small"]) >= 5
+      and all("(void *)" in x for z in ("medium", "large") for x in gvc[z]))
+    t("generator: +voidptr,-nested reads through a converted pointer",
+      any(re.search(r"^\s*\w+ = \*\(int \*\)\(void \*\)&\w+;", x, re.M) for x in gvn))
+    t("generator: with nested declarations, a void-pointer local, its conversion back and its use share a block of their own",
+      any(re.search(r"^\s*\{ void \*(vp\d+) = &\w+; int \*(ip\d+) = \1; \w+ = \*\2; \}$", x, re.M) for x in gvy))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top
     # of the function too (with nested declarations, some are nested).
     gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]

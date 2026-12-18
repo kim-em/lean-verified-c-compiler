@@ -36,10 +36,20 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   together with `-###`, `-fsyntax-only`, a query, dependency output
   (`-M…`), the preprocessor-output options (`-H`, `-P`, `-C`, `-CC`,
   `-d…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
-  `Driver/Main.lean`). `FILE` may not be a file the build writes (the
-  object; `build`'s `deferredUnread` writes, checked against the build's
-  writes, not its reads, so that an earlier record does not make the
-  host's dependency scan a condition of the build). And both
+  `Driver/Main.lean`). The driver does not compare `FILE` with the
+  build's other writes (docs/DRIVER.md, *Inputs*), but `FILE` and `-o`
+  naming one file is refused before anything runs, even when the file
+  exists (`writableFile`: each name whose last component is a regular
+  file or absent, `ENOENT`, is compared as its existing directory's real
+  path, resolved by the driver, and that component; whether the
+  directory can be written is not checked). Other names are not
+  compared, and get their own diagnostic later, writing no record: one
+  ending with `/`, in a directory that does not exist or cannot be
+  resolved (`README.md/../x`), or naming an existing directory, link or
+  device. An accidental collision is the case covered, not every
+  spelling of one file. Another existing object as `FILE` (no record) is
+  refused by the prefix rule below;
+  another name of the object (a hard link) is not followed. And both
   destinations, the object and `FILE`, must be absent or regular files,
   not symbolic links or devices (`-o /dev/null` is refused), and an
   existing `FILE` must be a file with the record prefix: it
@@ -59,22 +69,25 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `XDG_CACHE_HOME` is unset or empty), which the frontend creates and writes
   headers into before the compile. Publication can fail after the object is
   written if a path needed for staging the record (in `FILE`'s directory)
-  exceeds the host's `PATH_MAX`. `FILE`'s directory must be one along whose real path
-  no other user can rename or remove the compiler's entries (`stableDir`: every directory on its real path owned by the
-  user or root, and not writable by others unless sticky), as for a
-  checked link's output; else the record is refused, after the object
-  is written. The record is written to a new file in a private
-  directory made in that directory, flushed, synchronised (the host's
+  exceeds the host's `PATH_MAX`. As for a checked link's output, the
+  driver does not defend against other users who can change a directory
+  on the way to `FILE` (docs/DRIVER.md, *The threat model*). The record
+  is written to a new file in a private
+  directory made in that directory (by its real path), flushed, synchronised (the host's
   `sync FILE`, which must be on `PATH` and succeed) and read back exactly,
   then renamed over `FILE` (`publishAstRecord`; a failure of any step
-  refuses the record after the object is written, the old record kept), so no other user can open or replace it before
-  the rename, and a symbolic link put at `FILE` meanwhile is replaced, not
-  followed. The record is a new file, as GNU ld's output is: its mode is
+  refuses the record after the object is written, the old record kept). The
+  destination is checked again after the read-back
+  (`astRecordDestRefusal?`), so a symbolic link at `FILE` then refuses
+  the record; one put there after that check is replaced by the rename,
+  not followed (a change during the build, outside the threat model). The record is a new file, as GNU ld's output is: its mode is
   that of a file created in that directory (the umask, or the directory's
   default access control list), not an existing `FILE`'s.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). An
-  accepted invocation compiles the unit under `C.Profile.base`, the one
-  profile there is; which profile flags are accepted (some, such as
+  accepted invocation compiles the unit under `C.Profile.ofStd` of the
+  edition its `-std=` selects (`C.Profile.base`, C17's, without one;
+  docs/DRIVER.md, *Dialect*); the profile's other fields have one value
+  each. Which profile flags are accepted (some, such as
   `-fstrict-aliasing`, by refinement) and which refused is the driver's
   flag table (docs/DRIVER.md, *The profile*). On Linux the record needs
   `/proc` (for the executable's digest); without it the invocation is
@@ -126,38 +139,47 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 
 | Member | Contents |
 |---|---|
-| `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `1`, `1.0` and `10e-1` are the same. |
+| `format`, `version` | `"vcc-ast-record"`, `2` (version 1's profile had no `std`). A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `2`, `2.0` and `20e-1` are the same `version`. |
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`; lean-cc must be run directly (docs/DRIVER.md, the paragraph before *The threat model*); the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`LeanCFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as does an ordinary quoted header with `#pragma GCC system_header`, whose presumed file stays out of the list; the list is of files, not of tokens, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level that seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0; ordinary preprocessing, `-U__PIE__` say, can change them afterwards), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field, its edition `std` (`"c99"` or `"c17"`) among them. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level that seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0; ordinary preprocessing, `-U__PIE__` say, can change them afterwards), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
 | `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
-<config.unitTag.tag>, profile: <config.profile>}}`, the theorems' own
+<config.unitTag.tag>, profile: <config.profile>, codeModel: <the code
+model of config.codegen.pie>}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
+record holds the PIE level itself (`config.codegen.pie`); the identity
+holds only its code model, so the `-fpie` and `-fPIE` records of one
+unit document, tag and profile have one identity. The
 profile is rendered in its canonical form whatever the order of the
-record's members: today the one profile,
-`{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"}`.
+record's members: today one profile per edition,
+`{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17"}`
+and the same with `"std":"c99"`.
 `unit.document` is compared as the string it is, so a caller compares
 canonical documents only: those of records the check accepted (check 4
 makes it canonical), or its own unit encoded by
 `LeanCFrontend.Ast.JsonCodec.encodeChecked`. For example, a unit tagged `t`
-whose document is `D` has the identity
-`{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"}}}`
-(with `D` escaped as a JSON string).
+at PIE level 0 whose document is `D` has the identity
+`{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17"},"codeModel":"nonPic"}}`
+(with `D` escaped as a JSON string), and the same unit compiled under
+`-std=c99` has `"std":"c99"` in its place.
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
-check replays the pruning of (check 5), what the tag is derived from, the other
-`codegen` settings, how the record was produced (`producer`,
+check replays the pruning of (check 5), what the tag is derived from, the
+PIE level beyond its code model, the other `codegen` settings, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. A link's
-identity is the ordered list of its units' identities.
+identity is the ordered list of its units' identities. The version covers
+the record's members, not the identity's rendering: identities are
+compared as one lean-cc computes them, not persisted across lean-cc
+versions.
 
 **Fields that depend on the producer.** `producer.input`, the `kind` of
 `intakeInputs` and its other members, `config.unitTag`'s `namespace`
@@ -218,8 +240,11 @@ naming the first check that failed (`AstRecord.checkWith`):
    aggregate initialisers too), and designators in initialisers of automatic objects with a volatile
    part
    (`frontendSliceFull`, docs/DRIVER.md);
-6. compiling the unit with `config.unitTag.tag` and `config.profile`
-   (`CUnit.compileProgram`, the driver's compile function) prints
+6. compiling the unit with `config.unitTag.tag`, `config.profile` and
+   the code model of `config.codegen.pie` (`CUnit.compileProgram`, the
+   driver's compile function, with `CUnit.codeModelOf`; a
+   `config.codegen.pie` other than 0, 1 or 2 is refused here)
+   prints
    assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one
    lean-cc unit record. Its tag is the record's, its assembly hash
@@ -227,7 +252,8 @@ naming the first check that failed (`AstRecord.checkWith`):
    the record's: the source path, `canonical` (also
    `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
    (also `config.codegen.pie`), the preprocessor arguments and the
-   include-path variables. The tag is the one lean-cc derives from the
+   include-path variables; and `config.profile`'s `std` is the edition
+   that dialect selects (`editionOf`). The tag is the one lean-cc derives from the
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
    `root` are null. The other `codegen` settings (`optLevel`,
    `visibility`, the section flags) are informational: they change no
@@ -264,7 +290,8 @@ What this does and does not establish:
   `optLevel` and `visibility`, their spellings (check 7). A consumer that wants the guarantee about its
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
-  (`config.unitTag.tag`, `config.profile`). Check 8 alone shows only
+  (`config.unitTag.tag`, `config.profile`, and the code model of
+  `config.codegen.pie`). Check 8 alone shows only
   that its elaborated AST equals the record's `ast.document`. The check
   recomputes the relations it can (the pruning, the compilation, the
   object); it does not authenticate that lean-cc elaborated that AST,
@@ -290,8 +317,10 @@ domain*). What follows is how a record's unit enters them.
 returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
 checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
 theorems are about*). The pair the statements quantify over is
-`(⟨tag, C.Profile.base⟩ : Opts, q)`, where `q` is the AST that
-`unit.document` encodes and `tag` is `config.unitTag.tag`.
+`((⟨tag, prof, CUnit.codeModelOf pie⟩ : Opts), q)`, where `q` is
+the AST that `unit.document` encodes, `tag` is `config.unitTag.tag`,
+`prof` is the profile `config.profile` names (`C.Profile.ofStd` of its
+`std`) and `pie` is `config.codegen.pie`.
 
 ### The guarantees
 
@@ -313,8 +342,9 @@ establish. Each item names the premise it discharges or leaves to the
 user.
 
 1. **The invocation.** The unit was compiled as in *The invocation*
-   above. The profile is `C.Profile.base`, the only one the driver
-   compiles under.
+   above. The profile is `C.Profile.ofStd` of the edition the
+   invocation's `-std=` selects (`config.profile`, which the check ties
+   to the note's dialect).
 2. **The record check and the identity, both.** `lean-cc
    --check-ast-record=R O` passes, which ties the object `O` to the
    record's unit; and the consumer compares the post-intake unit and
@@ -369,8 +399,8 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **No Lake PIE link guarantee yet.** The Lean runtime's `PT_TLS`
-  segment is not yet accepted by the image check (#290, item 2).
+- **No Lake PIE link guarantee yet.** The image check refuses Lake's
+  default link: lazy binding and lld's layout (#290).
 
 ### What a consumer trusts at `lvcc-compile`
 

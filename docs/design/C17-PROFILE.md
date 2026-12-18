@@ -78,10 +78,16 @@ implementation-defined choices, docs/PROFILE.md), ends with
 
 (or *forbids no optimisation* (<why>)), and the less-defined part of
 an inventoried entry names the tested intake refusal that keeps such
-programs out, or a blocking follow-up refusal PR (decision 72: "*Less
-defined than C17 (clause): kept out by*" or "*: blocking*"). The section
-*The profile and its costs* lists every entry of both directions in a
-table, with its anchor (`c17-N`): the tagged entries are in one place,
+programs out, or a blocking follow-up refusal PR, or, for a case no
+syntactic refusal short of refusing common programs keeps out, says it
+is not yet kept out (decision 72: "*Less defined than C17 (clause):
+kept out by*", "*: blocking*" or "*: not yet kept out*", the last
+listed under docs/C-SEMANTICS.md's *Not yet kept out*). The section
+*The profile and its costs* lists every anchored entry (`c17-N`) of
+both directions in a table, and indexes a selection of the less-defined
+parts tagged without an anchor (the in-place sentences are the
+inventory, as far as the decision-72 audit has tagged it; *Open for the
+inventory*, section 9): the tagged entries are in one place,
 beside the links to *Restrictions of the supported domain* and *Known
 imprecisions*. Later PRs of this task update the entries
 and rows they change, and give a new entry the next free anchor number.
@@ -106,9 +112,11 @@ field, and the driver flag that selects it, for the fields GCC selects
 by flags; `Restrict.enforced` has no GCC flag, and its PR settles how
 it is selected (6.7.3.1p6 keeps `ignored` allowed).
 
-Decision 70 (option b, subject to a pending check) will add a field
+Decision 70 (option b, subject to a pending check) was to add a field
 `std` (`C99 | C11/17`, C23 later), read by a few rules and indexing the
-choice oracle's `Allowed`; nothing in this design assumes a single
+choice oracle's `Allowed` (as written before CHOICE-ORACLE.md section
+10's PR 2, which added it, `Std`'s `.c99` and `.c17`, read today by the
+library clauses of the contracts; the choice oracle's use is later); nothing in this design assumes a single
 edition, and "C17" here is that field's `C11/17` value, which applies
 C17's wording to C11 too (compare-exchange comparing representations,
 DR 431, not N1570's values).
@@ -132,7 +140,10 @@ every proof of `WF`, the driver's link check among them, to show it),
 and `Linked.link` composes it by shifting the second program's indices
 by the first's length. `Correctness.lean` builds it from the `Opts` of
 each unit (`srcOf`, section 3.3). No rule reads it yet: with one value
-per field there is nothing to decide. The rules that will read it get
+per field there is nothing to decide. (That was the state at PR #232.
+Since CHOICE-ORACLE.md section 10's PR 2, the library clauses of the
+contracts read the edition, `std`, of the calling unit's profile:
+docs/C-SEMANTICS.md, *Edition-indexed library clauses*.) The rules that will read it get
 the current unit from the context (`Ctx.act.unit`), as they get its
 composite table now, except `restrict`, which C17 ties to a declaration
 rather than to the code running. The semantics stays one relation,
@@ -221,7 +232,10 @@ abstract `units`, `srcOf`'s lookup does not reduce to `fun _ =>
 Profile.base`). The PR that adds the first reader of a field, whether
 or not it adds a second value, makes `srcL` take the profile (as
 `strs_nil_of_lower`, `lower_syms`, `resolve_refOf`, `ofAbiRet_lc` and
-`ofAbiRet_c` already do).
+`ofAbiRet_c` already do). The edition was that first reader:
+CHOICE-ORACLE.md section 10's PR 2 made `srcL` take the profiles
+(`srcL ps`, with the class `Profiles ps`), and the Lower proof uses the
+supplied ones.
 
 ## 4. Part 3: typed blocks
 
@@ -1218,11 +1232,32 @@ and an `IntToPtr` rule for addresses several exposed literals cover.
 stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
-**Blocking refusal follow-ups** (decision 72): a driver test that
-`lean-cc` refuses `__atomic_is_lock_free` in source during elaboration,
-before folding,
-for c17-69's folded lock-free query, in the decision-72 audit PR (#279,
-open; its branch has `tests/intake/reject/atomic-lock-free.c`).
+**Blocking refusal follow-ups** (decision 72): none open among the
+refusals. A semantic blocker is tracked in docs/C-SEMANTICS.md instead:
+`c17-129` (a checked conversion whose alignment an unrevealed block may
+or may not meet), blocked on the choice-oracle work and #433. The driver test
+for c17-69's folded lock-free query landed with the decision-72 audit
+(PR #279: tests/intake/reject/atomic-lock-free.c, refused by
+`profile.atomics`: the diagnostic is recorded during elaboration,
+before the fold, and the driver rejects the elaboration's result, so the
+folded program never reaches the slice).
+
+**Open, not yet kept out** (decision 72: cases no syntactic refusal
+short of refusing common programs keeps out, each waiting for a ruling
+or its agreed fix;
+docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
+*The profile and its costs*' less-defined table): among them a
+`__builtin_memcpy` through a pointer read from an object or returned by
+a call, aimed past a member of a
+structure or union holding a pointer, where the gap is a later
+relational comparison of reloaded pointers that are distinct, unresolved
+ambiguous pointers sharing a candidate under which it is defined (the
+direct forms are
+`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
+relational comparisons of distinct unresolved ambiguous pointers that
+share a candidate under which the comparison is defined, which
+the byte, member and union views through converted pointers can reach
+(#440).
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in

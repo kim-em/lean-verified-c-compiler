@@ -48,8 +48,9 @@ theorem bindParams_same {a a' : Act} {m m' : Mem} {ps vs bs} (h : BindParams L a
 
 end
 
-variable {ps : List Program} {fl : Bool}
+variable {ps : List Program} [Profiles ps] {fl : Bool}
 
+omit [Profiles ps] in
 theorem ActT.congr {a a' : C.Act} {f : Typed.Ctx → QualType → Prop} (h : ActT ps a f)
     (hs : a'.unit = a.unit ∧ a'.fn = a.fn ∧ a'.body = a.body) : ActT ps a' f := by
   obtain ⟨hu, hf, hb⟩ := hs
@@ -58,6 +59,7 @@ theorem ActT.congr {a a' : C.Act} {f : Typed.Ctx → QualType → Prop} (h : Act
   have : actY P a' = actY P a := by simp [actY, hb]
   rw [this, hf]; exact h
 
+omit [Profiles ps] in
 theorem ActT.mono {a : C.Act} {f g : Typed.Ctx → QualType → Prop} (h : ActT ps a f) (hfg : ∀ Y ret, f Y ret → g Y ret) :
     ActT ps a g := by
   obtain ⟨P, hP, h⟩ := h; exact ⟨P, hP, hfg _ _ h⟩
@@ -90,6 +92,7 @@ theorem typedK_continueAt {Y ret} :
   | .loopDo .., _, _, h, ht | .loopFor .., _, _, h, ht => by cases h; exact ht
   | .endSwitch k, _, _, h, ht => typedK_continueAt (k := k) h ht
 
+omit [Profiles ps] in
 theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedFAt ps fl f) (ev : C.Event) :
     ∀ f ∈ C.recordEv stk ev, TypedFAt ps fl f := by
   match stk, h with
@@ -108,6 +111,7 @@ theorem typedF_recordEv {stk : List C.Frame} (h : ∀ f ∈ stk, TypedFAt ps fl 
     · exact h g (List.mem_cons_of_mem _ hg)
   | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
+omit [Profiles ps] in
 theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedFAt ps fl f) (hs : ∀ g ∈ stk, TypedFAt ps fl g) :
     ∀ g ∈ f :: stk, TypedFAt ps fl g := by
   intro g hg
@@ -116,11 +120,13 @@ theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedFAt ps fl f) (h
   · exact h
   · exact hs g hg
 
+omit [Profiles ps] in
 /-- Filling a typed expression's hole keeps it typed. -/
 theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprTAt ps fl e c k a) (hp : C.Plug e r r' e') 
     (hr : ∀ Y, TRAt Y fl r') (hn : NotSrc r') : ExprTAt ps fl e' c k a :=
   h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _) hn, hc.notSrc (plug_notSrc hp hn), hk⟩
 
+omit [Profiles ps] in
 /-- `ExprT.plug` for the value of a returning call (`PlugRet`). -/
 theorem ExprT.plugRet {e e' r r' : C.RExpr} {c k a} (h : ExprTAt ps fl e c k a) (hp : C.PlugRet e r r' e')
     (hr : ∀ Y, TRAt Y fl r') (hn : NotSrc r') : ExprTAt ps fl e' c k a :=
@@ -281,6 +287,7 @@ theorem TypedK.base {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedKAt Y r
     | stop => exact fun _ => trivial
     | _ => exact fun h => ih h
 
+omit [Profiles ps] in
 theorem ActT.and {a : C.Act} {f g : Typed.Ctx → QualType → Prop} (hf : ActT ps a f) (hg : ActT ps a g) :
     ActT ps a fun Y ret => f Y ret ∧ g Y ret := by
   obtain ⟨P, hP, h₁⟩ := hf

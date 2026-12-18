@@ -267,8 +267,9 @@ review).
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
-  docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
-  section or symbol, or `STT_GNU_IFUNC`;
+  docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
+  only another object's (see `File.tlsErrors`, *Foreign thread-local
+  storage* in `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
   x86-64, so 73 entries of 56 bytes); with 74 it refuses the file
@@ -277,7 +278,8 @@ review).
   `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
   refused whatever section 0 says (`Header.phXnum`; Linux gives
   `ENOEXEC`; PR 18's fourth review);
-* the allocated sections do not overlap, checked on the section headers
+* the allocated sections do not overlap (see `sectionOverlapErrors`), checked on the
+  section headers
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
   and again;
@@ -290,7 +292,7 @@ review).
 * each allocated section lies in one `PT_LOAD`; a section with contents
   lies in its file part at the offset the segment maps to its address, so
   `RawSection.bytes` are the bytes loaded there; a `SHT_NOBITS` section
-  lies in the zero-filled part;
+  lies in the zero-filled part (a `.tbss`: see `File.tlsErrors`);
 * a section's permissions are its segment's (`PF_W`, `PF_X`), which is
   what the loader grants, and the segment must grant what the section's
   flags ask for (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for
@@ -315,7 +317,7 @@ review).
   maps below `.text`, and are not part of the program. Mapped bytes
   outside every section are environment memory: the model never reads,
   writes or executes them (`X64.Fetch` and the permissions refuse);
-* the symbols are the defined global and weak ones, each name once.
+* each symbol name once.
 
 ### The model of a linked file (`Target/ImageCheck.lean`)
 
@@ -471,8 +473,10 @@ the relocation, read-back and `imageProblems` lists are empty. Hence
 section or by a segment (nor writable), no writable or executable
 segment in the `.rodata` hull, the boundary's address facts
 (`BoundaryAddrs`), every exported function fetchable (`entryFetch`),
-and the entry point in an executable section, outside our pieces, at the
-startup symbol: the `wf` and `init` parts of `LinkLoaded`, the image's
+and, in an executable, the entry point in an executable section, outside
+our pieces, at the startup symbol when one is supplied (a shared
+object's `e_entry` is not validated as a startup address): the `wf` and
+`init` parts of `LinkLoaded`, the image's
 part of `Loaded.code`, and `Boundary.extAddr`, `extInj` and `extRet`.
 
 The conditions PLAN.md lists for the linked-image check, and where each
@@ -483,14 +487,14 @@ is checked:
 | instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
 | data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (a nonempty nonwritable, non-executable section is in the `.rodata` hull, no writable code, no data in the code range; the protection after relocation is the RELRO checks', below), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
 | symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (the link model's winner, if ours, `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
-| entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
+| entry point | `Elf.File.toRawImage` and `entryProblems`, for an executable (`e_entry` executable, outside our pieces, the startup symbol when one is supplied); a shared object's `e_entry` is not validated as a startup address, and it has no startup symbol (`sharedStartProblems`) |
 | an image Linux loads, within the checker's supported rules (for a dynamically loaded file, one `PT_GNU_RELRO` header at most) | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code range and the `.rodata` hull); for a dynamically loaded file, `relroMapProblems` (at most one `PT_GNU_RELRO` header, its pages mapped) and no page executable (`relroMeetsExec`: in a full check through `dynamicProblems`, which also refuses a `.text` piece there; in `--loader-only` through `relroExecProblems`), and `Problem.relroDropped` in the model (no range the link left out) |
 | resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds, every one read by its address, whatever section it names, except those of a relocation section of a section that is not loaded, `unloadedRelocs`); `LinkError.modifier` (no `sym@MOD`) |
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
 | part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation: freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`); only a user's `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
-| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects come later (*Hooks*) |
+| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's delivery of one comes later (PIC PR 6; *Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
@@ -697,8 +701,8 @@ is refused; after, it passes.
   environment's return site has no symbol (the checker then takes the
   startup symbol as the environment's return label, which the open
   semantics does not use; *Dynamically linked executables*); a static
-  glibc has `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the
-  reader refuses. Linking against the shared `libc.so.6` with `-no-pie
+  glibc has `STT_GNU_IFUNC` and IRELATIVE relocations, which the
+  reader refuses (its `PT_TLS` alone would pass as another object's). Linking against the shared `libc.so.6` with `-no-pie
   -z now` is covered.
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
@@ -740,10 +744,8 @@ The model:
   rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
-  (`dynDefSymbols`): the dynamic symbols the executable defines (the
-  `R_X86_64_COPY` targets, under each name) are image symbols, so our
-  `environ` is the copy; the symbol table's versioned names of them
-  (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
+  (`dynDefSymbols`): our `environ` is the copy (see also
+  `versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as
   any foreign data; **`.interp`, the hash and version tables, `.dynsym`,
   `.dynstr` and the dynamic relocation tables** are loader metadata, like

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
+import VerifiedCC.Target.AbiClassify
 import Driver.CLinkCheck
 
 /-!
@@ -48,7 +49,7 @@ open VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.Li
 /-- The source. -/
 def src : String := "void g(void);\nvoid f(void) { g(); }\n"
 
-def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base }
+def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def subRsp8 : Instr := .regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 8))) false
 def probeI : Instr := .regular .W64 .W8
@@ -57,18 +58,20 @@ def leaI (l : Label) : Instr := .regular .W64 .W64
   (.lea (.low .r11 .W64) { base := some .rip, idx := none, disp := .sub (.label l) .after_current_instruction, seg := none }) false
 def jmpR11 : Instr := .regular .W64 .W64 (.jmp (.reg (.low .r11 .W64)) false) false
 def callG : Instr := .regular .W64 .W64 (.call (.rel (.sub (.label "g") .after_current_instruction)) false) false
+/-- `xor eax, eax`: `%al := 0` before the call (`Backend.X64.alZero`). -/
+def xorEax : Instr := .regular .W64 .W32 (.xor (.reg (.low .rax .W32)) (.reg (.low .rax .W32))) false
 def addRsp8 : Instr := .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 8))) false
 
 /-- The compiled `f`, as the compiler emits it. -/
 def ccDirs : List SDir :=
   [⟨.label "__vcc_text.Lvu", 0⟩, ⟨.label "f", 0⟩, ⟨.instr subRsp8, 4⟩, ⟨.instr probeI, 4⟩,
     ⟨.instr (leaI ".Lvu_0_1"), 7⟩, ⟨.instr jmpR11, 3⟩, ⟨.label ".Lvu_0_1", 0⟩, ⟨.instr (leaI ".Lvu_0_0"), 7⟩,
-    ⟨.instr jmpR11, 3⟩, ⟨.label ".Lvu_0_0", 0⟩, ⟨.instr callG, 5⟩, ⟨.instr addRsp8, 4⟩, ⟨.instr retI, 1⟩,
+    ⟨.instr jmpR11, 3⟩, ⟨.label ".Lvu_0_0", 0⟩, ⟨.instr xorEax, 2⟩, ⟨.instr callG, 5⟩, ⟨.instr addRsp8, 4⟩, ⟨.instr retI, 1⟩,
     ⟨.label ".Lvu_0_end", 0⟩]
 
 def ccSec : Backend.X64.ObjSection := { kind := .text, start := "__vcc_text.Lvu", dirs := ccDirs, align := 1 }
 
-def ccDefs : List SymDef := [{ name := "f", size := 38 }]
+def ccDefs : List SymDef := [{ name := "f", size := 40 }]
 
 /-- The foreign component: `g` (no arguments) and the environment's
 return label, in foreign `.text` after our code. -/
@@ -136,7 +139,7 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], []⟩
+    [{ name := "f", size := 40 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
@@ -313,7 +316,7 @@ theorem cc_addrs : ccL'.addr "f" = some (Int64.ofNat 0x401000) ∧ ccL'.addr "g"
 theorem cc_addr (l : Label) : ccI.addr l = ccL'.addr l := ccL'.addr_eq l
 
 /-- The executable's directives. -/
-theorem cc_program : ccL'.exe.program = ccDirs ++ [Link.blank 10, ⟨.label "g", 0⟩, Link.blank 8,
+theorem cc_program : ccL'.exe.program = ccDirs ++ [Link.blank 8, ⟨.label "g", 0⟩, Link.blank 8,
     ⟨.label envRetL, 0⟩, Link.blank 8] := by
   rfl
 
@@ -340,13 +343,13 @@ theorem cc_good : ExeGood ccI where
     rw [he, cc_program] at hc
     simp only [ccDirs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl <;> first | (intro _ _ _ _; rfl) | cases hz
+      rfl | rfl | rfl <;> first | (intro _ _ _ _; rfl) | cases hz
   instrSized c hc i hi := by
     have he : ccI.exe.program = ccL'.exe.program := rfl
     rw [he, cc_program] at hc
     simp only [ccDirs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl <;> first | decide | cases hi
+      rfl | rfl | rfl <;> first | decide | cases hi
 
 /-- The instruction `i` is the `k`-th directive, inside the code, not
 intercepted (`InstrAt`), from a computed check. -/
@@ -533,8 +536,14 @@ clear and program counter `pc` (the status flags are any). -/
 def Is (R : Reg64s) (M : DataMem) (pc : Int64) (s : MachineState) : Prop :=
   s.data.regs = R ∧ s.data.dmem = M ∧ s.data.df = false ∧ s.pc = pc
 
-/-- The registers at the call in: `rsp` at the return slot `0x11018`. -/
-def R0 : Reg64s := { rsp := 0x11018 }
+/-- What the environment leaves in `rax` at the call in: a nonzero low
+byte (`%al = 0xab`) and nonzero upper bits, which `f`'s `alZero` must
+clear before it calls `g`. -/
+def raxIn : UInt64 := 0x123456789abcdeab
+
+/-- The registers at the call in: `rsp` at the return slot `0x11018`,
+`rax` is `raxIn`. -/
+def R0 : Reg64s := { rsp := 0x11018, rax := raxIn }
 def sv0 : Saved := { Saved.of R0 with rsp := R0.rsp + 8 }
 def ctl0 : List Open.Ctl := [.env sv0 0 none]
 def d0 : MachineData := { regs := R0, dmem := ccMem }
@@ -567,13 +576,16 @@ theorem oat4 : OInstrAt TI ctl0 4 (leaI ".Lvu_0_1") := cc_oat (n := 7) rfl (by d
 theorem oat5 : OInstrAt TI ctl0 5 jmpR11 := cc_oat (n := 3) rfl (by decide +kernel)
 theorem oat7 : OInstrAt TI ctl0 7 (leaI ".Lvu_0_0") := cc_oat (n := 7) rfl (by decide +kernel)
 theorem oat8 : OInstrAt TI ctl0 8 jmpR11 := cc_oat (n := 3) rfl (by decide +kernel)
-theorem oat10 : OInstrAt TI ctl0 10 callG := cc_oat (n := 5) rfl (by decide +kernel)
-theorem oat11 : OInstrAt TI ctl0 11 addRsp8 := cc_oat (n := 4) rfl (by decide +kernel)
-theorem oat12 : OInstrAt TI ctl0 12 retI := cc_oat (n := 1) rfl (by decide +kernel)
+theorem oat10 : OInstrAt TI ctl0 10 xorEax := cc_oat (n := 2) rfl (by decide +kernel)
+theorem oat11 : OInstrAt TI ctl0 11 callG := cc_oat (n := 5) rfl (by decide +kernel)
+theorem oat12 : OInstrAt TI ctl0 12 addRsp8 := cc_oat (n := 4) rfl (by decide +kernel)
+theorem oat13 : OInstrAt TI ctl0 13 retI := cc_oat (n := 1) rfl (by decide +kernel)
 
-def R1 : Reg64s := { rsp := 0x11010 }
-def R2 : Reg64s := { rsp := 0x11010, r11 := 0x401012 }
-def R3 : Reg64s := { rsp := 0x11010, r11 := 0x40101c }
+def R1 : Reg64s := { rsp := 0x11010, rax := raxIn }
+def R2 : Reg64s := { rsp := 0x11010, r11 := 0x401012, rax := raxIn }
+def R3 : Reg64s := { rsp := 0x11010, r11 := 0x40101c, rax := raxIn }
+/-- `R3` after `alZero`. -/
+def R3z : Reg64s := { rsp := 0x11010, r11 := 0x40101c }
 
 theorem st_sub : ∃ s', Is R1 ccMem (TI.base.exe.addrOf 3) s' ∧
     Open.Step TI (.run s0 ctl0 []) none (.run s' ctl0 []) := by
@@ -608,19 +620,27 @@ theorem st_jmp {s : MachineState} {k : Nat} {R : Reg64s} {pc : Int64} (hk : OIns
   show Int64.ofBitVec (s.data.regs.get (Reg.low .r11 .W64)) = pc
   rw [get_low64, hs.1]; exact hR
 
-/-- The return address `call g` pushes. -/
-def raG : BitVec 64 := (TI.base.exe.addrOf 11).toBitVec
+/-- `%al := 0`: `R3`'s `rax` (`raxIn`) becomes `0`. -/
+theorem st_xor {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
+    ∃ s', Is R3z ccMem (TI.base.exe.addrOf 11) s' ∧ Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) := by
+  refine ostep cc_good oat10 hs.2.2.2 ?_
+  letI := TI.base.exe.labels; letI := TI.base.exe.resolver
+  exact wp_alZero (hs.2.2.2 ▸ oat10.at_.exec) fun st =>
+    ⟨by show s.data.regs.set64 .rax 0 = R3z; rw [hs.1]; decide, hs.2.1, hs.2.2.1, rfl⟩
 
-theorem st_call {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
+/-- The return address `call g` pushes. -/
+def raG : BitVec 64 := (TI.base.exe.addrOf 12).toBitVec
+
+theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s) :
     Open.Step TI (.run s ctl0 []) none (.run ⟨pushed s.data raG, Int64.ofNat 0x401030⟩ ctl0 []) := by
   have hr : (s.data.regs.get64 .rsp).toNat = 0x11008 + 8 := by rw [hs.1]; decide
-  have hsz : TI.base.exe.addrOf (10 + 1) = s.pc + .ofNat (Backend.X64.dirSize (callRel "g")) := by
+  have hsz : TI.base.exe.addrOf (11 + 1) = s.pc + .ofNat (Backend.X64.dirSize (callRel "g")) := by
     rw [hs.2.2.2]; decide +kernel
   obtain ⟨s', rfl, hst⟩ := ostep (Q := (· = ⟨pushed s.data raG, Int64.ofNat 0x401030⟩)) (ctl := ctl0) (h := [])
-    cc_good oat10 hs.2.2.2 (by
+    cc_good oat11 hs.2.2.2 (by
       letI := TI.base.exe.labels; letI := TI.base.exe.resolver
       rw [hsz]
-      refine jumpWp_callRel (l := "g") (old := List.replicate 8 0) (by rw [← hsz, hs.2.2.2]; exact oat10.at_.exec) ?_ ?_ ?_
+      refine jumpWp_callRel (l := "g") (old := List.replicate 8 0) (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ ?_
       · rw [hs.1, hs.2.1]; simp only [readBytes, byte_ccMem]; decide
       · rintro x _ _ ⟨r, hr, -⟩
         rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2.2] at hr; cases hr
@@ -631,12 +651,32 @@ def R4 : Reg64s := { rsp := 0x11008, r11 := 0x40101c }
 def R5 : Reg64s := { rsp := 0x11018, r11 := 0x40101c }
 def R6 : Reg64s := { rsp := 0x11020, r11 := 0x40101c }
 
+/-- `%al` is not `0` before `alZero` (so `st_xor` is not an identity). -/
+theorem al_before : (R3.rax.toBitVec.setWidth 8).toNat = 0xab := by decide
+
+/-- **`%al` at `g`'s entry**: from `R3` (`%al = 0xab`, upper bits set),
+`xor eax, eax` and the push of `call g` reach `g` with the low 8 bits
+of `rax` `0` and all of `rax` `0`, and `Abi.AlOk` holds there for `g`'s
+empty argument list (`alOk_of_al_zero`). -/
+theorem cc_al_at_g {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
+    ∃ s', Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) ∧
+      Open.Step TI (.run s' ctl0 []) none (.run ⟨pushed s'.data raG, Int64.ofNat 0x401030⟩ ctl0 []) ∧
+      (pushed s'.data raG).regs.rax = 0 ∧ ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 ∧
+      Abi.AlOk [] (pushed s'.data raG) := by
+  obtain ⟨s', hs', h⟩ := st_xor hs
+  have hP : (pushed s'.data raG).regs = R4 := by
+    show s'.data.regs.set64 .rsp (s'.data.regs.get64 .rsp - 8) = R4
+    rw [hs'.1]; decide
+  have hal : ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 := by rw [hP]; rfl
+  exact ⟨s', h, st_call hs', by rw [hP]; rfl, hal,
+    AbiClassify.alOk_of_al_zero (fun _ h => nomatch h) (by decide) hal⟩
+
 theorem hnil (b : Nat) (m : DataMem) : Open.EnvMem TI b m [] [] m [] :=
   ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
 
 /-- From the call of `g`: the call out, its return, `add rsp, 8`, `ret`
 and the return to the environment, a final state. -/
-theorem cc_tail {sd : MachineData} (hr : sd.regs = R3) (hm : sd.dmem = ccMem) (hf : sd.df = false) :
+theorem cc_tail {sd : MachineData} (hr : sd.regs = R3z) (hm : sd.dmem = ccMem) (hf : sd.df = false) :
     ∃ t, Star (Open.lts TI) (.run ⟨pushed sd raG, Int64.ofNat 0x401030⟩ ctl0 [])
       [.extCall "g" [], .extRet none [], .retOut none] t ∧ (Open.lts TI).final t := by
   have hA : (sd.regs.get64 .rsp).toNat = 0x11008 + 8 := by rw [hr]; decide
@@ -644,7 +684,7 @@ theorem cc_tail {sd : MachineData} (hr : sd.regs = R3) (hm : sd.dmem = ccMem) (h
     show sd.regs.set64 .rsp (sd.regs.get64 .rsp - 8) = R4
     rw [hr]; decide
   let M := (pushed sd raG).dmem
-  let d5 : MachineData := { regs := R3, dmem := M }
+  let d5 : MachineData := { regs := R3z, dmem := M }
   have h1 : Open.Step TI (.run ⟨pushed sd raG, Int64.ofNat 0x401030⟩ ctl0 []) (some (.extCall "g" []))
       (.wait ⟨pushed sd raG, Int64.ofNat 0x401030⟩ (.ext "g" (Saved.of (pushed sd raG).regs) raG none :: ctl0) []) :=
     Open.Step.extCall (sig := ⟨[], none⟩) rfl (by decide) ((ti_addr "g").trans cc_addrs.2.1)
@@ -653,21 +693,21 @@ theorem cc_tail {sd : MachineData} (hr : sd.regs = R3) (hm : sd.dmem = ccMem) (h
         (.ext "g" (Saved.of (pushed sd raG).regs) raG none :: ctl0) [])
       (some (.extRet none [])) (.run ⟨d5, Int64.ofBitVec raG⟩ ctl0 []) :=
     Open.Step.extRet (d' := d5) (hnil _ _) rfl
-      (by rw [hP]; exact (by unfold Saved.Holds; decide : (Saved.of R4).Holds { R3 with rsp := (Saved.of R4).rsp }))
-      (by rw [hP]; exact (by decide : R3.rsp = (Saved.of R4).rsp + 8)) rfl
-  have hpc11 : Int64.ofBitVec raG = TI.base.exe.addrOf 11 := Int64.ofBitVec_toBitVec _
-  obtain ⟨s6, hs6, h3⟩ := ostep (Q := Is R5 M (TI.base.exe.addrOf 12)) (ctl := ctl0) (h := [])
-    (s := ⟨d5, Int64.ofBitVec raG⟩) cc_good oat11 hpc11 (by
+      (by rw [hP]; exact (by unfold Saved.Holds; decide : (Saved.of R4).Holds { R3z with rsp := (Saved.of R4).rsp }))
+      (by rw [hP]; exact (by decide : R3z.rsp = (Saved.of R4).rsp + 8)) rfl
+  have hretPc : Int64.ofBitVec raG = TI.base.exe.addrOf 12 := Int64.ofBitVec_toBitVec _
+  obtain ⟨s6, hs6, h3⟩ := ostep (Q := Is R5 M (TI.base.exe.addrOf 13)) (ctl := ctl0) (h := [])
+    (s := ⟨d5, Int64.ofBitVec raG⟩) cc_good oat12 hretPc (by
       letI := TI.base.exe.labels; letI := TI.base.exe.resolver
-      exact wp_addRsp (n := 8) (hpc11 ▸ oat11.at_.exec) fun d hd =>
-        ⟨hd.1.trans (by decide : R3.set64 .rsp (R3.get64 .rsp + 8) = R5), hd.2.1, hd.2.2, rfl⟩)
+      exact wp_addRsp (n := 8) (hretPc ▸ oat12.at_.exec) fun d hd =>
+        ⟨hd.1.trans (by decide : R3z.set64 .rsp (R3z.get64 .rsp + 8) = R5), hd.2.1, hd.2.2, rfl⟩)
   have hb : ∀ i, i < 8 → byte M (0x11018 + i) = some 0 := fun i hi => by
     show byte (pushed sd raG).dmem _ = _
     rw [pushed_out sd raG hA (.inr (by omega)), hm, byte_ccMem, ite_t' (by omega)]
   obtain ⟨s7, hs7, h4⟩ := ostep (Q := Is R6 M (Int64.ofBitVec 0)) (ctl := ctl0) (h := [])
-    (s := s6) cc_good oat12 hs6.2.2.2 (by
+    (s := s6) cc_good oat13 hs6.2.2.2 (by
       letI := TI.base.exe.labels; letI := TI.base.exe.resolver
-      refine wp_ret (bs := List.replicate 8 0) (hs6.2.2.2 ▸ oat12.at_.exec) ?_ ⟨?_, hs6.2.1, hs6.2.2.1,
+      refine wp_ret (bs := List.replicate 8 0) (hs6.2.2.2 ▸ oat13.at_.exec) ?_ ⟨?_, hs6.2.1, hs6.2.2.1,
         congrArg Int64.ofBitVec (by decide : ofBytes (List.replicate 8 0) = 0)⟩
       · rw [hs6.1, hs6.2.1, show (R5.get64 .rsp).toNat = 0x11018 by decide]
         simp only [readBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl, List.mapM_cons, List.mapM_nil,
@@ -693,7 +733,7 @@ theorem ccMem_slot : load64 ccMem 0x11018 = some 0 := by
 /-- **A call/return trace of the compiled code from the loaded state**
 (`cc_call_return'`): the environment calls `f` (at `0x401000`); `f`'s
 prologue reserves its frame and probes it, its two block jumps run
-(`lea r11` and `jmp r11`), it calls `g`, a call of the foreign function;
+(`lea r11` and `jmp r11`), it sets `%al` (`xor eax, eax`) and calls `g`, a call of the foreign function;
 `g` returns, and `f` releases its frame and returns to the environment's
 return address, a final state. -/
 theorem cc_call_return' :
@@ -709,11 +749,12 @@ theorem cc_call_return' :
   obtain ⟨s4, hs4, h4⟩ := st_jmp (pc := TI.base.exe.addrOf 7) oat5 hs3 (by decide +kernel)
   obtain ⟨s5, hs5, h5⟩ := st_lea (R' := R3) oat7 hs4 cc_addrs.2.2.2.2 (by decide)
   obtain ⟨s6, hs6, h6⟩ := st_jmp (pc := TI.base.exe.addrOf 10) oat8 hs5 (by decide +kernel)
-  have h7 := st_call hs6
-  obtain ⟨t, ht, hf⟩ := cc_tail hs6.1 hs6.2.1 hs6.2.2.1
+  obtain ⟨s6x, hs6x, h6x⟩ := st_xor hs6
+  have h7 := st_call hs6x
+  obtain ⟨t, ht, hf⟩ := cc_tail hs6x.1 hs6x.2.1 hs6x.2.2.1
   refine ⟨t, Star.step (L := Open.lts TI) h0 (Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2
     (Star.step (L := Open.lts TI) h3 (Star.step (L := Open.lts TI) h4 (Star.step (L := Open.lts TI) h5
-    (Star.step (L := Open.lts TI) h6 (Star.step (L := Open.lts TI) h7 ht))))))), hf⟩
+    (Star.step (L := Open.lts TI) h6 (Star.step (L := Open.lts TI) h6x (Star.step (L := Open.lts TI) h7 ht)))))))), hf⟩
 
 /-- `cc_call_return'` for the link `ccL` of the compiler's output. -/
 theorem cc_call_return :

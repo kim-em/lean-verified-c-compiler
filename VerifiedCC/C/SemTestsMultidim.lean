@@ -356,14 +356,14 @@ theorem matObj_placement : matObj.Placement (fun _ => 16) :=
 /-- **A conversion to a pointer to `int [2][3]` checks `int`'s alignment**
 (C11 6.3.2.3p7: a result not correctly aligned for the referenced type is
 undefined at the conversion, whatever is done with it; `ptrAlign` through
-`arrayBase`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, nor
+`rowAlign`): `(int (*)[2][3])((char *)&a + 1)` has no conversion, nor
 has `(int (*)[][3])((char *)&a + 1)` (an array of unknown length is
 aligned as its element); the conversions of `&a` itself and of
 `(char *)&a + 4` (aligned for `int`, not for the block's 16) do. -/
 theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer incMat) (m' : Mem) (v : Val) :
-    Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
-      Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4)) matObj (.ptr (.blk 0 4)) ∧
-      ¬ Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
+    Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 0)) matObj (.ptr (.blk 0 0)) ∧
+      Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 4)) matObj (.ptr (.blk 0 4)) ∧
+      ¬ Conv T default matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
   rcases hd with rfl | rfl
   all_goals
     refine ⟨.ptrToPtr rfl (.inr (.inr (aligned_mat 0 (by decide)))), .ptrToPtr rfl (.inr (.inr (aligned_mat 4 (by decide)))),

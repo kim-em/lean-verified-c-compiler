@@ -26,7 +26,8 @@ as gcc's own default gives it (`Driver.hostLinkArgs` adds neither
 also checked),
 both keeping the relocations (`-Wl,--emit-relocs`) and the symbol table.
 Without `--env-ret`, the environment's return label is `__vcc_env_ret`
-if the image defines it, else the startup symbol (`envRetFor`). A link
+if the image defines it, else `_fini` for a shared object, else the
+startup symbol (`envRetFor`). A link
 the check cannot read (a user's `-static` with the C library, or lazy
 binding, `-Wl,-z,lazy`) gets a note instead (`Driver/Main.lean`;
 docs/TRUST.md records this temporary deviation from PLAN.md).
@@ -67,8 +68,9 @@ then refuses to run unless `--loader-only` asks for the loader's view
 alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
 model and runs no disassembler, so it needs neither `objdump` nor an
 environment return label; PR 18's third review). `--start` names the
-startup symbol the entry point must be (default `_start`; `--start=` for
-no startup contract). `--objdump` names the disassembler (default `objdump`, or
+startup symbol the entry point must be (`--start=` for no startup
+contract; without the option, `_start` for an executable and none for a
+shared object, `startFor`). `--objdump` names the disassembler (default `objdump`, or
 `$VCC_OBJDUMP`); the tests use it to substitute a wrong one.
 -/
 
@@ -84,6 +86,18 @@ def defaultEnvRet : String := "__vcc_env_ret"
 /-- The startup symbol, where the loader enters the program (`e_entry`),
 unless `--start` names another. -/
 def defaultStart : String := "_start"
+
+/-- The environment's return label of a shared object, a placeholder:
+`crti.o`'s `_fini`, foreign code of the ordinary GCC link with its start
+files (`-nostartfiles` leaves it out; `--env-ret` then names a foreign
+code label the image has).
+The check needs some foreign code label (`ImageCheck.model`,
+`Link.link`, and `BoundaryAddrs.extRet`, which it checks for a shared
+object as for an executable); the guarantee a shared object will have
+(PR 5's) does not read it, since each call in has its own return address
+(docs/design/CODE-MODELS.md, section 10, *The environment's return
+label*). -/
+def sharedEnvRet : String := "_fini"
 
 /-- The independent disassembler: `$VCC_OBJDUMP`, else `objdump`. -/
 def defaultObjdump : IO String := do
@@ -117,10 +131,11 @@ and `PieTransfer.checkFile_nil_at` carries the result to the load bias,
 and an `ET_EXEC` as linked (docs/design/CODE-MODELS.md, section 6). -/
 def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
 
-/-- **The environment's return label** of the image `b`: `envRet` if one
+/-- **The environment's return label** of the image parsed as `p`: `envRet` if one
 is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
-tests' startup file), else the startup symbol `start` (default
-`_start`). With glibc's startup code, `main`'s caller is
+tests' startup file), else for a shared object `_fini`
+(`sharedEnvRet`), else the startup symbol `start` (`startFor`; `_start`
+if none). With glibc's startup code, `main`'s caller is
 `__libc_start_call_main`, whose return site has no symbol (and, linked
 against `libc.so.6`, is outside the image). The label is sound to choose
 freely: the milestone-3 semantics (`Open.lts`, `Open.closedLTS`) never
@@ -128,24 +143,53 @@ uses `Image.envRet` (a call in returns to an address of the
 environment's choice, `Open.ForeignRet`); the label only has to satisfy
 the loader assumption's `X64.Boundary` (a foreign code label with no
 instruction of ours, not a foreign function's or an export's address),
-which `ImageCheck.model` and `boundaryProblems` check of it. -/
-def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+which `ImageCheck.model` and `boundaryProblems` check of it. `p` is the
+image's `Elf.parse` result (`checkPath` shares it with `startFor`). -/
+def envRetOf (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (envRet : Option String)
+    (start : Option String) : String :=
   match envRet with
   | some l => l
   | none =>
-    let defined := match VerifiedCC.Target.Elf.parse b with
-      | .ok f => f.definedSymbols.any (·.name == defaultEnvRet)
-      | .error _ => true
-    if defined then defaultEnvRet else start.getD defaultStart
+    let (defined, shared) := match p with
+      | .ok f => (f.definedSymbols.any (·.name == defaultEnvRet), f.isShared)
+      | .error _ => (true, false)
+    if defined then defaultEnvRet else if shared then sharedEnvRet else start.getD defaultStart
 
-/-- Check the linked file `path`; the problems, as lines. Without a
+/-- `envRetOf` of the image `b`. -/
+def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
+  envRetOf (VerifiedCC.Target.Elf.parse b) envRet start
+
+/-- **The startup symbol** of the image parsed as `p` (`Elf.parse`'s
+result: `checkPath` shares it with `envRetOf`, and `checkFile` parses the
+bytes again; `--loader-only` shares it with the check), from the
+`--start` option `opt` (`none`: no `--start`; `some none`: `--start=`, no
+startup contract; `some (some l)`: `--start=l`). Without the option, an
+executable's is `_start` (`defaultStart`), and a shared object, which has
+no startup symbol and no single return address
+(docs/design/CODE-MODELS.md, section 10), has none; a startup symbol
+asked of a shared object, `_start` included, is kept, for the check to
+refuse (`ImageCheck.sharedStartProblems`). -/
+def startFor (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (opt : Option (Option String)) :
+    Option String :=
+  match opt with
+  | some s => s
+  | none =>
+    match p with
+    | .ok f => if f.isShared then none else some defaultStart
+    | .error _ => some defaultStart
+
+/-- Check the linked file `path`, with the `--start` option `start`
+(`startFor`); the problems, as lines. Without a
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
-    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
+    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
     IO (List String) := do
   let b ← IO.FS.readBinFile path
-  let envRet := envRetFor b envRet start
+  -- One parse for both choices (the check parses the image itself).
+  let p := VerifiedCC.Target.Elf.parse b
+  let start := startFor p start
+  let envRet := envRetOf p envRet start
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
@@ -221,7 +265,7 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
     (iface : Option VerifiedCC.Target.Open.Iface := none)
     (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
+  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
@@ -274,11 +318,11 @@ def valueOf (pre a : String) : Option String :=
 /-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
-options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
-third review). The output may not be the source nor a header the
-code-model probes read (`isOneOf`). -/
-def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String → List String → IO Bool)
+(`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
+once, whatever the unit's other options; #187's first review and #324),
+unless a code-model flag (`pieArgs`) gives the level (#187's third
+review). -/
+def emitC (hostPieLevel : Options → IO Nat)
     (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   let mut out : Option String := none
@@ -294,21 +338,16 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
     | .error e => return ← fail e
-  let (o, reads) ← if o.codegen.pie.isSome then pure (o, []) else do
-    let (n, rs) ← hostPieLevel o
-    pure ({ o with hostPieLevel := n }, rs)
-  -- Not over the source or a header the probes read (#187's twentieth
-  -- review).
-  if let some f := out then
-    if f != "-" then
-      if ← isOneOf f (path :: reads) then
-        return ← fail s!"lean-cc: {f}: --emit-c-unit would write over a file it reads; refused"
+  let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
   match ← CUnit.compileC path o with
-  | .ok o =>
+  | .ok (_, s) =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
-    -- review).
-    (match out with | some f => if f == "-" then IO.print o.asm.print else IO.FS.writeFile f o.asm.print
-                    | none => IO.print o.asm.print)
+    -- review). The text is `emitText`'s, which `-S` writes followed by
+    -- the unit's record note (`.note.vcc.unit`; #110): this output has no
+    -- note, so an object assembled from it carries no record for a
+    -- separate link's replay. Written checked (#385, a2).
+    (match out with | some f => if f == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked f s.toUTF8
+                    | none => CUnit.writeStdoutChecked s.toUTF8)
     return 0
   | .error e => fail e
 
@@ -331,24 +370,23 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
-host gcc's compile default for the frontend options given
-(`Driver.pieLevelOf`, as the driver reads it
-for a compile; #187's sixth review), which a C unit
+host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
+as the driver reads it for a compile; #324), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its
 level. -/
-def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List String))
-    (isOneOf : String → List String → IO Bool) (args : List String) : IO UInt32 := do
+def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
-    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel isOneOf v rest
+    if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
   let mut image : Option String := none
   let mut emit : Option String := none
   let mut out : Option String := none
   let mut units : Array CompiledUnit := #[]
   let mut foreign : Array ForeignFn := #[]
   let mut envRet : Option String := none
-  let mut start : Option String := some defaultStart
+  -- The `--start` option, if given (`startFor`).
+  let mut start : Option (Option String) := none
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
@@ -377,14 +415,13 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
     else if let some v := valueOf "--env-ret=" a then envRet := some v
-    else if let some v := valueOf "--start=" a then start := if v.isEmpty then none else some v
+    else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
-  -- `--emit-unit` writes a registered unit: a C unit would be compiled
-  -- for nothing, its probes' reads unprotected from `-o` (#187's
-  -- twenty-third review).
+  -- `--emit-unit` writes a registered unit (of the registry, not of C):
+  -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
@@ -394,10 +431,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
       | .ok o => pure o
       | .error e => return ← fail e
     -- What the frontend refuses (a newline in a `-D` operand), before
-    -- the code-model probes, which run gcc (#278's first review), as the
+    -- the PIE probe, which runs gcc (#278's first review), as the
     -- driver does (`Driver.main`).
     if let .error e := Driver.frontendOptions o then return ← fail e
-    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o).1 }
+    let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).
@@ -436,11 +473,22 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     if units.isEmpty && !loaderOnly then
       return ← fail "lean-cc: --check-image needs a --unit or --c-unit, or an image with lean-cc's unit records (without a unit nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
+    -- Given units (`--unit`, `--c-unit`) with no code or data (such as
+    -- declarations alone, or units left empty after `Slice.prune`)
+    -- leave nothing to compare either, as the image's records do above
+    -- (#447).
+    if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
+      return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
     let ps ← if loaderOnly then
-        pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
+        -- One parse for the startup symbol and the check
+        -- (`ImageCheck.loaderProblems` of the parsed file).
+        let p := VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path)
+        pure ((match p >>= fun f => f.toRawImage.map (f, ·) with
+          | .error e => [Problem.elf e]
+          | .ok (f, R) => loaderFileProblems f R (startFor p start)).map toString)
       -- With C units only, their source interface is checked too (the
       -- foreign definitions of their declarations fit, `Open.objsFit`,
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
@@ -457,7 +505,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     return 1
   | none, some n =>
     match lookupUnit n >>= CompiledUnit.asm with
-    | .ok s => (match out with | some f => IO.FS.writeFile f s | none => IO.print s); return 0
+    | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => CUnit.writeStdoutChecked s.toUTF8); return 0
     | .error e => fail e
   | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
 

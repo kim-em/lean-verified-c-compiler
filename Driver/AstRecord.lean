@@ -38,8 +38,9 @@ open LeanCFrontend VerifiedCC
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
 
-/-- The record's format version. -/
-def formatVersion : Nat := 1
+/-- The record's format version: 2 since the profile names its edition
+(`config.profile.std`), which version 1's did not. -/
+def formatVersion : Nat := 2
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -79,7 +80,8 @@ def profileJson (p : C.Profile) : Json :=
          ("restrict", .str (match p.restrict with | .ignored => "ignored")),
          ("fpContract", .str (match p.fpContract with | .off => "off")),
          ("loops", .str (match p.loops with | .preserved => "preserved")),
-         ("overflow", .str (match p.overflow with | .undefined => "undefined"))]
+         ("overflow", .str (match p.overflow with | .undefined => "undefined")),
+         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17"))]
 
 /-- Is `j` the object `e`, its members in any order (each once)? -/
 def sameMembers (j e : Json) : Bool :=
@@ -89,9 +91,11 @@ def sameMembers (j e : Json) : Bool :=
   | _, _ => false
 
 /-- The profile a record names, if it is one (`profileJson`, its members
-in any order): today only `C.Profile.base`, the one profile there is. -/
+in any order): today `C.Profile.ofStd` of an edition, the choice fields
+having one value each. -/
 def profileOf? (j : Json) : Option C.Profile :=
-  if sameMembers j (profileJson C.Profile.base) then some C.Profile.base else none
+  [C.Std.c99, .c17].findSome? fun e =>
+    if sameMembers j (profileJson (C.Profile.ofStd e)) then some (C.Profile.ofStd e) else none
 
 def optLevelName : OptLevel → String
   | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
@@ -137,6 +141,17 @@ def intakeInputsJson (sys : Std.HashSet String) : Json :=
 
 /-- **The record** of a unit compiled from C source, as JSON. -/
 def toJson (s : Source) : Except String Json := do
+  -- The record names the code model by the PIE level (`identity`).
+  unless s.pieLevel ≤ 2 do
+    throw "the PIE level is not 0, 1 or 2"
+  unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel do
+    throw "the unit's code model is not the one of its PIE level"
+  unless s.note.pie == s.pieLevel do
+    throw "the unit record's PIE level is not the compile's"
+  -- The profile's edition is the one the note's dialect selects, as the
+  -- check asks (`checkWith`).
+  unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
+    throw "the profile's edition is not the one the unit record's dialect selects"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note
@@ -222,13 +237,27 @@ partial def noRepeats : Json → Bool
   | .arr xs => xs.all noRepeats
   | _ => true
 
+/-- A record's PIE level, `config.codegen.pie`: 0, 1 or 2 (as a unit
+record's, `UnitRecord.decode`). -/
+def pieLevelOf (j : Json) : Except String Nat := do
+  let some pie := (natOf? (← field j ["config", "codegen", "pie"])).filter (· ≤ 2)
+    | throw "the record's PIE level is not 0, 1 or 2"
+  return pie
+
+/-- The name of a code model in a record's proof identity. -/
+def codeModelName : VerifiedAsm.CodeModel → String
+  | .nonPic => "nonPic"
+  | .pie => "pie"
+  | .pic => "pic"
+
 /-- **The proof identity** of a record (#293, section 6): the canonical
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
-and the profile, `config.profile`). Provenance is left out: the
+the profile, `config.profile`, and the code model of the PIE level,
+`CUnit.codeModelOf` of `config.codegen.pie`). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
-`checkWith`), what the tag is derived from and the other code-generation
-settings, how the record was produced (`producer`, `toolchain`, `pins`)
+`checkWith`), what the tag is derived from, the PIE level beyond its code
+model and the other code-generation settings, how the record was produced (`producer`, `toolchain`, `pins`)
 and the object. Two records name the same theorem input exactly when
 their identities are equal strings: the comparison is of the encodings,
 not of their digests. A link's identity is the ordered list of its
@@ -241,9 +270,11 @@ def identity (j : Json) : Except String String := do
   let doc ← strField j ["unit", "document"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
+  let pie ← pieLevelOf j
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
-                    ("profile", profileJson prof)])]).render
+                    ("profile", profileJson prof),
+                    ("codeModel", .str (codeModelName (CUnit.codeModelOf pie)))])]).render
 
 /-- Do two records name the same unit (`identity`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
@@ -323,7 +354,8 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let tag ← strField j ["config", "unitTag", "tag"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof q
+  let pie ← pieLevelOf j
+  let ob ← CUnit.compileProgram "the record's unit" tag prof pie q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
@@ -341,10 +373,13 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strField j ["source", "cwd"]) == d.cwd && (← strField j ["config", "unitTag", "path"]) == d.canonical &&
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
-      isNat j ["source", "pie"] d.pie && isNat j ["config", "codegen", "pie"] d.pie &&
+      isNat j ["source", "pie"] d.pie && pie == d.pie &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+  -- The profile's edition is the one the dialect selects (`editionOf`).
+  ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
+    "the record's profile names another edition of C than its dialect selects"
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
   -- not otherwise checked: they change no compiled code).

@@ -29,7 +29,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
 
 /-- **An `Lc` statement has a step** when the first statement of the
 code it runs is `CodeOK`. -/
@@ -46,7 +46,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
   | instr i =>
     cases hi : Cfg.isCall i with
     | true =>
-      by_cases h : ∃ l s, Lc.CallStep us E log a K stk m i l s
+      by_cases h : ∃ l s, Lc.CallStep us log a K stk m i l s
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callUB hi h⟩
     | false =>
@@ -190,7 +190,7 @@ theorem ms_progress (hR : RetsOK ps)
   | trapped => exact .inr (.inr (.inl rfl))
 
 /-- **The target's progress** (`StmtFacts.progress`). -/
-theorem rel_progress (F : ExprFacts) {ps us} (hS : Setting ps us) {E : C.EnvSpec} {i t s}
+theorem rel_progress (F : ExprFacts) {ps us} [Profiles ps] (hS : Setting ps us) {E : C.EnvSpec} {i t s}
     (h : Rel (F.EM ps us) ps us E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by

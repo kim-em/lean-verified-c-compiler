@@ -46,7 +46,7 @@ def checkPipeline : IO PUnit := do
         let g := middle lc
         unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
         unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
-        unless (compileUnit { unitTag := "u1", profile := VerifiedCC.C.Profile.base } p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        unless (compileUnit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
         if g.funcs.any (!·.slots.isEmpty) then
           negatives := negatives + 1
           if (checkLinearised (zeroSlots g)).isOk then

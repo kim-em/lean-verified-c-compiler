@@ -68,13 +68,14 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 1
+assert r["format"] == "vcc-ast-record" and r["version"] == 2
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
 assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
+assert r["config"]["profile"]["std"] == "c17"
 assert "LeanCFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from the FNV fixture: its AST is its unit.
@@ -97,6 +98,13 @@ else fail "record: asmSha256 ($(tail -2 s.log))"; fi
 # --- The check accepts the record with its object.
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o > k1.log 2>&1 && has "matches fnv1a.o" < k1.log \
   && pass "check: the record matches its object" || fail "check: rejects its own object ($(tail -2 k1.log))"
+# A unit of the C99 edition (`-std=c99`): its profile names it, and the
+# check accepts it.
+"$cc" -std=c99 -c fnv1a.c -o fnv1a99.o -fvcc-ast-record=fnv1a99.rec > c99.log 2>&1 \
+  && [ "$(py 'import json; print(json.load(open("fnv1a99.rec"))["config"]["profile"]["std"])')" = c99 ] \
+  && "$cc" --check-ast-record=fnv1a99.rec fnv1a99.o > k99.log 2>&1 && has "matches fnv1a99.o" < k99.log \
+  && pass "check: a C99 unit's record names the C99 edition and matches its object" \
+  || fail "check: the C99 unit's record ($(tail -2 c99.log) $(tail -2 k99.log))"
 # With the AST given: the record's elaborated AST.
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
@@ -232,6 +240,10 @@ refused_by "a unit document not in canonical form (digest right)" "unit document
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
 refused_by "another profile value" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["overflow"] = "wrapping"'
+refused_by "a profile with no edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["std"]'
+refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
+refused_by "a profile of another edition than its dialect's (C99 for GNU17)" "another edition of C than its dialect selects" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c99"'
+refused_by "a profile of another edition than its dialect's (C17 for C99)" "another edition of C than its dialect selects" fnv1a99.rec fnv1a99.o 'r["config"]["profile"]["std"] = "c17"'
 # Each provenance field the note records, changed alone.
 for f in path canonical cwd noWarnings cppArgs cpath cIncludePath; do
   case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
@@ -241,25 +253,69 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 1.0-style passes; a
+# The numeric members by value: each spelled 2.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":1,", "\"version\":1.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":2,", "\"version\":2.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (1.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (2.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":1," in s
-open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":2," in s
+open("huge.rec","w").write(s.replace("\"version\":2,", "\"version\":2e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
-refused_by "a fractional PIE level in codegen" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
+refused_by "a fractional PIE level in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
+refused_by "PIE level 3 in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = 3'
+# Each level's record, explicitly (not the host default's): both of its
+# levels are the flag's, and the record checks against its object.
+for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
+  fl=${lv%%:*}; n=${lv##*:}
+  rm -f lv$n.log lv$n.chk
+  if "$cc" "$fl" -c fnv1a.c -o lv$n.o -fvcc-ast-record=lv$n.rec > lv$n.log 2>&1 && [ -s lv$n.rec ] &&
+     py "import json; r = json.load(open('lv$n.rec')); assert r['config']['codegen']['pie'] == $n and r['source']['pie'] == $n, (r['config']['codegen']['pie'], r['source']['pie'])" &&
+     "$cc" --check-ast-record=lv$n.rec lv$n.o > lv$n.chk 2>&1 && has "matches lv$n.o" < lv$n.chk; then
+    pass "check: a $fl record (both levels $n) and its object"
+  else fail "check: a $fl record ($(tail -2 lv$n.log; [ -e lv$n.chk ] && tail -2 lv$n.chk))"; fi
+done
+# The PIE level missing from codegen: refused, not defaulted.
+refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
+# A string or Boolean level is not taken for 1.
+refused_by "PIE level \"1\" in codegen" "the record's PIE level is not 0, 1 or 2" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = "1"'
+refused_by "PIE level true in codegen" "the record's PIE level is not 0, 1 or 2" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = True'
+# A negative or null level is not taken for 0.
+refused_by "PIE level -1 in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = -1'
+refused_by "PIE level null in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = None'
+# The level is checked before the assembly digest.
+refused_by "PIE level 3 and another assembly digest" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = 3; r["object"]["asmSha256"] = "0" * 64'
+# A valid level the object's note disagrees with, and another assembly
+# digest: the digest (check 6) is refused before the note (check 7).
+refused_by "PIE level 2 (the object's 1) and another assembly digest" "the record's unit compiles to other assembly than the record names" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["object"]["asmSha256"] = "0" * 64'
+# A -fno-pie compile that defines __PIE__ itself: the recorded level is
+# the flag's, 0, not the macro's.
+printf 'int f(void) {\n#if __PIE__ == 2\n  return 77;\n#else\n  return 33;\n#endif\n}\n' > dpie.c
+rm -f dpie.log dpie.chk
+if "$cc" -fno-pie -D__PIE__=2 -c dpie.c -o dpie.o -fvcc-ast-record=dpie.rec > dpie.log 2>&1 && [ -s dpie.rec ] &&
+   py "import json; r = json.load(open('dpie.rec')); assert r['config']['codegen']['pie'] == 0 and r['source']['pie'] == 0, (r['config']['codegen']['pie'], r['source']['pie'])" &&
+   "$cc" -fno-pie -D__PIE__=2 -S dpie.c -o dpie.s >> dpie.log 2>&1 && grep -q '\$77' dpie.s && ! grep -q '\$33' dpie.s &&
+   "$cc" --check-ast-record=dpie.rec dpie.o > dpie.chk 2>&1 && has "matches dpie.o" < dpie.chk; then
+  pass "check: -fno-pie -D__PIE__=2 records level 0 (both fields) and checks"
+else fail "check: -fno-pie -D__PIE__=2 ($(tail -2 dpie.log; [ -e dpie.chk ] && tail -2 dpie.chk))"; fi
+# source.pie alone changed (to another valid level): the object's unit
+# record differs.
+refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'
+# Another supported level in codegen with the same code model and
+# assembly (the -fpie record above, its level 1 made 2): check 7 refuses it.
+refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
+# Both of the record's levels changed: the object's unit record still differs.
+refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
+refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
 # The unit ill typed (the canonical text edited in place, its digest and
 # the AST's made to match): check 4's checker refuses it.
 refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '
@@ -380,7 +436,9 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":2,/"version":3,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the edition" "another version" \
+  --check-ast-record=<(sed 's/"version":2,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.
@@ -499,13 +557,15 @@ if "$cc" -c gnuc.c -o gnuc.o -fvcc-ast-record=gnuc.rec > r.log 2>&1 && rm -f gnu
    && "$cc" --check-ast-record=gnuc.rec gnuc.o > /dev/null 2>&1; then
   pass "record: a rebuild with only the record left needs no host dependency scan"
 else fail "record: rebuild with the record left ($(tail -2 r.log r2.log))"; fi
-# A record into a directory others can change: refused.
+# A record into a directory others can change: written, as a checked
+# link's output is (no check of the directory for other users, #324),
+# nothing else left there.
 mkdir -p gw; chmod 775 gw
 rm -f gw.o
-if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1; then fail "record: into a group-writable directory accepted"
-elif [ ! -e gw/x.rec ] && has "no other user can rename or remove entries" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1 && [ -s gw.o ]; then
-  pass "record: into a group-writable directory refused, nothing left there, the object written"
-else fail "record: group-writable directory: $(tail -2 r.log)"; fi
+if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1 && [ "$(ls -A gw)" = x.rec ] \
+   && "$cc" --check-ast-record=gw/x.rec gw.o > /dev/null 2>&1; then
+  pass "record: into a group-writable directory written and checks, nothing else left there"
+else fail "record: group-writable directory: $(tail -2 r.log); $(ls -A gw)"; fi
 # A directory's default access control list is the published record's.
 # (The ACL tools run without POSIXLY_CORRECT, under which getfacl takes no -c.)
 if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && env -u POSIXLY_CORRECT setfacl -d -m u:65534:r acl 2> /dev/null; then
@@ -516,19 +576,63 @@ else echo "SKIP record: default ACL (no setfacl, or ACLs unsupported here)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 rm -f fresh.o
+mkdir -p sub
+if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=sub/../fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path, spelled otherwise, accepted"
+elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record and the object at one absent path, spelled otherwise, refused, nothing written"
+else fail "alias: the record and the object spelled otherwise: $(tail -2 r.log)"; fi
 if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path accepted"
-elif [ ! -e fresh.o ] && has "written by this build and also" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
+elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
 else fail "alias: the record and the object at one absent path wrote it"; fi
+# Through a symbolic link to a directory: the same file, refused.
+mkdir -p actual; ln -sfn actual alias; rm -f actual/fresh.o
+if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.o > r.log 2>&1; then fail "alias: the record through a symbolic link to the object's directory accepted"
+elif [ ! -e actual/fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record through a symbolic link to the object's directory refused, nothing written"
+else fail "alias: the record through a symbolic link: $(tail -2 r.log)"; fi
+#   Distinct leaves through the same symbolic link: written, and it checks
+#   (#378's seventeenth review).
+rm -f actual/fresh.o actual/fresh.rec
+if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=actual/fresh.rec actual/fresh.o > c.log 2>&1; then
+  pass "alias: a record through a symbolic link to the object's directory, another leaf, is written and checks"
+else fail "alias: a record through a symbolic link, another leaf: $(tail -2 r.log; tail -2 c.log)"; fi
+# Through /proc/self/cwd, this process's directory: the same file,
+# refused, nothing written (#378's ninth review).
+if [ -d /proc/self/cwd ]; then
+  rm -f fresh.o
+  if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=/proc/self/cwd/fresh.o > r.log 2>&1; then fail "alias: the record as /proc/self/cwd/OBJ accepted"
+  elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record as /proc/self/cwd/OBJ refused, nothing written"
+  else fail "alias: the record as /proc/self/cwd/OBJ: $(tail -2 r.log)"; fi
+else echo "SKIP alias: /proc/self/cwd (no procfs)"; fi
+# A name that cannot be written now (a trailing /, a regular file as a
+# directory, also after a missing one; an existing directory), given as
+# the record or as the object, is refused with a diagnostic naming it,
+# not as naming the object (#378's seventh to ninth reviews).
+mkdir -p dd; long=$(printf 'x%.0s' $(seq 256))
+for t in "fresh.o|fresh.o/|-fvcc-ast-record=fresh.o/: the name names no file" \
+         "fresh.o/|fresh.o|can't create fresh.o/" \
+         "fresh.o|notes.txt/../fresh.o|the directory notes.txt/.. cannot be resolved" \
+         "fresh.o|missing/../notes.txt/../fresh.o|the directory missing/../notes.txt/.. cannot be resolved" \
+         "missing/../notes.txt/../fresh.o|fresh.o|can't create missing/../notes.txt/../fresh.o" \
+         "dd|./dd|'dd' exists and is not a regular file" "$long|$long|can't create $long"; do
+  IFS='|' read -r o rec want <<< "$t"; rm -f fresh.o
+  "$cc" -c fnv1a.c -o "$o" -fvcc-ast-record="$rec" > r.log 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} accepted"
+  elif has "name one file" < r.log; then fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} reported as one file: $(tail -1 r.log)"
+  elif has -F -- "$want" < r.log && { [ ! -f fresh.o ] || ! has -F '"format":"vcc-ast-record"' < fresh.o; }; then
+    pass "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} refused (exit $rc) by its own diagnostic, not as naming one file"
+  else fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40}: exit $rc, $(tail -2 r.log | cut -c1-200)"; fi
+done
 cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
 elif cmp -s same.o same.o.keep; then pass "alias: the record over the object refused, the object intact"
 else fail "alias: the record over the object changed it"; fi
-# One genuine record at two names (a hard link) as the object and the
-# record: the record prefix check passes, and the alias check refuses.
-cp fnv1a.rec hl.rec; ln -f hl.rec hl.o; cp hl.rec hl.keep
-if "$cc" -c fnv1a.c -o hl.o -fvcc-ast-record=hl.rec > r.log 2>&1; then fail "alias: a record hard-linked as the object accepted"
-elif cmp -s hl.rec hl.keep && has "written by this build and also" < r.log; then pass "alias: a record hard-linked as the object refused, intact"
-else fail "alias: hard-linked record: $(tail -2 r.log)"; fi
+# An existing genuine record named as both: the record prefix rule would
+# pass it, so the refusal is the comparison's, the bytes intact (#378's
+# eleventh review).
+cp fnv1a.rec both.rec; cp both.rec both.keep
+if "$cc" -c fnv1a.c -o both.rec -fvcc-ast-record=both.rec > r.log 2>&1; then fail "alias: an existing record named as the object and the record accepted"
+elif cmp -s both.rec both.keep && has "the record and the object (-o) name one file" < r.log; then pass "alias: an existing record named as the object and the record refused as one file, intact"
+else fail "alias: an existing record as both: $(tail -2 r.log)"; fi
 # A genuine earlier record that the unit #embeds, as the destination:
 # refused, its bytes intact.
 cp fnv1a.rec earlier.rec; cp earlier.rec earlier.keep; rm -f emb.o
@@ -591,11 +695,11 @@ else fail "record: 300 headers: $(tail -2 r.log)"; fi
 # A unit that embeds standard input from a pipe: rebuilt over its earlier
 # record (a pipe is no file the record could be).
 printf 'unsigned char d3[] = {\n#embed "/dev/stdin"\n};\nint pip(void) { return d3[0]; }\n' > pipe.c
-# (The object is removed before each compile: with an existing object, the
-# driver runs the host gcc's dependency prepass, which a gcc before 15
-# fails on, having no #embed.)
+# (The second compile is over both earlier outputs: the driver runs no
+# host dependency pass, which a gcc before 15, having no #embed, would
+# fail.)
 rm -f pipe.o pipe.rec
-if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 && rm -f pipe.o \
+if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
    && printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
    && "$cc" --check-ast-record=pipe.rec pipe.o > /dev/null 2>&1; then
   pass "record: a unit embedding piped standard input rebuilt over its earlier record"
