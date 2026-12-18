@@ -537,59 +537,74 @@ that its witness is the only blocker observed.
 `current` job then skips the build, so such a tracker run builds and
 deploys nothing) and on demand (`workflow_dispatch`, on `main`). It has
 no schedule (ledger decision 74): the run that a failed or cancelled CI
-run triggers builds nothing, and a run publishes nothing when `main` has
-moved on during its build, so after a failing CI on `main`, or a run
-overtaken by the next merge, the page stays behind until the next CI run
-on `main` that passes (or a manual run). It has no pull-request or other push trigger. A run for a failed
-or cancelled CI run builds nothing. Otherwise a run publishes only its
-own revision, and only if that revision is `main`'s head when its final
-check runs (`main` may move on after that read, while `deploy-pages`
-publishes; the next run then publishes the newer head): the
-`newer` check reads the head through the API
-(`repos/{owner}/{repo}/git/ref/heads/main`, which needs only `contents:
-read`) and publishes only if it equals the collected revision. It runs
-four times, the same script in each job (`tests/tracker_test.py` runs it
-with a stand-in for `gh`): in a first job, so that a run `main` has
-already passed builds nothing; after generating, before the upload; in a
-`ready` job after the upload, outside the deploy group (below); and last
-inside the deploy job, immediately before `deploy-pages`. A revision
-`main` has moved past, or an API error, publishes nothing; a run for the
-newer head (its CI run, or a manual run) publishes that. Builds are
-grouped by revision: a newer run of the same revision cancels an older
-one, and no run cancels another revision's build.
+run triggers builds nothing, so after a failing CI on `main` the page
+stays behind until the next CI run on `main` that passes (or a manual
+run). It has no pull-request or other push trigger. Otherwise a run
+publishes only its own revision, and only if, when its final check runs,
+that revision is on `main` and the page has no newer one: the `newer`
+check. Main need not still be at the revision. Hosted CI on `main` takes
+longer (30 to 75 minutes) than the usual gap between merges, so the
+earlier rule, which published only `main`'s current head, published
+nothing for a day (2026-12-17 to 18): every CI run finished after the
+next merge. The page now lags `main` by about one CI run.
+
+The `newer` check reads, through the API:
+- `main`'s head (`repos/{owner}/{repo}/git/ref/heads/main`). A revision
+  equal to it publishes, whatever else the API says (the earlier rule);
+- whether the revision is an ancestor of the head (`compare`, status
+  `ahead`);
+- the page's revision: of the `github-pages` deployments, newest first,
+  the first whose latest status is a success with an environment URL. The
+  deploy job sets that URL to the page's URL with `?revision=` and the
+  collected revision, and only when `deploy-pages` ran, so a deploy job
+  that deployed nothing leaves no URL and is passed over. A deployment
+  from before the URL carried the revision has its `sha` as its revision:
+  the earlier rule deployed only `main`'s head, which was also the run's
+  `github.sha`. A failed status read stops the search (the failed one may
+  be the newest success);
+- whether the revision follows the page's (`compare`, status `ahead` or
+  `identical`: a run may publish the page's own revision again).
+
+When `main` has moved on and the page's revision cannot be read (no such
+deployment, a malformed URL, an API error), nothing publishes; any other
+API error also publishes nothing. The workflow's token needs `contents:
+read` and `deployments: read` for this. The check runs four times, the
+same script in each job (`tests/tracker_test.py` runs it with a stand-in
+for `gh`): in a first job, so that a run the page has already passed
+builds nothing; after generating, before the upload; in a `ready` job
+after the upload, outside the deploy group (below); and last inside the
+deploy job, immediately before `deploy-pages`. Builds are grouped by
+revision: a newer run of the same revision cancels an older one, and no
+run cancels another revision's build.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
 so at most one runs at a time, and none is cancelled midway. The last
 check runs inside the deploy job, and `deploy-pages` waits for its
-deployment to finish. So a job that passes the check, finding its
-revision R to be `main`'s head, has deployed R before any later deploy
-job starts and makes its own check. That later job deploys only if its
-own revision is `main`'s head at that later time, which is R or a
-descendant of R, because `main` only moves forward (it is never
-force-pushed). Each deployment is therefore `main`'s head at the time of
-its check, and later deployments are of later heads: the page never goes
-back. It may lag: if `main` moves on before a run's deploy job, that run
-publishes nothing, and the page waits for a run of the newer head. A
-pending deploy job may be replaced by a later one (GitHub's default for a
-concurrency group, whatever the revisions); the later one makes its own
-check, so this too can only delay the page, never move it back. It can
-cost the current head its deployment, though, which then waits for
-another run (a dispatched one, or the next merge's). The `ready` job
-makes that unlikely but cannot rule it out: it checks again after the
-upload, outside the group, so a build `main` has moved past (one whose
-upload was slow) does not reach the group; but a job delayed between
-`ready` and the group can still arrive after a newer head's deploy job
-(a dispatched run need not wait for CI) and replace it while it is
-pending. That job then publishes nothing at its own check. Re-running
-only a failed deploy job would reuse the `ready` verdict of an earlier
-attempt, made when `main` may have been another revision, so the deploy
+deployment to finish, after which the job's success status, with its
+URL, is recorded. So a job that passes the check and deploys R has
+recorded R before any later deploy job starts and makes its own check.
+That later job deploys only if its own revision is R or a descendant of
+R (or is `main`'s head at that time, which is R or a descendant of R,
+because `main` only moves forward: it is never force-pushed). Later
+deployments are therefore of later revisions along `main`: the page never
+goes back. A pending deploy job may be replaced by a later one (GitHub's
+default for a concurrency group, whatever the revisions); the later one
+makes its own check, so this can only delay the page, never move it back.
+It can cost a newer revision its deployment, though, if an older
+revision's job replaces it; the page then waits for another run (a
+dispatched one, or the next CI run's). The `ready` job makes that less
+likely: it checks again after the upload, outside the group, so a build
+the page has already passed does not reach the group; but two revisions
+both newer than the page both pass it. Re-running only a failed deploy
+job would reuse the `ready` verdict of an earlier attempt, so the deploy
 job runs only in the attempt in which `ready` ran (`ready` records
 `github.run_attempt`): re-running only a failed deploy job deploys
 nothing. A re-run that includes `ready` again (after a failed build, or
 "Re-run all jobs") makes a fresh check in the new attempt, and may deploy
-if the head checks pass. To retry a deploy, or to publish a head whose deployment was
-lost so, dispatch a new run (`workflow_dispatch` on `main`).
+if the checks pass. To retry a deploy, or to publish a revision whose
+deployment was lost so, dispatch a new run (`workflow_dispatch` on
+`main`).
 
 The argument is about deployments `deploy-pages` saw finish. If it gives
 up instead (its polling times out, or the Pages API keeps failing), it
@@ -601,7 +616,7 @@ failed deploy job shows on the run. Before dispatching a new run for
 `github-pages` environment) that the outstanding deployment has settled
 (finished or cancelled), since a retry that starts while it is pending may
 finish before it; after the retry, check that the live `results.json`
-names `main`'s head.
+names the revision it collected.
 
 The argument holds for runs of this workflow as it now is. A run of an
 earlier version (one in progress when this version reached `main`, or a
@@ -645,8 +660,8 @@ generates, and deploys with `actions/upload-pages-artifact` and
 is published with the page (`results.json`) and is never committed to
 `main`.
 
-- The workflow's permissions are `contents: read`, which is all the
-  `newer` check needs. Only the deploy job
+- The workflow's permissions are `contents: read` and `deployments:
+  read`, which is all the `newer` check needs. Only the deploy job
   has `pages: write` and `id-token: write`, which `deploy-pages` needs.
   Checkout keeps no credentials, no secret is used, and every action is
   pinned by its full commit SHA.

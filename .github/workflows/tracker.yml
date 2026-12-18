@@ -5,9 +5,8 @@ name: Software tracker
 # collected data is published with the page, never committed to main.
 #
 # It runs after CI has passed on main and on demand on main, and on no
-# schedule (ledger decision 74): after a failed CI run, or a run that
-# main has moved past, the page waits for the next CI run on main that
-# passes, or a manual run. It restores CI's Lake cache:
+# schedule (ledger decision 74): after a failed CI run, the page waits
+# for the next CI run on main that passes, or a manual run. It restores CI's Lake cache:
 # on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
 # builds what the restored cache lacks, up to the whole compiler, and
 # saves the result under a key of its own (`tracker-` and CI's key), so
@@ -23,17 +22,20 @@ on:
 
 permissions:
   contents: read
+  deployments: read
 
 jobs:
   # An eligible run (a successful CI run on main, or a manual run on
-  # main) builds and publishes only if its revision is
-  # main's current head, read through the API (step `newer`, the same
-  # script in each job, tests/tracker_test.py): first here, so a run that
-  # main has already passed does no work, then before the upload, and last
-  # inside the deploy job, just before deploy-pages. A revision main has
-  # moved past, or an API error, publishes nothing; a run for the newer
-  # head (its CI run, or a manual run) publishes that. The page may lag
-  # behind a busy main, but never goes back.
+  # main) builds and publishes only if its revision is on main and the
+  # page has no newer one, read through the API (step `newer`, the same
+  # script in each job, tests/tracker_test.py): first here, so a run the
+  # page has already passed does no work, then before the upload, and last
+  # inside the deploy job, just before deploy-pages. Main need not still
+  # be at the revision: hosted CI on main takes longer than the gap
+  # between merges, so a rule requiring main's head starved the page for
+  # a day. When the page's revision cannot be read, only main's current
+  # head publishes; an API error otherwise publishes nothing. The page
+  # lags main by about one CI run, and never goes back.
   current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
@@ -50,17 +52,49 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # Publish only main's current head: read it through the API
-          # (contents: read) and compare it with the revision this run
-          # collected. Anything else, or an API error, publishes nothing: a
-          # run for the newer head will publish it.
+          # Publish a revision on main that the page has nothing newer
+          # than (docs/TRACKER.md, Deployment). The page's revision is the
+          # newest github-pages deployment whose latest status is a
+          # success with a page URL: its URL's revision= (or, for one
+          # deployed before the URL carried it, its sha). Ancestry is
+          # read through the compare API (contents and deployments:
+          # read). If the page's revision cannot be read, only main's
+          # current head publishes; an API error otherwise publishes
+          # nothing: a later run will.
+          ok() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
-          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="main's head could not be read: nothing to publish"
+          if ok "$head"; then
+            deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" \
+              --jq '.[] | "\(.id) \(.sha)"') || deps=""
+            while read -r id dsha; do
+              [[ "$id" =~ ^[0-9]+$ ]] || break
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" \
+                --jq '.[0] | select(.state == "success") | .environment_url // ""') || break
+              [ -n "$url" ] || continue
+              if [[ "$url" =~ [?]revision=([0-9a-f]{40})$ ]]; then
+                page=${BASH_REMATCH[1]}
+              elif [[ "$url" != *revision=* ]] && ok "$dsha"; then
+                page=$dsha
+              fi
+              break
+            done <<< "$deps"
+          fi
+          if ! ok "$head"; then
+            why="main's head could not be read: nothing to publish"
           elif [ "$head" = "$SHA" ]; then
-            publish=true; why=""
+            publish=true
+          elif [ "$(gh api "repos/$REPO/compare/$SHA...$head?per_page=1" --jq .status)" != ahead ]; then
+            why="not an ancestor of main's head $head (or the API failed): nothing to publish"
+          elif ! ok "$page"; then
+            why="main has moved on to $head and the page's revision could not be read: nothing to publish"
           else
-            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
+            rel=$(gh api "repos/$REPO/compare/$page...$SHA?per_page=1" --jq .status) || rel=""
+            if [ "$rel" = ahead ] || [ "$rel" = identical ]; then
+              publish=true
+            else
+              why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+            fi
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
@@ -164,24 +198,56 @@ jobs:
           fi
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
-      # Main may have moved on while this built.
+      # Another run may have published a newer revision while this built.
       - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # Publish only main's current head: read it through the API
-          # (contents: read) and compare it with the revision this run
-          # collected. Anything else, or an API error, publishes nothing: a
-          # run for the newer head will publish it.
+          # Publish a revision on main that the page has nothing newer
+          # than (docs/TRACKER.md, Deployment). The page's revision is the
+          # newest github-pages deployment whose latest status is a
+          # success with a page URL: its URL's revision= (or, for one
+          # deployed before the URL carried it, its sha). Ancestry is
+          # read through the compare API (contents and deployments:
+          # read). If the page's revision cannot be read, only main's
+          # current head publishes; an API error otherwise publishes
+          # nothing: a later run will.
+          ok() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
-          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="main's head could not be read: nothing to publish"
+          if ok "$head"; then
+            deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" \
+              --jq '.[] | "\(.id) \(.sha)"') || deps=""
+            while read -r id dsha; do
+              [[ "$id" =~ ^[0-9]+$ ]] || break
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" \
+                --jq '.[0] | select(.state == "success") | .environment_url // ""') || break
+              [ -n "$url" ] || continue
+              if [[ "$url" =~ [?]revision=([0-9a-f]{40})$ ]]; then
+                page=${BASH_REMATCH[1]}
+              elif [[ "$url" != *revision=* ]] && ok "$dsha"; then
+                page=$dsha
+              fi
+              break
+            done <<< "$deps"
+          fi
+          if ! ok "$head"; then
+            why="main's head could not be read: nothing to publish"
           elif [ "$head" = "$SHA" ]; then
-            publish=true; why=""
+            publish=true
+          elif [ "$(gh api "repos/$REPO/compare/$SHA...$head?per_page=1" --jq .status)" != ahead ]; then
+            why="not an ancestor of main's head $head (or the API failed): nothing to publish"
+          elif ! ok "$page"; then
+            why="main has moved on to $head and the page's revision could not be read: nothing to publish"
           else
-            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
+            rel=$(gh api "repos/$REPO/compare/$page...$SHA?per_page=1" --jq .status) || rel=""
+            if [ "$rel" = ahead ] || [ "$rel" = identical ]; then
+              publish=true
+            else
+              why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+            fi
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
@@ -193,11 +259,11 @@ jobs:
 
   # The check once more, after the upload and outside the deploy group.
   # GitHub keeps one pending job per concurrency group and replaces it with
-  # the newest to arrive, whatever its revision, so a build that main has
-  # moved past (whose upload was slow) must not reach the group, where it
-  # would displace the current head's pending deploy job. This narrows the
-  # race but does not close it: a job delayed between here and the group
-  # can still replace a newer head's pending deploy, which then needs
+  # the newest to arrive, whatever its revision, so a build the page has
+  # already passed (whose upload was slow) should not reach the group,
+  # where it would displace a newer revision's pending deploy job. This
+  # narrows the race but does not close it: an older revision's job can
+  # still replace a newer one's pending deploy, which then waits for
   # another run; it can never move the page back (docs/TRACKER.md).
   #
   # Its verdict holds for its own attempt only: re-running just a failed
@@ -220,30 +286,63 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # Publish only main's current head: read it through the API
-          # (contents: read) and compare it with the revision this run
-          # collected. Anything else, or an API error, publishes nothing: a
-          # run for the newer head will publish it.
+          # Publish a revision on main that the page has nothing newer
+          # than (docs/TRACKER.md, Deployment). The page's revision is the
+          # newest github-pages deployment whose latest status is a
+          # success with a page URL: its URL's revision= (or, for one
+          # deployed before the URL carried it, its sha). Ancestry is
+          # read through the compare API (contents and deployments:
+          # read). If the page's revision cannot be read, only main's
+          # current head publishes; an API error otherwise publishes
+          # nothing: a later run will.
+          ok() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
-          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="main's head could not be read: nothing to publish"
+          if ok "$head"; then
+            deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" \
+              --jq '.[] | "\(.id) \(.sha)"') || deps=""
+            while read -r id dsha; do
+              [[ "$id" =~ ^[0-9]+$ ]] || break
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" \
+                --jq '.[0] | select(.state == "success") | .environment_url // ""') || break
+              [ -n "$url" ] || continue
+              if [[ "$url" =~ [?]revision=([0-9a-f]{40})$ ]]; then
+                page=${BASH_REMATCH[1]}
+              elif [[ "$url" != *revision=* ]] && ok "$dsha"; then
+                page=$dsha
+              fi
+              break
+            done <<< "$deps"
+          fi
+          if ! ok "$head"; then
+            why="main's head could not be read: nothing to publish"
           elif [ "$head" = "$SHA" ]; then
-            publish=true; why=""
+            publish=true
+          elif [ "$(gh api "repos/$REPO/compare/$SHA...$head?per_page=1" --jq .status)" != ahead ]; then
+            why="not an ancestor of main's head $head (or the API failed): nothing to publish"
+          elif ! ok "$page"; then
+            why="main has moved on to $head and the page's revision could not be read: nothing to publish"
           else
-            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
+            rel=$(gh api "repos/$REPO/compare/$page...$SHA?per_page=1" --jq .status) || rel=""
+            if [ "$rel" = ahead ] || [ "$rel" = identical ]; then
+              publish=true
+            else
+              why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+            fi
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
 
   # One deploy job at a time (group `pages`), never cancelled midway.
   # Inside the job, just before deploy-pages, the `newer` check requires
-  # the collected revision to be main's current head. Since deploy jobs
+  # the collected revision to be on main and to follow the page's (the
+  # earlier deploy jobs' records are final by then). Since deploy jobs
   # are serialised and the check runs inside the job, a job that passes
   # deploys before any later job starts its own check, and the page only
-  # ever moves forward to main's head (docs/TRACKER.md). A pending job may
+  # ever moves forward along main (docs/TRACKER.md). A pending job may
   # be replaced by a later one (GitHub's default for a group); the later
-  # one checks for itself, and the `ready` job keeps a revision main has
-  # moved past from replacing the current head's.
+  # one checks for itself, and the `ready` job keeps a revision the page
+  # has passed from replacing a newer one's.
   deploy:
     needs: ready
     if: needs.ready.outputs.publish == 'true' && needs.ready.outputs.attempt == format('{0}', github.run_attempt)
@@ -251,38 +350,74 @@ jobs:
       group: pages
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # pages and id-token (write) for deploy-pages.
+    # pages and id-token (write) for deploy-pages; deployments (read)
+    # for the `newer` check, as in the other jobs.
     permissions:
       contents: read
+      deployments: read
       pages: write
       id-token: write
+    # The URL carries the revision deployed, and only when deploy-pages
+    # ran: the `newer` check reads the page's revision from it.
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url && format('{0}?revision={1}', steps.deployment.outputs.page_url, github.event.workflow_run.head_sha || github.sha) || '' }}
     steps:
       # Here rather than in build, which runs with read-only permissions;
       # before the last check, so that no API call comes between that
       # check and deploy-pages.
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       # The last check, inside the deploy slot, immediately before
-      # deploy-pages: main may have moved on while this waited.
+      # deploy-pages: another run may have deployed while this waited.
       - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # Publish only main's current head: read it through the API
-          # (contents: read) and compare it with the revision this run
-          # collected. Anything else, or an API error, publishes nothing: a
-          # run for the newer head will publish it.
+          # Publish a revision on main that the page has nothing newer
+          # than (docs/TRACKER.md, Deployment). The page's revision is the
+          # newest github-pages deployment whose latest status is a
+          # success with a page URL: its URL's revision= (or, for one
+          # deployed before the URL carried it, its sha). Ancestry is
+          # read through the compare API (contents and deployments:
+          # read). If the page's revision cannot be read, only main's
+          # current head publishes; an API error otherwise publishes
+          # nothing: a later run will.
+          ok() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
-          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="main's head could not be read: nothing to publish"
+          if ok "$head"; then
+            deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" \
+              --jq '.[] | "\(.id) \(.sha)"') || deps=""
+            while read -r id dsha; do
+              [[ "$id" =~ ^[0-9]+$ ]] || break
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" \
+                --jq '.[0] | select(.state == "success") | .environment_url // ""') || break
+              [ -n "$url" ] || continue
+              if [[ "$url" =~ [?]revision=([0-9a-f]{40})$ ]]; then
+                page=${BASH_REMATCH[1]}
+              elif [[ "$url" != *revision=* ]] && ok "$dsha"; then
+                page=$dsha
+              fi
+              break
+            done <<< "$deps"
+          fi
+          if ! ok "$head"; then
+            why="main's head could not be read: nothing to publish"
           elif [ "$head" = "$SHA" ]; then
-            publish=true; why=""
+            publish=true
+          elif [ "$(gh api "repos/$REPO/compare/$SHA...$head?per_page=1" --jq .status)" != ahead ]; then
+            why="not an ancestor of main's head $head (or the API failed): nothing to publish"
+          elif ! ok "$page"; then
+            why="main has moved on to $head and the page's revision could not be read: nothing to publish"
           else
-            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
+            rel=$(gh api "repos/$REPO/compare/$page...$SHA?per_page=1" --jq .status) || rel=""
+            if [ "$rel" = ahead ] || [ "$rel" = identical ]; then
+              publish=true
+            else
+              why="the page has $page, which this revision does not follow (${rel:-API error}): nothing to publish"
+            fi
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi

@@ -12,6 +12,7 @@ Usage: python3 -I tests/tracker_test.py"""
 import contextlib
 import errno
 import glob
+import hashlib
 import io
 import json
 import os
@@ -3999,7 +4000,7 @@ newer_steps = {k: [re.sub(r"(?:\n(?: *#.*)?)+\Z", "\n", st)
 check("tracker.yml: one `newer` check, the same in the current, build, ready and deploy jobs",
       all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "ready", "deploy"))
       and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "ready", "deploy")}) == 1)
-check("tracker.yml: only an eligible run whose revision is main's current head builds",
+check("tracker.yml: only an eligible run that the `newer` check passes builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
                       "'workflow_dispatch' && github.ref == 'refs/heads/main')"
                       " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
@@ -4035,38 +4036,78 @@ check("tracker.yml: the deploy job checks inside its slot, configure-pages first
       and dsteps_[1] == "id: newer" and dsteps_[2] == "id: deployment"
       and re.search(r"- id: deployment\n\s+if: steps\.newer\.outputs\.publish == 'true'\n\s+"
                     r"uses: actions/deploy-pages@", deploy_steps)
-      and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
+      and re.search(r"permissions:\n\s+contents: read\n\s+deployments: read\n\s+pages: write\n\s+id-token: write\n",
+                    deploy_steps))
+# The deploy job's environment URL is the record the `newer` check reads
+# the page's revision from: the collected revision, and only when
+# deploy-pages ran (no page URL otherwise, so a skipped deploy is no record).
+check("tracker.yml: the deploy job's environment URL carries the collected revision, only when deploy-pages ran",
+      "      url: ${{ steps.deployment.outputs.page_url && format('{0}?revision={1}', "
+      "steps.deployment.outputs.page_url, github.event.workflow_run.head_sha || github.sha) || '' }}\n"
+      in deploy_steps and len(re.findall(r"(?m)^ +url:", deploy_steps)) == 1)
 
-# The `newer` script itself, run with a stand-in gh that answers main's
-# head from a file (what gh prints after its --jq; no file is an API
-# error): a revision publishes only if it is main's current head. Each
-# case runs every job's copy, and passes only if all four agree.
+# The `newer` script itself, run with a stand-in gh that answers each
+# exact command line from a file (what gh prints after its --jq; no file
+# is an API error): a revision publishes if it is main's current head, or
+# if it is on main and follows the page's revision, read from the
+# github-pages deployments. Each case runs every job's copy, and passes
+# only if all four agree.
 scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
             for k in ("current", "build", "ready", "deploy") if len(newer_steps.get(k, [])) == 1}
 script_ = scripts_.get("build", "")
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
-A_, B_ = "a" * 40, "b" * 40
+A_, B_, C_ = "a" * 40, "b" * 40, "c" * 40
 try:
-    gh_ = ('[ "$*" = "api repos/o/r/git/ref/heads/main --jq .object.sha" ] || exit 9\n'
-           '[ -f "$DATA/head" ] || exit 1\ncat "$DATA/head"\n')
     with open(os.path.join(nb, "gh"), "w") as f:
-        f.write("#!/bin/sh\n" + gh_)
+        f.write('#!/bin/sh\nf="$DATA/$(printf \'%s\' "$*" | sha1sum | cut -c1-40)"\n'
+                '[ -f "$f" ] || exit 1\ncat "$f"\n')
     os.chmod(os.path.join(nb, "gh"), 0o755)
+    HEAD_ = "api repos/o/r/git/ref/heads/main --jq .object.sha"
+    DEPS_ = 'api repos/o/r/deployments?environment=github-pages&per_page=30 --jq .[] | "\\(.id) \\(.sha)"'
 
-    def newer(head):
-        """The scripts' common verdict when main's head is HEAD (None: the
-        API call fails); if the four jobs' copies disagree, each job's."""
-        got = {k: newer1(v, head) for k, v in scripts_.items()}
+    def stat_(i):
+        return (f"api repos/o/r/deployments/{i}/statuses?per_page=1 --jq "
+                '.[0] | select(.state == "success") | .environment_url // ""')
+
+    def cmp_(x, y):
+        return f"api repos/o/r/compare/{x}...{y}?per_page=1 --jq .status"
+    PAGE_ = "https://kim-em.github.io/lean-verified-c-compiler/"
+
+    def world(head=C_, on_main="ahead", deps=((7, C_, PAGE_ + "?revision=" + A_),), rel="ahead"):
+        """The API's answers: main's head, SHA...head's status, the
+        deployments (id, sha, latest success URL; None: no answer) and
+        page...SHA's status; None anywhere is an API error."""
+        w = {}
+        if head is not None:
+            w[HEAD_] = head + "\n"
+        if on_main is not None:
+            w[cmp_(B_, head)] = on_main + "\n"
+        if deps is not None:
+            w[DEPS_] = "".join(f"{i} {s}\n" for i, s, _ in deps)
+            for i, _, u in deps:
+                if u is not None:
+                    w[stat_(i)] = u + "\n"
+            page_ = [u for _, _, u in deps if u]
+            for u in page_[:1]:
+                p_ = u.split("revision=")[1] if "revision=" in u else None
+                if rel is not None:
+                    w[cmp_(p_ or [s for _, s, uu in deps if uu == u][0], B_)] = rel + "\n"
+        return w
+
+    def newer(w):
+        """The scripts' common verdict in world W; if the four jobs'
+        copies disagree, each job's."""
+        got = {k: newer1(v, w) for k, v in scripts_.items()}
         vals = set(got.values())
         return vals.pop() if len(vals) == 1 and len(got) == 4 else repr(got)
 
-    def newer1(script, head):
+    def newer1(script, w):
         data = os.path.join(nb, "data")
         shutil.rmtree(data, ignore_errors=True)
         os.makedirs(data)
-        if head is not None:
-            with open(os.path.join(data, "head"), "w") as f:
-                f.write(head + "\n")
+        for k, v in w.items():
+            with open(os.path.join(data, hashlib.sha1(k.encode()).hexdigest()), "w") as f:
+                f.write(v)
         out_ = os.path.join(nb, "out")
         open(out_, "w").close()
         # As the runner runs a step (bash --noprofile --norc -eo pipefail),
@@ -4078,14 +4119,42 @@ try:
                             capture_output=True, check=False)
         with open(out_) as f:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
-    check("tracker.yml newer: the run's revision publishes when it is main's current head",
-          newer(B_) == "publish=true")
-    got_ = [newer(A_), newer(None), newer(""), newer("x; rm -rf /"), newer(B_[:39])]
-    check("tracker.yml newer: main having moved on, an API error or an unreadable head publishes nothing"
-          + ("" if got_ == ["publish=false"] * 5 else f": {got_}"), got_ == ["publish=false"] * 5)
-    check("tracker.yml newer: reads only main's head (no page, no deployment history)",
-          "curl" not in script_ and "github.io" not in script_ and "deployments" not in script_
-          and script_.count("gh api") == 1)
+    T_, F_ = "publish=true", "publish=false"
+    yes_ = {
+        "main's current head, whatever the deployments say (or an error reading them)":
+            [world(head=B_, on_main=None, deps=None), world(head=B_, on_main=None, rel="behind")],
+        "a revision main has moved past that follows the page's":
+            [world()],
+        "the page's own revision again":
+            [world(deps=((7, C_, PAGE_ + "?revision=" + B_),), rel="identical")],
+        "past deployments whose latest status is not a success, or that deployed nothing (no URL)":
+            [world(deps=((9, C_, ""), (8, C_, ""), (7, C_, PAGE_ + "?revision=" + A_)))],
+        "the newest deployment from before the URL carried the revision (its sha is the page's)":
+            [world(deps=((7, A_, PAGE_),))],
+    }
+    no_ = {
+        "main's head unreadable or malformed":
+            [world(head=None), world(head=""), world(head="x; rm -rf /"), world(head=B_[:39])],
+        "a revision not on main (behind, diverged, or an API error)":
+            [world(on_main="behind"), world(on_main="diverged"), world(on_main=None)],
+        "a revision older than the page's, beside it, or an API error comparing them":
+            [world(rel="behind"), world(rel="diverged"), world(rel=None)],
+        "main moved on and the page's revision unreadable (deployments API error, none, a status "
+        "error before a success, a malformed revision)":
+            [world(deps=None), world(deps=()), world(deps=((8, C_, None), (7, C_, PAGE_ + "?revision=" + A_))),
+             world(deps=((7, C_, PAGE_ + "?revision=" + A_[:39]),)),
+             world(deps=((7, C_, PAGE_ + "?revision=" + A_ + "x"),))],
+    }
+    for what, ws in yes_.items():
+        got_ = [newer(w) for w in ws]
+        check(f"tracker.yml newer: publishes {what}" + ("" if got_ == [T_] * len(ws) else f": {got_}"),
+              got_ == [T_] * len(ws))
+    for what, ws in no_.items():
+        got_ = [newer(w) for w in ws]
+        check(f"tracker.yml newer: publishes nothing for {what}" + ("" if got_ == [F_] * len(ws) else f": {got_}"),
+              got_ == [F_] * len(ws))
+    check("tracker.yml newer: reads the API only (no page fetch)",
+          "curl" not in script_ and "github.io" not in script_ and "wget" not in script_)
 finally:
     shutil.rmtree(nb, ignore_errors=True)
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
@@ -4117,8 +4186,8 @@ check("tracker.yml: uses the Pages actions",
       all(any(u.startswith(a + "@") for u in uses)
           for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))
 top = re.search(r"(?ms)^permissions:\n(.*?)^\S", wf)
-check("tracker.yml: workflow permissions are contents: read only",
-      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read"])
+check("tracker.yml: workflow permissions are contents and deployments: read only",
+      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read", "deployments: read"])
 
 def job_perms(text):
     """The (scope, level) pairs of a job's own `permissions:` block."""
@@ -4127,11 +4196,12 @@ def job_perms(text):
 
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
-check("tracker.yml: only the deploy job has permissions of its own (contents read, pages and id-token write); "
-      "the others have the workflow's contents: read, all the newer check needs",
+check("tracker.yml: only the deploy job has permissions of its own (contents and deployments read, pages and "
+      "id-token write); the others have the workflow's, all the newer check needs",
       perms_.get("current") == [] and perms_.get("build") == [] and perms_.get("ready") == []
-      and perms_.get("deploy") == [("contents", "read"), ("pages", "write"), ("id-token", "write")]
-      and "deployments:" not in wf and "actions: read" not in wf)
+      and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("pages", "write"),
+                                   ("id-token", "write")]
+      and wf.count("deployments: read") == 2 and "actions: read" not in wf)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
     alcfg = f.read()
 check("actionlint.yaml: no ignore for tracker.yml (it uses no key actionlint does not know)",
