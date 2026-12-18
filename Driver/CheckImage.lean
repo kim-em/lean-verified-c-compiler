@@ -326,9 +326,8 @@ status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
 host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
 as the driver reads it for a compile; #324), which a C unit
-given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
-driver compiles it (#187's first review); a unit record carries its
-level. -/
+given none of the code-model flags is compiled with, as the driver
+compiles it (#187's first review); a unit record carries its levels. -/
 def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then

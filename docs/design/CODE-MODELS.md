@@ -1,7 +1,9 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10), its PRs 2 (#304) and 3 implemented.** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304), 3 and 6a (the compile side: `-fpic`
+and `-fPIC` objects for executables) implemented; shared links (6b)
+wait for PRs 4 and 5.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -21,7 +23,8 @@ symbol PC-relatively and never absolutely:
 * the address of an object or function is `lea R, [rip + l]` (`Frame.leaLabel`),
   with an `R_X86_64_PC32` relocation;
 * calls are `call l` (`Frame.relTo`, `rel32`), which `as` emits as
-  `R_X86_64_PLT32`. That is the relocation GCC's `call f@PLT` produces,
+  `R_X86_64_PLT32` for a global or undefined symbol (a call of a local
+  label in the same section, a `pic` alias, it resolves itself). That is the relocation GCC's `call f@PLT` produces,
   so `ld` routes a call of a shared library's function through a PLT
   entry in a PIE exactly as GCC's code is routed. The `@PLT` spelling
   changes nothing in the object, so emission keeps `call l`, and the link
@@ -568,8 +571,9 @@ Then:
   translation unit the code is the same (section 1), though
   a source that branches on these macros compiles the branch the
   macros' values select (its level's, unless an override such as
-  `-U__PIE__` changes them). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
-  slice;
+  `-U__PIE__` changes them). `-fpic`/`-fPIC` were refused until PIC PR
+  6a, which accepts them for executables under the `pic` model (section
+  10, PR 6's status); `-shared` stays refused until 6b;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
   our objects linking into either kind of executable. They are not
@@ -1578,8 +1582,8 @@ Each PR is reported before it starts.
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
    Status: implemented. `Opts.codeModel` is the asm library's
-   `CodeModel`, with no default; the driver sets `nonPic` or `pie`
-   (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `CodeModel`, with no default; the driver sets `nonPic`, `pie`, or, since PR 6a,
+   `pic` for `-fpic` and `-fPIC` (`Driver.CUnit.codeModelOf`). Under `pic`,
    `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
    function's zero-based position in `Mx.Unit.funcs`, the unit's function
    definitions, internal ones included; an earlier declaration can set

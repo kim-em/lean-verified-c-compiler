@@ -286,7 +286,8 @@ accepted, as GCC assembles it (to ELF64).
 **Code generation, recorded in `Codegen`.** `-O0`, `-O`/`-O1`, `-O2`,
 `-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
 `-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]` and the debug-tuning `-g` options;
-`-fpie`/`-fPIE`/`-fno-pie`/`-fno-pic`; `-fvisibility=`;
+the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`
+and `-f[no-]PIC` (one family, the last winning); `-fvisibility=`;
 `-ffunction-sections`, `-fdata-sections`; `-f[no-]omit-frame-pointer`;
 `-f[no-]asynchronous-unwind-tables` and `-f[no-]unwind-tables` (recorded
 separately, as GCC keeps them: turning one off leaves the other),
@@ -475,8 +476,8 @@ conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 treated as links; so are `--target-help` and the other options that
 print something; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, `-pthread`, and `-fpie`, `-fPIE` or
-`-fno-pie`, given to `--check-image`, which replays
+`-I`, `-include`, `-std=`, `-w`, `-pthread`, and the code-model flags
+(`-fpie`, `-fPIE`, `-fpic`, `-fPIC`, `-fno-pie`, ...), given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`; without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and
@@ -707,9 +708,11 @@ macros that reflect the host compiler's own code-generation state
 compiler compiles: a known restriction, kept so that common build flags
 stay accepted. The code model's macros are GCC's (milestone 6,
 `Frontend.pieMacros`): `__pic__`, `__PIC__`, `__pie__` and `__PIE__`
-are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
-`-fno-pic`, the last of these flags winning. Without any of them they
-are the host gcc's compile default: its preprocessor's own `__PIE__`
+are 2 under `-fPIE`, 1 under `-fpie`; under `-fPIC` or `-fpic`,
+`__pic__` and `__PIC__` are 2 or 1 and `__pie__` and `__PIE__`
+undefined; all four are undefined under `-fno-pie`, `-fno-PIE`,
+`-fno-pic` or `-fno-PIC`; the last of the eight flags wins. Without any
+of them they are the host gcc's compile default: its preprocessor's own `__PIE__`
 (`Options.hostPieLevel`), read with one probe, `gcc -Xpreprocessor
 -nostdinc -E -Xpreprocessor -dM -x c /dev/null` (both to the
 preprocessor, not the driver whose specs may select by them; #187's
@@ -740,9 +743,10 @@ the record (`CUnit.replayOptions`). The link's kind is not read: gcc's link defa
 which a `specs` file may set apart from the compile default (#187's
 third and sixth reviews), decides it, and the check reads the image's
 ELF type. Our own code compiled at level 0 links into a PIE and is
-checked under the PIE rules: the level selects only the macros (it
+checked under the PIE rules: the PIE level selects only the macros (it
 seeds them, before the preprocessing options apply), the
-code model, whose code is the same at levels 0, 1 and 2, the level the
+code model, whose code is the same at PIE levels 0, 1 and 2 (`nonPic`
+and `pie`; a nonzero PIC level selects `pic`, whose aliases differ), the levels the
 unit record holds and, with `-fvcc-ast-record=`, the record's
 `config.codegen.pie` and `source.pie` (the level itself) and its proof
 identity (for a fixed unit document, the level contributes only its code
@@ -761,8 +765,9 @@ value or the definedness of one of the macros). What a unit does with
 them afterwards can still differ between the passes through the other
 predefined macros, which are not the same (*C input and predefined
 macros*: `#ifdef __OPTIMIZE__` / `#undef __PIE__` under `-O2`, say). For the same preprocessed translation unit the
-code is the same under every level (docs/design/CODE-MODELS.md, section
-1); a source that branches on these macros compiles the branch its level
+code is the same under every PIE level (`nonPic` and `pie`,
+docs/design/CODE-MODELS.md, section 1; the `pic` model of `-fpic` and
+`-fPIC` adds aliases when the unit defines an external function); a source that branches on these macros compiles the branch its level
 selects.
 
 `-pthread` with C input (milestone 5: Meson's `dependency('threads')`,

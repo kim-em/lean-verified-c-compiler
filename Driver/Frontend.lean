@@ -100,8 +100,9 @@ system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 change the host compiler's own predefined macros (`-O…`, ...) do not
 reach the frontend, whose predefined macros are its own
 (`docs/PREPROCESSING.md` of `lean-c-frontend`), except the code model's:
-`-fpie`, `-fPIE` and `-fno-pie` select `__pie__`, `__PIE__`, `__pic__`
-and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
+the code-model flags select `__pie__`, `__PIE__`, `__pic__` and
+`__PIC__` (`pieMacros`: all four under PIE, `__pic__` and `__PIC__`
+alone under `-fpic` or `-fPIC`), which the frontend leaves undefined.
 -/
 
 namespace Driver

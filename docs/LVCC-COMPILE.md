@@ -90,7 +90,7 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   flag table (docs/DRIVER.md, *The profile*). On Linux the record needs
   `/proc` (for the executable's digest); without it the invocation is
   refused before the compile. The supported preprocessing options
-  (`-D`, `-U`, `-I`, `-include`, `-std=`, the PIE level) can change the
+  (`-D`, `-U`, `-I`, `-include`, `-std=`, the PIE and PIC levels) can change the
   unit, and so the theorems' input: `-DWORD_MUL=7` and `-DWORD_MUL=8`
   give different units, each in its own record.
 
@@ -137,7 +137,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 
 | Member | Contents |
 |---|---|
-| `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `1`, `1.0` and `10e-1` are the same. |
+| `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `source.pic`, `config.codegen.pie`, `config.codegen.pic`) are compared by value: `1`, `1.0` and `10e-1` are the same. Version 1 requires the PIC fields (`config.codegen.pic`, `source.pic`) since milestone 6's PIC compile side: a record written before them is refused (this project keeps no compatibility path for its own earlier records). |
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`; lean-cc must be run directly (docs/DRIVER.md, the paragraph before *The threat model*); the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
@@ -151,11 +151,13 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
 <config.unitTag.tag>, profile: <config.profile>, codeModel: <the code
-model of config.codegen.pie>}}`, the theorems' own
+model of config.codegen.pie and config.codegen.pic>}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
-record holds the PIE level itself (`config.codegen.pie`); the identity
-holds only its code model, so the `-fpie` and `-fPIE` records of one
-unit document, tag and profile have one identity. The
+record holds the PIE and PIC levels themselves (`config.codegen.pie`,
+`config.codegen.pic`); the identity holds only the code model they
+select (`CUnit.codeModelOf`), so the `-fpie` and `-fPIE` records of one
+unit document, tag and profile have one identity, as do its `-fpic` and
+`-fPIC` records (`"pic"`). The
 profile is rendered in its canonical form whatever the order of the
 record's members: today the one profile,
 `{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"}`.
@@ -163,7 +165,7 @@ record's members: today the one profile,
 canonical documents only: those of records the check accepted (check 4
 makes it canonical), or its own unit encoded by
 `LeanCFrontend.Ast.JsonCodec.encodeChecked`. For example, a unit tagged `t`
-at PIE level 0 whose document is `D` has the identity
+at PIE and PIC levels 0 whose document is `D` has the identity
 `{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"},"codeModel":"nonPic"}}`
 (with `D` escaped as a JSON string).
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
@@ -249,7 +251,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    (`fnv1a64`) is that of the replayed assembly, and its provenance is
    the record's: the source path, `canonical` (also
    `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
-   (also `config.codegen.pie`), the preprocessor arguments and the
+   (also `config.codegen.pie`) and the PIC level (also
+   `config.codegen.pic`; `source.pie` and `source.pic` are each compared
+   with the note's), the preprocessor arguments and the
    include-path variables. The tag is the one lean-cc derives from the
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
    `root` are null. The other `codegen` settings (`optLevel`,
@@ -288,7 +292,7 @@ What this does and does not establish:
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
   (`config.unitTag.tag`, `config.profile`, and the code model of
-  `config.codegen.pie`). Check 8 alone shows only
+  `config.codegen.pie` and `config.codegen.pic`). Check 8 alone shows only
   that its elaborated AST equals the record's `ast.document`. The check
   recomputes the relations it can (the pruning, the compilation, the
   object); it does not authenticate that lean-cc elaborated that AST,

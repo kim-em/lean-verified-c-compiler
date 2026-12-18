@@ -946,8 +946,9 @@ theorem profile_macros : True := by
   trivial
 
 /-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
-`__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`, and
-undefined under `-fno-pie` or `-fno-pic`; the last flag wins. With none
+`__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`; under
+`-fPIC` or `-fpic` `__pic__` and `__PIC__` alone are 2 or 1; all four
+are undefined under the `-fno-` forms; the last of the eight flags wins. With none
 of these they are the host gcc's default (`Options.hostPieLevel`): 2 if it
 makes PIEs by default, else undefined. -/
 theorem pie_macros : True := by

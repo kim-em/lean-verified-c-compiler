@@ -143,9 +143,11 @@ structure Options where
   hostPieLevel : Nat := 2
   deriving Repr, Inhabited
 
-/-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
-of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
-compile default (`hostPieLevel`). -/
+/-- The PIE level the compile predefines (`Frontend.pieMacros`): the
+last of the eight code-model flags decides it (`-fpie` 1, `-fPIE` 2,
+the others 0: `-fpic` and `-fPIC` give their level in `picLevel`), or
+else, with none of them, the host gcc's compile default
+(`hostPieLevel`). -/
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
 
 /-- The PIC level the compile predefines and compiles under: that of a
@@ -156,8 +158,9 @@ def Options.picLevel (o : Options) : Nat := o.codegen.pic
 
 /-- Whether the frontend runs with the host gcc's compile default (`main`
 then reads `hostPieLevel`): C input it compiles or checks, not a plan
-(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and no
-`-fpie`, `-fPIE` or `-fno-pie`. The host steps need no probe
+(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and none
+of the eight code-model flags (`-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`,
+`-f[no-]PIC`). The host steps need no probe
 (`Driver.hostBaseline`; #187's fourth review). -/
 def Options.needsPieLevel (o : Options) : Bool :=
   o.codegen.pie.isNone && !o.dryRun && o.mode != .preprocess && !o.depsOnly && o.items.any fun

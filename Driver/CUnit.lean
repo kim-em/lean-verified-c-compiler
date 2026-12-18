@@ -181,8 +181,9 @@ def relativeSearchPath (v : String) : Bool :=
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
-preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
-flags and the host's default resolved it; #187's first review). The working directory is recorded only when
+preprocessor arguments, and the PIE and PIC levels, `Options.pieLevel`
+and `Options.picLevel`, as the flags and the host's default resolved
+them; #187's first review). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
@@ -347,10 +348,12 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
 (not a fresh `uniqueTag`: the anchors in the image carry that one) and
-the code model of its recorded PIE level (`codeModelOf`). The
+the code model of its recorded PIE and PIC levels (`codeModelOf`). The
 elaborated source, the compiled unit, and whether its printed assembly
-has the recorded hash (when not, the source, a header or an option
-changed since the compile: a diagnostic only, the image decides). -/
+has the recorded hash. When not (the source, a header or an option
+changed since the compile), the callers refuse the unit as stale before
+comparing any image (`staleMessage`: the delivery link and
+`--check-image`). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
