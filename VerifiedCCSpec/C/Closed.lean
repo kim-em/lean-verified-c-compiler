@@ -27,7 +27,8 @@ closing.
   return into a call of `exit` with the value returned (5.1.2.2.3), and the external functions that remain (the C
   library), specified by their contracts (`EnvSpec`). Nothing else calls
   into the units (but the functions they call may call back, `atexit`
-  handlers during `exit` among them), `exit` never returns (7.22.4.4p6),
+  handlers during `exit` among them, and so may an `asm` block with
+  `asmMemory`, as its contract allows), `exit` never returns (7.22.4.4p6),
   and the closing environment never breaks a contract: its responses are
   exactly those the contracts allow.
 
@@ -119,8 +120,14 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
       CStep L E (.start m args) none (.run .wrong [])
   /-- A step of the open semantics that the closing environment makes or
   allows: anything but a contract violation, a call into the units when
-  no external call is pending, a return from `exit` (C11 7.22.4.4p6), or
-  the return of `main`. -/
+  nothing is pending (`.wait []`: no external call and no `asm` block; a
+  callback during either is a step the open semantics already allows,
+  by the contract and, for a block, its permissions, `asmRespOK`), a return
+  from `exit` (C11 7.22.4.4p6), or the return of the initial call of
+  `main` (a `retOut` to `.wait []`, which `mainRet` makes a call of
+  `exit`, C11 5.1.2.2.3, or `mainRetUB` undefined when it violates the
+  precondition of `exit`'s contract; a return from a later call of `main`, a
+  callback during an external call or a block, is forwarded). -/
   | step {s log l s'} : Step L E log s l s' → s' ≠ .envWrong →
       (∀ f args ops m, l = some (.callIn f args ops) → s ≠ .wait [] m) →
       (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →

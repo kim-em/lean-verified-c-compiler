@@ -116,7 +116,8 @@ def seven : AbiVal := .mk 32 7
 /-- The call of `h` at 64, with no arguments and no operations. -/
 def hCall : Event := .callIn 64 [] []
 
-/-- A specification every terminating call meets. -/
+/-- A specification that accepts every returned result, process end and
+trap (a call can still fail `CallInTotal`'s other fields). -/
 def anySpec : CallSpec where
   pre _ := True
   post _ _ _ _ := True

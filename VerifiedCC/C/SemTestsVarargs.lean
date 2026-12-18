@@ -101,7 +101,7 @@ def base : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blkOf 24 8 16) else if b = 1 then some (blkOf 176 16 128) else
       if b = 2 then some (blkOf 32 16 512) else if b = 3 then some (blkOf 24 8 48) else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
 
@@ -1731,14 +1731,14 @@ def unitV : Program where
 def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 def exI (n : ExprNode) : Ast.Expr := .mk n intTy .rvalue default
-def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV
+def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV false
 
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
     died := none, volatile := [], kind := .function (some 0) "f" }
 
-def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The blocks below `N` are small, aligned to a divisor of 256 and
 unplaced. -/
@@ -1828,8 +1828,8 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
 
 /-- **`Step.callUB` makes a call undefined only when it is not outside the
 domain** (`VaCallOut`, as `FltCallOut`). -/
-theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hrw : e.rmwOpen = false) :

@@ -135,7 +135,7 @@ def nodeRefs : ExprNode → List String
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprRefs a ++ exprRefs b ++ exprRefs c
-  | .call f args _ => exprRefs f ++ exprArrRefs args
+  | .call f args _ _ => exprRefs f ++ exprArrRefs args
   | .builtin _ args _ _ => exprArrRefs args
   | .compoundLit _ steps => stepArrRefs steps
   | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v
@@ -661,6 +661,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   exposedShared : ∀ b blk, m.blocks b = some blk → blk.exposed = blk.shared
   revealed : ∀ b blk, m.blocks b = some blk → (blk.addr.isSome = blk.shared)
   ambFresh : ∀ i, m.ambChoice i = none
+  /-- No ambiguity is linked to another yet (`Mem.link`). -/
+  ambRepId : ∀ i, m.ambRep i = i
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none

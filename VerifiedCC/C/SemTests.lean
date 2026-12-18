@@ -288,7 +288,7 @@ def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 
-def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy
+def callNode : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 40), ex (.intConst 2)] addTy false
 
 /-- `counter; add(40, 2);` -/
 def mainBody : FunctionBody :=
@@ -389,7 +389,7 @@ def blk0 (size align : Nat) (kind : BlockKind) (owner : Owner) (addr : Option Na
   { size, align, contents := fun _ => byte, alive := true, addr, exposed := shared, born := 0, died := none, volatile := [],
     shared, kind, owner }
 
-def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mem1 (blk : Block) : Mem := { blocks := fun b => if b = 0 then some blk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A placement of a one-block memory at `a`. -/
 theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
@@ -478,7 +478,7 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
-  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b ≤ 1 then some (blk0 4 4 (.object true) .unit none false) else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `&x < &y` for distinct objects is undefined (C11 6.5.8p5); within
 one object it is defined. -/
@@ -640,7 +640,7 @@ theorem contract_rejects_ret (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (m 
 /-- The startup-like memory of `L2` with `add`'s block not shared. -/
 def addUnshared : Mem :=
   { blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment can call only functions shared with it. -/
 theorem callIn_unshared_rejected (fa u : Nat) (d : FunctionDecl) (body : FunctionBody) :

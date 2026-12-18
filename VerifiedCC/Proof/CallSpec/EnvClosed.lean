@@ -78,7 +78,7 @@ theorem wholePtr_eq {bs : List AByte} {p : Ptr} (h : Mem.wholePtr bs = some p) :
     · cases h
   · cases h
 
-theorem norm_congr {m m' : Mem} (hc : m'.ambChoice = m.ambChoice) (ha : ∀ b, m'.aliveB b = m.aliveB b)
+theorem norm_congr {m m' : Mem} (hc : m'.choiceOf = m.choiceOf) (ha : ∀ b, m'.aliveB b = m.aliveB b)
     (hs : ∀ b, m'.blockSize b = m.blockSize b) : m'.norm = m.norm := by
   funext p; cases p <;> simp [Mem.norm, hc, ha, hs]
 
@@ -136,29 +136,32 @@ theorem envClosed_setInt {m : Mem} {b : BlockId} {blk : Block} {off : Nat} {v : 
   · subst e; simp [Mem.update] at hb₀; subst hb₀; exact h _ blk key hb
   · simp [Mem.update, e] at hb₀; exact h _ _ key hb₀
 
-/-- The blocks an unresolved ambiguous pointer designates. -/
-theorem ptrBlock_amb {m : Mem} {b₁ b₂ b₀ : BlockId} {i : Nat} (hci : m.ambChoice i = none) :
+/-- The block IDs the normalized form of an unresolved ambiguous pointer
+names (`Mem.PtrBlock`; with both candidates dead it names the lower
+one, `Mem.norm`'s structural fallback, though it designates no live
+object: `Mem.Reachable` asks for liveness separately). -/
+theorem ptrBlock_amb {m : Mem} {b₁ b₂ b₀ : BlockId} {i : Nat} (hci : m.choiceOf i = none) :
     Mem.PtrBlock (m.norm (.amb b₁ b₂ i)) b₀ ↔
       (b₀ = b₂ ∧ m.aliveB b₂ = true) ∨ (b₀ = b₁ ∧ (m.aliveB b₁ = true ∨ m.aliveB b₂ = false)) := by
   simp only [Mem.norm, hci]
   cases h1 : m.aliveB b₁ <;> cases h2 : m.aliveB b₂ <;> simp [Mem.PtrBlock] <;> grind
 
-/-- When the pointer choices (`ambChoice`) are the same and no block
+/-- When the pointer choices (`choiceOf`) are the same and no block
 but `x` changes its liveness (`x` may change in any way, its size and
 placement included), the blocks other than `x` that a pointer
 designates, live after, it designated before. -/
-theorem ptrBlock_norm {m m' : Mem} {x b₀ : BlockId} {p : Ptr} (hc : m'.ambChoice = m.ambChoice)
+theorem ptrBlock_norm {m m' : Mem} {x b₀ : BlockId} {p : Ptr} (hc : m'.choiceOf = m.choiceOf)
     (ha : ∀ b, b ≠ x → m'.aliveB b = m.aliveB b) (hx : b₀ ≠ x) (hal : m'.aliveB b₀ = true)
     (h : Mem.PtrBlock (m'.norm p) b₀) : Mem.PtrBlock (m.norm p) b₀ := by
   cases p with
   | amb b₁ b₂ i =>
-    cases hci : m.ambChoice i with
+    cases hci : m.choiceOf i with
     | some c =>
-      have hci' : m'.ambChoice i = some c := by rw [hc]; exact hci
+      have hci' : m'.choiceOf i = some c := by rw [hc]; exact hci
       simp only [Mem.norm, hci, hci'] at h ⊢
       cases c <;> simpa [Mem.PtrBlock] using h
     | none =>
-      have hci' : m'.ambChoice i = none := by rw [hc]; exact hci
+      have hci' : m'.choiceOf i = none := by rw [hc]; exact hci
       rw [ptrBlock_amb hci'] at h
       rw [ptrBlock_amb hci]
       rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩
@@ -166,11 +169,12 @@ theorem ptrBlock_norm {m m' : Mem} {x b₀ : BlockId} {p : Ptr} (hc : m'.ambChoi
       · exact .inr ⟨rfl, .inl (by rw [← ha _ hx]; exact hal)⟩
   | _ => simpa [Mem.norm] using h
 
-/-- Reachability in `m'` of a block other than `x`, when the pointer
-choices (`ambChoice`) are the same, no block but `x` changed, and a live
+/-- Reachability with no explicit roots (the environment's own) in `m'`
+of a block other than `x`, when the pointer
+choices (`choiceOf`) are the same, no block but `x` changed, and a live
 block at `x` holds no whole pointer in any eight-byte window, is
 reachability in `m`. -/
-theorem reach_transfer {m m' : Mem} {x b₀ : BlockId} (hc : m'.ambChoice = m.ambChoice)
+theorem reach_transfer {m m' : Mem} {x b₀ : BlockId} (hc : m'.choiceOf = m.choiceOf)
     (hB : ∀ b, b ≠ x → m'.blocks b = m.blocks b)
     (hX : ∀ blk i, m'.blocks x = some blk → blk.alive = true → Mem.wholePtr (Mem.getBytes blk i 8) = none)
     (hx : b₀ ≠ x) (h : Mem.Reachable m' [] b₀) : Mem.Reachable m [] b₀ := by
@@ -444,8 +448,9 @@ theorem star_split_last {c c' : State × List Event} {t : List Event} {ev : Even
         exact ⟨d₁, d₂, by simpa using Star.step hs h₁, h₂, h₃⟩
 
 /-- An execution from a waiting state whose trace starts with `ev`:
-silent steps stay at the state, so it is a step of `ev` from it, then
-the rest. -/
+silent steps stay at the state, so it is a state transition of `ev`
+from it (a `Step` under the log `log`), then a continuation witness
+from some `c₁` (whose log the result does not relate to `log`). -/
 theorem star_wait_first {stk : List Frame} {m : Mem} {log : List Event} {c : State × List Event} {ev : Event}
     {t : List Event} (h : Star (openLTS L E) (.wait stk m, log) (ev :: t) c) :
     ∃ c₁, Step L E log (.wait stk m) (some ev) c₁.1 ∧ Star (openLTS L E) c₁ t c := by
@@ -498,10 +503,12 @@ theorem after_event {stk : List Frame} {m : Mem} {log : List Event} {fa : Nat} {
 
 /-- **Every call re-establishes `EnvClosed`** where `KeepsInv` observes
 it (its yields and its own return), whatever the function. A running
-function may break it in between: converting a private block's address
-to an integer exposes the block, and a later boundary's closure shares
-it if it is still live (a return frees the callee's own blocks before
-its closure, and the closure skips a block once its lifetime has
+function may break it in between: a pointer-to-integer conversion of a
+private block's address (`Conv.ptrToInt`, `(uintptr_t)&x`; not a
+conversion to `_Bool`, which compares and exposes nothing) exposes the
+block, and a later boundary's closure shares
+it if it is still live (a return frees the blocks of the activation's scopes,
+`k.scopes`, before its closure, not a block-scope `static`, and the closure skips a block once its lifetime has
 ended). -/
 theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal)
     (ops : List EnvOp) : KeepsInv L E Mem.EnvClosed stk m log fa args ops :=

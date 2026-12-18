@@ -30,7 +30,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 
 /-- A call node whose operands are all evaluated. -/
 def ReadyCall (N : C.RExpr) : Prop :=
-  ∃ fn cargs fty ty kids, N = .op (.call fn cargs fty) ty kids ∧ ∀ k ∈ kids, k.done.isSome
+  ∃ fn cargs fty gen ty kids, N = .op (.call fn cargs fty gen) ty kids ∧ ∀ k ∈ kids, k.done.isSome
 
 /-- No call's hole anywhere, and no read-modify-write in progress
 (`C.RExpr.rmwOpen`, so a call may start: `C.Step.call`). -/
@@ -89,7 +89,7 @@ theorem quiet_leaf {k} (hl : Leaf k) : Quiet k := by
   · obtain ⟨rfl, -⟩ := plug_leaf hl h; simp [Leaf] at hl
   · cases k <;> simp_all [Leaf, C.RExpr.rmwOpen]
   · obtain ⟨rfl, -⟩ := plug_leaf hl h
-    obtain ⟨_, _, _, _, _, rfl, -⟩ := hr; simp [Leaf] at hl
+    obtain ⟨_, _, _, _, _, _, rfl, -⟩ := hr; simp [Leaf] at hl
 
 theorem quiet_src {e} : Quiet (.src e) := quiet_leaf trivial
 theorem quiet_val {v fp} : Quiet (.val v fp) := quiet_leaf trivial
@@ -137,10 +137,10 @@ theorem uc_op {n ty kids} (h : UCL kids) : UC (.op n ty kids) := by
   rcases plug_op_inv h₁ with ⟨rfl, rfl⟩ | ⟨i, ki, ki', hi, hp₁, rfl⟩ <;>
     rcases plug_op_inv h₂ with ⟨rfl, rfl⟩ | ⟨j, kj, kj', hj, hp₂, rfl⟩
   · exact ⟨rfl, rfl⟩
-  · obtain ⟨_, _, _, _, _, he, hd⟩ := hr₁
+  · obtain ⟨_, _, _, _, _, _, he, hd⟩ := hr₁
     cases he
     exact absurd hr₂ (done_nc (hd kj (List.mem_of_getElem? hj)) _ _ _ hp₂)
-  · obtain ⟨_, _, _, _, _, he, hd⟩ := hr₂
+  · obtain ⟨_, _, _, _, _, _, he, hd⟩ := hr₂
     cases he
     exact absurd hr₁ (done_nc (hd ki (List.mem_of_getElem? hi)) _ _ _ hp₁)
   · obtain ⟨rfl, rfl, rfl⟩ := h i j ki kj N₁ N₂ x ki' kj' hi hj hp₁ hp₂ hr₁ hr₂
@@ -149,22 +149,22 @@ theorem uc_op {n ty kids} (h : UCL kids) : UC (.op n ty kids) := by
 theorem uc_seqd {n ty fp r} (h : UC r) : UC (.seqd n ty fp r) := by
   intro N₁ N₂ x e₁ e₂ h₁ h₂ hr₁ hr₂
   rcases plug_seqd_inv h₁ with ⟨rfl, rfl⟩ | ⟨r₁, hp₁, rfl⟩
-  · obtain ⟨_, _, _, _, _, he, -⟩ := hr₁; cases he
+  · obtain ⟨_, _, _, _, _, _, he, -⟩ := hr₁; cases he
   rcases plug_seqd_inv h₂ with ⟨rfl, rfl⟩ | ⟨r₂, hp₂, rfl⟩
-  · obtain ⟨_, _, _, _, _, he, -⟩ := hr₂; cases he
+  · obtain ⟨_, _, _, _, _, _, he, -⟩ := hr₂; cases he
   obtain ⟨rfl, rfl⟩ := h _ _ _ _ _ hp₁ hp₂ hr₁ hr₂
   exact ⟨rfl, rfl⟩
 
-theorem nc_op {n ty kids} (hn : ∀ f a t, n ≠ .call f a t) (h : ∀ k ∈ kids, NC k) : NC (.op n ty kids) := by
+theorem nc_op {n ty kids} (hn : ∀ f a t g, n ≠ .call f a t g) (h : ∀ k ∈ kids, NC k) : NC (.op n ty kids) := by
   intro N x e' hp hr
   rcases plug_op_inv hp with ⟨rfl, -⟩ | ⟨i, k, k', hi, hp', -⟩
-  · obtain ⟨_, _, _, _, _, he, -⟩ := hr; cases he; exact hn _ _ _ rfl
+  · obtain ⟨_, _, _, _, _, _, he, -⟩ := hr; cases he; exact hn _ _ _ _ rfl
   · exact h k (List.mem_of_getElem? hi) _ _ _ hp' hr
 
 theorem nc_seqd {n ty fp r} (h : NC r) : NC (.seqd n ty fp r) := by
   intro N x e' hp hr
   rcases plug_seqd_inv hp with ⟨rfl, -⟩ | ⟨r', hp', -⟩
-  · obtain ⟨_, _, _, _, _, he, -⟩ := hr; cases he
+  · obtain ⟨_, _, _, _, _, _, he, -⟩ := hr; cases he
   · exact h _ _ _ hp' hr
 
 theorem ucl_nil : UCL [] := fun _ _ _ _ _ _ _ _ _ hi => by simp at hi
@@ -197,7 +197,7 @@ theorem ucl_cons {k ks} (hk : UC k) (hks : UCL ks) (hq : NC k ∨ ∀ k' ∈ ks,
 theorem good_one {n ty k} (h : Good k) : Good (.op n ty [k]) :=
   ⟨hf_op (heldRead_len (by simp)) (by simpa using h.1), uc_op (ucl_cons h.2 ucl_nil (.inr (by simp)))⟩
 
-theorem quiet_one {n ty k} (hn : ∀ f a t, n ≠ .call f a t) (h : Quiet k) : Quiet (.op n ty [k]) :=
+theorem quiet_one {n ty k} (hn : ∀ f a t g, n ≠ .call f a t g) (h : Quiet k) : Quiet (.op n ty [k]) :=
   ⟨hf_op (heldRead_len (by simp)) (by simpa using h.1), nc_op hn (by simpa using h.2)⟩
 
 theorem good_two {n ty ka kb} (ha : Good ka) (hb : Good kb) (hq : Quiet ka ∨ Quiet kb) : Good (.op n ty [ka, kb]) :=
@@ -228,10 +228,10 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
   | _, _, _, _, _, .trap => ⟨⟨hf_op rfl (by simp), uc_op ucl_nil⟩, fun hc => by cases hc⟩
   | _, _, _, _, _, .load h _ _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h =>
-    ⟨good_one (MLAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MLAt.good h).2 hc)⟩
+    ⟨good_one (MLAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MLAt.good h).2 hc)⟩
   | _, _, _, _, _, .toVoid h | _, _, _, _, _, .nullPtr h _ | _, _, _, _, _, .nullKeep h
   | _, _, _, _, _, .ptrPtr h | _, _, _, _, _, .convPtr _ h _ =>
-    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
+    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
   | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ | _, _, _, _, _, .fltConv _ h _ _ _ _
   | _, _, _, _, _, .fneg h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
@@ -260,7 +260,7 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
   | _, _, _, _, _, .condVoidRight _ _ _ h => ⟨good_seqd (MRAt.good h).1, fun hc => quiet_seqd ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .condValRight _ _ _ _ h => ⟨good_seqd (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .comma h _ =>
-    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MRAt.good h).2 (nil_of_append_nil hc).1)⟩
+    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 (nil_of_append_nil hc).1)⟩
   | _, _, _, _, _, .commaRight _ h => ⟨good_seqd (MRAt.good h).1, fun hc => quiet_seqd ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .assign hl _ hr hs _ =>
     ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => (nil_ne hc).elim⟩
@@ -300,7 +300,7 @@ theorem MLAt.good {fl : Bool} : ∀ {k n code p n'}, MLAt X G ρ m fl k n code p
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩
   | _, _, _, _, _, .loc .. => ⟨quiet_loc.good, fun _ => quiet_loc⟩
   | _, _, _, _, _, .deref h =>
-    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
+    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .member h _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
 
 theorem MCalleeAt.good {fl : Bool} : ∀ {k n code f n'}, MCalleeAt X G ρ m fl k n code f n' → Good k ∧ (code = [] → Quiet k)

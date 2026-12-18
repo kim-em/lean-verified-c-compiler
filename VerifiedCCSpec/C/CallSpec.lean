@@ -99,7 +99,11 @@ pointer leaves it), and the parameters are
 bound from `m₂` (`BindParams`)), from `Inv` (which may
 describe shared blocks as well as private ones), or from both; even a
 function that touches no memory, if it returns (`h` returning 7), needs
-the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the environment reaches, its result included
+a way to discharge its return's sharing obligation for a result that
+is no pointer, which the baseline `Mem.EnvClosed` gives where the
+closure starts (`CImplements`; without it the
+return may still succeed in some memories, as in `hMem2 privBlk`, and
+fail in others), since its return shares what the environment reaches, its result included
 (`Step.retOut`: the live blocks reachable from them, transitively, that
 are still private, in the memory the return step closes over; a scalar
 result that is no pointer to a block, a null pointer for one, exposes
@@ -140,8 +144,11 @@ def invDepth : Nat → List Event → Option Nat
 invocation: no `retOut` in it closes the entry. -/
 def InCall (t : List Event) : Prop := invDepth 0 t ≠ none
 
-/-- The number of frames of a state's stack: a pending external call or
-`asm` block is the frame at its depth (`Sem.InfExec.Progress`). A state
+/-- The number of frames of a state's stack: at an environment turn of
+positive depth whose stack is a waiting one (`CallerStack`, as at an
+entry, and the semantics keeps it so), the frame at that depth is a
+pending external call or `asm` block (`Sem.InfExec.Progress`); at depth
+0 there is none. A state
 with pending events (`.emit`) has the depth of the state after them; a
 terminal state has depth 0. -/
 def State.depth : State → Nat
@@ -194,9 +201,9 @@ structure CallSpec where
 /-- **A call in at `fa` from `m` with the operations `ops` calls `sym`**:
 `sym` has one definition, in the units, and in every outcome `m₁` of
 the operations (`Mem.EnvOps`; the `callIn` steps judge the target after
-them, #487, so a callback the operations' reads make callable is one)
+them, #487, so a read can make a callback a target, if it does so in every outcome)
 it is a target at `fa` (`CallInTarget`: at least one live, shared block
-of its kind is at `fa`), and the only definition `CallInTarget` makes
+at `fa` names it, and it is not variadic), and the only definition `CallInTarget` makes
 eligible there. Operations with no outcome start no function; for them
 only the definition clause constrains. It is a premise of
 `CImplementsFrom`, not a step's check: `CallInTarget` selects the
@@ -217,8 +224,10 @@ def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) 
 in at an eligible `CallInTarget` that is not covered is
 `callInUncovered`, which carries no arguments: the environment's
 violation where its whole operation list has an outcome, `Mem.EnvOps`,
-or a violation, `Mem.EnvBadOps`, and no step where it has neither, such
-as a list whose first disagreement is a read that does not match
+and the definition is an uncovered target in that outcome, or has a
+violation, `Mem.EnvBadOps`, and it is an uncovered target in the memory
+before the operations (`EnvViolation`); otherwise it has no step, as
+for a list whose first disagreement is a read that does not match
 memory), every
 successful decoding of the arguments in the memory after the
 operations (`m₁`, the memory `Step.callIn`, `Step.callInVol` and
@@ -276,7 +285,8 @@ excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
 no step. The units' own fallbacks (`Step.retOutShareUB`,
 `Step.asmS0PlaceUB`) are steps from computing states and are not
 excused. The tests take it at a call's entry (`h_seven`); the callback
-fixtures (#519) take it during a nested call. -/
+fixtures (#519) take it at the entry of a callback attempted with a
+nonempty waiting stack (`ep_nested`). -/
 def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
   ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
     m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
@@ -376,9 +386,14 @@ condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
-(`Step.retOut`'s `Mem.SnapOK`: in a memory with two live shared objects
-at one address holding different integer bytes, no snapshot exists and
-a return has no step; every `MInv` memory has one, `snapOK_snapOf`).
+(`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
+frees its scopes and shares its result's closure: if two live shared
+objects at one address hold different defined integer bytes there
+(`intByte`), no snapshot exists and `Step.retOut` cannot fire, though
+another return rule still can (a `_Noreturn` function's return steps to
+`.wrong` by `Step.retNoreturnUB`), and a return with no other rule is
+stuck; a conflict only in the callee's freed locals does not block it; every `MInv` memory has a snapshot,
+`snapOK_snapOf`).
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
@@ -401,7 +416,8 @@ holds of the memory the closure starts from, nothing is left to share
 for a result that is no pointer; for `return &x` of a private static
 `x`, the conversion exposes `x`, so `x`, and what `x` points to, are left
 to share. It can fail there even if it held at entry (the call may
-expose a private block, as converting its address to an integer does).
+expose a private block, as `Conv.ptrToInt` does, converting its
+address to an integer type that is not `_Bool`, `(uintptr_t)&x`).
 The semantics establishes it at startup and keeps it at every waiting
 state reachable from startup where a callback is admissible
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`). -/
