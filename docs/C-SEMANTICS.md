@@ -854,7 +854,7 @@ lean-c-frontend#230, #195) are outside the slice
 (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
-(`unsupported_builtin_stuck`). The same holds for a byte swap or bit
+(`unsupported_builtin_stuck`; for `copysign`, the roundings and the elementwise builtins, `nodes_without_rule_stuck`). The same holds for a byte swap or bit
 count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
@@ -2892,17 +2892,28 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `__builtin_copysign` and the roundings to an integral value
   (`__builtin_floor`, `ceil`, `trunc`, `round`, `rint`, with their `f` and
   `l` forms; `Builtin.copysign`, `Builtin.toIntegral`); and Clang's
-  elementwise minimum and maximum (`Builtin.elementwise`). They are
-  stuck, outside the semantics, not undefined: `Red.fltBuiltin` asks for
-  the node's type to be `double`, so `fabsf` and `fabsl` have no step on
-  any operand, a `.f64` included (a `long double` of `double`'s format,
-  `Target.x86_64_linux_ldbl64`; C17 6.2.5p10 keeps the types apart), and no
-  `RedUB` rule of their own (`fabs_off_double_stuck`, `fabsf_fabsl_stuck`);
-  `kidsOf` unfolds `fabs`'s operand at every type, so it is evaluated
-  first, but not the operands of the others, which no rule unfolds
-  (`nodes_without_rule_kids`); and
-  `NodeInSlice` has `fabs` only at `double` and none of the others
-  (`fabs_off_double_stuck`). The
+  elementwise minimum and maximum (`Builtin.elementwise`). Where each one
+  gets stuck (outside the semantics, not undefined) differs:
+  - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
+    (`nodes_without_rule_kids`), so the operand is evaluated first, and
+    that evaluation can itself be undefined or stuck, as
+    `__builtin_fabsf(*(float *)0)` is undefined in its operand (C17
+    6.5.3.2p4). Once the operand is a value, the node is stuck.
+    `Red.fltBuiltin` asks for the node's type to be `double`, so
+    `fabsf` and `fabsl` have no step on any operand value, a `.f64`
+    included. Such a value is a `long double` of `double`'s format
+    (`Target.x86_64_linux_ldbl64`), where `fabsl` of a `.f64` would
+    compute the right value. So the rule is more conservative, not more
+    correct: it is restricted to `double` until a `long double` `fabs` is
+    admitted. They also have no `RedUB` rule of their own, and
+    `NodeInSlice` has `fabs` only at `double` (`fabs_off_double_stuck`,
+    `fabsf_fabsl_stuck`).
+  - The others are stuck as source expressions, before any operand is
+    evaluated: `kidsOf` does not unfold them, no rule steps them, there is
+    no `RedUB`, and they are not in `NodeInSlice` at any type
+    (`nodes_without_rule_kids`, `nodes_without_rule_stuck`).
+
+  The
   intake refuses them: `fabs` at every type under `slice.expr`, the
   others under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
   builtin-rounding.c, builtin-copysign.c).
@@ -2911,6 +2922,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
   `fabs_off_double_stuck`, `fabsf_fabsl_stuck`, `nodes_without_rule_kids`,
+  `nodes_without_rule_stuck`,
   `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
