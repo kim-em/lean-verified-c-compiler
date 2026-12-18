@@ -894,7 +894,8 @@ a defined C99 behaviour.
   permitted choices produce;
 * an integer read of a pointer-fragment byte through `Mem.intByte`, at
   any width (a character read, a `_Bool` read, whose 0-or-1 check
-  `Decode.bool` then applies to the resolved byte, `bool_dead`, and a wider integer
+  `Decode.bool` then applies to the resolved byte,
+  `SemTestsLostFrag.bool_dead`, and a wider integer
   load of bytes holding such a fragment, `SemTestsLostFrag.wide_dead`),
   live or dead, yields that
   byte of the pointer's address under the run's placement, stable across
