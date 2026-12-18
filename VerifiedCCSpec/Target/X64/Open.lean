@@ -166,9 +166,11 @@ structure Iface where
   otherwise, as `volsOf` reads it), which `LinkLoaded.volsFit` asks of
   the symbol's size before using it as the extent. -/
   objAligns : List (Label × Nat × Nat)
-  /-- The objects with static storage duration whose type has a volatile
-  part (`C.hasVolatile`) that our units define, or declare and use, by
-  label, with their extent (`VolExtent`: the size their type gives them,
+  /-- The globals whose type has a volatile part (`C.hasVolatile`) that
+  our units define, or declare and use, by label (`volsOf`; it does not
+  look at storage duration, and these are objects of static storage
+  duration because the slice refuses `_Thread_local`), with their
+  extent (`VolExtent`: the size their type gives them,
   or, for an object of no C size, the symbol table's size, a whole number
   of elements, `volsFit`). Their bytes are the volatile ranges of the
   boundary relation's context (`volRangesOf`, `Abi.Ctx.volRanges`), not
@@ -804,8 +806,8 @@ def extNamesOf (S : C.Linked) : List Label :=
 /-- The objects linked C units declare with external linkage, no unit
 defines and some unit uses (the environment's objects, `C.InitBlock.objEnv`:
 a symbol of the linked program, `C.Linked.syms`, which has an object
-declared and used by some unit, as `C.unitSyms`, the lowering's globals
-and `extOf`'s filter: an object only declared, by every unit that
+declared and used by some unit, the filter of `C.unitSyms` and of the
+lowering's globals: an object only declared, by every unit that
 declares it, takes no part in the program), with the size of each of
 its declarations of a complete type (`C.objSize`, with the composite
 table of the declaring unit; every declaration, used
@@ -842,11 +844,14 @@ def completeSize (S : C.Linked) (sym : String) : Option Nat :=
     if g'.symbol == sym && g'.linkage == .external then C.objSize S.target Q.composites g'.type.ty else none).head?
 
 /-- The objects of linked C units with a volatile part (`C.hasVolatile`:
-volatile-qualified, or an array of volatile elements; the slice has no
-volatile member, and a structure's members are not looked at, as in the C
-semantics) that a unit defines, or declares and uses (`C.usedSyms`, as
-the lowering keeps declarations), at their labels (as `entriesOf`: the
-symbol for external linkage, `localLabel` of the unit's tag otherwise),
+volatile-qualified, or an array of volatile elements; a structure's or
+union's members are not looked at, though the C semantics treats an
+access through a volatile member as volatile, `C.VolPart`: the slice has
+no volatile member, `Slice.compositeOk`) that a unit defines, or
+declares and uses (`C.usedSyms`, as the lowering keeps declarations),
+whatever their storage duration (the slice refuses `_Thread_local`), at
+their labels (the symbol for external linkage, `localLabel` of the
+unit's tag otherwise),
 with their sizes (`C.objSize`; for an array of unknown length, the size
 a complete declaration of the same object in any unit gives it,
 `completeSize`: `VolExtent.size`; if there is none, the element size of

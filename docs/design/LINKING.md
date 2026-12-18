@@ -501,7 +501,9 @@ is checked:
 `postLink` runs after a link `lean-cc` performs of C units it compiled in
 the same invocation, with those units (`CUnit.unitOfObj`) and the
 foreign functions their prototyped declarations name with their
-arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
+arities (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
+50's PR C2c removed `Open.extOf`; PR C3 replaces both with the link's
+arity gates), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the

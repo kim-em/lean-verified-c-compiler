@@ -1139,10 +1139,14 @@ it, an ill-formed value, no such function to call). A call in's target
 and shapes are judged in the memory after its operations, whose reads
 may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
 memory before them. No such function
-includes a call in at a non-exported entry, the address of a function
-the environment cannot call (a static one it never saw), with any
-arguments: a call-in at a non-exported entry; removed by C2 via
-AbiMatch (docs/design/ABI-MATCH.md, *Open for PR C*). A call in to a
+includes a call in, with any arguments, at an address where no function
+may be called (`CallInTarget` fails): the middle of a function, or a
+function the environment cannot call (a static one it never saw). That
+call in is the environment's violation by design (the coordinator's
+ruling on decision 50's PR C2, docs/design/ABI-MATCH.md, *Open for PR
+C*). Since every argument shape fits there (`CallInShape`), every such
+call in is the violation; a machine call there is matched by
+`callIn fa [] ops`, for one (issue #518). A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
 violation unless a read in it disagrees with memory before any

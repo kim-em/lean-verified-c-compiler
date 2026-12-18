@@ -465,8 +465,10 @@ alignment specifiers across units). The premises:
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
   foreign function that wins resolution takes at most six arguments) and
   `noArity` (one that wins resolution of a name the units refer to gives
-  its arity), which go with the boundary's comparison through `AbiMatch`
-  (decision 50, abi-match PR C). Three fields are stricter than their
+  its arity). The boundary no longer reads arities since PR C2c
+  (decision 50: calls are matched through `Abi.AbiMatch`); the link's
+  arity gates and these two fields are removed together in PR C3, with
+  their own statement change (the coordinator's ruling Q2:a). Three fields are stricter than their
   checks: `labelsApart` keeps every surviving foreign label out of the
   whole namespace (`Reserved`), where the check refuses only an actual
   duplicate (a foreign `.Lvunused` that no unit emits links), so the
@@ -528,12 +530,14 @@ fits them; that the compiler's sections are no larger than the units'
 code and data need is not stated. Nor does the conjunct say that the
 linked image is usable: `Link.link` accepts an object whose functions
 are all opaque bytes, and still exports them, though such an image
-fails the refinement theorem's boundary (`Open.Boundary.entryFetch`:
-every exported label at a fetchable instruction). That the compiled
-units' entries are fetchable is established by neither theorem: Theorem
-1 does not state it, and the refinement theorem assumes it of the
-source's entries (`Iface.entries`), through `Open.LinkLoaded`'s
-`boundary.entryFetch`, so a Theorem 1 link of opaque bodies may fail
+fails the refinement theorem's loader assumption (`X64.Boundary.entryFetch`,
+through `Link.LinkLoaded`'s `loaded`: every exported label at a
+fetchable instruction). That the compiled units' exported functions are
+fetchable is established by neither theorem: Theorem 1 does not state
+it, and the refinement theorem assumes it of the link's exported labels
+(the open semantics' own entry list, `Iface.entries` with
+`Open.Boundary.entryFetch`, is gone since PR C2c: a call in is by
+address), so a Theorem 1 link of opaque bodies may fail
 Theorem 2's premises (the coordinator's ruling on PR #234's third and
 fourth reviews leaves it out of Theorem 1). Nor does it say that each
 object the units define has storage of its source size in our pieces:
@@ -816,7 +820,9 @@ are written to be read.
   - `VerifiedCCSpec/Target/X64/Machine.lean`. The open process: `Image`, the
     permissions `Image.perms` (`:181`: a read or write is permitted
     exactly when every byte of its span is mapped in the memory at the
-    start of the step, `SpanMapped` `:170`; execute permission is
+    start of the step, `SpanMapped` `:170`, and, for a write, none is
+    read-only, `Image.SpanWritable`: the `.rodata` hull and the kept
+    `PT_GNU_RELRO` ranges; execute permission is
     `Image.canExec` `:164`), the fetch rule (`Fetch`, `:234`), the guard
     rule (`FirstUnmappedInGuard` `:458`, `GuardFault` `:473`, `OnStack`
     `:482`, `StackOp` `:554`, `StackAddr` `:645`, `StackInstrAt` `:676`,
@@ -854,6 +860,25 @@ are written to be read.
     displaced by the word offset (`opAddrOff` `:622`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
     `rcx = 64` is not; Kraken has no other bit-test operation.
+
+- **The boundary relation** (decision 50, docs/design/ABI-MATCH.md;
+  the statements use it from PR C2c on). `VerifiedCCSpec/Sem/Match.lean`:
+  `Chop`, `Beh.SameBy`, `Beh.HasPrefixBy`, `Beh.ImprovesBy` and
+  `RefinesBy`, refinement through a relation from a target event to a
+  block of source events. `VerifiedCCSpec/Target/X64/Event.lean`: the
+  open target semantics' machine events (`X64Event`) and the
+  reconstruction of an instruction's accesses with their bytes
+  (`liftAccesses`). `VerifiedCCSpec/Target/X64/Abi.lean`: `EvMatch`,
+  `AbiMatch` and `AccsMatch`, how the C events appear on the machine.
+  `VerifiedCCSpec/C/AbiDomain.lean`: the domain it covers (`SigCovered`,
+  `DefCovered`) and the shapes the C side reads (`AbiShape`). `AbiMatch`
+  places arguments and results with lean-verified-asm's shared
+  classifier (`X86Asm.Call.classify`, `retLocOf`), which is trusted with
+  it from PR C2c on: a classifier that misplaced an argument would make
+  the guarantee about the wrong registers. Before C2c the open semantics
+  placed them by its own rule, and the agreement with the classifier was
+  proved outside the trusted base (`Target/ClassifyAgree.lean`, deleted
+  in C2c).
 
 ### What the target semantics assumes of the environment
 
@@ -928,34 +953,47 @@ calling convention (psABI §3.2, `docs/SOURCES.md`):
 ### What the open target semantics assumes of the environment (milestone 3, `Target/X64/Open.lean`)
 
 The milestone-3 theorems use `Open.lts` (docs/TARGET-SEMANTICS.md, *The
-open semantics with the C events*). Its machine rules are `X64.Step`'s;
-its boundary assumes of the other code in the process:
+open semantics, labelled by machine events*). Its machine rules are
+`X64.Step`'s. Since PR C2c (decision 50) its labels are machine events,
+which the statements relate to the C semantics' events through the
+trusted `Abi.EvMatch` (*The boundary relation*, above). Its boundary
+assumes of the other code in the process:
 
 - **Calls out and returns** as above (the saved return address, the
-  callee-saved registers, `rsp`, the direction flag), with the result in
-  the low bits of `rax`, or of `%xmm0` for an SSE (`float`, `double`)
-  result, at the callee's result width; the upper bits are any value.
-  The arguments are in the argument registers of their class, counted
-  per class (`%rdi … %r9` for INTEGER, `%xmm0 … %xmm7` for SSE;
-  `Open.AbiSlot`, `Open.argVals`; psABI §3.2.3). Every `%xmm` register
+  callee-saved registers, `rsp`, the direction flag clear at a return).
+  A call out is control reaching an address outside our code that is not
+  the innermost call in's return address (`Open.Step.callOut`), and its
+  event carries the address, the whole machine data and the stack's end.
+  Whether it is the source's `extCall f vs` is `Abi.AbiMatch`'s: the
+  address is the one the link gives `f`; the arguments are where the
+  shared classifier places them (counted per class, `%rdi … %r9` for
+  INTEGER and `%xmm0 … %xmm7` for SSE, then stack slots above the return
+  address, within `[rsp + 8, top)`; psABI §3.2.3); `%al` bounds the
+  vector registers used, at most 8 (§3.5.7, on every call out: decision
+  50, Q2); the direction flag is clear; and `rsp + 8` is a multiple of 16.
+  A return's result is in the registers the classifier's `retLocOf`
+  names (`%rax`, then `%rdx` for an `__int128`, or `%xmm0`), at the
+  value's width; the other bits are any value. Every `%xmm` register
   is caller-saved (§3.2.1), so the environment may return or call in
-  with any values in them. That the lifting's register rule is the
-  psABI's, as `lean-verified-asm`'s shared classifier computes it, is
-  proved outside the trusted base (`classify_scalar_agrees`,
-  `Target/ClassifyAgree.lean`); the classifier itself is not trusted.
-  The C semantics gives a `float` or `double` its bit pattern as an
-  `AbiVal.sse` (`C.ToAbi`, `C.OfAbi`); a `long double` has no ABI
-  value, and a call or return passing one is outside the domain.
-- **Calls in** only at the entry of one of our functions (`entries`), with
-  the stack as above, and a return address in foreign code
-  (`ForeignRet`), which may differ for every call in: a callback returns
-  into its caller's code. Foreign code is the image's foreign `.text` or,
-  in a dynamically linked program, the environment's code outside the
-  image (`EnvCode`: canonical, outside the code range, the guard, the
-  stack and the units' objects), where the dynamic loader maps the shared
-  libraries: `main` returns into `libc.so.6`'s `__libc_start_call_main`
-  (lane D). The single `envRet` of the milestone-2 lifting
-  is not used.
+  with any values in them. The C semantics gives a `float` or `double`
+  its bit pattern as an `AbiVal.sse` (`C.ToAbi`, `C.OfAbi`); a `long
+  double` has no ABI value, and a call or return passing one is outside
+  the domain.
+- **Calls in** by address: the environment may transfer to any address
+  of our code (`Open.Step.callIn`), with the stack as above (`rsp + 8` a
+  multiple of 16, the return slot in the free stack), the direction flag
+  clear, and a return address in foreign code (`ForeignRet`), which may
+  differ for every call in: a callback returns into its caller's code.
+  Foreign code is the image's foreign `.text` or, in a dynamically
+  linked program, the environment's code outside the image (`EnvCode`:
+  canonical, outside the code range, the guard, the stack and the units'
+  objects), where the dynamic loader maps the shared libraries: `main`
+  returns into `libc.so.6`'s `__libc_start_call_main` (lane D). The
+  single `envRet` of the milestone-2 lifting is not used. Which
+  addresses are functions the environment may call, and with which
+  argument shapes, is the C semantics' (`C.CallInTarget`,
+  `C.CallInShape`); where the arguments are is `AbiMatch`'s
+  (`ArgsInAt`).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's parameters, and a
@@ -966,13 +1004,22 @@ its boundary assumes of the other code in the process:
   not an environment violation, it is no event at all. A call in where
   no function may be called (`CallInTarget` fails: the middle of a
   function, or a static function's address the environment never saw)
-  is the environment's violation with any arguments, as before decision
-  50 (for the memory the target is judged in, see `EnvViolation`'s
-  arms, issue #487). This is the case "call-in at a non-exported entry; removed by C2
-  via AbiMatch": the trusted `Open.entriesOf` still offers static
-  functions as entries, and until `AbiMatch` relates machine call ins
-  to C events, this excused violation is how such a call in is matched.
-  C2 must turn it back into a real guarantee (follow-up on #248).
+  is the environment's violation with any arguments (for the memory the
+  target is judged in, see `EnvViolation`'s arms, issue #487). **This is
+  by design** (the coordinator's ruling Q3:a during PR C2's planning;
+  docs/design/ABI-MATCH.md, *Open for PR C*): the environment cannot
+  have obtained such an address from our units by name (C17 6.2.2p2–3),
+  and a static function whose address escaped to it, and whose
+  definition is not variadic, is `CallInTarget`, so a call in to it has
+  the guarantee. The guarantee therefore ends at a call in to an address
+  `CallInTarget` refuses, whatever the environment passes. Since
+  `CallInShape` admits any argument list there (its first disjunct), the
+  machine's call in at such an address is matched by a violation; the
+  emission proof uses the canonical `callIn fa [] ops`, which matches
+  every machine call in there. The matching C event is not unique at
+  such an address: another argument list whose layout the machine data
+  satisfies matches too. Narrowing it to the canonical payload is
+  follow-up #518.
   Mutants `c1-callinshape-no-target` and `c1-callinshape-any`. A call in to a
   definition outside the covered domain (`DefCovered` false, e.g. a
   `long double`, aggregate or enum parameter) at an address
@@ -985,12 +1032,17 @@ its boundary assumes of the other code in the process:
   violation instead. `AbiVal.unread` is a covered callback's stack argument whose
   slot is not readable (unmapped, or outside the window the callee may
   read), with the slot's shape; register slots are always readable. No
-  C step makes one and `OfAbi` reads none, so a call in that passes one
+  conversion to an ABI value produces one (`ToAbi`, `VolAbi`), so the
+  units never pass, return or access one: only a call in's arguments,
+  which the environment chooses, may carry one, and that call in is then
+  a violation's label. `OfAbi` reads none, so a call in that passes one
   is the environment's violation, whether or not the callee uses the
   parameter; a return or an `asm` block's end carrying one is impossible,
   and `AccsMatch.vol` matches no volatile event of an `unread` value
   (mutant `c1-accs-unread`).
-  `Event.forbidden` is never produced by a C step. `AbiVal.unread`,
+  `Event.forbidden` is produced by no C step on a trace from startup
+  (`openLTS_abiEvents`; for one step, from a state whose pending events
+  are the units', `State.EmitsOK`, `Step.abiEvents`). `AbiVal.unread`,
   `Event.callInUncovered` and `Event.forbidden` are C-side vocabulary
   for the trusted `Abi.EvMatch` relation (`AccsMatch` for a machine
   memory event, an instruction's accesses; `AbiMatch` for every other
@@ -1005,7 +1057,22 @@ its boundary assumes of the other code in the process:
   `Open.volRangesOf` selects: those of objects our units define, or
   declare and use),
   ending its block. The statements use
-  the relation from PR C2c on.
+  the relation since PR C2c.
+- **Volatile accesses.** Every instruction of ours that makes data
+  accesses is one `.mem xchg accs` event, holding its accesses in order
+  with their addresses, widths and, when determined, bytes
+  (`Abi.liftAccesses`). `AccsMatch` matches them to the source's
+  volatile events in order, of the same kind, address and bytes, and
+  lets any other access through only if it touches no range of
+  `Ctx.volRanges`. **Known restriction: the ranges are addresses, not
+  objects** (the coordinator's ruling Q1:a during PR C2's planning).
+  `Main.ImageMem` pins only the revealed blocks to their link addresses,
+  so the source may place an unshared `static volatile` object at
+  another such object's linked address, and a target accessing the
+  wrong object still matches. Until #29 pins every symbol's block to its
+  link address, the guarantee for an unshared static volatile object is
+  per address, not per object. The slice refuses `volatile`, so no
+  compiled unit has one yet.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
@@ -1124,19 +1191,16 @@ its boundary assumes of the other code in the process:
   and the driver's own check after a link of C it compiled,
   `CUnit.ifaceOfTagged` with the invocation's unit tags);
   with a registry unit (`--unit`, no source) they are assumed.
-- **Intercepted functions** (`Open.extOf`, integration round 3): the
-  interface intercepts a declared foreign function only if a unit that
-  declares it uses it (`C.usedSyms`) and its signature fits the argument
-  registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
-  parameters, each an INTEGER slot of at most 64 bits or an SSE slot of
-  32 or 64 bits, `AbiSlot.ok`; the floats slice, the ABI),
-  so the loader assumption on intercepted functions (`Boundary.arity`)
-  asks nothing of an unused header declaration (it would otherwise make
-  the main theorems vacuous for any unit including one with seven
-  parameters). Slice 1 calls only these: function pointers are outside
-  the slice, so a used declaration is called, and `Bounds` bounds the
-  call by six arguments. `iface_two_units`, `iface_seven_params`
-  (`Target/OpenTests.lean`).
+- **The foreign functions our units call** (`Open.extNamesOf`,
+  `Iface.extNames`; PR C2c, replacing integration round 3's
+  `Open.extOf`): the names of the functions declared with external
+  linkage that no unit defines, in a unit that uses them (`C.usedSyms`),
+  whatever their type. They carry no signature: a call's arguments are
+  matched by `AbiMatch` at the call, so the boundary has no arity bound
+  and an unused header declaration with seven parameters asks nothing.
+  The loader assumption places each in foreign `.text`, at an address
+  of its own (`declsFit` (c), `Boundary.extInj`), so that our call to it
+  is a call out and its address is no return address.
 - **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;
   PR 21's second review): the statements choose the source's startup
   memory among those matching the loaded image (the symbols' blocks only,
@@ -1686,8 +1750,9 @@ point (a shared object's is not validated; its exports pass
 half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with C units' interface, that every declared
 foreign function the units call is declared (`--foreign=NAME:ARITY`)
-with the arity of their prototype (`arityProblems`; PR 21's third
-review). The driver runs one-pass versions of four of these checks (the
+with the arity of their prototype (`arityProblems`, over
+`ImageCheck.protosOf`; PR 21's third review; PR C3 replaces it with the
+link's arity gates). The driver runs one-pass versions of four of these checks (the
 image check, the read-back, the relocations and our branches' targets:
 `checkFast`, `readBackProblemsFast`, `relocProblemsFast` and
 `callTargetProblemsFast`; `Target/ImageFast.lean`, issues #70, #94 and
@@ -2094,9 +2159,8 @@ facts it trusts, are recorded here for that statement.
     whatever its binding or type, is an export (an absolute one is the
     previous rule's alone; glibc's lookup does not take a local one): `STT_FUNC` (an object of ours there, or any
     other symbol, is refused), an external function definition of our
-    units (when an interface is supplied, an entry of
-    `Open.Iface.entries`; the driver supplies it for C units alone, and
-    a mix of `--unit` and `--c-unit` has none), under its
+    units (since PR C2c without the interface's entry list, which the
+    open semantics no longer has: a call in is by address), under its
     own name, at the address the model checked for it, that address in
     our `.text` (its section index is an ordinary one, as the reader
     requires of every symbol, but which section it names is not

@@ -892,12 +892,12 @@ names another, and that PR may refine, merge or replace them.
   calls into our units as the open boundary lets it for an executable,
   as the source's sharing contract allows (`C.CallInTarget`). D4 targets
   whichever boundary the executable profile has when PR 5 lands, and
-  adds no gate of its own. Today that is `Open.lts` with its entry list
-  (`Open.entriesOf`: our non-variadic functions whose signatures fit in
-  registers). If AbiMatch's PR C lands first (docs/design/ABI-MATCH.md),
-  the machine admits a call in at any address of our text, and a call at
-  a non-entry or with a signature it does not cover is a source-side
-  contract violation. The library profile then follows that rule and
+  adds no gate of its own. Since AbiMatch's PR C2c
+  (docs/design/ABI-MATCH.md) that is `Open.lts` without an entry list
+  (it had `Open.entriesOf`: our non-variadic functions whose signatures
+  fit in registers): the machine admits a call in at any address of our
+  text, and a call at a non-entry or with a signature it does not cover
+  is a source-side contract violation. The library profile then follows that rule and
   does not restore the entry list as a machine gate. That is a function with external linkage, or one
   with internal linkage whose address has escaped, and not an unescaped
   `static` function. The ELF exports are a separate matter: `.dynsym`
@@ -1669,11 +1669,10 @@ Each PR is reported before it starts.
    are refused by `ImageCheck.sharedExportProblems` (D2). Each `.dynsym` symbol defined with an ordinary
    section index (not `SHN_ABS`, whose rule follows) in our pieces must
    be an entry: a definition of our units with external linkage (when
-   an interface is supplied, a function that the boundary's call-in
-   rule admits, `Open.entriesOf` today; the driver supplies one for C
-   units alone, so a mix of `--unit` and `--c-unit` checks the
-   definitions only; the export policy is a check of the image,
-   separate from that rule, and does not change with AbiMatch), under
+   an interface was supplied, also a function that the boundary's
+   call-in rule admitted, `Open.entriesOf`, until AbiMatch's PR C2c
+   removed the entry list; the export policy is a check of the image,
+   separate from that rule), under
    its own name, at its checked address. It must also be an `STT_FUNC`
    definition with an ordinary section index whose address is in our
    `.text` piece (the address is checked, not which section the index
