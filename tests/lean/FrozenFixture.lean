@@ -2,8 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import LeanCFrontend.Pinned
-import LeanCFrontend.Ast.Json
+import Driver.Frozen
 
 /-!
 # `vcc-frozen-fixture`: frozen-AST inputs for tests/driver/frozen-ast.sh
@@ -12,7 +11,8 @@ import LeanCFrontend.Ast.Json
 (a path in the manifest's source root) in the pinned environment of
 `MANIFEST`, as `include_c` does (`LeanCFrontend.Pinned.run`), and writes
 what `lean-cc --compile-frozen` takes: the program's canonical encoding
-(`OUT.ast.json`, `Ast.JsonCodec.encodeChecked`) and the pinned record
+(`OUT.ast.json`, `Driver.Frozen.roundTrip`: refused unless it decodes to
+the program itself, so a fixture never stands for another program) and the pinned record
 (`OUT.record.json`, `Pinned.Record.render`). A test tool only: it stands in
 for a Lean package's `include_c`, whose `Embed.Included` is the same
 program and record.
@@ -36,7 +36,7 @@ def main (args : List String) : IO UInt32 := do
     for d in ds do IO.eprintln d.render
     return 1
   | .ok e =>
-    match Ast.JsonCodec.encodeChecked e.program with
+    match Driver.Frozen.roundTrip "the program" e.program with
     | .error m => IO.eprintln s!"{r.file}: {m}"; return 1
     | .ok doc =>
       IO.FS.writeFile (out ++ ".ast.json") doc

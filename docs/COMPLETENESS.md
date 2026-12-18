@@ -83,7 +83,12 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
   `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
-* host resource limits.
+* host resource limits;
+* the AST record's round trip (`Frozen.roundTrip`, docs/LVCC-COMPILE.md,
+  *The record*): `-fvcc-ast-record=` and `--compile-frozen` refuse to
+  record a program whose encoding does not decode to it, or with a type
+  of more than 4096 nodes as a tree (*Current behaviour*). Not a branch of
+  `compileUnit`: `-c` without a record compiles the unit.
 
 ## Current behaviour
 
@@ -108,6 +113,22 @@ refusal, `slice.type` for a `double` one), and a system-header
 These refusals are new: main admitted the three. Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
+
+**Refused by the AST record's round trip** (#480, #483): a record
+names its program by the canonical encoding, so `Frozen.roundTrip`
+refuses a program its encoding does not decode to (an enumeration whose
+compatible type is a bit-field's), and, before its structural comparison
+(the derived `BEq`, exponential on types shared as a graph), a program
+with a type of more than 4096 nodes as a tree (`Frozen.maxTypeTree`;
+three typedefs, each a pointer to a function taking 16 parameters of
+the last, reach it). Measured on #483's head over every C input reachable
+without the network (tests/intake accept, accept-env and accept-libc,
+tests/fixtures, link-image, link-units, regalloc, abi, emit, freestanding,
+difftest, complex-gcc, build-systems, bench/embench's harness and the Lake
+fixture's unit): 96 of 132 compile, every one of them also with a record,
+and the largest type tree in any of their ASTs has 9 nodes. Lifting the
+bound needs a comparison linear in the shared types (a memoised
+structural comparison of `Ast.Program`).
 
 ## Refusals kept for agreement with GCC
 

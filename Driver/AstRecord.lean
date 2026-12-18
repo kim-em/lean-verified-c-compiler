@@ -356,15 +356,13 @@ def strings (what : String) : Json → Except String (List String)
   | _ => .error s!"the record's {what} are not a list"
 
 /-- The replay of a C source's record `j` (`producer.input`
-`"c-source"`): its intake from the recorded system files, its compile
-with the recorded tag (derived from the source path), and the object's
-unit record (`UnitRecord.Record`), with the source block. `p` is the
-record's pre-intake AST, `doc` its unit document, `q` that unit, `notes`
-the object's unit records. -/
-def checkSource (j : Json) (p q : Ast.Program) (doc : String) (notes : List String) :
+`"c-source"`): its intake from the recorded system files `sys`
+(`sourceInputs`), its compile with the recorded tag (derived from the
+source path), and the object's unit record (`UnitRecord.Record`), with
+the source block. `p` is the record's pre-intake AST, `doc` its unit
+document, `q` that unit, `notes` the object's unit records. -/
+def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String) (notes : List String) :
     Except String Unit := do
-  ensure ((← strField j ["intakeInputs", "kind"]) == systemFilesKind) "the record's intake inputs are of an unknown kind"
-  let sys ← strings "system files" (← field j ["intakeInputs", "systemFiles"])
   -- The intake, replayed: the elaborated AST the record embeds, pruned by
   -- the recorded system files, is exactly the unit.
   ensure ((Ast.JsonCodec.encodeChecked (Frontend.Slice.prune sys.contains p)).toOption == some doc)
@@ -404,24 +402,14 @@ def checkSource (j : Json) (p q : Ast.Program) (doc : String) (notes : List Stri
 
 /-- The replay of a frozen unit's record `j` (`producer.input`
 `"frozen-ast"`, docs/LVCC-COMPILE.md, *Frozen units*): its intake from
-the recorded manifest and pinned record (`FrozenIntake.intake`, never
-from source), its tag from the recorded namespace, root and path
-(`Frozen.tagOf`), its compile, and the object's frozen unit record
-(`UnitRecord.FrozenNote`). The arguments are `checkSource`'s. -/
-def checkFrozen (j : Json) (p q : Ast.Program) (doc : String) (notes : List String) :
-    Except String Unit := do
-  ensure ((← strField j ["intakeInputs", "kind"]) == pinnedRecordKind) "the record's intake inputs are of an unknown kind"
-  let mtext ← strField j ["intakeInputs", "manifest"]
-  let m ← (Pinned.Manifest.parse mtext).mapError (s!"the record's manifest is not one: {·}")
-  ensure (FrozenIntake.manifestText m == mtext) "the record's manifest is not in its canonical form"
-  let rtext ← strField j ["intakeInputs", "record"]
-  let r ← (Pinned.Record.parse rtext).mapError (s!"the record's pinned record is not one: {·}")
-  ensure (r.render == rtext) "the record's pinned record is not in its canonical form"
+the recorded manifest `m` and pinned record `r` (`frozenInputs`;
+`FrozenIntake.intake`, never from source), its tag from the recorded
+namespace, root and path (`Frozen.tagOf`), its compile, and the object's
+frozen unit record (`UnitRecord.FrozenNote`). The other arguments are
+`checkSource`'s. -/
+def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.Program) (doc : String)
+    (notes : List String) : Except String Unit := do
   let digest := m.digest
-  ensure (r.manifest == digest) "the record's pinned record names another manifest than the record's"
-  ensure ((← strField j ["frozen", "noteFormat"]) == UnitRecord.frozenVersion &&
-      (← strField j ["frozen", "manifest"]) == digest && (← strField j ["frozen", "main"]) == r.main)
-    "the record's frozen member names another note format, manifest or primary file than its intake inputs"
   -- The intake, replayed from the AST and the intake inputs.
   let u ← FrozenIntake.intake "the record's AST" m r p
   ensure ((Ast.JsonCodec.encodeChecked u).toOption == some doc)
@@ -452,6 +440,36 @@ def checkFrozen (j : Json) (p q : Ast.Program) (doc : String) (notes : List Stri
   ensure (d == { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path })
     "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
 
+/-- The intake inputs of a C source's record `j`: its system files (check
+4's part, before the AST is read). -/
+def sourceInputs (j : Json) : Except String (List String) := do
+  ensure ((← strField j ["intakeInputs", "kind"]) == systemFilesKind) "the record's intake inputs are of an unknown kind"
+  strings "system files" (← field j ["intakeInputs", "systemFiles"])
+
+/-- The intake inputs of a frozen unit's record `j`: its manifest and
+pinned record, each in its canonical text, the pinned record naming the
+manifest's digest, and the `frozen` member naming the note format, that
+digest and the primary file (check 4's part, before the AST is read). -/
+def frozenInputs (j : Json) : Except String (Pinned.Manifest × Pinned.Record) := do
+  ensure ((← strField j ["intakeInputs", "kind"]) == pinnedRecordKind) "the record's intake inputs are of an unknown kind"
+  let mtext ← strField j ["intakeInputs", "manifest"]
+  let m ← (Pinned.Manifest.parse mtext).mapError (s!"the record's manifest is not one: {·}")
+  ensure (FrozenIntake.manifestText m == mtext) "the record's manifest is not in its canonical form"
+  let rtext ← strField j ["intakeInputs", "record"]
+  let r ← (Pinned.Record.parse rtext).mapError (s!"the record's pinned record is not one: {·}")
+  ensure (r.render == rtext) "the record's pinned record is not in its canonical form"
+  let digest := m.digest
+  ensure (r.manifest == digest) "the record's pinned record names another manifest than the record's"
+  ensure ((← strField j ["frozen", "noteFormat"]) == UnitRecord.frozenVersion &&
+      (← strField j ["frozen", "manifest"]) == digest && (← strField j ["frozen", "main"]) == r.main)
+    "the record's frozen member names another note format, manifest or primary file than its intake inputs"
+  return (m, r)
+
+/-- Is `s` a SHA-256 digest as the records write them (64 lowercase
+hexadecimal digits)? -/
+def isDigest (s : String) : Bool :=
+  s.length == 64 && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
+
 /-- Check the record `rec` (its text) against the object `obj` (its bytes:
 the digest and the unit record note are read from the same bytes, of a
 relocatable ELF object) and this `lean-cc` (its executable's digest
@@ -473,8 +491,14 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let input ← strField j ["producer", "input"]
   ensure (tool == "lean-cc" && (input == "c-source" || input == "frozen-ast"))
     "an AST record of another producer than lean-cc's -c or --compile-frozen"
-  ensure ((← strField j ["producer", "version"]) == version && (← strField j ["producer", "executableSha256"]) == exe)
-    "the record's producer values (lean-cc version, executable SHA-256) are not this lean-cc's; recompile the unit with this one"
+  -- A frozen record's executable digest is provenance (IMAGE-CHECK.md
+  -- section 5): a checker built independently from the same sources and
+  -- pins replays it. A C source record's must be this lean-cc's.
+  let rexe ← strField j ["producer", "executableSha256"]
+  ensure ((← strField j ["producer", "version"]) == version &&
+      (if input == "frozen-ast" then isDigest rexe else rexe == exe))
+    (if input == "frozen-ast" then "the record's producer values (lean-cc version, an executable SHA-256) are not this lean-cc's version and a digest; recompile the unit with this one"
+     else "the record's producer values (lean-cc version, executable SHA-256) are not this lean-cc's; recompile the unit with this one")
   ensure (sameMembers (← field j ["toolchain"]) (Json.obj #[("pinned", .str Pins.toolchain),
       ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]) &&
     sameMembers (← field j ["pins"]) (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))))
@@ -495,6 +519,8 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   if let .error e := Check.checkWellTyped Target.x86_64_linux q then
     throw s!"the record's unit is not well typed ({e.msg})"
   if let .error _ := Compile.sourceCheck q then throw "the record's unit is outside the intake"
+  -- The intake inputs, before the AST (check 4).
+  let inputs ← if input == "c-source" then Sum.inl <$> sourceInputs j else Sum.inr <$> frozenInputs j
   -- The pre-intake AST, which both replays start from (a frozen check
   -- never falls back to source: without it, the record is refused).
   ensure ((← strField j ["ast", "encoding"]) == Ast.JsonCodec.formatName &&
@@ -509,7 +535,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   -- it before the pruning (`frontendSliceFull`).
   if let .error e := Check.checkWellTyped Target.x86_64_linux p then
     throw s!"the record's AST is not well typed ({e.msg})"
-  if input == "c-source" then checkSource j p q doc notes else checkFrozen j p q doc notes
+  match inputs with
+  | .inl sys => checkSource j sys p q doc notes
+  | .inr (m, r) => checkFrozen j m r p q doc notes
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
   -- not otherwise checked: they change no compiled code).

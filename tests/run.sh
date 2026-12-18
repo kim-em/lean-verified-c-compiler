@@ -2264,8 +2264,9 @@ cp "$out/k.S" "$out/alias.S"
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 for t in flags tooltables probes ast-record frozen-ast; do
   if [ "$t" = frozen-ast ]; then
-    if [ ! -x "$fixture_tool" ] || { command -v lake > /dev/null && ! (cd "$root" && lake --no-build build vcc-frozen-fixture > /dev/null 2>&1); }; then
-      fail "tests/driver/frozen-ast.sh: vcc-frozen-fixture is not built or not up to date; run lake build"; continue; fi
+    # Not a default target (lakefile.toml): built here, for this test only.
+    if ! (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) || [ ! -x "$fixture_tool" ]; then
+      fail "tests/driver/frozen-ast.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
     "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   else
     "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?

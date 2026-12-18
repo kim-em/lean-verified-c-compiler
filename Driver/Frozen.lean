@@ -142,11 +142,15 @@ structure Output where
   note : UnitRecord.FrozenNote
 
 /-- The logical root and the path in it of the primary file `main` of
-the manifest `m` (`m.source/path`), or why it is not one. -/
+the manifest `m` (`m.source/path`), or why it is not one: the path in the
+normal form `Pinned.run` gives it (nonempty components, none `.` or `..`),
+so that one file has one spelling and one tag. -/
 def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String × String) := do
   let some path := (main.dropPrefix? (m.source ++ "/")).map (·.toString)
     | throw s!"the record's primary file '{main}' is not in the manifest's source root '{m.source}'"
-  if path.isEmpty then throw s!"the record's primary file '{main}' names no file"
+  let parts := path.splitOn "/"
+  unless !path.isEmpty && parts.all (fun c => !c.isEmpty && c != "." && c != "..") do
+    throw s!"the record's primary file '{main}' is not a normalized path in the source root '{m.source}' (as the pinned frontend names it)"
   return (m.source, path)
 
 /-- **Compile a frozen unit** with the settings `s` (the module

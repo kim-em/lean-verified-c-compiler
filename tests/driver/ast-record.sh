@@ -226,6 +226,8 @@ refused_by "another format" "not an AST record" fnv1a.rec fnv1a.o 'r["format"] =
 refused_by "another producer tool" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["tool"] = "other-cc"'
 refused_by "a c-source record claiming the frozen producer" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
 refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "other"'
+# The intake inputs come before the AST (check 4, then 5).
+refused_by "an unknown intake kind before a missing AST" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "other"; del r["ast"]'
 refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
 refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["LeanCFrontend"] = "0" * 40'
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
@@ -731,9 +733,13 @@ int f(void) { return 7; }
 C
 "$cc" -std=gnu23 -c bits.c -o bits.o > r6.log 2>&1 || fail "round trip: the C source path does not compile bits.c without a record: $(tail -1 r6.log)"
 "$cc" -std=gnu23 -c bits.c -o bits2.o -fvcc-ast-record=bits2.rec > r7.log 2>&1 && fail "round trip: the C source path recorded a lossy program" \
-  || { has "is not the program its encoding reads back as" < r7.log && [ ! -e bits2.rec ] \
-       && pass "round trip: -fvcc-ast-record refuses a program the encoding cannot represent" \
+  || { has "is not the program its encoding reads back as" < r7.log && [ ! -e bits2.rec ] && cmp -s bits.o bits2.o \
+       && pass "round trip: -fvcc-ast-record refuses a program the encoding cannot represent, after writing its object" \
        || fail "round trip: c-source: $(tail -1 r7.log)"; }
+# An earlier record at the destination is kept.
+cp fnv1a.rec bits3.rec
+"$cc" -std=gnu23 -c bits.c -o bits3.o -fvcc-ast-record=bits3.rec > r8.log 2>&1 && fail "round trip: replaced an earlier record" \
+  || { cmp -s fnv1a.rec bits3.rec && pass "round trip: the refusal keeps an earlier record's bytes" || fail "round trip: the earlier record changed"; }
 
 echo "ast-record: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

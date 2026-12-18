@@ -79,6 +79,29 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- the classification cannot tell, so it is user.
 #guard sys #[find "lone.h" true (some "sys/sub/") "sys/sub/lone.h"] == #[]
 
+-- A quoted child of a system header that is later vetoed (also reached
+-- as a user file) is not left system: the fixed point is recomputed
+-- without the vetoed includer (Codex round 1 on #483).
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "nested.h" true (some "sys/") "sys/nested.h",
+             find "../sys/wrap.h" true (some "src/") "src/../sys/wrap.h",
+             .identity "src/../sys/wrap.h" "sys/wrap.h", .identity "sys/wrap.h" "sys/wrap.h"] == #[]
+-- The same with the primary file's bytes as the veto.
+#guard sys #[find "wrap.h" false none "sys/wrap.h", .read "sys/wrap.h" (some "aa"),
+             find "nested.h" true (some "sys/") "sys/nested.h"] == #[]
+-- Without a veto, the child is system through its includer.
+#guard sys #[find "wrap.h" false none "sys/wrap.h", find "nested.h" true (some "sys/") "sys/nested.h"] ==
+  #["sys/nested.h", "sys/wrap.h"]
+
+-- Only searches that include their file are evidence of its role: a
+-- `#pragma GCC dependency`, `__has_include` or `#embed` of a system
+-- header by a user path does not make it user.
+#guard sys #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "sys/h.h",
+             .query (.find "#pragma GCC dependency" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .query (.find "__has_include" "../sys/h.h" true (some "src/") 0 (some "src/../sys/h.h")),
+             .identity "src/../sys/h.h" "sys/h.h"] == #["sys/h.h"]
+-- `#include_next` and `#import` are inclusions.
+#guard sys #[.query (.find "#import" "h.h" false none 0 (some "sys/h.h"))] == #["sys/h.h"]
+
 -- Tags: the namespace (package name and manifest digest), the root and
 -- the path all count; equal inputs give equal tags.
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d2") "src" "m.c"
@@ -86,6 +109,16 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" == Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c"
 #guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "n/m.c"
 #guard (Frozen.tagOf "p@d" "src" "m.c").startsWith "m_"
+#guard Frozen.tagOf (Frozen.namespaceOf "p" "d1") "src" "m.c" != Frozen.tagOf (Frozen.namespaceOf "p" "d1") "lib" "m.c"
+
+-- The primary file in the pinned frontend's normal form only.
+#guard (Frozen.rootAndPath manifest "src/m.c").toOption == some ("src", "m.c")
+#guard (Frozen.rootAndPath manifest "src/a/m.c").toOption == some ("src", "a/m.c")
+#guard (Frozen.rootAndPath manifest "src/./m.c").toOption.isNone
+#guard (Frozen.rootAndPath manifest "src/../sys/m.c").toOption.isNone
+#guard (Frozen.rootAndPath manifest "src//m.c").toOption.isNone
+#guard (Frozen.rootAndPath manifest "src/").toOption.isNone
+#guard (Frozen.rootAndPath manifest "sys/m.c").toOption.isNone
 
 -- The frozen unit record round-trips, and a source record's reader
 -- refuses it by name.
@@ -101,15 +134,28 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
     .obj #[("kind", .str "function"), ("f", .obj #[("ret", .num 0 0), ("params", .arr #[.num 0 0, .num 0 0])])],
     .obj #[("kind", .str "pointer"), ("pointee", .num 1 0)]])])).toOption == some #[1, 4, 5]
 
--- The round trip (`Frozen.roundTrip`, #480): a program whose encoding
--- reads back as itself is recorded; one whose enumeration's compatible
--- type is a bit-field's (`IntKind.bits`, whose width the encoding drops)
--- is refused.
-def roundTripOk (dialect src : String) : Option Bool :=
-  match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "m.c" with
-  | .ok e => some (match Frozen.roundTrip "the program" e.program with | .ok _ => true | .error _ => false)
-  | .error _ => none
-#guard roundTripOk "c17" "enum E { A }; int f(int x) { return x + A; }\n" == some true
-#guard roundTripOk "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" == some false
+-- The round trip (`Frozen.roundTrip`, #480), through the library entry
+-- `Frozen.compile`: a program whose encoding reads back as itself
+-- compiles; one whose enumeration's compatible type is a bit-field's
+-- (`IntKind.bits`, whose width the encoding drops) is refused, by the
+-- round trip's diagnostic.
+def plainManifest : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend }, { name := "src", kind := .package "src" }],
+    source := "src" }
+def compileSrc (dialect src : String) (target := Target.x86_64_linux) : Except String Frozen.Output :=
+  match LeanCFrontend.elaborate { dialect := (Dialect.parse? dialect).getD default } src "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with target }
+    Frozen.compile { program := e.program, manifest := m, package := "p",
+                     record := { manifest := m.digest, main := "src/m.c", events := #[] } } { pie := 2 }
+  | .error _ => .error "not elaborated"
+#guard (compileSrc "c17" "enum E { A }; int f(int x) { return x + A; }\n").toOption.isSome
+#guard match compileSrc "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" with
+  | .error e => (e.splitOn "is not the program its encoding reads back as").length == 2
+  | .ok _ => false
+-- A manifest target with the supported name but other facts is refused.
+#guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with
+  | .error e => (e.splitOn "must be for the target").length == 2
+  | .ok _ => false
 
 end FrozenTests

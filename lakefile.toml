@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "vcc-frozen-fixture", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
 
 [[require]]
 name = "Kraken"
@@ -53,6 +53,7 @@ name = "Driver"
 
 # The frozen-AST inputs (a pinned elaboration's program and record) for
 # tests/driver/frozen-ast.sh: a test tool, standing in for `include_c`.
+# Not a default target: tests/run.sh builds it for the driver area.
 [[lean_exe]]
 name = "vcc-frozen-fixture"
 srcDir = "tests/lean"

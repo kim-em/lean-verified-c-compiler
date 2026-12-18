@@ -23,20 +23,25 @@ is the **interim classification** (IMAGE-CHECK.md section 5), a function
 of the manifest and the record alone, so it replays exactly
 (`systemFiles`):
 
-* the role of a file the record shows found by a search
-  (`FileQuery.find`) is that of the search entry it was found through:
-  system for a root with `system`, user otherwise;
+* the role of a file the record shows included (`FileQuery.find` of
+  `#include`, `#include_next` or `#import`: `includeOps`; the other
+  searches, `__has_include`, `#embed`, `__has_embed` and `#pragma GCC
+  dependency`, bring in no tokens and are no evidence) is that of the
+  search entry it was found through: system for a root with `system`,
+  user otherwise;
 * a file found beside its includer (a quoted include, in the includer's
-  directory) is system only if every other file of that directory the
-  record names is system (the record does not name the includer), by a
-  least fixed point; otherwise user;
+  directory) is system only if at least one other file of that directory
+  the record names is, and all of them are (the record does not name the
+  includer), by a least fixed point; otherwise user;
 * the primary file (`Record.main`) is user;
 * a path the record names with conflicting roles, or whose role it does
   not show (a `#line` name, a file found by no recorded search), is user;
 * a location's file is the lookup path, mapped through the record's
   `identity` observations: a file is system only if every lookup path of
   its canonical identity is, and no file with the primary file's
-  identity, or its bytes (the record keeps its digest), is.
+  identity, or its bytes (the record keeps its digest), is. A file these
+  rules make user is no includer's system evidence: the fixed point is
+  recomputed without it until no rule removes another.
 
 User is the conservative answer: a user definition is never pruned, so
 where the classification cannot tell, the definition is kept and the
@@ -81,14 +86,19 @@ where
     | some i => .entry entries[i]!.system
     | none => .user
 
-/-- The roles the record `r` shows for each path it names as found, with
-the primary file's (`user`). -/
+/-- The searches that include the file they find, and so are evidence of
+its role: `#include`, `#include_next` and `#import`. -/
+def includeOps : List String := ["#include", "#include_next", "#import"]
+
+/-- The roles the record `r` shows for each path it names as included
+(`includeOps`), with the primary file's (`user`). -/
 def roles (m : Pinned.Manifest) (r : Pinned.Record) : Std.HashMap String (Array Role) := Id.run do
   let mut out : Std.HashMap String (Array Role) := {}
   out := out.insert r.main #[.user]
   for e in r.events do
-    if let .query (.find _ n _ d s (some f)) := e then
-      out := out.insert f ((out.getD f #[]).push (roleOf m n d s f))
+    if let .query (.find op n _ d s (some f)) := e then
+      if includeOps.contains op then
+        out := out.insert f ((out.getD f #[]).push (roleOf m n d s f))
   return out
 
 /-- The lookup paths the record `r` maps to a canonical identity
@@ -119,34 +129,47 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   -- names: the includers a beside-includer hit can have.
   let siblings (d f : String) : Array String :=
     paths.filter fun p => p != f && InternalCpp.dirOf p == d
-  -- The least fixed point of: every role of the path is a system entry, or
-  -- beside includers that are all (and at least one) system already.
-  let mut sys : Std.HashSet String := {}
-  for _ in [0:paths.size + 1] do
-    let next := paths.filter fun p =>
-      let ps := rs.getD p #[]
-      !ps.isEmpty && ps.all fun
-        | .entry b => b
-        | .beside d => let sib := siblings d p; !sib.isEmpty && sib.all sys.contains
-        | .user => false
-    let nextSet := Std.HashSet.ofArray next
-    if nextSet.size == sys.size then break
-    sys := nextSet
-  -- Through the identities: a canonical identity is system only if every
-  -- path of it is, and it is not the primary file's (its identity, or its
-  -- bytes).
   let ids := identities r
   let idOf (p : String) : String := ids.getD p p
   let rd := reads r
   let mainId := idOf r.main
   let mainSha := rd.get? r.main
-  let userIds : Std.HashSet String :=
-    Std.HashSet.ofArray ((paths.filter (!sys.contains ·)).map idOf) |>.insert mainId
-  let out := paths.filter fun p =>
-    sys.contains p && !userIds.contains (idOf p) &&
-      (match mainSha, rd.get? p with
-       | some a, some b => a != b
-       | _, _ => true)
+  -- The least fixed point, among the paths `allowed`, of: every role of
+  -- the path is a system entry, or beside includers that are all (and at
+  -- least one) system already.
+  let lfp (allowed : Std.HashSet String) : Std.HashSet String := Id.run do
+    let mut sys : Std.HashSet String := {}
+    for _ in [0:paths.size + 1] do
+      let next := paths.filter fun p =>
+        let ps := rs.getD p #[]
+        allowed.contains p && !ps.isEmpty && ps.all fun
+          | .entry b => b
+          | .beside d => let sib := siblings d p; !sib.isEmpty && sib.all sys.contains
+          | .user => false
+      let nextSet := Std.HashSet.ofArray next
+      if nextSet.size == sys.size then break
+      sys := nextSet
+    return sys
+  -- The vetoes, through the identities: a canonical identity is system
+  -- only if every path of it is, and it is not the primary file's (its
+  -- identity, or its bytes). A vetoed path is removed from `allowed` and
+  -- the fixed point recomputed, so that a file it alone made system (a
+  -- quoted child) is not left system; each pass removes a path or stops.
+  let mut allowed : Std.HashSet String := Std.HashSet.ofArray paths
+  let mut sys := lfp allowed
+  for _ in [0:paths.size + 1] do
+    let s := sys
+    let userIds : Std.HashSet String :=
+      Std.HashSet.ofArray ((paths.filter (!s.contains ·)).map idOf) |>.insert mainId
+    let vetoed := paths.filter fun p =>
+      s.contains p && (userIds.contains (idOf p) ||
+        (match mainSha, rd.get? p with
+         | some a, some b => a == b
+         | _, _ => false))
+    if vetoed.isEmpty then break
+    allowed := vetoed.foldl (·.erase ·) allowed
+    sys := lfp allowed
+  let out := paths.filter sys.contains
   return out.qsort (· < ·)
 
 /-- The post-intake unit of the frozen program `p` with the intake inputs
@@ -154,7 +177,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
 intake, or why it is not one. `what` names the program in diagnostics. -/
 def intake (what : String) (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Program) :
     Except String Ast.Program := do
-  unless p.target == Target.x86_64_linux.name && m.target.name == Target.x86_64_linux.name do
+  unless p.target == Target.x86_64_linux.name && Target.sameFacts m.target Target.x86_64_linux do
     throw s!"{what}: the program and the manifest must be for the target {Target.x86_64_linux.name} (the target the compiler and its theorems fix)"
   if let .error e := Check.checkWellTyped Target.x86_64_linux p then
     throw s!"{what}: the frontend's checker rejects the program ({e.msg})"

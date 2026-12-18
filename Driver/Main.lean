@@ -484,7 +484,14 @@ def frozenMain (args : List String) : IO UInt32 := do
     let same := match ← writableFile a.astRecord, ← writableFile a.output with
       | some x, some y => x == y
       | _, _ => false
-    if same then die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
+    -- Also as one existing file by its device and inode (two hard links):
+    -- the object's write would truncate the record (`isOneOf`).
+    if same || (← isOneOf a.output [a.astRecord]) then
+      die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
+    -- No output is one of the inputs, by real path or by device and inode.
+    for (d, n) in [(a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
+      if ← isOneOf d [a.ast, a.record, a.manifest] then
+        die s!"lean-cc: --compile-frozen: {n} {d} names one of the inputs (--ast=, --pinned-record=, --manifest=); it is not overwritten"
     for (d, isRec) in [(a.output, false), (a.astRecord, true)] do
       if let some e ← astRecordDestRefusal? d isRec then die e
     let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }

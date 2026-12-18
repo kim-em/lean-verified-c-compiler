@@ -56,12 +56,22 @@ for k in sys.argv[2].split("."): j=j[k]
 print(j)' "$@"; }
 
 mkpkg a
-if fixture a fa && frozen a fa pkg a.o -fPIE > c1.log 2>&1 && [ -s a.o ] && [ -s a.o.vcc.json ]; then
-  pass "compile: --compile-frozen writes the object and the record"
+fixture a fa
+# The compile without the source tree: the three documents alone, in a
+# directory of their own.
+mkdir -p docs-only && cp fa.ast.json fa.record.json docs-only/ && cp a/m.json docs-only/m.json
+if (cd docs-only && "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=m.json \
+      --package=pkg -o ../a.o -fvcc-ast-record=../a.o.vcc.json -fPIE) > c1.log 2>&1 && [ -s a.o ] && [ -s a.o.vcc.json ]; then
+  pass "compile: --compile-frozen writes the object and the record, from the three documents alone"
 else fail "compile: $(cat fa.fx.log c1.log 2>/dev/null | tail -3)"; fi
-if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "matches" < k1.log; then
-  pass "check: --check-ast-record replays the frozen record from its AST and intake inputs"
-else fail "check: $(tail -3 k1.log)"; fi
+# The replay with only the object and its record.
+mkdir -p replay-only && cp a.o a.o.vcc.json replay-only/
+if (cd replay-only && "$cc" --check-ast-record=a.o.vcc.json a.o) > k0.log 2>&1 && has "matches" < k0.log; then
+  pass "check: --check-ast-record replays the frozen record from its AST and intake inputs alone"
+else fail "check: replay alone: $(tail -3 k0.log)"; fi
+if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "and the AST given" < k1.log; then
+  pass "check: --check-ast-record with --ast= the elaborated AST"
+else fail "check: --ast: $(tail -3 k1.log)"; fi
 [ "$(member a.o.vcc.json producer.input)" = frozen-ast ] && [ "$(member a.o.vcc.json intakeInputs.kind)" = pinned-record ] \
   && [ "$(member a.o.vcc.json frozen.main)" = src/m.c ] && [ "$(member a.o.vcc.json config.unitTag.root)" = src ] \
   && [ "$(member a.o.vcc.json config.unitTag.path)" = m.c ] \
@@ -124,6 +134,17 @@ if fixture e fe && frozen e fe pkg e.o -fPIE > c6.log 2>&1 && [ "$(fns e.o.vcc.j
   pass "intake: a header with conflicting roles keeps its unused helper"
 else fail "intake: conflicting roles: unit '$(fns e.o.vcc.json unit 2>/dev/null)' ($(cat fe.fx.log c6.log k3.log 2>/dev/null | tail -2))"; fi
 
+# The settings: the PIE level, the last given, and the optimisation and
+# section flags as provenance (the object unchanged at one PIE level).
+frozen a fa pkg s0.o -fno-pie > s0.log 2>&1 && frozen a fa pkg s1.o -fPIE -fno-pie -fpie > s1.log 2>&1 \
+  && frozen a fa pkg s2.o -fpie -fPIE -O2 -ffunction-sections -fdata-sections > s2.log 2>&1 \
+  && [ "$(member s0.o.vcc.json config.codegen.pie)" = 0 ] && [ "$(member s1.o.vcc.json config.codegen.pie)" = 1 ] \
+  && [ "$(member s2.o.vcc.json config.codegen.pie)" = 2 ] && [ "$(member s2.o.vcc.json config.codegen.optLevel)" = O2 ] \
+  && [ "$(member s2.o.vcc.json config.codegen.functionSections)" = True ] && [ "$(member s2.o.vcc.json config.codegen.dataSections)" = True ] \
+  && cmp -s s2.o a.o && "$cc" --check-ast-record=s0.o.vcc.json s0.o > s3.log 2>&1 && "$cc" --check-ast-record=s1.o.vcc.json s1.o >> s3.log 2>&1 \
+  && pass "settings: PIE levels 0, 1 and 2 (the last flag given), -O and the section flags recorded, the object unchanged" \
+  || fail "settings: $(cat s0.log s1.log s2.log s3.log | tail -2)"
+
 # Refusals of the compile.
 frozen a fa pkg r1.o > r1.log 2>&1 && fail "refuse: no PIE level accepted" \
   || { has "PIE level must be given" < r1.log && pass "refuse: a compile without a PIE level" || fail "refuse: no PIE: $(tail -1 r1.log)"; }
@@ -133,6 +154,22 @@ frozen a fa pkg r2.o -fPIE -fvisibility=hidden > r2.log 2>&1 && fail "refuse: -f
   -o r3.o -fvcc-ast-record=r3.o.vcc.json -fPIE > r3.log 2>&1 && fail "refuse: another manifest accepted" \
   || { has "names the manifest" < r3.log && [ ! -e r3.o ] && pass "refuse: a manifest other than the record's" \
        || fail "refuse: manifest: $(tail -1 r3.log)"; }
+# No output overwrites an input, or the other output through a hard link.
+cp fa.ast.json in.ast.json
+"$cc" --compile-frozen --ast=in.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o in.ast.json -fvcc-ast-record=r5.rec -fPIE > r5.log 2>&1 && fail "refuse: -o naming the AST input accepted" \
+  || { has "names one of the inputs" < r5.log && cmp -s in.ast.json fa.ast.json && pass "refuse: -o naming an input, which is kept" \
+       || fail "refuse: -o input: $(tail -1 r5.log)"; }
+cp fa.record.json in.record.json; ln -f in.record.json in.record.link
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=in.record.json --manifest=a/m.json --package=pkg \
+  -o r6.o -fvcc-ast-record=in.record.link -fPIE > r6.log 2>&1 && fail "refuse: the record naming the pinned record (a hard link) accepted" \
+  || { has "names one of the inputs" < r6.log && cmp -s in.record.json fa.record.json && pass "refuse: the record naming an input through a hard link" \
+       || fail "refuse: record input: $(tail -1 r6.log)"; }
+cp a.o.vcc.json old.rec; ln -f old.rec old.link
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o old.link -fvcc-ast-record=old.rec -fPIE > r7.log 2>&1 && fail "refuse: hard-linked outputs accepted" \
+  || { has "name one file" < r7.log && cmp -s old.rec a.o.vcc.json && pass "refuse: the object and the record as two hard links of one file, which is kept" \
+       || fail "refuse: hard links: $(tail -1 r7.log)"; }
 frozen a fa 'p@q' r4.o -fPIE > r4.log 2>&1 && fail "refuse: a package name with @ accepted" \
   || { has "package name" < r4.log && pass "refuse: a package name with '@'" || fail "refuse: package: $(tail -1 r4.log)"; }
 
@@ -142,7 +179,9 @@ tamper() { py 'import json,sys
 r=json.load(open(sys.argv[1])); exec(sys.argv[2])
 open(sys.argv[3],"w").write(json.dumps(r,separators=(",",":"))+"\n")' a.o.vcc.json "$1" "$2"; }
 tamper 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"found\":\"sys/./h.h\"","\"found\":\"src/h.h\"")' t1.json
-"$cc" --check-ast-record=t1.json a.o > t1.log 2>&1 && fail "check: a tampered pinned record accepted" || pass "check: a tampered pinned record is refused"
+"$cc" --check-ast-record=t1.json a.o > t1.log 2>&1 && fail "check: a tampered pinned record accepted" \
+  || { [ -s t1.json ] && grep -Eq "not the intake of its AST|outside the slice" t1.log && pass "check: a tampered pinned record is refused by the intake's replay" \
+       || fail "check: tampered pinned record: $(tail -1 t1.log)"; }
 tamper 'r["config"]["unitTag"]["namespace"]="other@"+r["frozen"]["manifest"]' t2.json
 "$cc" --check-ast-record=t2.json a.o > t2.log 2>&1 && fail "check: another namespace accepted" \
   || { has "derives from its namespace" < t2.log && pass "check: a namespace that does not give the tag is refused" || fail "check: namespace: $(tail -1 t2.log)"; }
@@ -152,7 +191,21 @@ tamper 'del r["ast"]' t3.json
 tamper 'r["intakeInputs"]["manifest"]=r["intakeInputs"]["manifest"].replace("\"dialect\":\"c17\"","\"dialect\":\"c11\"")' t4.json
 "$cc" --check-ast-record=t4.json a.o > t4.log 2>&1 && fail "check: another manifest accepted" \
   || { has "names another manifest" < t4.log && pass "check: a manifest the pinned record does not name is refused" || fail "check: manifest: $(tail -1 t4.log)"; }
-"$cc" --check-ast-record=a.o.vcc.json c.o > t5.log 2>&1 && fail "check: another object accepted" || pass "check: another frozen object is refused"
+tamper 'r["config"]["codegen"]["pie"]=1' t5.json
+"$cc" --check-ast-record=t5.json a.o > t5.log 2>&1 && fail "check: another PIE level accepted" \
+  || { has "names another tag, assembly, PIE level" < t5.log && pass "check: a PIE level of the same code model as the note's but not the note's is refused" \
+       || fail "check: PIE: $(tail -1 t5.log)"; }
+# Producer-specific intake inputs come before the AST (check 4, then 5).
+tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
+"$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \
+  || { has "pinned record is not one" < t6.log && pass "check: a bad pinned record is reported before a missing AST" || fail "check: precedence: $(tail -1 t6.log)"; }
+# A frozen record's executable digest is provenance: another build of the
+# same sources and pins replays it.
+tamper 'r["producer"]["executableSha256"]="0"*64' t7.json
+"$cc" --check-ast-record=t7.json a.o > t7.log 2>&1 && pass "check: a frozen record from another build of lean-cc (another executable digest) replays" \
+  || fail "check: provenance digest: $(tail -1 t7.log)"
+tamper 'r["producer"]["executableSha256"]="not a digest"' t8.json
+"$cc" --check-ast-record=t8.json a.o > t8.log 2>&1 && fail "check: a non-digest executable accepted" || pass "check: a frozen record's executable digest must be a digest"
 
 # Until PR 6, a frozen object is refused by name where units are replayed
 # from source: a link by lean-cc and --check-image.
@@ -163,6 +216,7 @@ C
 "$cc" main.c a.o -o linked > l1.log 2>&1 && fail "link: lean-cc linked a frozen object" \
   || { has "frozen-AST unit" < l1.log && pass "link: lean-cc refuses a frozen object by name" || fail "link: $(tail -1 l1.log)"; }
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -o gcclinked 2>/dev/null; then
+  ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
     || { has "frozen-AST unit" < l2.log && pass "check-image: refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
 else fail "check-image: gcc cannot link the fixture"; fi
