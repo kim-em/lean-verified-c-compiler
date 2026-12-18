@@ -84,7 +84,9 @@ docs/design/SLICES.md).
   nor one whose value reads an object and is stored into two or more
   elements, each store evaluating it again: see `checkReplicated`;
   nor one whose designators put it out of layout order when a value has
-  a side effect or reads an object: see `checkInitOrder`),
+  a side effect or reads an object, nor one with an integer-to-pointer
+  conversion in a value and another value that may read an object or have
+  a side effect: see `checkInitOrder`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
@@ -751,7 +753,8 @@ read memory, and so are the conversions between pointers and integers
 and an integer-to-pointer one gives the provenance of what is exposed
 when it is evaluated (`C.Mem.IntToPtr`), so where it is evaluated matters
 (in an automatic object's initialiser steps, retained stores out of
-layout order with one in any retained value, `checkInitOrder`, and a replicated GNU range value
+layout order with one in any retained value, and an integer-to-pointer one with
+another retained value that may read an object or have a side effect, `checkInitOrder`, and a replicated GNU range value
 with one, `checkReplicated`, are refused; a static object's initializer
 is checked as its values, `checkStaticInit`). When it returns true, the
 value is fixed for the whole initialiser. -/
@@ -1520,10 +1523,13 @@ A GNU range designator (`[lo ... hi] = x`) whose value has no side
 effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
 each element of the range a store of the same elaborated `x`, at the same
 position, so `x` is evaluated once per element. GCC evaluates it once.
-The semantics may perform an initialiser's stores in any order
-(`Step.initStore`), so a store with a side effect, `[2] = ++i` after
-`[0 ... 1] = i`, can come between two reads of `i`, giving the elements
-values GCC cannot give them (found while writing PR #174). The slice
+The semantics performs an initialiser's steps in the frontend's order
+(`Step.initStore`: the first pending step), so the replicated value is
+evaluated once per element, at each element's store; C17 6.7.9p23 leaves
+the evaluations of the values indeterminately sequenced, so with
+`[2] = ++i` after `[0 ... 1] = i` an order C17 permits puts the increment
+between two reads of `i`, giving the elements values GCC, which reads `i`
+once, cannot give them (found while writing PR #174). The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`, which
 also excludes a conversion between a pointer and an integer, since #440
@@ -1711,6 +1717,28 @@ def Expr.listNamesLocal (x : String) : List Expr → Bool
 end
 
 
+/-- The position of a retained value of an initialiser with an
+integer-to-pointer conversion in it, when another retained value may read
+an object or have a side effect (`Expr.initPure`), at another position
+(a GNU range's copies of one value share its position: `checkReplicated`
+refuses those, and two values a position made up by the frontend, offset
+0, shares are refused there too). An
+integer-to-pointer conversion takes the provenance of what is exposed
+when it is evaluated (`C.Mem.IntToPtr`), and C17 6.7.9p23 leaves the
+evaluations of the values indeterminately sequenced, while the semantics
+evaluates them in list order (`Step.initStore`). In
+`int *v[2] = {(int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b};`,
+with `b` placed just after `a`, list order gives `v[0]` no provenance
+(`b` is not yet exposed), and evaluating the second value first gives it
+`b`'s: the semantics would lose a defined execution. Refused,
+conservatively (a read or a call counts as possibly exposing), in layout
+order too; a value an override drops is not retained, so it does not count. -/
+def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
+  let vs := steps.filterMap fun | .store _ v => some v | _ => none
+  match vs.find? (Expr.anyNode fun | .conv .intToPointer .. => true | _ => false) with
+  | some v => if vs.any (fun w => !Expr.initPure w && w.loc.offset != v.loc.offset) then some v.loc else none
+  | none => none
+
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
@@ -1724,6 +1752,11 @@ orders). Where the choice is open the semantics is to follow the pinned
 GCC (decision 43), and the two orders differ, so an initialiser of `x` is
 refused, conservatively, when a value may have a side effect or read an
 object (`Expr.initPure`) and either
+
+* a value has an integer-to-pointer conversion in it and another value
+  may read an object or have a side effect (`intToPtrSiblingAt?`: where
+  the conversion is evaluated among the other values matters, even in
+  layout order),
 
 * the stores' values, taken in layout order (`layoutStores`), are out of
   their order in the list (`layoutDescentAt?`), or
@@ -1746,6 +1779,10 @@ too, as a precaution. Admitting more means the semantics adopting GCC's
 layout order (docs/COMPLETENESS.md). -/
 def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
+  match intToPtrSiblingAt? steps.toList with
+  | some pos => reject "slice.init-order" pos
+      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
+  | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
       "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), and the pinned GCC's order can differ"

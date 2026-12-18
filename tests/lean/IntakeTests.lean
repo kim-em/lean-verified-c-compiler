@@ -1579,8 +1579,12 @@ private def withGen : ExprNode → Bool → ExprNode
 -- Where a conversion between a pointer and an integer is evaluated
 -- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
 -- retained values of an automatic initialiser's steps, one out of layout
--- order with one, and a GNU range replicating one, are refused; one in
--- layout order is admitted, and so is one an override drops.
+-- order with one, a GNU range replicating one, and an integer-to-pointer
+-- one with another value that may read or have a side effect, in layout
+-- order too, are refused (`intToPtrSiblingAt?`: in the second guard below,
+-- evaluating the second value first exposes `b` before the first is
+-- converted); one in layout order with pure siblings is admitted, and so
+-- is one an override drops.
 #guard ids? "static int a[1] = {3}, b[1] = {7}; int f(void) { int *p = a + 1, *q = b; if (p != q) return 0; int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0] = (int *)(unsigned long)b }; return *v[1]; }" == some ["slice.init-order"]
 #guard ids? "int a[3]; int f(void) { int *v[2] = { [0 ... 1] = (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.range"]
 -- Each direction alone, in an automatic object's initialiser; a static
@@ -1590,7 +1594,12 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int x; int f(void) { unsigned long v[2] = { [0 ... 1] = (unsigned long)&x }; return v[0] == v[1]; }" == some ["slice.range"]
 #guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)16 }; return v[0] == v[1]; }" == some ["slice.range"]
 #guard ids? "int *p[2] = { [0 ... 1] = (int *)16 };" == some []
-#guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some []
+#guard ids? "int *p[2] = { [1] = (int *)16, [0] = 0 };" == some []
+#guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.init-order"]
+#guard ids? "static int a[2] = {3, 4}, b[2] = {7, 9}; int f(void) { int *end = a + 2, *start = b; if (end != start) return 0; int *v[2] = { (int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b }; return *v[0]; }" == some ["slice.init-order"]
+#guard ids? "int *g(void); int f(unsigned long n) { int *v[2] = { (int *)n, g() }; return v[0] == v[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(unsigned long n) { int *v[3] = { (int *)n, 0, (int *)0 }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(unsigned long n) { int *v[2] = { [0] = (int *)n, [1] = 0 }; return !v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []
 -- Element-access spellings outside `goodPun`'s forms stay refused.
 #guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some ["slice.pun"]
@@ -1762,12 +1771,26 @@ startup memory does not keep). An integer-to-pointer one is admitted
 private def ptrToIntE : Expr :=
   ex (.conv .pointerToInt (ex (.conv .nullToPointer i0 false false) ipQ) false false) longQ
 private def intToPtrE : Expr := ex (.conv .intToPointer i0 false false) ipQ
+/-- `ptrToIntE` at another position. -/
+private def ptrToIntAt9 : Expr :=
+  match ptrToIntE with | .mk n q k _ => .mk n q k { at_ "t.c" with offset := 9 }
 
 /-- Neither conversion between a pointer and an integer is pure for the
 initialiser checks (`Expr.readsNothing`): where it is evaluated matters
 (#440 PR 3b). -/
 theorem ptr_int_conv_impure :
     (Expr.readsNothing ptrToIntE, Expr.readsNothing intToPtrE, Expr.readsNothing i0) = (false, false, true) := by
+  decide
+
+/-- An integer-to-pointer conversion in one value of an initialiser and
+a value that may read or have a side effect in another is refused, in
+layout order too; with pure siblings, or alone, it is admitted. -/
+theorem intToPtr_sibling :
+    ((intToPtrSiblingAt? [.store #[] intToPtrE, .store #[] ptrToIntAt9]).isSome,
+      (intToPtrSiblingAt? [.store #[] intToPtrE, .store #[] i0, .zero #[]]).isSome,
+      (intToPtrSiblingAt? [.store #[] ptrToIntE, .store #[] ptrToIntAt9]).isSome,
+      (intToPtrSiblingAt? [.store #[] intToPtrE, .store #[] intToPtrE]).isSome) =
+      (true, false, false, false) := by
   decide
 
 theorem static_ptrToInt_rejected :

@@ -467,7 +467,10 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
     (hP.assignStuck hv hacc' hch hcl hcr)
 
 omit hA in
-/-- A typed pointer type points to an object, not a function. -/
+/-- A typed pointer type has a non-function pointee type (`void`
+included, C17 6.2.5p19): a fact about the type, not about a value of it,
+which may have no provenance and designate no object (`(void *)16`,
+6.3.2.3p5). -/
 theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
     ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
   unfold Typed.qIsPtr at h

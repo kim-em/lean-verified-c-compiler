@@ -5942,9 +5942,13 @@ The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
 the `Slice.tcIn` and `Slice.punBase` arms for a conversion from an
 integer, `Slice.directBase`'s lack of one, `Slice.checkStaticInit`'s refusal of
 a retained pointer-to-integer conversion and `Expr.readsNothing`'s
-classification of both conversions as impure for the initialiser checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant was run once
-(`scripts/mutation_check.py -j 4`, without the artifact cache) and
-killed by the named test.
+classification of both conversions as impure for the initialiser checks,
+and `Slice.intToPtrSiblingAt?`'s refusal of an integer-to-pointer conversion
+beside another impure value of the same initialiser (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant but
+`m440b-inttoptr-sibling` was run once (`scripts/mutation_check.py -j 4`,
+without the artifact cache) and killed by the named test;
+`m440b-inttoptr-sibling`, added in review, has not been run (its killing
+test is the one it is listed with, to be confirmed by the weekly run).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -5954,6 +5958,7 @@ killed by the named test.
 | `m440b-punbase-inttoptr` | Frontend/Slice | Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-directbase-wide` | Frontend/Slice | Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n | tests/lean/IntakeTests `intToPtr_pun` | not measured |
 | `m440b-pure-conv` | Frontend/Slice | Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it | tests/lean/IntakeTests `ptr_int_conv_impure` | not measured |
+| `m440b-inttoptr-sibling` | Frontend/Slice | Slice.intToPtrSiblingAt?: an integer-to-pointer conversion with another impure value of the same initialiser is admitted | tests/lean/IntakeTests `intToPtr_sibling` | not measured |
 | `m440b-static-ptrtoint` | Frontend/Slice | Slice.checkStaticInit: a pointer-to-integer conversion in a static initializer is admitted | tests/lean/IntakeTests `static_ptrToInt_rejected` | not measured |
 
 ## `void *` in the intake (milestone 4, decision 46)

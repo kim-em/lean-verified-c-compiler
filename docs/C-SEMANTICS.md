@@ -12280,7 +12280,15 @@ in any retained value (`static int a[1], b[1];` adjacent, `b` not yet
 exposed, `int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0]
 = (int *)(unsigned long)b };`: under the model's exposure rules the
 semantics' list order and GCC's layout order expose `b` at different
-times, 6.7.9p23) is refused by `slice.init-order`, and a GNU range
+times, 6.7.9p23) is refused by `slice.init-order`, and so is a list
+with an integer-to-pointer conversion in a retained value and another
+retained value that may read an object or have a side effect, in layout
+order too (`Slice.intToPtrSiblingAt?`; `static int a[2], b[2];` with `b`
+just after `a`, `int *v[2] = { (int *)((unsigned long)a + 3 *
+sizeof(int)), (int *)(unsigned long)b };` gives `v[0]` no provenance in
+list order, `b` not yet exposed, and `b`'s when the second value is
+evaluated first, an order 6.7.9p23 allows, so the semantics would lose
+that defined execution; a read or a call counts, conservatively), and a GNU range
 designator whose retained, replicated value has one, in an automatic object's initialiser (`[0 ... 1] = (int *)((unsigned long)a +
 sizeof a)`, evaluated once per element here; GCC's documentation
 promises only that its side effects happen once) by `slice.range`

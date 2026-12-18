@@ -983,15 +983,17 @@ access through an inline conversion from an integer
 type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
 (`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`: a direct
-chain with at most one pointer addition) is admitted (`Slice.punBase`;
+chain of conversions with at most one pointer addition outside it, as in
+`*(q + i)`, so `*(const int *)((int *)n + 1)` is refused) is admitted (`Slice.punBase`;
 `*(k ? p : (int *)n)` stays refused), and `Slice.checkBackCast`'s
 forms are unchanged (`(struct S *)(int *)n` stays refused). A
 pointer-to-integer conversion the frontend retains in a static
 initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
 value it folds is an integer constant), and neither conversion is pure
 for an automatic object's initialiser checks (`Expr.readsNothing`: a
-retained stores out of layout order with one in any retained value are
-`slice.init-order`'s, a retained replicated GNU range value with one
+retained stores out of layout order with one in any retained value, and an
+integer-to-pointer one with another retained value that may read an object
+or have a side effect, are `slice.init-order`'s, a retained replicated GNU range value with one
 `slice.range`'s; a static object's initializer is
 checked as its values, `checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
