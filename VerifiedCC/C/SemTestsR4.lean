@@ -86,7 +86,7 @@ def pBlk : Block :=
 def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
@@ -459,8 +459,11 @@ def putcharMustSpec : EnvSpec :=
       { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
-/-- A silent step of the environment during an external call keeps the
-call pending, whatever its contract (`Step.envIdle`, the only one). -/
+/-- A silent step of the environment during an external call at the
+head of the stack keeps the call pending, whatever its contract
+(`Step.envIdle`, the only one; with an `asm` block at the head, the
+silent steps are `Step.asmIdle`, and `Step.asmTrap` when
+`AsmContract.trap` permits it). -/
 theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk : List Frame} {m : Mem} {s' : State}
     (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a)
     (h : Step L2 E log (.wait (fr :: stk) m) none s') : s' = .wait (fr :: stk) m := by
@@ -468,7 +471,8 @@ theorem pending_silent_step {E : EnvSpec} {log : List Event} {fr : Frame} {stk :
   cases h with
   | envIdle => rfl
 
-/-- Silent executions of the open semantics from a pending call stay there. -/
+/-- Silent executions of the open semantics from a pending external call
+at the head of the stack stay there. -/
 theorem pending_silent_star {E : EnvSpec} {fr : Frame} {stk : List Frame} {m : Mem}
     (hp : ∃ f args hist rt e c k a, fr = .pending f args hist rt e c k a) :
     ∀ {c tr c'}, Sem.Star (openLTS L2 E) c tr c' → tr = [] → c.1 = .wait (fr :: stk) m → c' = c := by
@@ -525,7 +529,7 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :

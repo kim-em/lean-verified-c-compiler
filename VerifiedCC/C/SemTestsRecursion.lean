@@ -225,7 +225,7 @@ def nBlk : Block :=
 revealed, and `n`'s. -/
 def mCall : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some nBlk else none, next := 2, clock := 2,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mCall_inv : Inv mCall 1 := by
   refine ⟨⟨fun b hb => ?_, fun b blk hb _ => ?_, ⟨fun b => 4 * (b + 1), fun b blk hb => ?_,

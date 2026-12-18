@@ -220,7 +220,9 @@ theorem vol_add_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩
 /-- **`Step.volRMW` makes the events pending, and the trace is the read,
 then the write:** after `v += 3` in a callback during the external call
 `f`, the open semantics makes the trace `[read, write]` and reaches the
-value 10, with both events in the call's history, in that order. -/
+value 10, with both events in the call's history, in that order (they
+go to the nearest pending frame, `recordEv`: an `asm` block's, in a
+callback from a block). -/
 theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     ∃ m', Star (openLTS L E) (.expr (vadd 3) .discard k a [.pending f args [] rt e c k' a'] (mem 8 seven), log)
@@ -1141,7 +1143,7 @@ def blkX2 : Block := { blkX with size := 24 }
 
 def memR : Mem :=
   { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX2 else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem memR_load : memR.Load .ptr 8 (.blk 0 0) 0 0 memR (.ptr (.blk 1 0)) :=
   .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))

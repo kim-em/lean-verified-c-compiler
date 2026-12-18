@@ -292,7 +292,9 @@ environment). Pointer values are the spike's: `blk b off` (provenance `b`,
 and `amb b₁ b₂ i` (TS 6010 user disambiguation: an integer-to-pointer
 conversion of an address one past the end of exposed `b₁` and the start of
 exposed `b₂`; the first use that tells them apart picks one, and memory
-records the pick under `i`).
+records the pick for `i`'s class: under its representative `Mem.ambRep i`,
+read by `Mem.choiceOf`, so identifiers that `Mem.link` joined pick
+alike).
 
 Generalisations of the spike, each needed by C:
 
@@ -584,9 +586,22 @@ modification (`const_local_init_ok`).
   `Red.ptrDiff`): defined only for two pointers into the same live object
   (or one past it): 6.5.8p5, 6.5.6p9. An unresolved ambiguous operand is
   read as the candidate the other operand points into (the use tells them
-  apart; the pick is recorded). A difference must be a multiple of the
-  element size and representable in `ptrdiff_t` (6.5.6p9), else
-  undefined.
+  apart; the pick is recorded). Two distinct unresolved ambiguous
+  operands with the same two candidates, at equal offsets, are linked so
+  that later uses pick alike (`ambLink`, `Mem.link`: a recorded choice is
+  read through `Mem.ambRep`, `Mem.choiceOf`); two sharing exactly one
+  candidate, the upper of one and the lower of the other, with distinct
+  representatives, are both committed to it (`ambUpLow`, `ambLowUp`; a
+  pair whose only common candidate is in the same position has no rule); neither
+  applies once either has a recorded choice (restriction 3). All of these
+  find a common storage block, at the model's block granularity: like
+  two block pointers, they do not check C17's typed same-object or
+  same-array condition (6.5.8p4–5), a deliberate *more defined than C17*
+  choice ([Structures and unions](#c17-14)), never less defined, which the
+  flat-address lowering implements. For a
+  difference, the byte delta must be a multiple of the element size and
+  the quotient representable in `ptrdiff_t`, the element size positive
+  (6.5.6p9), else undefined.
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
 
@@ -1080,8 +1095,10 @@ or from the width of its bit-field. Nothing is stored.
     permitted response is an abort after output alone (`ChkAbort`: the
     diagnostic, whose text and stream are the library's; no memory is
     read or written). It may not diverge (`Contract.diverge`). This
-    constrains the responses only: as for any pending external call, the
-    environment may also stay idle forever (`Step.envIdle`), which is
+    constrains the responses only: as for any pending external call at
+    the head of the waiting stack, the
+    environment may also stay idle forever (`Step.envIdle`; for an `asm`
+    block at the head, `Step.asmIdle`), which is
     not a response, so a trace that is silent after the call remains
     possible. When `os ≥ n`, the size check
     does not fire, and the call has the unchecked function's
@@ -1298,7 +1315,7 @@ undefined, the semantics' general choice (*Bytes and the uninitialised-read rule
 operations*), pointer arithmetic and comparisons are bounded by the
 complete object (the block), not by the member: `&s.a[0] + 3` may reach
 the next member. 6.5.6p8 bounds an element pointer by its array, so this
-is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
+is more defined than C, which only restricts the compiler. <a id="c17-14"></a>*More defined than C17 (6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2): forbids* field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow.
 
 **Writability.** A structure with a `const` member is a writable object
 (`objKind`: only a `const`-qualified object type is read-only, 6.7.3p6),
@@ -1801,7 +1818,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the *Not yet kept out* entry for converted-pointer views, whose remaining gap is a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined (#440).
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the entry for converted-pointer views (*Kept in since #440 PR 2*), where a later relational comparison of distinct unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as under TS 6010.
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -5587,8 +5604,11 @@ which is also recorded in the history of the innermost pending frame
 (an external call or an `asm` block), past the frames of internal calls
 above it (an access in a
 callback, or in a function a callback calls, happens during the
-external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
-only the nearest pending call records it, `vol_step_event_nearest`).
+external call or block: `recordEv`; the tests use external calls:
+`vol_step_event` the recording, `vol_step_event_internal` the walk past
+an internal frame, and `vol_step_event_nearest` that only the nearest
+pending frame records it; `asm_record`
+shows `recordEv` giving an event to a block's frame).
 `Red` has no rule for them (`Red.load` and `Red.assign` ask a
 non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 `vol_store_not_silent`).
@@ -5611,12 +5631,21 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   pointing to it cannot write it (`vol_ptr_init_private`,
   `vol_ptr_store_private`, `vol_ptr_load_private`,
   `private_ext_no_write`). The access joins the footprint as a read, for
-  the unsequenced-access checks. A read sees the object's bytes in the
-  modelled memory: the last value stored by the units or by the
-  environment's modelled writes (`EnvOp.write` to a shared object, in
-  its responses during an external call or in the operations of the
-  event that ends its turn at the top level: a call in, `callIn fa args
-  ops`, `exit` or `abort`). Changes outside the modelled steps (6.7.3p7: a
+  the unsequenced-access checks. A read decodes the object's current
+  bytes in the modelled memory, each the last one written there: by the
+  units' stores and initialisations, or by the environment's modelled
+  byte writes (so a write of one byte of an `unsigned int` changes only
+  that byte of the value read). Bytes an `asm` block's start made
+  indeterminate stay so until written (`asmKill`: the bytes a write-only
+  memory output covers that no memory input or read-write memory output
+  covers). The modelled writes are an `EnvOp.write` to a shared object
+  (`Mem.EnvOps`) in its responses during an external call, or in the
+  operations of the event that ends its turn at the top level (a call
+  in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
+  block, a write in the block's own `asmStep` or `asmRet` to memory the
+  block may write (`Mem.AsmOps`: its memory output operands, shared or
+  not, and with `asmMemory` the writable shared objects), since the block's callbacks,
+  `exit` and `abort` carry input and output only (`asmRespOK`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
   handler) are outside the model for now (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md): a program that relies on them has no guarantee about
@@ -6047,7 +6076,8 @@ has), and such a step is made in two parts:
   order C makes the accesses, are pending, before the state `s` the step
   reached. Its events are recorded in `s`'s frames at once, in the same
   order (`evs.foldl recordEv stk`, as `Step.vol` records one), for the
-  contract of a pending external call.
+  contract of the innermost pending external call or `asm` block, if
+  any.
 * **The drain.** `Step.emitCons` makes the next pending event, one per
   step, and `Step.emitNil` resumes `s` once none is left
   (`emit_drain`). These are the only steps of a state with pending
@@ -6064,12 +6094,13 @@ has them in the order the step lists them, which is the order of the
 accesses (the read, then the write). Their recording in the frames is
 made at the step, but no step looks at the frames of `s` before the
 drain ends (the drain's are the only steps of `.emit evs s`), and by
-then the trace has every event. The events are recorded in the
-innermost pending external call's frame (`recordEv`), the history its
-contract sees, in the same order as the trace has them
-(`vol_add_step_trace`). That history is not the global trace: it has
-only the events made during that call, while the trace also has every
-earlier one, those of enclosing calls included.
+then the trace has every event. The events are recorded in the frame
+of the innermost pending external call or `asm` block, if any
+(`evs.foldl recordEv stk`), the history its contract sees, in the same
+order as the trace has them (`vol_add_step_trace`, with an external
+call's frame). That history is not the global trace: it has
+only the events recorded for that frame, while the trace also has every
+earlier one, those of enclosing calls and blocks included.
 
 **Undefined behaviour after some events.** A step that is undefined
 after some of its accesses reaches `.emit evs .wrong`, with the events
@@ -7112,7 +7143,8 @@ is the main thread's instance: an exported thread-local object is
 shared, exposed and revealed at startup as any exported object
 (`ExportReach.sym`; `exported_tls_shared`), and the environment reads and
 writes it with its ordinary operations (`EnvOp.read`, `EnvOp.write`),
-during a call as before. The instance's address is the main thread's: in
+as any shared object (during an external call, during an `asm` block
+that may access it, or in the operations of a top-level response). The instance's address is the main thread's: in
 the loaded image it is inside the static TLS block that the loader places
 next to the thread control block, not at a link-time address. The
 semantics chooses it at run time and asserts nothing more about it:
@@ -7225,11 +7257,14 @@ contains a thread start or the end of the main thread.
 The units are open from the start (PLAN.md, *Open semantics*). While the
 environment has control (`State.wait`), it may:
 
-* return from the innermost pending external call (`extRet v ops`);
+* return from the pending external call at the head of the waiting
+  stack (`extRet v ops`);
 * call any function shared with it (`callIn fa args ops`), by its
   address `fa`, as the ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
-  callback during an external call (`CallInTarget`: the shared live
+  callback during an external call or an `asm` block, from a block only
+  if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is
+  found by address (`CallInTarget`: the shared live
   function block revealed at `fa`; two units' `static` functions of one
   name are two addresses, `callIn_by_address`; for the memory it is
   judged in, see `EnvViolation`, `EnvRespOK` and `Step.callIn`, issue
@@ -7243,7 +7278,8 @@ environment has control (`State.wait`), it may:
   theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
-* compute silently during an external call, for a while or for ever
+* compute silently during an external call at the head of the waiting
+  stack, for a while or for ever
   (`envIdle`), so that a call that never returns is a divergence,
   whatever the call's contract says (`exit_idle_stays`). Computing for
   a while before responding breaks no contract; computing for ever where
@@ -7254,22 +7290,41 @@ environment has control (`State.wait`), it may:
   review). Its behaviour is the silent divergence `Beh.diverge tr`,
   which permits only a target that diverges silently after the same
   trace (`forbidden_idle_immediate_return`, `exit_contract_no_idle`);
-* make operations during an external call and keep control
+* make operations during an external call at the head of the waiting
+  stack and keep control
   (`envStep ops`, an event; the call stays pending), as the call's
   contract allows: a function that writes a byte and then computes for
   ever has the byte in its trace before it diverges
   (`output_then_diverge`; an `envStep` the contract forbids is a
   violation, `envStep_contract_checked`).
 
+When the environment has control with an `asm` block at the head of
+the waiting stack (`State.wait` with a `Frame.asm` first), the block's
+own responses (`asmRet`, which ends it, and `asmStep`, which makes
+operations) take the place of the successful `extRet` and `envStep`,
+and its silent steps (`asmIdle`, and `asmTrap` when its contract allows
+a trap, `AsmContract.trap`) those of `envIdle`; a callback, `exit` or
+`abort` is checked against the block's contract and permissions
+(*Inline assembly*). An `extRet` or `envStep` there is no response to
+a call, and an `asmRet` or `asmStep` with an external call or nothing
+at the head none to a block; which of them are violations and which
+have no step is `EnvViolation`'s and `AsmViolation`'s.
+
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
-environment's state across calls, which the contracts see
-(`Contract.allowed`, `Contract.diverge`), so a completed call (an
+environment's state across calls and blocks, which the rules give the
+contracts (`Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
+and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
+obligations no rule checks), so a completed call (an
 `atexit` registration) constrains later ones (the `exit` that runs the
 handler; `exit_sees_atexit`, `open_step_logs`, `closed_step_logs`).
 
 Its memory operations (`EnvOp`) are part of its responses, in order, so
-what it observes and changes is in the trace: reads and writes of live
+what it observes and changes is in the trace. Outside an `asm` block's
+own responses (`asmStep`, `asmRet`, whose operations are checked
+against the block's permissions instead, `Mem.AsmOps`: its memory
+operands, and with `asmMemory` also what `Mem.EnvOps` permits;
+*Inline assembly*) they are checked as `Mem.EnvOps` has it: reads and writes of live
 shared objects (writes to writable ones only), allocations of objects of
 its own (shared and exposed from the start; the units reach them only
 through the addresses they are given), and frees of objects it allocated
@@ -7373,8 +7428,11 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
-  call returns `none`. For a return with no pending call, see `RetShape`,
-  `EnvViolation` and `EnvRespOK`.
+  call returns `none`. For a return with no pending external call at the
+  head of the waiting stack (nothing pending, or an `asm` block there,
+  even one above a suspended external call, where `extRet none []` for
+  an `int` call passes the shape check and is a violation), see
+  `RetShape`, `EnvViolation` and `EnvRespOK`.
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
@@ -7742,13 +7800,17 @@ divergence is allowed, `diverge`). A function with no specific contract
 has `Contract.any`, which allows any response and divergence.
 
 **The top-level caller's contract** (`EnvSpec.topLevel`, PR 21's third
-review). While no external call is pending, the environment's responses
+review). While nothing is pending (no external call and no `asm`
+block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
 `EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
-the responses during a call are against the call's `allowed`: a response
-it forbids is the environment's contract violation (`Step.envBad`, to
-`envWrong`, so `Beh.envBad`), never undefined behaviour of the units and
-never a stuck state. The default allows everything, so `EnvSpec.any` is
+the responses during a call are against the call's `allowed` and those
+during a block against the block's: a response
+it forbids is the environment's contract violation (`Step.envBad`, or
+`Step.asmBad` for a block's own `asmStep` or `asmRet`, to `envWrong`, so
+`Beh.envBad`), never undefined behaviour of the units (for which
+responses are violations and which have no step, see `EnvViolation`
+and `AsmViolation`). The default allows everything, so `EnvSpec.any` is
 unchanged. So an exported `int f(int x) { return 1 / x; }` is safe in an
 environment whose top-level caller never passes `0`
 (`SemTestsR5.toplevel_zero_envBad`: the call `f(0)` steps only to
@@ -7860,7 +7922,12 @@ keeps a file-scope `asm` in `Program.fileAsms`
 variables and file-scope `asm`. This section is the semantics
 of that future feature (semantics first). No proof covers it yet: the
 invariants of the existing proofs exclude `asm` states, because the
-units they hold of are in the slice.
+units they hold of are in the slice. For the same reason the
+correctness statements' documentation (`VerifiedCCSpec/Correctness.lean`,
+*What the traces cover* and `SafeAt`) names only external calls where
+this document names a pending external call or `asm` block: compiled
+units have no `asm` frame, so that wording is accurate, and it is to be
+extended when the intake accepts `asm`.
 
 **Evaluating the operands** (`Step.asmS`, `Step.asmNext`,
 `Step.asmConflictUB`, `Step.asmVolRMWConflictUB`). The operands are unsequenced with respect to each
@@ -8144,12 +8211,17 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   address). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
-  (in a callback) is recorded in that call's history. Only the nearest
+  or another block (in a callback) is recorded in that call's or
+  block's history. Only the nearest
   pending frame records an event: if an external call's callback starts
   block A, and A's callback starts block B, then A's history gets B's
-  start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
-  `callIn` and `retOut` and the volatile accesses made outside B, but
-  not B's operations (`Event.asmStep`, in B's own history only), and the
+  start (`Event.asm`, recorded before B's frame is pushed) and its
+  successful end (`Event.asmRet`, with the operations it carries,
+  recorded after the pop; an end that is undefined, `Step.asmStoreUB` or
+  `Step.asmRetVolUB`, has its event in the trace but updates no frame's
+  history), with the callback's `callIn` and `retOut` and the volatile
+  accesses made outside B, but not B's intermediate `asmStep` events
+  (in B's own history only), and the
   external call's history gets none of them. An external call made in a
   callback is not recorded in the block's history either: neither its
   start (`Event.extCall`, `CallStep.external`) nor its return
@@ -10101,7 +10173,11 @@ rest of the process:
   (`exit_never_returns`);
 * the remaining external functions (the C library) behave as their
   contracts allow, and never violate them; nothing else calls into the
-  units, other than as callbacks during an external call.
+  units, other than as callbacks during an external call or during an
+  `asm` block for which `asmMemory` holds: a callback the open semantics
+  allows (by the call's or block's contract and, for a block, its
+  permissions, `asmRespOK`) is kept, and `CStep.step` drops a call in
+  only with nothing pending, besides every contract violation.
 
 The start state of the closed program is the startup memory with the
 program's arguments (`CState.start m args`); `closedInit` allows every
@@ -10583,7 +10659,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions](#c17-11) | 6.7.9p10, p23, 6.2.4p6 | leaving out the zero write to an explicitly initialised member when an initialiser can observe it, and, after PR 3, assuming on a re-entry a value other than zero for a byte C17 still leaves indeterminate that the prefill zeroes |
 | [Structures and unions](#c17-12) | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost) |
 | [Structures and unions](#c17-13) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
-| [Structures and unions](#c17-14) | 6.5.6p8, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
+| [Structures and unions](#c17-14) | 6.5.6p8, 6.5.8p4–5, 6.5.6p9, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), the same for distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which `Mem.SameObj.ambLink`, `ambUpLow` and `ambLowUp` relate within a common storage block (#440 PR 2), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
 | [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a use of a member checks only what it uses |
@@ -10729,13 +10805,23 @@ that direction are under *Restrictions of the supported domain* and
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out*, the gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
-| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
-| [Not yet kept out](#the-decision-72-refusals) (relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined, *Byte, member and union views through converted pointers*) | 6.3.2.3p5–6 (TS 6010 baseline), 6.5.8p2, p4–5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
+| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
+
+*Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*;
+tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c,
+ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c,
+ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c;
+`d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`) kept out a
+later relational comparison of distinct unresolved ambiguous pointers
+that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which since #440 PR 2 is defined as TS 6010
+does. #440 PR 2 closes the pointer-comparison gap that motivated it: it
+is a retained intake restriction, which #440 PR 3 lifts, and other
+refusals still apply where their predicates overlap (`slice.union-unseq`
+for `(g.i = 1) + g.u` with an added `int *` member, say).
 
 
 ## Restrictions of the supported domain
@@ -10776,9 +10862,44 @@ justified*):
    a non-`void` function is no longer in this list: only a use of the
    missing value is undefined (6.9.1p12). *Less defined than C17 (6.5.2.2p4, 6.8.6.4p3): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*).
 3. **A relational comparison or subtraction of two different unresolved
-   ambiguous pointers** (`Mem.SameObj`). Kept: TS 6010's user
-   disambiguation resolves an ambiguous value by its use, and a use that
-   does not tell the candidates apart resolves neither. *Less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping implementation-defined): kept out by* `slice.conv` (tests/intake/reject/inttoptr.c, which checks the refusal of the integer-to-pointer conversion only) and `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, with a relational witness; ptr-bytes-memcpy.c, which checks the refusal path only; ptr-bytes-memcpy-cast.c, a relational witness with each pointer-holding operand cast to `char *`) for the pointers the units make from integers by a conversion, a union member or a direct `__builtin_memcpy`; not yet kept out for a `__builtin_memcpy` through a pointer read from an object or returned by a call, aimed past a member (*Not yet kept out*, that entry), and for a copy or character store through a converted pointer held in a variable or returned by a call (*Not yet kept out*, #440); for subtraction, of any two pointers, by `slice.expr` (`Slice.checkExpr` refuses every pointer subtraction; `slice.vla` for variably modified pointees); not yet kept out for relational comparisons of the pointers from the environment: those read from bytes it writes, those its calls return, and those the units' own character writes reshape through a character pointer the environment handed over (*The decision-72 refusals*, *Not yet kept out*, the second entry).
+   ambiguous pointers with no common candidate** (`Mem.SameObj`). Kept:
+   it is undefined under every disambiguation (TS 6010's user
+   disambiguation resolves an ambiguous value by its use, and no
+   interpretation puts the two in one object). A pair whose only common
+   candidate is in the same position (`(a, b)` against `(a, c)`, or `(a, c)` against
+   `(b, c)`), both still ambiguous after `Mem.norm`, has a common interpretation (both one past `a`, say), but
+   the model has no rule for it: it needs a zero-size block that no
+   program the intake accepts reaches (the intake refuses zero-length
+   arrays, and `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that,
+   after `Mem.norm` at the comparison, are both still unresolved
+   ambiguities and share a candidate that is a live object block are
+   compared as TS 6010 does (`Mem.norm`, 6.2.4p2: a committed class keeps
+   its choice, also once that block has died, `free_keeps_class`; an
+   uncommitted class with exactly one live candidate normalises to it;
+   one with both dead, to one past the dead lower. When normalisation
+   leaves the two operands no common live object block, the comparison
+   has no step; when it leaves one, as when one block of the
+   candidate pair shared by an uncommitted class dies and both operands normalise
+   to the survivor, the block rules compare them, `free_upper`; the
+   subtraction guards of *Pointer operations*, a positive element size,
+   divisibility and representability, still apply, and for variably
+   modified pointees `Red.vmPtrDiff`'s `SameVmSize`) (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs): with the same two
+   candidates, at equal offsets, linked so that later uses pick alike
+   (`Mem.SameObj.ambLink`, `Mem.link`; both candidates live), and with
+   exactly one shared, the upper of one and the lower of the other, in
+   distinct classes with no recorded choice, committed to it (`ambUpLow`,
+   `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean,
+   and the steps of `Red.ptrRel`, `Red.ptrDiff` and their IR forms in
+   VerifiedCC/C/SemTestsPtrBytesRed.lean and VerifiedCC/IR/Lc/SemTests.lean
+   `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel`, `lc_amb_alias`).
+   *Not less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6
+   leaves the mapping implementation-defined)*; subtraction is refused
+   anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
+   refuses every pointer subtraction; `slice.vla` for variably modified
+   pointees); the integer-to-pointer refusal of `slice.conv`
+   (`(int *)n`, `Slice.checkConv`) and `slice.ptr-bytes` (member accesses
+   to a union with at least two members that contains a pointer at any depth and guarded copies to or from
+   pointer-bearing objects; [`[slice.ptr-bytes]`](#the-decision-72-refusals)) stay until #440 PR 3.
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
@@ -10871,9 +10992,12 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops`), `exit` or `abort`; during an external call
-   also `envStep` and `extRet`; in the source, during a pending C `asm`
-   block, also its assembly responses `asmStep` and `asmRet`. With nothing pending
+   (`callIn fa args ops`), `exit` or `abort` (with a C `asm` block at
+   the head of the waiting stack, with input and output only, and a
+   call in only from a block with `asmMemory`, `asmRespOK`); with an external call at the head of the
+   waiting stack also `envStep` and `extRet`; in the source, with a C
+   `asm` block at the head, also its assembly responses `asmStep` and
+   `asmRet`, which carry its memory operations. With nothing pending
    (before the first call in, between top-level calls, after the last
    return) there is no allowed `envStep`, and the state is final
    (`Open.lts`, `C.openLTS`). The source also labels a violation with
@@ -10908,8 +11032,12 @@ justified*):
    carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`; with an external call pending, `envStep`
-   or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
+   call in, `exit` or `abort`, which with an `asm` block at the head of
+   the waiting stack carry only I/O, a call in then coming only from a
+   block with `asmMemory`; with an
+   external call at the head of the waiting stack, `envStep` or
+   `extRet`; with an `asm` block at the head, its `asmStep` or
+   `asmRet`);
    successful top-level activity that no such event follows is in no
    trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
@@ -11075,8 +11203,9 @@ justified*):
    checklist covers indirect effects too: a helper that touches only the
    foreign component's private state is still observable, and must be
    announced, if that state decides any response the units see (whether
-   or when a pending external call returns, the value it returns, the
-   operations before it, whether it calls back into the units) or the
+   or when a pending external call returns or a pending `asm` block
+   ends, the value or outputs it returns, the operations before it,
+   whether it calls back into the units) or the
    termination of the process. TODO (concurrency milestone): threads, with their own instances
    (`TlsInstance`, `Linked.resolveIn`, `TlsExit`).
 
@@ -11140,7 +11269,8 @@ over-approximation, and refuses more than the programs it is for:
   (`((g.i = 2) != 0) + *q`, `g.i = (*q = 1)`): `q` may be the address of
   `g`'s byte member that the environment computed from `&g`, which the
   units' code cannot see. Test: tests/intake/reject/union-unseq.c.
-* `[slice.ptr-bytes]`: a member access to a union of two or more
+* `[slice.ptr-bytes]` (a retained intake restriction since #440 PR 2,
+  which #440 PR 3 lifts): a member access to a union of two or more
   members that holds a pointer at some depth, and a `__builtin_memcpy`
   to or from an object holding a pointer other than between objects of
   the same type up to qualifiers (the same slice type, or the same
@@ -11166,14 +11296,14 @@ over-approximation, and refuses more than the programs it is for:
   `&*p`, and so `&s.a[k]` and `&(&s.tag)[1]`, are measured on through
   `p` (`&*` cancels, 6.5.3.2p3); an offset that is not a constant is
   refused, conservatively (issue #369); a pointer read from an object,
-  or returned by a call, aimed at the subobject is not seen (*Not yet
-  kept out*), nor is the conversion behind a pointer held in a variable
+  or returned by a call, aimed at the subobject is not seen (*Kept in
+  since #440 PR 2*, *A copy past a subobject*), nor is the conversion behind a pointer held in a variable
   or returned by a call: the checks of this guard (`Slice.memcpyChainOk`,
   `Slice.memcpyRangeOk`) follow each operand's pointer value only as far
   as a load or a call result, and still apply to what they see
-  (*Not yet kept out*: the gap is a later
-  relational comparison of distinct unresolved ambiguous pointers that
-  share a candidate under which it is defined, #440). The type
+  (*Kept in since #440 PR 2*: a later relational comparison of distinct
+  unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as
+  under TS 6010). The type
   rule is checked at every type the operand is computed through, down
   to a pointer read from an object or returned by a call (`Slice.memcpyChainOk`:
   its casts, the frontend's conversions, pointer arithmetic, comma,
@@ -11253,96 +11383,49 @@ The regression tests are in tests/lean/StructsTests.lean (the
 decision-72 section), and the mutations `m72-*` of
 scripts/mutation_check.py (docs/design/MUTATIONS.md).
 
-**Not yet kept out.** These entries are less defined than their
-baseline for programs the intake accepts (C17, unless the entry names
-another: TS 6010's disambiguation, GCC's builtins, the loaded image, or
-the environment's contract), and no syntactic refusal of the
-elaborated program short of refusing common programs keeps them out;
-each waits for a ruling (decision 72), or, where one is recorded, for
-its agreed fix (`__builtin_expect`, issue #358: a frontend node or
-profile refusal):
+**Kept in since #440 PR 2.** These three entries were *not yet kept
+out*: the gap of each was a relational comparison of distinct unresolved
+ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3), which the semantics now
+defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) (`Mem.SameObj.ambLink`,
+`ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
+refuses member accesses to a union with at least two members that contains a pointer at any depth and guarded copies to
+or from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
+integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
+PR 3 lifts those refusals (`slice.pun` and the other `slice.conv`
+refusals, of the inline type-changing views, stay); the first, from the
+environment, has no such refusal.
 
-* *Pointers the environment hands over* (*A byte member reached through
-  a pointer*, *Union members of the same size at the same offset*):
-  `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
-  spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
-  of a union of its own, and `void f(int *p, unsigned *q) { (*p = 1) +
-  *q; }` with `&u.i` and `&u.u`. The units' code cannot see the union;
-  keeping these out means refusing every unsequenced pair of accesses
-  through pointers with a write, such as `s->buf[s->len++] = c` with a
-  `char *buf`. The same holds for a union of the units whose address
-  crosses the boundary (Codex round 2 of PR #279): with foreign helpers
-  `word(&g)` and `byte(&g)` returning `&g.i` and `&g.c`, `((*p = 2) !=
-  0) + *q` has no member selector. A refusal by type (any object or
-  function of external linkage, or call to a function not defined in
-  the unit, whose type reaches a union of two or more members) would
-  refuse every exported union and every interface mentioning one.
-  Inside the units, the pointers are kept out by `slice.union-addr`
-  (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`). A pointer
-  conversion is admitted since #221. A type-changing access written
-  inline through one is refused by `slice.pun` (tests/lean/VoidPtrTests
-  `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
-  converted pointer held in a variable or returned by a call are the
-  entry *Byte, member and union views through converted
-  pointers* below: member-aware accesses through them are #455, and
-  where they rewrite pointer storage the remaining gap is a later
-  relational comparison of distinct unresolved ambiguous pointers that
-  share a candidate under which it is defined (#440).
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
   provenance, which can be ambiguous. So does a pointer an external call
-  returns (`OfAbi.ptr` resolves it from its address, with a fresh
-  ambiguity each time: with adjacent exported arrays `a` and `b`, two
-  calls of a foreign `start()` returning `&b[0]` give pointers whose
-  `p < q` is undefined here and false in C17). And a character pointer
-  the environment hands over into a pointer object of the units (a
+  returns (`OfAbi.ptr` resolves it from its address and advances the
+  identifier counter on each object-pointer return, so each return that
+  `IntToPtr.two` resolves is a fresh ambiguity: with exported arrays `a` and `b`, `a` ending where
+  `b` starts and both live and exposed at both returns, two calls of a
+  foreign `start()` returning `&b[0]` give pointers whose `p < q` is
+  false, as in C17, by `Mem.SameObj.ambLink`;
+  VerifiedCC/C/SemTestsPtrBytesRed.lean `abi_returns`; with no live,
+  exposed object ending where `b` starts (`b` placed before `a`, say),
+  both returns are `&b[0]` itself and the comparison is the block
+  rule's). Exported arrays of static storage duration live as long as the program
+  (6.2.4p3); for heap objects
+  the environment allocated and then frees after such a comparison
+  (`Mem.EnvOps.free`, 6.2.4p2), the linked pointers of an unchosen class
+  fall to the candidate that survives when exactly one does, have no
+  comparison when neither does (one past the dead lower, no `SameObj`
+  witness), and those of a class committed to the freed object have no
+  comparison (`free_upper`, `free_other_branches`).
+  And a
+  character pointer the environment hands over into a pointer object of the units (a
   foreign `view(&p)`) lets the units' own character stores replace a
   fragment of `p` by an integer byte, after which two loads of `p` can
-  be differently ambiguous. Keeping these out means refusing relational
-  comparisons of pointers from the environment or from shared memory,
-  or character stores through pointers. (Subtraction of two pointers,
-  the restriction's other operation, is refused already, whatever the
-  pointers: `slice.expr`, 6.5.6p9.)
-* *Passing or returning an indeterminate value or a dangling pointer*
-  (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
-  6.8.6.4p3), where evaluating it is itself defined: not for an
-  automatic object whose address is never taken (6.3.2.1p2), nor for a
-  trap representation read through a non-character type (6.2.6.1p5),
-  which are undefined in C17 too. Keeping it out means refusing every argument and return
-  value whose value can be indeterminate.
-* *Using an indeterminate value* (*Bytes and the uninitialised-read
-  rule*): any use other than a copy is undefined in the semantics, where
-  for a type with no trap representation (every integer type here other than `_Bool`, whose bytes other than 0 and 1 the model treats as traps, and
-  `unsigned char` always) C17 gives an unspecified value unless 6.3.2.1p2
-  applies. Keeping it out means refusing every read of an object that
-  may be uninitialised.
-* *The placement of unrevealed internal blocks* (restriction 9, issue
-  #29; baseline: the loaded image's placement, a claim distinct from
-  C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
-  the loaded image cannot have. Keeping it out means refusing pointer
-  comparisons, or internal-linkage objects.
-* *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
-  baseline: the environment's contract and the theorems' boundaries,
-  PLAN.md *Refinement*, rather than adding undefined behaviour to
-  C17's): undefined behaviour or an end of the guarantee caused by what
-  a foreign component does, which no refusal of the units can see. They
-  differ in kind:
-  - contract violations, which end the guarantee at the violating
-    event: restriction 6 (an environment object on the stack), the
-    accesses restriction 15 makes the environment's, and an announced
-    thread start or main-thread exit (restriction 16, on the source
-    side);
-  - limits of the initial state's representation, with no violating
-    event: restriction 7 (a foreign pointer in foreign startup data is
-    integer bytes in `Main.ImageStart`, so a load of it in the units
-    can be undefined in the source), restriction 8 (storage an
-    announcement cannot describe), and restriction 15's pointer to a
-    private object named only in a template;
-  - operations the target model lacks: restriction 16's thread start
-    and main-thread exit are not in `Open.Ops`, so the `envBad`
-    exception does not cover the real execution, and the theorems say
-    nothing about it from that point on.
+  be differently ambiguous, and compared as TS 6010 does (restriction 3).
+  *Not less defined than TS 6010's user disambiguation, at the model's
+  block granularity,* since #440 PR 2 (C17 6.3.2.3p5–6 leaves the
+  integer-to-pointer mapping implementation-defined). (Subtraction of two pointers, the restriction's other operation, is
+  refused already, whatever the pointers: `slice.expr`, and `slice.vla`
+  for variably modified pointees, 6.5.6p9.)
 * *A copy past a subobject through a pointer read from an object or
   returned by a call*: `unsigned long *t = &s.tag; __builtin_memcpy(t,
   words, sizeof s)` (or `tagp()` returning `&s.tag`) with `struct S {
@@ -11359,41 +11442,11 @@ profile refusal):
   `words` holding integer bytes, `s.p` then reloads by reconstruction
   (a copied pointer's eight fragments, of one pointer and in order,
   would instead reload whole, `Mem.wholePtr`, `Mem.Decode.ptrWhole`),
-  and the gap is a later relational comparison of reloads of `s.p` that are distinct
-  unresolved ambiguous pointers sharing a candidate under which it is
-  defined (*Byte, member and union views through converted pointers*,
-  #440). A refusal at the copy site would have to reject copies
-  through pointers that may point into a structure or union holding a
-  pointer.
-* *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
-  The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
-  `long`, and to `e` itself when `e` is a `long`, so the sequencing
-  boundary the profile's reading of GCC's builtins as callees gives it
-  (as for `x = __builtin_popcount(x++)`, whose node survives) is erased
-  before intake. `int x = 1; int f(void) { x = __builtin_expect(x++,
-  1L); return x; }` is admitted and undefined here (the increment's
-  write is unsettled at the store, `WriteClash`), where under that
-  reading the increment precedes the builtin's result (6.5.2.2p10) and
-  the store takes the old value (6.5.16p3): GCC 11.5 returns 1. The
-  elaborated form cannot be told apart from `x = x++`, so no refusal of
-  the slice can keep it out alone; the fix is a node or a profile
-  refusal in the frontend. Of the builtins the frontend resolves itself
-  it is the only one lowered to an evaluated operand:
-  `__builtin_expect_with_probability` and `__builtin_assume_aligned`
-  are rejected by the frontend (`unsupported.builtin`),
-  `__builtin_object_size`, `__builtin_dynamic_object_size` and the
-  `_overflow_p` predicates keep a node where they survive elaboration and
-  are refused (`slice.builtin`; one in a constant expression is folded,
-  *Object sizes, overflow predicates and the checking functions*),
-  `__builtin_constant_p` does not evaluate its operand, and the
-  `__builtin___*_chk` forms are calls. The lost boundary matters also
-  when neither operand has a side effect: in `x += (x = 1,
-  __builtin_expect(2L, 2L))` the write `x = 1` is not settled as a
-  call's preceding writes are, so it conflicts with the compound's read
-  (`CompoundNoConflict`), where under that reading it precedes it (GCC
-  11.5 stores 3). And the hint is dropped: GCC evaluates `c`
-  (`__builtin_expect(v, (hint = 1, 1L))` stores to `hint`), the
-  frontend keeps only `e`, so every execution here omits that store.
+  and a later relational comparison of reloads of `s.p` that are
+  distinct unresolved ambiguous pointers sharing a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined
+  as under TS 6010, at the model's block granularity (*Byte, member and
+  union views through converted pointers*, below). *Not less defined than TS 6010's user disambiguation, at the model's block granularity, for the comparison; the copy itself is the model's reading of C17 7.24.2.1p2*
+  since #440 PR 2.
 * *Byte, member and union views through converted pointers*
   ([#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440);
   Codex round 21 of PR #279, after #221 admitted pointer conversions
@@ -11406,25 +11459,27 @@ profile refusal):
   `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`; a direct `(int *)&g`
   of a union is `slice.conv`), and so is a `__builtin_memcpy` operand
   that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The form
-  left in is a relational comparison of two distinct, still unresolved
-  ambiguous pointers that share a candidate under which the comparison
-  is defined (for operands that satisfy 6.5.8p2's constraint, so not
+  left in, which was this entry's gap until #440 PR 2, is a relational
+  comparison of two distinct, still unresolved ambiguous pointers that
+  share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) under which the comparison is defined (for operands that satisfy 6.5.8p2's constraint, so not
   `&g.i < &g.u` of incompatible pointee types, 6.5.8p4–5: a common block is necessary, not sufficient,
   as both must still point to the same object (a scalar counting as a
   one-element array, so `&x` and `&x + 1` included), into, or one
   past, one array object, or to members of one structure, later-declared members comparing greater,
   or of one union, comparing equal; a subtraction of them, under
   6.5.6p3's complete object types and 6.5.6p9's
-  same-array requirement, is the same gap in the semantics only: the intake
+  same-array requirement, is defined the same way, in the semantics only: the intake
   refuses an `int *` subtraction by `slice.expr`, one of variably
   modified pointers by `slice.vla`). Ambiguities with no common
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
-  block pointer that the existing rules compare, provided that, after
-  `Mem.norm` at the comparison, it still points into, or one past, a
-  live candidate
-  of the other operand (a recorded choice of a block that has since
-  died is compared by no rule, consistent with 6.2.4p2). With `int **slot =
+  block pointer that the existing rules compare, the condition taken over
+  both operands after `Mem.norm` at the comparison: an operand still
+  undecided there can select a live candidate that is the other's block,
+  and two block operands must designate the same live block (so `(A, B)`
+  committed to `B` and `(B, C)` committed to `C` normalise into `B` and
+  `C` and have no rule; a recorded choice of a block that has since died
+  is compared by no rule, consistent with 6.2.4p2). With `int **slot =
   (int **)(void *)&u;` for a union `u` holding a pointer, `*slot` is no
   member access, so it gets past `slice.ptr-bytes`. Where the pointer
   member holds integer bytes (from an initialiser such as `union U u =
@@ -11440,13 +11495,17 @@ profile refusal):
   (`ptrInts_amb_fresh`, `boundary_load_every` in
   VerifiedCC/C/SemTestsPtrBytes.lean), which `Mem.norm` keeps while
   neither identifier has a recorded choice and both candidates are
-  alive. In `*slot < *slot` both operand loads step, and the final
-  `Red.ptrRel` reduction, which compares the normalised operands, has
-  no step (`boundary_two_loads_ints`, `boundary_load_every_ints`,
-  `sameObj_distinct_amb_none`). Under TS
-  6010's user disambiguation both operands take one of the common
-  interpretations, either gives `<` false and `<=` true, and the
-  comparison does not tell which was taken. The same holds of `p <= p`
+  alive. In `*slot < *slot` both operand loads step, and `Red.ptrRel`
+  compares the normalised operands by `Mem.SameObj.ambLink`, at equal
+  offsets: `<` is 0 and `<=` is 1, as under either common
+  interpretation of TS 6010's user disambiguation, which the comparison
+  does not tell apart, so it picks neither and links the two identifiers
+  (`Mem.link`, `Mem.choiceOf`), so that later uses of either pick alike
+  (the steps: VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` on
+  the operand values with empty footprints, `boundary_rel_reads`, a
+  positive witness with one supplied read of `p`'s slot per operand; the
+  loads and the memory premise: `boundary_two_loads_ints`,
+  `boundary_load_every_ints`, `sameObj_distinct_amb`, `link_picks_alike`). The same holds of `p <= p`
   for a pointer one of whose fragments was replaced by an integer byte
   through a converted pointer: after `p = &x` and `v[7] = v[7]` with
   `unsigned char *v = (unsigned char *)&p` at such a boundary, `y`
@@ -11473,22 +11532,36 @@ profile refusal):
   against an intact `B + N`, `.amb A B i` against `.blk B (m.blockSize B)`, by
   `SameObj.ambSecond`, with the reverse orders by `ambFirst` and
   `secondAmb`), the reloads are ambiguities between `A` and `B` and between
-  `B` and `C`; only `B` makes `<` on them defined, and it has no rule
-  in either order (`sameObj_shared_amb_none`). *Less defined than TS
-  6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping
-  implementation-defined): not yet kept out* (#440; the fix is a
-  `Mem.SameObj` rule for two unresolved ambiguities that share a
-  candidate under which the comparison is defined, as above: it selects
-  an admissible interpretation and supplies its block and the two
-  offsets, at the model's block granularity, which `Red.ptrRel` then
-  compares, while C17's own condition, which 6.5.8p4–5 states for
-  subobjects (two scalar members of one structure `B` share its block
-  but only member order applies), stays a separate premise; a unique common candidate commits both identifiers to it,
-  so that a later use cannot pick another, while two indistinguishable
-  common interpretations leave the candidate undecided but record that
-  the two identifiers choose alike, so that later accesses through
-  either agree with one interpretation, as one identifier does under
-  `ambSame`). The
+  `B` and `C`; only `B` makes `<` on them defined, and
+  `Mem.SameObj.ambUpLow` and `ambLowUp` compare them in it, at its start
+  and one past its end, and record `B` for both (`sameObj_shared_amb`;
+  every result, through linked aliases too, `shared_sameObj_every`); with
+  one normalised to its other candidate the pair is undefined
+  (`sameObj_shared_committed_other_none`, `alias_other_choice`), and none
+  of the three rules applies to a raw ambiguity with a recorded choice
+  (`sameObj_amb_committed_none` for the same candidates,
+  `sameObj_crossed_committed_none` for the crossed rules). The rules supply the common block and
+  the two offsets at the model's block granularity, which `Red.ptrRel`
+  compares: as the existing block rule compares any two offsets in one
+  storage block (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s`,
+  which C17 6.5.8p5 does not order), the new rules compare offsets in the
+  shared block, the same deliberate *more defined than C17* approximation
+  ([Structures and unions](#c17-14)). Pairs whose only common candidate
+  is in the same position, `(a, b)` against `(a, c)` or `(a, c)` against
+  `(b, c)`, both still ambiguous after `Mem.norm` (a raw pair whose
+  other candidate has died normalises to a block pointer, which the block
+  and ambiguity rules take when the normalised operands still admit a
+  common live candidate; the comparison has no step if that common
+  candidate is dead too, or if an earlier choice selected the dead
+  alternative, 6.2.4p2), need a zero-size block, which no program the intake accepts
+  reaches, and have no rule. *Not less defined than TS 6010's user
+  disambiguation (C17 6.3.2.3p5–6 leaves the mapping
+  implementation-defined)* since #440 PR 2; the intake still refuses
+  member accesses to a union with at least two members that contains a pointer at any depth and guarded copies to or
+  from pointer-bearing objects by `slice.ptr-bytes` ([`[slice.ptr-bytes]`](#the-decision-72-refusals)), and
+  integer-to-pointer conversions (`(int *)n`) by `slice.conv`, until #440
+  PR 3 (the inline type-changing views are `slice.pun`'s and the other
+  `slice.conv` refusals', which stay). The
   control: two loads of the intact fragments of an ambiguous pointer
   keep that pointer and its identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
   (`whole_amb_control`).
@@ -11541,7 +11614,8 @@ profile refusal):
     below `a`), the reload is an
     ambiguity, and `*p` accesses its upper candidate, `x`, and records
     that choice (`boundary_deref`, `boundary_deref_every`). In a
-    manually constructed `Mem` state, not one a program reaches (the
+    manually constructed `Mem` state, not one a program the intake
+    accepts reaches (the
     intake refuses zero-length arrays and `EnvOps.alloc` needs a positive
     size), a zero-size exposed block `z` at the boundary would be a
     third candidate, and
@@ -11590,6 +11664,110 @@ profile refusal):
   `void *base = &u; int **slot = base;`); a guard on the relational comparison itself
   would leave those conversions available.
 
+
+**Not yet kept out.** These entries are less defined than their
+baseline for programs the intake accepts (C17, unless the entry names
+another: TS 6010's disambiguation, GCC's builtins, the loaded image, or
+the environment's contract), and no syntactic refusal of the
+elaborated program short of refusing common programs keeps them out;
+each waits for a ruling (decision 72), or, where one is recorded, for
+its agreed fix (`__builtin_expect`, issue #358: a frontend node or
+profile refusal):
+
+* *Pointers the environment hands over* (*A byte member reached through
+  a pointer*, *Union members of the same size at the same offset*):
+  `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
+  spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
+  of a union of its own, and `void f(int *p, unsigned *q) { (*p = 1) +
+  *q; }` with `&u.i` and `&u.u`. The units' code cannot see the union;
+  keeping these out means refusing every unsequenced pair of accesses
+  through pointers with a write, such as `s->buf[s->len++] = c` with a
+  `char *buf`. The same holds for a union of the units whose address
+  crosses the boundary (Codex round 2 of PR #279): with foreign helpers
+  `word(&g)` and `byte(&g)` returning `&g.i` and `&g.c`, `((*p = 2) !=
+  0) + *q` has no member selector. A refusal by type (any object or
+  function of external linkage, or call to a function not defined in
+  the unit, whose type reaches a union of two or more members) would
+  refuse every exported union and every interface mentioning one.
+  Inside the units, the pointers are kept out by `slice.union-addr`
+  (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`). A pointer
+  conversion is admitted since #221. A type-changing access written
+  inline through one is refused by `slice.pun` (tests/lean/VoidPtrTests
+  `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
+  converted pointer held in a variable or returned by a call are the
+  entry *Byte, member and union views through converted
+  pointers* (*Kept in since #440 PR 2*, above): member-aware accesses through them are #455, and
+  where they rewrite pointer storage a later relational comparison of
+  distinct unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is
+  defined as under TS 6010, at the model's block granularity.
+* *Passing or returning an indeterminate value or a dangling pointer*
+  (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
+  6.8.6.4p3), where evaluating it is itself defined: not for an
+  automatic object whose address is never taken (6.3.2.1p2), nor for a
+  trap representation read through a non-character type (6.2.6.1p5),
+  which are undefined in C17 too. Keeping it out means refusing every argument and return
+  value whose value can be indeterminate.
+* *Using an indeterminate value* (*Bytes and the uninitialised-read
+  rule*): any use other than a copy is undefined in the semantics, where
+  for a type with no trap representation (every integer type here other than `_Bool`, whose bytes other than 0 and 1 the model treats as traps, and
+  `unsigned char` always) C17 gives an unspecified value unless 6.3.2.1p2
+  applies. Keeping it out means refusing every read of an object that
+  may be uninitialised.
+* *The placement of unrevealed internal blocks* (restriction 9, issue
+  #29; baseline: the loaded image's placement, a claim distinct from
+  C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
+  the loaded image cannot have. Keeping it out means refusing pointer
+  comparisons, or internal-linkage objects.
+* *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
+  baseline: the environment's contract and the theorems' boundaries,
+  PLAN.md *Refinement*, rather than adding undefined behaviour to
+  C17's): undefined behaviour or an end of the guarantee caused by what
+  a foreign component does, which no refusal of the units can see. They
+  differ in kind:
+  - contract violations, which end the guarantee at the violating
+    event: restriction 6 (an environment object on the stack), the
+    accesses restriction 15 makes the environment's, and an announced
+    thread start or main-thread exit (restriction 16, on the source
+    side);
+  - limits of the initial state's representation, with no violating
+    event: restriction 7 (a foreign pointer in foreign startup data is
+    integer bytes in `Main.ImageStart`, so a load of it in the units
+    can be undefined in the source), restriction 8 (storage an
+    announcement cannot describe), and restriction 15's pointer to a
+    private object named only in a template;
+  - operations the target model lacks: restriction 16's thread start
+    and main-thread exit are not in `Open.Ops`, so the `envBad`
+    exception does not cover the real execution, and the theorems say
+    nothing about it from that point on.
+* *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
+  The frontend elaborates `__builtin_expect(e, c)` to `e` converted to
+  `long`, and to `e` itself when `e` is a `long`, so the sequencing
+  boundary the profile's reading of GCC's builtins as callees gives it
+  (as for `x = __builtin_popcount(x++)`, whose node survives) is erased
+  before intake. `int x = 1; int f(void) { x = __builtin_expect(x++,
+  1L); return x; }` is admitted and undefined here (the increment's
+  write is unsettled at the store, `WriteClash`), where under that
+  reading the increment precedes the builtin's result (6.5.2.2p10) and
+  the store takes the old value (6.5.16p3): GCC 11.5 returns 1. The
+  elaborated form cannot be told apart from `x = x++`, so no refusal of
+  the slice can keep it out alone; the fix is a node or a profile
+  refusal in the frontend. Of the builtins the frontend resolves itself
+  it is the only one lowered to an evaluated operand:
+  `__builtin_expect_with_probability` and `__builtin_assume_aligned`
+  are rejected by the frontend (`unsupported.builtin`),
+  `__builtin_object_size`, `__builtin_dynamic_object_size` and the
+  `_overflow_p` predicates keep a node where they survive elaboration and
+  are refused (`slice.builtin`; one in a constant expression is folded,
+  *Object sizes, overflow predicates and the checking functions*),
+  `__builtin_constant_p` does not evaluate its operand, and the
+  `__builtin___*_chk` forms are calls. The lost boundary matters also
+  when neither operand has a side effect: in `x += (x = 1,
+  __builtin_expect(2L, 2L))` the write `x = 1` is not settled as a
+  call's preceding writes are, so it conflicts with the compound's read
+  (`CompoundNoConflict`), where under that reading it precedes it (GCC
+  11.5 stores 3). And the hint is dropped: GCC evaluates `c`
+  (`__builtin_expect(v, (hint = 1, 1L))` stores to `hint`), the
+  frontend keeps only `e`, so every execution here omits that store.
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
@@ -12589,16 +12767,19 @@ refusal.
   of rows whose size nothing gives here), and committing by 0 commits
   nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
-  ambiguous pointer. It is also less defined: with adjacent exported
-  arrays `a` and `b` and a foreign `int (*row(void))[2]` returning `&b`,
-  `int *p = *row(); int *q = *row(); return p < q;` keeps the two fresh
-  ambiguities `OfAbi.ptr` gives (each decay resolves its array to `b`
-  but commits neither), so the comparison is undefined here
-  (`Mem.SameObj`, restriction 3), where the decays designate `b`
-  (6.3.2.1p3) and C17 gives false (6.5.8p5). *Less defined than C17
-  (6.3.2.1p3, 6.5.8p5; TS 6010's user disambiguation): kept out by*
-  `slice.type` (tests/intake/reject/ptr-to-array.c and matrix.c: no
-  pointers to arrays or arrays of arrays).
+  ambiguous pointer. Until #440 PR 2 it was also less defined: with
+  exported arrays `a` and `b`, `a` ending where `b` starts and both live
+  and exposed, and a foreign `int (*row(void))[2]` returning `&b`, `int *p = *row(); int *q = *row();
+  return p < q;` keeps the two fresh ambiguities `OfAbi.ptr` gives (each
+  decay resolves its array to `b` but commits neither), and the
+  comparison was undefined; `Mem.SameObj.ambLink` now gives false, as C17
+  does, the decays designating `b` (6.3.2.1p3, 6.5.8p5). The agreement is
+  in the comparison's result only: the link leaves the lower choice
+  available after both decays (the decay commits nothing, above), so a
+  later `q[-1]` can still reach `a`, where C17's decay designated `b[0]`
+  and the negative index is outside its array (6.5.6p8). The slice keeps
+  it out anyway (`slice.type`, tests/intake/reject/ptr-to-array.c and
+  matrix.c: no pointers to arrays or arrays of arrays).
 * The initialisation of a structure, union or array of them by an
   initialiser list zeroes the whole object first (`Step.initAgg`, as the
   lowering does), the explicitly initialised members included. Reached
@@ -13321,7 +13502,8 @@ the event, pointer accesses that expose nothing, misaligned accesses,
 placement-dependent undefined behaviour, indeterminate stores, conflicts
 and the comma's order, initialisation (in list order, and of a whole
 array by `= {}`), the trace of parameter entry, and events in callbacks
-and the functions they call (the nearest pending call only), and the
+and the functions they call (the nearest pending frame only, tested
+with two external calls; a block's frame is the same `recordEv`), and the
 undefined non-volatile access to a volatile object (a read that `Red` would
 make, a write, a character read; not the volatile access, nor the entry
 read of a volatile parameter, an access to a volatile member's bytes but
@@ -13388,7 +13570,9 @@ receives (register and memory operands, a block without operands), its
 precondition, the stores of its register outputs, output values that
 are not of their types, labels, memory permissions with and without
 `"memory"` (callbacks included), input and output, its operations and
-silent steps, the events recorded for a pending call, its contract, and
+silent steps, the events recorded in the block's history (a callback's
+return) and the block's own start in an enclosing external call's,
+the block's contract, and
 undefined behaviour at its start and after its end;
 `SemTestsAsmFrontend.lean` checks the AST the frontend gives a block:
 register and memory operands, read-write outputs, clobbers, basic and

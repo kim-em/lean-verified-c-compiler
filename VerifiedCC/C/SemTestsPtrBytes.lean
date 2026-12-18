@@ -62,13 +62,32 @@ need the byte lemmas of the address encoding, out of this file's scope).
   `boundary_load_every_ints` and in `boundary_stored_chain`). Two loads of `p` give two
   distinct ambiguities, which `Mem.norm` keeps while both objects are
   alive and neither identifier has a recorded choice, and `Mem.SameObj`
-  relates them in no way (`boundary_two_loads_ints`,
+  relates them at equal offsets and links them (`Mem.link`), so that
+  later uses of either pick alike (`boundary_two_loads_ints`,
   `boundary_two_loads_stored`, `boundary_stored_chain` from the read of
-  `v[7]` on, `sameObj_distinct_amb_none`): these pin the missing memory
-  premise of `Red.ptrRel` after its operands are evaluated, so
-  `*slot < *slot` and `p <= p` there are undefined (#440). Nor does it
-  relate, in either order, two ambiguities that share only one candidate
-  (`sameObj_shared_amb_none`). The control: `p` holding an ambiguous
+  `v[7]` on, `sameObj_distinct_amb`, `link_picks_alike`): these pin the
+  memory premise of `Red.ptrRel` after its operands are evaluated; the
+  steps, `*slot < *slot` 0 and `p <= p` 1, as under either
+  interpretation of TS 6010, are VerifiedCC/C/SemTestsPtrBytesRed.lean
+  `boundary_rel` on the operand values with empty footprints, and
+  `boundary_rel_reads`, a positive witness with one supplied read of
+  `p`'s slot per operand (#440). Two ambiguities that share exactly
+  one candidate, the upper of one and the lower of the other, a live
+  object block, with distinct representatives and no recorded choice, are
+  both in it, in either order, and both record it (`sameObj_shared_amb`
+  for identity representatives; VerifiedCC/C/SemTestsPtrBytesRed.lean
+  `shared_rel`, `shared_sameObj_every` for linked aliases; a pair sharing
+  it in the same position, or in one class, has no rule). With either of two raw operands with
+  distinct identifiers and the same two candidates already committed, no
+  rule applies
+  (`sameObj_amb_committed_none`), and one past the other candidate (an
+  operand normalised by its choice) is in no common block with an
+  ambiguity sharing the other (`sameObj_shared_committed_other_none`);
+  the crossed rules with a committed operand, linked aliases, and the
+  steps of `Red.ptrRel` and `Red.ptrDiff` are in
+  VerifiedCC/C/SemTestsPtrBytesRed.lean.
+  The controls: one past `y`, intact, against the ambiguity commits it to
+  `y` (`sameObj_blk_amb_control`); and `p` holding an ambiguous
   pointer's fragments intact reloads as that same ambiguity
   (`Mem.Decode.ptrWhole`), twice, and `SameObj.ambSame` relates the two
   without a choice (`whole_amb_control`). A dereference of a fresh
@@ -109,7 +128,7 @@ def pInts : Nat → AByte := fun j => .int ((bytesOfInt 8 0x1000).getD j 0)
 /-- `x` and `p`. -/
 def pm (x : Block) (c : Nat → AByte) : Mem :=
   { blocks := fun b => if b = 0 then some x else if b = 1 then some (pBlk c) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `int y[4]`, block 2, exposed at `0x0ff0`, just below `x`. -/
 def yBlk : Block :=
@@ -121,7 +140,7 @@ def yBlk : Block :=
 def qm (ex : Bool) (n : Nat) (c : Nat → AByte) : Mem :=
   { blocks := fun b => if b = 0 then some (xBlk ex) else if b = 1 then some (pBlk c)
       else if b = 2 then some yBlk else none,
-    next := 3, clock := 3, ambNext := n, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 3, ambNext := n, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The memory before: `x` not exposed, `p` holding `&x`. -/
 def m₀ : Mem := pm (xBlk false) pFrags
@@ -848,6 +867,44 @@ theorem ptrInts_amb_fresh {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}
   | ptrIndet => cases hv
   | indet hc => exact absurd rfl hc
 
+/-- `RevealPtr` keeps every class and recorded choice. -/
+theorem revealPtr_choices {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') :
+    m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  cases h with
+  | blk hv | amb hv => cases hv <;> exact ⟨rfl, rfl⟩
+  | addr => exact ⟨rfl, rfl⟩
+
+/-- `RevealFrags` keeps every class and recorded choice. -/
+theorem revealFrags_choices {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m') :
+    m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  induction h with
+  | nil => exact ⟨rfl, rfl⟩
+  | fragLive _ hr _ ih =>
+    obtain ⟨h₁, h₂⟩ := revealPtr_choices hr
+    exact ⟨ih.1.trans h₁, ih.2.trans h₂⟩
+  | fragDead _ _ ih => exact ih
+  | other _ _ ih => exact ih
+
+/-- **A reconstructing decode keeps earlier links and choices**: a decode
+by `Mem.Decode.ptrInts` that gives an ambiguity changes no class and no
+recorded choice of the memory supplied to the decoder (including any
+commitment the access made before decoding) (it moves the counter, `ptrInts_amb_fresh`, and may
+reveal the address of a live fragment's block, `Mem.RevealFrags`), so a
+reload after a link and a commit leaves both in place. -/
+theorem ptrInts_keeps_choices {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}
+    (h : Mem.Decode m .ptr bs m' (.ptr (.amb b₁ b₂ i))) (hw : Mem.wholePtr bs = none) :
+    m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  generalize hv : Val.ptr (.amb b₁ b₂ i) = v at h
+  cases h with
+  | ptrWhole hw' => rw [hw] at hw'; cases hw'
+  | ptrInts _ hr _ hi =>
+    cases hi with
+    | none => cases hv
+    | one => cases hv
+    | two => exact ⟨(revealFrags_choices hr).1, (revealFrags_choices hr).2⟩
+  | ptrIndet => cases hv
+  | indet hc => exact absurd rfl hc
+
 /-- A load of `p` whose bytes reconstruct the boundary address is the
 ambiguity between `y` (one past its end) and `x` (its start), with the
 next identifier. -/
@@ -878,31 +935,83 @@ theorem boundary_load_every (n : Nat) (c : Nat → AByte)
       · rfl
     · exact absurd h₁ (by decide)
 
-/-- Two distinct ambiguities with the same candidates, both unresolved,
-are not in one object (`Mem.SameObj`). `Red.ptrRel` and `Red.ptrDiff`
+/-- Two distinct ambiguities with the same candidates, neither with a
+recorded choice, the upper candidate a live object block
+(`isLiveObject`), are related only by a link at
+equal offsets (`Mem.SameObj.ambLink`, `Mem.link`), and every result is
+that one. With both candidates live, as after normalisation, they are in
+one object at equal offsets under either common interpretation, so
+neither is picked; with the lower dead, normalisation has already made
+both `&b₂`, compared by the block rule. `Red.ptrRel` and `Red.ptrDiff`
 apply `Mem.norm` to their operands first, so this is the case of operands
 that are still distinct unresolved ambiguities after normalisation. -/
-theorem sameObj_distinct_amb_none (m m' : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (b : BlockId) (o₁ o₂ : Nat) :
-    ¬ Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m' b o₁ o₂ := by
-  intro h
-  cases h
-  exact hij rfl
+theorem sameObj_distinct_amb (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (hi : m.choiceOf i = none)
+    (hj : m.choiceOf j = none) (hl : m.isLiveObject b₂) :
+    Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) (m.link i j) b₂ 0 0 ∧
+      ∀ m' b o₁ o₂, Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m' b o₁ o₂ →
+        m' = m.link i j ∧ b = b₂ ∧ o₁ = 0 ∧ o₂ = 0 := by
+  refine ⟨.ambLink hij hi hj hl, fun m' b o₁ o₂ h => ?_⟩
+  cases h with
+  | ambSame => exact absurd rfl hij
+  | ambLink => exact ⟨rfl, rfl, rfl, rfl⟩
+  | ambUpLow hac => exact absurd rfl hac
+  | ambLowUp hac => exact absurd rfl hac
 
-/-- Nor are two ambiguities that share only one candidate, in either
-order: `.amb a b i` and `.amb b c j` (what two reconstructed loads of
-pointers to the start of `b` and one past its end give, for three
-adjacent live, exposed objects `a`, `b`, `c`; the statement takes the two values as given). -/
-theorem sameObj_shared_amb_none (m m' : Mem) (a b c i j : Nat) (hab : a ≠ b) (bk : BlockId) (o₁ o₂ : Nat) :
-    ¬ Mem.SameObj m (.amb a b i) (.amb b c j) m' bk o₁ o₂ ∧
-      ¬ Mem.SameObj m (.amb b c j) (.amb a b i) m' bk o₁ o₂ := by
-  refine ⟨fun h => ?_, fun h => ?_⟩
-  · cases h; exact hab rfl
-  · cases h; exact hab rfl
+/-- With one of two distinct identifiers already committed (a raw
+pointer, before normalisation), no rule relates them, in either order.
+When `j` is in another, unresolved class, `link i j` would make `j`
+inherit `i`'s choice while the rule reports the upper block, and
+`link j i` would make `i` follow `j`'s class, discarding `i`'s choice;
+when the two already share a class, the link changes nothing, and the
+premise that neither has a choice is what rules the pair out. -/
+theorem sameObj_amb_committed_none (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (s : Bool)
+    (hi : m.choiceOf i = some s) (m' : Mem) (b : BlockId) (o₁ o₂ : Nat) :
+    ¬ Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m' b o₁ o₂ ∧
+      ¬ Mem.SameObj m (.amb b₁ b₂ j) (.amb b₁ b₂ i) m' b o₁ o₂ := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h <;> simp_all
+
+/-- Two ambiguities that share exactly one candidate `b`, the upper of
+`.amb a b i` and the lower of `.amb b c j` (what two reconstructed loads
+of pointers to the start of `b` and one past its end give, for three
+adjacent live, exposed objects `a`, `b`, `c`; the statement takes the two
+values as given), with `i ≠ j`, every identifier its own representative,
+no recorded choice for either, and `b` a live object block, are in `b`,
+at its start and one past its end, in either order, and both record
+`b`. -/
+theorem sameObj_shared_amb (m : Mem) (a b c i j : Nat) (hac : a ≠ c) (hrep : ∀ k, m.ambRep k = k)
+    (hij : i ≠ j) (hi : m.ambChoice i = none) (hj : m.ambChoice j = none) (hl : m.isLiveObject b) :
+    (∃ m', Mem.SameObj m (.amb a b i) (.amb b c j) m' b 0 (m.blockSize b) ∧
+      m'.choiceOf i = some true ∧ m'.choiceOf j = some false) ∧
+    (∃ m', Mem.SameObj m (.amb b c j) (.amb a b i) m' b (m.blockSize b) 0 ∧
+      m'.choiceOf i = some true ∧ m'.choiceOf j = some false) := by
+  have hi' : m.choiceOf i = none := by simp [Mem.choiceOf, hrep, hi]
+  have hj' : m.choiceOf j = none := by simp [Mem.choiceOf, hrep, hj]
+  have hr : m.ambRep i ≠ m.ambRep j := by simp [hrep, hij]
+  refine ⟨⟨_, .ambUpLow hac (by simp [Mem.choiceOf, hrep, hi]) hj' hr hl, ?_⟩, ⟨_, .ambLowUp hac hi' hj' hr hl, ?_⟩⟩ <;>
+    simp [Mem.commit, Mem.choiceOf, hrep, hi, hj, hij, Ne.symm hij]
+
+/-- With the first committed to its other candidate `a` (so normalised to
+one past `a`), the pair is undefined: neither block rule applies to one
+past `a` against the ambiguity between `b` and `c`. -/
+theorem sameObj_shared_committed_other_none (m m' : Mem) (a b c j : Nat) (hab : a ≠ b) (hac : a ≠ c)
+    (bk : BlockId) (o₁ o₂ : Nat) :
+    ¬ Mem.SameObj m (.blk a (m.blockSize a)) (.amb b c j) m' bk o₁ o₂ := by
+  intro h; cases h <;> simp_all
+
+/-- **The positive control** for one reconstructed and one intact
+pointer: one past `y` (intact, `.blk 2 16`) against the boundary ambiguity
+commits it to `y` (`Mem.SameObj.firstAmb`). -/
+theorem sameObj_blk_amb_control (n : Nat) (c : Nat → AByte) :
+    Mem.SameObj (qm true (n + 1) c) (.blk 2 16) (.amb 2 0 n)
+      ((qm true (n + 1) c).commit (.amb 2 0 n) false) 2 16 16 ∧
+      ((qm true (n + 1) c).commit (.amb 2 0 n) false).norm (.amb 2 0 n) = .blk 2 16 :=
+  ⟨.firstAmb ⟨_, rfl, rfl, rfl⟩, by simp [Mem.commit, Mem.choiceOf, Mem.norm, qm, Mem.blockSize, yBlk]⟩
 
 /-- The two loads, threaded, and the memory premise of `Red.ptrRel`
 after its operands are evaluated: neither identifier has a recorded
 choice and both objects are alive, so `Mem.norm` keeps them, and
-`Mem.SameObj` relates them in no way. -/
+`Mem.SameObj` relates them only by linking them, at equal offsets
+(`sameObj_distinct_amb`). -/
 theorem boundary_two_loads (c : Nat → AByte)
     (hr : ∀ n, Mem.RevealFrags (qm true n c) (Mem.getBytes (pBlk c) 0 8) (qm true n c))
     (hi : ∀ n, Mem.intBytes (qm true n c) (Mem.getBytes (pBlk c) 0 8) = some [0, 0x10, 0, 0, 0, 0, 0, 0])
@@ -910,13 +1019,40 @@ theorem boundary_two_loads (c : Nat → AByte)
     (qm true 0 c).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 c) (.ptr (.amb 2 0 0)) ∧
       (qm true 1 c).Load .ptr 8 (.blk 1 0) 1 0 (qm true 2 c) (.ptr (.amb 2 0 1)) ∧
       (qm true 2 c).norm (.amb 2 0 0) = .amb 2 0 0 ∧ (qm true 2 c).norm (.amb 2 0 1) = .amb 2 0 1 ∧
-      ∀ m' b o₁ o₂, ¬ Mem.SameObj (qm true 2 c) (.amb 2 0 0) (.amb 2 0 1) m' b o₁ o₂ :=
+      Mem.SameObj (qm true 2 c) (.amb 2 0 0) (.amb 2 0 1) ((qm true 2 c).link 0 1) 0 0 0 ∧
+      ∀ m' b o₁ o₂, Mem.SameObj (qm true 2 c) (.amb 2 0 0) (.amb 2 0 1) m' b o₁ o₂ →
+        m' = (qm true 2 c).link 0 1 ∧ b = 0 ∧ o₁ = 0 ∧ o₂ = 0 :=
   ⟨boundary_load 0 c (hr 0) (hi 0) hw, boundary_load 1 c (hr 1) (hi 1) hw, rfl, rfl,
-    fun m' b o₁ o₂ => sameObj_distinct_amb_none _ m' 2 0 0 1 (by decide) b o₁ o₂⟩
+    sameObj_distinct_amb _ 2 0 0 1 (by decide) rfl rfl ⟨_, rfl, rfl, rfl⟩⟩
 
-/-- **`*slot < *slot` at the boundary**: `p` holding the integer bytes of
-`0x1000`. Every load is the ambiguity with the next identifier
-(`boundary_load_every_ints`), so the comparison is undefined (#440;
+/-- **The link makes later uses pick alike.** After `p <= q` links the
+two boundary ambiguities `r` (identifier 0) and `s` (1), a use of `s`
+that picks `x` (as a load does, `boundary_deref`) picks `x` for `r` too,
+so `r - 1`, the last element of `y` under `r`'s lower interpretation
+(6.5.6p8), is no longer available, and the same in the other direction;
+without the link `r` would stay ambiguous. A later opposite pick through
+the other alias is no overwrite: after committing through `r` to `x`, a
+commit through `s` to `y` leaves both at `x`. The load and arithmetic
+themselves are in VerifiedCC/C/SemTestsPtrBytesRed.lean
+(`link_load_then_sub`, `link_sub_then_load`). -/
+theorem link_picks_alike (c : Nat → AByte) :
+    (((qm true 2 c).link 0 1).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .blk 0 0 ∧
+      (((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).norm (.amb 2 0 1) = .blk 0 0 ∧
+      ((qm true 2 c).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .amb 2 0 0 ∧
+      ((((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).commit (.amb 2 0 1) false).norm (.amb 2 0 0) =
+        .blk 0 0 ∧
+      ((((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).commit (.amb 2 0 1) false).norm (.amb 2 0 1) =
+        .blk 0 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp [Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, qm, Mem.aliveB, xBlk, yBlk]
+
+/-- **The memory premise of `*slot < *slot` at the boundary**: `p`
+holding the integer bytes of `0x1000`. The two loads give the
+ambiguities with successive identifiers (`boundary_load_every_ints`),
+`Mem.norm` keeps them, and `Mem.SameObj` relates them only by linking
+them, at equal offsets; the comparison steps themselves, `<` 0 and `<=`
+1, are VerifiedCC/C/SemTestsPtrBytesRed.lean `boundary_rel` on the
+operand values with empty footprints, and `boundary_rel_reads`, a
+positive witness with one supplied read of `p`'s slot per operand (#440;
 subtraction only in the semantics: the intake refuses the `int *`
 subtraction by `slice.expr`, and one of variably modified pointers by
 `slice.vla`). -/
@@ -924,7 +1060,9 @@ theorem boundary_two_loads_ints :
     (qm true 0 pInts).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 pInts) (.ptr (.amb 2 0 0)) ∧
       (qm true 1 pInts).Load .ptr 8 (.blk 1 0) 1 0 (qm true 2 pInts) (.ptr (.amb 2 0 1)) ∧
       (qm true 2 pInts).norm (.amb 2 0 0) = .amb 2 0 0 ∧ (qm true 2 pInts).norm (.amb 2 0 1) = .amb 2 0 1 ∧
-      ∀ m' b o₁ o₂, ¬ Mem.SameObj (qm true 2 pInts) (.amb 2 0 0) (.amb 2 0 1) m' b o₁ o₂ :=
+      Mem.SameObj (qm true 2 pInts) (.amb 2 0 0) (.amb 2 0 1) ((qm true 2 pInts).link 0 1) 0 0 0 ∧
+      ∀ m' b o₁ o₂, Mem.SameObj (qm true 2 pInts) (.amb 2 0 0) (.amb 2 0 1) m' b o₁ o₂ →
+        m' = (qm true 2 pInts).link 0 1 ∧ b = 0 ∧ o₁ = 0 ∧ o₂ = 0 :=
   boundary_two_loads pInts (fun _ => revealFrags_ints _) (fun _ => rfl) (by decide)
 
 /-- **Every** load of `p` holding the integer bytes of `0x1000`, from any
@@ -934,13 +1072,17 @@ theorem boundary_load_every_ints (n : Nat) (b : BlockId) (off : Nat) (m' : Mem) 
       m' = qm true (n + 1) pInts ∧ v = .ptr (.amb 2 0 n) :=
   boundary_load_every n pInts (fun _ h => revealFrags_id h (ints_frags _)) rfl (by decide) b off m' v
 
-/-- **`p <= p` after `v[7] = v[7]` at the boundary**: the same, for the
-bytes the character copy leaves. -/
+/-- **The memory premise of `p <= p` after `v[7] = v[7]` at the
+boundary**: the same, for the bytes the character copy leaves (the
+comparison step: `boundary_rel`, and with one supplied read of `p`'s
+slot per operand, `boundary_rel_reads`). -/
 theorem boundary_two_loads_stored :
     (qm true 0 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 pStored) (.ptr (.amb 2 0 0)) ∧
       (qm true 1 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm true 2 pStored) (.ptr (.amb 2 0 1)) ∧
       (qm true 2 pStored).norm (.amb 2 0 0) = .amb 2 0 0 ∧ (qm true 2 pStored).norm (.amb 2 0 1) = .amb 2 0 1 ∧
-      ∀ m' b o₁ o₂, ¬ Mem.SameObj (qm true 2 pStored) (.amb 2 0 0) (.amb 2 0 1) m' b o₁ o₂ :=
+      Mem.SameObj (qm true 2 pStored) (.amb 2 0 0) (.amb 2 0 1) ((qm true 2 pStored).link 0 1) 0 0 0 ∧
+      ∀ m' b o₁ o₂, Mem.SameObj (qm true 2 pStored) (.amb 2 0 0) (.amb 2 0 1) m' b o₁ o₂ →
+        m' = (qm true 2 pStored).link 0 1 ∧ b = 0 ∧ o₁ = 0 ∧ o₂ = 0 :=
   boundary_two_loads pStored (fun _ => revealFrags_stored _ (xBlk true) rfl rfl rfl) (fun _ => rfl) (by decide)
 
 /-- **The boundary, from the start.** Only `y` is exposed and `p` holds
@@ -983,7 +1125,7 @@ theorem boundary_deref (n : Nat) (c : Nat → AByte) :
     (.int (ints := [0, 0, 0, 0])
       (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
         .other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) .nil) rfl), ?_⟩
-  simp [Mem.commit, qm]
+  simp [Mem.commit, Mem.choiceOf, qm]
 
 /-- **Every** load through a fresh boundary ambiguity reads `x`, the
 upper candidate, at offset 0, reads 0, and records the choice: never

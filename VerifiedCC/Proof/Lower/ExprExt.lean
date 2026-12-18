@@ -89,6 +89,9 @@ theorem SameObj.ext {m m' : Mem} {p q bk o₁ o₂} (h : SameObj m p q m' bk o�
   | firstAmb h1 => rw [commit_ext]; exact .firstAmb h1
   | secondAmb h1 => rw [commit_ext]; exact .secondAmb h1
   | ambSame h1 => exact .ambSame h1
+  | ambLink h1 h2 h3 h4 => exact .ambLink h1 h2 h3 h4
+  | ambUpLow h1 h2 h3 h4 h5 => rw [commit_ext, commit_ext]; exact .ambUpLow h1 h2 h3 h4 h5
+  | ambLowUp h1 h2 h3 h4 h5 => rw [commit_ext, commit_ext]; exact .ambLowUp h1 h2 h3 h4 h5
 
 end VerifiedCC.C.Mem
 
