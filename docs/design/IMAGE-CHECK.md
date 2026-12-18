@@ -201,10 +201,13 @@ switchover delivers it (`docs/design/ABI-MATCH.md`, section 3,
 environment*), and they stay trusted. A call in at an address that is
 not a callable definition's (the middle of a function, say) is
 modelled there: it is a matched violation (`EnvViolation`), so entry
-coverage counts it as an `envBad`. What stays unmodelled stays outside
-the guarantee: a jump into foreign code other than at an external's
-label or the innermost return address, and `longjmp` past a compiled
-activation.
+coverage counts it as an `envBad`. A transfer from compiled code is
+modelled too (`callOut` in that model, `docs/design/ABI-MATCH.md`), so
+compiled code reaching a foreign address with no matching source
+external is ruled out by the proof, not assumed. What stays unmodelled,
+and so outside the guarantee, is control flow inside opaque foreign
+code: a foreign jump other than to an entry or the innermost return
+address, and a `longjmp` past a compiled activation.
 
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
@@ -501,8 +504,13 @@ compiles it with `compileProgram` under the recorded configuration.
 Each visible note is bound to its replay: the selected sidecar's
 replay must give the note's tag and assembly hash, as today's record
 replay checks (`Driver.AstRecord.checkWith`, `CUnit.compileRecorded`).
-So a stale sidecar that still agrees with the certificate is refused,
-and a rebuilt unit's new definitions are not modelled as foreign. In
+So a stale sidecar is refused when the note's tag or hash shows it,
+and a rebuilt unit's new code is not then modelled as foreign. A
+rebuild that changes the AST but not the assembly (an unused
+declaration added) is not detected this way. That is sound, because
+`LinkedFrom` holds for the replayed program, and the identity
+comparison catches it when the consumer's certificate is the new
+program's. In
 the frozen-certificate mode, the check takes inventory of every unit
 note in the image, including those of ordinary `lean-cc -c` objects
 with no AST record. It refuses any note the certificate does not cover,
@@ -527,8 +535,10 @@ with each unit's effective `Compile.Opts`, not a set of independently
 certified records. A unit's part of it is `Driver.AstRecord.identity`
 (#298): see that definition for what it includes (the post-intake unit's
 canonical encoding and its `Compile.Opts`) and what it leaves out as
-provenance. The check reads it from a certificate the consumer
-supplies. The C proof is about the post-intake programs and the
+provenance. The check checks it in two steps: the ordered programs
+and profiles against the certificate the consumer supplies, and then
+the full list, rebuilt with the records' tags and code models, as the
+exact input of placement and `toImage`. The C proof is about the post-intake programs and the
 source-model settings (what `verified_extern`'s reader extracts from
 `LeanCImplements`), not the package-derived tags, so one C proof can
 serve builds with different namespaces: the checker forms the tagged
@@ -556,7 +566,7 @@ depend on the tags) is the consumer's step, exercised in PR 7. This repository e
 (`Driver.AstRecord.identity`, `sameIdentity`) and, from PR 6, the
 ordered-list comparison, the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
-ordered list to equal the proof's exactly, by canonical encoding (a
+ordered programs and profiles to equal the proof's exactly, by canonical encoding (a
 digest is only a lookup key); a record of an input outside that list,
 such as an ordinary source record, is refused in the first version
 (modelling such an object as foreign code is later work), since an extra unit could turn an external call governed by `E` into an
@@ -824,3 +834,18 @@ settles it.
 - PR 5 (round 12): the frozen API checks codec acceptance (decode of
   its own encoding) before it returns, since `WellTyped` does not
   imply it (`Spelling.params := #[none]`).
+- PRs 5–7 (round 13): the parity summary means #236's parity criterion
+  (code, data, relocations and symbols; notes may differ). A trace-only
+  `AsmContract` can imply some byte facts through history, though not
+  arbitrary memory preconditions. Section 5's intake paragraph: the
+  identity uses the post-intake document, and the intake inputs are
+  replay's. Merged tentative definitions (`declLocs`) keep a candidate
+  that has a user or unresolved occurrence. The `#line` consequence is a
+  difference in the inspected unit and its private symbols, not a link
+  failure. The target comparison is definitional equality with
+  `Target.x86_64_linux` (or checked evidence), tested on a
+  function-valued field. Certificate invocations with `--loader-only`,
+  `--unit` or `--c-unit` give a mode conflict. Fixture cases for
+  `exit`, `abort`, a silent trap, a guard fault and an in-call `envBad`.
+  The identical-bytes test presents the new sidecar against the old
+  certificate.
