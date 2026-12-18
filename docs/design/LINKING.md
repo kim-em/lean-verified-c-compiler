@@ -857,8 +857,10 @@ The model:
   review; since #244's foreign-RELRO PR, an object our units do not
   mention may lie there; why nothing of ours writes it, by source block
   and writability, is docs/TRUST.md, *The dynamic loader*; no executable segment,
-  in `--loader-only` too, PR 21's ninth review), checked only when a
-  program interpreter applies it: a static file's startup applies no
+  in `--loader-only` too, PR 21's ninth review), checked only when the
+  dynamic loader applies it, to a file with a program interpreter or to
+  a shared object (`ET_DYN` without one, which `ld.so` protects when it
+  loads it; `relroRanges`): a static `ET_EXEC` file's startup applies no
   `PT_GNU_RELRO` (PR 21's fourth review; a static glibc, whose startup
   does, is refused by the reader for its `R_X86_64_IRELATIVE`
   relocations); and `.dynamic`, whose `DT_DEBUG` value the loader

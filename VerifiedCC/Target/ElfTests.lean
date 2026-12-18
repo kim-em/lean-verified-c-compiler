@@ -2243,12 +2243,29 @@ def farLRoWord (n base : Nat) : Link.Linked :=
     pieces := (farL n base).pieces.map fun p =>
       if p.kind == .rodata && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 8 (.label "far"), 8⟩] } else p }
 
-/-- `farL n base` with a word `w` after our code's `ret`, in `.text`,
-its sole mention of `far` (#550's sixth review). -/
+/-- `farL n base` with a word `w` in our `.text`, after our code's `ret`
+(the call dropped, so the piece still ends before the foreign one at
+`0x401010`), its sole mention of `far` (#550's sixth review). -/
 def farLTextWord (n base : Nat) (w : ConstExpr) : Link.Linked :=
   { farL n base with
     pieces := (farL n base).pieces.map fun p =>
-      if p.kind == .text && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 4 w, 4⟩] } else p }
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.loadI, 7⟩, ⟨.instr LinkTests.retI, 1⟩, ⟨.word 4 w, 4⟩] }
+      else p }
+
+/-- The RIP-relative operand naming `far`. -/
+def farRip : AddrExpr :=
+  { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }
+
+/-- `farL n` with our code's load replaced by `i`, of `sz` bytes, its
+sole mention of `far`: an SSE operand or a symbolic immediate (#550's
+seventh review). -/
+def farLInstr (n : Nat) (i : type_of% LinkTests.loadI) (sz : Nat) : Link.Linked :=
+  { farL n with
+    pieces := (farL n).pieces.map fun p =>
+      if p.kind == .text && !p.foreign then
+        { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.instr i, sz⟩, ⟨.instr LinkTests.retI, 1⟩] }
+      else p }
 
 /-- `farLMentioned n` with `far` a weak definition (the image's winner,
 `STB_WEAK`; #550's sixth review). -/
@@ -2324,6 +2341,12 @@ theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLTextWord 8 0x405100 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.sub (.add (.label "far") (.int64 4)) .before_current_instruction))) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWeak 8)) [.relro 0x405000 0x406000]
+  -- An SSE load (`addsd far(%rip), %xmm0`), a symbolic immediate
+  -- (`movq $far, %rax`), and 1- and 2-byte PC-relative words.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.avx .W64 .W128 (.addsd (.xmm .mm0) (.mem farRip))) 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLInstr 8 (.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "far"))) false) 10)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 1 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 2 (.sub (.label "far") .before_current_instruction))) [.relro 0x405000 0x406000]
   -- A function of size 0 our code calls is no object.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLHelper0 8)) []
   -- By its extent, not its start: one straddling the range's start is

@@ -4409,7 +4409,7 @@ EOF
           $4 == "OBJECT" && ($5 == "GLOBAL" || $5 == "WEAK") && sec[$7] == ".data.rel.ro" && $8 != "__dso_handle" {
             v = hx($2); z = ($3 ~ /^0x/) ? hx($3) : $3 + 0
             if (z > 0 && v < hi && v + z > lo) print $8 }' "$lk/now.secidx" "$lk/now.sym" > "$lk/now.relobjs"
-        if grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(wc -l < "$lk/now.relobjs"); else nrel=0; fi
+        if grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
       fi
     fi
     if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \

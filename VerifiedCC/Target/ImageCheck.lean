@@ -1297,7 +1297,10 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- writable extent in `.rodata` is refused first, `readOnlyObject`),
     -- the link drops the range (`Linked.relroKept`), which the check
     -- refuses (`relroDropped`). An object no unit keeps a declaration of
-    -- has no block of its own, and an environment allocation of a kept
+    -- has no block of its own: the image theorems' startup-memory
+    -- premise (`Main.ImageStart`, `Main.ImageMem`; docs/C-SEMANTICS.md,
+    -- *Restrictions*, 7) gives foreign startup memory no block and no
+    -- pointer to one; and an environment allocation of a kept
     -- range's byte is refused at the target (`Open.Ops.alloc`; a fact
     -- about matched target operations, the source's own
     -- `Mem.EnvOps.alloc` not being constrained by it).

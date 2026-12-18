@@ -1834,8 +1834,9 @@ executables*) passes the linked-image check when the reader
     `dynamicProblems` refuses the range when it starts below the
     range's end, wherever it starts) (an object our units do not
     mention may lie there, as a foreign unit's local objects may (a
-    `static` table of pointers to string literals, say, which gcc emits
-    in the input section `.data.rel.ro.local`), *What the open target
+    `static const char *const tab[]` of pointers to string literals,
+    say, which the GCC profile's gcc, 11.5 with `-O2 -fPIE`, was observed
+    to emit in the input section `.data.rel.ro.local`), *What the open target
     semantics assumes of the environment*: foreign `.data.rel.ro`, the
     Lean runtime's C++ typeinfo and vtables, a PIE's `__dso_handle`.
     What must not happen is a write our code may make, by the source
@@ -1855,7 +1856,10 @@ executables*) passes the linked-image check when the reader
     `LinkError.readOnlyObject`), the link drops the range
     (`Linked.relroKept`), which the check refuses
     (`Problem.relroDropped`). An object no unit keeps a declaration of
-    has no block of its own (its nonempty modeled extent is in the
+    has no block of its own: the image theorems' startup-memory premise
+    (`Main.ImageStart`, `Main.ImageMem`; docs/C-SEMANTICS.md,
+    *Restrictions*, 7) gives foreign startup memory no block and no
+    pointer to one (its nonempty modeled extent is in the
     footprint, `Open.footprint`, so announcing it is a contract
     violation, docs/C-SEMANTICS.md, *Restrictions*, 8 (d)), and an
     environment allocation of a kept range's byte is refused at the
