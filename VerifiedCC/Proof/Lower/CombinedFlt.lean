@@ -218,10 +218,10 @@ theorem store_val {m m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v v' : C.
 
 /-- **C's conversion involving a floating type is the lowered one**, of
 the lowered types of its source and destination, keeping the memory. -/
-theorem conv_lcv {T : Target} {m m' : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType} {t₁ t₂ : Sty} {e : Expr t₁} {n : Nat}
+theorem conv_lcv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType} {t₁ t₂ : Sty} {e : Expr t₁} {n : Nat}
     {st : St} {x v : C.Val} (hcv : FltConvR ⟨t₁, e⟩ t₂ n st) (h₁ : styOf? T ty₁ true = some t₁)
     (h₂ : styOf? T ty₂ true = some t₂) (hb₁ : ty₁ ≠ .int .bool) (hb₂ : ty₂ ≠ .int .bool)
-    (hk : k = .usualArith ∨ k = .assign) (h : C.Conv T m k ty₁ ty₂ x m' v) : m' = m ∧ LCv t₁ t₂ x v := by
+    (hk : k = .usualArith ∨ k = .assign) (h : C.Conv T P m k ty₁ ty₂ x m' v) : m' = m ∧ LCv t₁ t₂ x v := by
   cases hcv with
   | @itof w s _ f =>
     have h₁' := styOf?_unflag h₁ (fun _ h => by cases h)
@@ -259,10 +259,10 @@ theorem conv_lcv {T : Target} {m m' : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType
 
 /-- **The lowered conversion is one of C's**, of a kind the conversion
 takes (`usualArith` only to a floating type). -/
-theorem lcv_conv {T : Target} {m : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType} {t₁ t₂ : Sty} {x v : C.Val}
+theorem lcv_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : ConvKind} {ty₁ ty₂ : CType} {t₁ t₂ : Sty} {x v : C.Val}
     (h₁ : styOf? T ty₁ true = some t₁) (h₂ : styOf? T ty₂ true = some t₂) (hb₁ : ty₁ ≠ .int .bool)
     (hb₂ : ty₂ ≠ .int .bool) (hk : k = .assign ∨ (k = .usualArith ∧ ∃ f, t₂ = .flt f)) (h : LCv t₁ t₂ x v) :
-    C.Conv T m k ty₁ ty₂ x m v := by
+    C.Conv T P m k ty₁ ty₂ x m v := by
   cases h with
   | @itof w s f z =>
     have h₁' := styOf?_unflag h₁ (fun _ h => by cases h)
@@ -581,8 +581,8 @@ theorem fcompStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄
       · obtain ⟨m₄', hs', hwc⟩ := ht
         obtain ⟨rfl, rfl⟩ := store_resolve hs' hst
         refine .inl ⟨rfl, zv', ⟨by simp [Expr.eval, Cfg.Temps.set], lcv_tyOK hzv⟩, ?_⟩
-        have hc₁ := lcv_conv (m := m₁) hty.sl hty.sc hty.nbl hty.nbc (.inr ⟨hty.htc, f, rfl⟩) hav
-        have hc₂ := lcv_conv (m := m₁) hty.sc hty.sl hty.nbc hty.nbl (.inl hty.back) hzv
+        have hc₁ := lcv_conv (P := L.prog A.unit) (m := m₁) hty.sl hty.sc hty.nbl hty.nbc (.inr ⟨hty.htc, f, rfl⟩) hav
+        have hc₂ := lcv_conv (P := L.prog A.unit) (m := m₁) hty.sc hty.sl hty.nbc hty.nbl (.inl hty.back) hzv
         rw [fbinOf_op hty.op] at hfa
         exact C.Red.fcompound hv hacc hnc hl hc₁ hty.kind hfa hc₂ hst hwc
       · refine .inr ((combinedLoadUB ⟨L, A⟩).fcompound hw hpos hv hacc hty.slice hnc hl fun ht' => ?_)

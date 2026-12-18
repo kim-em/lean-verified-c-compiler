@@ -92,14 +92,14 @@ theorem RunAt.callArgs (h : RunAt a' body' term' a (.op (.call dst g sig args) :
 theorem callStep_back (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk' stk) {m : C.Mem}
     (h : RunAt a' body' term' a (.op (.call dst g sig args) :: rest) term l b done)
     {lb : Option C.Event} {s' : State}
-    (hc : CallStep instrSem (gs.map ssa) E log a'
+    (hc : CallStep instrSem (gs.map ssa) log a'
       (dst.map fun x => ⟨x.1, ⟨uRen (cf a.fn).N
         (updEnv (σAt a.fn l done) ((cf a.fn).baseOf l + done.length) (.op (.call dst g sig args))) x⟩⟩)
       (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) sig
       (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done))))
       (rwBody (cf a.fn).N (σAt a.fn l (done ++ [Inst.op (.call dst g sig args)]))
         ((cf a.fn).baseOf l + (done ++ [Inst.op (.call dst g sig args)]).length) rest) term' stk' m lb s') :
-    ∃ s, CallStep instrSem gs E log a dst g sig args rest term stk m lb s ∧ ∃ j, SR j s' s := by
+    ∃ s, CallStep instrSem gs log a dst g sig args rest term stk m lb s ∧ ∃ j, SR j s' s := by
   have hsu := h.susp
   cases hc with
   | internal hp hvs hn hb hal hk hf hsig hind hbp heb' =>
@@ -110,19 +110,19 @@ theorem callStep_back (hall : AllOk gs) {stk' stk : List Frame} (hs : StkRel stk
     obtain ⟨eb, heb⟩ := entry_of_ok hok
     obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (.cons (.internal ⟨_, _, _, hsu⟩) hs) _
     exact ⟨_, .internal hp hvs hn hb hal hk hfn hsig hind (bindParams_congr (func_slotDecl fn) hbp) heb, j, hj⟩
-  | external hp hvs hn hb hal hk hsig hpre hab hlen hex =>
+  | external hp hvs hn hb hal hk hsig hab hlen hex =>
     rw [h.callee] at hp
     rw [h.callArgs] at hvs
     rw [decls_ssa] at hsig
     rw [renA_fst] at hab
-    exact ⟨_, .external hp hvs hn hb hal hk hsig hpre hab hlen hex, 0, .wait (.cons (.pending ⟨_, _, _, hsu⟩) hs)⟩
+    exact ⟨_, .external hp hvs hn hb hal hk hsig hab hlen hex, 0, .wait (.cons (.pending ⟨_, _, _, hsu⟩) hs)⟩
 
 /-- **A call of the originals is one of the constructed units.** -/
 theorem callStep_fwd (hall : AllOk gs) {stk' stk : List Frame} {m : C.Mem}
     (h : RunAt a' body' term' a (.op (.call dst g sig args) :: rest) term l b done)
-    {lb : Option C.Event} {s : State} (hc : CallStep instrSem gs E log a dst g sig args rest term stk m lb s)
+    {lb : Option C.Event} {s : State} (hc : CallStep instrSem gs log a dst g sig args rest term stk m lb s)
     (dst' : Option ATemp) (rest' : List Inst) :
-    ∃ s', CallStep instrSem (gs.map ssa) E log a' dst' (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) sig
+    ∃ s', CallStep instrSem (gs.map ssa) log a' dst' (renCallee (uRen (cf a.fn).N (σAt a.fn l done)) g) sig
       (args.map (renA (uRen (cf a.fn).N (σAt a.fn l done)))) rest' term' stk' m lb s' := by
   cases hc with
   | internal hp hvs hn hb hal hk hf hsig hind hbp heb =>
@@ -133,12 +133,12 @@ theorem callStep_fwd (hall : AllOk gs) {stk' stk : List Frame} {m : C.Mem}
     obtain ⟨eb', heb'⟩ := entry'_of_ok hok
     exact ⟨_, .internal (fn := func fn) hp hvs hn hb hal hk (by rw [funcIn_ssa, hf]; rfl) hsig hind
       (bindParams_congr (func_slotDecl fn).symm hbp) heb'⟩
-  | external hp hvs hn hb hal hk hsig hpre hab hlen hex =>
+  | external hp hvs hn hb hal hk hsig hab hlen hex =>
     rw [← h.callee] at hp
     rw [← h.callArgs] at hvs
     rw [← decls_ssa] at hsig
     rw [← renA_fst (uRen (cf a.fn).N (σAt a.fn l done))] at hab
-    exact ⟨_, .external hp hvs hn hb hal hk hsig hpre hab hlen hex⟩
+    exact ⟨_, .external hp hvs hn hb hal hk hsig hab hlen hex⟩
 
 end
 

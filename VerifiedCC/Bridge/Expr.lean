@@ -158,6 +158,10 @@ theorem fits_wrapU {w : Bits} (v : Int) : Sty.IntFits w false (wrapU w.n v) := b
   have h : (0 : Int) < 2 ^ w.n := Int.pow_pos (by decide)
   exact ⟨Int.emod_nonneg _ (by omega), Int.emod_lt_of_pos _ h⟩
 
+theorem fits_wrapS {w : Bits} (v : Int) : Sty.IntFits w true (wrapS w.n v) := by
+  have := ival_fits (w := w) true (BitVec.ofInt w.n v)
+  unfold ival at this; simpa [wrapS] using this
+
 theorem fits_checkS {w : Bits} {v r : Int} (h : checkS w.n v = some r) : Sty.IntFits w true r := by
   unfold checkS at h
   split at h
@@ -232,10 +236,8 @@ theorem intArith_fits {w w' : Bits} {s s' : Bool} {op : LeanCFrontend.Ast.ArithO
     · cases h
     · cases s
       · simp at h; subst h; exact fits_wrapU _
-      · simp only [↓reduceIte] at h
-        split at h
-        · cases h
-        · exact fits_checkS h
+      · simp only [↓reduceIte, Option.some.injEq] at h
+        subst h; exact fits_wrapS _
   | shr =>
     simp only [intArith] at h
     split at h
