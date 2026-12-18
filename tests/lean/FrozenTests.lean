@@ -84,6 +84,13 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- guard): its own includer, so system.
 #guard sys #[find "h.h" false none "sys/h.h", find "h.h" true (some "sys/") "sys/h.h"] == #["sys/h.h"]
 
+-- A beside hit in a directory with no included file has no includer the
+-- record shows, so it is user, though the same path is also found through
+-- a system entry.
+#guard FrozenIntake.roleOf manifest "sub/../h.h" none 0 "sys/sub/../h.h" == .entry true
+#guard FrozenIntake.roleOf manifest "../h.h" (some "sys/sub/") 0 "sys/sub/../h.h" == .beside "sys/sub/"
+#guard sys #[find "sub/../h.h" false none "sys/sub/../h.h", find "../h.h" true (some "sys/sub/") "sys/sub/../h.h"] == #[]
+
 -- Quoted siblings of a system header that include each other: every
 -- includer they can have is system, so both are (no user origin).
 #guard sys #[find "wrap.h" false none "sys/wrap.h", find "one.h" true (some "sys/") "sys/one.h",
@@ -252,7 +259,7 @@ def compileSrc (dialect src : String) (target := Target.x86_64_linux) (pie := 2)
   | .error _ => false
 #guard (compileSrc "c17" "enum E { A }; int f(int x) { return x + A; }\n").toOption.isSome
 #guard match compileSrc "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" with
-  | .error e => (e.splitOn "is not the program its encoding reads back as").length == 2
+  | .error e => (e.splitOn "(frozen): the program is not the program its encoding reads back as").length == 2
   | .ok _ => false
 -- The frontend's checker runs before the pruning: a program it rejects
 -- (an unused internal function of a system header defined twice, which
@@ -271,9 +278,9 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
     | .ok _ => false
   | .error _ => false
 -- The checker runs after the pruning too: a unit it rejects once an
--- unused system-header object is pruned (a `_Bool` initialised from its
--- address, which the flattened initializer does not show as a reference,
--- #503)
+-- system-header object is pruned: a `_Bool` initialised from its address
+-- refers to it in the typed initializer, which the flattened reference
+-- scan the pruning reads does not show, #503)
 -- is refused by the second diagnostic.
 #guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
   | .error e => (e.splitOn "without its unused system-header definitions").length == 2

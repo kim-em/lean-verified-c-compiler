@@ -467,11 +467,12 @@ or `none` if it names none (absent, as an output not made yet, or not a
 regular file: a pipe, a terminal, a device, which no write truncates).
 The type is that of the file opened through the name, in this process
 (`System.FilePath.metadata`). The identity is `stat`'s, in a child, of a
-name that means the same there: the real path (`IO.FS.realPath`), or,
-for a file with none (one unlinked after it was opened), the name with
-this process's descriptors spelled by the directory `/proc/self`
-resolves to here (`/proc/self/`, `/dev/fd/`, `/dev/stdin` as
-`/proc/PID/...`, PID in the namespace of the mounted `/proc`). A regular
+name that means the same there: for a descriptor of this process
+(`/proc/self/`, `/dev/fd/`, `/dev/stdin` as `/proc/PID/...`, PID in the
+namespace of the mounted `/proc`, the directory `/proc/self` resolves to
+here), that spelling, which `stat -L` follows to the open file even when
+it was unlinked (whose real path, `x (deleted)`, can name another file);
+otherwise the real path (`IO.FS.realPath`). A regular
 file whose identity cannot be found is refused, not skipped. (Only names
 compared with an existing destination are looked up: `frozenSameFile`.) -/
 def frozenFileId (p : String) : IO (Option String) := do
@@ -490,7 +491,12 @@ def frozenFileId (p : String) : IO (Option String) := do
       | "/dev/stdout" => some s!"{d}/fd/1"
       | "/dev/stderr" => some s!"{d}/fd/2"
       | _ => none
-  let name ← try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure own
+  -- A descriptor of this process by its own spelling first: `stat -L` of
+  -- `/proc/PID/fd/N` follows the descriptor to its file, while the real
+  -- path of an unlinked one can name another file (`x (deleted)`).
+  let name ← match own with
+    | some o => pure (some o)
+    | none => try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure none
   let unknown := s!"lean-cc: --compile-frozen: {p}: a regular file whose device and inode cannot be found, so it cannot be told apart from the outputs; refused"
   let some n := name | throw (IO.userError unknown)
   let r ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", n] }
@@ -575,10 +581,12 @@ def frozenMain (args : List String) (responseFiles : List String := []) : IO UIn
         die "lean-cc: --compile-frozen: the assembled object does not carry exactly the unit's record"
       if let some e ← astRecordDestRefusal? a.output false then die e
       CUnit.writeFileChecked a.output bytes
-      -- The record is published only for an object that reached the
-      -- disk complete: synchronised (`sync FILE`, coreutils fsync, so that
-      -- a write error the close would report is reported) and read back
-      -- exactly, as `publishAstRecord` does for the record.
+      -- The record is published only for an object that synchronises
+      -- (`sync FILE`, coreutils fsync of the file by its name, after the
+      -- write's handle is closed) and reads back exactly, as
+      -- `publishAstRecord` does for the record: the two conditions
+      -- observed, not crash durability of a new name (its directory is
+      -- not synchronised).
       let sy ← IO.Process.output { cmd := "sync", args := #["--", a.output] }
       if sy.exitCode != 0 then
         die s!"lean-cc: --compile-frozen: {a.output}: the object could not be synchronised ({sy.stderr.trimAscii}); no record is written"

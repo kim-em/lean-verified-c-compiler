@@ -120,8 +120,10 @@ while keeping the unit well typed (#368).
 names its program by the canonical encoding, so `Frozen.roundTrip`
 refuses a program its encoding does not decode to (an enumeration whose
 compatible type is a bit-field's, which needs C23's fixed underlying type:
-since C23 is refused with C input, only a frozen input or the library
-reaches it), and, before its structural comparison
+since C23 is refused with C input, only the library entry, given the
+elaborated program in memory, reaches it; the frozen command line
+compiles the program its `--ast=` input decodes to, whose width is
+already lost), and, before its structural comparison
 (the derived `BEq`, which can take time exponential in the size of a
 type graph with shared parts, and linear in the tree of one without), a program
 with a type of more than 4096 nodes as a tree (`Frozen.maxTypeTree`;

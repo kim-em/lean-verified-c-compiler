@@ -206,6 +206,25 @@ exec 3<&-
 [ "$ul" -ne 0 ] && has "names one of the inputs" < r10.log && cmp -s ul.o fa.ast.json \
   && pass "refuse: an output that is a hard link of an input given by the descriptor of an unlinked file, which is kept" \
   || fail "refuse: unlinked descriptor input: $(tail -1 r10.log)"
+# ... also when another file has the name the descriptor's link shows
+# (`x (deleted)`), which a real path of the descriptor would name.
+cp fa.ast.json ud.ast.json; ln -f ud.ast.json ud.o
+exec 3< ud.ast.json; rm -f ud.ast.json; cp fa.record.json "ud.ast.json (deleted)"
+"$cc" --compile-frozen --ast=/proc/self/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o ud.o -fvcc-ast-record=ud.rec -fPIE > r13.log 2>&1; ud=$?
+exec 3<&-
+[ "$ud" -ne 0 ] && has "names one of the inputs" < r13.log && cmp -s ud.o fa.ast.json \
+  && pass "refuse: the unlinked descriptor input, with another file named as its link shows it" \
+  || fail "refuse: unlinked descriptor input, '(deleted)' file: $(tail -1 r13.log)"
+# A regular input whose device and inode cannot be found (stat failing
+# for it alone) is refused, the input kept.
+mkdir -p fk-stat; realstat=$(command -v stat)
+printf '%s\n' '#!/bin/sh' "case \"\$*\" in *sf.ast.json*) exit 1 ;; esac" "exec \"$realstat\" \"\$@\"" > fk-stat/stat; chmod +x fk-stat/stat
+cp fa.ast.json sf.ast.json; ln -f sf.ast.json sf.o
+PATH="$PWD/fk-stat:$PATH" "$cc" --compile-frozen --ast=sf.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o sf.o -fvcc-ast-record=sf.rec -fPIE > r14.log 2>&1 && fail "refuse: an input of unknown identity accepted" \
+  || { has "device and inode cannot be found" < r14.log && cmp -s sf.ast.json fa.ast.json && pass "refuse: a regular input whose device and inode cannot be found, which is kept" \
+       || fail "refuse: unknown identity: $(tail -1 r14.log)"; }
 # ... the same through /dev/fd/3, and through standard input redirected
 # from that open file.
 for how in fd stdin; do

@@ -3191,7 +3191,15 @@ def recLossy : Option Driver.AstRecord.Source := do
   let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
   return { s with intake := ⟨p, ∅, p, none⟩, unitDocument := d }
 #guard (match recLossy.map Driver.AstRecord.encode with
-  | some (.error e) => (e.splitOn "is not the program its encoding reads back as").length == 2 | _ => false)
+  | some (.error e) => e.startsWith "the elaborated program is not the program its encoding reads back as" | _ => false)
+-- ... and, the elaborated program representable, a lossy unit by the
+-- unit's round trip.
+def recLossyUnit : Option Driver.AstRecord.Source := do
+  let s ← recLossy
+  let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
+  return { s with intake := { s.intake with elaborated := q } }
+#guard (match recLossyUnit.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the unit is not the program its encoding reads back as" | _ => false)
 def recOtherDoc : Option Driver.AstRecord.Source := do
   let s ← recSource .pie 2
   let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int g(void) { return 1; }").toOption

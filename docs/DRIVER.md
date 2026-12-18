@@ -1421,12 +1421,16 @@ required, since there is no host compile whose default it would follow),
 and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og` (no
 other `-O` level), `-f[no-]function-sections`, `-f[no-]data-sections`
 (as the driver takes them: provenance) and
-`-fvisibility=default`; any other argument is refused. A program or
-unit the record's round trip refuses (`Frozen.roundTrip`: the
-encoding's lost field, or a type of more than 4096 nodes as a tree) is
-refused before anything is written: a frozen compile has no form without
-a record, so the remedy is in the program (the frontend's encoding
-carrying the field, #480, or a type with a smaller expanded tree). The object and
+`-fvisibility=default`; any other argument is refused. The program
+compiled is the one `--ast=` decodes to, so the encoding's lost field
+(#480) is already lost there and the round trip has nothing to compare
+it with: what a frozen compile refuses by the round trip
+(`Frozen.roundTrip`) is a program or unit with a type of more than 4096
+nodes as a tree, before anything is written (a frozen compile has no
+form without a record, so the remedy is a type with a smaller expanded
+tree). The library entry `Frozen.compile`, given the elaborated program
+in memory, also refuses one its encoding cannot represent (the remedy
+there is the frontend's encoding carrying the field, #480). The object and
 the record are written as for `-fvcc-ast-record=` with `-c` (*How each
 step is carried out*), and neither may be one of the inputs or the
 other output: the same regular file by device and inode, also through
@@ -1442,8 +1446,9 @@ carrying exactly the unit's record; it is then written, synchronised
 (`sync FILE`) and read back exactly, and only then is the record
 published. If the object cannot be synchronised or does not read back,
 the command fails (exit 1) with the new object written and the record
-not: an earlier record at its destination is left as it was, and does
-not match the object. The
+not: an earlier record at its destination is left as it was (it matches
+the new object only if an earlier compile of the same inputs and
+settings wrote it). The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
 link by lean-cc and `--check-image` without explicit units (`--unit=`,
 `--c-unit=`) and without `--loader-only` replay the image's units from
