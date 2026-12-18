@@ -131,7 +131,7 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a
     hmem p (by simp only [termTemps, List.mem_append]; exact .inl (.inl hp))
   have hF := (fn_facts hgs hB.act.mem).2.term_fltFree hlb
   simp only [hbt, termFltFree, edgeFltFree, Bool.and_eq_true] at hF
-  have ht0 := toReg_ok (exprTile_on (opt := opt) (P := gs.map (selectWith opt)) (R := rsv a stk) (m := m) hB.act.on hcT hv hF.1.1 k)
+  have ht0 := toReg_ok (exprTile_on (opt := opt) (P := gs.map (selectWith opt)) (R := rsv a stk) (m := m) hB.act.on hcT hv k)
   obtain ⟨⟨ic, rc, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ c k) = x := ⟨_, rfl⟩
   simp only [toRegT, ht] at ht0
   obtain ⟨ρs, he, hval, hf, -, -⟩ := ht0
@@ -282,7 +282,7 @@ theorem ret_code (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : 
         subst hr
         have hF := (fn_facts hgs hB.act.mem).2.term_fltFree hlb
         simp only [hbt, termFltFree, Option.all_some, aexprFltFree, Bool.and_eq_true, Bool.not_eq_true'] at hF
-        have ht0 := toReg_ok (exprTile_on (opt := opt) (P := gs.map (selectWith opt)) (R := rsv a stk) (m := m) hB.act.on heT he hF.2 k)
+        have ht0 := toReg_ok (exprTile_on (opt := opt) (P := gs.map (selectWith opt)) (R := rsv a stk) (m := m) hB.act.on heT he k)
         obtain ⟨⟨ie, rr, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ e k) = x := ⟨_, rfl⟩
         simp only [toRegT, ht] at ht0
         obtain ⟨ρs, hex, hval, hf, -, -⟩ := ht0
