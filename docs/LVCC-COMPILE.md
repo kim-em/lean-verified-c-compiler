@@ -456,7 +456,9 @@ files only. An included file is a system file when:
   `"sub/b.h"` or `"../other/b.h"` included, whose result can be in
   another directory) with a system includer. The record names each hit but not its includer, so the
   includer of a beside hit in a directory may be any included file of
-  that directory, the hit itself included. The files that may be user
+  that directory (the hit itself when its lookup path is in that
+  directory, as for a header that includes itself, but not
+  `sys/sub/b.h`, found as `"sub/b.h"` from `sys/`). The files that may be user
   files are the least fixed point seeded with each file that has an
   inclusion through a user root's entry, as the primary file, through no
   search entry the record's search can place, or beside an includer in a
@@ -522,9 +524,12 @@ pinned preprocessor treat the rest of the header, and the files it
 then includes beside itself, as user code, while the linemarker leaves
 the lookup roles unchanged: the classification still reaches those
 children from the header's system lookup, and, unless its other rules
-make a child user (a conflicting user lookup of it, such as the
-primary file's `#include "../sys/child.h"`, or an identity veto), can
-prune their unused definitions (an unused `long double` helper the
+make a child user, can prune their unused definitions. One such rule is
+the identity veto: the primary file's `#include "../sys/child.h"` gives
+the user lookup path `src/../sys/child.h`, another spelling of the
+child's identity than the system `sys/child.h`, and the recorded shared
+identity makes `sys/child.h` user too, so its definitions are kept. A child
+no such rule makes user can lose its unused definitions (an unused `long double` helper the
 source path would keep, and refuse). That is
 the same limitation, on the side of pruning more: the theorems are
 about the unit as pruned, and per-definition origins remove it too.

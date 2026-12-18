@@ -39,8 +39,9 @@ of the manifest and the record alone, so it replays exactly
 * a file found beside its includer (a quoted include resolved from the
   includer's directory, whose result can be in another directory:
   `"sub/b.h"` or `"../other/b.h"`) is system only if its includer is, and the record names the
-  hit, not the includer: any included file of that directory, the hit
-  itself included, may be it. The files that may be user are a least
+  hit, not the includer: any included file of that directory may be it
+  (the hit itself when its lookup path is in that directory: not
+  `sys/sub/b.h`, found as `"sub/b.h"` from `sys/`). The files that may be user are a least
   fixed point, seeded with the files with a user role and the beside
   hits of a directory with no included file, and closed under being
   found beside one; of the rest, the system files are those a chain of
@@ -175,8 +176,9 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   let rs := roles m r
   let paths := rs.toArray.map (·.1)
   -- The files of the directory `d` (with its final `/`) the record names:
-  -- the includers a beside-includer hit can have (itself included, for a
-  -- header that includes itself inside its include guard).
+  -- the includers a beside-includer hit can have (itself included when
+  -- its lookup path is in `d`, for a header that includes itself inside
+  -- its include guard; a hit `"sub/b.h"` from `sys/` is not in `sys/`).
   let siblings (d : String) : Array String :=
     paths.filter fun p => InternalCpp.dirOf p == d
   let ids := identities r

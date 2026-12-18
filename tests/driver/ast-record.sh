@@ -450,6 +450,12 @@ import json
 r = json.load(open("fnv1a.rec")); r["ast"]["encodingVersion"] = 2
 open("otherenc.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "an AST in another encoding version" "another encoding" --check-ast-record=otherenc.rec fnv1a.o
+# Another AST encoding name (the version and the document kept).
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["ast"]["encoding"] = "other"
+open("otherencname.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "an AST under another encoding name" "another encoding" --check-ast-record=otherencname.rec fnv1a.o
 # A namespace on a C source unit's tag.
 py '
 import json

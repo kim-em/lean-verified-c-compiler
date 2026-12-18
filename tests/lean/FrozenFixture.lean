@@ -52,6 +52,8 @@ def main (args : List String) : IO UInt32 := do
     match Driver.Frozen.roundTrip "the program" e.program with
     | .error m => IO.eprintln s!"{r.file}: {m}"; return 1
     | .ok doc =>
-      IO.FS.writeFile (out ++ ".ast.json") doc
-      IO.FS.writeFile (out ++ ".record.json") r.record.render
+      -- Flushed before the close, so a delayed write failure reaches
+      -- the exit status (`CUnit.writeFileChecked`).
+      Driver.CUnit.writeFileChecked (out ++ ".ast.json") doc.toUTF8
+      Driver.CUnit.writeFileChecked (out ++ ".record.json") r.record.render.toUTF8
       return 0

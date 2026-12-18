@@ -1590,10 +1590,13 @@ then runs it (`execute`), or prints it for `-###`.
 Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
 and the host preprocessor of C and `.S`: `Driver.cppCommon`,
 `Driver.hostCpp`), and the assembly of the user's `.s` and `.S` inputs,
-gets `-march=x86-64
--mtune=generic` first (`hostBaseline`); the frontend's own host probe
-(`gcc -dM -E`, with `Target.ccFlags`) is not one of them, so that the predefined feature macros describe the
-baseline target whatever the host gcc's own default `-march` is. The
+gets `-march=x86-64 -mtune=generic` first (`hostBaseline`), so that
+their predefined feature macros describe the baseline target whatever
+the host gcc's own default `-march` is. The frontend's own host probe
+(`gcc -dM -E`, with `Target.ccFlags`) is a separate invocation without
+them, so with a gcc whose default is, say, x86-64-v3 it sees that
+default's feature macros; the frontend's built-in preprocessor derives
+its own macros from the frontend's target. The
 assembly of the compiler's own output (`-c` of C, and
 `--compile-frozen`) does not: that text names its instructions, and has
 no macros.

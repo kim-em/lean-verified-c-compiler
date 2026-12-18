@@ -404,10 +404,12 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   frozen literal and that manifest, so it replays exactly. Its
   limitation is `#line`: a user file can give a definition a system
   header's presumed name, and it is then classified as system: pruned if
-  unused, that is, removed from the proved unit and from the emitted
-  object (an unused `static` helper, say, which the reference scan finds
-  no use of in its unit, and which, of internal linkage, no other unit
-  could have resolved, C17 6.2.2p2-3). That is the classification's
+  eligible for `Slice.prune` and unreachable from a kept definition,
+  that is, removed from the proved unit and from the emitted object (an
+  unused `static` helper, say, which the reference scan finds no use of
+  in its unit, and which, of internal linkage, no other unit could have
+  resolved, C17 6.2.2p2-3; an external definition, or one with a
+  retained symbol attribute, stays). That is the classification's
   only effect: it selects `Slice.prune`'s removals (see
   `Frontend.Slice.prune` for its candidates), and grants no other
   system-header leniency: frontend leniency is applied before the

@@ -658,6 +658,18 @@ r["intakeInputs"]["manifest"]=r["intakeInputs"]["manifest"].replace("\"dialect\"
 r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace(old,d)
 r["frozen"]["manifest"]=d; r["config"]["unitTag"]["namespace"]="pkg@"+d; r["config"]["unitTag"]["tag"]=os.environ["T23"]' g32.json \
   "another edition of C than its manifest's dialect selects" "a frozen record of a C23 manifest"
+# An AArch64 manifest (canonical, with the pinned record, the frozen
+# member, the namespace and the tag made to match it) beside the x86-64
+# AST: the replayed intake's target check refuses it, the manifest's
+# target being checked, not only the program's.
+da=$(py 'import json,sys,hashlib; r=json.load(open(sys.argv[1])); print(hashlib.sha256(r["intakeInputs"]["manifest"].replace("\"target\":\"x86_64-linux\"","\"target\":\"aarch64-linux\"").encode()).hexdigest())' a.o.vcc.json)
+t64=$("$fx" --tag "pkg@$da" src m.c)
+export DA=$da TA=$t64; gate 'import os
+d=os.environ["DA"]; old=r["frozen"]["manifest"]
+r["intakeInputs"]["manifest"]=r["intakeInputs"]["manifest"].replace("\"target\":\"x86_64-linux\"","\"target\":\"aarch64-linux\"")
+r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace(old,d)
+r["frozen"]["manifest"]=d; r["config"]["unitTag"]["namespace"]="pkg@"+d; r["config"]["unitTag"]["tag"]=os.environ["TA"]' g34.json \
+  "the program and the manifest must be for the target" "a frozen record of an AArch64 manifest beside an x86-64 AST"
 gate 'del r["config"]["codegen"]["pic"]' g31.json "no member 'config.codegen.pic'" "a frozen record without its PIC level"
 [ "$(member a.o.vcc.json config.codegen.pic)" = 0 ] && pass "record: a frozen record's PIC level is 0" || fail "record: frozen PIC level"
 # The digest's length and its characters, each alone.
