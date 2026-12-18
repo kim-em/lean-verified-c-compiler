@@ -130,7 +130,8 @@ before binding and the continuation after it. For such a
 call, with no progress premise, every finite prefix of the image's trace
 up to the first matched contract violation by the environment
 (`envBad`), if there is one, is matched by a source prefix that has no
-undefined behaviour, as `SafeAt` states. After that violation the
+undefined behaviour (in `SafeAt`'s form, but given by the call-local
+theorem from this invocation's witness, below). After that violation the
 source stops (`.envWrong`), and nothing is promised. Under the environment-progress premise, the image
 also does one of four things:
 - returns as specified;
@@ -150,8 +151,8 @@ admission but not counted as the invocation's. The trace ends at the
 `retOut` of that dynamic frame, or at the process end. Nested
 callbacks, including those into the same symbol, are inside it;
 - or, with only a prefix guarantee (the target trace up to the event is
-  matched by a source prefix that has no undefined behaviour, as
-  `SafeAt` states):
+  matched by a source prefix that has no undefined behaviour, in
+  `SafeAt`'s form, from the call-local theorem):
 - ends in a witnessed stack-exhaustion fault (*Finite stack*). A
   stack-bound certificate discharges it only together with an entry
   headroom premise: a foreign caller may enter at any ABI-aligned stack
@@ -621,7 +622,12 @@ revision for all three, as `docs/LVCC-COMPILE.md` (*What a consumer
 trusts at `lvcc-compile`*) already requires. The comparison of ASTs,
 target and profile cannot establish it, since one AST can mean
 different things under two revisions of the semantics, and nor can the
-record's executable digest. So it is a premise of the consumer's gate.
+record's executable digest. The same revision is not enough by itself:
+the definitions must be the same effective ones, including the resolved
+dependency revisions (Kraken and the others `lake-manifest.json` pins),
+which a downstream workspace could override. So the premise is
+agreement of the consumer's resolved pins with the record's `pins`
+(`Driver.Pins`), and it is a premise of the consumer's gate.
 
 **Theorem options and driver settings.** The identity compares
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
