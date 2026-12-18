@@ -619,7 +619,7 @@ callee's read does not join. -/
 def blkA7 : Block :=
   { size := 12, align := 16, contents := fun i => if i = 0 then .int 7 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
-def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
 def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
 def kBody : Cont := .endBlock [0] .stop
@@ -789,7 +789,7 @@ def blkB : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
     died := none, volatile := [] }
 /-- `n` holds 2; the bound is not set yet on this pass. -/
-def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- The bound after the store of 2. -/
 def mNB : Mem := (mN.commit (.blk 1 0) true).update 1 (Mem.setBytes blkB 0 ((bytesOfInt 8 2).map .int))
 
@@ -928,7 +928,7 @@ def blkB3 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 3 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
 /-- `n` holds 1; the bound holds 3. -/
-def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def soE : Ast.Expr := .mk (.vlaSizeof vlaTy szE) ulongTy .rvalue default
 def soOp (k : RExpr) : RExpr := .op (.vlaSizeof vlaTy szE) ulongTy [k]
@@ -1028,7 +1028,7 @@ theorem compound_early_past_vla :
     RExpr.earlyOk true (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.val (.int 0) [], .val (.int 0) [], .src sizeE]) = true ∧
     exprEarlyOk true (.mk (.vmPtrAdd ptrE idxE builtinSz false) intTy .rvalue default) = false ∧
     RExpr.earlyOk true (.op (.vmPtrAdd ptrE idxE builtinSz false) intTy [.val (.int 0) [], .val (.int 0) []]) = false :=
-  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp)
       (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -1394,8 +1394,8 @@ caller's evaluated lengths (`snapLens`): the rule's layout premise is
 stated here with it, so a rule that recorded the types as written would
 not typecheck against this restatement (`vla_snap_lens` gives the
 recorded type, `int (*)[3]` for `&a` with `int a[m]`, `m == 3`). -/
-theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz}
-    (h0 : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e') (h1 : valsOf kids = some (.ptr p :: vs, fps)) (h2 : NoConflict fps) (h3 : m.norm p = .blk b 0) (h4 : m.blocks b = some blk) (h5 : blk.alive) (h6 : blk.kind = .function (some u) sym) (h7 : L.funDefIn u sym = some (d, body)) (h8 : d.type.variadic = true) (h9 : (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)) (h10 : L.CompatTy u a.unit (.function d.type) (.function fty)) (h11 : ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz}
+    (h0 : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e') (h1 : valsOf kids = some (.ptr p :: vs, fps)) (h2 : NoConflict fps) (h3 : m.norm p = .blk b 0) (h4 : m.blocks b = some blk) (h5 : blk.alive) (h6 : blk.kind = .function (some u) sym) (h7 : L.funDefIn u sym = some (d, body)) (h8 : d.type.variadic = true) (h9 : (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)) (h10 : L.CompatTy u a.unit (.function d.type) (.function fty)) (h11 : ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty.nonAtomic)) vs) (h12 : (∀ v ∈ vs, Passable m v)) (h13 : BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) (h14 : vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o)) (h15 : vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) =

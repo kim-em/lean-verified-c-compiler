@@ -30,7 +30,7 @@ first slice (`SInv`), from which `C.progress` follows:
 * **activations** (`ActOK`): every bound local's block exists, with the
   size of the local's type; the activation runs a definition of its unit
   (`defn`), and distinct locals have distinct blocks (`inj`);
-* **memory** (`CStep.MInv`) and **scopes** (`ScopesOK`): the blocks the
+* **memory** (`C.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
 
 The parts with typing facts take the flag `fl` of the units' typing
@@ -67,7 +67,7 @@ complex type, or a floating one of no ABI format; whose rules are
 `__builtin_trap()` (`Step.trap`). -/
 def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T n ty ∨
-    (∃ f args fty, n = .call f args fty ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
+    (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 

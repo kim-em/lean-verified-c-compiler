@@ -279,13 +279,13 @@ def gTy : FunType := .mk dblTy [dblTy] false true
 
 /-- The call `g(1.0)`. -/
 def gCall : Ast.Expr :=
-  .mk (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy) dblTy .rvalue pos0
+  .mk (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy .rvalue pos0
 
 /-- **A call passing and returning a `double`** has the expression facts
 of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
-  refine .node rfl (.inr (.inl ⟨_, _, _, rfl, ?_, ?_, rfl⟩)) ?_ (fun e h => by cases h)
+  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl⟩)) ?_ (fun e h => by cases h)
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
   · intro e he
@@ -299,9 +299,9 @@ example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
 with the facts (`GR.op`). -/
 example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
-      (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy) dblTy
+      (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
-  refine .op (.inr (.inl ⟨_, _, _, rfl, ?_, ?_, rfl⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
+  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
   · intro x hx c hc; simp only [Array.toList, List.mem_singleton] at hx; subst hx; cases hc
   · intro k hk; simp only [List.mem_cons, List.mem_singleton] at hk

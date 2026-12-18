@@ -770,6 +770,14 @@ structure Intake where
   built-in one), which does not report them. -/
   reads : Option (List String) := none
 
+/-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
+as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
+own headers, and its disk guard (`Env.onDiskIO`, lean-c-frontend#243) keeps
+every other spelling of their directory (a symbolic link, `./`, `..`) off
+the disk. -/
+def intakeCppHost (env : Env) : InternalCpp.Host IO.RealWorld :=
+  InternalCpp.ioHost env.lookup none (onDisk := env.onDiskIO)
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
 the elaborated program, the system files, the pruned unit and the files
@@ -826,7 +834,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         -- for exact columns, `Driver.PlacementAttr`), with the host's
         -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
-        let base := InternalCpp.ioHost env.lookup none
+        -- With the frontend's disk guard (`intakeCppHost`).
+        let base := intakeCppHost env
         let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
           let host : InternalCpp.Host IO.RealWorld :=
             { base with

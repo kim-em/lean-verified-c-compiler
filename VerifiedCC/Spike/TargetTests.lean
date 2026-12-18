@@ -178,6 +178,9 @@ complementing the machine-level checks of `CodegenProof/Guard.lean`.
   instruction round onto an external's stub, where `Boundary.stub`, which
   sees only the first group of directives at an address, cannot see it,
   is not loaded (`Loaded.extent`; twenty-fourth review);
+* `edge_extent_inclusive`, `edge_loaded`, `edge_not_loaded` (#490's
+  second and third reviews): an executable ending exactly at `2 ^ 47`
+  is loaded (with nothing mapped), and one ending a byte past it is not;
 * `missJcc_not_loaded`: an image whose `jz` targets a label it does not
   have, fetchable and with its boundary holding, is not loaded
   (`Loaded.labels`; twenty-fifth review);
@@ -2255,6 +2258,48 @@ theorem wrapStub_env : wrapStubImage.addr "env" = none := by
 theorem wrapStub_at : wrapStubImage.exe.directivesAtAddress (Int64.ofNat 0x1000) =
     [{ directive := .label "g", size := 0 }, { directive := .byteArray ⟨#[0xCC]⟩, size := 1 }] := by
   simp [wrapStubImage, Kraken.Executable.directivesAtAddress, Kraken.Executable.withAddresses, bigNop, nop1]
+
+/-- An executable of one data directive of `n` bytes from `2 ^ 47 - 1`
+(no code; #490's second review): with `n = 1` its extent ends exactly at
+`2 ^ 47`, which `Loaded.extent` allows; with `n = 2` it ends past it,
+and the image is not loaded. -/
+def edgeImage (n : Nat) : Image where
+  exe := ⟨Int64.ofNat (2 ^ 47 - 1), [{ directive := .byteArray ⟨Array.replicate n 0⟩, size := n }], fun _ => none⟩
+  extArity := fun _ => none
+  exported := fun _ => False
+  envRet := "env"
+  codeLo := 0
+  codeHi := 0
+  guardLo := 0x10000
+  stackLo := 0x11000
+  top := 0x11000
+
+theorem edge_extent_inclusive :
+    (edgeImage 1).exe.startAddr.toBitVec.toNat + ((edgeImage 1).exe.program.map (·.size)).sum = 2 ^ 47 := by
+  decide
+
+theorem edge_labels (n : Nat) (l : Label) : (edgeImage n).addr l = none := by
+  unfold Image.addr Kraken.Executable.labels
+  simp [edgeImage, Kraken.Executable.withAddresses, Kraken.Directive.isLabel]
+
+/-- The inclusive end, through `Loaded` (#490's third review): with
+nothing mapped, `edgeImage 1`, whose one byte is the last below `2 ^ 47`,
+is loaded, so `Loaded.extent` admits an executable ending exactly at
+`2 ^ 47`. -/
+theorem edge_loaded (s : MachineState) (hm : s.data.dmem = ∅) : Loaded (edgeImage 1) s := by
+  have hb : ∀ a, byte s.data.dmem a = none := fun a => by rw [hm]; exact byte_empty a
+  exact ⟨fun a _ _ => hb a, by decide, fun a _ _ => hb a, fun a h1 h2 => by simp [edgeImage] at h1 h2; omega,
+    by decide, hb _, .inl (by decide), by decide,
+    Boundary.of_none (fun _ => rfl) (fun _ h => h) (edge_labels 1 _),
+    by decide,
+    noLabels_resolve (by simp [edgeImage, Directive.usedLabels]),
+    ⟨by decide, by decide, fun a _ => hb a⟩,
+    (fun _ h => by cases h), ⟨rfl, rfl⟩⟩
+
+theorem edge_not_loaded (s : MachineState) : ¬ Loaded (edgeImage 2) s := fun hL => by
+  have h := hL.extent
+  revert h
+  decide
 
 /-- **No directive wraps round the address space** (twenty-fourth
 review). In `wrapStubImage` the NOP after `bigNop` is at `0x1000`, the

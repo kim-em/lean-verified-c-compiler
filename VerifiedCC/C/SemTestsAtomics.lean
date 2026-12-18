@@ -124,7 +124,7 @@ def aMem (x e : Int) (o : Nat := 0) (b0 : Option Block := none) : Mem :=
       else if b = 5 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .int 0 else .undef }
       else none,
-    next := 6, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 6, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al4 {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : blk.align = 4) :
     Mem.Aligned m (.blk b 0) 4 :=
@@ -852,7 +852,7 @@ def pMem : Mem :=
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else if b = 4 then some (blk0 4 4 (.object true) .unit (some 0x110) true)
       else none,
-    next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `atomic_compare_exchange_strong(&x, &e, a)` in `pMem`: `x` and `e`
 have the same address and different provenance, so they compare the same
@@ -909,7 +909,7 @@ def iMem : Mem :=
       else if b = 1 then some (ptrCellTo 3 0)
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map .int) m
   | [] => .nil
@@ -1062,7 +1062,7 @@ def bMem : Mem :=
       if b = 0 then some (blk0 1 1 (.object true) .unit none false (.int 0))
       else if b = 1 then some (blk0 1 1 (.object true) .unit none false (.int 2))
       else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al1 {m : Mem} {b : BlockId} : Mem.Aligned m (.blk b 0) 1 := by
   simp [Mem.Aligned, Nat.mod_one]
@@ -1675,8 +1675,9 @@ theorem atomic_vol_store_not_silent (E : EnvSpec) (log : List Event) (k : Cont) 
         · cases h
   | call _ hc => cases hc
 
-/-- `Step.atomicVol` makes the event and records it for the pending
-external call, as `Step.vol` does. -/
+/-- `Step.atomicVol` makes the event and records it for the nearest
+pending frame (`recordEv`: an external call or an `asm` block; here an
+external call), as `Step.vol` does. -/
 theorem step_atomicVol (E : EnvSpec) (log : List Event) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     Step SemTestsVolatile.L E log
@@ -2180,7 +2181,7 @@ def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) g
 
 def gFn : Block := blk0 1 1 (.function (some 0) "g") .unit none false
 
-def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mG_small : Small mG := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -2189,7 +2190,7 @@ theorem mG_small : Small mG := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy
+def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy false
 
 theorem call_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ a' m' bs, Step LG E log (.expr (.op callG intTy [.val (.ptr (.blk 2 0)) [], .val (.int 1) []]) c k actG stk mG)
@@ -2229,7 +2230,7 @@ theorem mLd_small : Small mLd := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-def callLd : ExprNode := .call (ex (.var (.global "h"))) #[.mk (.intConst 0) SemTestsFloat.ldQT .rvalue default] ldFTy
+def callLd : ExprNode := .call (ex (.var (.global "h"))) #[.mk (.intConst 0) SemTestsFloat.ldQT .rvalue default] ldFTy false
 
 /-- **An `_Atomic long double` parameter on `x86_64_linux_ldbl64`,
 between units:** `int h(_Atomic long double x)` called as `h(0.0L)` is
@@ -2298,7 +2299,7 @@ violation (`EnvViolation`); a 64-bit argument does not have the shape
 not even a violation. -/
 def gShared : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
 
-def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `SemTestsR1.Small`, but a block may be revealed at the placement
 `small_consistent` uses (`16 * (b + 1)`). -/
@@ -2588,7 +2589,7 @@ def fdVA : FunctionDecl := { SemTestsVarargs.fdV with type := fVA, body := some 
 def unitAV : Program := { SemTestsVarargs.unitV with functions := #[fdVA] }
 def LAV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAV] }
 def callAF (a : Ast.Expr) : ExprNode :=
-  .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA
+  .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA false
 
 def mAN : Mem :=
   ((SemTestsVarargs.mF.alloc 4 4 [] (localKind aIntTy)).1.commit (.blk 1 0) true).update 1

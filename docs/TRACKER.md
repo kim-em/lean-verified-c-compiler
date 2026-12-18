@@ -325,7 +325,7 @@ tracker compiles some packages:
 | `quake` | `[quake]` | WinQuake with its null drivers, compiled with `-fcommon` and linked, not run (there is no game data, so it would stop at startup). Its headers make tentative definitions (C17 6.9.2) of variables in several units, more than the one external definition C17 6.9p5 allows, so it links only with `-fcommon`, which merges them as common symbols (the extension of C17 J.5.11): gcc and clang get it, and lean-cc's refusal of it (by design, `docs/DRIVER.md`) is the row's blocker, the `common` unblocker. The driver's refusal of an option (`lean-cc: '-fcommon' is not supported: ...`) as a unit's last line counts as a refusal, with the code `driver.option`, when it names one of the unit's arguments as written; a row of `programs.toml` therefore gives each option in the spelling lean-cc quotes (joined, `-DN`, `--sysroot=V`, `-Wp,X`), and the collector refuses an alias or an option with a separate operand, which the driver rewrites before quoting (`collect.py`, `REWRITTEN_OPTIONS`). The row also goes beyond C17's portable hosted programs apart from `-fcommon`: `WinQuake/sys_null.c` defines `void main (int argc, char **argv)`, which is not one of the forms of C17 5.1.2.2.1p1, only possibly "some other implementation-defined manner", which gcc and clang do not document it as; they accept it in the GNU C17 mode the row is built in (as an extension, which a strict, pedantic build diagnoses), and the row is linked, not run. Its startup would also go beyond C17 before it looked for game data: `COM_Init` (`WinQuake/common.c`) tests the byte order by reading a declared `byte swaptest[2]` through a `short` lvalue (`*(short *)swaptest`), which C17 6.5p7 leaves undefined, and the conversion assumes the array is suitably aligned for `short` (6.3.2.3p7); the row does not run, so this is not exercised |
 | `glibc-libm` | `[glibc-libm]` | glibc's double-precision floor, ceil, trunc, round, rint, fabs and copysign, with stand-ins for two of glibc's internal headers and a driver that prints every result's bits. The row is for an x86-64 glibc host: its `double` is IEEE 754 binary64 (C17 Annex F, which C17 does not require) with the size and byte order of `uint64_t` (both are 8 bytes: the driver's `bits` copies `sizeof (uint64_t)` bytes out of a `double` and its `from_bits` `sizeof (double)` bytes out of a `uint64_t`, and the stand-in `math_private.h` copies 8 each way; with a larger `double`, `from_bits` would read past the `uint64_t` and the other copies would see part of the `double`, and on another layout the bit patterns would not encode the values the driver names), and its `<math.h>` is glibc's, which declares the `__floor`, `__rint` and like entry points the driver calls. `rint` is checked in the default floating-point environment only (round to nearest; nothing changes the rounding mode), and the inputs include signed zeros, subnormals, the infinities and a quiet NaN, for `copysign` too |
 | `sqlite3-shell` | `[sqlite]` | the sqlite3 shell (`shell.c` with `sqlite3.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`), run as `sqlite3 -noinit :memory:` (no startup file) reading `scripts/tracker/packages/sqlite3-shell.sql` |
-| `linux-lib` | `[linux-lib]` | Linux's `lib/sort.c`, `lib/list_sort.c`, `lib/crc32.c` and `lib/zlib_inflate/`, freestanding of the kernel, with stand-ins for the kernel headers they include and a driver, compiled with `-fno-strict-aliasing` as the kernel is (`inffast.c` copies within its byte output buffer through `unsigned short` lvalues; `crc32.c`'s word loads read the driver's CRC inputs, byte views of declared `u32` arrays, through `u32` lvalues, which C17 6.5p7 allows). The row goes beyond C17 where the kernel's code assumes its targets allow it: `inffast.c` converts an odd address to `unsigned short *` (undefined by C17 6.3.2.3p7) before taking its bytewise path, and `crc32.c`'s tail loop converts a pointer to the next `u32` to `u8 *`, steps one byte back from it (`(u8 *)(b + 1) - 1`) and then walks forward through up to seven tail bytes (this build's 64-bit table loop, `CRC_LE_BITS` 64, takes eight bytes a step, so the driver's aligned 10,007-byte input leaves seven), past the bytes of the `u32` the pointer came from. That is undefined only on the narrow reading of C17 6.3.2.3p7 and 6.5.6p8 that bounds a converted element pointer by that element; this repository's semantics bounds it by the whole object (`docs/C-SEMANTICS.md`, `char_view_whole_array`), and every such address is inside the driver's declared `u32` array, so the tail is defined there (the driver's guard words keep the `u32` pointers in bounds too). On both sides of that copy, `inffast.c` advances an `unsigned short *` over a byte buffer, here a byte view of the driver's `u32` array: the destination (`*sout++`) and, in the bytewise-read branch this build takes, the source (`get_unaligned16(sfrom++)`, whose loads inside the helper are bytewise but whose increment is the caller's). Even aligned, neither pointer steps through an array of `unsigned short`, as C17 6.5.6p8 requires, and `-fno-strict-aliasing` does not change that. Both inflate streams use dynamic Huffman blocks, so `inftrees.c` also takes its `LENS` branch, which subtracts 257 from pointers to the starts of its `lbase` and `lext` arrays (`base -= 257`), before them, which C17 6.5.6p8 leaves undefined even though the later indexing returns into the arrays; `-fno-strict-aliasing` does not address that either. `lib/sort.c` also uses two GNU C extensions, which gcc and clang accept in GNU C17 mode: `sort_r` does arithmetic on `void *` (outside C17 6.5.6p2), and the `void` function `sort` returns `sort_r(...)`, a `void` expression (outside 6.8.6.4p1; lean-c-frontend refuses it, the `return-void-expr` unblocker, which is not a gap in strict C17 support). It also tells its three built-in swaps (0 to 2) and its wrapper of the caller's swap callback (3) apart by function-pointer sentinels made from those integers: `(swap_r_func_t)0` is a null pointer (C17 6.3.2.3p3), but the casts of 1, 2 and 3 are conversions 6.3.2.3p5 leaves implementation-defined; its 64-bit swap reads the elements through `u64` lvalues, which is why the driver's 8-byte keys are `u64`. The reference, gcc's x86-64 build, is checked by the driver itself (known CRC values, the inflated length and CRC, the chunked inflate's cursors and its consumption of the whole stream, the sort orders, and the sorted list's links, each followed only once it is known to be the head or an original node, and each original node once, by its address, with its own key), which exits 1 if a check fails; its checksums of sorted data are fingerprints, which most corruptions change, not proofs; `crc32table.h` is generated by the kernel's own `gen_crc32table.c`, built by the host gcc. The stand-in headers are for a little-endian host (x86-64): `cpu_to_le32` and `le32_to_cpu` are the identity, so the known CRC values hold only there |
+| `linux-lib` | `[linux-lib]` | Linux's `lib/sort.c`, `lib/list_sort.c`, `lib/crc32.c` and `lib/zlib_inflate/`, freestanding of the kernel, with stand-ins for the kernel headers they include and a driver, compiled with `-fno-strict-aliasing` as the kernel is (`inffast.c` copies within its byte output buffer through `unsigned short` lvalues; `crc32.c`'s word loads read the driver's CRC inputs, byte views of declared `u32` arrays, through `u32` lvalues, which C17 6.5p7 allows). The row goes beyond C17 where the kernel's code assumes its targets allow it: `inffast.c` converts an odd address to `unsigned short *` (undefined by C17 6.3.2.3p7) before taking its bytewise path, and `crc32.c`'s tail loop converts a pointer to the next `u32` to `u8 *`, steps one byte back from it (`(u8 *)(b + 1) - 1`) and then walks forward through up to seven tail bytes (this build's 64-bit table loop, `CRC_LE_BITS` 64, takes eight bytes a step, so the driver's aligned 10,007-byte input leaves seven), past the bytes of the `u32` the pointer came from. That is undefined only on the narrow reading of C17 6.3.2.3p7 and 6.5.6p8 that bounds a converted element pointer by that element; this repository's semantics bounds it by the whole object (`docs/C-SEMANTICS.md`, `char_view_whole_array`), and every such address is inside the driver's declared `u32` array, so the tail is defined there (the driver's guard words keep the `u32` pointers in bounds too). On both sides of that copy, `inffast.c` advances an `unsigned short *` over a byte buffer, here a byte view of the driver's `u32` array: the destination (`*sout++`) and, in the bytewise-read branch this build takes, the source (`get_unaligned16(sfrom++)`, whose loads inside the helper are bytewise but whose increment is the caller's). Even aligned, neither pointer steps through an array of `unsigned short`, as C17 6.5.6p8 requires, and `-fno-strict-aliasing` does not change that. Both inflate streams use dynamic Huffman blocks, so `inftrees.c` also takes its `LENS` branch, which subtracts 257 from pointers to the starts of its `lbase` and `lext` arrays (`base -= 257`), before them, which C17 6.5.6p8 leaves undefined even though the later indexing returns into the arrays; `-fno-strict-aliasing` does not address that either. `lib/sort.c` also uses two GNU C extensions, which gcc and clang accept in GNU C17 mode: `sort_r` does arithmetic on `void *` (outside C17 6.5.6p2), and the `void` function `sort` returns `sort_r(...)`, a `void` expression (outside 6.8.6.4p1; since lean-c-frontend f8a2f9da the frontend elaborates it in GNU C17 mode to the call then `return;`, lean-c-frontend#231, and refuses it only in an ISO mode, `stmt.return-value`, which is not a gap in strict C17 support). It also tells its three built-in swaps (0 to 2) and its wrapper of the caller's swap callback (3) apart by function-pointer sentinels made from those integers: `(swap_r_func_t)0` is a null pointer (C17 6.3.2.3p3), but the casts of 1, 2 and 3 are conversions 6.3.2.3p5 leaves implementation-defined; its 64-bit swap reads the elements through `u64` lvalues, which is why the driver's 8-byte keys are `u64`. The reference, gcc's x86-64 build, is checked by the driver itself (known CRC values, the inflated length and CRC, the chunked inflate's cursors and its consumption of the whole stream, the sort orders, and the sorted list's links, each followed only once it is known to be the head or an original node, and each original node once, by its address, with its own key), which exits 1 if a check fails; its checksums of sorted data are fingerprints, which most corruptions change, not proofs; `crc32table.h` is generated by the kernel's own `gen_crc32table.c`, built by the host gcc. The stand-in headers are for a little-endian host (x86-64): `cpu_to_le32` and `le32_to_cpu` are the identity, so the known CRC values hold only there |
 | `lean-binarytrees`, `lean-deriv`, `lean-rbmap` | `[lean4-compile-bench]` | C emitted by `lean -c` (the toolchain `lean-toolchain` names) from three programs of lean4's `tests/compile_bench`, compiled against that toolchain's `lean.h` and linked with its runtime |
 
 Each is a `tests/MANIFEST` record, pinned to a revision, fetched by
@@ -404,7 +404,8 @@ it has no diagnostic, so its count is 0 and the programs it lists are
 what it records); with quoted identifiers masked (`function '…' is
 variadic`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
-and `__builtin_floorl`, which goes to `frontend`) are separate rows.
+and `__builtin_floorl` in the frontend's `unsupported.builtin` of earlier
+pins, where the second goes to `frontend`) are separate rows.
 `tests/tracker_test.py` checks that every intake code in the Lean sources
 has a catch-all rule, so a new code fails the tests until it is mapped.
 The frontend's own refusals that the programs hit have unblockers of
@@ -413,9 +414,73 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `unsupported.label-address`), `flexible-init`
 (`unsupported.flexible-init`), `math-builtins` (`unsupported.builtin` for
 `__builtin_floor`, `__builtin_ceil` and `__builtin_copysign`) and
-`return-void-expr` (`stmt.return-value`, any return with an expression
-in a `void` function; the intake's `slice.return-void` refuses the GNU C
-extension, a `void` expression, once the frontend admits it). A lean-c-frontend diagnostic that no more
+`return-void-expr` (`stmt.return-value`). Since lean-c-frontend
+`f8a2f9da` (#526), three of them are no longer blocked by the frontend:
+- `math-builtins`: `copysign`, the roundings to an integral value and
+  Clang's elementwise minimum and maximum are now nodes. Such a node in
+  the AST of a definition the driver keeps (pruning drops an unused one,
+  a system header's unused `static inline` function for one) is refused
+  by the intake (`slice.builtin`) when its walk reaches the node, until
+  lvcc's semantics has rules for them (#536). A refused parent can stop the
+  walk: `return 1.0 + __builtin_floor(x);` in a `double` function gets
+  `slice.type` on the addition and no `slice.builtin`. What decides is
+  the AST, not evaluation at run time: `0 && __builtin_floor(1.25)` is
+  refused although its right operand is never evaluated (C17 6.5.13p4),
+  while an ordinary `sizeof __builtin_floor(1.25)` is not, as elaboration
+  removes its operand (6.5.3.4p2). An evaluated call recognised as a builtin
+  in an ordinary static initialiser, such as `double x = __builtin_floor(1.25);`, is
+  the frontend's `init.not-constant` before the intake, under `frontend`. Their
+  `slice.builtin` messages go to the same unblocker. The
+  elementwise ones are nodes only with the frontend's
+  `Options.elementwiseBuiltins`, which the driver does not set: through
+  `lean-cc` a direct call `__builtin_elementwise_minimum(x, y)` with no
+  visible declaration still gets
+  the frontend's `unsupported.builtin` and goes to `frontend`, and #536
+  covers it once the option is on.
+- `flexible-init`: GCC's static initialiser of a flexible array member now
+  elaborates, and the intake refuses one that gives at least one element
+  (`slice.init`, `GlobalInit.flexCount ≠ 0`, also for elements of no bytes;
+  the structure type is refused on its own under `slice.type`; empty
+  braces, as in `{1, {}}`, with no earlier initialiser of the member, give
+  `flexCount` 0 and so no flexible-member `slice.init`, whatever other refusals the unit gets)
+  until lvcc's semantics models its extent (#537). The frontend still
+  refuses the other forms. `unsupported.flexible-init`, which goes to
+  `flexible-init`, is for forms such as a nested member or a file-scope
+  compound literal. `init.flexible-nonstatic`, for an automatic object's
+  braced form (`struct S s = {1, {2}};` in a function) or a compound
+  literal in a function, and
+  `init.flexible-member`, for the static form outside a context where
+  GNU extensions are allowed (an `__extension__` declaration reaches the
+  slice), go to `frontend`. Under `-std=c17`, a nonempty static form in
+  a system header, outside an `__extension__` declaration (which keeps
+  its region in the second elaboration and reaches the slice), passes the
+  first elaboration. The driver's overflow pass, which elaborates again with no system
+  headers (`Driver/Overflow.lean`), refuses it before the intake: a
+  `driver.refusal` under `driver`, quoting `[init.flexible-member]` when
+  that is the second pass's first new error and it finds no overflow.
+- `return-void-expr`: where GNU extensions are allowed (a GNU dialect, an
+  `__extension__` region, a system header), the frontend elaborates
+  returning a `void` expression to `e; return;` (lean-c-frontend#231).
+  The lowered form bypasses the intake's defensive `slice.return-void`,
+  and its expression is checked as any other (`return
+  (void)__builtin_fabs(1.0);` still gets `slice.expr`). In GNU C17,
+  lean-cc accepts such a unit (tests/intake/accept/return-void-expr.c,
+  which tests/run.sh also checks under `-std=c17`, where it is refused).
+  `stmt.return-value` refuses what C17 6.8.6.4p1 forbids outside those
+  contexts (an ISO dialect, or a non-`void` value). One known gap: under
+  `-std=c17`, the driver's overflow pass elaborates again with no system
+  headers (`Driver/Overflow.lean`), so a system header's GNU void return
+  can be refused there before the intake. The driver's refusal quotes
+  `[stmt.return-value]` inside its own message, which the tracker records
+  as `driver.refusal`, under `driver`. A user source's `return g();`
+  under `-std=c17` gets the frontend's own `stmt.return-value`, under
+  `return-void-expr`.
+
+The unblocker definitions and the classification rules stay configured.
+The page shows an unblocker's row only while a collected program has that
+blocker.
+
+A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
 `atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).

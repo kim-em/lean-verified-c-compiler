@@ -461,10 +461,10 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | alignofType => simp [C.kidsOf] at hk
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
 
-theorem nodeOK_slice {T : Target} {n ty} (h : NodeOK T n ty) (hn : ∀ f args fty, n ≠ .call f args fty)
+theorem nodeOK_slice {T : Target} {n ty} (h : NodeOK T n ty) (hn : ∀ f args fty gen, n ≠ .call f args fty gen)
     (ht : ∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe) :
     C.NodeInSlice T n ty :=
-  h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, he, _⟩ => hn f args fty he) fun ⟨nm, fe, he⟩ => ht nm fe he
+  h.resolve_right fun h' => h'.elim (fun ⟨f, args, fty, g, he, _⟩ => hn f args fty g he) fun ⟨nm, fe, he⟩ => ht nm fe he
 
 theorem gr_op {n ty kids} (h : GR L a (.op n ty kids)) :
     NodeOK L.target n ty ∧ (∀ e ∈ seqRest n, GE L a e) ∧ ∀ k ∈ kids, GR L a k := by
@@ -612,42 +612,42 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .arrayDecay (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .arrayDecay e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_arrayDecay (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_arrayDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowLAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .funDecay (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .functionDecay e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_funDecay (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_funDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowLAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .addrOf (e := e) h, hc, hg, ht => by
     have hk : C.kidsOf (.addrOf e) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_addrOf (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_addrOf (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowLAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .toVoid (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .toVoid e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_toVoid (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_toVoid (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .nullPtr (e := e) (cf := cf) (fe := fe) h hr, hc, hg, ht => by
     have hk : C.kidsOf (.conv .nullToPointer e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_nullPtr (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_nullPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))) hr)
   | _, _, _, _, _, _, .nullKeep (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .nullToPointer e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_nullKeep (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_nullKeep (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .ptrPtr (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .pointerToPointer e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cu hk (cu_ptrPtr (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cu hk (cu_ptrPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .convPtr (k := ck) (e := e) (cf := cf) (fe := fe) hck h hs, hc, hg, ht => by
     have hk : C.kidsOf (.conv ck e cf fe) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    have hn' := nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hn' := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
     exact unfold_cu hk (cu_castPtr hn' (ptr_of_styOf hs) (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
@@ -694,7 +694,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
     · exact .inl ⟨_, _, .single (RStep.red C.Red.sizeofType), hvr⟩
     · have hk : C.kidsOf (.conv k (.mk (.intConst v) ity ic il) cf fe) = some [.mk (.intConst v) ity ic il] := rfl
       obtain ⟨hn, -, -⟩ := ge_node hg hk
-      refine unfold_cu hk (CU.node1 (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+      refine unfold_cu hk (CU.node1 (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
         (.inl ⟨_, _, .single (RStep.red C.Red.intConst), hvr⟩) fun w fp r' m' hw hr => ?_)
       obtain rfl : w = .int v := Option.some.inj (hw.1.symm.trans hvr.1)
       obtain ⟨t, qs, wr, rfl, -, hct⟩ := slice_ty hsl
@@ -753,7 +753,7 @@ theorem LowLAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .deref (e := e) (sb := sb) h, hc, hg, ht => by
     have hk : C.kidsOf (.deref e sb) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
-    exact unfold_cul hk (cu_deref (nodeOK_slice hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h))
+    exact unfold_cul hk (cu_deref (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
       (LowRAt.catchUp hA h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
@@ -767,7 +767,7 @@ section
 variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem}
 
 theorem kid1 {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y fl (.op n ty [k])) :
-    ((∀ f args fty, n ≠ .call f args fty) → (∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe) → C.NodeInSlice L.target n ty) ∧ GR L a k ∧
+    ((∀ f args fty gen, n ≠ .call f args fty gen) → (∀ nm fe, n ≠ .builtin .trap ⟨[]⟩ nm fe) → C.NodeInSlice L.target n ty) ∧ GR L a k ∧
       TRAt Y fl k :=
   ⟨fun hn htr => nodeOK_slice (gr_op hg).1 hn htr, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
 
@@ -780,28 +780,28 @@ theorem MRAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .trap, hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .arrayDecay h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_arrayDecay (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
+    exact cu_arrayDecay (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .funDecay h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_funDecay (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
+    exact cu_funDecay (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .addrOf h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_addrOf (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
+    exact cu_addrOf (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .toVoid h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_toVoid (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
+    exact cu_toVoid (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .nullPtr h hr, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_nullPtr (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht') hr
+    exact cu_nullPtr (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht') hr
   | _, _, _, _, _, _, .nullKeep h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_nullKeep (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
+    exact cu_nullKeep (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .ptrPtr h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_ptrPtr (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
+    exact cu_ptrPtr (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .convPtr hck h hs, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    have hn' := hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hn' := hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
     exact cu_castPtr hn' (ptr_of_styOf hs) (MRAt.catchUp hA h hc hg' ht')
@@ -848,7 +848,7 @@ theorem MLAt.catchUp (hA : AtomR X G L a) :
   | _, _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
   | _, _, _, _, _, _, .deref h, hc, hg, ht => by
     obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_deref (hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
+    exact cu_deref (hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA h hc hg' ht')
   | _, _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
 

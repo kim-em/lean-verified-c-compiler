@@ -60,7 +60,7 @@ already have a home and stay there.
 | dialect decisions of the profile: contraction (6.5p8) and loop termination (6.8.5p6) are C17 latitude; effective types (6.5p7) and signed overflow (6.5p5) are relaxations of undefined behaviour that GCC makes selectable by flags; ignoring `restrict` (6.7.3.1) is lvcc's own dialect decision, which no GCC flag selects; and now the edition | 6.5p8, 6.8.5p6; dialect: 6.5p5, 6.5p7, 6.7.3.1 | the per-unit `C.Profile` (decision 51; `Profile.std` added by decision 70(b)) |
 | undefined behaviour | 3.4.3 | the rules (`RedUB`, `Step.*UB`), each citing its clause; edition-gated UB reads `std` (section 4) |
 | the environment's results (library calls, the top-level caller) | 7, 5.1.2.2 | `C.EnvSpec` and its contracts; σ filters only the placement-dependent witnesses of a response (section 4) |
-| TS 6010's ambiguous provenance | TS 6010 | `Mem.ambChoice`: TS 6010 resolves it by the first use that tells the candidates apart, not by the implementation |
+| TS 6010's ambiguous provenance | TS 6010 | `Mem.ambChoice`, read through `Mem.choiceOf` (the choice of the identifier's representative, `Mem.ambRep`; `Mem.link` joins identifiers that must pick alike): TS 6010 resolves it by the first use that tells the candidates apart, not by the implementation |
 
 The table holds two rules:
 
