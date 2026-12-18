@@ -363,7 +363,8 @@ for c in "v2.ast.json fa.record.json a/m.json unsupported format version 2" \
 done
 # A destination whose lookup fails other than by its absence (a
 # symbolic link to itself, ELOOP; a directory without search permission,
-# EACCES) is refused before anything runs, not taken as absent: it might
+# EACCES) is refused, after the inputs are read and before the host
+# assembler runs, not taken as absent: it might
 # still be one of the inputs. No gcc runs, no record is written.
 # (The marker is written in the shim's working directory, inherited from
 # the compile's, so no path is expanded in the generated script.)
@@ -378,11 +379,11 @@ for o in lp.o $nacc; do
     -o "$o" -fvcc-ast-record=lp.rec -fPIE > r16.log 2>&1; rc=$?
   chmod 755 noacc
   [ $rc -ne 0 ] && has "its file type cannot be read" < r16.log && [ ! -e lp.rec ] && [ ! -e gcc-ran ] \
-    && pass "refuse: a destination whose lookup fails ($o) is refused before the compile, not taken as absent" \
+    && pass "refuse: a destination whose lookup fails ($o) is refused before the host assembler runs, not taken as absent" \
     || fail "refuse: failed lookup of $o: $(tail -1 r16.log)"
 done
 # A nonregular object destination (/dev/null) is refused by the
-# destination checks before the compile and the host assembler run,
+# destination checks before the host assembler runs,
 # writing no record.
 rm -f nul.rec gcc-ran
 PATH="$PWD/fk-gccmark:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
@@ -402,8 +403,10 @@ PATH="$PWD/fk-stat:$PATH" "$cc" --compile-frozen --ast=sf.ast.json --pinned-reco
   -o sf.o -fvcc-ast-record=sf.rec -fPIE > r14.log 2>&1 && fail "refuse: an input of unknown identity accepted" \
   || { has "device and inode cannot be found" < r14.log && cmp -s sf.ast.json fa.ast.json && pass "refuse: a regular input whose device and inode cannot be found, which is kept" \
        || fail "refuse: unknown identity: $(tail -1 r14.log)"; }
-# ... the same through /dev/fd/3, and through standard input redirected
-# from that open file.
+# An input given as /dev/fd/3, or as standard input redirected from an
+# open file, whose path has been unlinked while the output, its other
+# hard link, remains: its inode is found (the real stat) and is the
+# output's, so it is refused as one of the inputs.
 for how in fd stdin; do
   cp fa.ast.json u2.ast.json; ln -f u2.ast.json u2.o
   if [ $how = fd ]; then

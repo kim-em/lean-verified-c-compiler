@@ -408,8 +408,10 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   that is, removed from the proved unit and from the emitted object (an
   unused `static` helper, say, which the reference scan finds no use of
   in its unit, and which, of internal linkage, no other unit could have
-  resolved, C17 6.2.2p2-3; a definition with external linkage, or one
-  with a retained symbol attribute, stays). That is the classification's
+  resolved, C17 6.2.2p2-3; a representative entry with external
+  linkage, or one with a retained symbol attribute, stays, though a
+  name it shares with a pruned representative goes with that entry:
+  docs/LVCC-COMPILE.md, *The classification*, on shared names). That is the classification's
   only effect: it selects `Slice.prune`'s removals (see
   `Frontend.Slice.prune` for its candidates), and grants no other
   system-header leniency: frontend leniency is applied before the

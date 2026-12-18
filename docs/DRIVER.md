@@ -1593,8 +1593,9 @@ Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
 and the host preprocessor of C and `.S`: `Driver.cppCommon`,
 `Driver.hostCpp`), and the assembly of the user's `.s` and `.S` inputs,
 gets `-march=x86-64 -mtune=generic` first (`hostBaseline`), so that
-their predefined feature macros describe the baseline target whatever
-the host gcc's own default `-march` is. The frontend's own host probe
+the predefined feature macros of the steps that preprocess (not a plain
+`.s`, which has none) describe the baseline target whatever the host
+gcc's own default `-march` is. The frontend's own host probe
 (`gcc -dM -E`, with `Target.ccFlags`) is a separate invocation without
 them, so with a gcc whose default is, say, x86-64-v3 it sees that
 default's feature macros; the frontend's built-in preprocessor derives

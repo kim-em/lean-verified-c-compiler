@@ -433,11 +433,14 @@ AST checks nothing to refuse, or left one as an ordinary call that
 survives the intake (GNU17 `__atomic_load(p, out, order)` with a
 runtime `order`, which the frontend emits as a call of
 `__atomic_load`, no atomic node): such a surviving call is an
-ordinary call of that symbol, a foreign call, under the foreign-call
-contract only, when the symbol resolves to a foreign definition
-(`libatomic`'s; a unit that defines the symbol itself, by an asm label
-say, gets its own definition's internal call), which does not
-supply the C library's requirements (C17 7.17.5.1's for a
+ordinary call of that symbol. Where it resolves to a compiled
+definition (one of the units', by an asm label say) it is an internal
+call; where it resolves to a foreign one (`libatomic`'s) it is a
+foreign call, under the ordinary call, ABI and memory rules (callee
+compatibility, the environment's memory permissions), with the
+environment's contract, `Contract.any` by default, the only source of
+any `libatomic`-specific behaviour, which does not supply the C
+library's requirements (C17 7.17.5.1's for a
 `atomic_is_lock_free` query, say) (docs/C-SEMANTICS.md, on the folded
 builtins; IMAGE-CHECK.md section 5; the theorems are about the AST
 given). The settings are the frozen invocation's flags (above), not
@@ -534,8 +537,9 @@ file's: IMAGE-CHECK.md section 5 states that limitation, which
 per-definition origins (lean-c-frontend#200) remove. A linemarker can
 also change a file's system status without renaming another file: in a
 system header, `# 1 "sys/wrapper.h"` without the flag `3` makes the
-pinned preprocessor treat the rest of the header, and the files it
-then includes beside itself, as user code, while the linemarker leaves
+pinned preprocessor treat the header, and the files it then includes
+beside itself, as user code until another directive (a
+`#pragma GCC system_header`, another marker) changes the status, while the linemarker leaves
 the lookup roles unchanged: the classification still reaches those
 children from the header's system lookup, and, unless its other rules
 make a child user, can prune their unused definitions. One such rule is

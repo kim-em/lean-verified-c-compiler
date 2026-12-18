@@ -54,7 +54,8 @@ of the manifest and the record alone, so it replays exactly
   `#pragma GCC system_header` makes a system header, and the files it
   includes beside itself, stay user (their definitions kept); and,
   conversely, a GNU linemarker without the flag `3` in a system header,
-  which makes the pinned preprocessor treat the rest of it as user code,
+  which makes the pinned preprocessor treat it as user code until
+  another directive changes the status,
   leaves its lookup role, and so the roles of the files it then includes
   beside itself, unchanged: the other rules here (a conflicting role, the
   identity vetoes) still decide whether those files are system, and one
