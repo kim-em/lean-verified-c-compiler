@@ -225,9 +225,11 @@ else has "memset would be hidden (by -fvisibility=hidden or a visibility attribu
 # be hidden under a library or reserved name (ImageCheck.libraryName),
 # a definition hidden by -fvisibility=hidden included. Each family: a
 # C17 library function, a math variant, a frontend builtin, a POSIX
-# name, a leading underscore, a C17 7.31 prefix. A default attribute on
-# the definition, or no flag, compiles; a name outside them compiles.
-for name in fopen floorf index posix_memalign _helper total thrd_go; do
+# name, C17 7.1.3p1's names reserved for every use (a leading __, _ and
+# an uppercase letter), and the library's names of _ and a lowercase
+# letter (_exit, _setjmp). A default attribute on the definition, or no
+# flag, compiles; a name outside them compiles.
+for name in fopen floorf index posix_memalign __helper _Helper _exit _setjmp; do
   printf '%s\n' "int $name(void) { return 0; }" "int main(void) { return $name(); }" > "$out/ln-$name.c"
   if "$cc" -fvisibility=hidden -c "$out/ln-$name.c" -o "$out/ln.o" 2>"$out/ln.err"; then
     fail "-fvisibility=hidden: a hidden definition of $name must be refused"
@@ -239,7 +241,11 @@ for name in fopen floorf index posix_memalign _helper total thrd_go; do
   "$cc" -fvisibility=hidden -c "$out/lnd-$name.c" -o "$out/ln.o" 2>"$out/ln.err" \
     && pass "lnd-$name.c: a default $name compiles under -fvisibility=hidden" || fail "lnd-$name.c: $(head -2 "$out/ln.err")"
 done
-for name in lean_total thrd to_x; do
+# Accepted: names outside the families, the future directions' prefixes
+# (C17 7.31: total, string, thrd_go, which GCC does not call), and _ and
+# a lowercase letter: _lean_main, a Lean program's entry point under
+# -fvisibility=hidden without LEAN_EXPORTING (#243).
+for name in lean_total thrd to_x total string thrd_go _lean_main; do
   printf '%s\n' "int $name(void) { return 0; }" "int main(void) { return $name(); }" > "$out/ln-$name.c"
   "$cc" -fvisibility=hidden -c "$out/ln-$name.c" -o "$out/ln.o" 2>"$out/ln.err" \
     && pass "-fvisibility=hidden: a definition of $name compiles" || fail "ln-$name.c: $(head -2 "$out/ln.err")"

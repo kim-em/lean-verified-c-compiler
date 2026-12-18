@@ -428,8 +428,8 @@ theorem visibility_checked : True := by
     [.hiddenCallTarget "__divti3"])
   run_tac (expectEq (visProblems ({ symAt "memcpy" 0x401100 with other := 0 } :: auxVis 0)
       [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
-  run_tac (expectEq (libraryName "_aux", libraryName "memmove", libraryName "aux", libraryName "memsetx", libraryName "Memset")
-    (true, true, false, true, false))
+  run_tac (expectEq (libraryName "__aux", libraryName "memmove", libraryName "aux", libraryName "memsetx", libraryName "Memset")
+    (true, true, false, false, false))
   -- Round 10: the frontend's builtin names, the unlocked stdio forms and
   -- the math variants.
   run_tac (expectEq (libraryName "memchr", libraryName "strdup", libraryName "fwrite_unlocked",
@@ -437,24 +437,29 @@ theorem visibility_checked : True := by
   -- The checkpoint ruling before round 11: every family of names.
   -- The C17 library (Annex B, Annex K), the math functions and their
   -- variants, the frontend's builtins, POSIX and glibc names, and C17
-  -- 7.1.3's reserved names (a leading underscore, the prefixes of C17 7.31).
+  -- 7.1.3p1's names reserved for every use (a leading __, or _ and an uppercase letter).
   run_tac (expectEq (libraryName "fopen", libraryName "qsort", libraryName "localtime",
     libraryName "mtx_lock", libraryName "memcpy_s", libraryName "fopen_s") (true, true, true, true, true, true))
   run_tac (expectEq (libraryName "nanl", libraryName "cerff", libraryName "ccosl", libraryName "sincosf")
     (true, true, true, true))
   run_tac (expectEq (libraryName "index", libraryName "posix_memalign", libraryName "putc_unlocked")
     (true, true, true))
-  run_tac (expectEq (reservedName "total", reservedName "isolate", reservedName "strange",
-    reservedName "memo", reservedName "wcsx", reservedName "atomic_x", reservedName "cnd_x",
-    reservedName "mtx_x", reservedName "thrd_x", reservedName "tss_x", reservedName "_lean_main")
-    (true, true, true, true, true, true, true, true, true, true, true))
-  run_tac (expectEq (reservedName "is", reservedName "to_x", reservedName "To", reservedName "str9",
-    reservedName "memX", reservedName "atomicx", reservedName "lean_x", reservedName "thrd")
+  -- C17 7.1.3p1's names reserved for every use: a leading __, or _ and
+  -- an uppercase letter; _ and a lowercase letter is allowed (_lean_main,
+  -- #243), and so are the future directions' prefixes (total, string).
+  run_tac (expectEq (reservedName "__udivti3", reservedName "__x", reservedName "_GLOBAL_OFFSET_TABLE_",
+    reservedName "_Exit", reservedName "_A") (true, true, true, true, true))
+  run_tac (expectEq (reservedName "_lean_main", reservedName "_a", reservedName "_", reservedName "_9",
+    reservedName "total", reservedName "string", reservedName "lean_x", reservedName "a__")
     (false, false, false, false, false, false, false, false))
+  run_tac (expectEq (libraryName "_lean_main", libraryName "total", libraryName "string") (false, false, false))
+  -- The library's names of _ and a lowercase letter are listed.
+  run_tac (expectEq (libraryName "_exit", libraryName "_setjmp", libraryName "_longjmp", libraryName "_mcount")
+    (true, true, true, true))
   -- Each family alone (no other family names these).
   run_tac (expectEq (libraryNames.contains "fopen", mathNames.contains "cerf",
-    LeanCFrontend.Ast.libcBuiltinNames.contains "strdup", reservedName "fopen", reservedName "cerf",
-    reservedName "strdup") (true, true, true, false, false, true))
+    LeanCFrontend.Ast.libcBuiltinNames.contains "index", reservedName "fopen", reservedName "cerf",
+    reservedName "index", reservedName "_exit") (true, true, true, false, false, false, false))
   -- A hidden function with a local alias (a PIC compile, round 10 of PR
   -- #469): refused in a position-independent image, not otherwise; one
   -- with no alias is not refused.

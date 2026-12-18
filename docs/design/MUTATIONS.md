@@ -6268,9 +6268,9 @@ on that path it is equivalent.
 | `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
 | `vis-img-byref` | ImageCheck | visProblems: a name made hidden only by a hidden declaration's reference passes (its definition default, or foreign) | ImageTests `visibility_checked` | not measured |
 | `vis-img-calltarget` | ImageCheck | visProblems: a library or reserved name (memset) may be hidden | ImageTests `visibility_checked` | not measured |
-| `vis-name-underscore` | ImageCheck | libraryName: a name with a leading underscore (C17 7.1.3) may be hidden | ImageTests `visibility_checked` | not measured |
-| `vis-name-prefix` | ImageCheck | libraryName: a name with a prefix of C17 7.31's future library directions (total) may be hidden | ImageTests `visibility_checked` | not measured |
-| `vis-name-lowercase` | ImageCheck | libraryName: a reserved prefix followed by any character (to_x) counts as reserved | ImageTests `visibility_checked` | not measured |
+| `vis-name-dunder` | ImageCheck | reservedName: a name with a leading __ (C17 7.1.3p1: __udivti3) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-upper` | ImageCheck | reservedName: a name of _ and an uppercase letter (C17 7.1.3p1: _GLOBAL_OFFSET_TABLE_) may be hidden | ImageTests `visibility_checked` | not measured |
+| `vis-name-widen` | ImageCheck | reservedName: a name of _ and a lowercase letter (_lean_main, #243) is refused too | ImageTests `visibility_checked` | not measured |
 | `vis-name-library` | ImageCheck | libraryName: a C17 library function (fopen) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-name-builtin` | ImageCheck | libraryName: a function the frontend lowers its builtin to (index) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-name-math` | ImageCheck | libraryName: a math function or its f or l variant (floorf, cerf) may be hidden | ImageTests `visibility_checked` | not measured |

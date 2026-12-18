@@ -222,7 +222,7 @@ a default definition hidden, and whether a compiler keeps the reference
 is not fixed by the source (GCC drops one in code it discards). Nor
 may it be a name GCC may call on its own (`hiddenCallTarget`,
 `libraryName`: a C17 library, math, POSIX or glibc name such as `memset`
-or `memcpy`, or a name C17 7.1.3 reserves): GCC lowers a loop
+or `memcpy`, or a name C17 7.1.3p1 reserves for every use): GCC lowers a loop
 to such a call, whose undefined symbol it emits default, and in a PIE
 the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
 The intake refuses the same names' explicit hidden attribute

@@ -385,7 +385,7 @@ instance : ToString Problem where
     | .hiddenByReference n =>
       s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
     | .hiddenCallTarget n =>
-      s!"our units make {n} hidden, a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves (a leading underscore, or a prefix of the future library directions, C17 7.31: is, to, str, mem, wcs, atomic_, cnd_, mtx_, thrd_ or tss_ and a lowercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
+      s!"our units make {n} hidden, a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
     | .hiddenAliased n =>
       s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to: GCC calls it through an R_X86_64_PLT32 relocation, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility would differ from GCC's; the check refuses it in a position-independent image (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
@@ -640,6 +640,15 @@ def libraryNames : List String :=
    "fprintf_s", "fscanf_s", "printf_s", "scanf_s", "snprintf_s", "sprintf_s", "sscanf_s",
    "vfprintf_s", "vfscanf_s", "vprintf_s", "vscanf_s", "vsnprintf_s", "vsprintf_s",
    "vsscanf_s", "gets_s", "asctime_s", "ctime_s", "gmtime_s", "localtime_s",
+   -- Names of `_` and a lowercase letter that GCC, glibc or its startup
+   -- files can bind for a C program (`reservedName` allows the others):
+   -- POSIX's `_exit`, glibc's `_setjmp` and `_longjmp` (`<setjmp.h>`'s
+   -- macros may call them), `-pg`'s `_mcount` and `mcount` (lean-cc
+   -- refuses -pg; listed conservatively), the startup's `_start`, `_init`
+   -- and `_fini`, the linker's `_end`, `_edata` and `_etext`, and glibc's
+   -- `_tolower` and `_toupper`
+   "_exit", "_setjmp", "_longjmp", "_mcount", "mcount", "_start", "_init", "_fini", "_end",
+   "_edata", "_etext", "_tolower", "_toupper",
    -- POSIX and glibc functions GCC may call on its own
    "bcopy", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
    "fwrite_unlocked", "printf_unlocked", "fprintf_unlocked", "posix_memalign"]
@@ -662,24 +671,17 @@ def mathNames : List String :=
    "clgamma", "ctgamma",
    "sincos", "cexpi", "exp10", "pow10"]
 
-/-- Does `n` begin with `p` followed by a lowercase letter? -/
-def lowerAfter (p n : String) : Bool :=
-  n.startsWith p && match (n.toList.drop p.length) with
-    | c :: _ => 'a' ≤ c && c ≤ 'z'
-    | [] => false
-
-/-- **The names C17 7.1.3 reserves** for identifiers with external
-linkage, as an ELF name spells them: every name with a leading underscore
-(reserved at file scope, and libgcc's helpers and `__stack_chk_fail`
-among them; an assembler label can spell one too), and the prefixes of
-the future library directions (C17 7.31: `is` and `to` (7.31.2,
-7.31.17), `str` (7.31.12, 7.31.13), `mem` and `wcs` (7.31.13, 7.31.16),
-`atomic_` (7.31.8), and `cnd_`, `mtx_`, `thrd_` and `tss_` (7.31.15),
-each followed by a lowercase letter). The library's own names are
-`libraryNames`' and `mathNames`'. -/
+/-- **The names C17 7.1.3p1 reserves for every use**, as an ELF name
+spells them: a leading `__`, or `_` followed by an uppercase letter
+(`__stack_chk_fail`, libgcc's helpers such as `__udivti3`, `__cxa_*`,
+`_GLOBAL_OFFSET_TABLE_`, glibc's internal names; an assembler label can
+spell one too). A name of `_` and a lowercase letter, reserved only at
+file scope, is allowed (`_lean_main`, #243): the library's such names
+that GCC or glibc can bind are `libraryNames`'. -/
 def reservedName (n : String) : Bool :=
-  n.startsWith "_" ||
-    ["is", "to", "str", "mem", "wcs", "atomic_", "cnd_", "mtx_", "thrd_", "tss_"].any (lowerAfter · n)
+  n.startsWith "__" || match n.toList with
+    | '_' :: c :: _ => 'A' ≤ c && c ≤ 'Z'
+    | _ => false
 
 /-- Is `n` a name no symbol of ours may make hidden (`hiddenCallTarget`):
 reserved (`reservedName`), a library function of `libraryNames`, a math

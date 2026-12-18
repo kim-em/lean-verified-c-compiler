@@ -793,7 +793,7 @@ def prunedHiddenRef (p q : Ast.Program) : Option String :=
 /-- **A hidden visibility on a library or reserved name**
 (`ImageCheck.libraryName`: the C17 library's functions, `memset`,
 `memcpy`, ..., the POSIX and glibc functions GCC calls, and the names
-C17 7.1.3 reserves), one GCC may call on its own: the unit `P` gives one
+C17 7.1.3 reserves for every use), one GCC may call on its own: the unit `P` gives one
 an explicit hidden attribute (a declaration's too; a definition hidden
 by `-fvisibility=hidden` is `CUnit.hiddenLibrarySymbol`'s). GCC can lower code to a call of such a name (a loop to
 `memset`) and drop a call the source writes, and the undefined symbol
@@ -976,7 +976,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   if let some n := hiddenCallTarget p then
-    return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: it is a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves (a leading underscore, or a prefix of the future library directions, C17 7.31: is, to, str, mem, wcs, atomic_, cnd_, mtx_, thrd_ or tss_ and a lowercase letter), and GCC may emit calls of such names on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls the names C17 7.1.3 reserves), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of {n} would depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute"
+    return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: it is a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of {n} would depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute"
   if let some n := prunedHiddenRef p q then
     return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset, conservatively: remove the attribute from the declaration (if {n} must be hidden, give its definition the hidden visibility in its own unit)"
   -- A designator in the initialiser of an automatic object with a volatile
