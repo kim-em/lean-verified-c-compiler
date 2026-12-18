@@ -506,8 +506,9 @@ q, 1)` once `x` is dead has a step, every step gives the destination
 with the read of `q` as its footprint, settled by the call, and
 `ownCopied`, where
 `saved` holds `p`'s dead fragment, and the lvalue conversion of `saved`
-there gives `undef`, and nothing else, where C17 gives it the
-unspecified byte the copy read (6.2.6.1p5, 7.24.1p3). This flips when C2
+there gives `undef`, and nothing else, where in C17 the copy is
+indeterminate (DR 451) and its character read gives an unspecified byte
+(6.2.6.1p5). This flips when C2
 of #267's indeterminate-read fix lands. -/
 theorem own_copy_dead :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) ownDead

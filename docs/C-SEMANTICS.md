@@ -494,57 +494,24 @@ covers a character read of a stored indeterminate byte), whose result the per-bi
 (docs/design/C17-PROFILE.md, section 5.1, rule 3, for the character
 load, and section 5.2, *Boundaries*, for the boundary reads), tracked by
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
-`slice.ptr-bytes` examines each `__builtin_memcpy` operand's expression
-and the types along it, through casts, pointer arithmetic, comma,
-assignment and conditional operands, down to an address (`&`), a
-pointer read from an object or one returned by a call
-(`Slice.memcpyChain`): pointer storage shows only along those nodes, so
-`&*(unsigned char *)&p` and `&((unsigned char *)&p)[0]` show none (both
-are refused by `slice.pun`, the inline type-changing access). Its pairwise type
-and size check (`Slice.memcpyPtrOk`) examines them only when both
-operands are pointers converted to `void *` or `const void *`; an
-operand of another form is refused by the ordinary operand check
-(`slice.expr`, below), and the pairwise check then passes the copy:
-with `void *d = &saved`, `__builtin_memcpy(d, &p, 1)` gets `slice.expr`
-only. The range check (`Slice.memcpyRangeOk`, below) applies to each
-operand whatever the other's form: a copy it refuses gets
-`slice.ptr-bytes`, and also `slice.expr` when an operand is not
-converted (`__builtin_memcpy(d, &(&s.p)[i], 1)` with `struct S { int
-*p; } s` and a variable `i` gets both; with `&saved` for `d` it gets
-`slice.ptr-bytes` only). It refuses a
-partial copy from pointer storage into character data when that shows
-the pointer storage: `__builtin_memcpy(&saved, &p, 1)`,
-`__builtin_memcpy(&saved, (unsigned char *)&p, 1)`, and
-`__builtin_memcpy(&saved, q, 1)` with `int **q = &p`
-(tests/lean/StructsTests.lean, the `c17-143` guards). A whole copy
-between pointer objects of one type can stay in: the types along each
-operand must agree, the count must be a multiple of the size, and, for
-an operand through a visible member of a structure or union holding a
-pointer, the range check must place it within the member
-(`Slice.memcpyRangeOk`; `__builtin_memcpy(a, b, 16)` with `int **a,
-**b` shows no member and has no such check:
-`__builtin_memcpy(&dst, &src, sizeof src)` stays in; through `(unsigned
-char *)&src`, or at a variable index into a pointer array in a
-structure, it is refused). Decision (b) for #514 adds no refusal by a
-pointer's origin: the check stops following an operand at a pointer
-read from an object or returned by a call, so a character or `void`
-pointer there shows no pointer storage, and the copy passes this check
-when the other operand shows none either and the range check passes
-(`Slice.memcpyRangeOk`, which applies to an operand through a visible
-member of a structure or union holding a pointer: `&s.bytes[i]` with a
-variable `i` in `struct S { unsigned char bytes[2]; int *p; }` is
-refused), as for `q` above with `&saved` (the
-same guards check that the whole example, a `void *` read from an object
-and both kinds of call result are accepted). The pairwise type and size
-rule still applies when the other operand shows a pointer
-(`__builtin_memcpy(&dst, q, 1)` with `int *dst` is refused), and so do
-the ordinary operand checks (an operand already of the parameter type,
-with no conversion to it, such as a `void *` destination or a `const
-void *` source, is refused by `slice.expr`). The
-check does not follow a pointer read from an object back to its
-initialiser, and in general whether such a copy reads pointer storage,
-and whether the pointee then dies before the copy is used, depends on
-the execution; these forms stay admitted until C2 lands. The loss
+The intake refuses `__builtin_memcpy(&saved, &p, 1)`,
+`__builtin_memcpy(&saved, (unsigned char *)&p, 1)`, the copy from `q`
+with `int **q = &p`, the copy from `q` to `&dst` with `int *dst`, and a
+copy from `&s.bytes[i]` with a variable `i` in `struct S { unsigned
+char bytes[2]; int *p; }` (`slice.ptr-bytes`); `&*(unsigned char *)&p`
+and `&((unsigned char *)&p)[0]` as the source (`slice.pun`); and a
+destination or source already of type `void *` or `const void *`, with
+no conversion to it (`slice.expr`). It admits the example's copy, from
+an `unsigned char *q` read from an object to `&saved`, and the same
+copy from a `void *` read from an object or from a character or `void`
+pointer returned by a call, as well as a whole copy between pointer
+objects of one type (`__builtin_memcpy(&dst, &src, sizeof src)`):
+decision (b) for #514 adds no refusal by a pointer's origin, as whether
+such a copy reads pointer storage, and whether the pointee then dies
+before the copy is used, depends on the execution; these forms stay
+admitted until C2 lands. The exact rule is `Slice.memcpyChain`,
+`memcpyPtrOk` and `memcpyRangeOk`, and tests/lean/StructsTests.lean's
+`c17-143` guards pin each form above with its diagnostics. The loss
 reaches the environment boundary too: an environment read of such a byte
 (`Mem.ReadOK`, and `AsmOps.read` and `AsmBadOps.read` for `asm`, and
 `EnvPlaceFail.readClosure`) and a return's snapshot (`Mem.SnapOK`)
@@ -581,8 +548,11 @@ the `c17-144` guards), but admits the read through a character pointer
 held in a variable, as `q` above (the same guards). A copy of such a
 byte made after the pointee died (`__builtin_memcpy(&saved, q, 1)` in
 place of the read) copies the same dead fragment, and a later read of
-`saved` gives `undef` too (`SemTestsLostFrag.own_copy_dead`): C17 gives it the unspecified byte the copy
-read (6.2.6.1p5, 7.24.1p3), so this entry covers it as well.
+`saved` gives `undef` too (`SemTestsLostFrag.own_copy_dead`): in C17
+the copy of an indeterminate byte is indeterminate (DR 451), so a
+character read of `saved` gives an unspecified byte (6.2.6.1p5), where
+here it gives `undef`, which is less defined; this entry covers it as
+well.
 
 ### Effective types
 
@@ -10826,7 +10796,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the fragment's pointer, normalised, is into a dead block, a read of the byte still holding the fragment here loses the determinate value, so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`); `slice.ptr-bytes` refuses such a partial copy when an operand's expression, down to a pointer read from an object or returned by a call, shows the pointer storage along the nodes `Slice.memcpyChain` visits (casts, pointer arithmetic, comma, assignment and conditional operands; `&*(unsigned char *)&p` shows none and is refused by `slice.pun`), by its pairwise check when both operands are converted to the parameter type (an operand that is not is refused by `slice.expr` instead, and the pairwise check passes the copy), and refuses a copy through a member of a structure or union holding a pointer that may pass the member, by its range check, `Slice.memcpyRangeOk`, whatever the other operand's form (with `slice.expr` as well when an operand is not converted; tests/lean/StructsTests.lean, the `c17-143` guards); decision (b) adds no refusal by origin: the check stops at a pointer read from an object or returned by a call, so a character or `void` pointer there passes it when the other operand shows no pointer and the range check passes (the pairwise rule, `Slice.memcpyRangeOk` and the ordinary operand checks still apply) |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the fragment's pointer, normalised, is into a dead block, a read of the byte still holding the fragment here loses the determinate value, so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`); the intake refuses the copies that name the pointer object or a pointer-typed pointer to it (`slice.ptr-bytes`, or `slice.pun` for `&*` or a subscript of a cast) and admits one into character data from a character or `void` pointer read from an object or returned by a call (decision (b): no refusal by origin); the exact rule is `Slice.memcpyChain`, `memcpyPtrOk` and `memcpyRangeOk`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a character read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: C17 gives an unspecified byte; here the read gives `undef`, so a use that needs it is undefined here) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
@@ -11317,7 +11287,7 @@ over-approximation, and refuses more than the programs it is for:
   since #440 PR 2*, *A copy past a subobject*), nor is the conversion behind a pointer held in a variable
   or returned by a call: the checks of this guard (`Slice.memcpyChainOk`,
   `Slice.memcpyRangeOk`) follow each operand's pointer value only as far
-  as a load or a call result, and still apply to what they see
+  as a load or a call result (the type rule stops at `&` too), and still apply to what they see
   (*Kept in since #440 PR 2*: a later relational comparison of distinct
   unresolved ambiguous pointers that share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5; a deliberate *more defined than C17* choice, [Structures and unions](#c17-14), not a claim that C17 defines these pairs) as
   under TS 6010). The type
