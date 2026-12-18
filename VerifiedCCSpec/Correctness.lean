@@ -76,17 +76,21 @@ states carry the trace so far, which the contracts see; the target
 checks no contract and has none) in every environment that keeps the
 contracts `E`, through the one trusted relation between machine events
 and C events, `Abi.EvMatch` (`abiRel`; `Sem.RefinesBy`,
-`Sem.Beh.ImprovesBy`). Each machine event matches a block of C events:
-a call or a return is the one C event whose values its registers and
-stack hold where the System V psABI puts them (`Abi.AbiMatch`); one
-instruction's data accesses are the volatile accesses it performs, in
-order, with the same kind, address and bytes, and an access that
-performs none touches no volatile object with static storage duration.
+`Sem.Beh.ImprovesBy`). A machine event matches a block of C events: a
+call or a return matches one C event whose values its registers and
+stack hold where the System V psABI puts them (`Abi.AbiMatch`), the one
+the source state's step takes when several do; one instruction's data
+accesses match the volatile accesses it performs, in order, with the
+same kind, address and bytes (an `xchg`'s read and write of one span
+jointly one volatile write), and an access that performs none and
+touches a selected volatile object with static storage duration ends
+the block with `forbidden`, which no source trace from startup has.
 The machine behaviour, read through this relation, is one of them, or
 it extends a trace prefix after which some source execution reaches
 undefined behaviour or the environment breaks its contract, or it is a
 stack-exhaustion fault after a prefix of a source trace. Calls between
-our units are internal on both sides and have no event. The foreign
+our units are internal on both sides: no C event, and the machine's
+accesses of their `call` and `ret` match none. The foreign
 components are the environment: their conformance to the calling
 convention is `Abi.AbiMatch`'s (trusted), their behaviour is `E`.
 If some source execution reaches undefined behaviour with an empty trace,
@@ -273,8 +277,9 @@ linked into `L` with the stack `st`: the link's symbol addresses
 (`Open.addrNat`), where a call out to the function `f` must go, and the
 byte ranges of the objects with static storage duration whose type has a
 volatile part that the units define, or declare and use
-(`Open.volRangesOf`), which no machine access may touch unless it
-performs a source volatile access. -/
+(`Open.volRangesOf`), which an access of our instructions that performs
+no source volatile access touches only by ending its block with
+`forbidden` (`Abi.AccsMatch`). -/
 def abiCtx (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
   { addr := Open.addrNat L, volRanges := Open.volRangesOf L st (ifaceOf T units) }
 
