@@ -4396,8 +4396,17 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
         if not fn_.endswith(".lean"):
             continue
         fp_ = os.path.join(dirpath_, fn_)
-        for i_, l_ in enumerate(open(fp_, encoding="utf-8"), 1):
-            if "outside the verified subset" in l_ and re.search(r'(s!)?"lean-cc: ', l_):
+        src_ = open(fp_, encoding="utf-8").read().split("\n")
+        for i_, l_ in enumerate(src_, 1):
+            if not re.search(r'(s!)?"lean-cc: ', l_):
+                continue
+            # A refusal built over lines (`"lean-cc: {path}: " ++` then its
+            # message) is read whole.
+            j_ = i_
+            while l_.rstrip().endswith("++") and j_ < len(src_):
+                l_ = l_.rstrip() + " " + src_[j_].strip()
+                j_ += 1
+            if "outside the verified subset" in l_:
                 m_ = re.search(r' \[(driver\.[a-z0-9-]+)\]"', l_)
                 if m_ and m_.group(1)[len("driver."):] in collect.DRIVER_REFUSAL_CODES:
                     coded_.add(m_.group(1))
@@ -4405,11 +4414,38 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                     codeless_.append(f"{os.path.relpath(fp_, ROOT)}:{i_}")
 ub_rules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]
 dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
-check("Driver/: every 'outside the verified subset' refusal ends with a driver code, each printed and in the table"
-      + (f" (codeless: {codeless_})" if codeless_ else ""),
-      not codeless_ and coded_ == dcodes_
-      and all(gen.first_rule(c_, "x", ub_rules_) is not None and gen.first_rule(c_, "x", ub_rules_)["unblocker"]
-              not in ("unclassified", "aggregates") for c_ in dcodes_))
+# Each code's unblocker, by a rule that names the code (not the `*`
+# catch-all).
+DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
+             "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
+             "driver.hidden-sysdef": "pic"}
+
+
+def dcode_rule_ok_(c_):
+    r_ = gen.first_rule(c_, "x", ub_rules_)
+    codes_ = r_["code"] if r_ is not None and isinstance(r_["code"], list) else [r_ and r_["code"]]
+    return r_ is not None and c_ in codes_ and r_["unblocker"] == DCODE_UB_.get(c_)
+
+
+check("Driver/: every 'outside the verified subset' refusal ends with a driver code, each printed and named by its rule"
+      + (f" (codeless: {codeless_})" if codeless_ else "")
+      + (f" (rules: {sorted(c_ for c_ in dcodes_ if not dcode_rule_ok_(c_))})"
+         if not all(dcode_rule_ok_(c_) for c_ in dcodes_) else ""),
+      not codeless_ and coded_ == dcodes_ and set(DCODE_UB_) == dcodes_
+      and all(dcode_rule_ok_(c_) for c_ in dcodes_))
+# The overflow check's refusal quotes a located diagnostic (sysvoid.c in
+# tests/run.sh, at -std=c17): it is the driver's refusal, under its own
+# code, not the quoted diagnostic.
+OVC_ = ("lean-cc: sysvoid.c: the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
+        "the program depends on the leniency the frontend gives system headers, and elaborated without it, it is "
+        "rejected (sysvoid.h:1:14: error: invalid application of 'sizeof' to an incomplete type 'void' "
+        "[sema.sizeof-incomplete]); outside the verified subset [driver.overflow-check]")
+ovd_, ovo_ = collect.parse_diagnostics(OVC_ + "\n", lean=True)
+ovr_ = collect.driver_refusal(OVC_, "sysvoid.c")
+check("collect: the overflow check's refusal, quoting a located error, is the driver's refusal under its code",
+      ovd_ == [] and ovo_ == [OVC_] and bool(collect.REJECTED.search(OVC_))
+      and ovr_["code"] == "driver.overflow-check" and ovr_["message"].startswith("the check for overflowing")
+      and ovr_.get("file") == "sysvoid.c" and "line" not in ovr_ and gen.classify_all(ovr_["code"], ovr_["message"], ub_rules_) == ["driver"])
 # Lua's refusal as lean-cc prints it now (lobject.h, its LUAI_FUNC
 # visibility("internal")) is a refusal, under pic; the same line without
 # its code (as before) is not a refusal but an other error, so that its

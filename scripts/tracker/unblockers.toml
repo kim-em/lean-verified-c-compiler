@@ -6,8 +6,9 @@
 #
 # [[unblocker]]: a category of refusals, named for the piece of work that
 # removes them. The categories cover lean-cc's coded diagnostics, the
+# driver's own coded refusals (driver.overflow and the like), the
 # synthesized driver.option refusal of an unsupported option and
-# driver.refusal for the driver's own uncoded rejections (collect.py), and
+# driver.refusal for the driver's uncoded rejections (collect.py), and
 # "unclassified" for a refusal no rule matches or one without a code.
 #   id         unique key, referenced by the rules below
 #   title      what the work is
@@ -397,7 +398,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
-note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
+note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.overflow-check under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
 
 [[unblocker]]
 id = "math-builtins"
@@ -1001,9 +1002,13 @@ unblocker = "driver"
 
 # A visibility the driver refuses (#245): a visibility attribute other
 # than default or hidden, or one it cannot place as GCC does (Lua's
-# LUAI_FUNC, visibility("internal")), and a hidden name of the C library
-# or a hidden reference from an unused system-header definition. Like
-# -fvisibility=protected (below), it matters for shared objects: pic.
+# LUAI_FUNC, visibility("internal")); a hidden name of the C library;
+# and an unused system-header definition GCC would emit (one that refers
+# to a hidden name, has assembly, or refers to a name with external
+# linkage, which a hidden definition elsewhere may be: Slice.prune leaves
+# it out). driver.hidden-library and driver.hidden-sysdef have no
+# unblocker of their own; pic is the nearest. Like -fvisibility=protected
+# (below), they matter for shared objects.
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
