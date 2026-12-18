@@ -14,6 +14,14 @@ Protocol changes:
   machine is a dedicated instance (kernel, OS build and glibc release as
   in the table below), and the idle rule allows an end load of up to 2 for
   the benchmark's own process. The sample results were re-measured.
+- **Version 4** (2026-12-18): two workloads, `fib` and `hanoi`, the
+  tracker's classics of those names (`scripts/tracker/classics`), which
+  `lean-cc` compiles today, so that its runtime and code size can be
+  measured under this protocol before it compiles the suite. They are
+  measured and reported like every workload, but are outside the suite
+  the PLAN's targets are over (see *Targets*). Their sources are
+  repository inputs (`protocol.inputs`). The sample results were
+  re-measured.
 
 The scripts are:
 
@@ -69,7 +77,7 @@ Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
 licence and its evidence). The sizes are chosen so that each workload runs
 for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 
-| Workload | Source (pinned in `tests/MANIFEST`) | Licence | Build | Run | Output check |
+| Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
 | `coremark` | CoreMark, eembc/coremark `1f483d5b` | Apache-2.0 | the 5 core files + `posix/core_portme.c`, `-DPERFORMANCE_RUN=1`, `-DFLAGS_STR="<flags>"`, `-lrt` | target mode: `0x0 0x0 0x66 400000 7 1 2000` (performance seeds, 400000 iterations, 2000-byte data); smoke mode: 20000 iterations (see *CoreMark and its run rules*) | target mode: CoreMark's own verdict "Correct operation validated." and no error of any kind (which includes its at-least-10-s rule), `CoreMark Size : 666`, `crcfinal` equals the recorded value; plus an untimed validation build (`-DVALIDATION_RUN=1`, seeds `0x3415 0x3415 0x66`, same iterations) held to the same checks. Smoke mode: per-algorithm CRCs validated (no `[0]ERROR!` CRC line, no "Cannot validate"); the too-short-run error is accepted |
 | `embench-md5sum` | Embench-IoT `09c2ed8c`, `src/md5sum/md5.c` | MIT | + `bench/embench/harness.c` (ours), `-DGLOBAL_SCALE_FACTOR=3000` | (none) | the workload's own `verify_benchmark` |
@@ -84,6 +92,8 @@ for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 | `sqlite-speedtest1` | SQLite 3.55.0 amalgamation + `test/speedtest1.c` from `sqlite-src-3550000` | blessing (public domain) | `sqlite3.c` and `speedtest1.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`, `-lm` | `--verify --memdb --size 25` (default test set `mix1`, in-memory database) | `Verification Hash:` line equals the recorded value |
 | `lua-tables` | Lua 5.4.9 interpreter (`src/*.c` except `luac.c`) running `bench/lua/tables.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | `-DLUA_COMPAT_5_3 -DLUA_USE_LINUX`, `-Wl,-E -ldl -lm` (upstream's `linux` target) | `bench/lua/tables.lua 4` | sha256 of stdout |
 | `lua-objects` | same interpreter, `bench/lua/objects.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | same | `bench/lua/objects.lua 2` | sha256 of stdout (the script also asserts its VM result against a direct computation) |
+| `fib` | `scripts/tracker/classics/fib.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DFIB_MAX=38` | (none) | sha256 of stdout; and stdout begins `0 1 1 2 3 5` and ends `24157817 39088169` (fib(37), fib(38)), one number per line |
+| `hanoi` | `scripts/tracker/classics/hanoi.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DDISCS=27` | (none) | sha256 of stdout; and stdout is one line, `134217727` (2^27 - 1 moves) and the moves' checksum |
 
 Notes on the selection:
 
@@ -114,6 +124,18 @@ Notes on the selection:
   result, which is the correctness check.
 - **Lua:** the scripts are this repository's own (Apache-2.0). Their output does
   not depend on `pairs` order or addresses.
+- **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
+  tracker's small programs (docs/TRACKER.md), and the only workloads
+  `lean-cc` compiles today. Recursive integer arithmetic, with a little output (`putchar`):
+  they say nothing about the suite's mix, so they are **not in the
+  targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
+  reports their ratios but leaves them out of the geometric means, the
+  worst ratio and the exclusions that the targets count. Their sizes
+  (`FIB_MAX`, `DISCS`) are also what the tracker builds, since the
+  tracker takes their build from `bench/run.py`. They belong to no
+  `tests/MANIFEST` record (`record` is `repo`), so nothing is fetched or
+  verified for them; their two sources are fingerprinted in
+  `protocol.inputs`, like the other repository inputs.
 
 ### Expected values
 
@@ -199,14 +221,22 @@ mismatch in a record the run does not use is not.
 
 For each workload, `ratio = median(new) / median(base)`; above 1 means the
 compiler under test is slower. The suite summary is the geometric mean
-`exp(mean(ln ratio))` over the workloads whose output was checked in both
-files. Every workload counts once: the suite is not weighted by suite or
+`exp(mean(ln ratio))` over the workloads of the targets' suite (all but
+the classics) whose output was checked in both files. Every workload of the targets' suite counts once: the suite is not weighted by suite or
 by runtime. A workload that failed to build, run or check in either file
-is listed as excluded, and with `--targets` any exclusion is a failure.
+is listed as excluded, and with `--targets` any exclusion from the
+targets' suite is a failure (a classic's is listed, and fails nothing).
 
 ## Targets
 
-From PLAN.md, *Testing* item 9. The base is `gcc -O1`.
+From PLAN.md, *Testing* item 9. The base is `gcc -O1`. The targets are
+over the PLAN's suite: CoreMark, Embench-IoT, the Benchmarks Game,
+SQLite and Lua. The classics (`fib`, `hanoi`) are not in it; their
+ratios are reported beside it, and a classic recorded as failed in one
+file is listed (`excluded_reported`) without failing "no excluded
+workloads". A classic missing from a file altogether (neither measured
+nor recorded as failed) still means no verdict, like any missing
+workload (below).
 
 - **Runtime:** geometric mean of the ratios **at most 1.15**, and **no
   single workload above 2.0**. Per-workload ratios are always reported.
@@ -222,15 +252,17 @@ time, no exclusions) fails; the code-size target is reported only.
 **A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
 only when both results files were measured under this protocol:
 
-- protocol version 3, `--mode target`, 5 timed runs after 1 warm-up, and
+- protocol version 4, `--mode target`, 5 timed runs after 1 warm-up, and
   the pinned compile-time experiment (`sqlite3.c`, 3 times);
-- every workload of the suite accounted for (measured, or recorded as a
-  failure, which then fails the "no excluded workloads" target), no
+- every workload of the table, the classics too, accounted for
+  (measured, or recorded as a failure, which then fails the "no excluded
+  workloads" target unless it is a classic), no
   unknown workload, and every measured workload run with the canonical
   target-mode arguments and build (for CoreMark, 400000 iterations);
 - the same input fingerprints as the checkout running `compare.py`: the
   sha256 of `tests/MANIFEST` (which pins every fetched file) and of each
-  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`),
+  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`,
+  `scripts/tracker/classics/fib.c` and `hanoi.c`),
   recorded by `run.py` as `protocol.inputs`;
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
@@ -367,7 +399,7 @@ compiled).
 
 ## Code size and compile time on the test corpus
 
-The workloads above are outside the slices `lean-cc` compiles today, so
+The workloads above, apart from the classics, are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
 [--corpus DIR] [--level L] [--out FILE]` (build the compiler first with `lake build
@@ -671,25 +703,45 @@ tree on a cache hit just as after a download.
 ## Sample results
 
 `bench/results/` holds results files from the pinned machine (our own
-measurements, not third-party material), taken on 2026-12-14 under
-protocol version 3 from commit `88d7b23`:
+measurements, not third-party material), taken on 2026-12-18 between
+23:28 and 23:52 AEDT under protocol version 4, from commit `6ebecfd8c`
+(the workload table, `tests/MANIFEST` and the repository inputs of this
+version). `lean-cc` was built on the pinned machine from commit
+`946415805` (whose Lean sources are this version's) and run as
+`--cc lean-cc`, from `PATH`. Every run started with every load average
+at most 0.91 and ended with every one at most 1.08, and none has a noisy
+workload:
 
-- `gcc-O1.json`: the baseline, full run in target mode (load averages
-  at most 0.15 at the start and 0.94 at the end). `compare.py --targets` of the
-  baseline against itself gives a verdict, so it is protocol-grade.
-- `gcc-O0.json`: `gcc -O0`, full run (at most 0.28 at the start, 1.0 at the end).
+- `gcc-O1.json`: the baseline, full run in target mode. `compare.py
+  --targets` of the baseline against itself gives a verdict, so it is
+  protocol-grade.
+- `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
+  other baseline levels.
 - `gcc-Os-size.json`: `gcc -Os`, sizes only (`--size-only`).
-- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`: `compare.py` output.
+- `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
+  of the targets' suite and the compile-time experiment (recorded as
+  failures), and builds, runs and checks the two classics.
+- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`,
+  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output (the last with
+  `--targets`, which fails, as it must while `lean-cc` refuses the
+  suite).
+
+`lean-cc -O1` against `gcc -O1` on the classics: `fib` 4.21x (1.94 s
+against 0.46 s), `hanoi` 4.98x (2.05 s against 0.41 s); against
+`gcc -O0`, 3.74x and 3.33x. Against `gcc -O1`, total loadable size 1.18x and 1.23x, object
+`.text` 4.70x and 3.93x.
 
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geometric mean is **1.79x** (13 workloads, worst
-`embench-depthconv` 3.38x, CoreMark 3.08x in target mode); total loadable
-size 1.16x, object `.text` 1.53x; and `-O0` compiles `sqlite3.c` in 0.38x
-the time (2.94 s against 7.74 s). `embench-tarfind` is faster at `-O0`
-(0.73x); this is GCC's behaviour on this program, reproduced across runs.
-`embench-tarfind` is marked noisy in the `-O0` run (spread 7%).
-`gcc -Os` against `gcc -O1`: total loadable size 0.93x, object `.text`
-0.76x.
+both; the runtime geomean over the targets' suite is **1.79x** (13
+workloads, worst `embench-depthconv` 3.37x, CoreMark 3.09x in target
+mode); total loadable size 1.16x, object `.text` 1.53x; and `-O0`
+compiles `sqlite3.c` in 0.38x the time (2.97 s against 7.76 s).
+`embench-tarfind` is faster at `-O0` (0.73x); this is GCC's behaviour on
+this program, reproduced across runs. `gcc -O2` and `-O3` against
+`gcc -O1`: runtime 0.85x and 0.86x. `gcc -Os` against `gcc -O1`: total
+loadable size 0.93x, object `.text` 0.76x.
+
+There are no clang results: the pinned machine has no clang installed.
 
 ## TODO
 

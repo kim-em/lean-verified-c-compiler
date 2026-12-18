@@ -19,7 +19,8 @@
 #      - its own tests pass, and the demonstration program prints the
 #        expected text;
 #      - the dependency information the build tool keeps (Automake's
-#        .deps, Ninja's deps log) is gcc's, and touching the header
+#        .deps, Ninja's deps log) is gcc's, less gcc's implicit
+#        <stdc-predef.h> (`without_predef`), and touching the header
 #        rebuilds the objects that include it;
 #      - both linked programs pass the linked-image check: the driver
 #        runs it on the build system's link from the unit records of
@@ -177,6 +178,25 @@ decisive_autoconf() {
   awk '/^configure:[0-9]+: checking /{buf=""} {buf=buf $0 "\n"} /^configure:[0-9]+: error:/{printf "%s", buf; exit}' "$1"
 }
 
+# without_predef FILE: a Make dependency file (or Ninja's log, one record
+# per line) as normalised logical lines (continuations joined, words
+# separated by one space, empty lines dropped), without GCC's implicit
+# <stdc-predef.h> and its -MP rule: lean-cc writes the dependency file of
+# compiled C from the files the frontend's preprocessor read, which do
+# not include it (issue #540; docs/DRIVER.md, *Dependency files*), and
+# these sources include no system header. Line continuations are joined,
+# so a difference in wrapping that removing it makes does not count.
+without_predef() {
+  [ -r "$1" ] || return 1
+  awk 'function emit(line,   n, w, i, out) {
+         n = split(line, w, /[ \t]+/); out = ""
+         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /\/stdc-predef\.h:?$/) out = out (out == "" ? "" : " ") w[i]
+         if (out != "") print out
+       }
+       { if (sub(/\\$/, "")) { acc = acc $0 " "; next }; emit(acc $0); acc = "" }
+       END { if (acc != "") emit(acc) }' "$1"
+}
+
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 
 # ---------------------------------------------------------------- Autoconf
@@ -226,8 +246,11 @@ else
     build_ok "autoconf: the build" "$inv_build"
     objects_by_lean autoconf "$ldir" 4 "$inv_native" "$inv_cfg" "$inv_build"
     demo_output autoconf "$ldir/demo" "$d/demo.out"
-    ok=1; for f in arith seq demo test-mini; do cmp -s "$ldir/.deps/$f.Po" "$d/gcc/.deps/$f.Po" || ok=0; done
-    [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's" || fail "autoconf: the dependency files differ from gcc's"
+    ok=1; for f in arith seq demo test-mini; do
+      if lpo=$(without_predef "$ldir/.deps/$f.Po") && gpo=$(without_predef "$d/gcc/.deps/$f.Po") \
+         && [ -n "$lpo" ] && [ "$lpo" = "$gpo" ] && ! grep -q stdc-predef "$ldir/.deps/$f.Po"; then :; else ok=0; fi
+    done
+    [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's, without its implicit <stdc-predef.h>" || fail "autoconf: the dependency files differ from gcc's"
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"
     sleep 1; touch "$d/src/mini.h" "$d/stamp"
     new_invocations "$d" inv-rebuild
@@ -344,14 +367,17 @@ PY
   objects_by_lean meson "$d/lean" 4 "$inv_cfg" "$inv_build"
   demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
-  # for every object as gcc's. One line per object (its block of the
-  # log), sorted: the order of the log is the order of the build.
+  # for every object as gcc's, but gcc's implicit <stdc-predef.h>
+  # (`without_predef`). One line per object (its block of the log),
+  # sorted: the order of the log is the order of the build.
   ninja_deps() { (cd "$1" && ninja -t deps) | sed 's/, deps mtime [0-9]*//' \
     | awk '/^[^ ]/{if (l != "") print l; l=$0; next} NF{l=l " " $1} END{if (l != "") print l}' | sort; }
-  ninja_deps "$d/lean" > "$d/lean-deps.txt"
-  ninja_deps "$d/gcc" > "$d/gcc-deps.txt"
-  if [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt"; then
-    pass "meson: Ninja's dependency log is gcc's"
+  # (Each record's count of dependencies, `#deps N`, is dropped too.)
+  ninja_deps "$d/lean" | sed 's/ #deps [0-9]*//' > "$d/lean-deps0.txt"; without_predef "$d/lean-deps0.txt" > "$d/lean-deps.txt"
+  ninja_deps "$d/gcc" | sed 's/ #deps [0-9]*//' > "$d/gcc-deps0.txt"; without_predef "$d/gcc-deps0.txt" > "$d/gcc-deps.txt"
+  if [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt" \
+     && ! grep -q stdc-predef "$d/lean-deps0.txt"; then
+    pass "meson: Ninja's dependency log is gcc's, without its implicit <stdc-predef.h>"
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi
   sleep 1; touch "$d/src/mini.h" "$d/stamp"
   new_invocations "$d" inv-rebuild
