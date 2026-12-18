@@ -10,8 +10,9 @@ import VerifiedCCSpec.Frontend.Typed
 
 Part of `Lower.total` (`docs/design/COMPILER-ARCH.md`, *Lowering*,
 *Totality*): on an expression with the typing facts of `Typed`, the
-lowering of the expression succeeds from every state, and its value has
-the lowered type of the expression's slice type.
+lowering of the expression succeeds from every state with `OutOk` and
+keeps it (`Succ`), and its value has the lowered type of the
+expression's slice type.
 
 Owner: lane A.
 -/
@@ -121,8 +122,9 @@ theorem alignOf_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = so
 /-! ### The lowering's flag on the slice's types
 
 `styOf?` with `floats` differs from `styOf?` without only on floating
-types, so it agrees with it on every type a `Typed` unit (without
-`floats`) gives a value, and `sigOf?` on every signature of one. -/
+types (`styOf?_true`, for a C type that is not floating), so it agrees
+with it on every slice type (`slice_not_float`), and `sigOf?` agrees on
+every signature with `Typed.funTypeOk` (`sigOf?_fl`). -/
 
 theorem styOf?_true {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? T c true = styOf? T c := by
   cases c with

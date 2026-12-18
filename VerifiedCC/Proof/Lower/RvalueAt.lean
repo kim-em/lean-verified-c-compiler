@@ -10,12 +10,14 @@ import VerifiedCC.Proof.Lower.CodeInv
 
 The floats slice's lemmas (`nodeF_*`), one per form of `Typed.nodeF`,
 the call's (`node_call`, `list_cons`) and the mutual induction over
-expressions (`rvalue_succ`, `lvalue_succ`, `list_succ`), at either
-value of the lowering's flag: in a lowering context compatible with the
-typing context (`Compat`), lowering an expression with the typing facts
-of `Typed` (with the same flag) succeeds from every state, with a value
-of the lowered type of its slice type (`ValOk`) and, with the flag, of
-its floating type (`FltOk`, `rvalue_succT`).
+expressions (`rvalue_ok`, `node_ok`, `lvalue_succ`, `args_succ`,
+`list_succ`), at either value of the lowering's flag: in a lowering
+context compatible with the typing context (`Compat`), lowering an
+expression with the typing facts of `Typed` (with the same flag)
+succeeds from every state with `OutOk` and keeps it (`Succ`). The
+wrappers `rvalue_succ` and `rvalue_succT` add the result's type: a
+value of the lowered type of its slice type (`ValOk`) and, with the
+flag, of its floating type (`FltOk`).
 
 A node's lemma here proves only that its lowering succeeds; the type of
 the result comes from the lowered code's description (`rvalue_inv`,
@@ -81,7 +83,9 @@ theorem fltOf_eq {a b : Ast.Expr} (h : (Typed.fltOf b == Typed.fltOf a) = true) 
     Slice.QualType.flt? b.ty = Slice.QualType.flt? a.ty :=
   fltKind_beq.mp h
 
-/-- Every value has a truth value with the flag (`condOf`, `ftruth`). -/
+/-- With the flag, `condOf` generates its code for every `AExpr` type
+(`ftruth` for a floating one): the lowering succeeds, whatever the
+value's contents at run time. -/
 theorem succ_condOfT (v : AExpr) : Succ (condOf v true) (fun _ => True) := by
   obtain ⟨t, e⟩ := v
   cases t <;> unfold condOf
@@ -116,8 +120,10 @@ abbrev ValOkT (ty : QualType) (r : Option AExpr) : Prop := ValOk ty r ∧ FltOk 
 abbrev IHT (X : ECtx) (Y : Typed.Ctx) (e : Ast.Expr) : Prop :=
   Typed.expr Y e true = true → Succ (rvalue X e true) (ValOkT e.ty)
 
-/-- **A successful lowering has a value of its type** (`lowR_valOk`,
-`lowR_valOkT`). -/
+/-- **A successful lowering's result has its type** (`lowR_valOk`,
+`lowR_valOkT`): a value of the lowered type when the expression's type
+is in the slice (`slice?`) or, with the flag, floating (`flt?`); for a
+`void` expression both predicates hold of any result, `none` included. -/
 theorem succ_typed (hc : Compat X Y) {e : Ast.Expr} (he : Typed.expr Y e fl = true)
     (h : Succ (rvalue X e fl) (fun _ => True)) :
     Succ (rvalue X e fl) (fun r => ValOk e.ty r ∧ (fl = true → FltOk e.ty r)) := by

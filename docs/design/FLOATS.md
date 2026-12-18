@@ -1344,8 +1344,9 @@ landed; the pin flip is open:
   `callIn` step's history, and a
   mixed cross-unit signature with the external declaration check
   (`extSigOK_of_extCallOK`, instantiated). `ClosedAtTests` also takes
-  the signature of the call of `g` from `f`'s lowered body and checks the
-  closed unit's lowered declarations of `g` against it, and
+  the callee and the signature of the call in `f`'s lowered body, checks
+  that the callee is the external `g`, and checks the closed unit's
+  lowered declarations of `g` against the signature, and
   a unit defining a `double` object at startup (`objPos_init`). Still
   open (later than part D): a concrete matched state with
   `InvAt true` on which the expression step runs (`exprMatch_step_all`,
@@ -1378,7 +1379,9 @@ landed; the pin flip is open:
   consumes). Its parts are at either flag: the expressions'
   (`Proof/Lower/RvalueAt.lean`: a lemma per form of `Typed.nodeF`, the
   calls with floating arguments and results, and the mutual induction
-  `rvalue_succ`, with the floating value's type, `rvalue_succT`; the
+  `rvalue_ok`, `node_ok`, `lvalue_succ`, `args_succ` and `list_succ`,
+  with the result's type added by `rvalue_succ` and, for a floating
+  value, `rvalue_succT`; the
   forms of `Typed.node'` stay in `Proof/Lower/Rvalue.lean`), the
   statements' (`stmt_succ`: a floating test, `CondOk`; an initialiser's
   floating store, `succ_initStoreT`; a floating result, `RetOk`), and
@@ -1401,17 +1404,31 @@ an activation `ActRAt fl` in the function's context, and a `StartAt fl`
 start), floating constants and calls included. Nor do the redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
-With part D, floats PR 3b-2 is complete: the lowering's totality
-holds at either flag (`total`, part D), and `Lower.correct`'s conclusion
-holds at either flag (`correctAt`, part C), as do the expression step (`exprMatch_step_all`), the calls
-(`exprMatch_call`, `call_reach`), the returns and the environment
-(`ret_step`, `wait_step`), the target's progress (`rel_progress`), the
-statement simulation (`stmtAt_reach`) and the steps of every matched
-state (`msAt_reach`). Each takes the setting at the flag for the global
-facts, no separate hypothesis such as `ExprCodeOKH`, and its own local
-premises: the step theorems (`stmtAt_reach`, `msAt_reach`,
-`exprMatch_step_all`, the latter with a `NotCall` statement) a match,
-its invariant and the target's step; `call_reach` also a ready call
+With part D, floats PR 3b-2 is complete. The lowering's totality holds
+at either flag (`total`, part D). Its premises are the five source
+predicates at the flag (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`,
+`Scoped`), and it gives the successful lowering. `Lower.correct`'s
+conclusion holds at either flag (`correctAt`, part C), from the
+successful lowerings, the linked source's `WF` and a startup memory
+(`InitMem`). It assembles `refinesAt` and `bsimAt` from the setting at
+the flag (`settingAt`), the startup memory's `ObjPos` (`objPos_init`)
+and the facts of the expression match (`exprFactsAt fl`). The parts it
+assembles hold at either flag too: the expression step
+(`exprMatch_step_all`), the calls (`exprMatch_call`, `call_reach`), the
+returns and the environment (`ret_step`, `wait_step`), the target's
+progress (`rel_progress`), the statement simulation (`stmtAt_reach`) and
+the steps of every matched state (`msAt_reach`). None takes a separate
+hypothesis such as `ExprCodeOKH`. For the global facts, `stmtAt_reach`,
+`msAt_reach`, `exprMatch_step_all`, `exprMatch_call`, `call_reach` and
+`rel_progress` take the setting at the flag (`SettingAt`; `rel_progress` also the facts `ExprFactsAt fl`).
+`ret_step` takes the units' facts (`UnitsAt fl`), the return facts
+(`RetsOKAt fl`) and the
+resumption of internal calls (`ResumesInt`). `wait_step` takes the
+units' facts, the lowering, `DefsOKAt fl` and the resumption of external calls
+(`ResumesExt`). Each also has its own local premises: the step theorems
+(`stmtAt_reach`, `msAt_reach`, `exprMatch_step_all`, the latter with a
+`NotCall` statement, `ret_step`, `wait_step`) take a match, its
+invariant and the target's step; `call_reach` also a ready call
 (`CallReadyAt`); `exprMatch_call`, which gives that readiness or a
 handoff, a match and its invariant, with no target step; and
 `rel_progress` a related pair whose target is not final (3b-2h4 and the

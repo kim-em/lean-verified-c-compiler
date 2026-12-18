@@ -38,8 +38,8 @@ environment contract violation after a prefix of its trace.
 
 On that setting, entering `f` with `x = -0.0` binds C's parameters as
 the lowered binding does (`actR_entry`), `-0.0` stored with its sign.
-The lowered call of `g` in `f` has the signature of every lowered
-declaration of `g` (`Lc.ExtSigOK`). A second unit, defining `double d0 = -0.0;`, lowers at
+The lowered call in `f` is a direct call of the external `g`, with the
+signature of every lowered declaration of `g` (`Lc.ExtSigOK`). A second unit, defining `double d0 = -0.0;`, lowers at
 `true` only, and a startup memory of it has objects of positive sizes
 (`objPos_init`).
 
@@ -206,31 +206,42 @@ example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true 
 
 /-! ### The external call's signature -/
 
-/-- The signatures of a statement's call instructions, in order. -/
-def callSigs : Lc.Stmt → List Sig
-  | .instr (.call _ _ sig _) => [sig]
+/-- A call's direct callee (`none` for a call through a pointer). -/
+def directOf : Callee → Option SymRef
+  | .direct r => some r
+  | .indirect _ => none
+
+/-- The callees and signatures of a statement's call instructions, in
+order. -/
+def callSigs : Lc.Stmt → List (Option SymRef × Sig)
+  | .instr (.call _ f sig _) => [(directOf f, sig)]
   | .seq a b | .ite _ a b => callSigs a ++ callSigs b
   | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b => callSigs b
   | _ => []
 
-/-- The signatures of the calls in the lowered bodies of the functions
-named `f`. -/
-def callSigsOf (us : List Lc.Unit) (f : String) : List Sig :=
+/-- The callees and signatures of the calls in the lowered bodies of the
+functions named `f`. -/
+def callSigsOf (us : List Lc.Unit) (f : String) : List (Option SymRef × Sig) :=
   (us.flatMap (·.funcs)).flatMap fun fn => if fn.name.name == f then callSigs fn.body else []
 
 /-- **The lowered call of `g` and the lowered declarations of `g`
-agree**: the one call in `f`'s lowered body has the signature
-`(binary64, binary32) → binary64`, and every lowered declaration of
-`g` has that signature (`Lc.ExtSigOK`, which `Lc.CallStep.external`
-asks), and there is one; all decided by the kernel on the lowered unit. -/
-example : callSigsOf cLcs "f" = [⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩] ∧
-    (∀ sig ∈ callSigsOf cLcs "f", Lc.ExtSigOK (cLcs.map (·.decls)) "g" sig) ∧
+agree**: the one call in `f`'s lowered body is a direct call of the
+external symbol `g` with the signature `(binary64, binary32) →
+binary64`, and every lowered declaration of the symbol it calls has
+that signature (`Lc.ExtSigOK`, which `Lc.CallStep.external` asks), and
+there is one; all decided by the kernel on the lowered unit. -/
+example : callSigsOf cLcs "f" =
+      [(some { name := "g", internal := false }, ⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩)] ∧
+    (∀ c ∈ callSigsOf cLcs "f", ∀ r, c.1 = some r → Lc.ExtSigOK (cLcs.map (·.decls)) r.name c.2) ∧
     ∃ ds ∈ cLcs.map (·.decls), ∃ d ∈ ds, d.name = { name := "g", internal := false } := by
-  have hc : callSigsOf cLcs "f" = [⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩] := by decide +kernel
+  have hc : callSigsOf cLcs "f" =
+      [(some { name := "g", internal := false }, ⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩)] := by
+    decide +kernel
   refine ⟨hc, ?_, by decide +kernel⟩
   rw [hc]
-  intro sig hs
+  intro c hs r hr
   rw [List.mem_singleton] at hs; subst hs
+  cases hr
   unfold Lc.ExtSigOK; decide +kernel
 
 /-! ### A floating object at startup -/

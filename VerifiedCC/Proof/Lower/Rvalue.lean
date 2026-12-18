@@ -8,12 +8,13 @@ import VerifiedCC.Proof.Lower.CodeRun
 /-!
 # The lowering of `Typed` expressions succeeds
 
-One lemma per expression form, from the success of its operands
-(`node_*`), and the mutual induction over expressions that combines
-them (`rvalue_succ`, `lvalue_succ`, `list_succ`): in a lowering context
-compatible with the typing context (`Compat`), lowering an expression
-with the typing facts of `Typed` succeeds from every state, with a
-value of the lowered type of its slice type (`ValOk`).
+One lemma per form of `Typed.node'`, from the success of its operands
+(`node_*`), at either value of the lowering's flag: in a lowering
+context compatible with the typing context (`Compat`), lowering the
+form with the typing facts of `Typed` succeeds from every state with
+`OutOk` and keeps it (`Succ`), with a value of the lowered type of its
+slice type (`ValOk`). The forms of `Typed.nodeF`, the calls and the
+mutual induction that combines them are in `RvalueAt.lean`.
 
 Owner: lane A.
 -/
@@ -352,7 +353,7 @@ theorem node_memcpy {nm : String} {fe : Bool} {ty : QualType} {a b k : Ast.Expr}
   exact Succ.bind (succ_emitI _) fun _ _ =>
     Succ.pure (valOk_voidPtr hty _)
 
-/-- A builtin with three operands: an overflow-checking one. -/
+/-- A builtin with three operands: an overflow-checking one or `memcpy`. -/
 theorem node_three {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a fl) (ihb : IH X Y b fl)
     (ihp : IH X Y p fl) (h : Typed.node' Y ty (.builtin bi ⟨[a, b, p]⟩ nm fe) fl = true) :
     Succ (rvalueNode X ty (.builtin bi ⟨[a, b, p]⟩ nm fe) fl) (ValOk ty) := by
