@@ -28,8 +28,9 @@ where both read the same files, each once):
   in the order of its first read, each quoted and without its leading
   `./`. (GCC lists a header once per way it was found: `<h.h>` and
   `"inc/h.h"` of one file give it twice; the read set gives it once);
-* a name that would take the line past column 72 starts a new line, after
-  ` \`;
+* a name starts a new line, after ` \`, when the column the line has
+  reached plus the name's length in bytes would pass 72 (`appendName`; the
+  space before it is not counted, as GCC counts);
 * with `-MP`, a rule `NAME:` of its own for each dependency but the main
   file.
 
@@ -41,11 +42,15 @@ marker of the built-in preprocessor that enters it has flag `3` or enters
 it from a header so entered (`markerEntries`), and every `#include`,
 `#include_next` or `#import` that found it found it in a system directory
 of the search list, or beside an includer in a directory where only such
-headers were entered (`lookupSystem`). An include that the multiple-include
+headers were entered (`lookupSystem`); and the same holds of every
+spelling of the file, compared by identity (its real path, as the
+multiple-include optimisation compares files). An include that the
 optimisation skips leaves no marker but is a lookup, so a header included
-both as a system header and as a user header is listed. A file read as an
-`#embed` or `__has_embed` resource is always listed, as is a file read
-but never entered. Where the signs fall short of GCC's rule (a header
+both as a system header and as a user header, by any spelling, is listed;
+an `-include` file found as a user file (in the working directory, or in
+a user directory of the search list, the frontend's `findPreinclude`) is
+listed, entered or skipped. A file read as an `#embed` or `__has_embed`
+resource is always listed, as is a file read but never entered. Where the signs fall short of GCC's rule (a header
 found through the search list after `#pragma GCC system_header` in a user
 header, or found beside a system header in a directory where a user
 header was entered too), the header is listed where GCC would leave it
@@ -124,16 +129,19 @@ def orderTargets (tgts : Array (String × Bool)) : Array (String × Bool) := Id.
   return out
 
 /-- The dependencies of the main file `main`: itself, then each file of
-`reads` (with whether `-MMD` leaves it out, `mmdOmitted`) in order, once,
-without the ones left out under `userOnly` (`-MMD`). -/
+`reads` (with whether `-MMD` leaves it out, `mmdOmitted`) in order, once
+as the rule names it (without its leading `./`), without the ones left
+out under `userOnly` (`-MMD`). -/
 def deps (main : String) (reads : Array (String × Bool)) (userOnly : Bool) : Array String := Id.run do
-  let mut seen : Std.HashSet String := {}
-  seen := seen.insert main
+  -- Compared as the rule writes them (`stripDot`), so that `h.h` and
+  -- `./h.h` give one prerequisite and one `-MP` rule, and an include of
+  -- the main file none.
+  let mut seen : Std.HashSet String := ({} : Std.HashSet String).insert (stripDot main)
   let mut out := #[main]
   for (p, sys) in reads do
-    if seen.contains p then continue
-    seen := seen.insert p
     if userOnly && sys then continue
+    if seen.contains (stripDot p) then continue
+    seen := seen.insert (stripDot p)
     out := out.push p
   return out
 
@@ -198,7 +206,7 @@ structure Lookup where
   dir : Option String
   start : Nat
   found : String
-  deriving Repr, BEq, Inhabited
+  deriving Repr, BEq, Hashable, Inhabited
 
 /-- `dir/name`, as the built-in preprocessor spells it
 (`InternalCpp.joinPath`). -/
@@ -230,12 +238,16 @@ def lookupSystem (dirs : Array (String × Bool)) (sysDirs : Std.HashSet String) 
   return false
 
 /-- The files `-MMD` leaves out of the rule of the main file `main`, from
-the preprocessor's output `text`, its include lookups, the resources it
-read (`#embed`, `__has_embed`) and its search list `dirs`: each file
-entered, every entry a system one (`markerEntries`), every lookup that
-found it a system one (`lookupSystem`), and not a resource. -/
-def mmdOmitted (main text : String) (lookups : Array Lookup) (resources : Std.HashSet String)
-    (dirs : Array (String × Bool)) : Std.HashSet String := Id.run do
+the preprocessor's output `text`, its include lookups, the files to be
+listed whatever their entries say (`listed`: the resources it read,
+`#embed` and `__has_embed`, and the `-include` files found as user
+files), its search list `dirs`, and `ident`, each file's identity (its
+real path, as the preprocessor's multiple-include optimisation and
+`#pragma once` compare files): each file entered, every entry a system one
+(`markerEntries`), and no user entry, user lookup (`lookupSystem`) or
+listed file of the same identity, whatever its spelling. -/
+def mmdOmitted (main text : String) (lookups : Array Lookup) (listed : Std.HashSet String)
+    (dirs : Array (String × Bool)) (ident : String → String := id) : Std.HashSet String := Id.run do
   let entries := markerEntries text
   -- The includer directories with a user entry (the main file's among
   -- them), and those with only system ones.
@@ -245,14 +257,16 @@ def mmdOmitted (main text : String) (lookups : Array Lookup) (resources : Std.Ha
   let mut sysDirs : Std.HashSet String := {}
   for (p, s) in entries do
     if s && !userDirs.contains (dirOf p) then sysDirs := sysDirs.insert (dirOf p)
-  let mut user : Std.HashSet String := resources
+  -- The identities with a user sign.
+  let mut user : Std.HashSet String := {}
+  for p in listed do user := user.insert (ident p)
   for (p, s) in entries do
-    if !s then user := user.insert p
+    if !s then user := user.insert (ident p)
   for l in lookups do
-    if !lookupSystem dirs sysDirs l then user := user.insert l.found
+    if !lookupSystem dirs sysDirs l then user := user.insert (ident l.found)
   let mut out : Std.HashSet String := {}
   for (p, _) in entries do
-    if !user.contains p then out := out.insert p
+    if !user.contains (ident p) then out := out.insert p
   return out
 
 end Driver.DepFile

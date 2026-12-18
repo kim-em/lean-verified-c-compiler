@@ -3748,11 +3748,38 @@ open Driver.DepFile in
 open Driver.DepFile in
 #guard let dirs := #[("inc", false), ("/s", true)]
   let text := "# 1 \"x.c\"\n# 1 \"/s/u.h\" 1\n# 1 \"/s/v.h\" 1 3\n# 2 \"/s/u.h\" 2\n# 2 \"x.c\" 2\n" ++
-    "# 1 \"inc/i.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/z.h\" 1 3\n# 2 \"x.c\" 2\n"
+    "# 1 \"inc/i.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/z.h\" 1 3\n# 2 \"x.c\" 2\n" ++
+    "# 1 \"/elsewhere/z.h\" 1 3\n# 2 \"x.c\" 2\n"
   let ls : Array Lookup := #[⟨"/s/u.h", true, some "", 0, "/s/u.h"⟩, ⟨"v.h", true, some "/s/", 0, "/s/v.h"⟩,
     ⟨"i.h", false, none, 0, "inc/i.h"⟩, ⟨"z.h", false, none, 0, "/elsewhere/z.h"⟩, ⟨"z.h", false, none, 1, "/s/z.h"⟩]
   let o := mmdOmitted "x.c" text ls {} dirs
-  !o.contains "/s/u.h" && !o.contains "/s/v.h" && !o.contains "inc/i.h" && o.contains "/s/z.h" && o.size == 1
+  !o.contains "/s/u.h" && !o.contains "/s/v.h" && !o.contains "inc/i.h" && !o.contains "/elsewhere/z.h" &&
+    o.contains "/s/z.h" && o.size == 1
+-- Identity: a header entered as a system one (`<g.h>`, found in `/s`) is
+-- listed when a user lookup reaches the same file by another name (a
+-- guarded `"./s/g.h"`, skipped, so no marker); a file given as a listed
+-- `-include` (here `s/h.h`) keeps its system entry `/s/h.h` listed too.
+open Driver.DepFile in
+#guard let dirs := #[("/s", true)]
+  let ident (p : String) : String := if p == "./s/g.h" || p == "s/g.h" then "/s/g.h"
+    else if p == "s/h.h" then "/s/h.h" else p
+  let text := "# 1 \"x.c\"\n# 1 \"/s/h.h\" 1 3\n# 2 \"x.c\" 2\n# 1 \"/s/g.h\" 1 3\n# 2 \"x.c\" 2\n" ++
+    "# 1 \"/s/k.h\" 1 3\n# 2 \"x.c\" 2\n"
+  let ls : Array Lookup := #[⟨"g.h", false, none, 0, "/s/g.h"⟩, ⟨"./s/g.h", true, some "", 0, "./s/g.h"⟩,
+    ⟨"k.h", false, none, 0, "/s/k.h"⟩]
+  let o := mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "s/h.h") dirs ident
+  !o.contains "/s/g.h" && !o.contains "/s/h.h" && o.contains "/s/k.h" && o.size == 1 &&
+    (mmdOmitted "x.c" text ls (({} : Std.HashSet String).insert "s/h.h") dirs).contains "/s/g.h"
+-- One prerequisite (and one -MP rule) for h.h and ./h.h; none for the main
+-- file read again as ./x.c.
+open Driver.DepFile in
+#guard deps "x.c" #[("h.h", false), ("./h.h", false), ("./x.c", false)] false == #["x.c", "h.h"] &&
+  rule #[("x.o", false)] (deps "x.c" #[("h.h", false), ("./h.h", false)] false) true == "x.o: x.c h.h\nh.h:\n"
+-- The wrap threshold, against GCC 11: a target of 68 bytes keeps `s.c` on
+-- its line (column 72), one of 69 wraps before it.
+open Driver.DepFile in
+#guard rule #[("".pushn 'a' 68, false)] #["s.c", "b.h"] false == "".pushn 'a' 68 ++ ": s.c \\\n b.h\n" &&
+  rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n"
 open Driver.DepFile in
 #guard dirOf "x.c" == "" && dirOf "a/b/c.h" == "a/b/" && dirOf "/abs" == "/" && dirOf "./x.c" == "./" &&
   joinPath "" "h.h" == "h.h" && joinPath "a/" "h.h" == "a/h.h" && joinPath "a" "h.h" == "a/h.h"

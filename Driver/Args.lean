@@ -294,9 +294,11 @@ it sees what lean-c-frontend's profile (`Frontend.frontendProfile`) gives
 the compiled program: no Annex F (`__GCC_IEC_559` and
 `__GCC_IEC_559_COMPLEX` 0, so that glibc's `stdc-predef.h` defines no
 `__STDC_IEC_559__`), and no variable length arrays, atomics, complex
-types or threads (C17 6.10.8.3; `Frontend.frontendMacros`). The pass writes the dependency file and the `.i`
-of `-save-temps` and `-E`, which must follow the same conditional
-inclusions as the compiled program. The driver refuses a user's `-D` or
+types or threads (C17 6.10.8.3; `Frontend.frontendMacros`). The pass writes the `.i`
+of `-save-temps` and `-E`, which should follow the same conditional
+inclusions as the compiled program for these macros (the dependency file
+of compiled C is written from the frontend's own preprocessing,
+`Driver/DepFile.lean`). The driver refuses a user's `-D` or
 `-U` of these macros for C input (`Frontend.profileMacroNames`). -/
 def profileCppArgs : Array String :=
   #["-U__GCC_IEC_559", "-D__GCC_IEC_559=0", "-U__GCC_IEC_559_COMPLEX", "-D__GCC_IEC_559_COMPLEX=0",

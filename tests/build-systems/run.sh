@@ -178,20 +178,22 @@ decisive_autoconf() {
 }
 
 # without_predef FILE: a Make dependency file (or Ninja's log, one record
-# per line) as its words, one per line, without GCC's implicit
+# per line) as normalised logical lines (continuations joined, words
+# separated by one space, empty lines dropped), without GCC's implicit
 # <stdc-predef.h> and its -MP rule: lean-cc writes the dependency file of
 # compiled C from the files the frontend's preprocessor read, which do
 # not include it (issue #540; docs/DRIVER.md, *Dependency files*), and
 # these sources include no system header. Line continuations are joined,
 # so a difference in wrapping that removing it makes does not count.
 without_predef() {
-  python3 -I - "$1" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read().replace("\\\n", " ")
-for line in text.split("\n"):
-    ws = [w for w in re.split(r"(?<!\\) ", line) if w and not re.search(r"/stdc-predef\.h:?$", w)]
-    if ws: print(" ".join(ws))
-PY
+  [ -r "$1" ] || return 1
+  awk 'function emit(line,   n, w, i, out) {
+         n = split(line, w, /[ \t]+/); out = ""
+         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /\/stdc-predef\.h:?$/) out = out (out == "" ? "" : " ") w[i]
+         if (out != "") print out
+       }
+       { if (sub(/\\$/, "")) { acc = acc $0 " "; next }; emit(acc $0); acc = "" }
+       END { if (acc != "") emit(acc) }' "$1"
 }
 
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
@@ -244,7 +246,8 @@ else
     objects_by_lean autoconf "$ldir" 4 "$inv_native" "$inv_cfg" "$inv_build"
     demo_output autoconf "$ldir/demo" "$d/demo.out"
     ok=1; for f in arith seq demo test-mini; do
-      [ "$(without_predef "$ldir/.deps/$f.Po")" = "$(without_predef "$d/gcc/.deps/$f.Po")" ] && ! grep -q stdc-predef "$ldir/.deps/$f.Po" || ok=0
+      if lpo=$(without_predef "$ldir/.deps/$f.Po") && gpo=$(without_predef "$d/gcc/.deps/$f.Po") \
+         && [ -n "$lpo" ] && [ "$lpo" = "$gpo" ] && ! grep -q stdc-predef "$ldir/.deps/$f.Po"; then :; else ok=0; fi
     done
     [ "$ok" -eq 1 ] && pass "autoconf: the dependency files (.deps/*.Po) are gcc's, without its implicit <stdc-predef.h>" || fail "autoconf: the dependency files differ from gcc's"
     grep -q "mini.h" "$ldir/.deps/arith.Po" || fail "autoconf: .deps/arith.Po does not list mini.h"

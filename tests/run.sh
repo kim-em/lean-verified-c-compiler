@@ -2922,12 +2922,13 @@ else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null
 mkdir -p "$out/prof"
 printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
 { printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n'
+  printf '#if !defined __GCC_IEC_559 || !defined __GCC_IEC_559_COMPLEX\n#error missing __GCC_IEC_559\n#endif\n'
   printf '#if __GCC_IEC_559 != 0 || __GCC_IEC_559_COMPLEX != 0\n#error __GCC_IEC_559\n#endif\n'
   for x in __STDC_NO_VLA__ __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__; do
-    printf '#ifndef %s\n#error missing %s\n#endif\n' "$x" "$x"; done
+    printf '#if !defined %s || %s != 1\n#error %s is not 1\n#endif\n' "$x" "$x" "$x"; done
   printf 'int main(void) { return noiec; }\n'; } > "$out/prof/m.c"
 if (cd "$out/prof" && "$cc" -MMD -save-temps -c m.c -o m.o 2>"$out/s1.err") \
-   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "noiec" "$out/prof/m.i"; then
+   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "int noiec = 0" "$out/prof/m.i" && ! grep -q "int iec = 1" "$out/prof/m.i"; then
   pass "intake: the profile's feature macros select the fallbacks, and the dependency file and .i follow them"
 else fail "intake: profile macros: $(head -3 "$out/s1.err") $(cat "$out/prof/m.d" 2>/dev/null)"; fi
 for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_VLA__=0"; do
@@ -3845,9 +3846,9 @@ for pa in "-pthread" "-pthread -U_REENTRANT" "-U_REENTRANT -pthread" "-pthread -
       || fail "intake: C with '$pa': exit $lrc, gcc's $grc"
   else fail "intake: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
 done
-# Where the driver host-preprocesses C (a dependency file, -save-temps),
-# the frontend still checks the C source itself: a rejected program is
-# reported as such, and no dependency file is published.
+# With a dependency file, the frontend still checks the C source: a
+# rejected program is reported as such, and no dependency file is
+# published.
 mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \

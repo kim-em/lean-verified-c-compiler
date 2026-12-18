@@ -777,6 +777,33 @@ structure Intake where
   host preprocessor. -/
   sysReads : Std.HashSet String
 
+/-- The files `-MMD` leaves out (`DepFile.mmdOmitted`) of the unit `main`
+the built-in preprocessor wrote `text` for, with its include lookups, the
+resources it read and its search list `dirs`: the `-include` files
+(`preIncludes`) found as user files, as the frontend's `findPreinclude`
+looks for them (in the working directory first, then along the search
+list), are listed too (a skipped one reports no lookup), and each file's
+identity is its real path (one that does not resolve stands for itself). -/
+def mmdOmittedIO (main text : String) (lookups : Array DepFile.Lookup) (resources : Std.HashSet String)
+    (dirs : Array (String × Bool)) (preIncludes : Array String) : IO (Std.HashSet String) := do
+  let isFile (p : String) : IO Bool := do
+    try return (← System.FilePath.pathExists p) && !(← System.FilePath.isDir p) catch _ => return false
+  let mut listed := resources
+  for f in preIncludes do
+    if ← isFile f then listed := listed.insert f; continue
+    for (d, sys) in dirs do
+      let p := DepFile.joinPath d f
+      if ← isFile p then
+        if !sys then listed := listed.insert p
+        break
+  let names := (DepFile.markerEntries text).map (·.1) ++ lookups.map (·.found) ++ listed.toArray
+  let mut ids : Std.HashMap String String := {}
+  for n in names do
+    unless ids.contains n do
+      let id ← try pure (← IO.FS.realPath n).toString catch _ => pure n
+      ids := ids.insert n id
+  return DepFile.mmdOmitted main text lookups listed dirs (fun p => ids.getD p p)
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
 the elaborated program, the system files, the pruned unit and the files
@@ -822,17 +849,18 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- asks whether a file exists, or its name or timestamp, opens nothing
   -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
-  -- Its include lookups and the resources it read (`Host.onQuery`), for
-  -- the files `-MMD` leaves out (`DepFile.mmdOmitted`).
-  let lookupsRef ← IO.mkRef (#[] : Array DepFile.Lookup)
+  -- Its include lookups (each once) and the resources it read
+  -- (`Host.onQuery`), for the files `-MMD` leaves out
+  -- (`DepFile.mmdOmitted`); collected under `mmd` only.
+  let lookupsRef ← IO.mkRef ({} : Std.HashSet DepFile.Lookup)
   let resourcesRef ← IO.mkRef ({} : Std.HashSet String)
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records without answering any (`PlacementAttr.queryRefused`).
   let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
-  let (pdiags, full?, reads?, thr?, dirs) ← if fo'.cpp == .internal then
+  let (pdiags, full?, reads?, thr?, dirs, preIncludes) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
-      | some d => pure (#[d], none, none, none, #[])
+      | some d => pure (#[d], none, none, none, #[], #[])
       | none =>
         -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
         -- provenance of the tokens, which the placement-attribute scan uses
@@ -848,20 +876,20 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
                 if b.isSome then readsRef.modify (·.push p)
                 pure b,
               query? := some fun q => do queriesRef.modify (·.push q); pure none,
-              onQuery := fun
+              onQuery := if !mmd then fun _ => pure () else fun
                 | .find op name quoted dir start (some found) =>
                   if ["#include", "#include_next", "#import"].contains op then
-                    lookupsRef.modify (·.push { name, quoted, dir, start, found })
+                    lookupsRef.modify (·.insert { name, quoted, dir, start, found })
                   else pure ()
                 | .embed _ p _ true _ => resourcesRef.modify (·.insert p)
                 | _ => pure () }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)
         pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?,
-          env.searchDirs.map fun d => (d.path, d.sys))
+          env.searchDirs.map (fun d => (d.path, d.sys)), env.preIncludes)
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t.map (·, none), none, none, #[])
+      pure (ds, t.map (·, none), none, none, #[], #[])
   let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
@@ -968,12 +996,12 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | none => #[]
     let rs := rs ++ pa
     if rs.isEmpty then
-      let lookups ← lookupsRef.get
+      let lookups := (← lookupsRef.get).toArray
       let resources ← resourcesRef.get
-      return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?,
-                   sysReads := if mmd && reads?.isSome then
-                     DepFile.mmdOmitted path (text?.getD "") lookups resources dirs
-                   else {} }
+      let sysReads ← if mmd && reads?.isSome then
+          mmdOmittedIO path (text?.getD "") lookups resources dirs preIncludes
+        else pure {}
+      return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?, sysReads }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)

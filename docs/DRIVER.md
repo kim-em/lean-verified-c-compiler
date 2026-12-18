@@ -193,8 +193,8 @@ wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
 compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its host
 side pass (*Dependency files*; the frontend's own preprocessing does not
-read them), while the dumps (`-d…`), which GCC ignores when
-compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
+read them), while the dumps (`-d…`) do not (GCC keeps them out of the
+`-E` pass that writes its saved `.i`). When lean-c-frontend compiles or checks C (`-c`,
 `-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
 of `-D` or `-U` with a newline or carriage return is refused: gcc's
 preprocessor reads the operand as lines, and lean-c-frontend does not,
@@ -245,15 +245,18 @@ and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
 (`LeanCFrontend.Headers`, in `cfrontend/include-…` under
 `$XDG_CACHE_HOME`, or under `$HOME/.cache`) and no implicit
 `<stdc-predef.h>` (one a header includes, as glibc's `<features.h>` does,
-is read and listed). The rule is GCC 11's: the targets, in GCC's order
+is read, and listed by `-MD`; `-MMD` leaves both out as system headers). The rule is GCC 11's: the targets, in GCC's order
 (the `-MT` ones as given and the `-MQ` ones quoted for Make, the first
 quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
 writes `x q p`), or, when the user gives neither, the default target,
 quoted; each without a leading `./`; then the main file and each file
-read, quoted, wrapped after column 72; with `-MP`, a rule of its own for
-each but the main file. A `-MQ` target that is empty without its leading
-`./` (`-MQ ''`, `-MQ ./`), on which GCC's preprocessor fails, is
-refused. With `-MMD` (which wins over `-MD` in either order, as GCC's
+read, quoted, a name starting a new line (after ` \`) when the column
+the line has reached plus the name's length in bytes would pass 72 (the
+space before it not counted, as GCC counts); with `-MP`, a rule of its
+own for each but the main file. A `-MQ` target that is empty without its
+leading `./` (`-MQ ''`, `-MQ ./`) is refused, a restriction of the
+driver's: GCC 11's preprocessor fails on some uses of one and accepts
+others. With `-MMD` (which wins over `-MD` in either order, as GCC's
 driver orders them) a system header is left out, as GCC leaves out a
 header found in a system directory or included from such a header, but
 only when every sign says so (`DepFile.mmdOmitted`): each line marker
@@ -279,9 +282,14 @@ Under `-save-temps` or `-H` a host `gcc -E` side pass runs beside the
 compilation: it writes the `.i` that `-save-temps` keeps (as `AUX.i`, as
 GCC keeps it) and prints `-H`'s include tree, and writes no dependency
 file. That `.i` and that tree are the host preprocessor's, which can
-differ from what the frontend compiled, as above. The dependency file is written
-privately and copied to its place after a successful compilation only, as
-GCC leaves none after a failure. When compiling C, a dependency-output
+differ from what the frontend compiled, as above, and the side pass runs
+first: if it fails (a header only its own branches include is missing,
+say), the invocation fails, even where the frontend alone would have
+compiled the unit. The dependency file is written
+privately and copied to its place only after the compilation and the
+assembly succeeded, a guarantee of the driver's: GCC too leaves none
+after a failure to compile C, but writes it before it assembles, so it
+leaves one after a failed assembly. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 `-MMD`, `-MF`) is refused: the preprocessor reads those words after the
 driver's own, so the write could not be kept private; given directly, the
@@ -1658,9 +1666,11 @@ so no artifact for the new key exists; the test's lakefile
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
   toy project configured, built and tested, with gcc's configuration
-  header and test results, gcc's dependency files for the Autoconf and
-  Meson projects but gcc's implicit `<stdc-predef.h>` (*Dependency
-  files*; CMake passes no `-MD` to a compiler it does not
+  header and test results, gcc's dependency information for the Autoconf
+  and Meson projects (Automake's `.deps/*.Po` rules and Ninja's deps log,
+  `ninja -t deps`, each compared as normalised lines without gcc's
+  implicit `<stdc-predef.h>`: *Dependency files*; CMake passes no `-MD`
+  to a compiler it does not
   identify, so its dependency tracking is not compared), and their
   programs checked with `--check-image`; and the pinned expat, zlib and
   inih, which must build or fail cleanly, judged per lean-cc invocation

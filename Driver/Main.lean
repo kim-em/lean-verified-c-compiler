@@ -157,7 +157,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
                              asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel })
       -- The files the frontend's preprocessor read, for the dependency
       -- file (`Step.compile`; issue #540).
-      let reads := ik.reads.map fun rs => rs.toArray.map fun f => (f, ik.sysReads.contains f)
+      let reads := if !hasDepFile o then none else ik.reads.map fun rs => rs.toArray.map fun f => (f, ik.sysReads.contains f)
       return { asm := asm ++ UnitRecord.noteAsm r, reads }
     | .error e => die e
   | .cpp_output =>

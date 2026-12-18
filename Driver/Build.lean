@@ -29,7 +29,9 @@ command that preprocesses C (for `-E`, `-M`/`-MM`, and the side pass of
 `-save-temps` and `-H` beside a compilation) is the `CppCommand` passed to
 `preprocess` and `build`, which defaults to the host `gcc` (`hostCpp`).
 When the frontend's own preprocessor command is used for C, it replaces
-`hostCpp`, and every C preprocessing step follows it.
+`hostCpp`, and those steps follow it; the dependency file of compiled C
+is written from the frontend's own preprocessing (`Step.compile`)
+whatever the `CppCommand` is.
 -/
 
 namespace Driver
@@ -302,10 +304,10 @@ def depTargetDefault (o : Options) (i : Input) : Array String :=
       | _, some out => out
       | _, none => s ++ ".o"]
 
-/-- Dependency options for an input whose dependency file the driver
-names itself (a compiled C input, or an assembly input assembled to a
-temporary object), chosen as GCC chooses them (`depFileDefault`,
-`depTargetDefault`). A user's `-MF`, `-MT` or `-MQ`, given directly or
+/-- Dependency options for an assembly input whose dependency file the
+host gcc writes where the driver names it (`-S` of `.S`, or an assembly
+input assembled to a temporary object), chosen as GCC chooses them
+(`depFileDefault`, `depTargetDefault`; compiled C's are `depSpec`'s). A user's `-MF`, `-MT` or `-MQ`, given directly or
 through `-Wp,`/`-Xpreprocessor`, is kept. -/
 def depDefaults (o : Options) (i : Input) : Array String :=
   if !hasDepFile o then #[] else
@@ -380,9 +382,10 @@ def forwardedDepOutput (o : Options) : Option String :=
     (·.name?)
 
 /-- The preprocessor-output options that reach the host side pass of
-compiled C under `-save-temps` or `-H` (`compileSteps`; `-dM` and the
-other dumps would replace the `.i` it writes; GCC ignores them when
-compiling). -/
+compiled C under `-save-temps` or `-H` (`compileSteps`): not `-dM` and the
+other dumps, which would replace the `.i` it writes, and which GCC keeps
+out of the `-E` pass that writes its saved `.i` (it gives them to the
+compiler proper, where `-dM` asks for an RTL dump). -/
 def cppOutForCompile (o : Options) : Array String :=
   o.cppOutArgs.filter (["-H", "-P", "-C", "-CC"].contains ·)
 
@@ -458,9 +461,11 @@ def mgDepMsg : String :=
 
 /-- A `-MQ` target that is empty once its leading `./` is dropped
 (`DepFile.stripDot`: `-MQ ''`, `-MQ ./`), with `-MD` or `-MMD`, as its
-words: GCC 11's preprocessor fails on it (an internal compiler error),
-so the driver refuses it, before any step runs, rather than write a rule
-without that target. An empty `-MT` target is GCC's too, and is kept. -/
+words: refused, before any step runs, a restriction of the driver's own.
+GCC 11's preprocessor fails on some uses of one (an internal compiler
+error for `-MQ ''` alone, or after `-MT a`) and accepts others (`-MT a
+-MQ '' -MQ x`), which the driver does not model. An empty `-MT` target
+is GCC's, and is kept. -/
 def emptyQuotedTarget (o : Options) : Option String :=
   if !hasDepFile o then none else
     ((depArgsParsed o ++ cppFwdArgs o).find? fun a =>
@@ -470,7 +475,7 @@ def emptyQuotedTarget (o : Options) : Option String :=
 /-- The refusal of `emptyQuotedTarget`'s option `w`. Not under `-###`,
 which runs no preprocessor (as with GCC). -/
 def emptyTargetMsg (w : String) : String :=
-  s!"lean-cc: '{w}': an empty dependency target is not supported (GCC's preprocessor fails on it)"
+  s!"lean-cc: '{w}': an empty dependency target is not supported with -MQ (GCC's preprocessor fails on some uses of one)"
 
 /-- The targets of the dependency file of compiled C: each `-MT` and
 `-MQ` (with whether it is quoted, `-MQ`), in order, else the default
@@ -508,14 +513,15 @@ its compilation (`Step.compile`), and its dependency file, if one is asked
 for, is written from the files that preprocessing read (`DepSpec`,
 `Driver/DepFile.lean`), so the dependencies are those of exactly what is
 compiled (issue #540). Under `-save-temps` or `-H` a host `gcc -E` pass
-runs beside it, a side pass that writes the `.i` that `-save-temps` keeps
-(as `AUX.i`) and the include listing of `-H`, and nothing else: the host's
-predefined macros and headers are not the frontend's, so its `.i` and
-listing can differ from what is compiled. The dependency file is written
-privately and copied to its place only after the compilation (and the
-assembly) succeeded, as GCC leaves none after a failed compilation; with
-`-c`, GCC's object replaces a dependency file of the same name, so none is
-copied then. -/
+runs first, a side pass that writes the `.i` that `-save-temps` keeps (as
+`AUX.i`) and the include listing of `-H`, and no dependency file: the
+host's predefined macros and headers are not the frontend's, so its `.i`
+and listing can differ from what is compiled, and if it fails the
+invocation fails. The dependency file is written privately and copied to
+its place only after the compilation and the assembly succeeded, the
+driver's own guarantee (GCC leaves none after a failed compilation of C,
+but one after a failed assembly); with `-c`, GCC's object replaces a
+dependency file of the same name, so none is copied then. -/
 def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile : String)
     (obj : Option String) (staged : Bool := false) : Except String (Array Step) := do
   let mut s : Array Step := #[]
@@ -777,9 +783,10 @@ def writeOut (path : String) (s : String) : IO Unit :=
 function of `build`): its assembly text and, for C, the files its
 preprocessing read (headers and `#embed` resources, in the order of their
 first read, each with whether `-MMD` leaves it out as a system header,
-`DepFile.mmdOmitted`; not the main file), from which `execute` writes a
-dependency file (`Step.compile`); `none` if the preprocessor did not
-report them. -/
+`DepFile.mmdOmitted`; not the main file's first load, though an
+`#include` of the main file is a read, which `DepFile.deps` drops), from
+which `execute` writes a dependency file (`Step.compile`); `none` if no
+dependency file is asked for or the preprocessor did not report them. -/
 structure CompileOut where
   asm : String
   reads : Option (Array (String × Bool))
