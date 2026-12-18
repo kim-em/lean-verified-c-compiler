@@ -359,6 +359,86 @@ if fp -no-pie "$cc" -fpie -c "$out/fakepie/p1.c" -o "$app.o" 2>"$out/fakepie/err
    && { "$app"; [ $? = 5 ]; }; then
   pass "code model: a unit compiled with -fpie is recorded at level 1 and replayed under either default (and --emit-c-unit -fpie)"
 else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; fi
+#     -fpic and -fPIC (milestone 6's PIC compile side, docs/design/
+#     CODE-MODELS.md section 10, PR 6a): PIC without PIE, so __pic__ and
+#     __PIC__ are the level and __pie__ and __PIE__ undefined, as in gcc;
+#     the unit compiles under the pic code model, with a local alias for
+#     each external function it defines, which its own calls target. The
+#     record keeps the kind and the level, so every replay (the record's,
+#     --c-unit, --emit-c-unit, the AST record's) compiles under it: the
+#     unit calls its own function, so a replay under another model has
+#     other assembly, which the stale-unit gate and the AST record's digest
+#     refuse. An object for an executable links checked under either
+#     default; -shared stays refused.
+cat > "$out/fakepie/pc.c" <<'EOF'
+static int k = 3;
+int helper(int v) { return v + k; }
+int main(void) {
+#if defined(__PIE__) || defined(__pie__)
+  return 1;
+#elif __PIC__ == 2 && __pic__ == 2
+  return helper(4);
+#elif __PIC__ == 1 && __pic__ == 1
+  return helper(5);
+#else
+  return 2;
+#endif
+}
+EOF
+for m in -pie -no-pie; do
+  if [ "$m" = -pie ]; then other=-no-pie; else other=-pie; fi
+  for lv in -fPIC:7:2 -fpic:8:1; do
+    flag=${lv%%:*} want=${lv#*:}; want=${want%%:*}; word=pic${lv##*:}
+    app="$out/fakepie/pc$m$flag"; rm -f "$app" "$app.o" "$app.s" "$app.e.s" "$app.rec" "$app.1"
+    if fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.o" 2>"$out/fakepie/err" \
+       && readelf -p .note.vcc.unit "$app.o" 2>/dev/null | has -F "$word" \
+       && fp $m "$cc" $flag -S "$out/fakepie/pc.c" -o "$app.s" 2>>"$out/fakepie/err" \
+       && has -E '^\.Lv[^ ]*_a:' < "$app.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" \
+       && fp $m "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" $flag 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --emit-c-unit="$out/fakepie/pc.c" $flag -o "$app.e.s" 2>>"$out/fakepie/err" \
+       && python3 -I -c 'import sys; e=open(sys.argv[1]).read(); assert e and open(sys.argv[2]).read().startswith(e)' "$app.e.s" "$app.s" \
+       && fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.r.o" -fvcc-ast-record="$app.rec" 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --check-ast-record="$app.rec" "$app.r.o" 2>>"$out/fakepie/err" | has "matches" \
+       && fp $m "$cc" $flag "$out/fakepie/pc.c" -o "$app.1" 2>>"$out/fakepie/err" \
+       && { "$app"; [ $? = "$want" ]; } && { "$app.1"; [ $? = "$want" ]; }; then
+      pass "code model: a unit compiled with $flag under a $m default is PIC without PIE, has its aliases, links checked, and is replayed under the pic model (records, --c-unit, --emit-c-unit, the AST record)"
+    else fail "code model: the $flag unit under a $m default: $(head -3 "$out/fakepie/err")"; fi
+  done
+done
+# Without -fpic or -fPIC, no aliases: the code model is the PIE level's.
+if fp -pie "$cc" -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-def.s" 2>"$out/fakepie/err" \
+   && fp -pie "$cc" -fPIC -fpie -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-last.s" 2>>"$out/fakepie/err" \
+   && ! has -E '^\.Lv[^ ]*_a:' < "$out/fakepie/pc-def.s" && ! has -E '^\.Lv[^ ]*_a:' < "$out/fakepie/pc-last.s"; then
+  pass "code model: without -fpic or -fPIC last, no local aliases (the PIE models)"
+else fail "code model: aliases outside the pic model: $(head -3 "$out/fakepie/err")"; fi
+# The AST record's replay is under the recorded model: the record of a
+# -fPIC compile with its PIC level changed to 0 names other assembly.
+app="$out/fakepie/pc-pie-fPIC"
+if [ -s "$app.rec" ] && python3 -I -c '
+import json, sys
+r = json.load(open(sys.argv[1])); r["config"]["codegen"]["pic"] = 0; r["source"]["pic"] = 0
+json.dump(r, open(sys.argv[2], "w"))' "$app.rec" "$app.bad.rec" \
+   && ! fp -pie "$cc" --check-ast-record="$app.bad.rec" "$app.r.o" > "$out/fakepie/err2" 2>&1 \
+   && has -e "other assembly" -e "PIE or PIC level" < "$out/fakepie/err2"; then
+  pass "code model: an AST record of a -fPIC compile with its PIC level removed is refused"
+else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2" 2>/dev/null)"; fi
+# A shared library is still refused, with -fPIC as without.
+if ! fp -pie "$cc" -fPIC -shared "$out/fakepie/pc.c" -o "$out/fakepie/pc.so" 2>"$out/fakepie/err" \
+   && has -F "'-shared' is not supported: a shared library is checked as one only from milestone 6's shared-library check" < "$out/fakepie/err" \
+   && [ ! -e "$out/fakepie/pc.so" ]; then
+  pass "code model: -fPIC -shared is refused (the shared-library check is PIC PRs 4 and 5)"
+else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi
+# A foreign strong helper first, under --allow-multiple-definition: the
+# public helper is the foreign body while the unit's alias calls its
+# own, and the image check refuses the link.
+printf 'int helper(int v) { return v; }\n' > "$out/fakepie/fh.c"
+app="$out/fakepie/pc-pie-fPIC"
+if gcc -fPIE -O1 -c "$out/fakepie/fh.c" -o "$out/fakepie/fh.o" \
+   && ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-over" 2>"$out/fakepie/err"; then
+  pass "code model: a foreign helper overriding the -fPIC unit's under --allow-multiple-definition fails the image check"
+else fail "code model: the overridden -fPIC helper was accepted: $(head -3 "$out/fakepie/err")"; fi
 #     A recorded -U__PIE__ still applies at replay: the level seeds the
 #     macros, then the recorded options undefine __PIE__ (__PIC__ stays 2).
 printf 'int main(void) {\n#if !defined(__PIE__) && __PIC__ == 2\n  return 8;\n#else\n  return 9;\n#endif\n}\n' > "$out/fakepie/pu.c"

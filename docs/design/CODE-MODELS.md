@@ -1825,6 +1825,23 @@ Each PR is reported before it starts.
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+
+   Status: split in two (#243). **6a, the compile side, is implemented**:
+   `-fpic` and `-fPIC` (`Codegen.pic`, `Options.picLevel`; the eight
+   code-model flags one family, the last winning, as in gcc), their
+   macros (`Frontend.pieMacros`), `CUnit.codeModelOf` selecting `pic`, the
+   unit record's code-model word (`pic1`, `pic2`;
+   `UnitRecord.codeModelWord`) and the AST record's `config.codegen.pic`
+   and `source.pic`, replayed by `compileRecorded`, `--c-unit`,
+   `--emit-c-unit` and `checkWith`. `compileProgram` and `emitText` take
+   the code model itself (`scripts/main-compiler.txt`). Tests
+   (`tests/run.sh`, the driver area's code-model block): both PIC levels
+   under either host default, the aliases in the assembly, a checked
+   executable link from a `-fPIC -c` object and in one invocation, the
+   replays, the AST record's PIC level, `-fPIC -shared` refused, and the
+   `--allow-multiple-definition` override refused by the image check.
+   **6b**, the checked `-shared` link with its library fixtures and the
+   consumer relaxations below, waits for PRs 4 and 5.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
    which GNU ld keeps in a shared object). Today a link that loads a

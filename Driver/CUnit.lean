@@ -72,16 +72,19 @@ def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
 /-- The code model of a compile at the effective PIE level `pie`
-(`Options.pieLevel`, or a unit record's): `nonPic` at 0, `pie` otherwise. -/
-def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
-  if pie == 0 then .nonPic else .pie
+(`Options.pieLevel`, or a unit record's) and PIC level `pic`
+(`Options.picLevel`, or the record's): `pie` at a PIE level above 0,
+else `pic` at a PIC level above 0 (`-fpic`, `-fPIC`: the local aliases of
+docs/design/CODE-MODELS.md, section 10, D1), else `nonPic`. -/
+def codeModelOf (pie pic : Nat) : VerifiedAsm.CodeModel :=
+  if pie != 0 then .pie else if pic != 0 then .pic else .nonPic
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-and the code model of the effective PIE level `pie` (`codeModelOf`), or
-the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+and the code model `cm` (the driver's `codeModelOf` of the compile's
+levels), or the diagnostic. -/
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p with
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -92,13 +95,13 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof pie p =
+    compileProgram path tag prof cm p =
       Except.mapError (errorMessage path)
-        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p) := by
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -107,15 +110,15 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof pie p).map fun o => (o, o.asm.print)
+  (compileProgram path tag prof cm p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof pie p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof pie p) :=
+    emitText path tag prof cm p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm p) :=
   rfl
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -138,7 +141,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- record of the flags; the unit record carries the profile once it
   -- has a second value.
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base
-      o.pieLevel p).map (p, ·)
+      (codeModelOf o.pieLevel o.picLevel) p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`compileCSrc`), or say why it
@@ -194,7 +197,7 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
@@ -226,7 +229,7 @@ def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options 
   frontendOptions { cppArgs := r.cppArgs.toArray,
                     std := if r.std.isEmpty then none else some r.std,
                     cppFlags := if r.noWarnings then #["-w"] else #[],
-                    codegen := { pie := some r.pie } }
+                    codegen := { pie := some r.pie, pic := r.pic } }
 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
@@ -355,7 +358,7 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     | .error e => return .error e
     | .ok p =>
       -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie p).map fun ob =>
+      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base (codeModelOf r.pie r.pic) p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose

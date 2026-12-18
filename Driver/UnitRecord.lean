@@ -70,6 +70,11 @@ structure Record where
   2), resolved from the flags and the host gcc's default then, which the
   replay predefines again (#187's first review). -/
   pie : Nat := 0
+  /-- The PIC level the compile predefined and compiled under
+  (`Options.picLevel`: 0, or 1 for `-fpic` and 2 for `-fPIC`, which come
+  with PIE level 0), replayed with it: the code-model kind beside the
+  level (docs/design/CODE-MODELS.md, section 10, PR 6). -/
+  pic : Nat := 0
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -89,11 +94,23 @@ def hex16 (n : UInt64) : String :=
   let d := Nat.toDigits 16 n.toNat
   String.ofList (List.replicate (16 - d.length) '0' ++ d)
 
+/-- The code-model field of a descriptor: the PIE level (`0`, `1` or
+`2`), or `pic1` or `pic2` for a PIC level without PIE. -/
+def codeModelWord (pie pic : Nat) : String :=
+  if pie == 0 && pic != 0 then s!"pic{pic}" else toString pie
+
+/-- The PIE and PIC levels of a descriptor's code-model field
+(`codeModelWord`), or none if it is not one. -/
+def codeModelOfWord : String → Option (Nat × Nat)
+  | "0" => some (0, 0) | "1" => some (1, 0) | "2" => some (2, 0)
+  | "pic1" => some (0, 1) | "pic2" => some (0, 2)
+  | _ => none
+
 /-- The record's descriptor: its fields, each followed by a NUL byte (no
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    codeModelWord r.pie r.pic, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -111,8 +128,8 @@ def decode (s : String) : Except String Record := do
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
-    let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
-      | throw "a unit record whose PIE level is not 0, 1 or 2"
+    let some (pie, pic) := codeModelOfWord pie
+      | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or
@@ -120,7 +137,7 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, cppArgs := args, cpath, cIncludePath }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/

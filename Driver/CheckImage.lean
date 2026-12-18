@@ -244,9 +244,10 @@ with their operand in the next argument. -/
 def frontendSeparate : List String := ["-D", "-U", "-I", "-include"]
 
 /-- The code-model flags `--check-image` takes for its `--c-unit`s, as the
-driver reads them (`Flags`, `Options.pieLevel`): they set the PIE macros
-the unit is elaborated with (#187's first review). -/
-def pieArgs : List String := ["-fpie", "-fPIE", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
+driver reads them (`Flags`, `Options.pieLevel`, `Options.picLevel`):
+they set the code-model macros the unit is elaborated with (#187's first
+review) and its code model (`CUnit.codeModelOf`). -/
+def pieArgs : List String := ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
 
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
@@ -271,7 +272,7 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…]` (`pieArgs`): the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
@@ -289,7 +290,7 @@ def emitC (hostPieLevel : Options → IO Nat)
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
       if pieArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and -fpie, -fPIE or -fno-pie"
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -377,7 +378,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread and the code-model flags) apply to --c-unit only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o

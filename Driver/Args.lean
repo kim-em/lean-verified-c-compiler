@@ -148,6 +148,12 @@ of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
 compile default (`hostPieLevel`). -/
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
 
+/-- The PIC level the compile predefines and compiles under: that of a
+last `-fpic` (1) or `-fPIC` (2) (`Codegen.pic`), else 0. The host gcc's
+default is never PIC without PIE (`Driver.hostPieLevel` refuses one), so
+it has no part here. -/
+def Options.picLevel (o : Options) : Nat := o.codegen.pic
+
 /-- Whether the frontend runs with the host gcc's compile default (`main`
 then reads `hostPieLevel`): C input it compiles or checks, not a plan
 (`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and no

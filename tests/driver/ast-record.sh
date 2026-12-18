@@ -258,7 +258,7 @@ s = open("huge.rec").read(); assert "\"version\":1," in s
 open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
-refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
+refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE or PIC level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
 refused_by "a fractional PIE level in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
 refused_by "PIE level 3 in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = 3'
 # Each level's record, explicitly (not the host default's): both of its
@@ -297,13 +297,13 @@ if "$cc" -fno-pie -D__PIE__=2 -c dpie.c -o dpie.o -fvcc-ast-record=dpie.rec > dp
 else fail "check: -fno-pie -D__PIE__=2 ($(tail -2 dpie.log; [ -e dpie.chk ] && tail -2 dpie.chk))"; fi
 # source.pie alone changed (to another valid level): the object's unit
 # record differs.
-refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'
+refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'
 # Another supported level in codegen with the same code model and
 # assembly (the -fpie record above, its level 1 made 2): check 7 refuses it.
-refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
+refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
 # Both of the record's levels changed: the object's unit record still differs.
-refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
-refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
+refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
+refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE or PIC level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
 # The unit ill typed (the canonical text edited in place, its digest and
 # the AST's made to match): check 4's checker refuses it.
 refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '
