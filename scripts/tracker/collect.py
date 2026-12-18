@@ -954,6 +954,7 @@ class Program:
             base = base and os.path.normpath(base)
             if base and (p == base or p.startswith(base + os.sep)):
                 rel = os.path.relpath(p, base)
+                rel = "" if rel == "." else rel
                 if kind != "record":
                     return {kind: rel}
                 rec, _, sub = rel.partition(os.sep)
