@@ -296,6 +296,10 @@ def dataItem (o : Opts) (u : Mx.Unit) : LeanCFrontend.Ast.DataItem → EItem
     let e : ConstExpr := if off < 0 then .sub (.label (refLabel o u s)) (.int64 (Int64.ofInt (-off)))
       else .add (.label (refLabel o u s)) (.int64 (Int64.ofInt off))
     .dir (.word 8 e)
+  -- Not reached when compiling an intake-accepted unit: the intake refuses a
+  -- label's address (`slice.label-address`), and `C.initItemBytes` gives
+  -- such an item no bytes.
+  | .labelAddr .. => .zero 8
 
 /-- An address word (`dataItem`'s `.addr`) is one the model keeps
 (`wordOk`: `label + addend`). -/
@@ -308,7 +312,7 @@ def DataItem.size : LeanCFrontend.Ast.DataItem → Nat
   | .float32 _ => 4
   | .float64 _ => 8
   | .float80 _ | .float128 _ => 16
-  | .addr _ _ => 8
+  | .addr _ _ | .labelAddr .. => 8
 
 /-- The initialiser holds an address (`DataItem.addr`): a word the
 linker relocates, and in a PIE the loader too (`R_X86_64_RELATIVE`). -/
