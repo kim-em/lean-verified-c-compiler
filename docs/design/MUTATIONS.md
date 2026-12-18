@@ -5950,7 +5950,8 @@ the natural alignment falls back to 1 where neither gives one (an
 incomplete structure, union or GNU enumerated type, an `_Atomic` of one).
 `Slice.checkCompCast` refuses a conversion to a pointer to a structure or
 union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
-pointee type is less aligned (PR #441).
+pointee type is less aligned as `Slice.srcAlign` estimates it (falling
+back to 1 where `objAlign` has no layout; PR #441).
 
 The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
 hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules

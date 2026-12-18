@@ -1807,8 +1807,9 @@ theorem vla_len_compat (R : Nat → Nat → Bool) (E : EnumCmp) :
 
 /-- A variable length (`int[n]`) and an unspecified one (`int[*]`), at any
 depth, make an array type variably modified (`runtimeArray`, through
-`lenRuntime`); a constant length does not. (A pointer conversion asks
-`rowAlign` at any length, `vm_ptr_align_typedef`.) -/
+`lenRuntime`); a constant length does not. (The checked branch of a
+pointer conversion asks `rowAlign` at any length, `vm_ptr_align_typedef`;
+one from `void *` asks none.) -/
 theorem vla_runtime_array :
     runtimeArray (arrTy (.variable bnd)) = true ∧
       runtimeArray (.array (.mk (arrTy .unspecified) {} none) (.fixed 2)) = true ∧

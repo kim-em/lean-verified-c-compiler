@@ -1293,8 +1293,9 @@ checks, only the missing aggregate-alignment one is at issue (C17
 not supply); a conversion by the checked
 branch of `Conv.ptrToPtr` that yields a misaligned one is p7's case,
 checked above (6.3.2.3p7); a conversion from `void *` is not checked
-(*Alignment*, `c17-4`: a suitably aligned result is defined in C17 too,
-6.3.2.3p7, whatever the value's history; a misaligned one, a genuine
+(*Alignment*, `c17-4`: a suitably aligned result meets 6.3.2.3p7's
+alignment condition in C17 too, whatever the value's history (for a
+valid operand: a pointer to a dead object is indeterminate, 6.2.4p2); a misaligned one, a genuine
 round trip of a misaligned pointer to the type included, is undefined
 in C17 by 6.3.2.3p7, and the model, which gives the equal pointer of
 6.3.2.3p1, is more defined there);
@@ -11772,7 +11773,7 @@ checked for compatibility (*Type compatibility*).
   intake refuses a conversion to a structure or union pointer (or to an
   array of them) from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose pointee type is less aligned
   (`Slice.checkCompCast` compares the destination's `compAlign`, from the
-  table, with the source's `srcAlign`, from its own layout; `checkBackCast`
+  table, with the source's `srcAlign`, an estimate: the larger of its kept `Quals.align` and its `objAlign`, which falls back to 1 where it has no layout; `checkBackCast`
   applies independently; `(struct S *)(char *)sp`,
   defined in C17 for a suitably aligned `sp`, is refused: issue #361),
   as it cannot show such a pointer aligned; the enumerated, atomic,
@@ -12133,11 +12134,14 @@ checked for compatibility (*Type compatibility*).
   makes it point to `a`), and a structure or union destination is
   judged by `Slice.checkCompCast`, which compares only the pointee types'
   alignments (the destination's `compAlign` from the unit's composite
-  table, the source's `srcAlign`), with `checkBackCast` applying
+  table, the source's `srcAlign`, an estimate falling back to 1 where
+  `objAlign` has no layout), with `checkBackCast` applying
   independently: it refuses `(struct S
   *)(char *)sp` also for a suitably aligned `sp`, whose round trip C17
   6.3.2.3p7 defines, a conservative refusal of the intake (issue #361),
-  apart from what the semantics does at a known address.
+  apart from what the semantics does at a known address; for a
+  misaligned `sp` the conversion back is undefined in C17 by 6.3.2.3p7,
+  as in the model.
 * The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of
@@ -12710,7 +12714,7 @@ arrays of structures at fixed, unknown and run-time lengths, two
 enumerations with different compatible integer types (6.7.2.2p4), an
 `unsigned int` one and an `unsigned long` one (the fixed underlying type
 `enum F : unsigned long`, C23 syntax the frontend accepts), an atomic structure and `_Complex long
-double`, the GNU alignment of a typedef and of an array row, VLAs of
+double`, the GNU alignment of a typedef, of a pointer declarator (`aligned_ptr_conv`) and of an array row, VLAs of
 structures, unions and enumerated types, an incomplete structure, a
 `char *` holding address 0, the exemptions of a conversion from `void *`
 and of one adding `const` (the identity cast and the implicit

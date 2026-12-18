@@ -29,8 +29,10 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
 * variable length arrays of structures, unions and enumerated types
   (#157 round 12): `vla_struct_conv_ub`, `vla_union_conv_ub`,
   `vla_enum_conv_ub`;
-* a structure incomplete in its unit asks nothing (more defined than
-  C17; docs/C-SEMANTICS.md, *Alignment*): `incomplete_conv_ok`, and in
+* a plain structure incomplete in its unit (no kept `Quals.align`) asks
+  nothing, its natural alignment falling back to 1 (more defined than
+  C17 where another unit completes it compatibly with a stricter
+  alignment; docs/C-SEMANTICS.md, *Alignment*): `incomplete_conv_ok`, and in
   a unit linked with one completing the tag, by its own table
   (`incomplete_linked_conv`);
 * a structure whose size is not its alignment (`struct_size_conv_ok`), a
@@ -273,10 +275,12 @@ theorem vla_conv_ok :
 
 /-! ### An incomplete structure -/
 
-/-- A pointer to a structure incomplete in its unit asks no alignment
-(`compAlign` none, `alignOfTy` none: 1), so `(struct I *)p` converts at
-any address: more defined than C17, whose 6.3.2.3p7 asks the alignment
-of the structure the program completes elsewhere. -/
+/-- A pointer to a plain structure incomplete in its unit asks no
+alignment (`compAlign` none, `alignOfTy` none: 1, and no `Quals.align`),
+so `(struct I *)p` converts at any address. This fixture has no
+completion; where another unit completes the tag compatibly with an
+alignment above 1 (C17 6.2.7p1), 6.3.2.3p7 asks that alignment, and the
+model is more defined (the two-unit case: `incomplete_linked_conv`). -/
 theorem incomplete_conv_ok : CharTo iQT 1 Mem.empty.bumpAmb (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 

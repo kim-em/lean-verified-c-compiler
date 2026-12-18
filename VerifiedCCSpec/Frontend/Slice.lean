@@ -2470,9 +2470,9 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
 the larger of its kept `Quals.align` and its object alignment with the
 unit's table (`C.objAlign`), which defaults to 1 for an incomplete
 structure or union, an array of unknown length, `void` and the types
-without one there: enumerated types, `long double` and the complex types
-the frontend alone lays out, which the message then reports at 1, an
-estimate, not their alignment (conservative: `checkCompCast` refuses
+without one there (enumerated types, `long double` and the complex types
+the frontend alone lays out), before the maximum with `Quals.align`; the
+message reports that estimate, not their alignment (conservative: `checkCompCast` refuses
 more; other checks refuse such pointers too). -/
 def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
   max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
@@ -2485,9 +2485,10 @@ def compTag? (cs : Array Composite) (t : CType) : Option String :=
 
 /-- A pointer-to-pointer conversion to a pointer to a structure or union,
 or to an array of them, from a pointer to an object type other than
-`void` whose alignment (`srcAlign`) is less than the structure's or
-union's (its table entry; an incomplete one asks 1, `C.ptrAlign`) is
-refused (decision 72, as `checkBackCast` does for the scalars). The
+`void` whose alignment as `srcAlign` estimates it is less than the
+structure's or union's (its table entry; an incomplete entry contributes
+1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
+`Quals.align` is the semantics' alone) is refused (decision 72, as `checkBackCast` does for the scalars). The
 check compares pointee type alignments only (the destination's
 `compAlign`, the source's `srcAlign`): it cannot show the value aligned
 for the stricter type, and `C.Conv.ptrToPtr` judges the value's

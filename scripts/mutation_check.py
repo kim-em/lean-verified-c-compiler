@@ -17150,8 +17150,9 @@ MUTATIONS += [
 # enumeration tables and the pointee's own alignment, and
 # `Slice.checkCompCast` refuses a conversion, from a pointer to an object
 # type other than (possibly qualified) `void`, whose source pointee type is
-# less aligned than the destination's structure or union type (or array
-# element's; a comparison of type alignments, not of the value's).
+# less aligned (as `Slice.srcAlign` estimates it, falling back to 1 where
+# `objAlign` has no layout) than the destination's structure or union type
+# (or array element's; a comparison of type alignments, not of the value's).
 C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
 MUTATIONS += [
     dict(id="ca-rowalign-comp",

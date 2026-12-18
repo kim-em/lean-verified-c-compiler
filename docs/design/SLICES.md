@@ -840,13 +840,18 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   *bytes` (tests/intake/reject/struct-char-roundtrip.c,
   struct-from-bytes.c). The check compares the pointee types'
   alignments (the destination's `compAlign` from the unit's table, the
-  source's `srcAlign` from its own layout), not the value's:
+  source's `srcAlign`, an estimate: the larger of its kept `Quals.align`
+  and its `objAlign`, which falls back to 1 where it has no layout, as
+  for an enumerated type or `long double`, whose pointers other checks
+  refuse anyway), not the value's:
   `Conv.ptrToPtr` checks the value's alignment for the destination
   (`C.ptrAlign`), which the intake cannot show, so it refuses the
   conversion whatever the value's history. For a suitably aligned value,
   whose round trip through the less aligned type C17 6.3.2.3p7 defines,
-  the refusal is conservative (issue #361); the case of a misaligned
-  original is discussed with the scalar check above. Going through `void *` removes this refusal (as a bridge for a
+  the refusal is conservative (issue #361); for a misaligned original
+  (an `sp` at an odd address, from an implementation-defined integer
+  conversion, 6.3.2.3p5), the conversion back to `struct S *` is
+  undefined in C17 by 6.3.2.3p7, as in the model (`Conv.ptrToPtr`). Going through `void *` removes this refusal (as a bridge for a
   type-changing cast it is sound only for an address known to be suitably
   aligned: C17 6.3.2.3p7 makes a misaligned result undefined whatever
   its history, a genuine round trip of a misaligned pointer to the type

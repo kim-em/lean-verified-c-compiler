@@ -374,7 +374,8 @@ theorem voidptr_outside : True := by
   -- stricter than the source pointee's as `Slice.srcAlign` estimates it
   -- (1 where `objAlign` has no layout: an enumerated type, `long double`,
   -- a conservative fallback); an incomplete destination counts
-  -- as alignment 1 (as in `C.ptrAlign`), an incomplete source pointee as
+  -- as alignment 1 (the natural-alignment component of `C.ptrAlign`; the
+  -- semantics also takes a kept `Quals.align`), an incomplete source pointee as
   -- 1. A function pointer is refused by other checks, not this one.
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(char *c) { return (struct s *)c; }") ["slice.conv/align"]
   run_tac expectEq (reasons "struct lo { char c; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["slice.conv/align"]
