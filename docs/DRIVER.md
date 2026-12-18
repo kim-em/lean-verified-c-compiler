@@ -326,7 +326,7 @@ asks of the backend:
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
-| `visibility` | give definitions that default visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
+| `visibility` | give external definitions without a `visibility` attribute that visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
 | `noBuiltin`, `noBuiltinFns`, `freestanding` | give the named library functions (all, for `noBuiltin`) only the generic external-call contract |
@@ -351,11 +351,15 @@ code is PIE-compatible and also links without PIE; it keeps no frame
 pointer (frames are addressed from `%rsp`); it places every definition
 in `.text`, `.rodata`, `.data` or `.bss`, with default visibility, or
 hidden under `-fvisibility=hidden` (every external definition without a
-`visibility` attribute, `main` included, as GCC does) or a
-`visibility("hidden")` attribute (also on a declaration, whose
-undefined symbol is then hidden; issue #245). A checked link of hidden
-code needs GNU ld, without `-pie` and `--export-dynamic`: those make a
-called hidden definition local, which the check refuses for now
+`visibility` attribute, `main` included, as GCC does; an internal one
+stays local and default) or a `visibility("hidden")` attribute (also on
+a declaration, whose undefined symbol is then hidden when the emitted
+code or data refers to it; issue #245). A checked link of hidden code
+needs a linker that keeps the hidden definitions global in `.symtab`:
+GNU ld without `--export-dynamic` (which makes every hidden definition
+local), and in a PIE only when no hidden definition is called through
+the PLT (GNU ld makes such a one local; so does lld, every one); the
+check refuses a localised one for now, by name
 (docs/design/LINKING.md, *Symbol visibility*). It emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:
@@ -508,10 +512,11 @@ conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 (gcc's startup files are inputs, so the output is written), and are
 treated as links; so are `--target-help` and the other options that
 print something; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
-with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, `-pthread`, `-fpie`, `-fPIE` or
-`-fno-pie`, and `-fvisibility=hidden` or `-fvisibility=default`, given
-to `--check-image`, which replays them for every `--c-unit` (a check
+with the options the units were compiled with (the frontend options
+`-D`, `-U`, `-I`, `-include`, `-std=`, `-w`, `-pthread`, `-fpie`,
+`-fPIE` or `-fno-pie`, for elaboration, and `-fvisibility=hidden` or
+`-fvisibility=default`, for emission: it changes no elaborated unit),
+given to `--check-image`, which replays them for every `--c-unit` (a check
 from the unit records takes each unit's own from its note): a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`; without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and

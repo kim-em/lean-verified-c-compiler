@@ -44,7 +44,7 @@ else fail "readelf of the gcc reference"; pie_default=0; fi
 #     symbol, defined or not, of lean-cc's object and gcc's, with and
 #     without -fvisibility=hidden.
 for vis in -fvisibility=hidden -fvisibility=default ""; do
-  for f in api lib hidmain hobj; do
+  for f in api lib hidmain hobj hexp mixa mixb piehid; do
     gcc -O0 $vis -c "$src/$f.c" -o "$out/gcc-$f.o" && "$cc" $vis -c "$src/$f.c" -o "$out/lean-$f.o" \
       || { fail "$f.c ${vis:-(no flag)}: compile"; continue; }
     rm -f "$out/gcc-$f.g" "$out/lean-$f.g"
@@ -60,6 +60,36 @@ globals "$out/api.o" | has -x "api GLOBAL DEFAULT DEF" && globals "$out/api.o" |
   && globals "$out/api.o" | has -x "main GLOBAL HIDDEN DEF" && globals "$out/api.o" | has -x "foreign_call GLOBAL DEFAULT UND" \
   && pass "api.c: LEAN_EXPORT stays default, a hidden declaration and the flag's definitions are hidden, a plain declaration is default" \
   || fail "api.c: the expected visibilities"
+# Explicit attributes on external definitions: hidden ones stay hidden
+# and a default one default, whatever the flag; the flag decides only
+# the unannotated ones (the differential above compares every symbol
+# with gcc's; these name the expected visibilities).
+for vis in -fvisibility=hidden ""; do
+  if "$cc" $vis -c "$src/hexp.c" -o "$out/hexp.o" && globals "$out/hexp.o" > "$out/hexp.g"; then
+    if [ -n "$vis" ]; then pv=HIDDEN; else pv=DEFAULT; fi
+    has -x "hfun GLOBAL HIDDEN DEF" < "$out/hexp.g" && has -x "hvar GLOBAL HIDDEN DEF" < "$out/hexp.g" \
+      && has -x "dvar GLOBAL DEFAULT DEF" < "$out/hexp.g" && has -x "pvar GLOBAL $pv DEF" < "$out/hexp.g" \
+      && has -x "main GLOBAL $pv DEF" < "$out/hexp.g" \
+      && pass "hexp.c ${vis:-(no flag)}: hidden and default attributes on a function and objects, the flag on the rest" \
+      || fail "hexp.c ${vis:-(no flag)}: $(tr '\n' ' ' < "$out/hexp.g")"
+  else fail "hexp.c ${vis:-(no flag)}: compile"; fi
+done
+# Hidden declarations whose every use is discarded: no hidden undefined
+# symbol (gcc emits none at all), so the object links with gcc; the
+# lean-cc link refuses it (C.Linked.WF.visDef counts the source's use, a
+# restriction).
+if "$cc" -fvisibility=hidden -c "$src/discard.c" -o "$out/discard.o" && globals "$out/discard.o" > "$out/discard.g"; then
+  grep -q "HIDDEN UND" "$out/discard.g"; rc=$?
+  if [ "$rc" = 1 ]; then pass "discard.c: no hidden undefined symbol for a discarded address"
+  elif [ "$rc" = 0 ]; then fail "discard.c: a hidden undefined symbol: $(tr '\n' ' ' < "$out/discard.g")"
+  else fail "discard.c: grep failed ($rc)"; fi
+  gcc -no-pie "$out/discard.o" -o "$out/discard" 2>"$out/discard.err" && [ "$(runrc "$out/discard")" = 0 ] \
+    && pass "discard.c: lean-cc's object links with gcc, as gcc's does" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
+else fail "discard.c: compile"; fi
+if "$cc" -no-pie "$src/discard.c" -o "$out/discard2" 2>"$out/discard2.err"; then
+  fail "discard.c: the lean-cc link must refuse a hidden declaration used and defined nowhere"
+else has "is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/discard2.err" \
+  && pass "discard.c: the lean-cc link refuses it (visDef counts the source's use)" || fail "discard2: $(head -3 "$out/discard2.err")"; fi
 globals "$out/lean-hobj.o" | has -x "hx GLOBAL HIDDEN UND" \
   && pass "hobj.c: a hidden object referred to only by an initialiser's address is hidden and undefined" \
   || fail "hobj.c: hx"
@@ -76,13 +106,15 @@ done
 
 # --- No direct jmp to a global symbol (GNU as would resolve, and could
 #     shorten, one to a hidden global of the same section, so the
-#     model's size would be wrong): the emitted assembly at every -O
-#     level has none, and the checked links below compare every byte.
+#     model's size would be wrong): the emitted assembly at -O0 and -O2
+#     has none (direct jumps to local labels and indirect jumps, as
+#     `jmp *%r11`, are not what the assertion looks for), and the
+#     checked links below compare every byte.
 for O in -O0 -O2; do
   "$cc" $O -fvisibility=hidden -S "$src/api.c" -o "$out/api$O.s" || { fail "-S $O"; continue; }
   grep -E '^[[:space:]]+jmp[[:space:]]+[^.*[:space:]]' "$out/api$O.s" > "$out/jmp.txt"; rc=$?
   if [ "$rc" = 0 ]; then fail "$O: a jmp to a global symbol: $(head -2 "$out/jmp.txt")"
-  elif [ "$rc" = 1 ]; then pass "$O -fvisibility=hidden: no jmp to a global symbol (only to local labels)"
+  elif [ "$rc" = 1 ]; then pass "$O -fvisibility=hidden: no direct jmp to a global symbol"
   else fail "$O: grep failed ($rc)"; fi
   # The same code linked and checked byte for byte.
   if "$cc" -fvcc-require-image-check $O -fvisibility=hidden -no-pie "$src/api.c" "$src/lib.c" "$out/foreign.o" \
@@ -105,8 +137,10 @@ if "$cc" -fvcc-require-image-check -fvisibility=hidden $mk "$src/api.c" "$src/li
       || fail "checked link $mk: the image's visibilities"
   else fail "checked link $mk: reading the symbol table"; fi
   if LC_ALL=C readelf --dyn-syms -W "$out/exe$mk" > "$out/dyn.txt"; then
-    ! has -E ' (helper|counter|tail|inner|outer|main)$' < "$out/dyn.txt" \
-      && pass "checked link $mk: no hidden definition in .dynsym" || fail "checked link $mk: a hidden symbol exported"
+    grep -qE ' (helper|counter|tail|inner|outer|main)$' "$out/dyn.txt"; rc=$?
+    if [ "$rc" = 1 ]; then pass "checked link $mk: no hidden definition in .dynsym"
+    elif [ "$rc" = 0 ]; then fail "checked link $mk: a hidden symbol exported"
+    else fail "checked link $mk: grep of .dynsym failed ($rc)"; fi
   else fail "checked link $mk: reading .dynsym"; fi
 else fail "checked link $mk: $(head -3 "$out/exe.err")"; fi
 # The host's default kind: as -no-pie, or refused as -pie below.
@@ -126,6 +160,15 @@ if "$cc" -fvcc-require-image-check -fvisibility=hidden -pie "$src/api.c" "$src/l
 else has "our units make helper hidden, and the linker made its definition local" < "$out/pie.err" \
   && pass "checked link -pie: a hidden definition GNU ld made local is refused by name (not supported yet)" \
   || fail "checked link -pie: $(head -3 "$out/pie.err")"; fi
+# A PIE whose hidden definitions no call refers to through the PLT:
+# GNU ld keeps them GLOBAL HIDDEN, and the check passes.
+if "$cc" -fvcc-require-image-check -fvisibility=hidden -pie "$src/piehid.c" -o "$out/piehid" 2>"$out/piehid.err" \
+   && [ ! -s "$out/piehid.err" ] && [ "$(runrc "$out/piehid")" = 7 ]; then
+  globals "$out/piehid" > "$out/piehid.g" && has -x "hv GLOBAL HIDDEN DEF" < "$out/piehid.g" \
+    && has -x "hf GLOBAL HIDDEN DEF" < "$out/piehid.g" && has -x "main GLOBAL HIDDEN DEF" < "$out/piehid.g" \
+    && pass "checked link -pie of hidden definitions GNU ld keeps global: runs (7), GLOBAL HIDDEN" \
+    || fail "checked link -pie, piehid: the image's visibilities"
+else fail "checked link -pie, piehid: $(head -3 "$out/piehid.err")"; fi
 # Without the flag: helper hidden by its attribute only.
 "$cc" -fvcc-require-image-check -no-pie "$src/api.c" "$src/lib.c" "$out/foreign.o" -o "$out/exe-nf" 2>"$out/nf.err" \
   && [ ! -s "$out/nf.err" ] && [ "$(runrc "$out/exe-nf")" = 23 ] \
@@ -155,7 +198,8 @@ else has "our units make helper hidden, and the linker made its definition local
   || fail "--export-dynamic, hidden: $(head -3 "$out/xd.err")"; fi
 if "$cc" -fvcc-require-image-check -no-pie -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/xd2" 2>"$out/xd2.err"; then
   fail "--export-dynamic: a default definition exported must be refused"
-else has "dynamic symbol table" < "$out/xd2.err" && pass "--export-dynamic: an exported default definition is refused" \
+else has -E "the dynamic symbol table defines (main|helper) in our pieces" < "$out/xd2.err" \
+  && pass "--export-dynamic: an exported default definition is refused (dynExport)" \
   || fail "--export-dynamic, default: $(head -3 "$out/xd2.err")"; fi
 
 # --- A foreign object that makes our default api hidden: refused.
@@ -182,6 +226,53 @@ else has "has visibility 2 in the image, not 0" < "$out/sepd.err" \
   && pass "--check-image --c-unit without the flag refuses the hidden image (visibility)" \
   || fail "--check-image --c-unit without the flag: $(head -3 "$out/sepd.err")"; fi
 
+# Mixed visibilities: mixa.o compiled with -fvisibility=hidden and
+# recorded, reused in a lean-cc link with mixb.c compiled now without the
+# flag (the recorded object replayed after the link), and both objects
+# linked by gcc and checked from their records. Each route keeps a_obj
+# hidden and b_obj default.
+"$cc" -fvisibility=hidden -c "$src/mixa.c" -o "$out/mixa.o" && "$cc" -c "$src/mixb.c" -o "$out/mixb.o" \
+  || fail "mixed: compiles"
+if "$cc" -fvcc-require-image-check -no-pie "$out/mixa.o" "$src/mixb.c" -o "$out/mix1" 2>"$out/mix1.err" \
+   && [ ! -s "$out/mix1.err" ] && [ "$(runrc "$out/mix1")" = 3 ]; then
+  globals "$out/mix1" > "$out/mix1.g" && has -x "a_obj GLOBAL HIDDEN DEF" < "$out/mix1.g" \
+    && has -x "b_obj GLOBAL DEFAULT DEF" < "$out/mix1.g" \
+    && pass "mixed: a hidden recorded object in a lean-cc link without the flag, checked, keeps both visibilities" \
+    || fail "mixed lean-cc link: the image's visibilities"
+else fail "mixed lean-cc link: $(head -3 "$out/mix1.err")"; fi
+if gcc -no-pie -Wl,-z,now "$out/mixa.o" "$out/mixb.o" -o "$out/mix2" && [ "$(runrc "$out/mix2")" = 3 ]; then
+  "$cc" --check-image="$out/mix2" 2>"$out/mix2.err" \
+    && globals "$out/mix2" > "$out/mix2.g" && has -x "a_obj GLOBAL HIDDEN DEF" < "$out/mix2.g" \
+    && has -x "b_obj GLOBAL DEFAULT DEF" < "$out/mix2.g" \
+    && pass "mixed: the gcc-linked image passes the check from records of both visibilities" \
+    || fail "mixed --check-image: $(head -3 "$out/mix2.err")"
+else fail "mixed gcc link"; fi
+# Standalone emission under each flag: the flag hides only pvar and main.
+if "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=hidden -o "$out/emh.s" \
+   && "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=default -o "$out/emd.s" \
+   && "$cc" --emit-c-unit="$src/hexp.c" -o "$out/emn.s"; then
+  grep -E '^[[:space:]]*\.hidden' "$out/emh.s" | sort > "$out/emh.h"
+  grep -E '^[[:space:]]*\.hidden' "$out/emd.s" | sort > "$out/emd.h"
+  grep -E '^[[:space:]]*\.hidden' "$out/emn.s" | sort > "$out/emn.h"
+  [ "$(grep -cE 'hfun|hvar|pvar|main' "$out/emh.h")" = 4 ] && ! grep -q dvar "$out/emh.h" \
+    && [ "$(grep -cE 'hfun|hvar' "$out/emd.h")" = 2 ] && [ "$(wc -l < "$out/emd.h")" = 2 ] \
+    && cmp -s "$out/emd.h" "$out/emn.h" \
+    && pass "--emit-c-unit: -fvisibility=hidden hides the unannotated definitions; =default is the default" \
+    || fail "--emit-c-unit: hidden: $(tr '\n' ' ' < "$out/emh.h") default: $(tr '\n' ' ' < "$out/emd.h")"
+else fail "--emit-c-unit hexp.c"; fi
+# --check-image --c-unit with an explicit -fvisibility=default: refuses
+# the hidden image, and passes the default one.
+if "$cc" --check-image="$out/sep" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 -fvisibility=default 2>"$out/sepx.err"; then
+  fail "--check-image --c-unit -fvisibility=default must refuse the hidden image"
+else has "has visibility 2 in the image, not 0" < "$out/sepx.err" \
+  && pass "--check-image --c-unit -fvisibility=default refuses the hidden image (visibility)" \
+  || fail "--check-image --c-unit -fvisibility=default: $(head -3 "$out/sepx.err")"; fi
+"$cc" -c "$src/api.c" -o "$out/sepd-api.o" && "$cc" -c "$src/lib.c" -o "$out/sepd-lib.o" \
+  && gcc -no-pie -Wl,-z,now "$out/sepd-api.o" "$out/sepd-lib.o" "$out/foreign.o" -o "$out/sepd" \
+  && "$cc" --check-image="$out/sepd" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 -fvisibility=default 2>"$out/sepdd.err" \
+  && pass "--check-image --c-unit -fvisibility=default passes the default image" \
+  || fail "--check-image --c-unit -fvisibility=default, default image: $(head -3 "$out/sepdd.err")"
+
 # --- Refusals: protected and internal (flag and attribute), and a
 #     hidden reference no lean-cc unit defines.
 for v in protected internal; do
@@ -189,9 +280,29 @@ for v in protected internal; do
   else has "'-fvisibility=$v' is not supported" < "$out/v.err" && pass "-fvisibility=$v is refused" \
     || fail "-fvisibility=$v: $(head -2 "$out/v.err")"; fi
   if "$cc" -c "$src/$v.c" -o "$out/v.o" 2>"$out/va.err"; then fail "visibility(\"$v\") must be refused"
-  else has "a visibility other than default or hidden" < "$out/va.err" && pass "visibility(\"$v\") is refused (slice.attribute)" \
+  else has "this visibility attribute is outside the verified subset" < "$out/va.err" \
+    && pass "visibility(\"$v\") is refused (Driver.VisAttr; the intake's slice.attribute, IntakeTests)" \
     || fail "visibility(\"$v\"): $(head -2 "$out/va.err")"; fi
 done
+# Visibilities the elaborated unit would not show (Driver.VisAttr): two
+# in one declaration (GCC refuses), a redeclaration with another (GCC
+# keeps the first, the frontend the last), and protected on a declaration
+# the unit does not use; the same visibility twice passes.
+printf '%s\n' 'int __attribute__((visibility("protected"), visibility("hidden"))) f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-ph.c"
+printf '%s\n' 'int __attribute__((visibility("internal"), visibility("hidden"))) f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-ih.c"
+printf '%s\n' '__attribute__((visibility("hidden"))) int f(void);' '__attribute__((visibility("default"))) int f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-hd.c"
+printf '%s\n' '__attribute__((visibility("protected"))) int unused(void);' 'int main(void) { return 0; }' > "$out/c-pu.c"
+printf '%s\n' '__attribute__((visibility("hidden"))) int f(void);' '__attribute__((visibility("hidden"))) int f(void) { return 1; }' 'int main(void) { return f(); }' > "$out/c-hh.c"
+for c in c-ph c-ih c-hd c-pu; do
+  if "$cc" -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"
+  else has "this visibility attribute is outside the verified subset" < "$out/$c.err" \
+    && pass "$c.c: refused (Driver.VisAttr)" || fail "$c.c: $(head -2 "$out/$c.err")"; fi
+done
+if "$cc" --emit-c-unit="$out/c-pu.c" -o "$out/c-pu.s" 2>"$out/c-pue.err"; then fail "--emit-c-unit c-pu.c must be refused"
+else has "this visibility attribute is outside the verified subset" < "$out/c-pue.err" \
+  && pass "--emit-c-unit c-pu.c: refused (Driver.VisAttr)" || fail "--emit-c-unit c-pu.c: $(head -2 "$out/c-pue.err")"; fi
+"$cc" -c "$out/c-hh.c" -o "$out/c-hh.o" 2>"$out/c-hh.err" && pass "the same visibility on two declarations compiles" \
+  || fail "c-hh.c: $(head -2 "$out/c-hh.err")"
 if "$cc" "$src/undef-hidden.c" "$out/foreign.o" -o "$out/uh" 2>"$out/uh.err"; then
   fail "a hidden reference to a foreign definition must be refused"
 else has "'foreign_call' is declared with hidden visibility and referred to, but no C unit compiled here defines it" < "$out/uh.err" \

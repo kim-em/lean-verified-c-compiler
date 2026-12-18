@@ -8665,24 +8665,45 @@ too), so they have no semantics.
 semantics through symbol resolution (*Linkage attributes and inline
 definitions*), whose result has none. It admits a `visibility` of
 `default` or `hidden` (`SymbolAttrs.visOnly`; `-fvisibility=hidden` and
-Lean's `LEAN_EXPORT`), which changes nothing in the semantics of an
-executable (below), with resolution's rule that an external symbol a
-unit declares hidden and refers to is defined by a unit
-(`Linked.WF.visDef`; as `ResolveOK.visDef`, a hidden declaration its unit
-does not use does not count). Resolving units whose only attributes are visibilities (with no
-inline-only definition, merged zero runs, no undefined weak reference,
-and not `Linked.plain`) gives, for every choice, those units with the
-attributes erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`).
-They are resolutions exactly when `ResolveOK` holds, whose own
+Lean's `LEAN_EXPORT`). Visibility decides whether a link is admitted,
+and nothing after: an external symbol a unit declares hidden and refers
+to must be defined by a unit (`Linked.WF.visDef`, so `openInit`, which
+takes `Linked.WF`, has no start state for a link that breaks it; a
+hidden declaration its unit does not refer to does not count), and
+resolution states the same (`ResolveOK.visDef`). The two read a unit's
+references differently: `WF.visDef` reads the source's (`usedSyms`: a
+call, an address in a function body, an address in a flattened
+initialiser), so a discarded address (`(void)&x;`, C17 6.8.3p2), which
+GCC and the compiler emit no relocation for, still needs a definition,
+a restriction; `ResolveOK.visDef` also reads typed initialisers
+(`liveTypedRefs`), so a reference only there (`_Bool b = s;`, whose
+flattened form is the byte 1) needs a definition for resolution and
+not for `Linked.WF`, and such a link, admitted by `Linked.WF`, has no
+resolution. The driver refuses every initialiser that could convert a
+pointer to `_Bool` (`Driver.BoolInit`), the frontend's only typed-only
+reference. Once a link is admitted, its steps and `ExportReach` do not
+read visibility. Resolving units whose only attributes are
+visibilities, on their primary entries (`globals`, `functions`), with
+no inline-only definition, merged zero runs, not `Linked.plain`, in an
+environment where `Linked.nullSym` is false of every name (one that
+marks no name undefined, referenced or not, unless a unit defines it or
+the environment overrides it, as `LinkEnv.plain`), gives, for every
+choice, those units with those attributes erased
+(`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`; the shared-name
+entries' attributes, `sharedGlobals`, `sharedFunctions`, are not
+erased). They are resolutions exactly when `ResolveOK` holds, whose own
 obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
-state (`resolves_visOnly_iff`). A plain link resolves to itself, and
-the semantics reads no visibility either way. The environment may reach a hidden definition by name
-(`ExportReach`), as an object file linked into the executable can,
-which over-approximates a shared library (*`section`, `visibility`,
-`used`* below). The compiler's `-fvisibility=hidden`
-(`Compile.Opts.hiddenDefault`) is not an input of the source semantics
-(`Main.srcOf`): it changes the visibility of unannotated definitions,
-which, for the same reasons, changes no source behaviour.
+state (`resolves_visOnly_iff`). That is a statement about resolution:
+the closed start states have premises of their own (`closedInitA`:
+`noInlineMain`, `mainDefined`, an environment that does not override
+`main`). A plain link resolves to itself. The environment may reach a
+hidden definition by name (`ExportReach`), as an object file linked
+into the executable can, which over-approximates a shared library
+(*`section`, `visibility`, `used`* below). The compiler's
+`-fvisibility=hidden` (`Compile.Opts.hiddenDefault`) is not an input of
+the source semantics (`Main.srcOf`): it changes the visibility of
+unannotated external definitions only, which changes neither the
+admission of a link (`visDef` reads attributes) nor its steps.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
 (`Slice.checkGlobal`). The link is an executable, PIE or not, in which a

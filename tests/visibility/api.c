@@ -1,6 +1,6 @@
 /* The unit of the visibility fixture (issue #245), compiled with
-   -fvisibility=hidden as Lake compiles: `api` is exported as Lean's
-   LEAN_EXPORT exports, `helper` is declared hidden and defined by
+   -fvisibility=hidden as Lake compiles: `api` keeps the default
+   visibility, as Lean's LEAN_EXPORT gives it, `helper` is declared hidden and defined by
    lib.c, `counter`, `tail`, `inner`, `outer` and `main` are hidden by
    the flag, and `twice` and `twice2` are internal (`twice2` with a
    visibility attribute, which GCC ignores on an internal symbol).

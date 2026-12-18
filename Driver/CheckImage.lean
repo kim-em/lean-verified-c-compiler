@@ -52,7 +52,7 @@ driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `pieArgs` and the visibility flags `visArgs`, wherever they appear; without a code-model flag, the host
 gcc's default; without a visibility flag, the default visibility; each
 applies to every `--c-unit`, while a check from the unit records takes
-each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
+each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
 Without `--unit`, `--c-unit` or `--loader-only`, the units are those

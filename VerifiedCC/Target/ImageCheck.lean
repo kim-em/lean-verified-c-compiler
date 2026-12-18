@@ -204,16 +204,22 @@ inductive Problem where
   symbol table than our units give it (`STV_HIDDEN` if one of them makes
   it hidden, else `STV_DEFAULT`; `visProblems`). -/
   | visibility (name : Label) (want got : Nat)
-  /-- A name one of our units makes hidden has no global definition in the
-  image: a hidden reference binds only within the static link, never to a
-  shared library's definition (`visProblems`). -/
+  /-- A name one of our units makes hidden has no strong global
+  (`STB_GLOBAL`) definition in the image: a hidden reference binds only
+  within the static link, never to a shared library's definition, and the
+  semantics has a C unit define it (`C.Linked.WF.visDef`), strongly (a weak
+  definition is outside `SymbolAttrs.visOnly`; `visProblems`). -/
   | hiddenUndefined (name : Label)
   /-- A name one of our units makes hidden is defined in the image by a
-  local symbol only: the linker made the hidden definition local (GNU ld
-  in a position-independent or `--export-dynamic` executable, for a
-  symbol that a call or address reference made a dynamic candidate; lld
-  always). Not supported yet: the check reads our definitions from the
-  image's global symbols (issue #245's second part). -/
+  local symbol only: the linker made the hidden definition local in the
+  output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
+  with a dynamic symbol table, for a hidden symbol it would otherwise
+  consider exporting: under `--export-dynamic`, every hidden definition;
+  in a position-independent executable, one a call refers to through the
+  PLT (`R_X86_64_PLT32`); lld does so always. Not supported yet: the
+  check reads our definitions from the image's global symbols (issue
+  #245's second part). Whatever the link kind, an image whose hidden
+  definitions stay global is checked. -/
   | hiddenLocalized (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
@@ -319,9 +325,9 @@ instance : ToString Problem where
     | .visibility n w g =>
       s!"our symbol {n} has visibility {g} in the image, not {w} (STV_DEFAULT 0, STV_HIDDEN 2) as our units give it"
     | .hiddenUndefined n =>
-      s!"our units make {n} hidden, but the image has no global definition of it (a hidden reference binds only within the static link)"
+      s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link, to one of our units' definitions)"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the linker made its definition local (GNU ld does in a position-independent or --export-dynamic executable, lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
+      s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic, and in a position-independent executable for a symbol called through the PLT; lld always), which the check does not support yet (issue #245): link with GNU ld, -no-pie and without --export-dynamic"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -504,10 +510,11 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
 /-- **The visibility of our external symbols** (issue #245): for every
 name one of our units defines (a strong definition, which wins:
 `symTypeProblems`) or makes hidden (`CompiledUnit.hidden`), the image's
-global definition of that name has the visibility our units give it,
-`STV_HIDDEN` if one of them makes it hidden (the linker merges to the
+first global definition of that name has the visibility our units give
+it, `STV_HIDDEN` if one of them makes it hidden (the linker merges to the
 most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
-name has such a definition. A foreign object that makes one of our
+name has such a definition, and a strong one (`STB_GLOBAL`, not
+`STB_WEAK`: `hiddenUndefined`). A foreign object that makes one of our
 default definitions hidden is refused, conservatively. The visibility
 wanted comes from the compiled (or replayed) units' own symbol tables.
 Not compared: our weak definitions, and the foreign symbols our units
@@ -537,7 +544,9 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
     match globalDef[l]? with
-    | some s => if s.vis == want then none else some (.visibility l want s.vis)
+    | some s =>
+      if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)
+      else if s.vis == want then none else some (.visibility l want s.vis)
     | none =>
       if !hidden.contains l then none
       else if localDef.contains l then some (.hiddenLocalized l)

@@ -147,9 +147,16 @@ a declaration it refers to); `visibility("default")` (Lean's
 `LEAN_EXPORT`) keeps the default. Declarations without a `visibility`
 attribute keep the default under `-fvisibility=hidden`, and an internal
 symbol is local and default, attribute or not, as with GCC
-(`Emit.visOf`, `Emit.undefVis`). `protected` and `internal` are refused,
-as a flag (`Build.verifiedUnhonoured`) and as an attribute
-(`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`).
+(`Emit.visOf`, `Emit.undefVis`). A hidden declaration's undefined symbol
+is hidden only when the emitted code or data refers to it: one whose
+every use was discarded (`(void)&x;`) is left default, since GNU ld
+requires a definition of every undefined hidden symbol, referred to or
+not, and GCC emits none. `protected` and `internal` are refused, as a
+flag (`Build.verifiedUnhonoured`) and as an attribute: by the intake on
+the declarations it reads (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`),
+and by the driver wherever one is written (`Driver.VisAttr`, which also
+refuses two different visibilities of one declaration or of one name,
+where the frontend keeps the last and GCC the first).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
 executables checked (non-PIE and PIE; `-shared` is refused) no name of
@@ -165,17 +172,23 @@ visibility our units give it (the linker merges a symbol's visibilities
 to the most constraining, ELF gABI, so a foreign object that makes one of
 our default definitions hidden is refused; our weak definitions and the
 foreign symbols our units refer to with the default visibility are not
-compared); a hidden definition is never
+compared: the checked set is the names our units define strongly and
+those they make hidden); a hidden definition is never
 in `.dynsym` (no definition in our pieces is, `dynExport`), so no other
 image can resolve it by name; and a name our units make hidden has a
-global definition in the image, so it binds within the static link,
-never to a shared library. GNU ld keeps a hidden definition `GLOBAL
-HIDDEN` in `.symtab` in a non-PIE executable. In a PIE, or with
-`--export-dynamic`, it makes one local (`LOCAL DEFAULT`) when a
-reference made it a dynamic candidate (a call's `R_X86_64_PLT32`, which
-GCC's code uses too); the bundled `lld` always makes it `LOCAL HIDDEN`.
-The check refuses both by name for now (`hiddenLocalized`), since it
-reads our definitions from the image's global symbols; accepting them
+strong global (`STB_GLOBAL`) definition in the image, so it binds within
+the static link, never to a shared library. What GNU ld 2.41 does with
+a hidden definition is a matter of its output binding in `.symtab`: it
+keeps it `GLOBAL HIDDEN` in a non-PIE executable without
+`--export-dynamic`; under `--export-dynamic` (PIE or not) it makes every
+hidden definition local (`LOCAL DEFAULT`), referred to or not; in a PIE
+without it, it makes local one that a call refers to through the PLT
+(`R_X86_64_PLT32`, which GCC's code uses too), and keeps global one
+that is unreferenced or referred to only by address (RIP-relative or in
+data). The bundled `lld` always makes it `LOCAL HIDDEN`. The check
+refuses a localised one by name for now (`hiddenLocalized`), since it
+reads our definitions from the image's global symbols, and checks an
+image whose hidden definitions stay global, PIE or not; accepting them
 (a local symbol of the name, which no static of ours has, since our
 internal symbols carry the unit tag, at the model's address inside our
 pieces) is #245's second part, with #244's `lld` support.
@@ -184,16 +197,26 @@ pieces) is #245's second part, with #244's `lld` support.
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
 resolution's rule that a hidden reference is to a symbol a unit defines
 (`visDef`: a hidden declaration counts when its unit refers to the
-name). Visibility does not change the C semantics of an executable, and
-the environment may reach every external definition by name
-(`ExportReach`), a hidden one too, which over-approximates. Resolving units whose only attributes are visibilities (with no
-inline-only definition, merged zero runs, no undefined weak reference,
-and not `Linked.plain`) gives, for every choice, those units with the
-attributes erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`).
-They are resolutions exactly when `ResolveOK` holds, whose own
-obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
-state (`resolves_visOnly_iff`). A plain link resolves to itself, and
-the semantics reads no visibility either way.
+name, by the source's references, `usedSyms`; so a discarded address
+still counts, a restriction, and a reference only in a typed
+initialiser, which resolution's `visDef` counts, does not: such a link
+is admitted by `Linked.WF` and has no resolution, and the driver
+refuses every initialiser that makes one, `Driver.BoolInit`).
+Visibility thus decides whether a link is admitted (`openInit` takes
+`Linked.WF`); once it is, the steps and `ExportReach` do not read it,
+and the environment may reach every external definition by name, a
+hidden one too, which over-approximates. Resolving units whose only
+attributes are visibilities, on their primary entries (`globals`,
+`functions`; `sharedGlobals` and `sharedFunctions` are not erased), with
+no inline-only definition, merged zero runs, not `Linked.plain`, in an
+environment where `Linked.nullSym` is false of every name, referenced or
+not (as `LinkEnv.plain`), gives, for every choice, those units with
+those attributes erased (`resolveWith_visOnly`,
+`VerifiedCC/C/VisErase.lean`). They are resolutions exactly when
+`ResolveOK` holds, whose own obligations (`symSpell`, `ldAssign`,
+`ldRefs`) `Linked.WF` does not state (`resolves_visOnly_iff`); the
+closed start states have premises of their own (`closedInitA`). A plain
+link resolves to itself.
 
 2026-12-18 (#245, coordinator ruling): visibility is not yet an input of
 `srcOf` or of source startup's shared symbols, as the milestone 14 text

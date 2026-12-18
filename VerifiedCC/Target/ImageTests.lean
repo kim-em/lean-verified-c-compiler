@@ -367,8 +367,8 @@ def auxVis (v : Nat) : List Elf.Symbol :=
 /-- Our strong definitions have the visibility our units give them:
 default unless a unit makes the symbol hidden (`CompiledUnit.hidden`).
 A weak definition (`tally`) is not compared; a hidden symbol with no
-global definition in the image is refused (`hiddenUndefined`), and so is
-one whose only entry is undefined. -/
+strong global definition in the image is refused (`hiddenUndefined`):
+one whose only entry is undefined, or weak. -/
 theorem visibility_checked : True := by
   run_tac expectEq (visProblems (auxVis 0) [ImageUnits.aux] (auxPlaced (auxVis 0))) []
   run_tac expectEq (visProblems (auxVis 2) [ImageUnits.aux] (auxPlaced (auxVis 2))) [.visibility "aux" 0 2]
@@ -384,6 +384,10 @@ theorem visibility_checked : True := by
     [.hiddenUndefined "gone"])
   run_tac (expectEq (visProblems ({ symAt "gone" 0 with shndx := 0, vis := 2 } :: auxVis 0)
       [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "gone"])
+  -- A hidden name whose definition in the image is weak (`WEAK HIDDEN`):
+  -- refused, as the hidden reference needs a strong definition.
+  run_tac (expectEq (visProblems ((auxVis 0).map fun s => if s.name == "tally" then { s with vis := 2 } else s)
+      [{ ImageUnits.aux with hidden := ["tally"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "tally"])
   -- A hidden definition the linker made local, as lld (LOCAL HIDDEN) and
   -- GNU ld in a PIE (LOCAL DEFAULT) do: refused, as such, for now.
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, vis := 2 } :: (auxVis 0).drop 1)
@@ -428,22 +432,34 @@ theorem model_piece_align : True := by
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
   trivial
 
-/-- The problems `model` finds with `aux` of visibility `v` in the image
-and the units `us`. -/
-def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
+/-- `model` with `aux` of visibility `v` in the image and the units
+`us`: `.ok` with the problems it reports beside the model it builds, or
+`.error` with those that stop it. -/
+def visModel (v : Nat) (us : List CompiledUnit) : Except (List Problem) (List Problem) :=
   let f := alignFile 0x403010
   match model { f with symbols := f.symbols.map fun s => if s.name == "aux" then { s with vis := v } else s }
       alignRaw us [] envRetL with
-  | .ok (ps, _) => ps
-  | .error ps => ps
+  | .ok (ps, _) => .ok ps
+  | .error ps => .error ps
 
-/-- **`model` checks our symbols' visibility** (`visProblems`, #245). -/
+def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
+  match visModel v us with
+  | .ok ps | .error ps => ps
+
+/-- The problem is about visibility (`visProblems`'). -/
+def Problem.isVis : Problem → Bool
+  | .visibility .. | .hiddenUndefined _ | .hiddenLocalized _ => true
+  | _ => false
+
+/-- **`model` checks our symbols' visibility** (`visProblems`, #245): it
+builds the model, with no visibility problem, when the image's
+visibility is the units' (default; hidden); otherwise it reports the
+mismatch. -/
 theorem model_visibility : True := by
-  run_tac expectEq ((visModelProblems 0 [auxAligned]).contains (.visibility "aux" 0 0)) false
-  run_tac expectEq ((visModelProblems 2 [auxAligned]).contains (.visibility "aux" 0 2)) true
-  run_tac expectEq ((visModelProblems 2 [{ auxAligned with hidden := ["aux"] }]).any
-    fun p => match p with | .visibility .. | .hiddenUndefined _ => true | _ => false) false
-  run_tac expectEq ((visModelProblems 0 [{ auxAligned with hidden := ["aux"] }]).contains (.visibility "aux" 2 0)) true
+  run_tac expectEq ((visModel 0 [auxAligned]).toOption.map (·.filter Problem.isVis)) (some [])
+  run_tac expectEq ((visModel 2 [{ auxAligned with hidden := ["aux"] }]).toOption.map (·.filter Problem.isVis)) (some [])
+  run_tac expectEq ((visModelProblems 2 [auxAligned]).filter Problem.isVis) [.visibility "aux" 0 2]
+  run_tac expectEq ((visModelProblems 0 [{ auxAligned with hidden := ["aux"] }]).filter Problem.isVis) [.visibility "aux" 2 0]
   trivial
 
 /-! ### The model's link order (PR 21's eighth review) -/

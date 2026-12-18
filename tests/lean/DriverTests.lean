@@ -12,6 +12,7 @@ import Driver.UnitRecord
 import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
+import VerifiedCCSpec.C.LinkAttrs
 import Lean.Data.Json
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
@@ -1719,6 +1720,33 @@ theorem visibility_links : True := by
   run_tac expectEq (wfOf? ["__attribute__((visibility(\"hidden\"), section(\".text.x\"))) int f(void) { return 1; } int main(void) { return f(); }"]) (some false)
   trivial
 
+/-- The lines of the visibility attributes `Driver.VisAttr` refuses in
+`src` (`none` if the frontend rejects it). -/
+def visAttrLines (src : String) : Option (List Nat) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => some ((VisAttr.visAttrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map (·.line))
+  | .error _ => none
+
+private def visConflictSrcs : List String := [
+  "int __attribute__((visibility(\"protected\"), visibility(\"hidden\"))) f(void) { return 1; }",
+  "__attribute__((visibility(\"hidden\"))) int f(void);\n__attribute__((visibility(\"default\"))) int f(void) { return 1; }",
+  "__attribute__((visibility(\"default\"))) int v;\nint w;\n__attribute__((__visibility__(\"hid\" \"den\"))) int v;",
+  "__attribute__((visibility(\"protected\"))) int unused(void);\nint main(void) { return 0; }",
+  "__attribute__((visibility(\"hidden\"))) int f(void);\nint f(void);\n__attribute__((visibility(\"hidden\"))) int f(void) { return 1; }",
+  "__attribute__((visibility(\"default\"))) int a(void);\n__attribute__((visibility(\"hidden\"))) int b(void);"]
+
+/-- **`Driver.VisAttr`** (#245): the frontend keeps a symbol's last
+visibility, GCC its first, so the driver refuses, at the attribute, two
+different visibilities in one declaration (both the protected and the
+hidden one), a redeclaration with another (also spelt `__visibility__`,
+with concatenated strings), and protected on an unused declaration; one
+visibility per symbol, repeated or not, and different symbols' different
+visibilities, pass. -/
+theorem visibility_attr_guard : True := by
+  run_tac (expectEq (visConflictSrcs.map visAttrLines)
+    [some [1, 1], some [2], some [3], some [1], some [], some []])
+  trivial
+
 /-- A unit as a `Linked` program may give it (the frontend refuses the
 source): `t` declared, thread-local if `tl`, and `_Bool b = (_Bool)&t;`,
 whose typed initialiser names `t` and whose flattened form is the byte
@@ -1788,6 +1816,28 @@ theorem typed_tls_ref_refused : True := by
   -- Only a flattened relocation to `t`: `tlsNoAddr`.
   run_tac expectEq (CLinkCheck.problem [tlsRefDefUnit true]) (some
     "the initialiser of 'b' takes the address of the thread-local object 't', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)")
+  trivial
+
+/-- `tlsRefUnit false` with `t` declared hidden: its only reference is in
+`b`'s typed initialiser (`_Bool b = (_Bool)&t;`, flattened to the byte 1). -/
+def hidTypedUnit : LeanCFrontend.Ast.Program :=
+  let P := tlsRefUnit false
+  { P with globals := P.globals.modify 0 fun g => { g with attrs := { visibility := some .hidden } } }
+
+def hidTypedLinked : VerifiedCC.C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [hidTypedUnit] }
+
+/-- **A typed-only hidden reference** (#245, Codex round 2): `Linked.WF`'s
+`visDef` reads the source's references (`usedSyms`, the flattened
+initialiser's), so it admits the link (`wfCore`), while resolution's
+`visDef` (`Linked.visOK`) reads typed initialisers too and refuses it:
+such a link has no resolution. The driver never makes one: it refuses
+every initialiser that could convert a pointer to `_Bool`
+(`Driver.BoolInit`), and the frontend refuses this source. -/
+theorem visibility_typed_only : True := by
+  run_tac expectEq (CLinkCheck.wfCore hidTypedLinked) true
+  run_tac expectEq (VerifiedCC.C.Linked.visOK hidTypedLinked 0 hidTypedUnit) false
+  run_tac expectEq (boolInitCols "extern int t __attribute__((visibility(\"hidden\"))); _Bool b = &t;") (some [(1, 64)])
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a

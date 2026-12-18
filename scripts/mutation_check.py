@@ -17594,6 +17594,12 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("    if s.isGlobal && s.defined && !m.contains s.name then", "    if s.isGlobal && !m.contains s.name then")],
          test=(IMGTESTS, "visibility_checked")),
+    dict(id="vis-img-weak",
+         what="visProblems: a weak definition of a name our units make hidden counts as its strong definition",
+         file=IMGCHECK,
+         hunks=[("      if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)\n",
+                 "      if false then some (.hiddenUndefined l)\n")],
+         test=(IMGTESTS, "visibility_checked")),
 ]
 
 if __name__ == "__main__":

@@ -8,29 +8,43 @@ import VerifiedCCSpec.C.LinkAttrs
 # Visibility attributes resolve away (#245)
 
 `C.Linked.WF` admits the `visibility("default")` and
-`visibility("hidden")` attributes (`SymbolAttrs.visOnly`), which change
-no C behaviour: the static linker resolves a reference to a hidden
-symbol to the same definition it would without the attribute (and
-`Linked.WF.visDef` requires one in the link). This file proves the
-source side of that, for symbol resolution (`Linked.resolveWith`):
+`visibility("hidden")` attributes (`SymbolAttrs.visOnly`). This file
+proves that symbol resolution (`Linked.resolveWith`) does not read
+them:
 
-* `resolveWith_visOnly`: units whose every entry's attributes are a
+* `resolveWith_visOnly`: units whose primary entries' attributes (the
+  `attrs` of `Program.globals` and `Program.functions`) are a
   visibility at most (`Linked.VisOnly`), with no inline-only definition
   and their flattened initialisers' zero runs merged (as the frontend
-  makes them), in an environment that leaves no weak reference of theirs
-  undefined (`nullSym`), and that are not `Linked.plain`, resolve with
-  every choice to the units with the attributes erased (`eraseAttrs`);
+  makes them), that are not `Linked.plain`, resolve with every choice to
+  the units with those attributes erased (`eraseAttrs`), in an
+  environment where `Linked.nullSym` is false of every name: one that
+  marks no name undefined (`LinkEnv.undefined`) unless it overrides it
+  or a unit defines it, whether or not a unit refers to the name. The
+  semantics' own environment is one (`nullSym_plain`); one that marks an
+  unrelated name undefined is not, though its resolution is the
+  erasure too. The other attribute fields of a unit (`ownAttrs`,
+  `sharedGlobals`, `sharedFunctions`) are not erased, and `VisOnly`
+  says nothing of them;
 * `resolves_visOnly_iff`: such units' resolutions are their erasure
   exactly when some choice meets `Linked.ResolveOK`, which states
   obligations of its own (the symbols' spellings and the linker's names,
-  `symSpell`, `ldAssign`, `ldRefs`, which `Linked.WF` does not state);
-  so the semantics through resolution (`openLTSA`, `closedLTSA`) is that
-  of the erased units when `ResolveOK` holds, and empty otherwise.
+  `symSpell`, `ldAssign`, `ldRefs`, which `Linked.WF` does not state).
+
+That is a statement about resolution. The semantics through resolution
+(`openLTSA`, `closedLTSA`) runs the erasure when `ResolveOK` holds; its
+start states have premises of their own beyond resolution (`closedInitA`
+also asks for no inline-only `main`, a definition of `main`, and an
+environment that does not override it; `openInit` asks for
+`Linked.WF`, whose `visDef` reads the visibility), which this file does
+not relate to the erasure's, and a link with no resolution has no start
+state. Visibility therefore decides whether a link is admitted
+(`WF.visDef`, `ResolveOK.visDef`); once admitted, the steps and
+`ExportReach` do not read it.
 
 A link whose only attributes are on declarations of no symbol of the
 link can be `Linked.plain`; it resolves to itself, attributes and all
-(`resolves_plain`), and the semantics, which reads no visibility, is the
-same. -/
+(`resolves_plain`). -/
 
 namespace VerifiedCC.C
 
@@ -213,12 +227,15 @@ theorem visOnly_aliasOf {a : SymbolAttrs} (h : a.visOnly = true) : a.aliasOf = n
   simp only [SymbolAttrs.visOnly, Bool.or_eq_true, decide_eq_true_eq] at h
   rcases h with (rfl | rfl) | rfl <;> exact ⟨rfl, rfl⟩
 
-/-- A unit without its entries' symbol attributes. -/
+/-- A unit without its primary entries' symbol attributes (`attrs` of
+`globals` and `functions`). -/
 def eraseAttrsUnit (P : Program) : Program :=
   { P with globals := ⟨P.globals.toList.map fun g => { g with attrs := {} }⟩,
            functions := ⟨P.functions.toList.map fun f => { f with attrs := {} }⟩ }
 
-/-- The units without their entries' symbol attributes. -/
+/-- The units without their primary entries' symbol attributes (those of
+`globals` and `functions`; `ownAttrs`, `sharedGlobals` and
+`sharedFunctions` are left as they are). -/
 def Linked.eraseAttrs (L : Linked) : Linked := { L with units := L.units.map eraseAttrsUnit }
 
 /-- Every attribute of the units is a visibility, default or hidden
@@ -288,8 +305,9 @@ theorem deadStaticIn_visOnly (h : L.VisOnly) {P : Program} (hP : P ∈ L.units) 
   exact h.noInline P hP f hf (def_beq_inline hc.1.1)
 
 /-- **Resolution of units with visibility attributes only** is their
-erasure, in every environment with no undefined weak reference to their
-symbols, and for every choice (there are no inline-only definitions to
+erasure, in every environment where `nullSym` is false of every name
+(not only of the units' references: `LinkEnv.plain` is one), and for
+every choice (there are no inline-only definitions to
 choose for). A plain link resolves to itself (`Linked.resolveWith`); one
 with a visibility attribute on a symbol of the link is not plain. -/
 theorem resolveWith_visOnly (h : L.VisOnly) (hn : ∀ s, L.nullSym LE s = false) (hp : L.plain = false) :

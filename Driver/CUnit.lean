@@ -78,7 +78,7 @@ def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`,
 the code model of the effective PIE level `pie` (`codeModelOf`), and
-hidden visibility for the definitions without a `visibility` attribute
+hidden visibility for the external definitions without a `visibility` attribute
 when `hidden` (`-fvisibility=hidden`, `Compile.Opts.hiddenDefault`), or
 the diagnostic. -/
 def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (hidden : Bool)

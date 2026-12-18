@@ -791,20 +791,22 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
     exact h2 a ha hat has
 
 /-- `C.Linked.WF.visDef` of one symbol, decided: an external symbol that
-a unit declares hidden is defined by a unit. -/
+a unit declares hidden and refers to is defined by a unit. The cheap
+tests first: a defined symbol passes before any unit's references are
+computed, and a unit's references (`Linked.unitUses`) only for a hidden
+declaration of it. -/
 def visDefB (L : Linked) (s : Sym) : Bool :=
-  s.unit.isSome ||
+  s.unit.isSome || !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty ||
     !((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
-      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) ||
-    !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name))
 
 theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L s = true) : s.unit = none →
     ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
       (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
     (L.objDefs s ≠ [] ∨ L.funDefs s ≠ []) := by
   intro hu hh
-  simp only [visDefB, hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_eq_true,
-    Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+  simp only [visDefB, hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_false,
+    Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
   exact h
 
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,

@@ -396,7 +396,7 @@ def classify (a : String) : Verdict :=
   else .other
 
 /-- `-fvisibility=hidden` is in effect: the verified backend gives the
-definitions without a `visibility` attribute hidden visibility
+external definitions without a `visibility` attribute hidden visibility
 (`Compile.Opts.hiddenDefault`; `protected` and `internal` it refuses,
 `Build.verifiedUnhonoured`). -/
 def Codegen.hidden (c : Codegen) : Bool := c.visibility == .hidden

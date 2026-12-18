@@ -6053,11 +6053,17 @@ was run once and killed by its named test.
 The source admits the `default` and `hidden` visibilities
 (`SymbolAttrs.visOnly`, `Slice.checkAttrs`), and the linked-image check
 compares the visibility our units give each of our symbols with the
-image's (`visProblems`, from `st_other`). `C.Linked.WF.visDef` is a
-proposition; the decision procedure is proved sound against it
-(`CLinkCheck.wfCore_sound`), so a mutant that weakens it so that the
-procedure would accept a link it does not admit is rejected by that
-proof (a strengthened one is not: a stricter check stays sound).
+image's (`visProblems`, from `st_other`) for the checked set: the names
+our units define strongly, and those they make hidden.
+`C.Linked.WF.visDef` is a proposition and `CLinkCheck.visDefB` its
+decision, proved sound against it (`visDefB_sound`, in
+`CLinkCheck.wfCore_sound`). The two sides behave differently under
+mutation: weakening `visDefB` while `WF.visDef` stays fixed makes the
+checker accept a link the proposition does not admit, which breaks the
+soundness proof, so the build rejects it; weakening `WF.visDef` (the
+specification) can leave the proof valid, since a stricter check stays
+sound, so that side is guarded by the `visibility_links` tests of the
+checker and by review of the proposition's text.
 `vis-img-defined` is killed at the helper: `modelWith` passes
 `visProblems` only the defined symbols (`Elf.File.definedSymbols`), so
 on that path it is equivalent.
@@ -6071,4 +6077,5 @@ on that path it is equivalent.
 | `vis-img-skip` | ImageCheck | ImageCheck.modelWith: our symbols' visibility is not checked (no visProblems) | ImageTests `model_visibility` | not measured |
 | `vis-img-want` | ImageCheck | visProblems: every symbol of ours is wanted with the default visibility, also one our units make hidden | ImageTests `visibility_checked` | not measured |
 | `vis-img-undefined` | ImageCheck | visProblems: a symbol our units make hidden may have no global definition in the image | ImageTests `visibility_checked` | not measured |
+| `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |

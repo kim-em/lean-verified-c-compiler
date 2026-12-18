@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Args
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
 import Driver.Overflow
@@ -731,6 +732,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)"
+  -- A visibility the elaborated unit does not show: the frontend keeps
+  -- the last one written, GCC the first (`Driver.VisAttr`).
+  if let some pos := (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
+    return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: it is not default or hidden, or it is not the visibility another attribute of its declaration, or another declaration of a name it declares, gives (GCC keeps a symbol's first visibility, the frontend its last, so the elaborated unit would not show GCC's; issue #245)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

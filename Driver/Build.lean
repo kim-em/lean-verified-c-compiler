@@ -1189,7 +1189,7 @@ directly (so it is PIE-compatible, and also links without PIE), keeps no
 frame pointer (frames are addressed from `%rsp`), places every definition
 in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
 under a `visibility("hidden")` attribute or, without a `visibility`
-attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden,
+attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
 contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
