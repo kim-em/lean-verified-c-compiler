@@ -134,7 +134,9 @@ theorem toAbiAt_c {fl : Bool} {T : Target} {tb : Array Composite} {c : CType} {t
 theorem fFmt_bits_bytes (f : C.FFmt) : f.bits = 8 * f.bytes := by cases f <;> rfl
 
 /-- `toAbiRet_lc` at the flag: at `true`, a floating function's missing
-value is any bits of its SSE class on both sides (`missingFlt`). -/
+value is any bit pattern of its result format's width (an SSE value of
+that width, `missingFlt`) on both sides; a caller's use of the missing
+value is undefined (C17 6.9.1p12). -/
 theorem toAbiRetAt_lc {fl : Bool} {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty}
     (ht : RetTyRAt fl Target.x86_64_linux rt rt') {m m' : C.Mem} {v r} (h : Cfg.ToAbiRet m rt' v m' r) :
     C.ToAbiRet (srcL ps) tb te m rt.ty v m' r := by

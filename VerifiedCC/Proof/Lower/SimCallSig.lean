@@ -14,8 +14,10 @@ import VerifiedCC.Proof.Common.CompatSig
 function type to be compatible with the definition's and the arguments
 to agree with the parameters (`C.CallStep.internal`: `Linked.CompatTy`,
 `ArgsOK`). Compatibility alone does not fix the lowered parameter types
-(a type without a prototype is compatible with one of any parameters),
-but both types are prototyped here (`Typed.funTypeOk`, and `Typed.func`
+(a type without a prototype is compatible with a prototype without an
+ellipsis whose parameter types are unchanged by the default argument
+promotions and whose result type is compatible, C17 6.7.6.3p15), but
+both types are prototyped here (`Typed.funTypeOk`, and `Typed.func`
 for the definition's), and compatible prototyped function types have
 compatible parameter and result types (C17 6.7.6.3p15), so the same
 lowered signature (`call_sig`, `Common.sigOf?_compatIn`, across units

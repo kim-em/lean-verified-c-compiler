@@ -23,7 +23,9 @@ match's code:
   and the call node is its only ready call node (`MRAt.good`);
 * the arguments' lowered types are their types at the ABI boundary
   (`AbiTyRAt fl`, from `ArgsTy`: `ValOk`, and at `true` also `FltOk`,
-  with `Typed.argList`), the values fit them (`ArgFits`), and the
+  with `Typed.argList`), the operands' values are the lowered ones
+  (`ValR`), an integer one in its lowered type's range (`ArgFits`, which
+  constrains integer values only), and the
   call's destination has its lowered result type (`CallRes`);
 * filling the call's hole with a value fitting the destination is
   replacing the call node by it (`plug_hole`); that value, in the

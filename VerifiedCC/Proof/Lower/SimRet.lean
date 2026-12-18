@@ -105,8 +105,8 @@ theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
-with a value that is not indeterminate (C may pass it, `C.Passable`),
-matches the code still to run with that value in the call's
+with a value that is not indeterminate (`¬ v.Indet`) and fits the
+destination (`DstOK`), matches the code still to run with that value in the call's
 destination. -/
 def ResumesInt (EM : EMatch) : Prop :=
   ∀ X e c k a dst code B a' fp e' v m mL, EM.susp X e c k a dst code B a' →
@@ -189,7 +189,8 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
       cases h₄
       exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
 
-/-- A value C cannot pass to the environment: `Lc` cannot either. -/
+/-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
+cannot either, and goes wrong. -/
 theorem retOutUB_step (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl ps (.ret v k a stk m))
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)

@@ -16,7 +16,8 @@ import VerifiedCC.Proof.Lower.IntKinds
   `Typed.func`;
 * `entryIds_call`: the arguments of a call C can make are their own
   values at the callee's entry (`EntryId`): they agree with the
-  parameters (`ArgsOK`) and fit their lowered types (`ArgFits`). At a
+  parameters (`ArgsOK`) and an integer one is in its lowered type's
+  range (`ArgFits`, which constrains integer values only). At a
   floating parameter `C.entryVal` is the identity; the binding's own
   conversion of a K&R `float` parameter's received `double`
   (`C.BindParams.consFlt`) is ruled out by `ParamOK`, whose received and

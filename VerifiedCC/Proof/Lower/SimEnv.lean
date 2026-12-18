@@ -36,7 +36,8 @@ contract violation (`MatchedAt fl`, at the flag `fl` of the lowering).
   and binds the parameters as `Lc` does (`actR_entry`). What this needs of
   each definition of the units (`DefOKAt fl`: not variadic, its
   parameters' ABI types lowered alike, `AbiTyRAt fl`, bound as the
-  lowering binds them, of positive sizes) are facts of the first slice,
+  lowering binds them, of positive sizes, in the ABI relation's domain,
+  `DefOKAt.covered`) are facts of the first slice,
   a hypothesis here (`DefsOKAt fl`).
 
 `wait_step` collects them: every step of a matching `Lc` state in which

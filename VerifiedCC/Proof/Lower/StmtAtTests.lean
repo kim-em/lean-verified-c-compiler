@@ -208,10 +208,18 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty db
 /-- **Compatible prototyped function types have one signature at
 `true`** (`Common.sigOf?_compatIn`): here `double (double)` with
 itself, across units. -/
-example {R : Nat → Nat → Bool} {E : C.EnumCmp} {s s' : Sig}
-    (hc : C.funCompatIn R E dblFn dblFn = true) (hs : sigOf? Target.x86_64_linux dblFn true = some s)
-    (hs' : sigOf? Target.x86_64_linux dblFn true = some s') : s = s' :=
-  Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs hs'
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
+    ∀ {s : Sig}, sigOf? Target.x86_64_linux dblFn true = some s → s = ⟨[.flt .f64], some (.flt .f64)⟩ := by
+  have hc : C.funCompatIn R E dblFn dblFn = true := by
+    simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
+  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs (by decide)⟩
+
+/-- Prototypes that differ in a parameter's or in the result's floating
+kind are not compatible (C17 6.7.6.3p15). -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    C.funCompatIn R E dblFn (.mk dblQ [fltQ] false true) = false ∧
+      C.funCompatIn R E dblFn (.mk fltQ [dblQ] false true) = false := by
+  constructor <;> simp [C.funCompatIn, dblFn, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn] <;> decide
 
 /-- **A `double` argument becomes the same ABI value in C and in the
 target** at `true`, both ways. -/
@@ -224,8 +232,8 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} 
   have hab : Pw (AbiTyRAt true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
   exact ⟨fun h => toAbiList_c (vs := [v]) hab h, fun h => toAbiList_lc (vs := [v]) hab h⟩
 
-/-- **`double (double)` is a well-formed function type at `true` only**,
-and lowers at `true` only, to a binary64 parameter and result. -/
+/-- **`double (double)` passes `Typed.funTypeOk` at `true` only**, and
+`sigOf?` lowers it at `true` only, to a binary64 parameter and result. -/
 example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = false ∧
     sigOf? Target.x86_64_linux dblFn true = some ⟨[.flt .f64], some (.flt .f64)⟩ ∧
     sigOf? Target.x86_64_linux dblFn false = none := by decide
@@ -234,6 +242,12 @@ example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = fa
 `double` result to the signature's binary64. -/
 example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
   retTyR_of_sig (sig := ⟨[.flt .f64], some (.flt .f64)⟩) (by decide) (by decide)
+
+/-- And not at `false`: `styOf?` has no floating type there. -/
+example : ¬ RetTyRAt false Target.x86_64_linux dblFn.ret (some (.flt .f64)) := by
+  rintro (⟨h, -⟩ | ⟨t, ht, h, -⟩)
+  · cases h
+  · cases ht; exact absurd h (by decide)
 
 /-- **`EntryId` at a parameter received and declared as `double`**:
 `C.entryVal` is the identity there. -/

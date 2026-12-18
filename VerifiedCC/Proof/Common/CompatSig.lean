@@ -17,8 +17,11 @@ with the definition's type `t`, 6.2.7p2, and the call's type compatible
 with `t`, 6.5.2.2p9) has the signature of every prototyped declaration
 (`extSigOK_of_extCallOK`), though compatibility is not transitive: the
 lowered signature forgets what makes it fail (array lengths, pointees).
-Across units (`C.tyCompatIn`, `sigOfK?`) this holds at either flag `fl`
-of the floats slice (`styOf?` and `sigOf?` at `fl`): compatible floating
+Across units (`C.tyCompatIn`) an enumerated type may be compatible with
+an integer type (C17 6.7.2.2p4), which `sigOf?` lowers where it fails on
+the enumerated type; so the theorems there assume a successful lowering
+on one side and read the other through its unit's table (`sigOfK?`).
+This holds at either flag `fl` of the floats slice (`styOf?` and `sigOf?` at `fl`): compatible floating
 types are the same floating type (6.2.7p1), so they lower alike.
 -/
 

@@ -17,7 +17,8 @@ lemmas:
   `Sem.BSim.step` asks; the invariants of the C state reached are those
   of the matching state, along C's steps (`InvAt.star`);
 * `Matched.reach`: the step lemmas of the environment and of returns
-  (`wait_step`, `ret_step`, which give one C step, `Matched`) reach;
+  (`wait_step`, `ret_step`, which give one C step, `MatchedAt fl`) reach,
+  at the flag `fl`;
 * the steps of a target state matched to a C statement, and of a call
   instruction ready in C, and the target's progress, are `StmtFacts`;
   the expression match's are `ExprFacts`; the facts of the first slice
