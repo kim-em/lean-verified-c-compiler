@@ -765,9 +765,9 @@ theorem h_breaks_priv : ¬ KeepsInv LH EnvSpec.any PrivOne [] (hMem2 privBlk) []
   cases hs
 
 /-- **Dropping `KeepsInv` from `CImplementsFrom` is rejected**: with the
-invariant that memory is `hMem2 privBlk`, every admitted call of `h`
-starts there and returns 7, but its return shares block 1, which the
-invariant does not allow afterwards (`h_breaks_priv`). -/
+invariant that memory is `hMem2 privBlk`, the call of `h` at 64 with no
+operations starts there and returns 7, but its return shares block 1,
+which the invariant does not allow afterwards (`h_breaks_priv`). -/
 theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 privBlk) hSym (retSpec seven) := by
   intro hI
   obtain ⟨-, hK⟩ := hI [] (hMem2 privBlk) [] 64 [] [] trivial (fun _ h => by cases h; rfl)
@@ -848,8 +848,8 @@ theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
 parameter of enumerated type is outside the ABI relation's domain
 (`DefCovered`), so a call in to it is `callInUncovered`: the
 environment's violation where its operations have an outcome or a
-violation of their own (as with no operations), and no step where one
-has neither (a read that disagrees with memory). `CallAdmits` checks no
+violation (`EnvOps` or `EnvBadOps` of the whole list, as with no
+operations), and no step where the list has neither. `CallAdmits` checks no
 binding for it. -/
 
 open SemTestsEnumAbi in

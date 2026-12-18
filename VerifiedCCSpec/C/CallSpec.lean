@@ -79,8 +79,10 @@ over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
 precondition (which sees `Mem.envView` of the memory before the call's
-operations: with no operations, the memory the call runs in, but for
-the definitions external calls bound, `extDefs`), from `Inv` (which may
+operations: all of it but the definitions external calls bound,
+`extDefs`; with no operations, `EnvOps` leaves it unchanged, and the
+call's entry then decodes the arguments and binds the parameters in
+it), from `Inv` (which may
 describe shared blocks as well as private ones), or from both; even a
 function that touches no memory, if it returns (`h` returning 7), needs
 the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the environment reaches, its result included
@@ -140,7 +142,8 @@ def State.IsWait : State → Prop
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations (`mem`). The memory after the
 operations is not part of it: the operations constrain it (`EnvOps`
-relates the entry memory to every permitted outcome) but do not fix it
+relates the entry memory to every permitted outcome) but need not
+determine it uniquely
 (which addresses a read reveals, which of two live shared blocks at an
 address a write changes). The entry is one per attempt, before that
 choice; the outcome the execution made is constrained by `Inv`, which
@@ -185,10 +188,12 @@ def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
 
 /-- **The scalar admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
-in to one that is not is `callInUncovered`, which carries no arguments:
-the environment's violation where its operations have an outcome or a
-violation of their own, `Mem.EnvBadOps`, and no step where an operation
-has neither, such as a read that disagrees with memory), every
+in at an eligible `CallInTarget` that is not covered is
+`callInUncovered`, which carries no arguments: the environment's
+violation where its whole operation list has an outcome, `Mem.EnvOps`,
+or a violation, `Mem.EnvBadOps`, and no step where it has neither, such
+as a list whose first disagreement is a read that does not match
+memory), every
 successful decoding of the arguments after the
 operations binds the whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the

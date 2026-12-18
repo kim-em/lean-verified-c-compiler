@@ -6201,8 +6201,8 @@ extent (`invDepth`, `InCall`), the depth and turns of a state
 `DefCovered` premise, the precondition, the invariant after the call's
 operations), and the turns and progress of `total`. `ContractOK` has
 none: a response it refuses either has no entry step (the arguments'
-shape fails, `CallInShape`, or an operation has neither an outcome nor
-a violation, such as a read that does not match memory) or reaches
+shape fails, `CallInShape`, or the whole operation list has neither an
+outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
 `.envWrong` (`Step.envBad`), which has no further step, so no
 obligation applies and dropping the premise changes no conclusion.
 Each mutation is killed by a test of
@@ -6228,8 +6228,8 @@ premise: `admits_uncovered` takes a call in to `void cb(enum u x)`, with
 a decoding of its argument as the predicate quantifies over it (the
 `callInUncovered` event itself decodes none), in a memory with no
 placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
-the environment's violation where its operations have an outcome or a
-violation of their own, and has no step where an operation has neither.
+the environment's violation where its whole operation list has an
+outcome or a violation, and has no step where it has neither.
 `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
 mutated in #496, with the proofs that the semantics keeps the baseline
 invariant and a user-invariant test of `KeepsInv.yield`
