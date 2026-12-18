@@ -47,7 +47,7 @@ Lc.lts lcs E             ⊑  C.openLTS (srcOf .x86_64_linux units) E  Lower.cor
 The source's initial state is `C.openInit`'s: `(.wait [] m₀, [])` (the
 empty trace) for the startup memory `m₀` of `Bridge.init` if its static
 initialisers are defined (`C.StartupOK`), and undefined behaviour from
-startup otherwise, which permits every behaviour (`refines_of_ub`).
+startup otherwise, which permits every behaviour (`refinesBy_of_ub`).
 
 The compiler's checks between passes (`Compile.checkLowered`,
 `Compile.checkLinearised`) give the premises the lanes' lemmas take:
@@ -331,12 +331,13 @@ theorem imageAreaOK_of_footprint {gs : List Cfg.Unit} {E : C.EnvSpec} {L : Link.
 
 /-! ## Initial states -/
 
-/-- A refinement into a state that is undefined behaviour holds: every
-behaviour extends the empty trace, after which the source is undefined. -/
-theorem refines_of_ub {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {t : τ} {s : σ} (hs : S.ub s) :
-    Refines T t S s := by
+/-- A refinement into a state that is undefined behaviour holds, through
+any event relation: every behaviour extends the empty trace, after which
+the source is undefined. -/
+theorem refinesBy_of_ub {σ τ α ε : Type} {EM : α → List ε → Prop} {T : LTS τ α} {S : LTS σ ε} {t : τ} {s : σ}
+    (hs : S.ub s) : RefinesBy EM T t S s := by
   intro bt _
-  refine ⟨.ub [], .ub (.refl s) hs, .inr (.inl ⟨[], .inl rfl, ?_⟩)⟩
+  refine ⟨.ub [], .ub (.refl s) hs, .inr (.inl ⟨[], .inl rfl, [], [], ?_, .nil, List.nil_prefix⟩)⟩
   cases bt <;> first | exact List.nil_prefix | rfl
 
 /-- The startup memory `m₀` gives an initial state of the source: with the
@@ -427,7 +428,7 @@ structure Chain where
   The relation is asked only then: an initialiser out of its object
   (`int a[2]; int *p = a + 3;`) has no flat counterpart (`ByteRel` relates
   a pointer within its block, one past the end included), and makes the
-  program undefined from startup (`refines_of_ub`). The premises are
+  program undefined from startup (`refinesBy_of_ub`). The premises are
   `RefinesStatement`'s (`LinkedFrom`): the relation is of the memory with
   the image's placement recorded (`pin`), the statements' initial memory;
   one base per section of each
@@ -446,21 +447,13 @@ structure Chain where
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
-`ifaceOf .x86_64_linux units`. Its entries (`Open.entriesOf`: every function a unit
-defines, at its label, with its parameters' widths as passed,
-`Param.incoming`, and its result's) are the selected units' functions
-(`Lower.func` keeps the name, the parameters as slots `0, 1, …` with
-`styOf?` of their types, and `sigOf?` of the function type; linearisation, SSA construction,
-selection, register allocation and SSA destruction keep all three, allocation the
-parameters' widths); every external function a selected unit
-declares and no unit defines (`Lower.unit`'s `decls`, `sigOf?` of its
-type) is in `Open.extOf` with the declaration's widths (`abiSig` and
-`sigOf?` agree on the slice's types; every used declaration has a
-prototype, `Typed`); a direct external call has its declaration's widths
-(emission's `callDeclared`); and the lowered globals, the objects a unit
-defines or declares and uses, satisfy `C.Linked.WF`'s declaration
-consistency. Gives `EmitGaps.entry`, with the functions' placement, and
-`ExtIntercepted.direct`'s interface half. -/
+`ifaceOf .x86_64_linux units`. Every external function a selected unit
+declares and no unit defines (`Lower.unit`'s `decls`, the used
+declarations) is in `Open.extNamesOf`; a direct external call has a
+declaration in its unit (emission's `callDeclared`); and the lowered
+globals, the objects a unit defines or declares and uses, satisfy
+`C.Linked.WF`'s declaration consistency. Gives `EmitGaps.extDirect` and
+`.extIndirect` their interface half (`IfaceFacts`). -/
 theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf .x86_64_linux units).WF →
     Proof.Emit.IfaceMx (units.map (·.1)) (((lcs.map middle).map X64.select).map X64.prepare)
       (ifaceOf .x86_64_linux units) := by
@@ -491,7 +484,7 @@ theorem Chain.refines' (c : Chain) : ∀ (E : C.EnvSpec) (units : List (Opts × 
     Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf .x86_64_linux units) x → E.imageArea x) →
     ∃ c₀, ImageStart .x86_64_linux units L s₀ c₀ ∧ StartState (srcOf .x86_64_linux units) c₀ ∧
-      Refines (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
+      RefinesBy (abiRel .x86_64_linux units L st) (Open.lts (Open.image L st (ifaceOf .x86_64_linux units))) (Open.init s₀)
         (C.openLTS (srcOf .x86_64_linux units) E) c₀ := by
   intro E units bases foreign envRet L st s₀ hL hwf hld hA
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
@@ -531,14 +524,19 @@ theorem Chain.refines' (c : Chain) : ∀ (E : C.EnvSpec) (units : List (Opts × 
     have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
     rw [← map_middle] at hssa
     refine ⟨_, hinit, .inr ⟨_, hup, rfl⟩, ?_⟩
-    exact hE.trans <| (Proof.Destruct.prepare_correct hms _ _).trans <|
+    have hctx : abiRel .x86_64_linux units L st = Abi.EvMatch ⟨Open.addrNat L, []⟩ := by
+      have hv : Open.volRangesOf L st (ifaceOf .x86_64_linux units) = [] := by
+        simp [Open.volRangesOf, hI.noVol]
+      simp only [abiRel, abiCtx, hv]
+    rw [hctx]
+    exact hE.trans_refines <| (Proof.Destruct.prepare_correct hms _ _).trans <|
       (X64.Select.correct hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
         hfresh).trans <| hssa.trans <|
       (Linearise.correct lcs E hp.2.2.2.2.1 _).trans
         (lower_correct_proved units lcs E _ hp.1 hp.2.2.2.1 hwf hup)
-  · exact ⟨_, hinit, .inl rfl, refines_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
+  · exact ⟨_, hinit, .inl rfl, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
@@ -596,12 +594,14 @@ theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
   exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hst tr (h ▸ hbs)⟩
 
-/-- A refinement into a safe source permits only source behaviours,
-`envBad` extensions and faults after a source prefix. -/
-theorem refines_safe {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {t : τ} {s : σ}
-    (hr : Refines T t S s) (hs : Safe S s) (bt : Beh ε) (hbt : Behaves T t bt) :
+/-- A refinement through `EM` into a safe source permits only source
+behaviours, `envBad` extensions and faults after a source prefix, through
+`EM`. -/
+theorem refinesBy_safe {σ τ α ε : Type} {EM : α → List ε → Prop} {T : LTS τ α} {S : LTS σ ε} {t : τ} {s : σ}
+    (hr : RefinesBy EM T t S s) (hs : Safe S s) (bt : Beh α) (hbt : Behaves T t bt) :
     ∃ bs, Behaves S s bs ∧
-      (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr) := by
+      (bt.SameBy EM bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy EM tr) ∨
+        ∃ tt tr, bt = .fault tt ∧ Chop EM tt tr ∧ bs.HasPrefix tr) := by
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
   refine ⟨bs, hbs, ?_⟩
   rcases hi with h | ⟨tr, (h | h), hp⟩ | h
@@ -614,7 +614,7 @@ theorem refines_safe {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {t : τ} 
 theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : SafeStatement compile := by
   intro E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
   obtain ⟨c₀, hc₀, hr⟩ := h E units bases foreign envRet L st s₀ hL hwf hld hA
-  exact ⟨c₀, hc₀, refines_safe hr (hsafe c₀ hc₀)⟩
+  exact ⟨c₀, hc₀, refinesBy_safe hr (hsafe c₀ hc₀)⟩
 
 /-! ## Totality -/
 

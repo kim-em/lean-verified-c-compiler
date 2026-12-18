@@ -65,7 +65,7 @@ class X87 (an argument in memory, a result in `%st(0)`), and on a target
 where it has the format of a `double` (`x86_64_linux_ldbl64`, GCC's
 `-mlong-double-64`, which passes it as SSE) it is still excluded, a
 distinct type (C17 6.2.5p10) the slice does not take. The C side (`ToAbi`, `OfAbi`, `noAbiTy`) and the
-target's slots (`Target.Open.abiSlot`) both use it. -/
+ABI shapes (`C.tyShape`) both use it. -/
 def abiFmt (T : Target) : FloatKind → Option FFmt
   | .longDouble => none
   | k => fltFmt T k

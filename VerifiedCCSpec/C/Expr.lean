@@ -1208,7 +1208,9 @@ format has no rule). -/
   /-- Start evaluating a node: its operands become runtime expressions. -/
   | unfold {n ty cat loc es m} : kidsOf n = some es →
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
-  /-- Lvalue conversion (C11 6.3.2.1p2): read the object. Undefined if
+  /-- Lvalue conversion (C11 6.3.2.1p2): read the object (`Mem.LoadV`:
+  a character read of an indeterminate (`.undef`) byte of an object
+  that is not `register`-like picks the byte, `Mem.LoadChar`). Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
   empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
   the designator's evaluation has a side effect on the object read that
@@ -1217,7 +1219,7 @@ format has no rule). -/
   sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
   is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
   | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →
+      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
@@ -1523,7 +1525,7 @@ format has no rule). -/
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
       m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
@@ -1544,7 +1546,7 @@ format has no rule). -/
   (`WriteClash`: `a[a[0]++]++`, 6.5p2). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
-      m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
+      m.LoadV c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
       m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
         (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₂
@@ -1888,7 +1890,7 @@ format has no rule). -/
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →
       Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
@@ -1941,7 +1943,7 @@ format has no rule). -/
   settled comes before the read, `i += g(i = 1)`). -/
   | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →
-      m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
+      m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
       m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
@@ -2123,8 +2125,11 @@ format has no rule). -/
   and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
   initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
   indeterminate, so a later `va_arg` or `va_end`
-  on it, without a new `va_start` or `va_copy`, is undefined (7.16.1.3p2:
-  `va_end` may modify `ap` so that it is no longer usable). GCC's `va_end`
+  on it, without a new `va_start` or `va_copy`, is undefined while its
+  bytes stay so (7.16.1.3p2: `va_end` may modify `ap` so that it is no
+  longer usable; character reads that pick each byte can rebuild a
+  usable list, a refinement, docs/C-SEMANTICS.md, *`va_end` and its read
+  consequences*, anchor `va-end-reads`). GCC's `va_end`
   changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
   allows. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
@@ -2180,7 +2185,10 @@ format has no rule). -/
   `T` known from its saved bounds with the constant lengths of the
   recorded type (`VaShape`); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
-  `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
+  `va_start` or `va_copy`, or ended by `va_end` while the bytes it
+  needs remain indeterminate, is indeterminate (character picks of the
+  bytes are one way to make the representation usable again; a
+  `__builtin_memcpy` restoring bytes saved before `va_end` is another), and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
   `reg_save_area` has no provenance (null, as in a `static va_list` never
@@ -2342,7 +2350,7 @@ has a volatile member. -/
       Red X (.seqd n ty fp (.pend st e)) m (.pend st (.seqd n ty fp e)) m
   /-- The read of a compound assignment `l op= r` (`compoundLhs`) made
   early, while `r` is still being evaluated: the bytes of the object `l`
-  designates are read (`Mem.Load`, as the compound's read would, so a
+  designates are read (`Mem.LoadV`, as the compound's read would, so a
   read with no step is left to the compound) and held, as a third
   operand. `r` must have no builtin left to evaluate, nor a call ready
   (`RExpr.earlyOk`, `CallReadyIn`): the read is part of the compound's
@@ -2352,14 +2360,17 @@ has a volatile member. -/
   nor may a call start elsewhere while the read is held
   (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
   compound steps (`compoundHeld`). The read must leave the memory as it
-  is (`m₁ = m`: it exposes no object and commits no ambiguous pointer); a
+  is (`m₁ = m`: it exposes no object, commits no ambiguous pointer and
+  picks no byte, `Mem.LoadChar.pick`); a
   read that would change it is made when the compound steps, so no
-  order joins an early read's value to a late read's effects. Bytes read as a pointer are held only
+  order joins an early read's value to a late read's effects (and a
+  character read of an indeterminate (`.undef`) byte is not held as `.undef` while
+  the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m₁ = m →
+      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.LoadV c al p b off m₁ x → m₁ = m →
       m.blocks b = some blk →
       heldBytes c (Mem.getBytes blk off c.size) = some bs →
       Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m
@@ -3274,6 +3285,38 @@ def EntryRead (X : Ctx) : RExpr → Prop
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
 
+/-- The lvalue whose object a redex reads at its own step, by a scalar
+read that `Mem.LoadV` makes: a lvalue conversion (`Red.load`,
+`VolStep.load`), a compound assignment (`Red.compound`, `Red.fcompound`,
+`VolRMW.compound`), an integer `++`/`--` (`Red.incDec`,
+`VolRMW.incDec`) or `l += p` on an integer `l` (`Red.intPtrAdd`). A
+compound with its read held (`Red.compoundHeld`) reads the bytes it
+holds, not the object's, and is not one. -/
+def readTarget : RExpr → Option (QualType × Ptr)
+  | .op (.conv .lvalue e _ _) _ [.loc p _] => some (e.ty, p)
+  | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
+  | .op (.incDec _ _ l _ _ _) _ [.loc p _] => some (l.ty, p)
+  | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
+  | _ => none
+
+/-- The redex `r` reads, at its own step in memory `m`, the byte at
+offset `off` of block `b` as a character (`readTarget`, a one-byte
+integer chunk, `Mem.LoadV`): the byte whose pick (`Mem.PickAt`) the
+redex's undefined behaviour is judged over (`RedUB.picked`). -/
+def RedReadsChar (T : Target) (m : Mem) (r : RExpr) (b off : Nat) : Prop :=
+  ∃ t p s al, readTarget r = some (t, p) ∧ accessOf T t = some (.int 1 s, al) ∧ m.Resolve (m.norm p) 1 al b off
+
+/-- `m₁` is `m` with the implementation's choices fixed that a redex's
+undefined behaviour is judged over: more addresses revealed
+(`Mem.RevealMore`), and then, perhaps, the byte the redex `r` reads as a
+character picked (`RedReadsChar`, `Mem.PickAt`). Used where a volatile
+access is undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed`
+and `RedUB.picked` have it for the ordinary access. -/
+inductive RevealPick (T : Target) (r : RExpr) (m : Mem) : Mem → Prop
+  | reveal {m₁} : Mem.RevealMore m m₁ → RevealPick T r m m₁
+  | pick {m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar T m₀ r b off → Mem.PickAt m₀ b off x m₁ →
+      RevealPick T r m m₁
+
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
 constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
@@ -3297,6 +3340,19 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
+  /-- A redex of the slice that has no step once the byte it reads as a
+  character is picked (`RedReadsChar`, `Mem.PickAt`: an indeterminate
+  (`.undef`) byte of an object that is not `register`-like, read as
+  `Mem.LoadChar.pick` reads it), in some placement (as `placed`), is
+  undefined: the byte is the implementation's choice, not the program's,
+  so a step that reads it and computes with it must be defined for every
+  byte, not for some (C17 3.19.3: an unspecified value; the choice-oracle
+  plan's §9, docs/design/CHOICE-ORACLE.md). `unsigned char c` with its
+  address taken: `c += INT_MAX` overflows for every byte but 0. Only the
+  byte the redex itself reads: a pick of another byte is not this step's
+  choice (`uc = buf[0]` does not make `INT_MAX + 0` undefined). -/
+  | picked {r m m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar X.L.target m₀ r b off →
+      Mem.PickAt m₀ b off x m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
   -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
   /-- A volatile access of a complex object has no event yet, so it is
   outside the domain (`VolRedex`), except where the access itself is
@@ -3334,7 +3390,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the node is stuck, not undefined. -/
   | fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
-      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.Load c al p b off m₁ x →
+      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.LoadV c al p b off m₁ x →
       Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
       RedUB X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
@@ -3385,7 +3441,10 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   indeterminate or trap representation, C17 6.2.6.1p5), in some
   placement of the unplaced objects (`Mem.RevealMore`, as `placed`):
   undefined in the order with the early read, whatever the right
-  operand then does. -/
+  operand then does. The read is judged by `Mem.Load`, which has a
+  result exactly where `Mem.LoadV` (`Red.compoundRead`'s) has one: an
+  indeterminate character byte reads as `.undef` by one and picks by the
+  other (`Mem.LoadV.toLoad`). -/
   | earlyRead {n ty p f₁ r m m₁ l c al} : compoundLhs n = some l → l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
       r.earlyOk false = true → Mem.RevealMore m m₁ → (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x) →
@@ -3471,13 +3530,21 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   builtin left in it) through a non-volatile lvalue of an object defined
   `volatile` (`VolTouch`) is undefined in the order with the early read
   (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
-  for `volatile int v, w`. Only where `Red.compoundRead` can make the
-  read early: the load leaves the memory as it is (a read into an
+  for `volatile int v, w`. Only where the baseline read (`Mem.Load`,
+  not `Red.compoundRead`'s `Mem.LoadV`, which cannot snapshot a byte it
+  would pick) leaves the memory as it is (a read into an
   integer of a pointer's bytes, which exposes the pointer's object, is
   made only when the compound steps) and its bytes can be held
   (`heldBytes`: an indeterminate pointer's bytes, which a load reads
   without changing the memory, `Mem.Decode.ptrIndet`, are not, so that
-  read too is made only when the compound steps). -/
+  read too is made only when the compound steps). The load is `Mem.Load`,
+  which commits no pick: a character read of an indeterminate byte
+  (`Mem.LoadChar.pick`), which `Red.compoundRead` makes only when the
+  compound steps, is judged here too, as the access is undefined
+  whatever byte it would read, and the order with the early read is
+  one C17 allows (6.5.16.2p3), so `*(unsigned char *)&v += w` for a
+  never-written `volatile unsigned char v` is undefined before `w`'s
+  read. -/
   | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
       volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
       r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →

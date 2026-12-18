@@ -64,6 +64,9 @@ ld -static --emit-relocs --section-start=.debug_info=0x10000000 "$out/start.o" "
 ld -static "$out/min.o" -o "$out/min" || fail "ld (minimal)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data.o" -o "$out/wcall-data" \
   || fail "ld (weakCall, wfn-data.s)"
+as "$src/wfn-data-notype.s" -o "$out/wfn-data-notype.o" \
+  && ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data-notype.o" -o "$out/wcall-data-notype" \
+  || fail "ld (weakCall, wfn-data-notype.s)"
 ld -static --emit-relocs "${base[@]}" "$out/wfn-weak.o" "$out/weakCall.o" -o "$out/wcall-weakfirst" \
   || fail "ld (wfn-weak.s before weakCall)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-weak.o" -o "$out/wcall-weaklast" \
@@ -317,6 +320,37 @@ reject "compiled get-main.c with get:1, against the prototype get(void)" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# #558's first review: the foreign get defined in .text as an explicit
+# object (STT_OBJECT, get-obj.s) is no function, whatever its section
+# (ImageCheck.modelWith keeps an STT_OBJECT an object, RawSym.obj; C17 6.2.7p2).
+as "$src/get-obj.s" -o "$out/get-obj.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/get-main.o" "$out/get-obj.o" -o "$out/get-objc" \
+  || fail "assemble and link get-main.c with get-obj.s"
+reject "compiled get-main.c against a get defined as an object in .text" \
+  "declared foreign function get is not a function defined outside our units" \
+  "$cc" --check-image="$out/get-objc" --c-unit="$src/get-main.c" --foreign=get:0
+# Decision 50, C2c: a function declared and never used has no address in
+# the image, and the check passes (Open.declsFit (c) asks an address only
+# of the declared functions some unit uses, Open.Iface.extNames).
+"$cc" --emit-c-unit="$src/unused-decl.c" -o "$out/unused-decl.s" && as "$out/unused-decl.s" -o "$out/unused-decl.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/unused-decl.o" -o "$out/unused-decl" \
+  || fail "compile unused-decl.c through the pipeline, assemble and link"
+if ! nm "$out/unused-decl" > "$out/unused-decl.nm" 2>"$out/err"; then
+  fail "nm cannot read the compiled unused-decl image: $(head -3 "$out/err")"
+elif ! awk '$NF == "unused"' "$out/unused-decl.nm" | has .; then
+  if "$cc" --check-image="$out/unused-decl" --c-unit="$src/unused-decl.c" 2>"$out/err" \
+      && { "$out/unused-decl"; [ $? -eq 4 ]; }; then
+    pass "compiled unused-decl.c: unused has no address, the image passes (and returns 4)"
+  else fail "compiled unused-decl.c must pass and exit 4: $(head -3 "$out/err")"; fi
+else fail "unused-decl: the image has a symbol unused"; fi
+# A used function only unreachable code names has no address either; the
+# driver refuses its link (the contract rule, before C2c as after; and
+# Open.declsFit (c) asks an address of every used declared function).
+reject "lean-cc -nostdlib dead-call.c (unused only in unreachable code)" \
+  "declared foreign function unused is not a function defined outside our units" \
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/dead-call.c" -o "$out/dead-call"
+if [ -e "$out/dead-call" ]; then fail "lean-cc published the rejected image dead-call"
+else pass "the rejected image dead-call is not published"; fi
 # PR 21's fourth review: a static -nostdlib link with -z relro and an
 # unrelated gcc PIC object holding a const pointer in .data.rel.ro has a
 # PT_GNU_RELRO header that nothing applies (no program interpreter): the
@@ -1031,8 +1065,12 @@ reject "a call of our weak wfn won by a foreign data object" "foreign code label
   checkw "$out/wcall-data"
 reject "a call of our weak wfn won by a foreign data object (the branch)" "our code branches to wfn" \
   checkw "$out/wcall-data"
+# With a contract, the foreign STT_OBJECT stays an object (#558's first
+# review), so it is no function defined outside our units.
 reject "a call of our weak wfn won by a foreign data object, with a contract" \
-  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data" --foreign=wfn:0
+  "declared foreign function wfn is not a function defined outside our units" checkw "$out/wcall-data" --foreign=wfn:0
+reject "a call of our weak wfn won by an untyped foreign data label, with a contract" \
+  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data-notype" --foreign=wfn:0
 reject "our weak wfn losing to a weak foreign one linked first" "lost to a weak foreign one" \
   checkw "$out/wcall-weakfirst" --foreign=wfn:0
 corrupt xnum xnum && reject "e_phnum PN_XNUM, the count in section 0" "e_phnum is PN_XNUM" check "$out/xnum"
@@ -1067,7 +1105,7 @@ else fail "-c empty.s -o --emit-unit=demo must compile: $(head -3 "$out/err")"; 
 # in its own unit, which PIC code would send through twice's local alias;
 # its pair (callsym.so, callplt.so) is a PIE-mode test of what the linker
 # and the reader make of a direct call to an export. Loading and running
-# a library is PR 4b's.
+# a library is in PIC PR 4b's block below.
 so="$out/so"; mkdir -p "$so"
 printf 'int add(int a, int b) { return a + b; }\nint twice(int a) { return a * 2; }\n' > "$so/lib.c"
 printf 'int twice(int a) { return a * 2; }\nint quad(int a) { return twice(twice(a)); }\n' > "$so/call.c"
@@ -1078,13 +1116,22 @@ printf 'int counter = 5;\nint get(void) { return 7; }\n' > "$so/obj.c"
 printf '{ global: add; local: *; };\n' > "$so/hide.map"
 printf '{ global: bump; local: *; };\n' > "$so/ctr.map"
 printf 'V1 { global: add; twice; local: *; };\n' > "$so/v1.map"
-for u in lib call imp ptr ctr obj; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
+printf 'int get(void);\nint use(void) { return get() + 1; }\n' > "$so/useget.c"
+printf '{ global: use; local: *; };\n' > "$so/useget.map"
+sed 's/@object/@function/' "$src/get-obj.s" > "$so/get-fn.s" || fail "shared object: write get-fn.s"
+for u in lib call imp ptr ctr obj useget; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
 solink() { local s=$1 o=$2; shift 2; gcc -shared -Wl,-z,now,-z,relro,--emit-relocs "$so/$s.s" "$@" -o "$so/$o.so" 2>"$so/link-err" \
   || { fail "shared object: link $o.so: $(head -3 "$so/link-err")"; return 1; }; }
 checkso() { "$cc" --check-image="$so/$1.so" --c-unit="$so/$2.c" -fPIE "${@:3}"; }
 acceptso() {
   if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"
   else fail "shared object: $1 must pass: $(head -3 "$so/err")"; fi
+}
+# `acceptedso WHAT SO UNIT ARGS...`: acceptso, failing (status 1) when the
+# check refuses, so that a loaded run is gated on a passing check.
+acceptedso() {
+  if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"; return 0
+  else fail "shared object: $1 must pass: $(head -3 "$so/err")"; return 1; fi
 }
 # readelf's headings and labels, which the premises parse, in English.
 readelf() { LC_ALL=C command readelf "$@"; }
@@ -1093,6 +1140,8 @@ readelf() { LC_ALL=C command readelf "$@"; }
 # or --syms) of SO.so to OUT, or fails.
 sosyms() { readelf -W "$2" "$so/$1.so" > "$3" 2>"$so/readelf-err" || { fail "shared object: readelf $2 $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
 premise() { local what=$1; shift; if "$@"; then return 0; else fail "shared object: fixture premise: $what"; return 1; fi; }
+# A and B differ: cmp's difference status exactly (an error is not a difference).
+differs() { local r; cmp -s -- "$1" "$2"; r=$?; [ "$r" -eq 1 ]; }
 # NAME is no word of FILE: grep's no-match status exactly (an error is not absence).
 absent() { local r; grep -qw -- "$1" "$2"; r=$?; [ "$r" -eq 1 ]; }
 # The value, size, binding, type and section index of the first symbol
@@ -1116,7 +1165,10 @@ secname() {
   sed -n 's/^ *\[ *'"$2"'\] \([^ ]*\) .*/\1/p' <<< "$o" | grep . || echo "$2"
 }
 # Section NAME's address and size, in hexadecimal.
-secrange() { local o; o=$(readelf -SW "$so/$1.so") || return 1; awk -v n="$2" '$2 == n { print $4, $6; exit }' <<< "$o"; }
+secrange() {
+  local o; o=$(readelf -SW "$so/$1.so") || return 1
+  sed -n 's/^ *\[ *[0-9]*\] *//p' <<< "$o" | awk -v n="$2" '!f && $1 == n { print $3, $5; f = 1 }'
+}
 # The hex value alone (`soval`'s first field).
 sohex() { local l; l=$(soval "$@") || return 1; [ -z "$l" ] || echo "${l%% *}"; }
 # SO.so's TABLE has no symbol NAME, read successfully.
@@ -1150,8 +1202,9 @@ outside_loads() {  # e_entry of SO.so is 0x12345678 and in no PT_LOAD
   done <<< "$l"
   [ "$n" -gt 0 ]
 }
+entry_ok=0 ptr_ok=0 ptrword_ok=0
 if solink lib entry $B -Wl,-e,0x12345678 && premise "entry.so: e_entry 0x12345678 outside every PT_LOAD" outside_loads entry; then
-  acceptso "e_entry outside every loadable segment is not validated as a startup address" entry lib
+  acceptedso "e_entry outside every loadable segment is not validated as a startup address" entry lib && entry_ok=1
 fi
 if solink lib hide $B -Wl,--version-script="$so/hide.map" && sosyms hide --dyn-syms "$so/hide.dyn" \
   && premise "hide.so: twice not in .dynsym" absent twice "$so/hide.dyn" \
@@ -1182,6 +1235,19 @@ fi
 if solink obj objexp $B && sosyms objexp --dyn-syms "$so/objexp.dyn" \
   && premise "objexp.so: counter a global object of .dynsym" grep -qE 'OBJECT +GLOBAL +DEFAULT +[0-9]+ counter$' "$so/objexp.dyn"; then
   reject "shared object: an exported object of ours" "counter: in our pieces but not a function" checkso objexp obj
+fi
+# #558's second review: a foreign get defined as an object (get-obj.s)
+# and made local by a version script stays an object: the reader keeps
+# the localised definition with its ELF type (RawSym.obj), and the
+# contract does not make it a function (C17 6.2.7p2). The same
+# definition typed as a function passes.
+if solink useget getobjhide $B "$src/get-obj.s" -Wl,--version-script="$so/useget.map" \
+  && solink useget getfnhide $B "$so/get-fn.s" -Wl,--version-script="$so/useget.map" \
+  && premise "getobjhide.so: get a local object of .symtab in .text" test "$(sokind getobjhide get .symtab)" = "LOCAL OBJECT .text" \
+  && premise "getfnhide.so: get a local function of .symtab in .text" test "$(sokind getfnhide get .symtab)" = "LOCAL FUNC .text"; then
+  acceptso "a foreign function made local by a version script" getfnhide useget --foreign=get:0
+  reject "shared object: a foreign get defined as an object and made local" \
+    "declared foreign function get is not a function defined outside our units" checkso getobjhide useget --foreign=get:0
 fi
 if solink lib defsym $B '-Wl,--defsym,extra=ADDR(.fini)' && sosyms defsym --dyn-syms "$so/defsym.dyn" \
   && premise "defsym.so: extra a section-backed global of .dynsym" grep -qE 'NOTYPE +GLOBAL +DEFAULT +[0-9]+ extra$' "$so/defsym.dyn" \
@@ -1241,13 +1307,16 @@ relative_at() {  # a R_X86_64_RELATIVE at p whose addend is c's address
   return 1
 }
 if solink ptr ptr $B && relocs ptr && premise "ptr.so: a R_X86_64_RELATIVE at p holding &c" relative_at ptr; then
-  acceptso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr
+  acceptedso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr && ptr_ok=1
   # The loader writes the bias plus the addend: the file's word is not
   # read (0 there passes), and another addend is refused.
   pn=$(ptrname ptr p)
-  python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err" \
-    && acceptso "our relative word's file bytes changed, its addend kept" ptrword ptr \
-    || fail "shared object: fixture ptrword: $(head -3 "$so/corrupt-err")"
+  if python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err" \
+    && premise "ptrword.so: its bytes differ from ptr.so's" differs "$so/ptr.so" "$so/ptrword.so" \
+    && premise "ptrword.so: the file word at p is 0" python3 -I "$src/corrupt.py" "$so/ptrword.so" "$so/ptrword.chk" symwordis "$pn" 0 \
+    && relocs ptrword && premise "ptrword.so: the R_X86_64_RELATIVE at p kept" relative_at ptrword; then
+    acceptedso "our relative word's file bytes changed, its addend kept" ptrword ptr && ptrword_ok=1
+  else fail "shared object: fixture ptrword: $(head -3 "$so/corrupt-err")"; fi
   python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptraddend.so" reladdat .rela.dyn "$pn" 4 2>"$so/corrupt-err" \
     && reject "shared object: our relative word's addend changed" "the bias relocations at our address word" checkso ptraddend ptr \
     || fail "shared object: fixture ptraddend: $(head -3 "$so/corrupt-err")"
@@ -1343,8 +1412,277 @@ fi
 if solink call callplt && relocs callplt \
   && premise "callplt.so: a JUMP_SLOT for twice" grep -qE 'R_X86_64_JUMP_SLOT .* twice( |$)' "$so/callplt.rel"; then
   reject "shared object: a call to our own export through the PLT (no -Bsymbolic-functions)" \
-    "of twice: its function is defined in the shared object" checkso callplt call
+    "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines" checkso callplt call
 fi
+
+# Shared objects, PIC PR 4b (docs/design/CODE-MODELS.md, section 10):
+# the relocation rules, the slots and loader metadata on protected pages,
+# the initialiser and finaliser targets, and loaded runs. The writable
+# lookup metadata and an unrelocated table entry are the Lean tests'
+# (ImageTests.shared_meta, shared_init_fini; ElfTests.shared_relocs); a
+# repeated tag and a missing size tag are both theirs and fixtures here
+# (tagN.so, initnosz.so).
+# `dyntagval SO NAME`: the value of the dynamic tag readelf names (NAME), as
+# readelf spells it, a 0x prefix and leading zeros stripped (0 kept): hex
+# for an address, decimal for a count; fails on a failed read or an
+# absent tag.
+dyntagval() {
+  local o; o=$(readelf -dW "$so/$1.so") || return 1
+  awk -v n="($2)" '!f && $2 == n { v = $3; sub(/^0x0*/, "", v); if (v == "") v = "0"; print v; f = 1 } END { exit !f }' <<< "$o"
+}
+# `symhex SO NAME`: .symtab NAME's value without leading zeros (0 kept),
+# or a failed or empty read.
+symhex() { local v; v=$(sohex "$1" "$2" .symtab) && [ -n "$v" ] || return 1; sed 's/^0*//; s/^$/0/' <<< "$v"; }
+# `sym_noexec SO NAME`: .symtab NAME (the row `symhex` reads) is in a
+# section without SHF_EXECINSTR.
+sym_noexec() {
+  local l v z b ty ndx st
+  l=$(soval "$1" "$2" .symtab) && [ -n "$l" ] || return 1
+  read -r v z b ty ndx <<< "$l"
+  [[ $ndx =~ ^[0-9]+$ ]] || return 1
+  st=$(readelf -SW "$so/$1.so" | sed -n "s/^ *\[ *$ndx\] *//p") && [ -n "$st" ] || return 1
+  [ "$(awk 'NF >= 7 { print ($7 ~ /X/) ? "exec" : "noexec" }' <<< "$st")" = noexec ]
+}
+# `tag_at SO TAG SYM`: SO's dynamic tag TAG is SYM's address.
+tag_at() { local t v; t=$(dyntagval "$1" "$2") && v=$(symhex "$1" "$3") && [ -n "$t" ] && [ "$t" = "$v" ]; }
+if [ -e "$so/plain.so" ]; then
+  # `segs SO` writes `readelf -lW` of SO.so to SO.seg, or fails.
+  segs() { readelf -lW "$so/$1.so" > "$so/$1.seg" 2>"$so/readelf-err" || { fail "shared object: readelf -l $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
+  # Every R_X86_64_JUMP_SLOT on the PT_GNU_RELRO pages: -z norelro leaves
+  # the CRT's __cxa_finalize slot writable (a recorded restriction).
+  if solink lib norelro $B -Wl,-z,norelro && relocs norelro \
+    && premise "norelro.so: a JUMP_SLOT" grep -qE 'R_X86_64_JUMP_SLOT' "$so/norelro.rel" \
+    && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
+    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
+      checkso norelro lib
+    # The loader's view alone (`--loader-only`) refuses the slot and the
+    # writable metadata too.
+    if "$cc" --check-image="$so/norelro.so" --loader-only 2>"$so/err" >/dev/null; then
+      fail "shared object: --loader-only on norelro.so: accepted"
+    else
+      for want in "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
+        if grep -qF -- "$want" "$so/err"; then pass "shared object: --loader-only on norelro.so: rejected ($want)"
+        else fail "shared object: --loader-only on norelro.so: missing \"$want\": $(head -3 "$so/err")"; fi
+      done
+    fi
+  fi
+  # The initialiser and finaliser targets: GNU ld's -init and -fini name
+  # an export of ours, or CRT data (__dso_handle); DT_INIT at 0 is no
+  # code; an .init_array or .fini_array entry relocated to an export.
+  if solink lib initadd $B -Wl,-init,add && premise "initadd.so: DT_INIT at add" tag_at initadd INIT add; then
+    reject "shared object: DT_INIT at an export (-init add)" "DT_INIT: its target 0x$(symhex initadd add) is in our pieces" checkso initadd lib
+  fi
+  if solink lib finitwice $B -Wl,-fini,twice && premise "finitwice.so: DT_FINI at twice" tag_at finitwice FINI twice; then
+    reject "shared object: DT_FINI at an export (-fini twice)" "DT_FINI: its target 0x$(symhex finitwice twice) is in our pieces" checkso finitwice lib
+  fi
+  if solink lib initdso $B -Wl,-init,__dso_handle && premise "initdso.so: DT_INIT at __dso_handle" tag_at initdso INIT __dso_handle \
+    && premise "initdso.so: __dso_handle in a non-executable section" sym_noexec initdso __dso_handle; then
+    reject "shared object: DT_INIT at CRT data (-init __dso_handle)" \
+      "DT_INIT: its target 0x$(symhex initdso __dso_handle) is in no allocated executable section with file contents" checkso initdso lib
+  fi
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/init0.so" dyntag 12 0 2>"$so/corrupt-err" \
+    && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no allocated executable section with file contents" checkso init0 lib \
+    || fail "shared object: fixture init0: $(head -3 "$so/corrupt-err")"
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/fini0.so" dyntag 13 0 2>"$so/corrupt-err" \
+    && reject "shared object: DT_FINI at 0, no code" "DT_FINI: its target 0x0 is in no allocated executable section with file contents" checkso fini0 lib \
+    || fail "shared object: fixture fini0: $(head -3 "$so/corrupt-err")"
+  # The targets are the full check's: the loader's view passes init0.so.
+  if [ -e "$so/init0.so" ]; then
+    if "$cc" --check-image="$so/init0.so" --loader-only 2>"$so/err"; then
+      pass "shared object: --loader-only does not check DT_INIT's target (init0.so)"
+    else fail "shared object: --loader-only on init0.so must pass: $(head -3 "$so/err")"; fi
+  fi
+  # Each of the six tags repeated in the file's bytes (a spare DT_NULL
+  # made a second entry): refused by the reader, in both modes.
+  for t in 12 13 25 26 27 28; do
+    case $t in 27|28) v=8 ;; *) v=0x$(symhex plain twice) ;; esac
+    th=$(printf '0x%x' "$t")
+    if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tag$t.so" dynadd "$t" "$v" 2>"$so/corrupt-err"; then
+      reject "shared object: dynamic tag $th twice" "dynamic tag $th more than once" checkso tag$t lib
+      reject "shared object: dynamic tag $th twice (--loader-only)" "dynamic tag $th more than once" \
+        "$cc" --check-image="$so/tag$t.so" --loader-only
+    else fail "shared object: fixture tag$t: $(head -3 "$so/corrupt-err")"; fi
+  done
+  # A second DT_INIT past the terminator is not read: it passes.
+  if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tagpad.so" dynpad 12 "0x$(symhex plain twice)" 2>"$so/corrupt-err" \
+    && premise "tagpad.so: its bytes differ from plain.so's" differs "$so/plain.so" "$so/tagpad.so" \
+    && premise "tagpad.so: a DT_INIT at twice past the terminator" \
+      python3 -I "$src/corrupt.py" "$so/tagpad.so" "$so/tagpad.chk" dynpadis 12 "0x$(symhex plain twice)"; then
+    acceptso "a DT_INIT past the DT_NULL terminator (not read)" tagpad lib
+  else fail "shared object: fixture tagpad: $(head -3 "$so/corrupt-err")"; fi
+  # DT_RELACOUNT raised by one, over the first DT_RELA record that is not
+  # relative (the CRT's GLOB_DAT): glibc would take it as part of its
+  # relative-relocation prefix, an invalid record there.
+  if ! rc=$(dyntagval plain RELACOUNT); then fail "shared object: fixture premise: plain.so has DT_RELACOUNT"
+  elif relocs plain \
+    && premise "plain.so: the DT_RELA record after the counted ones is a GLOB_DAT" \
+      awk -v n="$rc" '/relocation section/ { s++; next } s == 1 && $1 ~ /^[0-9a-f]+$/ && NF >= 3 { k++; if (k == n + 1) t = $3 }
+        END { exit !(t == "R_X86_64_GLOB_DAT") }' "$so/plain.rel"; then
+    if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/relacount.so" dyntag 0x6ffffff9 $((rc + 1)) 2>"$so/corrupt-err"; then
+      reject "shared object: DT_RELACOUNT over a GLOB_DAT" "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" \
+        "$cc" --check-image="$so/relacount.so" --loader-only
+      reject "shared object: DT_RELACOUNT over a GLOB_DAT (full check)" \
+        "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" checkso relacount lib
+    else fail "shared object: fixture relacount: $(head -3 "$so/corrupt-err")"; fi
+  fi
+  # DT_INIT_ARRAYSZ made a DT_DEBUG: the table without its size tag is
+  # the full check's refusal, not the reader's or the loader's view's.
+  if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/initnosz.so" retag 27 21 2>"$so/corrupt-err"; then
+    reject "shared object: DT_INIT_ARRAY without DT_INIT_ARRAYSZ" \
+      "DT_INIT_ARRAY: a table without its size tag, or a size tag without its table" checkso initnosz lib
+    if "$cc" --check-image="$so/initnosz.so" --loader-only 2>"$so/err"; then
+      pass "shared object: --loader-only does not check the table's size tag (initnosz.so)"
+    else fail "shared object: --loader-only on initnosz.so must pass: $(head -3 "$so/err")"; fi
+  else fail "shared object: fixture initnosz: $(head -3 "$so/corrupt-err")"; fi
+  tw=$(symhex plain twice) || fail "shared object: plain.so: twice has no value"
+  # `relative_entry SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
+  # (hex, no leading zeros, zero as `0`) is an R_X86_64_RELATIVE of
+  # addend ADDEND.
+  relative_entry() {
+    relocs "$1" || return 1
+    awk -v o="$2" -v a="$3" '$1 ~ /^[0-9a-f]+$/ && NF >= 3 { x = $1; sub(/^0+/, "", x); if (x == "") x = "0" } $1 ~ /^[0-9a-f]+$/ && NF >= 3 && ("x" x) == ("x" o) { n++; t = $3; v = $NF; sub(/^0+/, "", v); if (v == "") v = "0" }
+      END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && ("x" v) == ("x" a)) }' "$so/$1.rel"
+  }
+  for arr in init fini; do
+    up=$(tr a-z A-Z <<< "$arr")
+    if ! python3 -I "$src/corrupt.py" "$so/plain.so" "$so/${arr}arr.so" relaaddend .rela.dyn ".${arr}_array" twice 2>"$so/corrupt-err"; then
+      fail "shared object: fixture ${arr}arr: $(head -3 "$so/corrupt-err")"
+    elif ent=$(dyntagval ${arr}arr ${up}_ARRAY) || { fail "shared object: ${arr}arr.so: no DT_${up}_ARRAY"; false; }; then
+      if premise "${arr}arr.so: DT_${up}_ARRAY at .${arr}_array" test "$ent" = "$(secrange ${arr}arr .${arr}_array | awk '{ sub(/^0+/, "", $1); if ($1 == "") $1 = "0"; print $1 }')" \
+        && premise "${arr}arr.so: entry 0 one R_X86_64_RELATIVE to twice" relative_entry ${arr}arr "$ent" "$tw"; then
+        reject "shared object: a .${arr}_array entry relocated to an export" "DT_${up}_ARRAY entry 0: its target 0x$tw is in our pieces" \
+          checkso ${arr}arr lib
+        # The targets are the full check's: the loader's view passes it.
+        if "$cc" --check-image="$so/${arr}arr.so" --loader-only 2>"$so/err"; then
+          pass "shared object: --loader-only does not check the .${arr}_array targets (the full check's)"
+        else fail "shared object: --loader-only on ${arr}arr.so must pass: $(head -3 "$so/err")"; fi
+      fi
+    fi
+  done
+fi
+# An R_X86_64_64 naming an object the library defines is not taken for a
+# bias relocation (the file alone does not fix where it resolves): our
+# address word of counter has no bias relocation.
+# `ptr_word SO`: SO has one dynamic relocation naming counter, an
+# R_X86_64_64 + 0 at the address of our `p` (.symtab, `<unit>.p`), and
+# counter is a defined, global, default-visibility .dynsym object at the
+# value the relocation names.
+ptr_word() {
+  local o pa cv
+  o=$(readelf -sW "$so/$1.so") || return 1
+  pa=$(awk '/^Symbol table/ { t = $3 } t == "'"'"'.symtab'"'"'" && $4 == "OBJECT" && $8 ~ /\.p$/ { v = $2; sub(/^0+/, "", v); print v; exit }' <<< "$o") && [ -n "$pa" ] || return 1
+  cv=$(soval "$1" counter .dynsym) && read -r cv _ cb ct cx <<< "$cv" && [ "$cb" = GLOBAL ] && [ "$ct" = OBJECT ] && [[ $cx =~ ^[0-9]+$ ]] || return 1
+  cv=$(sed 's/^0*//' <<< "$cv")
+  [ "$(awk '/^Symbol table/ { t = $3 } t == "'"'"'.dynsym'"'"'" && $8 == "counter" && $7 ~ /^[0-9]+$/ { print $6 }' <<< "$o")" = DEFAULT ] || return 1
+  awk -v o="$pa" -v c="$cv" 'NF >= 3 && ($(NF-2) == "counter" || $(NF-2) ~ /^counter@/) { n++; x = $1; sub(/^0+/, "", x); v = $4; sub(/^0+/, "", v); ok = (x == o && $3 == "R_X86_64_64" && v == c && $(NF-1) == "+" && $NF == "0") }
+    END { exit !(n == 1 && ok) }' "$so/$1.rel"
+}
+printf 'int counter;\nstatic int *p = &counter;\nint get(void) { return *p; }\n' > "$so/ptrext.c"
+if ! "$cc" --emit-c-unit="$so/ptrext.c" -fPIE -o "$so/ptrext.s" 2>"$so/err"; then
+  fail "shared object: --emit-c-unit ptrext.c: $(head -3 "$so/err")"
+elif solink ptrext ptrext $B && relocs ptrext \
+  && premise "ptrext.so: the one R_X86_64_64 for counter is at p and names its definition" ptr_word ptrext; then
+  reject "shared object: our address word of a preemptible object of ours (R_X86_64_64)" "no bias relocation relocates it" checkso ptrext ptrext
+fi
+# Loaded runs: a gcc host loads a checked library with dlopen(RTLD_LAZY)
+# and calls an export N times (`l` a long(long) with the argument, `i` an
+# int(int), `v` an int(void)), with the loader's profiling, auditing,
+# preload, eager-binding, debug and trace variables cleared from the
+# environment (`/etc/ld.so.preload` is the host's).
+cat > "$so/host.c" <<'HOST'
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+  if (argc != 5) return 3;
+  void *h = dlopen(argv[1], RTLD_LAZY);
+  if (!h) { printf("dlopen: %s\n", dlerror()); return 2; }
+  void *f = dlsym(h, argv[2]);
+  if (!f) { printf("dlsym: %s\n", dlerror()); return 2; }
+  int n = atoi(argv[4]);
+  for (int i = 0; i < n; i++) {
+    if (argv[3][0] == 'l') printf("%ld\n", ((long (*)(long))f)(atol(argv[3] + 1)));
+    else if (argv[3][0] == 'i') printf("%d\n", ((int (*)(int))f)(atoi(argv[3] + 1)));
+    else printf("%d\n", ((int (*)(void))f)());
+  }
+  return 0;
+}
+HOST
+runso() {
+  (unset LD_PROFILE LD_AUDIT LD_PRELOAD LD_BIND_NOW LD_DEBUG LD_DEBUG_OUTPUT LD_TRACE_LOADED_OBJECTS LD_TRACE_PRELINKING LD_SHOW_AUXV
+   LD_LIBRARY_PATH="$so" exec "$so/host" "$so/$1.so" "${@:2}")
+}
+# `dynsyms_has SO RE`: SO's .dynsym has a row matching RE.
+dynsyms_has() { sosyms "$1" --dyn-syms "$so/$1.dyn" && grep -qE "$2" "$so/$1.dyn"; }
+# `needs SO LIB`: SO.so has DT_NEEDED LIB.
+needs() { local o; o=$(readelf -dW "$so/$1.so") || return 1; grep -qF "Shared library: [$2]" <<< "$o"; }
+needs_not() { local o r; o=$(readelf -dW "$so/$1.so") || return 1; grep -qF "Shared library: [$2]" <<< "$o"; r=$?; [ "$r" -eq 1 ]; }
+# `binding SO`: eager or lazy, from SO's DT_BIND_NOW, DF_BIND_NOW (in
+# DT_FLAGS) or DF_1_NOW (in DT_FLAGS_1), as the reader reads them.
+binding() {
+  local o; o=$(readelf -dW "$so/$1.so") || return 1
+  awk '$2 == "(BIND_NOW)" { e = 1 }
+       $2 == "(FLAGS)" { for (i = 3; i <= NF; i++) if ($i == "BIND_NOW") e = 1 }
+       $2 == "(FLAGS_1)" { for (i = 4; i <= NF; i++) if ($i == "NOW") e = 1 }
+       END { print (e ? "eager" : "lazy") }' <<< "$o"
+}
+bindnow() { [ "$(binding "$1")" = eager ]; }
+lazybind() { [ "$(binding "$1")" = lazy ]; }
+slot_for() { relocs "$1" && grep -qE "R_X86_64_JUMP_SLOT .* $2( |$)" "$so/$1.rel"; }
+# `one_reloc_for SO NAME`: SO has exactly one dynamic relocation naming NAME.
+one_reloc_for() { relocs "$1" && [ "$(awk -v n="$2" 'NF >= 3 && ($(NF-2) == n || $(NF-2) ~ "^" n "@") { c++ } END { print c + 0 }' "$so/$1.rel")" = 1 ]; }
+undef_dep() { dynsyms_has "$1" 'NOTYPE +GLOBAL +DEFAULT +UND dep_inc$|FUNC +GLOBAL +DEFAULT +UND dep_inc$'; }
+if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
+  printf 'long dep_inc(long a) { return a + 10; }\n' > "$so/dep.c"
+  printf 'long dep_inc(long);\nlong call_dep(long a) { return dep_inc(a) + 1; }\n' > "$so/usedep.c"
+  if gcc -shared -fPIC -Wl,-z,now "$so/dep.c" -o "$so/libdep.so" 2>"$so/link-err" \
+    && "$cc" --emit-c-unit="$so/usedep.c" -fPIE -o "$so/usedep.s" && solink usedep usedep $B -L"$so" -ldep \
+    && premise "usedep.so: a JUMP_SLOT for dep_inc" slot_for usedep dep_inc \
+    && premise "usedep.so: dep_inc an undefined strong import" undef_dep usedep \
+    && premise "usedep.so: DT_NEEDED libdep.so" needs usedep libdep.so; then
+    if acceptedso "an import from a separate dependency (dep_inc)" usedep usedep; then
+      if got=$(runso usedep call_dep l5 1 2>&1) && [ "$got" = 16 ]; then pass "shared object: loaded run, an import from a dependency (RTLD_LAZY)"
+      else fail "shared object: loaded run of usedep.so: want 16, got: $got"; fi
+    fi
+    # Unresolved at load time under -z now, though dlopen asks RTLD_LAZY;
+    # the same library linked -z lazy loads (its control).
+    if solink usedep nodep $B && premise "nodep.so: a JUMP_SLOT for dep_inc" slot_for nodep dep_inc \
+      && premise "nodep.so: one relocation for dep_inc" one_reloc_for nodep dep_inc \
+      && premise "nodep.so: dep_inc an undefined strong import" undef_dep nodep \
+      && premise "nodep.so: no DT_NEEDED libdep.so" needs_not nodep libdep.so \
+      && premise "nodep.so: eager binding" bindnow nodep \
+      && acceptedso "an unresolved import, checked alone" nodep usedep; then
+      if got=$(runso nodep call_dep l5 1 2>&1); then fail "shared object: loaded run of nodep.so must fail at dlopen: $got"
+      elif [[ $got =~ ^dlopen:\ .*undefined\ symbol:\ dep_inc( |,|$) ]]; then pass "shared object: an unresolved strong import fails at dlopen, not at the first call"
+      else fail "shared object: loaded run of nodep.so: wrong failure: $got"; fi
+    fi
+    if solink usedep nodeplazy $B -Wl,-z,lazy && premise "nodeplazy.so: a JUMP_SLOT for dep_inc" slot_for nodeplazy dep_inc \
+      && premise "nodeplazy.so: one relocation for dep_inc" one_reloc_for nodeplazy dep_inc \
+      && premise "nodeplazy.so: dep_inc an undefined strong import" undef_dep nodeplazy \
+      && premise "nodeplazy.so: no DT_NEEDED libdep.so" needs_not nodeplazy libdep.so \
+      && premise "nodeplazy.so: lazy binding" lazybind nodeplazy; then
+      if got=$(runso nodeplazy call_dep l5 0 2>&1) && [ -z "$got" ]; then pass "shared object: the same import linked -z lazy loads (the eager binding's control)"
+      else fail "shared object: loaded run of nodeplazy.so must load: $got"; fi
+      # Its first call does the lookup, which fails: dep_inc is unresolved.
+      if got=$(runso nodeplazy call_dep l5 1 2>&1); then fail "shared object: nodeplazy.so's first call must fail its lookup: $got"
+      elif [[ $got == *"undefined symbol: dep_inc"* ]]; then pass "shared object: under -z lazy the unresolved import fails at its first call"
+      else fail "shared object: nodeplazy.so's first call: wrong failure: $got"; fi
+    fi
+  else fail "shared object: fixture usedep: $(head -3 "$so/link-err")"; fi
+  if [ "$ptr_ok" = 1 ]; then
+    if got=$(runso ptr bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relocated R_X86_64_RELATIVE word (bump, bump)"
+    else fail "shared object: loaded run of ptr.so: want 1 and 2, got: $got"; fi
+  fi
+  # Its file word 0: the loader writes the bias plus the addend.
+  if [ "$ptrword_ok" = 1 ]; then
+    if got=$(runso ptrword bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relative word's file bytes 0 (bump, bump)"
+    else fail "shared object: loaded run of ptrword.so: want 1 and 2, got: $got"; fi
+  fi
+  if [ "$entry_ok" = 1 ]; then
+    if got=$(runso entry twice i5 1 2>&1) && [ "$got" = 10 ]; then pass "shared object: loaded run with e_entry outside every PT_LOAD (twice)"
+    else fail "shared object: loaded run of entry.so: want 10, got: $got"; fi
+  fi
+else fail "shared object: build the dlopen host: $(head -3 "$so/link-err")"; fi
 
 # The independent disassembler must agree with the model: a wrong listing
 # (one instruction's mnemonic, an operand, a branch target, an instruction
@@ -1681,7 +2019,9 @@ done
 if readelf -S -W "$gc/np-er" | has -E '\] \.rela\.text +RELA '; then pass "--gc-sections (np-er): .rela.text kept"
 else fail "--gc-sections (np-er): no .rela.text"; fi
 # Two copies of one object, both discarded: a line for each; a discarded
-# unit's call of a foreign function needs no contract of the kept link.
+# unit's call of a foreign function needs no contract of the kept link,
+# and the label it mentions, which the link collects, needs no address
+# (Open.declsFit (e) is over the pieces the link placed; decision 50, C2c).
 for c in "twice|gc-static gc-static" "agg3|gc-static gc-static" "ucall|gc-ucall"; do
   IFS='|' read -r k lst <<< "$c"
   if "$cc" --check-image="$gc/$k" > "$gc/$k.out" 2>"$out/err" && listed "$gc/$k.out" "$gc/$k" "" $lst; then

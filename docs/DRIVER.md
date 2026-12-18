@@ -31,7 +31,7 @@ Rejections have one of these reasons, each with its own message:
 | changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
-| arrives in a later milestone | `-shared`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6's checked `-shared` link, PIC PR 6b, after its prerequisites, PIC PRs 4b and 5 (4a, the shared-object reader and check, has landed); `-fpic` and `-fPIC` objects for executables are accepted); `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection` is the exception, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
+| arrives in a later milestone | `-shared`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6's checked `-shared` link, PIC PR 6b, after its prerequisite, PIC PR 5 (4a and 4b, the shared-object reader and check, have landed); `-fpic` and `-fPIC` objects for executables are accepted); `-fstack-protector*`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection; `-fstack-clash-protection` is the exception, below); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
 | not modelled, and no milestone plans it | `-static-pie` (a hosted static PIE relocates itself before `main`, through the C library's startup, which nothing models; docs/design/CODE-MODELS.md section 6); `-symbolic` (the SVR4 driver spelling of symbolic binding, which GCC turns into a linker option only on some targets, none on GNU/Linux; libraries' checked local binding is a separate policy, 6b's GNU ld `-Bsymbolic-functions` link) |
 | instrumentation not provided | `-fsanitize=`, `-fprofile-*`, `-fprofile-arcs`, `--coverage`, `-pg`, `-finstrument-functions` |
 | dialect outside `lean-c-frontend`'s | `-ansi`, `-std=c89`, `-std=c++17`, `-traditional-cpp`, `-x c++`, `-x c-header`, C++/Fortran/… source suffixes |
@@ -69,8 +69,8 @@ the standard leaves to the implementation that GCC makes selectable by
 flags (`C.Profile`, `Compile.Opts.profile`, set from `Codegen.profile`;
 docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
 theorems relate each unit to its source semantics under that profile
-(`Main.srcOf`). The edition (`std`) is the one `-std=` selects
-(*Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
+(`Main.srcOf`). The edition (`std`) is, for a source compile, the one `-std=` selects
+(a frozen unit's is its manifest dialect's, *Frozen units*; *Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
 C18 modes and without `-std=`. Each choice field has one
 value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
@@ -191,9 +191,10 @@ described under *Forwarded options*); the output options `-dM`, `-dD`,
 `-dN`, `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`, with `-E`, and, as with GCC,
 wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
-compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
-preprocessing pass, while the dumps (`-d…`), which GCC ignores when
-compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
+compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its host
+side pass (*Dependency files*; the frontend's own preprocessing does not
+read them), while the dumps (`-d…`) do not (GCC keeps them out of the
+`-E` pass that writes its saved `.i`). When lean-c-frontend compiles or checks C (`-c`,
 `-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
 of `-D` or `-U` with a newline or carriage return is refused: gcc's
 preprocessor reads the operand as lines, and lean-c-frontend does not,
@@ -228,14 +229,71 @@ these read the options with their operands (`-MT -MFx` is the target
 `-MFx`, not a file). A `-MF`,
 `-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
 user's own, so no default is added beside it. Under `-E`, standard
-input's default target is `-`, as GCC's. For compiled C with a dependency
-file or `-save-temps`, the input is read once: one preprocessing pass
-writes the preprocessed source (kept as `AUX.i` under `-save-temps`, as
-GCC keeps it) and, if asked for, the dependency file, and the backend
-compiles that preprocessed source, so the dependencies are those of what
-is compiled, also for standard input. The dependency file is written
-privately and copied to its place after a successful compilation only, as
-GCC leaves none after a failure. When compiling C, a dependency-output
+input's default target is `-`, as GCC's. For compiled C, the dependency file
+is written from the files that lean-c-frontend's built-in preprocessor
+read when it preprocessed the unit that is compiled (`Intake.reads`, a
+file counted once its read gave its bytes; `Driver/DepFile.lean`), so it
+names exactly the headers (and `#embed` and `__has_embed` resources) the
+compiled unit read, in the order of its first read, each name as
+written once (one written like the main file's name is left out; two
+spellings of one file, `d/h.h` and `x/../d/h.h`, are two names, as they
+are for Make) (issue #540); a header only asked about (`__has_include`) or in a skipped group
+is not one. A host `gcc -E` pass would choose its own: it predefines
+`__OPTIMIZE__` under `-O1` and above, GCC 11's version macros where the
+frontend presents GNU C 4.2.1, and answers `__has_attribute` otherwise,
+and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
+`<float.h>`, `<math.h>`, `<complex.h>` and `<tgmath.h>` and the implicit
+`<stdc-predef.h>`, where the frontend reads its own copies
+(`LeanCFrontend.Headers`, in `cfrontend/include-…` under
+`$XDG_CACHE_HOME`, or under `$HOME/.cache`) and no implicit
+`<stdc-predef.h>` (one a header includes, as glibc's `<features.h>` does,
+is read, and listed, by `-MD` and `-MMD` alike). The rule is GCC 11's: the targets, in GCC's order
+(the `-MT` ones as given and the `-MQ` ones quoted for Make, the first
+quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
+writes `x q p`), or, when the user gives neither, the default target,
+quoted; each without a leading `./`; then the main file and each file
+read, quoted, each name but the first target starting a new line (after
+` \`) when the column the line has reached plus the name's length in
+bytes would pass 72 (the space before it not counted, as GCC counts, so
+a line can end at column 73); with `-MP`, a rule of its own for each but
+the main file. The quoting is GCC's, byte for byte, and so are its
+limits: a name with `:`, `%`, `|`, `;`, or a backslash before `#`, is
+written as GCC writes it, which Make reads as syntax (a `:` or `%` in a
+prerequisite or target, say, as a pattern), not as a literal name. For compiled C, a `-MQ`
+target that is empty without its leading `./` (`-MQ ''`, `-MQ ./`) is
+refused, a restriction of the driver's: GCC 11's preprocessor fails on
+some uses of one and accepts others (the host preprocessor's own
+dependency output, of `-E`, `-M` or assembly, is gcc's, which takes it). lean-cc's -MMD also lists system headers; GCC omits them. A
+deliberate departure from GCC: `-MMD` gives the rule `-MD` gives and
+`-MM` the one `-M` gives (the driver reads them as `-MD` and `-M`,
+`Driver.allDeps`, for compiled C and for the host preprocessor alike, in
+`-Wp,` and `-Xpreprocessor` too), since a dependency file that lists more
+is never stale, and the extra system-header dependencies cost a build
+system nothing.
+`-MD` names the frontend's own copies of those headers in its cache
+directory, as gcc's rule names gcc's own `<stddef.h>`; if that directory
+is removed, Make stops for the missing prerequisite unless the rule was
+written with `-MP` (then the object is rebuilt, and the compilation
+writes the headers again). Where gcc `-MD` and the frontend name the same
+prerequisites in the same order, the two rules are byte for byte the same (`tests/driver/flags.sh`, its
+gcc controls `-ffreestanding`, so with no implicit `<stdc-predef.h>`); gcc lists a header once for each way it is
+found (`<h.h>` and `"inc/h.h"` of one file list it twice), the read set
+once.
+`-MG` with `-MD` or `-MMD` and no `-M` or `-MM` (a compilation's
+dependency file) is refused, as GCC's preprocessor refuses it; with
+`-M` or `-MM` it is the host preprocessor's (`-M -MD -MG` works).
+Under `-save-temps` or `-H` a host `gcc -E` side pass runs beside the
+compilation: it writes the `.i` that `-save-temps` keeps (as `AUX.i`, as
+GCC keeps it) and prints `-H`'s include tree, and writes no dependency
+file. That `.i` and that tree are the host preprocessor's, which can
+differ from what the frontend compiled, as above, and the side pass runs
+first: if it fails (a header only its own branches include is missing,
+say), the invocation fails, even where the frontend alone would have
+compiled the unit. The dependency file is written
+privately and copied to its place only after the compilation and the
+assembly succeeded, a guarantee of the driver's: GCC 11's preprocessor
+writes the rule as it finishes preprocessing, so GCC can leave one after a
+failed compilation or assembly. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 `-MMD`, `-MF`) is refused: the preprocessor reads those words after the
 driver's own, so the write could not be kept private; given directly, the
@@ -249,8 +307,31 @@ refuses these options and `-MD`/`-MMD`, a plan included). When the dependency fi
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
-planning, `.` and empty components dropped (`./out.o` is `out.o`, but
-`sub/../out.o` is another name; `Driver.normPath`). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+planning, `.` and empty components dropped (`./out.o` is `out.o`;
+`Driver.normPath`), and with `-c` again as files when the dependency
+file is published (after its unit's object, or the last sharing unit's,
+is written): a dependency path that is another name of an object of the
+invocation (`sub/../out.o`, a symbolic link to it; a `-c` object, or a
+link's object kept by `-save-temps`) is not copied there, so the object
+is kept, as GCC keeps its own unit's (#572; GCC's preprocessor of a later
+unit does replace an earlier unit's object, `-c -MD -MF a.o a.c b.c`, a
+departure). When compiling, assembling or linking (not `-E`, `-M` or
+`-MM`, whose host preprocessor writes each unit's in turn), several units
+with one dependency file (a link of several inputs with `-o`, each
+unit's `OUT.d`, one `-MF` for several inputs, or two inputs with one
+stem) get one file with every unit's rule, in the order of the inputs
+(`Driver.shareDepFiles`; assembly with preprocessing among them, whose
+rule is gcc's, and compiled C, whose rule is written in GCC's format from
+the files the frontend read): a deliberate departure from GCC, which
+writes each unit's rule there in turn, so that only the last survives,
+and a change to a header only an earlier unit read rebuilds nothing when
+the dependency file is the build's only record of it. A dependency file
+forwarded to the preprocessor of assembly (`-Wp,-MF,F`, `-Xpreprocessor`,
+which take precedence over a direct `-MF`) stays gcc's; with `-MD` or
+`-MMD` given directly, gcc ignores `DEPENDENCIES_OUTPUT` and
+`SUNPRO_DEPENDENCIES`, and so do the shared files. An assembler
+dependency file (`-Wa,--MD=F`) at the same path as a shared one is
+replaced by it. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -401,15 +482,19 @@ function its library semantics. So:
 
 **Unit tags.** `compileUnit` qualifies the labels of internal-linkage
 symbols with a unit tag (`Opts.unitTag`), which must be a plain label
-(`Opts.TagOk`, a premise of totality). The driver derives it from the
-file's stem, with every character but ASCII letters, digits and `_`
-replaced by `_`, and `u_` in front of one that does not start with a
-letter or `_` (`CUnit.sanitizeTag`: `d-x.c` gives `d_x`, `9x.c` gives
-`u_9x`), then `_` and the hash of the resolved path in hexadecimal
-(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), so that
+(`Opts.TagOk`, a premise of totality). For a C source, the driver
+derives it from the file's stem, then `_` and the hash of the resolved path in hexadecimal
+(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), the whole
+with every character but ASCII letters, digits and `_` replaced by `_`,
+and `u_` in front of one that does not start with a letter or `_` or
+that starts with the reserved `__vcc_` (`CUnit.sanitizeTag`: `d-x.c`
+gives `d_x_…`, `9x.c` gives `u_9x_…`, `__vcc.c` gives `u___vcc_…`), so that
 `a/io.c` and `b/io.c` get different tags, also when compiled by separate
 invocations (`-c`). Within one invocation the tags are also made
-distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).
+distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`). A
+frozen unit's tag hashes logical names instead, its namespace, root and
+path, so that another checkout gives the same tag (`Frozen.tagOf`,
+*Frozen units*).
 
 **Rejections.** A C input outside the slice gets the intake's
 reasons (`file:line:col: error: … [slice.…]`) and `lean-cc: FILE:
@@ -459,7 +544,7 @@ otherwise `lean-cc` fails listing every problem:
   objects*. A fixed-address `-pie` link, `ET_EXEC` with the marker, is
   refused, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
   #187's sixth and twenty-eighth reviews). The
-  check supports an `ET_DYN` image only as GNU ld links a PIE: with
+  driver's post-link path supports an `ET_DYN` image only as GNU ld links a PIE: with
   `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
   `/lib64/ld-linux-x86-64.so.2` (`PT_INTERP`), and its first loadable
   segment at 0 (CODE-MODELS.md, section 4). An `ET_DYN` image without
@@ -1619,8 +1704,9 @@ version of the file, so a consumer who ties it to a proof must keep
 that version, not read `FILE` again afterwards, which may have been
 replaced.
 
-**Paths in executables.** A record holds build paths (the source, its
-canonical path, the directory, the `-I` arguments), and the linked
+**Paths in executables.** A source unit's record holds build paths (the source, its
+canonical path, the directory, the `-I` arguments; a frozen unit's holds
+only logical names, *Frozen units*), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
 No prefix map rewrites them: `-ffile-prefix-map=` is refused when
 compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
@@ -1684,6 +1770,81 @@ the nested thin member, `mapOwners` on a map ld wrote, `replayCppScript`,
 `relativeSearchPath`, `hasCheckedBytes`, the include-path fields and
 `pickSplit`, `mapLoads` and `isLtransTemp`.
 
+## Frozen units
+
+`lean-cc --compile-frozen`, as the first argument after response-file
+expansion, compiles a program the frontend elaborated in a pinned
+environment without its source; that the AST is that elaboration's is
+the inputs' account, which the command does not replay (it checks the
+manifest against the pinned record, and the AST by the intake's checks
+alone) (docs/LVCC-COMPILE.md, *Frozen units*;
+docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
+program, in the frontend's encoding), `--pinned-record=FILE` and
+`--manifest=FILE` (the pinned record and its manifest, in the frontend's
+formats), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
+last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
+required, each but `-o` given once (a repeat is refused before the input
+documents are read, after response-file expansion, which has read any
+response files given), the PIE level (`-fno-pie`,
+`-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
+required, since there is no host compile whose default it would follow),
+and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og` (no
+other `-O` level), `-f[no-]function-sections`, `-f[no-]data-sections`
+(as the driver takes them: provenance) and
+`-fvisibility=default`; any other argument is refused. The program
+compiled is the one `--ast=` decodes to, and the pinned codec represents
+every program it encodes (#480, lean-c-frontend#276): what a frozen compile refuses by the round trip
+(`Frozen.roundTrip`) is a program or unit with a type-table entry of more than 4096
+nodes as a tree, before anything is written (a frozen compile has no
+form without a record, so the remedy is a type with a smaller expanded
+tree). The library entry `Frozen.compile`, given the elaborated program
+in memory, also refuses one its encoding does not read back as, which
+the pinned codec gives none of (the remedy would be the frontend's
+encoding carrying the field, #480). The destination
+rules and the record's publication are those of `-fvcc-ast-record=`
+with `-c` (*How each step is carried out*), though the host assembler
+writes a private `unit.o`, which the command then writes to the
+destination, synchronises and reads back itself; and neither may be one of the inputs or the
+other output: the same regular file by device and inode, also through
+a descriptor (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, of a file
+since unlinked). Where a destination exists, an input that is a regular
+file whose device and inode cannot be found is refused (the device and
+inode of an existing destination and of each input are read with GNU
+coreutils `stat -L -c %d:%i`, so a rebuild over a regular destination
+needs `stat` on `PATH`, as a fresh compile does not; other spellings
+of a descriptor than these are outside what the check follows); a stream (a
+pipe) aliases no output, and neither output may be a response file the
+arguments were read from (`@FILE`, nested ones included).
+The object is assembled by the host `gcc` in a private directory, after
+the compile succeeded, and must be an ELF64 x86-64 relocatable object
+carrying exactly the unit's record; it is then written, synchronised
+(`sync FILE`) and read back exactly, and only then is the record
+published. If the object cannot be synchronised or does not read back,
+the command fails (exit 1) and the record is not written: the object's
+destination may have been overwritten, and can hold incomplete bytes or
+bytes other than the compiled object's, so it is not to be taken for
+the new object; an earlier record at the record's destination is left
+as it was, and the
+check accepts it with the new object only if the object's SHA-256 and
+size are the ones it names, and the replay's assembly digest and the
+object's note are the record's (that the object's bytes are that
+assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
+earlier compile of the same inputs, or with other provenance-only
+settings, `-O` or the section flags, can have written such a record. The
+object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
+link by lean-cc and `--check-image` without explicit units (`--unit=`,
+`--c-unit=`) and without `--loader-only` replay the image's units from
+their source and refuse it by name; the replay of frozen units in images
+is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
+replays no note, and neither checks nor refuses it; an unchecked final
+link replays none either, but its inventory of the output's notes
+(*Checking separate links*: each must be a unit compiled in the
+invocation or one the pre-scan found) refuses a frozen note in the
+output it reads that the pre-scan did not find (an output that reads back empty, such as
+`-o /dev/null`, has no notes to inventory; an output that cannot be read
+fails the link at the inventory). `lean-cc --check-ast-record`
+checks a frozen unit's object against its record.
+
 ## How each step is carried out
 
 `Driver/Build.lean` turns the options into a plan of steps (`planPreprocess`,
@@ -1692,27 +1853,41 @@ then runs it (`execute`), or prints it for `-###`.
 
 | Step | Carried out by |
 |---|---|
-| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
-| publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
+| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
+| publish a dependency file | the driver, for compiled C, and for every unit when several share the file (`shareDepFiles`, assembly with preprocessing among them, each writing a scratch file); shown by `-###` as `"lean-cc" "-copy" SCRATCH... FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
-| preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
+| preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
-| write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
+| write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. A record is written only of a unit whose elaborated program and post-intake unit are exactly what their encodings decode to (`Frozen.roundTrip`, #480): a program the frontend's encoding does not read back as (the pinned codec gives none: it keeps a `bits` width since lean-c-frontend#276, and refuses at encoding the floating constants and depths it cannot keep), or one with a type-table entry of more than 4096 nodes as a tree (4096 levels of pointers, say), fails the compile after its object is written, publishing no new record (an earlier one at the destination is kept, beside the new object), where `-c` without `-fvcc-ast-record=` compiles it. When that refusal fires, compile the unit without `-fvcc-ast-record=` (it has no record a consumer could compare; a frozen compile, which always writes one, refuses the unit instead: *Frozen units*); for the first, should one arise, the frontend's encoding would have to carry the field (#480); for the second, make the type's expanded tree smaller (a typedef is a synonym, C17 6.7.8p3, so renaming one, or spelling it out, changes nothing: fewer levels of function types taking the last, or fewer parameters of it) (docs/COMPLETENESS.md, *Current behaviour*). `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
+| compile a frozen unit (`--compile-frozen`) | the driver (`frozenMain`, `Driver/Main.lean`; `Frozen.compile`, `Driver/Frozen.lean`), then `gcc -c -x assembler` in a private directory: *Frozen units* |
 | check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
-Every host preprocessing and assembly step gets `-march=x86-64
--mtune=generic` first, so that the predefined feature macros describe the
-baseline target whatever the host gcc's own default `-march` is.
+Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
+and the host preprocessor of C and `.S`: `Driver.cppCommon`,
+`Driver.hostCpp`), and the assembly of the user's `.s` and `.S` inputs,
+gets `-march=x86-64 -mtune=generic` first (`hostBaseline`), so that
+the predefined feature macros of the steps that preprocess (not a plain
+`.s`, which has none) describe the baseline target whatever the host
+gcc's own default `-march` is. The frontend's own host probe
+(`gcc -dM -E`, with `Target.ccFlags`) is a separate invocation without
+them, so with a gcc whose default is, say, x86-64-v3 it sees that
+default's feature macros; the frontend's built-in preprocessor derives
+its own macros from the frontend's target. The
+assembly of the compiler's own output (`-c` of C, and
+`--compile-frozen`) does not: that text names its instructions, and has
+no macros.
 
 **The backend.** The verified backend is the `compile` function; nothing
 else in the driver depends on it. When C goes through `lean-c-frontend`,
 its preprocessor command (which has its own predefined macros,
 `docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
-`-E`, `-E -dM` and the dependency files of compiled C describe exactly
+`-E`, `-E -dM`, `-M`, `-MM`, `-save-temps`' `.i` and `-H` describe exactly
 what is compiled. Until then `hostCpp` is used for those, and the
-frontend preprocesses the C it compiles itself.
+frontend preprocesses the C it compiles itself. The dependency file of
+compiled C already follows the frontend: it is written from the files its
+preprocessing read (issue #540).
 
 ## Configure-time probes
 
@@ -1738,7 +1913,12 @@ compiler detection, and each is tested:
   C, link order, step order).
 - `tests/driver/flags.sh`, run by `tests/run.sh`: lean-cc against the host
   gcc, family by family. Wherever lean-cc hands a step to the host, both are
-  run with the same arguments in the same directory, and the exit status,
+  run with the same arguments (gcc with `-M` and `-MD` for `-MM` and
+  `-MMD`, as lean-cc reads them; and where units share a dependency file,
+  lean-cc's compared with gcc's rule for each unit alone, with gcc's own
+  last-unit file as a control where gcc's link succeeds, and the outputs'
+  kinds compared where a dependency path names an object) in the same
+  directory, and the exit status,
   standard output and every file left behind must be identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic
@@ -1808,8 +1988,11 @@ so no artifact for the new key exists; the test's lakefile
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
   toy project configured, built and tested, with gcc's configuration
-  header and test results, gcc's dependency files for the Autoconf and
-  Meson projects (CMake passes no `-MD` to a compiler it does not
+  header and test results, gcc's dependency information for the Autoconf
+  and Meson projects (Automake's `.deps/*.Po` rules and Ninja's deps log,
+  `ninja -t deps`, each compared as normalised lines without gcc's
+  implicit `<stdc-predef.h>`: *Dependency files*; CMake passes no `-MD`
+  to a compiler it does not
   identify, so its dependency tracking is not compared), and their
   programs checked with `--check-image`; and the pinned expat, zlib and
   inih, which must build or fail cleanly, judged per lean-cc invocation

@@ -74,10 +74,12 @@ or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. The dependency
-options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
-out by the host preprocessor in a step of their own (`Driver/Build.lean`),
-the frontend still reading the C source; with `-fsyntax-only`, which
-writes nothing, the dependency options and `-save-temps` are refused
+file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
+preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
+`-save-temps`' `.i` and `-H`'s include tree come from the host
+preprocessor, in a side pass of their own (`Driver/Build.lean`), the
+frontend still reading the C source; with `-fsyntax-only`, which writes
+nothing, the dependency options and `-save-temps` are refused
 (`Driver/Main.lean`).
 
 A `for` clause 1 may declare only objects with storage class `auto` or
@@ -814,9 +816,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
   -- Only the files whose contents it reads (`Host.readFile`: headers,
-  -- `#embed` resources), noted as the ordinary host reads them: a lookup
-  -- or `__has_include` that only asks whether a file exists, or its name
-  -- or timestamp, opens nothing more and is not one.
+  -- `#embed` resources), noted as the ordinary host reads them, once the
+  -- read has given their bytes: a lookup or `__has_include` that only
+  -- asks whether a file exists, or its name or timestamp, opens nothing
+  -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records without answering any (`PlacementAttr.queryRefused`).
@@ -837,8 +840,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
           let host : InternalCpp.Host IO.RealWorld :=
             { base with
               readFile := fun p => do
-                readsRef.modify (·.push p)
-                hook base.readFile p,
+                let b ← hook base.readFile p
+                if b.isSome then readsRef.modify (·.push p)
+                pure b,
               query? := some fun q => do queriesRef.modify (·.push q); pure none }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)

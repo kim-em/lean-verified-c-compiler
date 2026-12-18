@@ -675,6 +675,7 @@ theorem sqrt_step (m : Mem) :
     · simp [NodeInSlice, fltbN, bitWidthOk] at h
     · cases h with
       | placed _ hin _ => simp [RedInSlice, NodeInSlice, fltbN, bitWidthOk] at hin
+      | picked _ _ _ hin _ => simp [RedInSlice, NodeInSlice, fltbN, bitWidthOk] at hin
       | sqrtOperand hv => exact hv _ rfl
       | nullptrAccess hn _ _ => simp [NullptrRedex, fltbN] at hn
       | bitField _ hb _ => cases hb
@@ -737,6 +738,7 @@ theorem fabs_off_double_stuck (X : Ctx) {args nm fe} {ty : QualType} (hty : ty.t
     | nullptrAccess hn _ _ => exact hn
     | bitField _ hb _ => cases hb
     | volObj ha => simp [accessed] at ha
+    | picked _ _ _ hs _ => exact hns hs
     | volBitField ha => simp [bfAccessed] at ha
     | volVa ha => simp [vaAccessed] at ha
     | volAgg ha => simp [accessed] at ha
@@ -787,6 +789,7 @@ theorem nodes_without_rule_stuck (X : Ctx) (b : Builtin)
        | placed _ hs _ => exact hs
        | nullptrAccess hn _ _ => exact hn
        | bitField _ hb _ => cases hb
+       | picked _ _ _ hs _ => exact hs
        | volObj ha => simp [accessed] at ha
        | volBitField ha => simp [bfAccessed] at ha
        | volVa ha => simp [vaAccessed] at ha

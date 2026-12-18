@@ -86,9 +86,10 @@ def asmCovers (rs : List AsmRegion) (d : Bool) (b : BlockId) (j : Nat) : Bool :=
 
 /-- The memory when a block starts: the bytes of its write-only memory
 outputs are indeterminate (their previous values are dead: GCC drops a
-store to such an object before the block), except those that another of
-its memory operands covers (`"=m"(x)` with `"m"(x)` as an input: GCC
-keeps the input's value), after every operand has been prepared. -/
+store to such an object before the block), except those that a memory input
+or read-write memory output of the block covers (`"=m"(x)` with `"m"(x)`
+as an input: GCC keeps the input's value; two overlapping write-only
+outputs leave the byte dead), after every operand has been prepared. -/
 def asmKill (rs : List AsmRegion) (m : Mem) : Mem :=
   { m with blocks := fun b => (m.blocks b).map fun blk =>
       { blk with contents := fun j =>
@@ -276,7 +277,10 @@ values that cross to the environment (`roots`, shared with it by a
   `const` object undefined, and a block that traps or ends the process
   modifies nothing);
 * `outRW`: a read-write register output is also read first, as an
-  lvalue conversion (`Mem.Load`), and the block receives its value as
+  lvalue conversion (`Mem.Load`, not `Mem.LoadV`: a character-typed
+  operand's never-written byte is not picked but read as indeterminate,
+  as `asm` is GNU's and C17 has no rule for it, and a pick would leave
+  the block's precondition to be judged over each pick), and the block receives its value as
   an ABI value (`ToAbi`: an indeterminate value has none, restriction 2;
   a pointer is its address and exposes its block, TS 6010, as the
   environment receives it);

@@ -212,6 +212,19 @@ theorem ifaceOfC_objs : True := by
   run_tac do expectEq (← rwMainObjs) (some [("y", 4, 4)])
   trivial
 
+/-- The declared foreign functions of `unused-decl.c`'s source: none, since
+`unused` is only declared (`C.usedSyms`). tests/link-image.sh links the
+unit, where `unused` has no address, and the image check passes. -/
+def unusedDeclExt : IO (Option (List String)) := do
+  let src ← IO.FS.readFile "tests/link-image/unused-decl.c"
+  return match VerifiedCC.IR.Lc.LowerTests.parse src with
+    | .ok p => some (CUnit.ifaceOfC [("unused-decl.c", p)]).extNames
+    | .error _ => none
+
+theorem ifaceOfC_extNames_unused : True := by
+  run_tac do expectEq (← unusedDeclExt) (some [])
+  trivial
+
 /-! Milestone 3, lane F: C input through the verified pipeline in the
 driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 
@@ -232,9 +245,12 @@ theorem tag_sanitized : True := by
   run_tac expectEq (CUnit.sanitizeTag "") "u_"
   run_tac expectEq (CUnit.sanitizeTag "a.b c") "a_b_c"
   run_tac expectEq ((CUnit.tagOf "sub/two-unit.c").startsWith "two_unit_") true
-  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c"].map fun f =>
+  -- The stem `__vcc` (or one sanitized to it) with the hash appended does
+  -- not give the reserved prefix: the whole tag is sanitized.
+  run_tac expectEq ((CUnit.tagOf "src/__vcc.c").startsWith "u___vcc_") true
+  run_tac expectEq (["d-x.c", "9x.c", "_y.c", "é.c", "__vcc.c", "?_vcc.c"].map fun f =>
     let t := CUnit.tagOf f
-    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true]
+    VerifiedAsm.Names.isPlain t && (t.front.isAlpha || t.front == '_') && !t.startsWith "__vcc_") [true, true, true, true, true, true]
   run_tac expectEq (["d-x.c", "9x.c"].map fun f =>
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
@@ -288,7 +304,7 @@ theorem for_decl_functions : True := by
   trivial
 
 /-- The foreign functions of the units, with their contracts' arities
-(`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
+(`CUnit.foreignOf`, from `ImageCheck.protosOf`): `putchar` called with one
 argument; `bump`, defined by the other unit, is not foreign. -/
 def foreignUnits : List LeanCFrontend.Ast.Program :=
   ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",
@@ -3391,7 +3407,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm⟩
   let cg : Driver.Codegen := {}
-  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
+  -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
+  return Driver.AstRecord.Source.mk "" "" ik d o "" cg pie pic .empty "" { (default : Driver.UnitRecord.Record) with pie, pic }
 #guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE and PIC levels" | _ => false)
 #guard (match (recSource .pic 2).map Driver.AstRecord.encode with
@@ -3433,6 +3451,34 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
   | _ => false)
+-- The source writer runs the round trip (`Frozen.roundTrip`, #480) on
+-- both programs, each by its own diagnostic: the elaborated program over
+-- the type-tree bound (4096 pointer levels, 4097 nodes) ...
+def deepProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate {} ("int " ++ String.ofList (List.replicate 4096 '*') ++ "p;\nint f(void) { return 7; }\n")
+    "deep.c").toOption.map (·.program)
+def recDeep : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with elaborated := p } }
+#guard (match recDeep.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the elaborated program has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- ... and, the elaborated program within it, the unit over it.
+def recDeepUnit : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with unit := p } }
+#guard (match recDeepUnit.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the unit has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- The writer refuses a unit document other than the unit's canonical
+-- encoding (here another unit's).
+def recOtherDoc : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int g(void) { return 1; }").toOption
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked q).toOption
+  return { s with unitDocument := d }
+#guard (match recOtherDoc.map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit document is not the unit's canonical encoding" | _ => false)
 -- `.nonPic` at level 0 is written too.
 #guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with
   | some (.ok r) => (do
@@ -3565,16 +3611,16 @@ private def ppArgs (args : List String) : Option (Array (Array String)) :=
 #guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-Wp,-std=c99" && !a.contains "-std=gnu17") == some #[true]
 #guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
 #guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
--- The same in a compile's own host preprocessing (`planBuild`: a
--- dependency file, `-save-temps`), with and without a dialect.
+-- The same in a compile's own host preprocessing (`planBuild`: the side
+-- pass of `-save-temps` and `-H`), with and without a dialect.
 private def buildHostArgs (args : List String) : Option (Array (Array String)) :=
   match parse args with
   | .error _ => none
   | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
 -- (the host preprocessing step is the one with `-E`).
-#guard (buildHostArgs ["-c", "-MD", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
+#guard (buildHostArgs ["-c", "-H", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
-#guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
+#guard (buildHostArgs ["-std=c99", "-c", "-save-temps", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
 -- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): a file read whose
 -- identity is that of `threads.h` in a system include directory, in a C99
@@ -3850,3 +3896,80 @@ private def threadsRefusedAt (args : List String) : Option Bool :=
   Driver.AstRecord.profileOf? (Driver.AstRecord.profileJson (VerifiedCC.C.Profile.ofStd e)) == some (VerifiedCC.C.Profile.ofStd e)
 #guard Driver.AstRecord.profileOf? (.obj #[("aliasing", .str "unchecked"), ("restrict", .str "ignored"),
   ("fpContract", .str "off"), ("loops", .str "preserved"), ("overflow", .str "undefined")]) == none
+
+/-! ## The dependency file of compiled C (`Driver/DepFile.lean`, issue #540)
+
+The expected texts are the host gcc 11's, for the same targets and files
+(`gcc -ffreestanding -c -MD -MP -MT 'ta rg$t#:x' -MQ 'q a$r#:\ y%' -MT b`
+of a unit that includes them, in this order). -/
+
+open Driver.DepFile in
+#guard munge "sp ace/h.h" == "sp\\ ace/h.h" && munge "d$r" == "d$$r" && munge "h#sh" == "h\\#sh" &&
+  munge "co:lon%" == "co:lon%" && munge "b\\sl" == "b\\sl" && munge "bs\\ .h" == "bs\\\\\\ .h" &&
+  munge "bs2\\\\ .h" == "bs2\\\\\\\\\\ .h" && munge "tab\th" == "tab\\\th"
+open Driver.DepFile in
+#guard stripDot "./x.c" == "x.c" && stripDot ".//./x.c" == "x.c" && stripDot "../x.c" == "../x.c" && stripDot "/a/./b" == "/a/./b"
+open Driver.DepFile in
+#guard rule (orderTargets #[("ta rg$t#:x", false), ("q a$r#:\\ y%", true), ("b", false)])
+    #["x.c", "sp ace/h.h", "d$r/h.h", "h#sh/h.h", "co:lon/h.h", "b\\sl/h.h", "tab\th.h", "bs\\ .h", "bs2\\\\ .h",
+      "pct%.h", "./sp ace/../d$r/h.h", String.ofList (List.replicate 107 'a') ++ ".h"] true ==
+  "ta rg$t#:x b q\\ a$$r\\#:\\\\\\ y%: x.c sp\\ ace/h.h d$$r/h.h h\\#sh/h.h \\\n" ++
+  " co:lon/h.h b\\sl/h.h tab\\\th.h bs\\\\\\ .h bs2\\\\\\\\\\ .h pct%.h \\\n" ++
+  " sp\\ ace/../d$$r/h.h \\\n" ++
+  " " ++ String.ofList (List.replicate 107 'a') ++ ".h\n" ++
+  "sp\\ ace/h.h:\nd$$r/h.h:\nh\\#sh/h.h:\nco:lon/h.h:\nb\\sl/h.h:\ntab\\\th.h:\nbs\\\\\\ .h:\nbs2\\\\\\\\\\ .h:\n" ++
+  "pct%.h:\nsp\\ ace/../d$$r/h.h:\n" ++ String.ofList (List.replicate 107 'a') ++ ".h:\n"
+-- Targets that do not fit on one line (`-MT T -MT U -MQ T`, 40 letters each).
+open Driver.DepFile in
+#guard let t := String.ofList (List.replicate 40 'T'); let u := String.ofList (List.replicate 40 'U')
+  rule (orderTargets #[(t, false), (u, false), (t, true)]) #["s.c"] false ==
+    t ++ " \\\n " ++ u ++ " \\\n " ++ t ++ ": s.c\n"
+-- GCC's target order: each -MT in the place of the first quoted target,
+-- which moves to the end (observed with gcc 11: `-MQ a -MT b -MQ c -MT d`
+-- writes `b d a c`, `-MT x -MQ p -MQ q` `x q p`, `-MT x -MQ p -MQ q -MQ r`
+-- `x q r p`, `-MT x -MT y -MQ p -MQ q -MQ r` `x y r p q`, `-MT x -MT y -MT z
+-- -MQ p -MQ q` `x y z q p`, `-MT x -MT y -MQ p -MQ q -MQ r -MQ s -MQ t`
+-- `x y r s t p q`); a leading `./` dropped.
+open Driver.DepFile in
+#guard let names (ts : Array (String × Bool)) := (orderTargets ts).toList.map (·.1)
+  names #[("x", false), ("p", true), ("q", true)] == ["x", "q", "p"] &&
+  names #[("x", false), ("p", true), ("q", true), ("r", true)] == ["x", "q", "r", "p"] &&
+  names #[("x", false), ("y", false), ("p", true), ("q", true), ("r", true)] == ["x", "y", "r", "p", "q"] &&
+  names #[("x", false), ("y", false), ("z", false), ("p", true), ("q", true)] == ["x", "y", "z", "q", "p"] &&
+  names #[("p", true), ("q", true), ("x", false)] == ["x", "q", "p"] &&
+  names #[("x", false), ("y", false), ("p", true), ("q", true), ("r", true), ("s", true), ("t", true)] ==
+    ["x", "y", "r", "s", "t", "p", "q"] &&
+  (orderTargets #[("x", false), ("p", true), ("q", true)]).toList.map (·.2) == [false, true, true]
+open Driver.DepFile in
+#guard rule (orderTargets #[("a", true), ("b", false), ("c", true), ("d", false)]) #["s.c"] false == "b d a c: s.c\n" &&
+  rule (orderTargets #[("./t.o", false), ("./u.o", true)]) #["./s.c"] false == "t.o u.o: s.c\n"
+-- The dependencies: the main file, then each read once, in order, as the
+-- rule writes it (h.h and ./h.h one, the main file read again as ./x.c
+-- none), with -MP's rules.
+open Driver.DepFile in
+#guard deps "x.c" #["a.h", "/s/b.h", "a.h", "x.c", "e.bin"] == #["x.c", "a.h", "/s/b.h", "e.bin"] &&
+  deps "x.c" #["h.h", "./h.h", "./x.c"] == #["x.c", "h.h"] &&
+  rule #[("x.o", false)] (deps "x.c" #["h.h", "./h.h"]) true == "x.o: x.c h.h\nh.h:\n"
+-- The wrap threshold, against GCC 11: a target of 68 bytes keeps `s.c` on
+-- its line (column 72), one of 69 wraps before it.
+open Driver.DepFile in
+#guard rule #[("".pushn 'a' 68, false)] #["s.c", "b.h"] false == "".pushn 'a' 68 ++ ": s.c \\\n b.h\n" &&
+  rule #[("".pushn 'a' 69, false)] #["s.c", "b.h"] false == "".pushn 'a' 69 ++ ": \\\n s.c b.h\n" &&
+  -- counted in bytes: 34 two-byte letters are 68 bytes, one more byte 69;
+  -- a first target longer than the line stays on it.
+  rule #[("".pushn 'é' 34, false)] #["s.c"] false == "".pushn 'é' 34 ++ ": s.c\n" &&
+  rule #[("".pushn 'é' 34 ++ "a", false)] #["s.c"] false == "".pushn 'é' 34 ++ "a: \\\n s.c\n" &&
+  rule #[("".pushn 'a' 80, false)] #["s.c"] false == "".pushn 'a' 80 ++ ": \\\n s.c\n"
+-- The host preprocessor is given -M and -MD for -MM and -MMD (system
+-- headers listed too), in -Wp, and -Xpreprocessor as well, read across
+-- them as the preprocessor reads them: an operand spelled -MM (an
+-- -include file, a -MT target, split across -Wp, groups or
+-- -Xpreprocessor words) is left as it is.
+#guard (ok ["-MMD", "-MM", "-MT", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-MD", "-M", "-MT", "-MM"]
+#guard (ok ["-E", "-Wp,-MMD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Wp,-MD,d.d,-include,-MM", "-Wp,-MT", "-Wp,-MM", "-Wp,-M"]
+#guard (ok ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-MM", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "x.c"]).map Driver.cppUser ==
+  some #["-Xpreprocessor", "-MT", "-Xpreprocessor", "-MF", "-Xpreprocessor", "-M", "-Xpreprocessor", "-include",
+    "-Xpreprocessor", "-MM", "-M"]

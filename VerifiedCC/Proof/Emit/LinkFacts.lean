@@ -507,4 +507,42 @@ theorem storeWritable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} 
     obtain ⟨r, hr, h1, h2⟩ := hin
     exact hH r hr y h1 h2 hro
 
+/-- **A function the flat layout finds at an address is placed there**
+(`EntryIface.entry`): its label is at its entry (`FuncLabels`), and the
+layout puts it at its label's address. -/
+theorem findByAddr_entry_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
+    {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement}
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
+    (hFL : FuncLabels (ctxOf os ms al objs L st F pl)) :
+    let E := ctxOf os ms al objs L st F pl
+    ∀ (pc : Int64) (u : Nat) (fn : Mx.Func), Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn) →
+      ∃ un, E.P[u]? = some un ∧ fn ∈ un.funcs ∧ pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := by
+  intro E pc u fn h
+  obtain ⟨un, hu, hf⟩ := mx_mem_funcsOf (List.mem_of_find?_eq_some h)
+  refine ⟨un, hu, hf, ?_⟩
+  have ha : E.FL.symAddr (Cfg.symOfRef u fn.name) = some pc.toBitVec.toNat := by
+    simpa using List.find?_some h
+  have hlab := (hFL u un _ fn hu (getElem?_idxOf hf)).1
+  have hu' : ms[u]? = some un := hu
+  change ((Emit.symName objs (Cfg.symOfRef u fn.name)).bind fun n => (L.addr n).map (·.toBitVec.toNat)) = _ at ha
+  rw [symName_of he hl hu' _ (fun _ o ho => by
+    obtain ⟨o', ho', heo⟩ := objs_get os ms objs he hl u un hu'
+    rw [ho] at ho'; cases ho'; exact func_label_mem heo hf), Option.bind_some] at ha
+  change L.exe.labels.label? _ = _ at hlab
+  rw [L.addr_eq] at hlab
+  change L.addr (symLabel (optsOf os u) fn.name) = _ at hlab
+  rw [hlab, Option.map_some, Option.some.injEq] at ha
+  exact Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq ha.symm)
+
+/-- **The ABI relation's addresses are the image's** (`ExtIntercepted.addr`). -/
+theorem abiAddr_ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) :
+    let E := ctxOf os ms al objs L st F pl
+    ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat := by
+  intro E l pc h
+  change L.exe.labels.label? l = _ at h
+  rw [L.addr_eq] at h
+  show Open.addrNat L l = _
+  simp [Open.addrNat, h]
+
 end VerifiedCC.Proof.Emit

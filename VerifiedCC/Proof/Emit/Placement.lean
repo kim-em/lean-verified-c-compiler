@@ -23,7 +23,7 @@ Two parts.
   function's code contiguously at `E.pl.entry u fi` (`func`), with body
   positions at the offsets above (`body`); the executable is well formed
   (`ExeGood`); every instruction of our code meets `InstrAt` and lies
-  outside the foreign code and the foreign functions' addresses (`plain`).
+  in our code and outside the foreign code (`plain`).
   From `Placed`, the code of instruction `k` of block `l` is placed and
   runnable at `E.pl.body … l k` under any boundary whose innermost call
   in returns to foreign code (`placed_instr`). That the link gives a
@@ -192,19 +192,16 @@ theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Optio
 /-- **A placement of the emitted code** in the open image. -/
 structure Placed (E : ECtx) : Prop where
   good : ExeGood E.I.base
-  /-- The open process has no volatile access (milestone 4). -/
-  noVol : NoVol E.I
   /-- Each function's code at its entry index. -/
   func : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
     PlacedAt E.I.base (E.pl.entry u fi) (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))
-  /-- Each instruction of it is runnable and not intercepted: inside
-  the code, executable, not at a foreign function's address and not in
-  foreign code. -/
+  /-- Each instruction of it is runnable, in our code and not in foreign
+  code. -/
   plain : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
     ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))[m]? = some c →
       ∀ i, c.directive = .instr i →
       InstrAt E.I.base (E.pl.entry u fi + m) i ∧
-      (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
+      Open.OurCode E.I (E.I.base.exe.addrOf (E.pl.entry u fi + m)) ∧
       ¬ Open.InRanges E.I.foreignCode (E.I.base.exe.addrOf (E.pl.entry u fi + m)).toBitVec.toNat
   /-- Every directive of a function's code is an instruction or of size
   zero (labels). -/
@@ -233,7 +230,7 @@ structure Placed (E : ECtx) : Prop where
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=
-  ∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet I ra
+  ∀ sv ra ctl', ctl = .env sv ra :: ctl' → Open.ForeignRet I ra
 
 /-- An instruction of ours outside the foreign code is not at a return
 address of the environment (`Open.ForeignRet`): that lies in the foreign
@@ -243,7 +240,7 @@ theorem instr_ne_foreignRet {I : Open.Image} {k : Nat} {i : _} {ra : BitVec 64} 
     (hfor : ¬ Open.InRanges I.foreignCode (I.base.exe.addrOf k).toBitVec.toNat) (hra : Open.ForeignRet I ra)
     (heq : (I.base.exe.addrOf k).toBitVec = ra) : False := by
   subst heq
-  rcases hra.1 with h | ⟨-, hc, -⟩
+  rcases hra with ⟨h, -⟩ | ⟨⟨-, hc, -⟩, -⟩
   · exact hfor h
   · obtain ⟨c, -, -, hsz, hlo, hhi⟩ := hat.at_
     exact hc ⟨hlo, by omega⟩
@@ -305,10 +302,9 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
       have hidx : E.pl.entry u fi + (instrOff (E.opts u) (E.fns u) fi f (E.al f) l b k + m) = E.pl.body u fi l k + m := by
         rw [hP.body u un fi f l b k hu hf hb]; omega
       rw [hidx] at hat hext hfor
-      refine ⟨i, hdc, hat, ?_, hP.noVol⟩
-      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
-      · exact hext g sig hg ha
-      · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
+      refine ⟨i, hdc, hat, hext, ?_⟩
+      rintro ⟨sv, ra, ctl', rfl, hra⟩
+      exact instr_ne_foreignRet hat hfor (henv sv ra ctl' rfl) hra
     · exact absurd hz' hz
 
 end VerifiedCC.Proof.Emit

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.AddrTaken
 import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
@@ -555,14 +556,16 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10; for
 placement, see `Mem.Consistent`, `Proof.CStep.alloc_consistent` and
 `Step.blockUB`, issue #309; for each block's kind, volatile bytes and
-alignment, see `localKind`, `volRanges` and `localAlign`). -/
+alignment, see `localKind`, `volRanges` and `localAlign`; an object in
+C17 6.3.2.1p2's case is `register`-like, `regLikeIn`, which gives the
+condition, `Block.regLike`). -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
-      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 pl) →
-      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2)
-        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 xs a' m' bs →
-      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 pl) →
+      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2)
+        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 xs a' m' bs →
+      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2 :: bs)
 
 /-- A jump enters the frames `fs` (outermost first) on top of `k`, the
 continuation of the construct it jumps into: every block on the way in
@@ -614,7 +617,10 @@ def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
 them (C11 6.9.1p10: each parameter is an automatic object, assigned the
 value of its argument on entry, `entryVal`; the assignment initialises
 it, so a `const` parameter, read-only afterwards, `localKind`, is
-assigned too; a `volatile` one's bytes are volatile, `volRanges`). -/
+assigned too; a `volatile` one's bytes are volatile, `volRanges`; a
+parameter is never `register`-like, `regLikeIn`: its argument
+initialises it on entry, even where the argument's representation
+carries indeterminate bytes). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →
@@ -1113,7 +1119,8 @@ section 4): the arguments `args` of a call by the environment at address
 where no function may be called (`CallInTarget` fails: the middle of a
 function, or a definition the environment cannot call, such as a static
 function it never saw), no signature gives the shapes, so any arguments
-fit: the call in is a violation whatever it carries (`EnvViolation`). At a
+fit: the call in is a violation whatever arguments it carries, if its
+operations are admissible (`EnvViolation`). At a
 covered definition (`DefCovered`), there is one value per parameter its
 body binds, of the shape of the type the caller passes (`tyShape` of
 `Param.incoming`), which an argument the environment did not pass
@@ -1154,10 +1161,16 @@ it, an ill-formed value, no such function to call). A call in's target
 and shapes are judged in the memory after its operations, whose reads
 may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
 memory before them. No such function
-includes a call in at a non-exported entry, the address of a function
-the environment cannot call (a static one it never saw), with any
-arguments: a call-in at a non-exported entry; removed by C2 via
-AbiMatch (docs/design/ABI-MATCH.md, *Open for PR C*). A call in to a
+includes a call in, with any arguments, at an address where no function
+may be called (`CallInTarget` fails): the middle of a function, or a
+function the environment cannot call (a static one it never saw). That
+call in is the environment's violation by design (the coordinator's
+ruling on decision 50's PR C2, docs/design/ABI-MATCH.md, *Open for PR
+C*). Since every argument shape fits there (`CallInShape`), every such
+call in whose operations are admissible (`Mem.EnvBadOps` or
+`Mem.EnvOps`) is the violation; a machine call there is matched by
+`callIn fa [] ops`, for one (issue #518). A read that disagrees with
+memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
 violation unless a read in it disagrees with memory before any
@@ -1257,8 +1270,8 @@ with the address accessed, revealed (`Mem.Reveal`: the address is in the
 trace; the object is not exposed by it), and the value as an ABI value.
 
 * `load`: the lvalue conversion of a volatile lvalue loads as `Red.load`
-  does (`Mem.Load`: the value stored, with its provenance; the bytes do
-  not change; dead, out of bounds, misaligned or empty provenance is
+  does (`Mem.LoadV`: the value stored, with its provenance; the bytes do
+  not change, but for a character read's pick, `Mem.LoadChar`; dead, out of bounds, misaligned or empty provenance is
   undefined, `Step.volUB`; so is an unsettled side effect on the object
   in the designator's evaluation, `WriteClash`, C17 6.5p2), and the event
   has the value as an ABI value
@@ -1281,7 +1294,7 @@ Compound assignment and `++`/`--` of a volatile lvalue make two events,
 a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
-      accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
+      accessOf L.target e.ty = some (c, al) → m.LoadV c al p b off m₁ v →
       ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
@@ -1736,12 +1749,13 @@ inductive Step : State → Option Event → State → Prop
   | vol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → Plug e r r' e' → VolStep L r m ev r' m' →
       Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (the cases of
-  `VolStep`), as is one with no step once more addresses are revealed
-  (`Mem.RevealMore`: in the executions with that placement, as
-  `RedUB.placed` has it for the access's ordinary counterpart, so a
+  `VolStep`), as is one with no step once more addresses are revealed,
+  or the byte it reads as a character is picked (`RevealPick`: in the
+  executions with that placement or byte, as `RedUB.placed` and
+  `RedUB.picked` have it for the access's ordinary counterpart, so a
   volatile `_Bool` read of a pointer fragment whose address makes the
   byte 2 is undefined). -/
-  | volUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → VolRedex L.target r → Mem.RevealMore m m₁ →
+  | volUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → VolRedex L.target r → RevealPick L.target r m m₁ →
       (¬ ∃ ev r'' m', VolStep L r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
   -- Atomics (docs/C-SEMANTICS.md, *Atomics*; `VerifiedCCSpec/C/Atomic.lean`).
   /-- An atomic operation (`AtomicStep`), at any evaluable position. With
@@ -2265,12 +2279,13 @@ inductive Step : State → Option Event → State → Prop
   | volRMWReadConflictUB {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e →
       Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.prog a.unit) r m evs r' m' → ExprConflict eR →
       Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)
-  /-- One with no step, also once more addresses are revealed
-  (`Mem.RevealMore`, as `Step.volUB`), is undefined, after the read's
+  /-- One with no step, also once more addresses are revealed or the
+  byte it reads as a character is picked (`RevealPick`, as
+  `Step.volUB`), is undefined, after the read's
   event if the read can be made (`VolRMWReadEvs`: the undefined part
   comes after it, as in `v += INT_MAX` with `v` holding 1). As for the
   other redexes, not once a conflict is there (`exprConflictUB`). -/
-  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
+  | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → RevealPick L.target r m m₁ →
       VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →
       Step (.expr e c k a stk m) none (.emit evs .wrong)
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*).

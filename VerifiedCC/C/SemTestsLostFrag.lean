@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.IR.Instr.LoadV
 
 /-!
 # Regression tests of the C semantics: a copied pointer byte whose pointee dies
@@ -232,7 +233,8 @@ theorem lost_frag_before :
   have hd : Mem.Decode lfMem0 (.int 1 false) [.frag (.blk 2 0) 0] lfMem (.int 0x34) :=
     .int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk0, rfl, rfl⟩
       (.blk (blk := localBlk0) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
-  refine ⟨⟨_, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+  refine ⟨⟨_, .load rfl rfl (.ofLoadSet (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd) rfl
+      (by first | decide | simp_all | simp [*]))
     (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -240,6 +242,13 @@ theorem lost_frag_before :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rotate_left
+    · exfalso
+      obtain ⟨hr, -, -⟩ := hl
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      simp [lfMem0] at hbk; subst hbk
+      first | (revert hu; decide) | simp_all | (simp [*] at hu)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     simp [lfMem0] at hb; subst hb
@@ -296,13 +305,20 @@ theorem lost_frag_live :
   have hl : Mem.Load lfCopied (.int 1 false) 1 (.blk 1 0) 1 0
       (lfCopied.update 2 { localBlk with exposed := true }) (.int 0x34) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd
-  refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl (.ofLoad hl (by simp)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rotate_left
+    · exfalso
+      obtain ⟨hr, -, -⟩ := hl
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      simp [lfCopied, lfMem, lfMem0, Mem.update] at hbk; subst hbk
+      first | (revert hu; decide) | simp_all | (simp [*] at hu)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     simp [lfCopied, lfMem, lfMem0, Mem.update] at hb; subst hb
@@ -351,7 +367,8 @@ theorem lost_frag_dead :
   have hd : Mem.Decode lfDead (.int 1 false) [.frag (.blk 2 0) 0] lfDead .undef := by
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
-  refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+  refine ⟨⟨_, _, .load rfl rfl (.ofLoadSet (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd) rfl
+      (by first | decide | simp_all | simp [*]))
     (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -359,6 +376,13 @@ theorem lost_frag_dead :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rotate_left
+    · exfalso
+      obtain ⟨hr, -, -⟩ := hl
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      cases hbk
+      first | (revert hu; decide) | simp_all | (simp [*] at hu)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     cases hb
@@ -502,7 +526,8 @@ theorem own_bytes_dead (fe : Bool) :
   have hd : Mem.Decode ownDead (.int 1 false) [.frag (.blk 2 0) 0] ownDead .undef := by
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
-  refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+  refine ⟨⟨_, _, .load rfl rfl (.ofLoadSet (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd) rfl
+      (by first | decide | simp_all | simp [*]))
     (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
@@ -510,6 +535,13 @@ theorem own_bytes_dead (fe : Bool) :
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+    rotate_left
+    · exfalso
+      obtain ⟨hr, -, -⟩ := hl
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      cases hbk
+      first | (revert hu; decide) | simp_all | (simp [*] at hu)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     cases hb
@@ -568,7 +600,8 @@ theorem own_copy_dead :
       exact ⟨rfl, rfl⟩
     | _ => first | contradiction | simp_all
   · simp [ownCopied, ownDead, lfMem0, Mem.free, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]
-  · exact ⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+  · exact ⟨_, _, .load rfl rfl (.ofLoadSet (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd) rfl
+      (by first | decide | simp_all | simp [*]))
       (noClash _ _ (by simp))⟩
   · intro r m' h
     cases h with
@@ -576,6 +609,13 @@ theorem own_copy_dead :
     | load _ hc hl _ =>
       simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
       obtain ⟨rfl, rfl⟩ := hc
+      rcases hl.load_or_pick with hl | ⟨blk, _, hbk, hu, hl⟩
+      rotate_left
+      · exfalso
+        obtain ⟨hr, -, -⟩ := hl
+        obtain ⟨rfl, rfl⟩ := resolve_blk hr
+        cases hbk
+        first | (revert hu; decide) | simp_all | (simp [*] at hu)
       obtain ⟨hr, hb, hd'⟩ := hl
       obtain ⟨rfl, rfl⟩ := resolve_blk hr
       cases hb
@@ -662,13 +702,14 @@ theorem wide_dead :
       hblk (by
         show Mem.Decode wideDead (.int 4 false) (Mem.getBytes uBlk 0 4) _ _
         rw [hbytes]; exact hd)
-  refine ⟨⟨_, _, .load (c := .int 4 false) (al := 4) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  refine ⟨⟨_, _, .load (c := .int 4 false) (al := 4) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, uintQT, uL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb
@@ -737,13 +778,14 @@ theorem bool_dead :
     .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_one _ _)) hblk (by
         show Mem.Decode boolDead .bool (Mem.getBytes flagBlk 0 1) _ _
         rw [hbytes]; exact hd)
-  refine ⟨⟨_, _, .load (c := .bool) (al := 1) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  refine ⟨⟨_, _, .load (c := .bool) (al := 1) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, boolQT, flagL] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb
@@ -816,13 +858,14 @@ theorem float_dead :
       hblk (by
         show Mem.Decode wideDead (.flt .f32) (Mem.getBytes uBlk 0 4) _ _
         rw [hbytes]; exact hd)
-  refine ⟨⟨_, _, .load (c := .flt .f32) (al := 4) rfl rfl hl (noClash _ _ (by simp))⟩, ?_⟩
+  refine ⟨⟨_, _, .load (c := .flt .f32) (al := 4) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hc hl _ =>
     simp [accessOf, chunkOf, alignOf, fltQT, fL, fltFmt] at hc
     obtain ⟨rfl, rfl⟩ := hc
+    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
     obtain ⟨hr, hb, hd'⟩ := hl
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb

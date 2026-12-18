@@ -106,6 +106,10 @@ structure TlsInstance (L : Linked) (m₀ : Mem) (b : BlockId) (t : Nat) (blk : B
   alive : blk.alive = true
   born : blk.born = t
   died : blk.died = none
+  /-- Not `register`-like: a thread-local object has thread storage
+  duration, and C17 6.3.2.1p2's `register` case covers only automatic
+  storage (`InitMem.notRegLike` for the main thread's instances). -/
+  regLike : blk.regLike = false
 
 /-- **A fresh instance's block** of the thread-local object `s` that a
 unit defines, for a thread started at logical time `t`: as its startup

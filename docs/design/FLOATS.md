@@ -51,11 +51,11 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
 | F10 | Signed zeros | exact, as in IEEE 754. No folding or rewrite may change the sign of a zero |
 | F11 | Memory | a new chunk, `Chunk.flt f` with `f` a format (`.f32` or `.f64`). Its bytes are the little-endian bit pattern, so they are the same bytes as an unsigned integer of its width |
-| F12 | ABI events | a new `AbiVal.sse w v` constructor, so events carry the register class. The lifting reads SSE arguments from `%xmm0`–`%xmm7` and SSE results from `%xmm0` |
-| F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). The trusted lifting has its own small rule, and the two are proved to agree. The complex slice extends both |
+| F12 | ABI events | a new `AbiVal.sse w v` constructor, so C events carry the register class, which the source's types give; the machine label has none, and the relation reads each value where a value of its class goes. SSE arguments are read from `%xmm0`–`%xmm7`, or, once those are used up, from their stack slots (section 8), and SSE results from `%xmm0` (by the lifting when this was written; since decision 50's PR C2c by the boundary relation, `Abi.AbiMatch`, where the classifier places them; for a call in, the stack slots are read inside the inbound window below `top`) |
+| F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the trusted boundary rules do; the intake, emission and the checked link still count six in total, section 8); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected (no `%al` handling yet). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the intake, emission and the checked link still count six in total, section 8; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -398,9 +398,11 @@ not be enough if the macro told source code otherwise. So:
   dependency-only modes): the host's `stdc-predef.h`
   would derive `__STDC_IEC_559__` again from an overridden
   `__GCC_IEC_559`, and the passes would diverge. The same host pass
-  writes the dependency file and the `.i` of `-save-temps` beside a
-  compilation, so these follow the compiled program's branches too
-  (`tests/run.sh`, *the profile's feature macros*). Checked with the
+  writes the `.i` of `-save-temps` beside a compilation, so for these
+  macros it follows the compiled program's branches too; the dependency
+  file is written from the frontend's own preprocessing (issue #540), so
+  it follows them whatever the host pass does (`tests/run.sh`, *the
+  profile's feature macros*). Checked with the
   host GCC 11.5: with these, `gcc -E -dM` defines neither
   `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
   modes (`stdc-predef.h` derives them from `__GCC_IEC_559` and
@@ -688,14 +690,21 @@ a `float` of the same width travel in different registers.
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
-`CallLayout.al` only when `sig.variadic` is true, and the core sets no
-`%al` today. So `Slice`'s existing rejection of unprototyped function
-types ("the slice needs prototypes") is kept for every function
-type, float-free ones and K&R definitions included. Admitting unprototyped calls belongs with the varargs slice, which
-handles `%al` (by setting it from the SSE count of the actual arguments,
-an exact and therefore valid upper bound).
+`CallLayout.al` only when `sig.variadic` is true. The core clears `%al`
+before every call (`xor %eax, %eax`, decision 50's PR C2b), which is a
+valid bound only for a call that passes no vector argument. So
+`Slice`'s existing rejection of unprototyped function types ("the
+slice needs prototypes") is kept for every function type, float-free
+ones and K&R definitions included. Admitting unprototyped calls belongs
+with the varargs slice, whose pending work is computing `%al` from the
+SSE count of the actual arguments, an exact and therefore valid upper
+bound.
 
-**The lifting** (`Target/X64/Open.lean`, trusted):
+**The lifting** (`Target/X64/Open.lean`, trusted), as planned and built
+by floats PR 2. Decision 50's PR C2c removed it again: the target has no
+signatures (`argVals`, `retVal`, `AbiSlot`, `AbiSig.fitsRegs`, `extOf`
+and `Boundary.arity` are gone), and `Abi.AbiMatch` places SSE values
+where the classifier does (docs/design/ABI-MATCH.md):
 - `argVals` takes a list of slots, `AbiSlot := int w | sse w`, instead
   of widths. INTEGER slots are read from `%rdi … %r9` in order, and SSE
   slots from `%xmm0 … %xmm7` in order, as `.sse w ((zmm i).setWidth w)`;
@@ -758,7 +767,9 @@ These are new cases plus one changed parameter type, so the
 statement-deps goldens change. The commit is marked TRUSTED and explains
 this.
 
-**Status (floats PR 2, the ABI at the target).** Landed:
+**Status (floats PR 2, the ABI at the target).** Landed (and, but for
+`AbiVal.sse` and the TRUST.md premises, removed from the target by
+decision 50's PR C2c, above):
 - `AbiVal.sse`, `AbiSlot`, `argVals`/`retVal` over the `%xmm` registers,
   `AbiSig.fitsRegs` in `extOf`, both boundary steps and `Boundary`
   (the intake's `bounds.params`, emission's `callArgsOk` and
@@ -766,7 +777,9 @@ this.
   `LinkError.arity` still bound the total count by six);
 - `abiSlot` for the interface;
 - the TRUST.md premises of section 3;
-- `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`).
+- `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`,
+  deleted in decision 50's PR C2c, when the boundary relation took the
+  classifier into the trusted base).
 
 **Status (floats PR 2b, the ABI on the C side).** Landed: `ToAbi.f32`,
 `ToAbi.f64`, `OfAbi.f32`, `OfAbi.f64` and `ToAbiRet.missingFlt`, so a
@@ -825,14 +838,17 @@ The design:
   direct induction. So the classifier stays out of the trusted base.
 - **`__int128` is outside this ABI slice** (F16). Under SysV,
   `__int128 f(__int128 x, double y)` passes `x` in two INTEGER registers
-  and returns in `%rax:%rdx` (low half in `%rax`), so the one-piece rule
+  and returns in `%rdx:%rax` (low half in `%rax`), so the one-piece rule
   and the agreement lemma above are false for it. The intake rejects
   any parameter or result of a function type whose type is wider than
   eight bytes (`[floats.abi-width]`; today this means `__int128` and
   `unsigned __int128`, whatever lane A admits for them as values).
-  Supporting them means counting INTEGER eightbytes in `AbiSlot` (a
+  Supporting them meant counting INTEGER eightbytes in `AbiSlot` (a
   two-piece slot) and in `fitsRegs`, which belongs with the aggregate
-  ABI slice, where multi-piece arguments arrive anyway.
+  ABI slice, where multi-piece arguments arrive anyway. Since decision
+  50's PR C2c the boundary relation already places a 16-byte INTEGER
+  value as the classifier does (`Abi.AbiMatch`), so what remains is the
+  intake's and the emitter's.
 - **Complex reuse.** The complex slice adds `complexFloat`/
   `complexDouble` to the adapter, and to the lifting's rule (one SSE
   slot of 64 bits holding both parts, or two slots of 64 bits), then
@@ -1465,7 +1481,8 @@ New trusted content, each item in a TRUSTED commit with its reason:
   memory operands and modifiers, in the repin commit (section 1);
 - `Target/X64/Open.lean`: `AbiSlot`, the SSE argument and result registers,
   and the per-bank `AbiSig.fitsRegs` in `extOf`, `extCall`, `callIn`
-  and `Boundary` (section 8);
+  and `Boundary` (section 8; since decision 50's PR C2c, `Abi.AbiMatch`'s
+  SSE cases instead);
 - `C/Value.lean`, `C/Mem.lean`, `C/Expr.lean`, `C/Step.lean`: `Val.f32`/
   `f64`, `Chunk.flt`, the float rules of section 4, the conversions of
   section 5 and the undefined case of F8, each citing its clause;
@@ -1519,8 +1536,8 @@ excludes.
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission use one arity predicate (pending: intake and emission still count six) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
-| the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed) | `X86Asm.Call.Properties` |
+| intake, interface, boundary and emission use one arity predicate (pending: intake and emission still count six; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | one per-bank predicate shared by `Bounds` and emission's `callArgsOk`/`unitChecks` (planned as `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures); `Emit.total` re-proved from the per-bank premise (section 8) |
+| the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
 | totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, pending; single-eightbyte signatures, prototypes, no `__int128` conversions) and the proposed `[floats.fenv]`; `select` and `emit` total on every unit that passes them | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |

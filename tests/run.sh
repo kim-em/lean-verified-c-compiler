@@ -19,7 +19,7 @@ area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
@@ -28,7 +28,7 @@ area_list=(
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
@@ -324,9 +324,10 @@ else fail "code model: the -no-pie fallback for &environ: $(head -3 "$out/fakepi
 #     -fsyntax-only with a code-model flag (no probe is needed).
 printf 'int main(void) {\n#ifdef __PIE__\n  return 3;\n#else\n  return 4;\n#endif\n}\n' > "$out/fakepie/pm.c"
 fp() { PATH="$out/fakepie:$PATH" FAKE_PIE=$1 "${@:2}"; }
-#     Under a PIE compile default the host preprocessing step (-MD)
-#     follows it too: the program and its dependency file take the PIE
-#     branch, with and without -MD (#187's twenty-eighth review).
+#     Under a PIE compile default the dependency file (-MD, written from
+#     the frontend's own preprocessing, issue #540) follows it too: the
+#     program and its dependency file take the PIE branch, with and
+#     without -MD (#187's twenty-eighth review).
 mkdir -p "$out/fakepie/pd"
 printf '#if __PIE__ == 2\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pd/pd.c"
 printf '#define V 2\n' > "$out/fakepie/pd/two.h"; printf '#define V 7\n' > "$out/fakepie/pd/none.h"
@@ -527,8 +528,9 @@ if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c"
    && [ "$(cat "$out/fakepie/probes.log")" = level ]; then
   pass "code model: -fPIC (a compile, --c-unit, --emit-c-unit) and the record-only check probe no compile default; a bare compile probes once"
 else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' 2>/dev/null < "$out/fakepie/probes.log")"; fi
-# The host preprocessing pass (-MD) follows the last code-model flag
-# and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
+# The dependency file (-MD) follows the last code-model flag and the
+# user's -U, as the frontend's preprocessing does (it is written from
+# that preprocessing, issue #540): -fPIE -fpic is PIC level 1,
 # and -fPIC -U__PIC__ leaves __PIC__ undefined and __pic__ 2 (still PIC,
 # no PIE macro: any other combination is an #error), in either order (the
 # macros are seeded before every -U, wherever it is); the dependency file
@@ -1824,14 +1826,23 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
 #     A rebuild of C with -MD over its earlier outputs (with a recorded
 #     archive member) asks gcc for no plan and no -M read either (#378's
-#     eighth review: no pre-pass comes back for rebuilds).
+#     eighth review: no pre-pass comes back for rebuilds), and gcc
+#     preprocesses nothing for the dependency file (issue #540: the
+#     compilation writes it).
 rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
+# The earlier .d is replaced by a stale one first, so the rule checked is
+# the rebuild's.
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
+  && printf 'stale:\n' > "$sl/cnt/mdapp.d" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
-[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
-  && grep -F -- " -MD " "$sl/cnt/log" | has -F "mm.c" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+# A gcc run that preprocesses the source (-E, with mm.c by any path) or
+# writes a dependency file (-MD).
+mmpp=$(awk '{ e = 0; m = 0; d = 0; for (i = 1; i <= NF; i++) { if ($i == "-E") e = 1; if ($i ~ /(^|\/)mm\.c$/) m = 1; if ($i == "-MD") d = 1 }
+             if ((e && m) || d) { print; exit } }' "$sl/cnt/log")
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && ! grep -q '^stale:' "$sl/cnt/mdapp.d" \
+  && [ "$(calls libfoo.a)" -ge 1 ] && [ -z "$mmpp" ] && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
-  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
+  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times, preprocessed by: ${mmpp:-none}: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
 #     wrote its output is judged by the output's stamp: a linker query
 #     with an earlier output there is no output of this link.
@@ -2529,7 +2540,9 @@ else pass "driver: semantics-changing flag rejected"; fi
 "$cc" -c - <<<"" >/dev/null 2>&1 && fail "driver: -c - without -x must fail" || pass "driver: -c - without -x rejected"
 printf '#include "h.h"\nint x = FOO;\n' > "$out/p.c"; printf '#define FOO 41\n' > "$out/h.h"
 "$cc" -E -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E via the external preprocessor" || fail "driver: -E"
-"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +[^ ]*h\.h *$" && pass "driver: -MM emits a make rule" || fail "driver: -MM"
+# -MM lists system headers too (read as -M: the host's implicit
+# <stdc-predef.h> after p.c), a deliberate departure from GCC.
+"$cc" -MM -I"$out" "$out/p.c" | tr -d '\\\n' | has -E "^p\.o: *[^ ]*p\.c +([^ ]* +)*[^ ]*/stdc-predef\.h +([^ ]* +)*[^ ]*h\.h *$" && pass "driver: -MM emits a make rule, system headers listed" || fail "driver: -MM"
 "$cc" -MM -MF"$out/dep.d" -I"$out" "$out/p.c" && grep -q "h.h" "$out/dep.d" && pass "driver: joined -MF" || fail "driver: joined -MF"
 # Mode precedence: -E wins over -c whatever the order.
 "$cc" -E -c -I"$out" "$out/p.c" | has "int x = 41;" && pass "driver: -E takes precedence over -c" || fail "driver: mode precedence"
@@ -2586,9 +2599,19 @@ cp "$out/k.S" "$out/alias.S"
 #     (tests/driver/flags.sh), the assembler and linker tables against the
 #     host tools (tests/driver/tooltables.sh), the configure-time compiler detection of
 #     Autoconf, CMake and Meson (tests/driver/probes.sh), and the AST records of
-#     -fvcc-ast-record= with their check (tests/driver/ast-record.sh, docs/LVCC-COMPILE.md).
-for t in flags tooltables probes ast-record; do
-  "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+#     -fvcc-ast-record= with their check (tests/driver/ast-record.sh, docs/LVCC-COMPILE.md),
+#     and the frozen-AST compile, --compile-frozen (tests/driver/frozen-ast.sh, with
+#     the fixture tool vcc-frozen-fixture).
+fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
+for t in flags tooltables probes ast-record frozen-ast; do
+  if [ "$t" = frozen-ast ]; then
+    # Not a default target (lakefile.toml): built here, for this test only.
+    if ! (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) || [ ! -x "$fixture_tool" ]; then
+      fail "tests/driver/frozen-ast.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
+    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+  else
+    "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+  fi
   grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
   passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/driver-$t.log")))
@@ -2925,20 +2948,22 @@ if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(wc 
 else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
-# 6.10.8.3): a program selects its fallbacks; the host preprocessing pass
-# that writes the dependency file and the .i sees the same macros
-# (profileCppArgs), so the dependency file names the header that is
-# compiled. A missing or wrong macro is a preprocessing error in either
+# 6.10.8.3): a program selects its fallbacks; the host side pass that
+# writes the .i of -save-temps sees the same macros (profileCppArgs), and
+# the dependency file, written from the frontend's own preprocessing
+# (issue #540), names the header that is compiled. A missing or wrong macro is a preprocessing error in either
 # pass. A user's -D or -U of one of them is refused (profileMacroNames).
 mkdir -p "$out/prof"
 printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
 { printf '#ifdef __STDC_IEC_559__\n#include "iec.h"\n#else\n#include "noiec.h"\n#endif\n'
+  printf '#if !defined __GCC_IEC_559 || !defined __GCC_IEC_559_COMPLEX\n#error missing __GCC_IEC_559\n#endif\n'
+  printf '#if defined __STDC_IEC_559_COMPLEX__\n#error __STDC_IEC_559_COMPLEX__\n#endif\n'
   printf '#if __GCC_IEC_559 != 0 || __GCC_IEC_559_COMPLEX != 0\n#error __GCC_IEC_559\n#endif\n'
   for x in __STDC_NO_VLA__ __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__; do
-    printf '#ifndef %s\n#error missing %s\n#endif\n' "$x" "$x"; done
+    printf '#if !defined %s || %s != 1\n#error %s is not 1\n#endif\n' "$x" "$x" "$x"; done
   printf 'int main(void) { return noiec; }\n'; } > "$out/prof/m.c"
 if (cd "$out/prof" && "$cc" -MMD -save-temps -c m.c -o m.o 2>"$out/s1.err") \
-   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "noiec" "$out/prof/m.i"; then
+   && grep -q "noiec.h" "$out/prof/m.d" && ! grep -q "[^o]iec.h" "$out/prof/m.d" && grep -q "int noiec = 0" "$out/prof/m.i" && ! grep -q "int iec = 1" "$out/prof/m.i"; then
   pass "intake: the profile's feature macros select the fallbacks, and the dependency file and .i follow them"
 else fail "intake: profile macros: $(head -3 "$out/s1.err") $(cat "$out/prof/m.d" 2>/dev/null)"; fi
 for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_VLA__=0"; do
@@ -3628,7 +3653,8 @@ if [ -n "$thr_hdr" ]; then
     pass "edition: <threads.h> accepted, its thrd_t used, under -std=c11, -std=gnu17 and the default"
   else fail "edition: <threads.h> outside a C99 unit: $(head -3 "$out/thr.err")"; fi
   # The host's -E (the header's line markers in its text), -M (the rule
-  # of thr.o lists the header) and -MM (it lists thr.c, not the header),
+  # of thr.o lists the header) and -MM (read as -M, so it lists thr.c and
+  # the header too: lean-cc's -MM lists system headers, docs/DRIVER.md),
   # the rules' prerequisites decoded (`thr_deps`: continuation lines
   # joined, the target dropped, split at unescaped spaces, `\ `, `\#`
   # and `$$` decoded).
@@ -3638,11 +3664,11 @@ if [ -n "$thr_hdr" ]; then
      && thr_cc -std=c99 -M "$out/thr.c" > "$out/thr.d" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.d" \
      && thr_deps "$out/thr.d" "$out/thr.dl" && grep -qxF "$thr_hdr" "$out/thr.dl" \
      && thr_cc -std=c99 -MM "$out/thr.c" > "$out/thr.dd" 2>>"$out/thr.err" && grep -q '^thr\.o:' "$out/thr.dd" \
-     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && ! grep -qxF "$thr_hdr" "$out/thr.ddl"; then
-    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed, the system header omitted)"
+     && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && grep -qxF "$thr_hdr" "$out/thr.ddl"; then
+    pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed by both)"
   else fail "edition: -E, -M or -MM with <threads.h>: $(head -3 "$out/thr.err")"; fi
-  # With the host's side pass (-MD): refused, no object or dependency
-  # file published.
+  # With a dependency file (-MD): the intake's refusal publishes neither
+  # the object nor the dependency file.
   mkdir -p "$out/thr-md"; cp "$out/thr.c" "$out/thr-md/m.c"
   if ! thr_cc -std=c99 -c -MD "$out/thr-md/m.c" -o "$out/thr-md/m.o" 2>"$out/thr.err" && thr_has "$out/thr-md/m.c" "$out/thr.err" \
      && [ ! -e "$out/thr-md/m.o" ] && [ ! -e "$out/thr-md/m.d" ]; then
@@ -3856,9 +3882,9 @@ for pa in "-pthread" "-pthread -U_REENTRANT" "-U_REENTRANT -pthread" "-pthread -
       || fail "intake: C with '$pa': exit $lrc, gcc's $grc"
   else fail "intake: C with '$pa' does not build: $(head -3 "$out/s1.err")"; fi
 done
-# Where the driver host-preprocesses C (a dependency file, -save-temps),
-# the frontend still checks the C source itself: a rejected program is
-# reported as such, and no dependency file is published.
+# With a dependency file, the frontend still checks the C source: a
+# rejected program is reported as such, and no dependency file is
+# published.
 mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
@@ -4106,6 +4132,53 @@ mkdir -p "$out/sc-dir"; wc_rc=0; rm -f "$out/al.args"
 ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/sc-dir" PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
 if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLCHECK that is a directory is refused"
 else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
+# The nightly long job runs in ci.yml's container, set up by the same step
+# (issue #573, docs/TOOLCHAIN.md). The lines from runs-on: through the
+# setup step are one block between two marker comments in each file. The
+# check's contract: the two marked blocks (the bytes between the markers)
+# are the same bytes, and it fails if they differ (or if a file does not
+# have exactly one pair of markers).
+cat > "$out/same-setup.py" <<'PY'
+import sys
+B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+E = b"    # <<< The pinned container (end)."
+def block(path):
+    lines = open(path, "rb").read().split(b"\n")
+    b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
+    e = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == E]
+    if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
+        print("%s: no single pair of markers" % path.rsplit("/", 1)[-1]); sys.exit(1)
+    return lines[b[0] + 1:e[0]]
+if block(sys.argv[1]) != block(sys.argv[2]):
+    print("the marked blocks differ"); sys.exit(1)
+PY
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the pinned-container blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the pinned-container blocks (exit $wf_rc): $wf_out"; fi
+# The check fails when nightly.yml's block differs (a changed line, an
+# added line, one line's CRLF ending) or loses a marker, and passes after the same edit to both
+# (a comment, CRLF line endings).
+wf_mut() { # both-edit nightly-edit (sed scripts)
+  sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
+  sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
+  cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml" && { echo "the edit changed nothing"; return 2; }
+  python3 -I "$out/same-setup.py" "$out/ci-edited.yml" "$out/nightly-edited.yml"
+}
+open='^    # >>> The pinned container'; close='^    # <<< The pinned container'
+for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
+         "the marked blocks differ||/$close/i\\          # an added last line" \
+         "the marked blocks differ||/$open/{n;s/\$/\\r/;}" \
+         "no single pair of markers||/$close/d" \
+         "|/$open/a\\    # a comment in both|" \
+         "|s/\$/\\r/|"; do
+  want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
+  wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
+  if [ -n "$want" ]; then
+    if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the edit '$edit' to nightly.yml is caught ($wf_out)"
+    else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
+  elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
+  else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
 fi # workflows
 
 if area lake; then

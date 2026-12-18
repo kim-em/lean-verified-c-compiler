@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Open
+import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCCSpec.Sem.Match
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
@@ -69,18 +71,32 @@ pinned memory; `m₀` has no block but the static objects'
 each one whose label the link places placed at that address (`pins`,
 which the initial state's memory records, `pin`), the revealed ones
 (`C.InitMem`) revealed there, and the
-foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`, the
-C semantics' events) is permitted by a behaviour of the linked C units
-(`C.openLTS`, whose states carry the trace so far, which the contracts
-see; the target checks no contract and has none) in every environment
-that keeps the contracts `E` (`Sem.Refines`, `Sem.Beh.Improves`): it is
-one of them, or
+foreign objects hold the loaded bytes as integers, `ImageMem`) from which every behaviour of the machine (`Open.lts`,
+whose events are the machine's, `Abi.X64Event`: the address, registers
+and memory at each transfer of control between our code and the
+environment, and the data accesses of each instruction of ours) is
+permitted by a behaviour of the linked C units (`C.openLTS`, whose
+states carry the trace so far, which the contracts see; the target
+checks no contract and has none) in every environment that keeps the
+contracts `E`, through the one trusted relation between machine events
+and C events, `Abi.EvMatch` (`abiRel`; `Sem.RefinesBy`,
+`Sem.Beh.ImprovesBy`). A machine event matches a block of C events: a
+call or a return matches one C event whose values its registers and
+stack hold where the System V psABI puts them (`Abi.AbiMatch`), the one
+the source state's step takes when several do; one instruction's data
+accesses match the volatile accesses it performs, in order, with the
+same kind, address and bytes (an `xchg`'s read and write of one span
+jointly one volatile write), and an access that performs none and
+touches a selected volatile object with static storage duration ends
+the block with `forbidden`, which no source trace from startup has.
+The machine behaviour, read through this relation, is one of them, or
 it extends a trace prefix after which some source execution reaches
 undefined behaviour or the environment breaks its contract, or it is a
 stack-exhaustion fault after a prefix of a source trace. Calls between
-our units are internal on both sides and have no event. The foreign
+our units are internal on both sides: no C event, and the machine's
+accesses of their `call` and `ret` match none. The foreign
 components are the environment: their conformance to the calling
-convention is the target lifting's (trusted), their behaviour is `E`.
+convention is `Abi.AbiMatch`'s (trusted), their behaviour is `E`.
 If some source execution reaches undefined behaviour with an empty trace,
 the guarantee is vacuous for that environment (PLAN.md).
 
@@ -144,11 +160,12 @@ def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
     profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
 /-- The interface of the units with the environment, at the target: the
-foreign functions they call (with the signature of their prototyped
-declarations, `Open.extOf_lookup`), their functions' entries at the
-labels emission gives them (unit-qualified for internal linkage,
-`Open.localLabel`), and the objects they declare that no unit defines,
-with their declared sizes. -/
+names of the foreign functions they declare and call (`Open.Iface.extNames`,
+which the loader's placement check reads: each must be placed in foreign
+code), the objects they declare that no unit defines, with their declared
+sizes and alignments, and their objects with static storage duration
+whose type has a volatile part (`Open.volsOf`). It carries no function
+signatures: how calls appear on the machine is `Abi.AbiMatch`'s. -/
 def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=
   Open.ifaceOf (srcOf T units) (units.map (·.1.unitTag))
 
@@ -280,6 +297,24 @@ def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linke
     ((C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wait [] (pin T units L m)) ∨
       (¬ C.StartupOK (srcOf T units) (pin T units L m) ∧ c.1 = .wrong))
 
+/-- **The boundary's ABI context** for the units `units` read at `T`,
+linked into `L` with the stack `st`: the link's symbol addresses
+(`Open.addrNat`), where a call out to the function `f` must go, and the
+byte ranges of the objects with static storage duration whose type has a
+volatile part that the units define, or declare and use
+(`Open.volRangesOf`), which an access of our instructions that performs
+no source volatile access touches only by ending its block with
+`forbidden` (`Abi.AccsMatch`). -/
+def abiCtx (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) : Abi.Ctx :=
+  { addr := Open.addrNat L, volRanges := Open.volRangesOf L st (ifaceOf T units) }
+
+/-- **The boundary relation** the statements compare traces through: a
+machine event against a block of C events (`Abi.EvMatch`) in the
+context `abiCtx`. -/
+def abiRel (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (st : Link.Linked.Stack) :
+    Abi.X64Event → List C.Event → Prop :=
+  Abi.EvMatch (abiCtx T units L st)
+
 /-! ## What linking asks of the foreign components
 
 Theorem 1 says that the objects link (`TotalStatement`, its second
@@ -298,9 +333,10 @@ resolution by name: of a foreign definition of a symbol the units use it
 asks the name, the binding, a function's arity and the section of an
 object the units may modify, not a type compatible with the units'
 declarations (C17 6.2.7p2). No model input carries a foreign
-definition's C type: the refinement theorem's boundary (`Open.Iface`)
-models the ABI slots and object layout the units' own declarations
-give, not C17 compatibility with foreign definitions. -/
+definition's C type: the refinement theorem's boundary relation
+(`Abi.AbiMatch`) reads the ABI shapes of the source's C events, and
+`Open.Iface` the object layout the units' own declarations give, not
+C17 compatibility with foreign definitions. -/
 
 /-- The names of external linkage the units define: a function with a
 body, or an object (a tentative definition included, C17 6.9.2p2). -/
@@ -550,7 +586,8 @@ def RefinesAt (T : Target) (compile : Compiler) : Prop :=
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ImageStart T units L s₀ c₀ ∧
-      Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) E) c₀
+      RefinesBy (abiRel T units L st) (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀)
+        (C.openLTS (srcOf T units) E) c₀
 
 /-- **Theorem 2, its statement for x86-64 Linux**: `RefinesAt` at the
 C-level target of the x86-64 instance. -/
@@ -558,7 +595,8 @@ def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linu
 
 /-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
 premises of Theorem 2, for units that pass the intake check (`Intake`), every machine
-behaviour is permitted by a source behaviour that is not stuck: a stuck
+behaviour is permitted through the boundary relation (`abiRel`) by a
+source behaviour that is not stuck: a stuck
 machine (a failed state `failHw` or `unsupported`, or no step) is
 possible only after a trace prefix at which the source reaches undefined
 behaviour or the environment breaks its contract. The environment's
@@ -578,14 +616,16 @@ def NoStuckStatement (compile : Compiler) : Prop :=
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧
+          bt.ImprovesBy (abiRel Target.x86_64_linux units L st) bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The safe-program corollary, for a C-level target.** Under the premises of
 Theorem 2, if no source execution from any initial state matching the
-loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is a source
-behaviour, or extends a trace prefix after which the environment broke
-its contract, or is a stack-exhaustion fault after a source trace
-prefix. Safety is in the environment `E` (PLAN.md, *The correctness
+loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is,
+through the boundary relation (`abiRel`), a source behaviour, or extends
+a trace prefix after which the environment broke its contract, or is a
+stack-exhaustion fault after a trace chopped to a source trace prefix.
+Safety is in the environment `E` (PLAN.md, *The correctness
 theorems*, *Safety*): its contracts restrict its responses during an
 external call (`C.Contract.allowed`) and, with nothing pending, its calls
 into the units (`C.EnvSpec.topLevel`, PR 21's third review), so an
@@ -605,7 +645,9 @@ def SafeAt (T : Target) (compile : Compiler) : Prop :=
     ∃ c₀, ImageStart T units L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) bt →
         ∃ bs, Behaves (C.openLTS (srcOf T units) E) c₀ bs ∧
-          (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+          (bt.SameBy (abiRel T units L st) bs ∨
+            (∃ tr, bs = .envBad tr ∧ bt.HasPrefixBy (abiRel T units L st) tr) ∨
+            ∃ tt tr, bt = .fault tt ∧ Chop (abiRel T units L st) tt tr ∧ bs.HasPrefix tr)
 
 /-- **The safe-program corollary, its statement for x86-64 Linux**:
 `SafeAt` at `Target.x86_64_linux`. -/

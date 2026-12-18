@@ -28,7 +28,10 @@ used.
   position-independent executable (`ET_DYN` with `DF_1_PIE`, read at
   bias 0; *Position-independent executables* below), or a shared object
   (`ET_DYN` without a program interpreter, read as a PIE is; `isShared`,
-  milestone 6's PIC slice); no indirect-function (`STT_GNU_IFUNC`)
+  milestone 6's PIC slice; no `R_X86_64_COPY`, an `R_X86_64_JUMP_SLOT`
+  only for a name with no definition in `.dynsym`, no `R_X86_64_64` taken for a bias
+  relocation, and each initialiser and finaliser tag at most once,
+  `dynRelocErrors`, `selfObjects`, `initFiniTags`); no indirect-function (`STT_GNU_IFUNC`)
   symbols; thread-local storage only another object's (see `tlsErrors`,
   *Foreign thread-local storage* below; TLS in our units is milestone 9);
 * the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
@@ -771,6 +774,12 @@ def knownTags : List Nat :=
   [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30,
     0x6ffffef5, 0x6ffffff0, 0x6ffffff9, 0x6ffffffb, 0x6ffffffc, 0x6ffffffd, 0x6ffffffe, 0x6fffffff]
 
+/-- `DT_INIT`, `DT_FINI`, `DT_INIT_ARRAY`, `DT_FINI_ARRAY`,
+`DT_INIT_ARRAYSZ` and `DT_FINI_ARRAYSZ`: the initialiser and finaliser
+tags, which may each occur once in a shared object (whose targets
+`ImageCheck.initFiniProblems` checks). -/
+def initFiniTags : List Nat := [12, 13, 25, 26, 27, 28]
+
 /-- The dynamic tags the reader reads, each of which may occur once. -/
 def readTags : List Nat :=
   [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 23, 24, 30, 0x6ffffef5, 0x6ffffff0, 0x6ffffff9, 0x6ffffffb, 0x6ffffffc,
@@ -1185,8 +1194,10 @@ which `isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
 predicate) and which the reader then accepts: `dynamicErrors` and
 `toRawImage` require its dynamic linking information without
 `DF_1_PIE` (with it, the file is a static PIE, refused). It is read as a PIE is,
-at bias 0, with the same bias relocations: `ld.so` maps it at one
-page-aligned bias of its choosing (docs/TRUST.md, *The dynamic loader*).
+at bias 0, with the PIE's bias relocations but for an `R_X86_64_64`
+naming its own object, which is not one in a shared object
+(`selfObjects`): `ld.so` maps it at one page-aligned bias of its choosing
+(docs/TRUST.md, *Shared objects*).
 What differs: no program interpreter and no requirement of a
 `PT_PHDR` first (one, when present, is validated as for a PIE), `e_entry`
 (decoded with the header) not validated as a startup address
@@ -1418,9 +1429,15 @@ on the relocation's type and symbol, and `finds` here is `lookupFinds
 syms` of the symbol and its name (the same `lookupStart` of the same
 `lookupTable`, read once, and `lookupWalk` of the same bucket), so
 `selfObjectAt` of this map is `selfObjectIn` of the dynamic symbol
-table. -/
+table, in a PIE that is not a shared object. None in a shared object (PIC PR 4b): an object a library defines
+with default visibility may be preempted by an earlier definition in the
+lookup scope (the executable's, say), so the file alone does not
+establish that an `R_X86_64_64` naming it resolves into the library,
+and the reader does not take it for a bias relocation; our address words
+there are then `R_X86_64_RELATIVE` alone (docs/design/CODE-MODELS.md,
+section 10). -/
 def selfObjects : Std.HashMap Nat Symbol := Id.run do
-  if !f.isPie then return {}
+  if !f.isPie || f.isShared then return {}
   let syms := f.dynsyms.toArray
   let t := f.lookupTable
   let vs := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM
@@ -1453,12 +1470,19 @@ def selfObjects : Std.HashMap Nat Symbol := Id.run do
 def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :=
   if r.type != 1 then none else selves[r.sym]?
 
-/-- **The bias relocations of a PIE**, `(r_offset, v)`: those the loader
-resolves into the executable itself, writing `β + v` into the 8-byte
-field (trusted, docs/TRUST.md, *The dynamic loader*). Every
-`R_X86_64_RELATIVE` (`v = r_addend`) and every `R_X86_64_64` naming an
-object the executable defines (`selfObjectIn`, `v = st_value + r_addend`).
-None in an `ET_EXEC` file, which the loader does not move. -/
+/-- **The bias relocations of a PIE**, `(r_offset, v)`: those the
+checker models as bias relocations, whose 8-byte field the loader writes
+as `β + v` (trusted, docs/TRUST.md, *The
+dynamic loader*). Every `R_X86_64_RELATIVE` (`v = r_addend`, no symbol
+lookup, whatever `v` points at) and, in a PIE that is not a shared
+object, every `R_X86_64_64` for which `selfObjectIn` finds a qualifying
+definition of the executable's (a global object, by section, version
+and lookup; a weak one such as `environ` stays symbolic;
+`v = st_value + r_addend`: that glibc resolves the reference to the
+executable's own definition, by direct binding or by name lookup, is
+the trusted fact;
+`selfObjects`). None in an
+`ET_EXEC` file, which the loader does not move. -/
 def biasRelocs : List (Nat × Int) :=
   if !f.isPie then [] else
   let selves := f.selfObjects
@@ -1491,20 +1515,27 @@ does not honour a larger `p_align` there; docs/TRUST.md, *The dynamic
 loader*; docs/design/CODE-MODELS.md, section 10). -/
 def biasAlign : Nat := if f.isShared then 4096 else f.loadAlign
 
-/-- **The biases the kernel may load the file at** (trusted,
-docs/TRUST.md, *The dynamic loader*): for a PIE, a multiple of
-`loadAlign` (Linux 5.10 on, `load_elf_binary`'s `maximum_alignment`)
-with every loadable segment, page-rounded, still ending at most at
-`2 ^ 47`; an `ET_EXEC` file is loaded at its link addresses (`β = 0`).
-The kernel's bias is `ELF_PAGESTART(A − v₀)` for a base `A` that is a
+/-- **The biases the transfer covers**: the alignment and address bound
+it uses, not which bias the loader picks (trusted,
+docs/TRUST.md, *The dynamic loader* and *Shared objects*): a multiple of
+`biasAlign`, with every loadable segment, page-rounded, still ending at
+most at `2 ^ 47`. For a PIE, `biasAlign` is `loadAlign` (Linux 5.10 on,
+`load_elf_binary`'s `maximum_alignment`); for a shared object, which
+`ld.so` maps at a bias of its choosing, the page (upstream glibc 2.34's
+`_dl_map_segments` guarantees no larger alignment;
+docs/design/CODE-MODELS.md, section 10). An `ET_EXEC` file is loaded at
+its link addresses (`β = 0`). For a PIE, the kernel's bias is `ELF_PAGESTART(A − v₀)` for a base `A` that is a
 multiple of `loadAlign` and the first loadable segment's `p_vaddr` `v₀`,
 which the reader requires to be 0 (`toRawImage`), so the bias is `A`;
 `maximum_alignment` counts only powers of two, and the reader requires
 every `p_align` above 1 to be one. The segments' bound holds for every
 base the kernel may choose because the reader keeps them within
-`pieSpan` (`pieLayoutErrors`). -/
+`pieSpan` (`pieLayoutErrors`). For a shared object, glibc's first
+`mmap` reserves the whole span at a page boundary the kernel chooses in
+user space, below `2 ^ 47`, which fixes the bias; the later segments are
+mapped at fixed offsets inside it. -/
 def BiasOk (β : Nat) : Prop :=
-  if f.isPie then β % f.loadAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0
+  if f.isPie then β % f.biasAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0
 
 /-- `DT_RELACOUNT`, which glibc's loader applies as the number of leading
 `DT_RELA` entries to treat as relative relocations without reading their
@@ -1524,6 +1555,12 @@ def relaCountOk : Bool :=
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
+  -- The dynamic symbols as an array, indexed once per relocation, and a
+  -- shared object's defined names (PIC PR 4b), its slot's own symbol's
+  -- included when that is defined.
+  let syms := f.dynsyms.toArray
+  let defNames : Std.HashSet String :=
+    if f.isShared then Std.HashSet.ofList ((f.dynsyms.filter fun d => d.index != 0 && d.defined).map (·.name)) else {}
   -- The executable's objects the relocations name, once (#169's seventh
   -- and eighth reviews).
   let selves := f.selfObjects
@@ -1535,14 +1572,33 @@ def dynRelocErrors : R Unit := do
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
       unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
-        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)")
+        throw (.dynReloc rs.index i (if f.isShared then s!"type {r.type} is not R_X86_64_64, _GLOB_DAT, _JUMP_SLOT or _RELATIVE (in a shared object)"
+          else s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
       if r.type == 7 && rs.index != jmp then throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT outside the DT_JMPREL table")
+      -- A shared object (PIC PR 4b; docs/design/CODE-MODELS.md,
+      -- section 10, D1): no `R_X86_64_COPY`, which GNU ld does not emit
+      -- in an ordinary shared link and the checker's profile refuses
+      -- (glibc 2.34's x86-64 `elf_machine_rela` would copy for one, from
+      -- whatever definition its lookup finds; the reader models no such
+      -- copy into a library). An `R_X86_64_JUMP_SLOT` is allowed only for
+      -- a name no defined dynamic symbol of the library has: its own
+      -- symbol undefined, and no other entry of `.dynsym` (under another
+      -- version, say) defining that name. So the loader's lookup for a
+      -- slot cannot select a same-name definition in this library,
+      -- whatever PLT entry uses it. Where the slot's destination ends
+      -- up (an outside IFUNC resolver could return an address in the
+      -- library) is a condition recorded for PR 5
+      -- (docs/design/CODE-MODELS.md, section 10).
+      if f.isShared && r.type == 5 then throw (.dynReloc rs.index i "R_X86_64_COPY in a shared object")
+      if f.isShared && r.type == 7 &&
+          (match syms[r.sym]? with | some d => defNames.contains d.name | none => false) then
+        throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")
       if r.type != 7 && rs.index == jmp then throw (.dynReloc rs.index i "only R_X86_64_JUMP_SLOT in the DT_JMPREL table")
       -- A relative relocation names no symbol (`β + r_addend`); every other kind names one.
       if (r.sym == 0) != (r.type == R_X86_64_RELATIVE) then
         throw (.dynReloc rs.index i (if r.sym == 0 then "no symbol" else "R_X86_64_RELATIVE with a symbol"))
       if r.type != 1 && r.type != R_X86_64_RELATIVE && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
-      if r.type == 5 && !((f.dynsyms[r.sym]?).map (·.defined)).getD false then
+      if r.type == 5 && !((syms[r.sym]?).map (·.defined)).getD false then
         throw (.dynReloc rs.index i "R_X86_64_COPY against an undefined symbol")
       let n := f.dynFieldSize r
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
@@ -1674,7 +1730,9 @@ def lookupTableErrors (strs : Section) : R Unit := do
       throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
     -- In a PIE, no entry is on two buckets' chains (#169's thirteenth
     -- review): the bias relocations' lookups walk each bucket once
-    -- (`selfObjects`), so shared chains would be walked and kept once
+    -- (`selfObjects`, an executable's), and so does a shared object's
+    -- export check (`ImageCheck.sharedExportProblems`, which caches its
+    -- walks by bucket), so shared chains would be walked and kept once
     -- per bucket. GNU ld never shares them. Linear: each step marks a
     -- new entry.
     if f.isPie then
@@ -1902,7 +1960,10 @@ def dynamicErrors : R Unit := do
   -- section 10).
   for (t, _) in f.dynamic do
     unless knownTags.contains t || (f.isShared && t == DT_SONAME) do throw (.dynamic s!"unsupported dynamic tag {hex t}")
-  for t in DT_SONAME :: readTags do
+  -- In a shared object, the initialiser and finaliser tags too
+  -- (`initFiniTags`): their targets are checked (PIC PR 4b), and glibc
+  -- reads only the last of a repeated tag.
+  for t in DT_SONAME :: readTags ++ (if f.isShared then initFiniTags else []) do
     if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")
   -- `DT_RELACOUNT`: the loader applies the first that many `DT_RELA`
   -- entries as relative relocations, whatever their types (PR 21's
@@ -2074,13 +2135,14 @@ def pltSymbols : R (List RawSym) := do
             match f.readAddr g 8 with
             | some v => unless f.lazyStub v i do throw (.plt p d.name s!"its GOT field at {hex g} does not hold its lazy stub")
             | none => throw (.plt p d.name s!"its GOT field at {hex g} is not in the file")
-            out := out.push { name := d.name, value := p, size := 16, func := true, weak := d.bind == STB_WEAK }
+            out := out.push { name := d.name, value := p, size := 16, func := true, obj := false, weak := d.bind == STB_WEAK }
           | _ => throw (.plt p "" s!"two R_X86_64_JUMP_SLOT relocations at {hex g}")
   pure out.toList
 
 def dynDefSymbols : List RawSym :=
   (f.dynDefs.filter (!f.tlsBound ·)).map fun d =>
-    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
+    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC,
+       obj := d.type == STT_OBJECT, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
 `n` the file defines at the same address: `ld`'s versioned name of
@@ -2225,7 +2287,7 @@ def rawSymbols : R (List RawSym) := do
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name
     out := out.push
-      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC,
+      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
         weak := s.bind == STB_WEAK }
   -- In a shared object, a definition made local by its visibility or a
   -- version script (GNU ld 2.41 turns a hidden external definition into
@@ -2266,7 +2328,8 @@ def rawSymbols : R (List RawSym) := do
       if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then
         seen := seen.insert s.name
         out := out.push
-          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
+          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
+            weak := false }
   -- The dynamic symbols the file defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
   let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value
@@ -2395,21 +2458,23 @@ end File
 
 /-! ## The loader's memory of a PIE at a bias (milestone 6)
 
-docs/design/CODE-MODELS.md, sections 3 and 4; trusted (docs/TRUST.md,
-*The dynamic loader*). An executable the reader accepts, loaded at a
-bias `β` the kernel may choose (`File.BiasOk`; a shared object's bias,
-`ld.so`'s, and its transfer are PIC PR 4b's), holds at `a + β` what its loader
-view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
-`RawSection.withBias`) holds at `a`, except
-in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which
-holds the 8 little-endian bytes of `β + v`, whatever the file has there.
-For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
-and `R.codeByte`. The fields of the other dynamic relocations, and the
-loader's metadata it adjusts in place (`.dynamic`), are foreign data
-(`ImageCheck.dynamicProblems`), whose contents the model leaves open. -/
+docs/design/CODE-MODELS.md, sections 3, 4 and 10; trusted (docs/TRUST.md,
+*The dynamic loader* and *Shared objects*). `dataByteAt` and
+`codeByteAt` are the reader's view `R` (`File.toRawImage`, at the link
+addresses, `RawSection.withBias`) moved by a bias `β` that
+`File.BiasOk` admits, with the field of each bias relocation `(o, v)`
+(`File.biasRelocs`) holding the 8 little-endian bytes of `β + v`. What
+is trusted of them (docs/TRUST.md): in the state after relocation and
+before any initialiser of this load runs, our pieces hold these bytes at `a + β`
+(under the pre-start premises there; that relocations write none of our code bytes is the image check's).
+Foreign bytes are not stated: the symbolic relocations' fields,
+`.dynamic` and foreign data the loader or foreign code may write are
+open in the model. For an `ET_EXEC` file `β = 0` and there is no bias
+relocation. -/
 
-/-- The data the loader maps at `a`, the file loaded at bias `β` with the
-bias relocations `rel`. -/
+/-- The data at `a` of the reader's view moved by `β`, with the bias
+relocations `rel` applied (what of it the loader's memory holds: the
+section above). -/
 def dataByteAt (R : RawImage) (rel : List (Nat × Int)) (β a : Nat) : Option (BitVec 8) :=
   if a < β then none else
   match rel.find? (fun (o, _) => o ≤ a - β && a - β < o + 8) with

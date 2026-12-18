@@ -131,6 +131,7 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven) 
     · exact hs
   | volAgg ha _ _ hc =>
     simp only [accessed, ipgR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => (try cases ‹BFRedex _ _›) <;>
     simp_all [NullptrRedex, bfAccessed, vaAccessed, ipgR, RExpr.done]
 
@@ -1108,6 +1109,7 @@ theorem bf_vol_ld_not_ub : ¬ RedUB XB bfLd (memB [(0, 8)]) := by
   | placed _ hs => exact absurd (hs.1 _ List.mem_cons_self) (by decide)
   | bitField => exact hnb ‹_›
   | volBitField => exact hnb ‹_›
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => simp_all [NullptrRedex, accessed, vaAccessed, bfLd, arithFltOf]
 
 /-- **`s.f` beside the volatile member `s.v` touches nothing**: `s` is
@@ -1188,6 +1190,7 @@ theorem va_vol_double_not_ub :
   cases h with
   | placed _ hs => cases hs.2.2.1
   | volVa _ _ _ _ hs => cases hs.2.2.1
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => (try cases ‹BFRedex _ _›) <;>
     simp_all [NullptrRedex, accessed, bfAccessed, SemTestsVarargs.argR]
 
@@ -1253,6 +1256,7 @@ theorem agg_vol_unlaid_not_ub :
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
   | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | volCplxStore _ hc => exact hc.elim
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => skip
 
 /-- `struct fv { double d; char c; volatile unsigned char tail[]; }`:
@@ -1340,6 +1344,7 @@ theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
   | volBitField ha => cases ha
   | volVa ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht <;> cases ha
   | _ => skip
 
 /-- `struct sf { _Alignas(4) char a; char b; volatile unsigned char

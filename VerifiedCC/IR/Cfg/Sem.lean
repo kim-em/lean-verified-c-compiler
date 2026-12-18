@@ -347,9 +347,9 @@ inductive AllocSlots (f : Func) : (SlotId → Option BlockId) → Mem → List S
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots f σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
-      AllocSlots f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable)).2) (m.alloc d.size d.align d.volatile (.object d.writable)).1 ss σ' m' bs →
-      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 pl) →
+      AllocSlots f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2) (m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).1 ss σ' m' bs →
+      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable) .unit d.regLike).2 :: bs)
 
 /-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
