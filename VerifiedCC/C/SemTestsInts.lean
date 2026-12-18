@@ -70,11 +70,11 @@ theorem shift_64 :
   decide
 
 /-- **A signed left shift is GCC's two's complement** (c17-137): of a
-negative value and past the sign bit, at 32 and 64 bits, the result
+negative value and past the sign bit, at 32, 64 and 128 bits
+(`__int128`, in the semantics though not in the intake), the result
 reduced into the type's range from either sign; a count of 0 is the
 identity. A count that is negative, the width or above it is undefined
-whatever the left operand's value, sign or signedness (6.5.7p3); also at
-128 bits (`__int128`, in the semantics though not in the intake). -/
+whatever the left operand's value, sign or signedness (6.5.7p3). -/
 theorem shift_signed_gcc :
     intArith .shl true 64 (-1) 1 = some (-2) ∧ intArith .shl true 64 1 63 = some (-9223372036854775808) ∧
       intArith .shl true 64 3 63 = some (-9223372036854775808) ∧ intArith .shl true 64 (-1) 63 = some (-9223372036854775808) ∧

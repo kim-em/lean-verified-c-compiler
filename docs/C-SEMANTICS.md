@@ -541,14 +541,19 @@ its clause:
 | shift by a negative amount or at least the width | 6.5.7p3 |
 | pointer converted to an integer type that cannot represent it | 6.3.2.3p6 |
 
-Unsigned arithmetic is modulo `2^w` (6.2.5p9). A signed left shift `E1 << E2` with
-`0 ≤ E2 <` the width `w` of the promoted left operand is GCC's (the GCC manual, *Integers implementation*:
-GCC does not use C99's and C11's latitude to treat signed `<<` as
-undefined): the two's-complement reading of `E1 × 2^E2` modulo `2^w`
-(`1 << 31` is `INT_MIN`, `-1 << 1` is -2; decision 43). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer). Signed division truncates
+Unsigned arithmetic is modulo `2^w` (6.2.5p9). Signed division truncates
 toward zero (6.5.5p6). Bitwise operators act on two's-complement
 representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 6.5.9p3) and yield `int` 0 or 1.
+
+A signed left shift `E1 << E2` with
+`0 ≤ E2 <` the width `w` of the promoted left operand is GCC's (the GCC
+manual, *Integers implementation*: "GCC does not use the latitude given
+in C99 and C11 only to treat certain aspects of signed '<<' as
+undefined", the sign of `E1` and the range of the product; a count out
+of range stays undefined, 6.5.7p3, and GCC diagnoses these shifts where
+constant expressions are required, #450): the two's-complement reading of `E1 × 2^E2` modulo `2^w`
+(`1 << 31` is `INT_MIN`, `-1 << 1` is -2; decision 43). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer).
 
 ### Implementation-defined behaviour
 
@@ -599,7 +604,8 @@ their clauses:
 
 Each rule has its semantics tests (`VerifiedCC/C/SemTests*.lean`), and the
 intake's end-to-end fixture `tests/intake/accept/ints.c` runs every
-type through the compiler against gcc.
+type through the compiler against gcc, and
+`tests/intake/accept/signed-shl.c` the signed left shift (c17-137).
 
 ### Builtins (`Value.lean`, `bitBuiltin`, `Red.builtin`, milestone 4)
 
