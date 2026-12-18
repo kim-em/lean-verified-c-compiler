@@ -135,6 +135,7 @@ import argparse
 import math
 import os
 import re
+import select
 import selectors
 import shutil
 import signal
@@ -299,10 +300,16 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
                 if key.data is err:
                     del err[:-4096]
         if failure is None:
+            # The exit, waited for without reaping it (a pidfd): the
+            # leader stays a zombie until the final reap below, so its PID,
+            # the group's ID, cannot be reused while a signal handler may
+            # still kill the group.
+            fd = os.pidfd_open(p.pid)
             try:
-                p.wait(timeout=max(0.0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                failure = late
+                if not select.select([fd], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                    failure = late
+            finally:
+                os.close(fd)
             # An exit observed after the deadline is not in time.
             if failure is None and time.monotonic() > deadline:
                 failure = late
@@ -313,11 +320,19 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        p.wait()
-        _active[0] = None
-        sel.close()
-        p.stdout.close()
-        p.stderr.close()
+        # The leader is reaped, and forgotten (`_active`), with SIGINT and
+        # SIGTERM blocked, so no handler signals the group of a reaped
+        # leader (whose ID could by then be another group's); one arriving
+        # meanwhile is handled once they are unblocked.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+        try:
+            p.wait()
+            _active[0] = None
+            sel.close()
+            p.stdout.close()
+            p.stderr.close()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     _raise_held()
     if failure is not None:
         raise failure
@@ -388,11 +403,14 @@ def perf(exe, ref, timeout, d, waiter):
                      + "; no full-run positive count for both events")
     # The workload's own wait status, then perf's exit (the wrapper's,
     # passed through) and the output.
+    # Only a whole record counts: one word and its newline (a short write
+    # of the wrapper's, which it exits 125 after, is no status).
     try:
         with open(st) as f:
-            word = f.read().strip()
+            raw = f.read()
     except OSError:
-        word = ""
+        raw = ""
+    word = raw[:-1] if raw.endswith("\n") and "\n" not in raw[:-1] else ""
     if word == "exec-failed":
         raise Failed("launch-failed", "profiled run: the executable could not be started")
     if word == "spawn-failed":

@@ -1132,6 +1132,8 @@ BODY
 # MPERF_RCX exits with that status whatever the workload did.
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 # MPERF_NOSTATUS runs the workload without the wrapper (no status file).
+# MPERF_HELPER leaves a process of its own (`sleep 1000`, its PID in
+# $MM/helper.pid) in the group, independent of the wrapper and workload.
 # MPERF_NPROC runs the wrapper with a process limit of 1 (RLIMIT_NPROC),
 # so that its fork fails (EAGAIN) before the workload runs.
 # MPERF_PMU=NAME names the events by that PMU (a hybrid host's
@@ -1144,6 +1146,7 @@ cat > "$mm/bin/perf" <<'PERF'
 o=$5; shift 7
 [ -n "${MPERF_FAIL:-}" ] && { echo "Error: access to performance monitoring and observability operations is limited." >&2; exit 255; }
 [ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
+[ -n "${MPERF_HELPER:-}" ] && { sleep 1000 & echo $! > "$MM/helper.pid"; }
 if [ -n "${MPERF_NOSTATUS:-}" ]; then "$3"; rc=$?
 elif [ -n "${MPERF_NPROC:-}" ]; then (ulimit -u 1 && exec "$@"); rc=$?
 else "$@"; rc=$?; fi
@@ -1326,9 +1329,11 @@ rm -f "$mm/exec.log" "$mm/hang.pid"
 MPHASE_K=4 mrun script --cc "$mm/cc-phase" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-size" "$mm/script.err" \
   && pass "micro measure: an executable whose size cannot be read is 'no-size'" || fail "micro measure: no size (rc=$mrc): $(tail -n 2 "$mm/script.err")"
-mrc=0; MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 2 --cc "$mm/cc-phase" --levels O1 --out "$mm/phang.tsv" fib 2> "$mm/phang.err" || mrc=$?
+rm -f "$mm/helper.pid"
+mrc=0; MPERF_HELPER=1 MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 2 --cc "$mm/cc-phase" --levels O1 --out "$mm/phang.tsv" fib 2> "$mm/phang.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/phang.err" && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" \
-  && pass "micro measure: a program hanging under perf is 'timeout', and perf's child is killed" || fail "micro measure: perf timeout (rc=$mrc)"
+  && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
+  && pass "micro measure: a program hanging under perf is 'timeout', and the group is killed (the workload, and a process perf left beside it)" || fail "micro measure: perf timeout (rc=$mrc)"
 # An interruption kills the running program's group too. (An
 # asynchronous command ignores SIGINT; restore it before the exec.)
 rm -f "$mm/hang.pid"
@@ -1341,13 +1346,15 @@ kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
   && pass "micro measure: an interrupted measurement (SIGINT) kills the running program, exits 130 and writes no report" || fail "micro measure: interruption (rc=$mrc)"
 # One SIGTERM during the profiled run (execution 2, under perf and the
 # wrapper): the whole group goes, perf, the wrapper and the workload (a
-# descendant, not the direct child), well before the run's deadline.
-rm -f "$mm/hang.pid"
-MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/pint.tsv" fib 2> "$mm/pint.err" &
+# descendant, not the direct child) and a process perf left beside them,
+# well before the run's deadline.
+rm -f "$mm/hang.pid" "$mm/helper.pid"
+MPERF_HELPER=1 MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/pint.tsv" fib 2> "$mm/pint.err" &
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 t0=$(date +%s); kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
-[ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ $(( $(date +%s) - t0 )) -lt 10 ] && [ ! -e "$mm/pint.tsv" ] \
+[ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
+  && [ $(( $(date +%s) - t0 )) -lt 10 ] && [ ! -e "$mm/pint.tsv" ] \
   && pass "micro measure: one SIGTERM during the profiled run kills the workload under perf and the wrapper, exits 143 and writes no report" || fail "micro measure: SIGTERM under perf (rc=$mrc): $(tail -n 2 "$mm/pint.err")"
 # Two signals back to back (SIGINT, then SIGTERM, unsynchronised): the
 # group is still killed, and the signal the script records first decides
@@ -1458,7 +1465,15 @@ counts '*-lean-cc-O1 900'
 mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 2> "$mm/epipe.err" | true
 mrc=${PIPESTATUS[0]}
 [ "$mrc" -eq 1 ] && grep -q "the report could not be written" "$mm/epipe.err" && ! grep -q "candidate / base instructions" "$mm/epipe.err" \
-  && pass "micro measure: a report that cannot be written gives no verdict" || fail "micro measure: broken stdout (rc=$mrc): $(tail -n 2 "$mm/epipe.err")"
+  && ! grep -q "instructions / gcc-O1" "$mm/epipe.err" \
+  && pass "micro measure: a report that cannot be written to stdout gives no comparison (neither family)" || fail "micro measure: broken stdout (rc=$mrc): $(tail -n 2 "$mm/epipe.err")"
+# The same for a named output that cannot be written (/dev/full).
+if [ -w /dev/full ]; then
+  mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 --out /dev/full 2> "$mm/efull.err" || mrc=$?
+  [ "$mrc" -eq 1 ] && grep -q "the report could not be written" "$mm/efull.err" && ! grep -q "candidate / base instructions" "$mm/efull.err" \
+    && ! grep -q "instructions / gcc-O1" "$mm/efull.err" \
+    && pass "micro measure: a report that cannot be written to --out gives no comparison (neither family)" || fail "micro measure: --out /dev/full (rc=$mrc): $(tail -n 2 "$mm/efull.err")"
+fi
 rm -f "$mm/counts"
 # A compiler that exits, leaving a helper holding its output: the
 # deadline passes, and the group, the helper with it, is killed.

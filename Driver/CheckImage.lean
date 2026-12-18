@@ -35,7 +35,7 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [[--unit=NAME]... [[-O<level>] --c-unit=FILE.c]... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [[--unit=NAME | -O<level> | --c-unit=FILE.c]... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w | -pthread
          | -fpie | -fPIE | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
 lean-cc --emit-unit=NAME [-o FILE]

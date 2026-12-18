@@ -3229,14 +3229,18 @@ def identityAt (l : String) : Option String :=
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1,\"optLevel\":\"O1\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codeModel\":\"pie\",\"optLevel\":\"O1\"}}"
--- The writer at PIE level 2 and O1: the record names both, and so does its identity.
+-- The writer at PIE level 2 and O1: the record names both (the exact
+-- PIE level, 2, in its settings and its source, which the `.pie`
+-- identity does not tell from 1), and so does its identity.
 #guard (match (recSource .pie 2 .O1).map Driver.AstRecord.encode with
   | some (.ok r) => (do
       let j ← LeanCFrontend.Json.parse r
       let cg ← Driver.AstRecord.field j ["config", "codegen", "optLevel"]
+      let cp ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
       let id ← Driver.AstRecord.identity j
-      return (cg.render, (id.splitOn "\"codeModel\":\"pie\",\"optLevel\":\"O1\"}}").length) : Except String _).toOption
-        == some ("\"O1\"", 2)
+      return (cg.render, cp.render, sp.render, (id.splitOn "\"codeModel\":\"pie\",\"optLevel\":\"O1\"}}").length) : Except String _).toOption
+        == some ("\"O1\"", "2", "2", 2)
   | _ => false)
 -- The writer refuses a unit record, or code-generation settings, of
 -- another level than the compile's (`opts`, which the record names).

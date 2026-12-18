@@ -10,6 +10,10 @@ set -euo pipefail
 # The script's own directory, physically: the script's path with every
 # symlink resolved (`readlink -f`), the script itself included (a
 # symlink to it elsewhere), as the kernel resolved it; a logical `..`
-# after a symlink could name another checkout's directory.
-here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+# after a symlink could name another checkout's directory. The resolution
+# is its own checked step (`set -e`): a failed or empty one stops here,
+# rather than giving `dirname` an empty path (which is `.`).
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+[ -n "$self" ] || { echo "measure.sh: cannot resolve the script's own path" >&2; exit 1; }
+here=$(dirname -- "$self")
 exec python3 -I "$here/measure.py" "$@"
