@@ -2489,6 +2489,28 @@ def sampleMap : String := "\n".intercalate [
   " .text          0x0000000000401144        0xb dir with space/b.o",
   " .bss           0x0000000000404040 0x123456789a big.o", ""]
 
+/-- A map with unit records' input sections, as GNU ld 2.41 prints them:
+one discarded, one a linker script placed in `".note.vcc.unit backup"`,
+two of one file (a thin archive's member also given directly) in
+`.note.vcc.unit`, and a foreign `.note.vcc.unit backup` input section. -/
+def noteMap : String := "\n".intercalate [
+  "Discarded input sections", "", " .note.vcc.unit",
+  "                0x0000000000000000       0xa8 d.o", "",
+  "Memory Configuration", "",
+  "Linker script and memory map", "", "LOAD a.o",
+  ".note.vcc.unit backup",
+  "                0x0000000000000000       0xac",
+  " *(.note.vcc.unit)",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0xac t.o",
+  ".note.vcc.unit  0x0000000000000000      0x158",
+  " .note.vcc.unit",
+  "                0x0000000000000000       0xac a.o",
+  " .note.vcc.unit",
+  "                0x00000000000000ac       0xac a.o",
+  " .note.vcc.unit backup",
+  "                0x0000000000000158       0x18 f.o", ""]
+
 /-- The message of an error, or empty. -/
 def errOf {α : Type} : Except String α → String
   | .error e => e
@@ -2524,6 +2546,13 @@ theorem unit_record_readers : True := by
   -- column), and a map without input sections, cannot be read.
   run_tac expectEq ((UnitRecord.mapOwners (sampleMap ++ " .text          0x0000000000401106 0x1d x.o\n")).toOption) none
   run_tac expectEq ((UnitRecord.mapOwners "LOAD a.o\n").toOption) none
+  -- The unit records' input sections, each one (#467's tenth review): a
+  -- discarded one, one in an output section named with a space, one under
+  -- `.note.vcc.unit` (twice, of one file), and one of a longer name that
+  -- only starts with it.
+  run_tac (expectEq (UnitRecord.mapNoteRows noteMap).toOption (some #[
+    { owner := "d.o", out := none }, { owner := "t.o", out := some ".note.vcc.unit backup" },
+    { owner := "a.o", out := some ".note.vcc.unit" }, { owner := "a.o", out := some ".note.vcc.unit" }]))
   -- Libraries ld cannot link are told from their bytes.
   run_tac expectEq (UnitRecord.elfForTarget (elfWithNote "x" false)) true
   run_tac expectEq (UnitRecord.elfForTarget ((elfWithNote "x" false).set! 18 3)) false

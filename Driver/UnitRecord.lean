@@ -952,40 +952,53 @@ def mapOwners (text : String) : Except String (Array String) := do
     | .error _ => throw s!"its line '{l}' cannot be read with confidence"
   return seen
 
-/-- Whether GNU ld's map lists a unit record's section (`sectionName`)
-among its discarded input sections: a linker script's `/DISCARD/` that
-dropped a note (#467's eighth review: the map's owners name each object
-once, so the count of the records the included inputs carry cannot see
-the same object included twice, directly and from a thin archive, with
-one of its notes dropped). The block runs from its heading to the next
-one (`Memory Configuration`); a row starts with the section's name. -/
-def mapDiscardsNotes (text : String) : Bool := Id.run do
-  let ls := text.splitOn "\n"
-  let some start := ls.findIdx? (· == "Discarded input sections") | return false
-  for l in ls.drop (start + 1) do
-    if l == "Memory Configuration" || l == "Linker script and memory map" then return false
-    let t := l.trimAsciiStart.toString
-    if t == sectionName || t.startsWith (sectionName ++ " ") then return true
-  return false
+/-- One input section named `sectionName` (exactly) in GNU ld's map: the
+file that gave it (`mapRowOwner`), and the output section the map places
+it in, `none` when the map lists it among the discarded input sections
+(#467's eighth to tenth reviews). -/
+structure NoteRow where
+  owner : String
+  out : Option String
+  deriving Repr, BEq
 
-/-- Whether GNU ld's map shows an input's unit record section
-(`sectionName`) placed in an output section of another name (a linker
-script's `.backup : { *(.note.vcc.unit) }`; #467's ninth review): the
-note reader reads `sectionName` alone, so such a note would not be
-counted. In the memory map an output section's row starts in column 0
-with its name, an input section's with a space. -/
-def mapMovesNotes (text : String) : Bool := Id.run do
-  let ls := text.splitOn "\n"
-  let some start := ls.findIdx? (· == "Linker script and memory map") | return false
+/-- The rows of GNU ld's map for the input sections named `sectionName`
+(`NoteRow`), each of them, so that one file included twice (directly and
+as a thin archive's member) gives two. A row's input section name is the
+text from column 1 to its address at column 16, or the line before it
+alone when the name is long; an output section's name, in the memory
+map, is the text from column 0 to its address at column 16, or its line
+alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
+linker script) is read whole. A row that cannot be read with confidence
+(`mapRowOwner`) is an error, as in `mapOwners`. -/
+def mapNoteRows (text : String) : Except String (Array NoteRow) := do
+  let ls := (text.splitOn "\n").toArray
+  let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
+  let addressAt16 (l : String) : Bool :=
+    let cs := l.toList.toArray
+    cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' && (List.range 16).all fun k => hex cs[18 + k]!
+  let field (l : String) (a b : Nat) : String := (String.ofList ((l.toList.drop a).take (b - a))).trimAscii.toString
+  let mut discarded := false
+  let mut started := false
   let mut current := ""
-  for l in ls.drop (start + 1) do
-    if l.isEmpty then continue
+  let mut out : Array NoteRow := #[]
+  for i in [0:ls.size] do
+    let l := ls[i]!
+    if l == "Discarded input sections" then discarded := true; started := true; continue
+    if l == "Memory Configuration" then discarded := false; continue
+    if l == "Linker script and memory map" then discarded := false; started := true; continue
+    if !started || l.isEmpty then continue
     if !l.startsWith " " then
-      current := (l.splitOn " ").headD ""
-    else
-      let t := l.trimAsciiStart.toString
-      if (t == sectionName || t.startsWith (sectionName ++ " ")) && current != sectionName then return true
-  return false
+      current := if addressAt16 l then field l 0 16 else l.trimAsciiEnd.toString
+      continue
+    match mapRowOwner l with
+    | .error _ => throw s!"its line '{l}' cannot be read with confidence"
+    | .ok none => pure ()
+    | .ok (some owner) =>
+      let short := field l 1 16
+      let name := if !short.isEmpty then short else if i > 0 then ls[i - 1]!.trimAscii.toString else ""
+      if name == sectionName then
+        out := out.push { owner, out := if discarded then none else some current }
+  return out
 
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`

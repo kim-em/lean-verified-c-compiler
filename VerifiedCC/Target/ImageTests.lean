@@ -383,6 +383,7 @@ theorem discard_defined : True := by
 definition) is no evidence of `aux`. -/
 theorem discard_undefined_weak : True := by
   run_tac expectEq (auxDiscarded [symAt "main" 0x401000] [{ symWeak "tally" 0 with shndx := 0 }]).toOption (some true)
+  run_tac expectEq (auxDiscarded [symAt "main" 0x401000, { symWeak "tally" 0 with shndx := 0 }]).toOption (some true)
   trivial
 
 /-- An undefined symbol of an anchor's name (a reference) is no anchor:
@@ -424,7 +425,7 @@ theorem discard_no_anchor : True := by
   run_tac expectEq (unitDiscarded (SymIndex.of [] []) auxNoTextAnchor).toOption (some false)
   run_tac expectEq (unitDiscarded (SymIndex.of [] []) { ImageUnits.aux with pieces := [] }).toOption (some false)
   -- One anchor present, one absent, one piece with none: left to `place`,
-  -- not refused as kept in part, also when carried twice.
+  -- not refused as kept in part (carried twice: `discards_copies`).
   run_tac expectEq (unitDiscarded (SymIndex.of [symAt "aux" 0x401020] []) auxThree).toOption (some false)
   trivial
 

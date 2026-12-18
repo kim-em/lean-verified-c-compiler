@@ -259,6 +259,8 @@ with the problems found; `copies`, how many identical records of each
 unit the image carries. A file that cannot be parsed discards nothing
 here: the check reports it. -/
 def discardFlags (b : ByteArray) (units : List CompiledUnit) (copies : List Nat := []) : List Bool × List Problem :=
+  -- No unit to classify: the image is not parsed (#467's tenth review).
+  if units.isEmpty then ([], []) else
   match VerifiedCC.Target.Elf.parse b with
   | .error _ => (units.map fun _ => false, [])
   | .ok f => discards f units copies

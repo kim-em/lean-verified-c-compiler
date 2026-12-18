@@ -1102,6 +1102,7 @@ env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$gc/gone.c" -o "$gc/gone.o" ||
 cp "$src/gc-partial.c" "$gc/gone2.c"
 env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$gc/gone2.c" -o "$gc/gone2.o" || fail "lean-cc -c gone2.c"
 for f in gc-foreign-dmain gc-foreign-umain gc-wrap gc-wrap2; do gcc -c -O2 "$src/$f.c" -o "$gc/$f.o" || fail "gcc -c $f.c"; done
+for f in gc-fnote1 gc-fnote2; do gcc -c "$src/$f.s" -o "$gc/$f.o" || fail "gcc -c $f.s"; done
 # A partial link (ld -r) of a copy of gc-static.o with a kept unit: one
 # .text, which the final link keeps, so the aggregate's copy is kept and
 # the separate copy discarded.
@@ -1303,6 +1304,12 @@ dropsaved() { own "$gc/gc-unused-static.c" "$@" "$src/gc-drop-note.ld"; }
 rm -f "$gc/libthin.a"; (cd "$gc" && ar crT libthin.a "$gc/gc-static.o") || fail "ar crT libthin.a"
 dropthin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-drop-thin.ld"; }
 movethin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-move-thin.ld"; }
+movethin2() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-move-thin2.ld"; }
+# Foreign note sections that only resemble the unit records' (another
+# name, or that name with another owner's note), discarded or moved by a
+# script: the records are intact, so the link is checked.
+dropfnote() { own "$@" "$src/gc-drop-fnote.ld"; }
+movefnote() { own "$@" "$src/gc-move-fnote.ld"; }
 # The last of --print-map-discarded and --no-print-map-discarded wins.
 pmdlast() { own "$@" -Wl,--print-map-discarded,--no-print-map-discarded; }
 if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own" > "$gc/own.out" 2>"$out/err" \
@@ -1328,7 +1335,9 @@ else fail "lean-cc's link, own-here: $(head -3 "$out/err") $(head -3 "$gc/r.out"
 for c in "own|own-twice|6|gc-main gc-used gc-static gc-static|gc-static gc-static" \
          "own|own-ucall|6|gc-main gc-used gc-ucall fext|gc-ucall" \
          "own|own-agg3|6|gc-main gc-used agg3|gc-static gc-static" \
-         "free|own-free|6|gc-main gc-used gc-unused|gc-unused"; do
+         "free|own-free|6|gc-main gc-used gc-unused|gc-unused" \
+         "dropfnote|own-dropfnote|6|gc-main gc-used gc-unused gc-fnote1 gc-fnote2|gc-unused" \
+         "movefnote|own-movefnote|6|gc-main gc-used gc-unused gc-fnote1 gc-fnote2|gc-unused"; do
   IFS='|' read -r how img st ins lst <<< "$c"
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
   if $how "${objs[@]}" -o "$gc/$img" > "$gc/r.out" 2>"$out/err" && listed "$gc/r.out" "$gc/$img" "" $lst \
@@ -1365,7 +1374,8 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
          "dropcopyx|own-dropcopyx|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-static gc-unused-copy|" \
          "dropsaved|own-dropsaved|among its discarded input sections|gc-main gc-used saved|" \
          "dropthin|own-dropthin|among its discarded input sections|gc-main gc-used gc-static|" \
-         "movethin|own-movethin|placed in another output section|gc-main gc-used gc-static|" \
+         "movethin|own-movethin|placed in another output section (.notes.backup|gc-main gc-used gc-static|" \
+         "movethin2|own-movethin2|placed in another output section (.note.vcc.unit backup|gc-main gc-used gc-static|" \
          "pmdlast|own-pmd-last|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-unused|" \
          "own|own-copies-listed|the image carries 2 identical records of it but fewer copies|agg gc-static gc-unused|gc-unused"; do
   IFS='|' read -r how img want ins lst <<< "$c"; want=${want//@GONE@/"$gone"}

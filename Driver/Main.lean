@@ -617,30 +617,47 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         unless ← System.FilePath.pathExists mf do
           die s!"lean-cc: {out}: the linker wrote no map ({mf}), so which inputs it included is not known; the linked-image check cannot run"
         let mapText ← IO.FS.readFile mf
-        -- A unit record a linker script discarded (`/DISCARD/`) is
-        -- refused, whatever input it came from (#467's eighth review).
-        if UnitRecord.mapDiscardsNotes mapText then
-          die s!"lean-cc: {out}: the linker's map lists a unit record ({UnitRecord.sectionName}) among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
-        if UnitRecord.mapMovesNotes mapText then
-          die s!"lean-cc: {out}: the linker's map shows a unit record ({UnitRecord.sectionName}) placed in another output section (a linker script moved it?), where it would not be read, so a lean-cc unit would not be checked; not supported"
         let owners ← match UnitRecord.mapOwners mapText with
           | .ok ns => pure ns
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
         if owners.isEmpty then
           die s!"lean-cc: {out}: the linker's map ({mf}) names no input file (not GNU ld's map?), so which inputs it included is not known; the linked-image check cannot run"
-        -- How many of the included inputs carry each record: the image
-        -- must carry it as many times (#467's sixth review: a script that
-        -- drops one of two identical notes would otherwise make two
-        -- discarded copies one).
+        let noteRows ← match UnitRecord.mapNoteRows mapText with
+          | .ok rs => pure rs
+          | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
+        let ownerRecs ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty)
+        let recsOf : Std.HashMap String (List String) := ownerRecs.foldl (fun m (n, rs) => m.insert n rs) {}
+        -- Each input section of unit records the map lists, one by one
+        -- (#467's eighth to tenth reviews): one of a file with records
+        -- that a linker script discarded (`/DISCARD/`) or placed in
+        -- another output section, where it is not read, is refused; and
+        -- each one kept counts its file's records once, so a file the
+        -- link included twice (directly and as a thin archive's member)
+        -- counts twice.
         let mut expected : Std.HashMap String (Nat × String) := {}
-        for (n, rs) in ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty) do
+        let mut placed : Std.HashSet String := {}
+        for row in noteRows do
+          let rs := recsOf.getD row.owner []
+          if rs.isEmpty then continue
+          match row.out with
+          | none => die s!"lean-cc: {out}: the linker's map lists a unit record of {row.owner} ({UnitRecord.sectionName}) among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
+          | some o =>
+            if o != UnitRecord.sectionName then
+              die s!"lean-cc: {out}: the linker's map shows a unit record of {row.owner} ({UnitRecord.sectionName}) placed in another output section ({o}; a linker script moved it?), where it would not be read, so a lean-cc unit would not be checked; not supported"
+          placed := placed.insert row.owner
+          for r in rs do
+            expected := expected.insert r ((expected.getD r (0, row.owner)).1 + 1, row.owner)
+        -- Every input the link included (its map) keeps its records in
+        -- the output.
+        for (n, rs) in ownerRecs do
           for r in rs do
             unless outRecs.contains r do
               let what := match UnitRecord.decode r with
                 | .ok d => d.path
                 | .error e => e
               die s!"lean-cc: {out}: the link included {n}, a lean-cc unit ({what}), but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
-            expected := expected.insert r ((expected.getD r (0, n)).1 + 1, n)
+          unless rs.isEmpty || placed.contains n do
+            die s!"lean-cc: {out}: the link included {n}, which has unit records, but the linker's map shows no input section {UnitRecord.sectionName} of it placed in the output, so how many times the image must carry them is not known; not supported"
         let outCounts : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, k) => m.insert r k) {}
         for (r, (k, n)) in expected.toList do
           if outCounts.getD r 0 < k then

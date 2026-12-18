@@ -442,8 +442,9 @@ symbol table and nothing else of the unit is in either table: no defined
 global or weak symbol, in the symbol table or the dynamic one, of a name
 the unit defines (`CompiledUnit.defs`, its external definitions), and no
 defined local symbol in the symbol table of a label of its pieces other
-than those names (its internal-linkage objects and functions, whose
-labels its tag qualifies). Anything else is refused: some anchors in
+than those names (its other local labels: its internal-linkage objects
+and functions, and labels the compiler generates, which its tag
+qualifies). Anything else is refused: some anchors in
 the image and others not (`discardPartial`: the link kept part of the
 unit, which the statements' `LinkedFrom` cannot describe: it places
 every section of every object), or no anchor but one of the unit's
