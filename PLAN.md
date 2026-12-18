@@ -1371,7 +1371,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       `docs/design/IMAGE-CHECK.md`). Also part of it is
       `StartupEstablishes units Inv`, that every startup memory whose
       static initialisers are defined (`C.StartupOK`) satisfies `Inv`.
-      Both are C-level statements. The trace-aware form (`CallSpec`'s
+      Both are C-level statements. The image starts from the pinned
+      memory instead (`ImageStart`'s `pin T units L m`, carrying the
+      link's placement constraints), which `InitMem`, with no
+      constraints, excludes, so the image handoff must establish `Inv`
+      on each pinned start as well, by a proved transport lemma (for an
+      `Inv` that placement constraints do not affect) or a premise of
+      its own (`docs/design/IMAGE-CHECK.md`, #293, owns it). The trace-aware form (`CallSpec`'s
       `ends` for a process end and `trap` for a trap, separate
       predicates on the invocation's trace, and `post`, which receives
       the trace through the matching `retOut`, all carried by
@@ -1709,12 +1715,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       is none (#237's ruling); a call such as `f(1.0L, buf)` with a
       precondition on `buf` is still outside the domain, not UB. The
       exposure there must also take, as roots, the live pointer
-      fragments of every argument whose layout is known, as `ToAbi.agg`
-      exposes them (`ValReach` does not look inside `.agg` values), so
+      fragments of every argument whose layout is known, after its
+      padding rule (`PadStore`), as `ToAbi.agg` exposes them (`ValReach`
+      does not look inside `.agg` values; a fragment copied into padding
+      is replaced there and exposes nothing), so
       that `f(1.0L, s)` with `s.p` pointing to a local buffer the
       precondition reads is outside the domain too, and likewise for
       `CallReady` beside an aggregate of unknown layout; the fixture
-      passes the pointer in a real aggregate member to both guards. The check of a proposed
+      passes the pointer in a real aggregate member to both guards,
+      and, as a negative case, a fragment only in padding. The check of a proposed
       `extRet`, `envStep`, `exit` or `abort` (`allowed`, `topLevel`) sees
       the memory of the waiting state immediately before that response,
       so it includes environment steps that wrote or freed memory after
@@ -1783,7 +1792,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       that reveals the `int`-parameter function at 64 or at 320); the
       fixture covers that case beside one with a fixed target. Otherwise a
       `callIn` the contract forbids is the environment's violation
-      (`envBad`), as is an operation list with a classified violation
+      (`envBad`) through a successful operation outcome (likewise a
+      forbidden `extRet`, `envStep`, `exit` or `abort`: a forbidden
+      response whose read cannot place what it exposes has no `EnvOps`
+      outcome and, being forbidden, no `envPlaceUB`, so unless its list
+      is `EnvBadOps` it has no step; the fixture covers the permitted
+      and forbidden versions of such a read, from `ep_nested`), as is an operation list with a classified violation
       (`Mem.EnvBadOps`, freeing the callee's block, say), a call in
       whose shape fits but whose arguments do not decode (`.unread` for
       a covered pointer parameter, no `OfAbiList`), one to an
@@ -2381,10 +2395,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       the source side: the checked prototype completes the declaration
       the unit already has, which gives the call's C and IR call types,
       and the name stays in `Iface.extNames`. The production checker
-      still derives each foreign function's arity from the unit's
-      prototypes (`ForeignFn.arity`, `arityProblems`) until PR C3 removes
-      that requirement, so the completed declaration must feed that
-      derivation too (without it, and without the standalone checker's
+      still derives arity metadata from the units' prototypes until PR
+      C3 removes that requirement: `CUnit.foreignOf` gives
+      `ForeignFn.arity` for each external function some checked unit
+      uses, no checked unit defines and a nonvariadic prototype
+      declares (a runtime helper referenced only by other runtime
+      objects gets none and needs none), and `arityProblems` compares
+      the metadata supplied, so the completed declaration must feed
+      that derivation too (without it, and without the standalone checker's
       explicit `--foreign=NAME:N`, a foreign function that wins
       resolution has no arity and `Link.link` reports `noArity`); no new
       full-signature input is needed. The pinned `lean.h` does not
