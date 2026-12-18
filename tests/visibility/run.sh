@@ -237,10 +237,12 @@ if C_INCLUDE_PATH="$src/sys" gcc -O0 -fPIE -pie -fvisibility=hidden -fkeep-stati
    && LC_ALL=C readelf -sW "$out/gcc-pks" | awk '$8 == "h" { print $5, $6 }' | has -x "GLOBAL HIDDEN"; then
   pass "pruned-i.c -fkeep-static-functions: gcc's PIE keeps h GLOBAL HIDDEN (the inline helper is not emitted)"
 else fail "pruned-i.c -fkeep-static-functions: gcc"; fi
-if C_INCLUDE_PATH="$src/sys" gcc -O2 -fPIE -pie -fvisibility=hidden -fkeep-static-functions "$src/pruned-p.c" -o "$out/gcc-pks2" \
-   && LC_ALL=C readelf -sW "$out/gcc-pks2" | awk '$8 == "h" { print $5, $6 }' | has -x "LOCAL DEFAULT"; then
-  pass "pruned-p.c -O2 -fkeep-static-functions: gcc keeps the non-inline helper, h LOCAL DEFAULT"
-else fail "pruned-p.c -O2 -fkeep-static-functions: gcc"; fi
+if C_INCLUDE_PATH="$src/sys" gcc -O2 -fPIE -pie -fkeep-static-functions "$src/pruned-q.c" "$src/hdef-h.c" -o "$out/gcc-pks2" \
+   && LC_ALL=C readelf -sW "$out/gcc-pks2" | awk '$8 == "h" { print $5, $6 }' | has -x "LOCAL DEFAULT" \
+   && C_INCLUDE_PATH="$src/sys" gcc -O2 -fPIE -pie "$src/pruned-q.c" "$src/hdef-h.c" -o "$out/gcc-pks3" \
+   && LC_ALL=C readelf -sW "$out/gcc-pks3" | awk '$8 == "h" { print $5, $6 }' | has -x "GLOBAL HIDDEN"; then
+  pass "pruned-q.c+hdef-h.c -O2: gcc keeps the non-inline helper under -fkeep-static-functions (h LOCAL DEFAULT), discards it without (h GLOBAL HIDDEN)"
+else fail "pruned-q.c+hdef-h.c -O2 -fkeep-static-functions: gcc"; fi
 if C_INCLUDE_PATH="$src/sys" "$cc" -fkeep-inline-functions -c "$src/pruned-i.c" -o "$out/pki.o" 2>"$out/pki.err"; then fail "-fkeep-inline-functions must be refused"
 else has "it makes GCC emit unused inline functions, static inline ones included" < "$out/pki.err" \
   && pass "-fkeep-inline-functions: refused" || fail "-fkeep-inline-functions: $(head -2 "$out/pki.err")"; fi
