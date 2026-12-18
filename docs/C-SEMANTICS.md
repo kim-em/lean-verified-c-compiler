@@ -10469,7 +10469,7 @@ justified*):
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
    guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee. Preserving them needs the relocations and the
+   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
