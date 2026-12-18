@@ -387,6 +387,31 @@ of the symbols a unit contributes). -/
 def Linked.DeclUsed (L : Linked) (d : Nat × GlobalVar) : Prop :=
   d.2.status ≠ .declaration ∨ ∃ P, L.units[d.1]? = some P ∧ d.2.symbol ∈ usedSyms P
 
+/-- The symbol attributes `Linked.WF` admits: none, or a visibility
+attribute, `visibility("default")` (`LEAN_EXPORT`'s) or
+`visibility("hidden")`. `-fvisibility=hidden` is an emission option
+(`Opts.hiddenDefault`), not an attribute: an unannotated definition
+compiled with it has none. -/
+def _root_.LeanCFrontend.Ast.SymbolAttrs.visOnly (a : SymbolAttrs) : Bool :=
+  decide (a = {}) || decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden })
+
+/-- Unit `u` refers to the symbol named `n` (`usedSyms`, the references
+the elaborated AST retains: the global references of function bodies
+and the addresses of flattened initialisers; an operand the frontend
+drops, as `_Generic`'s controlling expression, is none). For an external
+declaration, a compiler may emit an undefined symbol whether or not it
+is referred to (lean-cc's assembly can leave a default one), but makes
+it hidden, with the declaration's visibility, only for a reference its
+emitted code or data keeps, which may be fewer (GCC drops references in
+code it discards; the image check refuses a definition made hidden only
+by such a reference, `ImageCheck.hiddenByReference`).
+An external definition of the compiler's slice is emitted whether or
+not it is used (GCC may omit an unused internal inline one). -/
+def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=
+  match L.units[u]? with
+  | some P => (usedSyms P).contains n
+  | none => false
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -502,10 +527,31 @@ structure Linked.WF (L : Linked) : Prop where
   semantics, a subset choice. -/
   tlsNoRef : ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
     ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false
-  /-- No symbol attributes (weak, alias, section, visibility), and no
-  inline-only function definitions (C11 6.7.4p7). -/
-  noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs = {}
-  noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs = {}
+  /-- No symbol attributes but a visibility, the default or hidden
+  (`SymbolAttrs.visOnly`: no weak, alias, section, used, protected or
+  internal), and no inline-only function definitions (C11 6.7.4p7). A
+  visibility decides link admission (here and `visDef`: a hidden
+  declaration referred to needs a definition in a C unit), but does not
+  change the C semantics of an admitted executable
+  (docs/C-SEMANTICS.md, *Visibility and interposition*): no definition
+  in it can be interposed, and the environment may reach every external
+  definition by name (`ExportReach`), a hidden one too, which
+  over-approximates what a shared library can do. -/
+  noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true
+  noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true
+  /-- An external symbol that a unit declares hidden and refers to is
+  defined by a unit (GCC ignores the visibility of an internal one). A
+  hidden reference binds only to a definition within the static link
+  (an object file's, or a linker-defined symbol's), never to a shared library's, and the semantics does not say
+  which component defines a symbol the units do not, so that case is
+  refused, as resolution refuses it (`Linked.ResolveOK.visDef`). A
+  hidden declaration its unit does not refer to does not count (GCC
+  emits no symbol for it): another unit's default reference to the name
+  may bind to a shared library's definition. -/
+  visDef : ∀ s ∈ L.syms, s.unit = none →
+    ((L.objDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name) ||
+      (L.funDecls s).any (fun d => d.2.attrs.visibility == some .hidden && L.unitUses d.1 s.name)) = true →
+    (L.objDefs s ≠ [] ∨ L.funDefs s ≠ [])
   noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
   /-- A definition is at least as aligned as every declaration of its
   object (C11 6.7.5p7: a declaration with an alignment specifier needs an

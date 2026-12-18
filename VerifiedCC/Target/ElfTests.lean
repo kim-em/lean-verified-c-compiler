@@ -223,6 +223,8 @@ structure Spec where
   bssAddr : Nat := 0x401208
   mainName : Nat := 1
   mainShndx : Nat := 1
+  /-- `main`'s `st_other` (its visibility in the low two bits). -/
+  mainOther : Nat := 0
   entry : Nat := 0x400100
   seg0memsz : Nat := 0x104
   dataName : Nat := 7
@@ -240,8 +242,8 @@ def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) (a
   le 4 name ++ le 4 type ++ le 8 flags ++ le 8 addr ++ le 8 off ++ le 8 size ++ le 4 link ++ le 4 info ++
     le 8 align ++ le 8 entsize
 
-def sym (name info shndx value size : Nat) : List UInt8 :=
-  le 4 name ++ [info.toUInt8, 0] ++ le 2 shndx ++ le 8 value ++ le 8 size
+def sym (name info shndx value size : Nat) (other : Nat := 0) : List UInt8 :=
+  le 4 name ++ [info.toUInt8, other.toUInt8] ++ le 2 shndx ++ le 8 value ++ le 8 size
 
 def strs (ss : List String) : List UInt8 := ss.flatMap fun s => s.toUTF8.toList ++ [0]
 
@@ -255,7 +257,7 @@ def elf (sp : Spec := {}) : ByteArray :=
     le 8 sp.entry ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
   let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 sp.seg0memsz ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
-  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
+  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 sp.mainOther ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
   let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName sp.dataType sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
@@ -296,6 +298,22 @@ theorem elf_ok_syms : True := by
 
 theorem elf_ok_bytes : True := by
   run_tac expectEq (sectionBytes) (some okBytes)
+  trivial
+
+/-- A symbol's visibility is the low two bits of `st_other` (ELF gABI,
+`ELF64_ST_VISIBILITY`; #245): `main` is `STV_DEFAULT` by default,
+`STV_HIDDEN` with `st_other` 2 or `0xfe`, `STV_PROTECTED` with 3,
+`STV_INTERNAL` with 1 or `0xfd`. -/
+def mainVis (sp : Spec := {}) : Option (Option Nat) :=
+  (Elf.parse (elf sp)).toOption.map fun f => (f.symbols.find? (·.name == "main")).map (·.vis)
+
+theorem elf_sym_vis : True := by
+  run_tac expectEq (mainVis) (some (some 0))
+  run_tac expectEq (mainVis { mainOther := 2 }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 0xfe }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 3 }) (some (some 3))
+  run_tac expectEq (mainVis { mainOther := 1 }) (some (some 1))
+  run_tac expectEq (mainVis { mainOther := 0xfd }) (some (some 1))
   trivial
 
 /-- Segment 0 writable (`PF_W`): `.text` is writable, though its flags say not. -/

@@ -9,7 +9,7 @@
  * The varargs-calls demo: its only construct outside lean-cc's intake is
  * the call of a variadic function (printf). Its format strings are char
  * arrays with brace-enclosed initialisers, not string literals, so it does
- * not also need the strings or string-init unblockers.
+ * not also need the strings unblocker.
  */
 #include <stdio.h>
 

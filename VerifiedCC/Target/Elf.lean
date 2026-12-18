@@ -243,6 +243,8 @@ def STB_WEAK := 2
 path: the first definition of the name a lookup records in the
 namespace's unique-symbol table is returned thereafter). -/
 def STB_GNU_UNIQUE := 10
+def STV_DEFAULT := 0
+def STV_HIDDEN := 2
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
 def STT_FUNC := 2
@@ -326,8 +328,8 @@ structure Symbol where
   bind : Nat
   type : Nat
   shndx : Nat
-  /-- `st_other`, whose low two bits are the visibility (a shared
-  object's exports, `ImageCheck.sharedExportProblems`). -/
+  /-- `st_other`, whose low two bits are the visibility (`Symbol.vis`;
+  a shared object's exports, `ImageCheck.sharedExportProblems`). -/
   other : Nat := 0
   deriving Repr
 
@@ -336,6 +338,10 @@ def defined (s : Symbol) : Bool := s.shndx != SHN_UNDEF
 def isGlobal (s : Symbol) : Bool := s.bind == STB_GLOBAL || s.bind == STB_WEAK
 /-- Default visibility (`STV_DEFAULT`). -/
 def defaultVis (s : Symbol) : Bool := s.other % 4 == 0
+/-- The visibility, `ELF64_ST_VISIBILITY(st_other)`: the low two bits
+of `st_other` (`STV_DEFAULT` 0, `STV_INTERNAL` 1, `STV_HIDDEN` 2,
+`STV_PROTECTED` 3; ELF gABI, *Symbol Visibility*). -/
+def vis (s : Symbol) : Nat := s.other % 4
 end Symbol
 
 /-- A retained relocation (`Elf64_Rela`). -/

@@ -257,6 +257,216 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: a unit with two different explicit visibilities** (#245,
+`Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
+`__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
+have more than one value, as `int a __attribute__((visibility("hidden"))),
+b __attribute__((visibility("default")));`; also any value other than
+default or hidden, an argument that is not string literals, and a
+visibility attribute outside the admitted positions (the entry
+*Refused: a visibility attribute outside the admitted positions*):
+in a type position, where GCC ignores it while the frontend can give it
+to the entity (inside a parenthesis of the code, `int
+(__attribute__((visibility("hidden"))) x);`, a parameter, a cast; after
+a `*`; C23 `int [[gnu::visibility("hidden")]] x;`), and in some positions
+GCC honours (C23 `int x [[gnu::visibility("hidden")]];`, refused under
+ruling 10). Also refused: an explicit hidden in a unit with an
+assembler label (`EXT int v __asm__("real") __attribute__((visibility("hidden")));`,
+`EXT` the storage-class keyword for external linkage): GCC 11 emits
+the asm-named undefined symbol `real` default, the backend would hide
+it; workaround: drop the label, or the attribute. The scan counts
+conservatively an `asm` statement after a `)` (`if (c) __asm__("");`)
+as a possible label (the slice refuses `asm` statements anyway). GCC accepts the first
+(it keeps each symbol's first visibility and refuses only two on one
+symbol). The pinned frontend keeps a symbol's last visibility, and the
+AST does not say which declaration gave it, so with one explicit
+visibility per unit the two agree on each symbol's value (what GCC
+emits for it is then the next entry's and the assembler-label rule's
+concern). The refusal message
+says how to compile such a unit: one value throughout. For definitions,
+`LEAN_EXPORT`'s default with `-fvisibility=hidden` for the rest. The
+flag does not replace a hidden declaration of a symbol defined in
+another unit (its undefined symbol stays default). For this rule alone,
+such a declaration can move to a unit whose explicit visibility is
+hidden; a checked link then also needs the symbol's definition hidden
+in its own checked unit (the next entry), so the choices that link are:
+make the definition hidden in its own unit, or remove the declaration's
+attribute.
+Lean's generated C passes.
+Lifted by per-declaration tracking of visibility attributes in a later
+PR (a frontend that keeps each declaration's attributes, or the driver
+checking per declaration).
+
+**Refused: a definition made hidden only by another unit's hidden
+declaration** (#245, `ImageCheck.hiddenByReference`, round 8 of PR
+#469). A checked link in which a checked unit *emits* a hidden
+undefined symbol for `x` (a reference its code or data keeps), while no
+checked unit defines `x` hidden (its definition is another unit's
+default one, or foreign, hidden or not), is refused: the reference would
+make the linked definition hidden, and GCC, which drops references in
+code it discards (`(void)x`, `0 && f()`, `if (0) f();`, an unused
+`static inline` body), can leave it default. This is the image check's,
+on the emitted symbols; link admission (`C.Linked.WF.visDef`) reads the
+source's references, so a unit whose only use is discarded (`(void)&x`)
+still needs a checked C unit to define `x` (C17 6.9p5); with a default
+definition there it passes admission, emits no hidden reference, and
+this check does not apply. Workaround: give the definition the same hidden visibility
+(`visibility("hidden")` or `-fvisibility=hidden` in its checked unit),
+or drop the attribute from the declaration.
+
+**Refused: a hidden reference only in an unused definition of a system
+header** (#245, `Driver.prunedHiddenRef`, round 9 of PR #469). The
+intake leaves out the unused definitions of system headers with
+internal linkage (`Slice.prune`); GCC at `-O0` may emit them (it does
+for a static function that is not `inline` and for a static object, the
+cases measured, tests/visibility's `pruned-f.c`, `pruned-g.c`; not for
+an unused `static inline` one). When such a definition refers to a
+symbol the unit declares hidden and does not define, GCC's object can
+have the hidden undefined symbol where lean-cc's has none, so the linked
+definition's visibility could differ: the unit is refused,
+conservatively, also when the unit's kept code refers to the symbol too
+(a kept use can be one emission discards, `(void)&x`, `pruned-d.c`).
+Workaround: include a header without the definition, or remove its
+reference to the symbol. If the definition is `static inline`, every
+other declaration of it precedes the definition in the same file, and
+no definition GCC emits reaches it, removing the declaration's attribute
+also works. Otherwise the reference is refused by the next entry.
+
+**Refused: an external reference in an unused system-header definition
+GCC emits** (#245, `Driver.prunedEmittedRef`, round 11 of PR #469).
+This applies when the pruning removes a system-header definition that
+GCC at `-O0` emits, and that definition refers to a name with external
+linkage, whatever the name's visibility. The driver's root set
+approximates what GCC emits, conservatively:
+- a static function that is not `inline`, or that has a declaration
+  after its definition, which could be the first `inline` one (GCC emits
+  a body defined before its first `inline` declaration; round 14);
+- a file-scope static object;
+- every removed definition those reach through internal references: a
+  `static inline` helper one of them calls, a function whose address
+  one holds (round 12), or a block-scope static of a function they reach
+  (round 14). A block-scope static is not a root of its own.
+GCC at `-O0` emits the definition, and its call of the name goes
+through `R_X86_64_PLT32`. In a position-independent executable that
+relocation makes GNU ld localise a hidden definition of the name, in
+this unit or another unit, while lean-cc's image keeps it
+`GLOBAL HIDDEN`. Under a pragma that optimises the definition
+(`#pragma GCC optimize`), GCC can also call a name the source does not
+write (`printf_unlocked` lowered to `puts_unlocked`). Refused
+conservatively. A `static inline` definition with no declaration after
+it that no such definition reaches is still pruned and accepted, because GCC does not emit it
+unused. The driver refuses `-fkeep-inline-functions`, which would make
+GCC emit it. `-fkeep-static-functions` keeps only the static functions
+that are not inline, which the check counts as emitted at every
+optimisation level, so it is accepted. glibc's headers and
+Lean's `lean.h` have no such definitions. Such a definition with
+assembly (an `asm` statement, whose template can call a symbol or make
+it weak, `.weak`) is refused whatever it names (round 13), because the
+slice checks the assembly of kept bodies only. Workaround: include a
+header without the definition, or remove the path from the emitted
+definition to the reference, or the reference itself. A function that
+is not inline and that nothing emitted refers to can instead be declared
+`static inline`, at its definition or at a declaration before it, with
+any later prototype moved before the definition or removed.
+
+**Refused: hidden visibility on a library or reserved name** (#245,
+`ImageCheck.libraryName`, rounds 9 and 10 of PR #469 and the ruling
+before its round 11). The names are:
+- the functions of the C17 library (`libraryNames`: Annex B, the
+  clauses 7.2 to 7.30, and Annex K's interfaces), with C99's `gets`
+  (removed in C11; glibc declares it in older language or feature modes, as -std=gnu99);
+- the math functions of `<math.h>` and `<complex.h>`, and those C17
+  7.31.1 reserves (`mathNames`, with their `f` and `l` variants);
+- the POSIX and glibc functions GCC may call on its own (`bcopy`,
+  `posix_memalign`, the `_unlocked` output functions glibc defines,
+  `sincos`, `exp10`, `pow10`), and the names only GCC's builtins call
+  (`puts_unlocked`, `printf_unlocked`, `fprintf_unlocked`, which glibc
+  does not define);
+- the string and memory functions whose builtins the frontend lowers to
+  calls (`Ast.libcBuiltinNames`: `memchr`, `strdup`, `index`, ...);
+- the library's names of `_` and a lowercase letter that GCC, glibc or
+  its startup files can bind for a C program (`_exit`, `_setjmp`,
+  `_longjmp`, `_mcount`, `_start`, `_init`, `_end`, ..., in
+  `libraryNames`);
+- the names C17 7.1.3p1 reserves for every use (`reservedName`): a
+  leading `__`, or `_` and an uppercase letter (`__stack_chk_fail`,
+  libgcc's helpers, `_GLOBAL_OFFSET_TABLE_`). Other names of `_` and a
+  lowercase letter are allowed (`_lean_main`, #243), and so, in
+  lean-cc, are names matching C17 7.31's future library directions
+  (`total`, `string`), which GCC does not call.
+
+The lists are conservative, not GCC's complete set of library builtins.
+GCC can discard a call the source writes and lower a loop to a call of
+its own, whose undefined symbol is default whatever the declaration's
+attribute (GCC 11, measured with `memset` and `memcpy` at `-O2`); and
+in a position-independent executable GNU ld makes a hidden definition
+local when such a call refers to it.
+
+So lean-cc refuses:
+- at intake, an explicit hidden attribute on such a name with external
+  linkage, a declaration's too (`Driver.hiddenCallTarget`; GCC ignores
+  the attribute of an internal one, and C17 7.1.3p1 reserves the
+  library's names for external linkage);
+- at the compile, a symbol of the compiled unit hidden under such a
+  name, `-fvisibility=hidden`'s definitions included
+  (`CUnit.hiddenLibrarySymbol`);
+- in the image check, any such name our units make hidden
+  (`hiddenCallTarget`).
+
+Workaround: rename the symbol, or leave it default: remove every
+explicit hidden attribute on it, a declaration's included, in every
+unit, and give its definition `visibility("default")` or compile that
+unit without `-fvisibility=hidden`.
+
+**Refused in a position-independent image: a hidden function a PIC unit
+defines with a local alias** (#245, `ImageCheck.hiddenAliased`, round
+10 of PR #469). Under `-fpic` or `-fPIC` lean-cc gives each external
+function it defines a local alias, which the unit's own calls bind to;
+GCC calls the function, where it emits the call, through an `R_X86_64_PLT32` relocation, and in a
+PIE GNU ld makes such a hidden definition local (`LOCAL DEFAULT`), where
+lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses every
+hidden function with a local alias in a position-independent image
+(`ET_DYN`), conservatively, whether or not a unit calls it (an uncalled
+one, `main` included, is `GLOBAL HIDDEN` in GCC's PIE too, unless
+something else localises it, `--export-dynamic` say); without PIE both keep it `GLOBAL HIDDEN` and the link is
+checked (tests/visibility's `picinner.c`). Workaround: link with
+`-no-pie`.
+
+**Refused: a visibility attribute outside the admitted positions** (#245,
+`Driver.VisAttr`, settled ruling 10 of PR #469). The check is an
+allowlist, read from the tokens the parser sees (pragmas it lifts looked
+through): a GNU `__attribute__((visibility(...)))` at file scope, outside
+every parenthesis, not after a `*`, not on a tag and not in a `typedef`;
+a C23 `[[gnu::visibility(...)]]` at file scope at the start of a
+declaration. Every other occurrence is refused, where GCC ignores it
+(and the frontend could give it to the entity) and where GCC honours it
+alike. GCC 11's meaning, measured:
+
+| Refused shape | GCC 11 | Workaround |
+|---|---|---|
+| `int (__attribute__((visibility("hidden"))) x);` (parenthesised declarator) | ignored, warning; `x` default | the attribute at the declaration's start |
+| `int *__attribute__((visibility("hidden"))) p;` (after a `*`) | ignored, warning; `p` default | the attribute at the declaration's start |
+| `struct __attribute__((visibility("hidden"))) S {...} s;`, `struct S {...} __attribute__((visibility("hidden"))) s;` (on a tag) | ignored on types, warning | the attribute at the declaration's start, or after the declarator |
+| after a tag's name, before a pointer declarator, `struct S; struct S __attribute__((visibility("hidden"))) *p;` | honoured: `p` hidden | the attribute at the declaration's start |
+| after a tag and a qualifier, `struct S {...} const __attribute__((visibility("hidden"))) s = {1};`, `struct S const __attribute__((visibility("hidden"))) s;` | honoured: `s` hidden | the attribute at the declaration's start, or after the declarator |
+| `typedef int T __attribute__((visibility("hidden")));` | ignored, warning | the attribute on the declarations of objects and functions |
+| a parameter's, a cast's, one in `sizeof` or `typeof` | ignored, warning | remove it |
+| nested in another attribute, `aligned(sizeof(int __attribute__((visibility("hidden")))))` | ignored, warning | remove it |
+| in a block, `{ EXT int y __attribute__((visibility("hidden"))); }` (`EXT` the storage-class keyword for external linkage) | honoured: `y` hidden | a file-scope declaration |
+| C23 after a declarator's name, `int x [[gnu::visibility("hidden")]];` | honoured: `x` hidden | the C23 attribute at the declaration's start |
+| C23 in the type position, `int [[gnu::visibility("hidden")]] x;` | ignored, warning; `x` default | the C23 attribute at the declaration's start |
+| a GNU and a C23 specifier side by side, either order | `__attribute__((aligned(4))) [[gnu::visibility("hidden")]] int x;` is an error; the other order honoured | one syntax per declaration |
+| a pragma the parser keeps (`GCC diagnostic`) inside a specifier, `__attribute__((_Pragma("GCC diagnostic push") visibility("hidden")))` | an error (`expected ')' before '#pragma'`); a lifted one (`clang diagnostic`) is looked through, as GCC does | the pragma outside the attribute |
+
+`#pragma GCC visibility` is refused by the frontend, so it is no
+workaround here. The C23 rows apply once lean-cc admits C23: today its
+semantic profiles are C99's and C17's (#473; `-std=c11` maps to C17's)
+and it refuses `-std=c2x`, so no C23 attribute is compiled. Lean's generated C passes.
+Per-declaration tracking (provenance) would lift the one-value rule
+above; lifting the position restrictions also needs the frontend to
+agree with GCC on which entity an attribute applies to (a type-position
+one to none).
+
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry
