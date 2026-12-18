@@ -27,7 +27,7 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- `.void` is a value of every lowered result type. -/
 theorem retVal_void : ∀ rt, RetVal rt .void

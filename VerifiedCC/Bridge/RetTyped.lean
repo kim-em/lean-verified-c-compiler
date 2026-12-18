@@ -162,7 +162,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
   | retOutUB => trivial
   | retUB => trivial
   | trap => trivial
-  | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v _ _ _ =>
+  | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v _ _ =>
     obtain ⟨⟨hb, hf, hbl, hc⟩, -⟩ := h
     cases dst <;> exact ⟨hb, hf, hbl, hc⟩
   | callIn _ ht _ _ _ heb =>
@@ -174,7 +174,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
   | exit => trivial
   | abort => trivial
   | envIdle => exact h
-  | envStep _ _ => exact ⟨h.1, fun _ _ _ _ _ e => by cases e⟩
+  | envStep _ => exact ⟨h.1, fun _ _ _ _ _ e => by cases e⟩
   | envBad _ => trivial
 
 theorem typed_star (hok : ProgOk gs) {c c' : Cfg.State × List Event} {tr : List Event}

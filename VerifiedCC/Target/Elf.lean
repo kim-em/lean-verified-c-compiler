@@ -5,10 +5,11 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.LinkCheck
 
 /-!
-# Reading a linked x86-64 ELF executable
+# Reading a linked x86-64 ELF executable or shared object
 
 `Elf.parse` reads the bytes of an ELF file as the gABI lays it out (ELF64,
-little-endian, `EM_X86_64`, `ET_EXEC`): the file header, the program
+little-endian, `EM_X86_64`; `ET_EXEC`, or `ET_DYN` for a PIE or a shared
+object): the file header, the program
 headers, the section headers with their names, the symbol table
 (`SHT_SYMTAB` and its string table) and the relocation sections
 (`SHT_RELA`, present when `ld` ran with `--emit-relocs`). Every read is
@@ -25,8 +26,9 @@ used.
   against shared libraries with eager binding (lane D; *Dynamically
   linked executables* below, `dynamicErrors`), or a dynamically linked
   position-independent executable (`ET_DYN` with `DF_1_PIE`, read at
-  bias 0; *Position-independent executables* below); no shared objects
-  (milestone 6's PIC slice), no indirect-function (`STT_GNU_IFUNC`)
+  bias 0; *Position-independent executables* below), or a shared object
+  (`ET_DYN` without a program interpreter, read as a PIE is; `isShared`,
+  milestone 6's PIC slice); no indirect-function (`STT_GNU_IFUNC`)
   symbols; thread-local storage only another object's (see `tlsErrors`,
   *Foreign thread-local storage* below; TLS in our units is milestone 9);
 * the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
@@ -45,20 +47,24 @@ used.
   them so, and the check sees it;
 * the loadable segments map the file by pages: `p_offset` and `p_vaddr`
   have the same offset in a 4 KiB page, and `p_align` is a power of two
-  (or 0 or 1) they are congruent modulo;
+  (or, in an executable, 0 or 1) they are congruent modulo (a shared
+  object's is a positive multiple of the page, `sharedLayoutErrors`);
 * every loadable segment ends, page-rounded, in the canonical user half
   (at most `2 ^ 47`); one that is not writable has no zero-filled tail
   (`p_memsz = p_filesz`: Linux's zero fill of a read-only tail is not
   modelled);
 * a section the check reads is the only section of its name;
 * the entry point `e_entry` is in an executable section (`Error.entry`;
-  that it is the startup code's is `ImageCheck`'s);
+  that it is the startup code's is `ImageCheck`'s), but in a shared
+  object, whose `e_entry` is decoded but not validated as a startup
+  address;
 * read-only notes (`SHT_NOTE`, such as `.note.gnu.property`) are loader
   metadata, like the file and program headers that the first segment also
   maps: they are not part of the program and are left out, as is a
   dynamically linked file's read-only dynamic-linking metadata
   (`dynMeta`); so is lld's zero-filled `.relro_padding` at the end of
-  `PT_GNU_RELRO`, under the conditions of `relroPadding`;
+  `PT_GNU_RELRO`, under the conditions of `relroPadding` and in a
+  non-executable load segment (out of the section view, not unmapped);
 * the symbols: see `rawSymbols`, `dynDefSymbols` and `pltSymbols`;
   a symbol's section index names a section, or is `SHN_ABS`;
 * the program-header table is one Linux loads: one to 73 entries (at
@@ -230,6 +236,10 @@ def SHN_XINDEX := 0xffff
 def STB_LOCAL := 0
 def STB_GLOBAL := 1
 def STB_WEAK := 2
+/-- GNU's unique binding, which glibc's lookup considers (with its own
+path: the first definition of the name a lookup records in the
+namespace's unique-symbol table is returned thereafter). -/
+def STB_GNU_UNIQUE := 10
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
 def STT_FUNC := 2
@@ -313,11 +323,16 @@ structure Symbol where
   bind : Nat
   type : Nat
   shndx : Nat
+  /-- `st_other`, whose low two bits are the visibility (a shared
+  object's exports, `ImageCheck.sharedExportProblems`). -/
+  other : Nat := 0
   deriving Repr
 
 namespace Symbol
 def defined (s : Symbol) : Bool := s.shndx != SHN_UNDEF
 def isGlobal (s : Symbol) : Bool := s.bind == STB_GLOBAL || s.bind == STB_WEAK
+/-- Default visibility (`STV_DEFAULT`). -/
+def defaultVis (s : Symbol) : Bool := s.other % 4 == 0
 end Symbol
 
 /-- A retained relocation (`Elf64_Rela`). -/
@@ -388,7 +403,7 @@ def parseHeader (b : ByteArray) : R Header := do
   unless ver == 1 do throw (.badIdent "EI_VERSION" ver)
   need b "the ELF header" 0 64
   let type := le b 16 2
-  unless type == ET_EXEC || type == ET_DYN do throw (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" type)
+  unless type == ET_EXEC || type == ET_DYN do throw (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE or a shared object)" type)
   let machine := le b 18 2
   unless machine == EM_X86_64 do throw (.badHeader "e_machine (EM_X86_64 = 62)" machine)
   let version := le b 20 4
@@ -502,7 +517,7 @@ def parseSymbols (b : ByteArray) (secs : List Section) (st : Section) : R (List 
     names := names.insert off name
     out := out.push
       { index := i, name, value := le b (o + 8) 8, size := le b (o + 16) 8, bind := info / 16,
-        type := info % 16, shndx }
+        type := info % 16, shndx, other := le b (o + 5) 1 }
   pure out.toList
 
 def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Section) : R RelocSection := do
@@ -1011,8 +1026,8 @@ def definedSymbols : List Symbol :=
     s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE && s.type != STT_TLS &&
       !f.tlsBound s
 
-/-- The global and weak symbols the executable defines in its dynamic
-symbol table. -/
+/-- The global and weak symbols the file defines in its dynamic symbol
+table. -/
 def dynDefs : List Symbol := f.dynsyms.filter fun d => d.index != 0 && d.defined && d.isGlobal
 
 /-- The `PT_TLS` program headers. -/
@@ -1162,17 +1177,40 @@ value of every bias relocation (`biasRelocs`) into its field before
 at bias 0: at its link addresses, with each bias relocation's field
 holding its value at bias 0 (`RawSection.withBias`). `dataByteAt` and
 `codeByteAt` below are the memory the loader makes of it at a bias `β`.
-Static PIEs, PIEs whose first loadable segment is not at 0 or whose
-segments end past `pieSpan`, and shared libraries (`ET_DYN` without
-`DF_1_PIE`) are refused. -/
+Static PIEs and PIEs whose first loadable segment is not at 0 or whose
+segments end past `pieSpan` are refused.
+
+A shared object (docs/design/CODE-MODELS.md, section 10) is a file of
+which `isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
+predicate) and which the reader then accepts: `dynamicErrors` and
+`toRawImage` require its dynamic linking information without
+`DF_1_PIE` (with it, the file is a static PIE, refused). It is read as a PIE is,
+at bias 0, with the same bias relocations: `ld.so` maps it at one
+page-aligned bias of its choosing (docs/TRUST.md, *The dynamic loader*).
+What differs: no program interpreter and no requirement of a
+`PT_PHDR` first (one, when present, is validated as for a PIE), `e_entry`
+(decoded with the header) not validated as a startup address
+(`toRawImage`, `ImageCheck.entryProblemsOf`), `DT_SONAME`
+accepted, each loadable segment's `p_align` a positive multiple of the
+page (`sharedLayoutErrors`), and its exports checked
+(`ImageCheck.sharedExportProblems`). -/
 
 def R_X86_64_RELATIVE := 8
 /-- `DT_FLAGS_1`'s `DF_1_PIE`. -/
 def DF_1_PIE := 0x08000000
 
-/-- The file is a position-independent executable (`ET_DYN`; the reader
-requires the rest, `dynamicErrors` and `toRawImage`). -/
+/-- The file is loaded at a bias (`ET_DYN`): a position-independent
+executable, or a shared object (`isShared`); the reader requires the
+rest, `dynamicErrors` and `toRawImage`. -/
 def isPie : Bool := f.header.type == ET_DYN
+
+/-- The file is a shared object: `ET_DYN` without a program interpreter
+(`toRawImage` refuses one with `DF_1_PIE`, a static PIE). -/
+def isShared : Bool := f.header.type == ET_DYN && !f.segments.any (·.type == PT_INTERP)
+
+/-- `DT_SONAME`: the checker's profile accepts it only in a shared object
+(the ELF gABI has an executable's ignored; this checker refuses it). -/
+def DT_SONAME := 14
 
 /-- glibc's `dl_new_hash`, the `DT_GNU_HASH` hash of a name: from 5381,
 `h * 33 + c` for each byte, modulo `2 ^ 32`. -/
@@ -1445,6 +1483,13 @@ def symbolicTargets : List (Nat × Nat) :=
 /-- The largest `p_align` of the loadable segments, and at least the
 page: the kernel loads a PIE at a multiple of it (`BiasOk`). -/
 def loadAlign : Nat := f.loads.foldl (fun a g => max a g.align) 4096
+
+/-- The alignment every bias is a multiple of: a PIE's `loadAlign`, which
+the kernel rounds its base to; a shared object's page (4096), which is
+all `ld.so`'s mapping of a shared object guarantees (upstream glibc 2.34
+does not honour a larger `p_align` there; docs/TRUST.md, *The dynamic
+loader*; docs/design/CODE-MODELS.md, section 10). -/
+def biasAlign : Nat := if f.isShared then 4096 else f.loadAlign
 
 /-- **The biases the kernel may load the file at** (trusted,
 docs/TRUST.md, *The dynamic loader*): for a PIE, a multiple of
@@ -1823,13 +1868,19 @@ def dynamicErrors : R Unit := do
   let interps := f.segments.filter (·.type == PT_INTERP)
   let dsegs := f.segments.filter (·.type == PT_DYNAMIC)
   let dsecs := f.sections.filter (·.type == SHT_DYNAMIC)
-  let (some ip, some dg, some ds, some st) := (interps.head?, dsegs.head?, dsecs.head?, f.dynsymSection)
-    | throw (.dynamic "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed")
-  unless interps.length == 1 && dsegs.length == 1 do throw (.dynamic "more than one PT_INTERP or PT_DYNAMIC")
+  -- A shared object has no program interpreter (`isShared`); every
+  -- other dynamically linked file has one.
+  let (some dg, some ds, some st) := (dsegs.head?, dsecs.head?, f.dynsymSection)
+    | throw (.dynamic (if f.isShared then "a dynamic segment, a dynamic section and a dynamic symbol table are needed"
+        else "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed"))
+  if interps.isEmpty && !f.isShared then
+    throw (.dynamic "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed")
+  unless interps.length ≤ 1 && dsegs.length == 1 do throw (.dynamic "more than one PT_INTERP or PT_DYNAMIC")
   -- The interpreter's name, NUL-terminated, as the kernel reads it from the file.
-  need f.bytes "the program interpreter's name" ip.offset ip.filesz
-  unless f.bytes.extract ip.offset (ip.offset + ip.filesz) == (interpreter.toUTF8.push 0) do
-    throw (.dynamic s!"the program interpreter is not {interpreter}")
+  for ip in interps do
+    need f.bytes "the program interpreter's name" ip.offset ip.filesz
+    unless f.bytes.extract ip.offset (ip.offset + ip.filesz) == (interpreter.toUTF8.push 0) do
+      throw (.dynamic s!"the program interpreter is not {interpreter}")
   -- The loader reads the dynamic section where `PT_DYNAMIC` says.
   unless ds.alloc && dg.vaddr == ds.addr && dg.filesz == ds.size do
     throw (.dynamic "PT_DYNAMIC is not the dynamic section")
@@ -1847,9 +1898,11 @@ def dynamicErrors : R Unit := do
       throw (.dynamic (if f.isPie then "a PIE whose dynamic section is not in a writable loadable segment"
         else "DT_DEBUG: the dynamic section is not in a writable loadable segment"))
   if f.isPie && dg.flags &&& 2 == 0 then throw (.dynamic "a PIE whose PT_DYNAMIC is not PF_W")
+  -- `DT_SONAME` only in a shared object, once (docs/design/CODE-MODELS.md,
+  -- section 10).
   for (t, _) in f.dynamic do
-    unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
-  for t in readTags do
+    unless knownTags.contains t || (f.isShared && t == DT_SONAME) do throw (.dynamic s!"unsupported dynamic tag {hex t}")
+  for t in DT_SONAME :: readTags do
     if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")
   -- `DT_RELACOUNT`: the loader applies the first that many `DT_RELA`
   -- entries as relative relocations, whatever their types (PR 21's
@@ -1859,14 +1912,17 @@ def dynamicErrors : R Unit := do
   let flags := (f.tag 30).getD 0
   let flags1 := (f.tag 0x6ffffffb).getD 0
   unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
-  -- `DF_1_PIE` exactly in a PIE (`ET_DYN`): an `ET_DYN` without it may
-  -- still run as an executable, but the marker is what tells a PIE from
-  -- a shared library (milestone 6's PIC slice), so the reader requires
-  -- it (#169's thirteenth review).
+  -- `DF_1_PIE` exactly in a PIE (`ET_DYN` with a program interpreter):
+  -- an `ET_DYN` without it may still run as an executable, but the
+  -- marker is what tells a PIE from a shared library, so the reader
+  -- requires it (#169's thirteenth review); a shared object (`ET_DYN`
+  -- without an interpreter) has none (`toRawImage` refuses a static PIE
+  -- before this).
   unless flags1 &&& (0xffffffff - 1 - DF_1_PIE) == 0 do
     throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW and DF_1_PIE are supported")
-  unless (flags1 &&& DF_1_PIE != 0) == f.isPie do
-    throw (.dynamic (if f.isPie then "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"
+  unless (flags1 &&& DF_1_PIE != 0) == (f.isPie && !f.isShared) do
+    throw (.dynamic (if f.isShared then "DF_1_PIE in an ET_DYN file without a program interpreter (a static PIE) is not supported"
+      else if f.isPie then "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"
       else "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
   -- After the PIE marker, so that a PIE linked at a fixed address is
   -- told by it (#187's eighth review).
@@ -1890,13 +1946,16 @@ def dynamicErrors : R Unit := do
       let some s := f.tagSection t ty
         | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
       unless f.loadBacked s do throw (.dynamic s!"the table {nm} names is not loaded from its file contents")
-  -- The loader reads the names `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH`
-  -- give at their offsets in the dynamic string table: each must be a
-  -- NUL-terminated string of it (PR 21's eighth review);
+  -- The loader reads the names `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`
+  -- and a shared object's `DT_SONAME` give at their offsets in the
+  -- dynamic string table: each must be a NUL-terminated string of it
+  -- (PR 21's eighth review), and UTF-8, as every name the reader reads
+  -- (`str`): a restriction of the checker's profile, not of ELF, whose
+  -- strings are any bytes;
   -- checked before the version requirements, which name `DT_NEEDED`
   -- entries (PR 21's eleventh review).
   for (t, v) in f.dynamic do
-    if t == 1 || t == 15 || t == 29 then
+    if t == 1 || t == 15 || t == 29 || t == DT_SONAME then
       match str f.bytes strs.index strs v with
       | .ok _ => pure ()
       | .error _ => throw (.dynamic s!"dynamic tag {hex t}: an offset that names no string of the dynamic string table")
@@ -1922,9 +1981,10 @@ def dynamicErrors : R Unit := do
   -- A PIE (milestone 6; docs/design/CODE-MODELS.md, section 4): glibc
   -- computes the executable's bias from `PT_PHDR` as it walks the
   -- program headers, and uses it for the later ones (`PT_DYNAMIC`,
-  -- `PT_INTERP`), so `PT_PHDR` comes first.
+  -- `PT_INTERP`), so `PT_PHDR` comes first. A shared object's bias is
+  -- `ld.so`'s mapping address, not read from `PT_PHDR`.
   if f.isPie then
-    unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do
+    unless f.isShared || (f.segments.head?.map (·.type == PT_PHDR)).getD false do
       throw (.dynamic "a PIE whose first program header is not its PT_PHDR")
     -- No table pointer of a PIE is 0, where its ELF header is: glibc
     -- reads a 0 `DT_RELA` as absent (2.36 on; #169's second review), and
@@ -1934,10 +1994,11 @@ def dynamicErrors : R Unit := do
   -- glibc's loader records `p_vaddr` as the interpreter's name and may
   -- read it there (PR 21's ninth review): the same bytes are mapped from
   -- the file there by a readable loadable segment.
-  unless f.loads.any (fun g => g.read && g.vaddr ≤ ip.vaddr && ip.vaddr + ip.filesz ≤ g.vaddr + g.filesz &&
-      f.bytes.extract (g.offset + (ip.vaddr - g.vaddr)) (g.offset + (ip.vaddr - g.vaddr) + ip.filesz) ==
-        (interpreter.toUTF8.push 0)) do
-    throw (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr")
+  for ip in interps do
+    unless f.loads.any (fun g => g.read && g.vaddr ≤ ip.vaddr && ip.vaddr + ip.filesz ≤ g.vaddr + g.filesz &&
+        f.bytes.extract (g.offset + (ip.vaddr - g.vaddr)) (g.offset + (ip.vaddr - g.vaddr) + ip.filesz) ==
+          (interpreter.toUTF8.push 0)) do
+      throw (.dynamic "PT_INTERP: the interpreter's name is not mapped from the file, readable, at p_vaddr")
   let named := (match f.tag 7, f.tag 8 with
     | some a, some n => [(a, n)] | _, _ => []) ++ (match f.tag 23, f.tag 2 with
     | some a, some n => [(a, n)] | _, _ => [])
@@ -2005,7 +2066,7 @@ def pltSymbols : R (List RawSym) := do
           | [] => pure ()
           | [(r, i)] =>
             let some d := f.dynsyms[r.sym]? | throw (.plt p "" "no symbol")
-            if d.defined then throw (.plt p d.name "its function is defined in the executable")
+            if d.defined then throw (.plt p d.name (if f.isShared then "its function is defined in the shared object" else "its function is defined in the executable"))
             unless d.type == STT_FUNC || d.type == STT_NOTYPE do throw (.plt p d.name s!"symbol type {d.type}")
             if d.name.isEmpty then throw (.plt p d.name "no name")
             -- What `ld` writes in the field (a consistency check: eager
@@ -2022,7 +2083,7 @@ def dynDefSymbols : List RawSym :=
     ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
-`n` the executable defines at the same address: `ld`'s versioned name of
+`n` the file defines at the same address: `ld`'s versioned name of
 it, left out of the loader's view. -/
 def versionedDynName (s : Symbol) : Bool :=
   match s.name.splitOn "@" with
@@ -2040,19 +2101,23 @@ def dynMeta (s : Section) : Bool :=
       f.segments.any (fun g => g.type == PT_INTERP && g.vaddr == s.addr && g.filesz == s.size))
 
 /-- **lld's `.relro_padding`**: the zero-filled writable section lld
-appends to the RELRO region so that `PT_GNU_RELRO` ends on a page
-boundary. It is not part of the program, and is left out of the loader's
-view (docs/TRUST.md), only when all four hold: the section is named
-`.relro_padding`; it is `SHT_NOBITS` and writable; no symbol of the
-symbol table or the dynamic symbol table is in it (its section index, or
-an address in it); and it ends exactly where a `PT_GNU_RELRO` segment
-ends. The loader still maps it (`rawSection` checks its segment), and
-the allocated sections still may not overlap it
-(`sectionOverlapErrors`). -/
+appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
+lld's common page size. It is not part of the program, and is left out
+of the section view (docs/TRUST.md) only when all four hold: the
+section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
+symbol of the symbol table or the dynamic symbol table is in it (its
+section index names it, or, but for a thread-local symbol, whose value
+is an offset in the TLS block, its address is in it); and it ends
+exactly where a `PT_GNU_RELRO` segment ends. It is still read as any
+section first: its segment must load it and grant its flags
+(`rawSection`), and it may not overlap another nonempty allocated
+section in image memory (`sectionOverlapErrors`, which leaves out
+`.tbss`); `rawSections` keeps it when its segment is executable, so that
+the writable-and-executable check still sees it. -/
 def relroPadding (s : Section) : Bool :=
   s.name == ".relro_padding" && s.nobits && s.write &&
     !((f.symbols ++ f.dynsyms).any fun y =>
-      y.shndx == s.index || (s.addr ≤ y.value && y.value < s.addr + s.size)) &&
+      y.shndx == s.index || (y.type != STT_TLS && s.addr ≤ y.value && y.value < s.addr + s.size)) &&
     f.segments.any fun g => g.type == PT_GNU_RELRO && g.vaddr + g.memsz == s.addr + s.size
 
 /-- The segment loading the section, and the section as the check sees it. -/
@@ -2091,7 +2156,7 @@ def rawSections : R (List RawSection) := do
     pure (s, ← f.rawSection s)
   let kept := ss.filterMap fun (s, r) =>
     if (s.type == SHT_NOTE || f.dynMeta s) && !r.write && !r.exec then none
-    else if f.relroPadding s then none else some r
+    else if f.relroPadding s && !r.exec then none else some r
   -- A checked section's name is the file's only section of that name, so
   -- `objdump`'s rows, listed by section name, are this section's (PR 18's
   -- second review).
@@ -2109,7 +2174,21 @@ def dsoHandleSize (s : Symbol) : Nat :=
       f.sections.any (fun t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
   else s.size
 
-/-- The global and weak symbols the check sees. -/
+/-- A local symbol of a shared object's `.symtab` that may stand for a
+definition made local (`rawSymbols`): a function or object of nonzero
+size whose section index is an ordinary one (not `SHN_UNDEF`, nor a
+reserved index such as `SHN_ABS`, whatever the number of sections) and
+names an allocated, non-thread-local section holding all of it. `secs` is
+the section table as an array, made once per file. -/
+def localCandidate (secs : Array Section) (s : Symbol) : Bool :=
+  s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT) &&
+    SHN_UNDEF < s.shndx && s.shndx < SHN_LORESERVE &&
+    match secs[s.shndx]? with
+    | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
+    | none => false
+
+/-- The global and weak symbols the check sees, and a shared object's
+local definitions (the localised ones, below). -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
   let gs := f.definedSymbols.filter fun s => s.isGlobal && !f.versionedDynName s
@@ -2125,7 +2204,47 @@ def rawSymbols : R (List RawSym) := do
     out := out.push
       { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC,
         weak := s.bind == STB_WEAK }
-  -- The dynamic symbols the executable defines (unless the symbol table
+  -- In a shared object, a definition made local by its visibility or a
+  -- version script (GNU ld 2.41 turns a hidden external definition into
+  -- an `STB_LOCAL` one of `.symtab` and leaves it out of `.dynsym`;
+  -- docs/TRUST.md, *The dynamic loader*), so that a model symbol of ours
+  -- made local is checked at its address all the same
+  -- (docs/design/CODE-MODELS.md, section 10). A candidate is a local
+  -- function or object of nonzero size inside the allocated section its
+  -- section index names (`localCandidate`), whose name
+  -- * no other local symbol of `.symtab` has, whatever its type, size or
+  --   section (but for section and file symbols, `STT_SECTION` and
+  --   `STT_FILE`, metadata which are not counted), and
+  -- * no non-local symbol of either table has, defined or not (a
+  --   versioned name included), nor any entry of `.dynsym`: a file's
+  --   `static` function is a different entity from an external one of
+  --   its name (C17 6.2.2p2-3), so a local of an imported, PLT or
+  --   dynamic name is not ours, and is left out rather than taking that
+  --   name from the loader's view.
+  -- Linker-made locals of size 0 (`_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`)
+  -- are left out. A localised symbol's binding before localisation is not
+  -- in the file, so it is read as strong (`weak := false`): a weak
+  -- definition made local loses the evidence the weak-tie check uses
+  -- against a different winner. No supported link localises a weak
+  -- definition of ours beside a foreign one of its name; if one is
+  -- supported later, it needs the binding's provenance first.
+  if f.isShared then
+    let secs := f.sections.toArray
+    let mut taken : Std.HashSet String := {}
+    for s in f.symbols do
+      if s.index != 0 && s.bind != STB_LOCAL then taken := taken.insert s.name
+    for s in f.dynsyms do
+      if s.index != 0 then taken := taken.insert s.name
+    let mut count : Std.HashMap String Nat := {}
+    for s in f.symbols do
+      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION && s.type != STT_FILE then
+        count := count.insert s.name ((count.getD s.name 0) + 1)
+    for s in f.definedSymbols do
+      if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then
+        seen := seen.insert s.name
+        out := out.push
+          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
+  -- The dynamic symbols the file defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
   let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value
   for s in dyn ++ (← f.pltSymbols) do
@@ -2172,13 +2291,27 @@ def pieLayoutErrors : R Unit := do
   if f.isPie then
     match f.loads.head? with
     | some g => unless g.vaddr == 0 do
-        throw (.unsupported s!"a PIE whose first loadable segment's p_vaddr {hex g.vaddr} is not 0")
+        throw (.unsupported s!"{if f.isShared then "a shared object" else "a PIE"} whose first loadable segment's p_vaddr {hex g.vaddr} is not 0")
     | none => pure ()
     for g in f.loads do
       if g.pages.2 > pieSpan then
-        throw (.unsupported s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for")
+        throw (.unsupported (if f.isShared then s!"a shared object whose loadable segment {g.index} ends beyond {hex pieSpan}, the checker's limit for a PIE, kept for a shared object" else s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for"))
     if f.loadAlign > pieAlignMax then
-      throw (.unsupported s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0")
+      throw (.unsupported (if f.isShared then s!"a shared object whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, the checker's limit for a PIE, kept for a shared object" else s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0"))
+
+/-- **A shared object's segments** (docs/design/CODE-MODELS.md,
+section 10): each loadable segment's `p_align` is a positive multiple of
+the page (4096), as upstream glibc 2.34's `_dl_map_object_from_fd`
+requires of a shared object before it maps one (`p_align` 1 is refused
+there; 0, with which it requires `p_vaddr` and `p_offset` equal, is
+refused here too, conservatively). A distribution build may check page
+congruence alone (this host's `glibc-2.34-231.amzn2023` does): the rule
+is then the checker's own, conservative. -/
+def sharedLayoutErrors : R Unit := do
+  if f.isShared then
+    for g in f.loads do
+      unless g.align > 0 && g.align % 4096 == 0 do
+        throw (.unsupported s!"a shared object whose loadable segment {g.index} has p_align {g.align}, not a positive multiple of the page size (4096)")
 
 /-- The bias relocations `rel` whose field lies in each of the sections
 `secs` (by position), as `rel.filter` of the section would give them, in
@@ -2209,10 +2342,16 @@ def toRawImage : R RawImage := do
   -- `main`, which nothing models (docs/design/CODE-MODELS.md, section 4).
   -- Read by its missing `PT_INTERP`: a static PIE has `PT_DYNAMIC` and
   -- `.dynamic` for its own relocation (#169's twenty-third review). A
-  -- shared library has none either, so the kind is not guessed (#169's
-  -- twenty-fourth review).
-  if f.isPie && !f.segments.any (·.type == PT_INTERP) then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)")
+  -- shared object has no `PT_INTERP` either, and both kinds have dynamic
+  -- linking information; a shared object is told from it by `DF_1_PIE`,
+  -- which GNU ld gives a static PIE and not a shared object (#169's
+  -- twenty-fourth review; docs/design/CODE-MODELS.md, section 10).
+  if f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& DF_1_PIE != 0 then
+    throw (.unsupported "an ET_DYN file without a program interpreter, with DF_1_PIE (a static PIE)")
+  if f.isShared && !f.isDynamic then
+    throw (.unsupported "an ET_DYN file without a program interpreter or dynamic linking information")
   f.pieLayoutErrors
+  f.sharedLayoutErrors
   if f.isDynamic then f.dynamicErrors
   -- A PIE's view is its memory at bias 0 (`RawSection.withBias`): the
   -- bias relocations computed once, each section given only those whose
@@ -2222,8 +2361,11 @@ def toRawImage : R RawImage := do
   let bySec := relocsBySection secs f.biasRelocs
   let sections := secs.zipIdx.map fun (s, k) => s.withBias (bySec.getD k [])
   let R : RawImage := { sections, symbols := ← f.rawSymbols }
-  -- The loader starts the process at `e_entry`: it must be code.
-  if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
+  -- The loader starts the process at `e_entry`: it must be code. A
+  -- shared object's `e_entry`, decoded with the header, is not validated
+  -- as a startup address (`ld.so` does not start it;
+  -- docs/design/CODE-MODELS.md, section 10).
+  if !f.isShared && (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R
 
 end File
@@ -2231,8 +2373,9 @@ end File
 /-! ## The loader's memory of a PIE at a bias (milestone 6)
 
 docs/design/CODE-MODELS.md, sections 3 and 4; trusted (docs/TRUST.md,
-*The dynamic loader*). A file the reader accepts, loaded at a bias `β`
-the kernel may choose (`File.BiasOk`), holds at `a + β` what its loader
+*The dynamic loader*). An executable the reader accepts, loaded at a
+bias `β` the kernel may choose (`File.BiasOk`; a shared object's bias,
+`ld.so`'s, and its transfer are PIC PR 4b's), holds at `a + β` what its loader
 view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
 `RawSection.withBias`) holds at `a`, except
 in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which
