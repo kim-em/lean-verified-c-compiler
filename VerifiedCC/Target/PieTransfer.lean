@@ -13,15 +13,10 @@ docs/design/CODE-MODELS.md, sections 5 and 10. The check (`ImageCheck.checkFile`
 reads a position-independent executable, or a shared object, at its link
 addresses. The kernel loads a PIE, and `ld.so` a shared object, at a
 bias `β` of its choosing (`Elf.File.BiasOk`: a multiple of
-`Elf.File.biasAlign`, a shared object's page). Over the image view (the
-sections `Elf.File.toRawImage` holds, not every byte the loader maps:
-read-only, non-executable metadata such as an ordinary `.dynsym` is not
-in it), in the state after relocation and before any initialiser runs,
-the loader's memory is `Elf.dataByteAt` and `Elf.codeByteAt`, except in
-the fields of the symbolic dynamic relocations (a `JUMP_SLOT` or
-`GLOB_DAT` the loader fills) and in `.dynamic` (some of whose address
-entries the loader adjusts in place), both foreign data whose contents `AtBias`
-does not state (trusted,
+`Elf.File.biasAlign`, a shared object's page). In the state after
+relocation, our pieces hold what `Elf.dataByteAt` and `Elf.codeByteAt`
+give at that bias; `AtBias` states nothing of a foreign byte's value
+(trusted,
 docs/TRUST.md, *Position-independent executables* and *Shared
 objects*), and the linked
 program the theorems are about is the model placed at its run-time

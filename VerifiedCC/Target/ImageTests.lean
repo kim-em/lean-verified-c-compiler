@@ -1656,7 +1656,8 @@ this synthetic shared object, whose loadable segment asks `p_align`
 counterpart (with a program interpreter) it does not; it admits
 `0x200000` for both. It rejects a shared object's bias off the page
 (`0x1001`), and admits the last page bias whose segment ends at `2 ^ 47`
-but not the next; with two loads, the bound holds of the second too. -/
+but not the next; with two loads, the bound holds of the second too;
+and an `ET_EXEC` admits only the bias 0. -/
 theorem shared_bias_ok :
     (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x1000 ∧ ¬ (soF [] (segments := soPieLoads)).BiasOk 0x1000 ∧
       (soF [] (segments := soPieLoads.drop 1)).BiasOk 0x200000 ∧ (soF [] (segments := soPieLoads)).BiasOk 0x200000 ∧
@@ -1664,7 +1665,8 @@ theorem shared_bias_ok :
       (soF [] (segments := soPieLoads.drop 1)).BiasOk (2 ^ 47 - 0x1000) ∧
       ¬ (soF [] (segments := soPieLoads.drop 1)).BiasOk (2 ^ 47) ∧
       (soF [] (segments := soTwoLoads)).BiasOk (2 ^ 47 - 0x11000) ∧
-      ¬ (soF [] (segments := soTwoLoads)).BiasOk (2 ^ 47 - 0x2000) := by
+      ¬ (soF [] (segments := soTwoLoads)).BiasOk (2 ^ 47 - 0x2000) ∧
+      (soF [] false (segments := soTwoLoads)).BiasOk 0 ∧ ¬ (soF [] false (segments := soTwoLoads)).BiasOk 0x1000 := by
   unfold Elf.File.BiasOk
   decide
 
@@ -1713,6 +1715,10 @@ def soLoadF (slot : Nat) (ds : Nat := 0x100) (str : Nat := 0x200) (relro : Bool 
 /-- A section `name` of type `ty` at `a` of `n` bytes, allocated. -/
 def soSecAt (name : String) (ty a n : Nat) : Elf.Section :=
   { sec0 with index := 3, name, type := ty, flags := 2, addr := a, size := n }
+
+/-- A `PT_INTERP`, which makes an `ET_DYN` a PIE. -/
+def soInterpSeg : Elf.Segment :=
+  { index := 8, type := Elf.PT_INTERP, flags := 4, offset := 0x200, vaddr := 0x200, filesz := 28, memsz := 28, align := 1 }
 
 /-- A read-only load of one page at `a`. -/
 def soRoLoadAt (a : Nat) : Elf.Segment :=
@@ -1828,6 +1834,22 @@ theorem shared_meta : True := by
     (soMetaMsg "DT_INIT_ARRAY" "0x6010" "0x6018"))
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x6010), (27, 8)]) (segs := [soRwLoadAt 0x6000 0]))).map toString)
     [])
+  -- Just inside each end of a writable load: `[0x4ff0, 0x5000)` in the
+  -- base one, `[0x7000, 0x7008)` at the start of one at `0x7000`.
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x4ff0), (27, 16)]))).map toString)
+    (soMetaMsg "DT_INIT_ARRAY" "0x4ff0" "0x5000"))
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x7000), (27, 8)]) (segs := [soRwLoadAt 0x7000 0x100]))).map toString)
+    (soMetaMsg "DT_INIT_ARRAY" "0x7000" "0x7008"))
+  -- A load's memory pages, not its file pages: `p_memsz` reaches a page
+  -- past `p_filesz`.
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x9008), (27, 8)])
+      (segs := [{ soRwLoadAt 0x8000 0x100 with memsz := 0x1100 }]))).map toString)
+    (soMetaMsg "DT_INIT_ARRAY" "0x9008" "0x9010"))
+  -- An empty finaliser table on writable pages is not metadata either.
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(26, 0x4800), (28, 0)]))).map toString) []
+  -- A PIE (`ET_DYN` with `PT_INTERP`) is not this rule's: its
+  -- unprotected slot and writable metadata pass here.
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x4000 (ds := 0x4100) (segs := [soInterpSeg]))).map toString) []
   -- An aligned empty load has no page, even inside a range across it.
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x5ff8), (27, 16)]) (segs := [soRwLoadAt 0x6000 0]))).map toString)
     [])
@@ -1906,6 +1928,13 @@ theorem shared_init_fini : True := by
   -- (`[0x401000, 0x40100d)`) passes.
   run_tac expectEq (soInitWhy (soInitF [(12, 0x400fff)] (more := [soExecBefore]) (segs := [soExecLoadBefore]))) []
   run_tac expectEq (soInitWhy (soInitF [(12, 0x40100d)])) []
+  run_tac expectEq (soInitWhy (soInitF [(12, 0x40100c)])) (soInitMsg "DT_INIT" "its target 0x40100c is in our pieces")
+  -- A PIE's (`ET_DYN` with `PT_INTERP`) are not this rule's.
+  run_tac expectEq (soInitWhy (soInitF [(12, 0x401000), (25, 0x3000)] (segs := [soInterpSeg]))) []
+  -- The loader's view does not check targets or pairing: an unpaired
+  -- table and a target in no code give it no `initFini` finding.
+  run_tac (expectEq ((((loaderFileProblems (soInitF [(12, 0x2000), (25, 0x3000)]) { sections := [], symbols := [] } none).map toString).filter
+    (·.startsWith "the shared object's"))) [])
   -- An executable section that is not allocated is not mapped: no code.
   run_tac (expectEq (soInitWhy (soInitF [(12, 0x5000)] (more := [soNoAllocExec])))
     (soInitMsg "DT_INIT" "its target 0x5000 is in no allocated executable section with file contents"))

@@ -1361,7 +1361,7 @@ sym_noexec() {
   read -r v z b ty ndx <<< "$l"
   [[ $ndx =~ ^[0-9]+$ ]] || return 1
   st=$(readelf -SW "$so/$1.so" | sed -n "s/^ *\[ *$ndx\] *//p") && [ -n "$st" ] || return 1
-  ! awk '{ exit ($7 ~ /X/) ? 0 : 1 }' <<< "$st"
+  [ "$(awk 'NF >= 7 { print ($7 ~ /X/) ? "exec" : "noexec" }' <<< "$st")" = noexec ]
 }
 # `tag_at SO TAG SYM`: SO's dynamic tag TAG is SYM's address.
 tag_at() { local t v; t=$(dyntagval "$1" "$2") && v=$(symhex "$1" "$3") && [ -n "$t" ] && [ "$t" = "$v" ]; }
@@ -1403,6 +1403,12 @@ if [ -e "$so/plain.so" ]; then
   python3 -I "$src/corrupt.py" "$so/plain.so" "$so/init0.so" dyntag 12 0 2>"$so/corrupt-err" \
     && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no allocated executable section with file contents" checkso init0 lib \
     || fail "shared object: fixture init0: $(head -3 "$so/corrupt-err")"
+  # The targets are the full check's: the loader's view passes init0.so.
+  if [ -e "$so/init0.so" ]; then
+    if "$cc" --check-image="$so/init0.so" --loader-only 2>"$so/err"; then
+      pass "shared object: --loader-only does not check DT_INIT's target (init0.so)"
+    else fail "shared object: --loader-only on init0.so must pass: $(head -3 "$so/err")"; fi
+  fi
   tw=$(symhex plain twice) || fail "shared object: plain.so: twice has no value"
   # `relative_entry SO ADDR ADDEND`: SO's one dynamic relocation at ADDR
   # (hex, no leading zeros) is an R_X86_64_RELATIVE of addend ADDEND.
@@ -1483,7 +1489,7 @@ runso() {
 dynsyms_has() { sosyms "$1" --dyn-syms "$so/$1.dyn" && grep -qE "$2" "$so/$1.dyn"; }
 # `needs SO LIB`: SO.so has DT_NEEDED LIB.
 needs() { local o; o=$(readelf -dW "$so/$1.so") || return 1; grep -qF "Shared library: [$2]" <<< "$o"; }
-needs_not() { local o; o=$(readelf -dW "$so/$1.so") || return 1; ! grep -qF "Shared library: [$2]" <<< "$o"; }
+needs_not() { local o r; o=$(readelf -dW "$so/$1.so") || return 1; grep -qF "Shared library: [$2]" <<< "$o"; r=$?; [ "$r" -eq 1 ]; }
 # `binding SO`: eager or lazy, from SO's DT_BIND_NOW, DF_BIND_NOW (in
 # DT_FLAGS) or DF_1_NOW (in DT_FLAGS_1), as the reader reads them.
 binding() {

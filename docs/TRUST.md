@@ -1958,8 +1958,8 @@ facts it trusts, are recorded here for that statement.
     (`ImageCheck.sharedLoadProblems`): every `R_X86_64_JUMP_SLOT`
     field lies wholly on the pages the one `PT_GNU_RELRO` range
     protects, so the page is read-only once relocation ends (the
-    `mprotect` fact below; that it stays so, and keeps its bytes, is the
-    ongoing premise below) (every slot, not only those of modelled calls: a
+    `mprotect` fact below; what must hold afterwards is the ongoing
+    premise below) (every slot, not only those of modelled calls: a
     restriction of the checker's profile, which `-z relro -z now` with
     GNU ld's default script meets (a custom script can still leave a
     slot outside `PT_GNU_RELRO`) and a layout leaving a slot unprotected, as `-z norelro` does, does
@@ -1991,7 +1991,8 @@ facts it trusts, are recorded here for that statement.
     only the lookup tables can be in an initially read-only segment.
   - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`, in
     the full check only: `--loader-only` checks neither the targets nor
-    the table and size pairing, only that each tag occurs at most once):
+    the table and size pairing; both modes check that each tag occurs at
+    most once and the nonempty arrays' protection, above):
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
     the one `R_X86_64_RELATIVE` at it) are in allocated executable

@@ -2408,28 +2408,22 @@ end File
 /-! ## The loader's memory of a PIE at a bias (milestone 6)
 
 docs/design/CODE-MODELS.md, sections 3, 4 and 10; trusted (docs/TRUST.md,
-*The dynamic loader* and *Shared objects*). A PIE or shared object the
-reader accepts, loaded at a bias `β` that `File.BiasOk` admits (the
-kernel's for a PIE, `ld.so`'s for a shared object), holds at `a + β`,
-in the state after relocation and before any initialiser runs (and
-under the preservation premises docs/TRUST.md records), what its loader
-view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
-`RawSection.withBias`; the sections it holds, not every mapped byte)
-holds at `a`, with three exceptions: the field of each bias relocation
-`(o, v)` (`File.biasRelocs`) holds the 8 little-endian bytes of `β + v`,
-whatever the file has there; the fields of the other (symbolic) dynamic
-relocations hold the bytes those relocations write, not the file's;
-and `.dynamic`, some of whose address entries the loader adjusts in
-place, holds the loader's values. The last two are foreign data, which the
-model leaves open.
-For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
-and `R.codeByte`, with the same symbolic-field and `.dynamic`
-exceptions (a `COPY` field, `DT_DEBUG`). That the code bytes are unwritten by any relocation is
-the image check's (its relocation-field and writable-or-executable
-checks), not the reader's alone. -/
+*The dynamic loader* and *Shared objects*). `dataByteAt` and
+`codeByteAt` are the reader's view `R` (`File.toRawImage`, at the link
+addresses, `RawSection.withBias`) moved by a bias `β` that
+`File.BiasOk` admits, with the field of each bias relocation `(o, v)`
+(`File.biasRelocs`) holding the 8 little-endian bytes of `β + v`. What
+is trusted of them (docs/TRUST.md): in the state after relocation and
+before any initialiser runs, our pieces hold these bytes at `a + β`
+(that relocations write none of our code bytes is the image check's).
+Foreign bytes are not stated: the symbolic relocations' fields,
+`.dynamic` and foreign data the loader or foreign code may write are
+open in the model. For an `ET_EXEC` file `β = 0` and there is no bias
+relocation. -/
 
-/-- The data the loader maps at `a`, the file loaded at bias `β` with the
-bias relocations `rel`. -/
+/-- The data at `a` of the reader's view moved by `β`, with the bias
+relocations `rel` applied (what of it the loader's memory holds: the
+section above). -/
 def dataByteAt (R : RawImage) (rel : List (Nat × Int)) (β a : Nat) : Option (BitVec 8) :=
   if a < β then none else
   match rel.find? (fun (o, _) => o ≤ a - β && a - β < o + 8) with

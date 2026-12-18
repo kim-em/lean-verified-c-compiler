@@ -2310,6 +2310,11 @@ theorem shared_relocs : True := by
   run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
       if rs.index == 8 then { rs with relocs := [rel8, { copy5 with offset := 0x400188 }] } else rs })
     (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object")))
+  -- An object twin, and an absolute one, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 1 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := Elf.SHN_ABS } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
   -- A weak, and a hidden, definition of the name count too.
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with bind := 2 } else d })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))

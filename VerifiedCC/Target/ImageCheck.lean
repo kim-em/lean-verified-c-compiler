@@ -70,12 +70,10 @@ units and the declared foreign components:
    the header but not validated as a startup address, and it has no
    startup symbol, `entryProblemsOf`); in a shared object, every
    `R_X86_64_JUMP_SLOT` slot is on the `PT_GNU_RELRO` pages and the
-   loader metadata meets no writable load's pages or lies wholly on them
-   (`sharedLoadProblems`; that a range is backed by a load is not
-   checked there; the reader makes `.dynamic` writable at load,
-   and the full check's relative-relocation rule for the nonempty
-   arrays' entries makes them so, so in the full check only the lookup
-   tables can take the second choice), and the initialisers and finalisers are
+   loader metadata either lies wholly on those protected pages or meets
+   no writable load's pages (`sharedLoadProblems`; backing by a load is
+   not checked there; in the full check only the lookup tables can take
+   the second choice), and the initialisers and finalisers are
    foreign code (`initFiniProblems`), both part of `dynamicProblems`;
    our direct
    branches, resolved at their addresses, reach a declared foreign
@@ -1030,7 +1028,9 @@ def relroExecProblems (f : Elf.File) : List Problem :=
   ((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
     if relroMeetsExec f lo hi then some (.relro lo hi) else none
 
-/-- **A shared object's slots and loader metadata stay read-only**
+/-- **A shared object's slots and loader metadata are read-only when
+relocation and RELRO protection finish** (what must be preserved after
+that: docs/TRUST.md)
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10; docs/TRUST.md,
 *Shared objects*).
 * Every `R_X86_64_JUMP_SLOT` field lies wholly on the pages the one
@@ -1114,7 +1114,7 @@ word), and an entry without exactly one is refused. A table and its size
 tag come together; a table of size 0 holds no entry and passes; a
 nonempty one has a size that is a multiple of 8, lies inside one
 allocated section with file contents (which bounds it) and meets none of
-our pieces (and stays read-only, `sharedLoadProblems`). That the targets are GCC's CRT code is not checked here:
+our pieces (its protection is `sharedLoadProblems`'). That the targets are GCC's CRT code is not checked here:
 it is the driver's, with the link map (PIC PR 6; docs/TRUST.md,
 *Shared objects*). -/
 def initFiniProblems (f : Elf.File) (L : Linked) : List Problem :=
@@ -1152,9 +1152,10 @@ def initFiniProblems (f : Elf.File) (L : Linked) : List Problem :=
   single 12 "DT_INIT" ++ table 25 27 "DT_INIT_ARRAY" ++ table 26 28 "DT_FINI_ARRAY" ++ single 13 "DT_FINI"
 
 /-- **The dynamic loader's writes and permissions** (lane D;
-docs/TRUST.md, *The dynamic loader*): the fields the dynamic relocations
-write (`Elf.File.dynTargets`) meet none of our pieces, so our bytes are
-the file's once loaded; no dynamic symbol the executable defines lies in
+docs/TRUST.md, *The dynamic loader*): the symbolic relocations' fields
+(`Elf.File.symbolicTargets`) meet none of our pieces, and a bias
+relocation's field in our pieces is `relativeProblems`', so our bytes
+are the file's, with the bias applied, once loaded; no dynamic symbol the executable defines lies in
 our pieces (a shared library binding to a definition of ours is not
 modelled); the dynamic section, whose `DT_DEBUG` value the loader
 writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth

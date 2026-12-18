@@ -992,10 +992,12 @@ names another, and that PR may refine, merge or replace them.
   it)
   must lie on pages the loader actually protects, within the image's
   single `PT_GNU_RELRO` range (`relroRanges`' page rounding), so that no foreign constructor can change a
-  slot after relocation and before glibc uses it. A link with
+  slot after relocation and before glibc uses it (in the full check, for
+  the nonempty tables; an empty one has no entry). A link with
   `-z norelro`, or a layout that leaves them writable, is refused.
-  Fixtures link with `-Wl,-init,f`, and with an array entry that points
-  at one of our functions.
+  Fixtures link with `-Wl,-init,f`, and change an array entry's
+  relocation addend after linking so that it points at one of our
+  functions.
 * **No call into our units before relocation ends.** While `ld.so`
   relocates the library, it may run a dependency's IFUNC resolver to
   fill one of our import slots, even when the library itself has no
