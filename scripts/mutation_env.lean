@@ -142,7 +142,8 @@ def kindCategories (builtin : Parser.ParserCategories) (env : Environment) :
       m := m.insert k c
   -- A literal or identifier term's node has an atomic kind, not its parser's name
   -- (`Lean.Parser.Term.num` makes a `num` node): a macro for one is keyed by that kind.
-  for k in [identKind, strLitKind, charLitKind, numLitKind, scientificLitKind, nameLitKind] do
+  for k in [identKind, strLitKind, charLitKind, numLitKind, scientificLitKind, nameLitKind,
+      byteStrLitKind] do
     m := m.insert k `term
   for i in [0:env.header.moduleNames.size] do
     for e in Parser.parserExtension.ext.getModuleEntries env i do
@@ -152,12 +153,20 @@ def kindCategories (builtin : Parser.ParserCategories) (env : Environment) :
   return m
 
 /-- The entries of module `i` that add or expand a command: a parser of the `command`
-category, a command elaborator, or a macro whose syntax kind no parser is registered for
-in another category (`kindCategories`). A declaration such a command emits shares the
+category, a command elaborator, or a macro whose syntax kind is a command's or no parser
+is registered for at all, save a `local syntax`'s (`kindCategories`). A declaration such a command emits shares the
 invocation's range with every other command it emits. -/
 def commandsOf (env : Environment) (kindCats : Std.HashMap Name Name) (i : ModuleIdx) :
     Array String :=
-  let isCmd (k : Name) := (kindCats.get? k).all (· == `command)
+  -- A kind with no registered parser anywhere is a command's, unless a parser constant
+  -- of that name exists: then its registration stayed local to its module (`local
+  -- syntax`), so no parser makes such a node where the test is parsed.
+  let isParserConst (k : Name) := (env.find? k).any fun ci =>
+    [``Lean.ParserDescr, ``Lean.TrailingParserDescr, ``Lean.Parser.Parser,
+      ``Lean.Parser.TrailingParser].contains ci.type.getAppFn.constName
+  let isCmd (k : Name) := match kindCats.get? k with
+    | some c => c == `command
+    | none => !isParserConst k
   ((Parser.parserExtension.ext.getModuleEntries env i).filterMap fun
     | .global (.parser c d ..) | .scoped _ (.parser c d ..) =>
       if c == `command then some s!"parser command {d}" else none

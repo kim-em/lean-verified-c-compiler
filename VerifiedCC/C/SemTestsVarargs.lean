@@ -1229,8 +1229,10 @@ theorem apAt_inv {gp o : Nat} {m : Mem} (hl : bytesAt (apAt gp o m) 0 0 4 = (byt
     b = 0 ∧ off = 0 ∧ m₁ = apAt gp o m ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0 :=
   get_inv hl hg ho hr h
 
-/-- **`va_arg` with an incompatible type is undefined** (C11 7.16.1.1p2):
-`va_arg(ap, long)` of the `int` 5 has no step. -/
+/-- **`va_arg` of an `int` as a `long` is undefined** (C11 7.16.1.1p2:
+the types are not compatible, and the paragraph's exceptions, a signed
+and unsigned pair holding the value, and `void *` with a character
+pointer, do not apply): `va_arg(ap, long)` of the `int` 5 has no step. -/
 theorem va_arg_int_as_long_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR longTy ap) (apAt 8 0) r' m' := by
   intro h
   obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 8 0 (ap_inv) not_env ovf_al h

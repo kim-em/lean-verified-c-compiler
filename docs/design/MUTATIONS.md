@@ -110,11 +110,13 @@ UTF-16 columns, and its name's position. The baseline build rebuilds
 the named tests' modules (their ilean and trace are removed from the
 private copy first, `drop_test_metadata`), so their ileans are the
 current text's, and after it the script reads each named test's range
-from its module's ilean (`decl_range`), and a mutant is `KILLED` if Lake reports an error in
-the test's file that starts inside that range, compared by line and
+from its module's ilean (`decl_range`), and a mutant is a candidate
+kill if Lake reports an error in the test's file that starts inside that range, compared by line and
 code-point column, as Lean's messages count them; the range is
 half-open, so an error at its end (a command written right after the
-test's last token) is not the test's. Only an error in the test's own
+test's last token) is not the test's. A candidate kill is `KILLED` if
+the environment recheck (below) finds the baseline's records, and
+`ENVCHANGED` otherwise. Only an error in the test's own
 file counts: a failed build with no error inside the named test is
 `ELSEWHERE`, wherever its errors are, as before. The baseline's
 ranges are used for every mutant's build, whose test module may not

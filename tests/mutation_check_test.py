@@ -1,10 +1,14 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
 the named tests' ranges from the ilean (decl_range, test_ranges,
-classify; end to end through `lean -i` on fixtures that import at most
-Lean itself: the pinned `lean` must be on PATH, or those checks FAIL, but
-no project build is needed), the private scratch
+classify; end to end through `lean -i` and `lean -o` on fixtures that
+import Lean and other fixture modules: the pinned `lean` must be on PATH,
+or those checks FAIL), the environment checks (env_report, env_errors,
+env_recheck, quotation_errors), the private scratch
 copies (copy_private, copy_file), sharding (shard_of), the scope of
-the mutations (trusted) and that every hunk applies (hunk_errors). Prints one PASS/FAIL line per
+the mutations (trusted) and that every hunk applies (hunk_errors). The
+merge-path section at the end builds the project's named test modules
+(`lake build`, restoring their artifacts) to check every registered
+mutation. Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
 Usage: python3 -I tests/mutation_check_test.py"""
 import contextlib
@@ -1036,7 +1040,9 @@ try:
                      "namespace «grammar tools»\nscoped macro \"step_t\" : tactic => `(tactic| trivial)\n"
                      "end «grammar tools»\n"),
              ("H6c", "import Lean\nmacro_rules | `(#check $e) => `(#check ($e))\n"),
-             ("H6e", "import Lean\nmacro_rules | `(424242) => `(0)\n"),
+             ("H6e", "import Lean\nmacro_rules | `(424242) => `(0)\nmacro_rules | `(b\"x\") => `(ByteArray.empty)\n"
+                     "local syntax (name := fixtureZeroTerm) \"fixtureZero\" : term\n"
+                     "macro_rules | `(fixtureZero) => `(0)\ndef helperZero : Nat := fixtureZero\n"),
              ("H6d", "import Lean\nopen Lean Elab Command\nelab \"noop_cmd\" : command => pure ()\n"),
              ("M6", m6),
              ("T6", "import H6\nimport M6\ntheorem named paired_with other provided True.intro okFlag\n"),
@@ -1079,7 +1085,8 @@ try:
                                      "`«grammar tools»` (r19's P2-4, P3-8)", False),
                              ("T6c", "H6c, a `macro_rules` for the built-in `#check`", True),
                              ("T6d", "H6d, a command elaborator", True),
-                             ("T6e", "H6e, a `macro_rules` for a numeric literal (its node kind `num`; r21's P2)",
+                             ("T6e", "H6e, `macro_rules` for a numeral (its node kind `num`; r21's P2), a byte string "
+                                     "and a helper's `local syntax` (r22's P2s)",
                               False)]:
         e = errs6.get(t) if isinstance(errs6, dict) else None
         check(f"env_errors: a test whose closure holds {what} is {'refused' if refused else 'not refused'}",
@@ -1100,6 +1107,8 @@ try:
                     ("Cm3", "def q := 0\n-- `(num --x\n| 1)\n"),
                     ("Esc", "def q := 0\n-- `(«foo bar»| 1)\n"),
                     ("Neg", "def q := `(a - b) -- `(x) | y\n"),
+                    ("Neg2", "def quoted := `( /- first -/ 0)\n\ndef helper : Nat → Nat :=\n  /- second -/\n"
+                             "  fun | 0 => 0 | _ => 1\n"),
                     ("Cr", "def q := \"a\rb\"\n-- `(num| 1)\n")]:
         with open(os.path.join(qdir, n + ".lean"), "w", encoding="utf-8") as fh:
             fh.write(text)
@@ -1115,7 +1124,7 @@ try:
         check(f"quotation_errors: a quotation head with a comment or an escaped name ({n}) is refused (r21's P3)",
               len(mc.quotation_errors(qdir, n + ".lean")) == 1)
     check("quotation_errors: static quotations and a `|` later on the line are not refused",
-          mc.quotation_errors(qdir, "Neg.lean") == [])
+          mc.quotation_errors(qdir, "Neg.lean") == [] and mc.quotation_errors(qdir, "Neg2.lean") == [])
     check("quotation_errors: the line after a lone CR is Lean's (r21's P3)",
           "line 2)" in "".join(mc.quotation_errors(qdir, "Cr.lean")))
     check("quotation_errors: a file that cannot be read is refused",

@@ -53,8 +53,9 @@ may hold no dynamic quotation `(p| ...)` (quotation_errors; env_errors, a setup 
 for each KILLED mutant; and, on the merge path, no line holding
 `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
 `run_tac` is outside this, issue #507).
-An error in the test's file counts for the test if it starts inside
-that range, by line and column; an error in another file never does.
+An error in the test's file makes a candidate kill if it starts inside
+that range, by line and column (env_recheck then decides between
+KILLED and ENVCHANGED); an error in another file never counts.
 After a baseline build that passes, a named test with no recorded range
 or more than one candidate, whose file cannot be read, or whose ilean
 is missing, malformed, of another version than ILEAN_VERSION or fails
@@ -7212,7 +7213,7 @@ def package_prefix_errors(base, tfiles):
 # `export` and `namespace` commands, and falls back to a parser alias.
 # Between the tokens, whitespace and comments (`/- ... -/`, `-- ...`); the
 # name, dotted, its components plain or escaped (`«foo bar»`).
-_QSEP = r"(?:\s|/-.*?-/|--[^\n]*(?:\n|$))*"
+_QSEP = r"(?:\s|/-(?:(?!-/).)*-/|--[^\n]*(?:\n|$))*"  # a block comment ends at its first `-/`
 DYNAMIC_QUOTATION = re.compile(r"`\(" + _QSEP + r"(?:«[^»]*»|[^\s|()`«»/-])+" + _QSEP + r"\|", re.S)
 
 
