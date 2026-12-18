@@ -10963,7 +10963,9 @@ profile refusal):
   unsigned long tag; int *p; } s` reaches `s.p` with integer bytes
   (restriction 3), as the direct `&s.tag` form that `slice.ptr-bytes`
   refuses does; the pointer's target is not visible to a syntactic
-  check. The copy itself is defined (7.24.2.1p2); the gap is a later
+  check. Under the project's whole-object reading of 7.24.2.1p2 (the
+  copy bounded by the enclosing structure, as for the guard above),
+  `Red.memcpy` defines the copy, given valid, disjoint ranges; the gap is a later
   relational comparison of reloads of `s.p` that are distinct
   unresolved ambiguous pointers sharing a candidate under which it is
   defined (*Byte, member and union views through converted pointers*,
@@ -11024,7 +11026,10 @@ profile refusal):
   modified pointers by `slice.vla`). Ambiguities with no common
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
-  block pointer that the existing rules compare. With `int **slot =
+  block pointer that the existing rules compare, provided that, after
+  `Mem.norm` at the comparison, it still points into a live candidate
+  of the other operand (a recorded choice of a block that has since
+  died is compared by no rule, consistent with 6.2.4p2). With `int **slot =
   (int **)(void *)&u;` for a union `u` holding a pointer, `*slot` is no
   member access, so it gets past `slice.ptr-bytes`. Where the pointer
   member holds integer bytes (from an initialiser such as `union U u =
@@ -11032,7 +11037,8 @@ profile refusal):
   8-byte `bits` on the pinned target, which has no member access, or
   from the environment)
   spelling the address at the boundary of two adjacent live, exposed
-  objects (at the time of the load),
+  objects at the time of the load, the only candidates there (a
+  zero-size exposed block at the boundary would be a third),
   each load decodes them as the ambiguity between the two
   (`Mem.Decode.ptrInts`, `Mem.IntToPtr.two`) with a fresh identifier
   (`ptrInts_amb_fresh`, `boundary_load_every` in
@@ -11046,9 +11052,13 @@ profile refusal):
   interpretations, either gives `<` false and `<=` true, and the
   comparison does not tell which was taken. The same holds of `p <= p`
   for a pointer one of whose fragments was replaced by an integer byte
-  through a converted pointer: after `v[7] = v[7]` with `unsigned char
-  *v = (unsigned char *)&p` at such a boundary (`boundary_stored_chain`,
-  `boundary_two_loads_stored`; the read exposes `x` itself), or a
+  through a converted pointer: after `p = &x` and `v[7] = v[7]` with
+  `unsigned char *v = (unsigned char *)&p` at such a boundary, `y`
+  live and exposed at both reloads (`boundary_stored_chain`,
+  `boundary_two_loads_stored`; the read exposes `x` itself, as the
+  fragments are of `&x`: a one-past pointer `y + 4` spelling the same
+  address would expose `y` instead, and with `x` unexposed both reloads
+  are `y + 4` and `p <= p` is defined), or a
   `__builtin_memcpy(v + 7, &zero, 1)` once both candidates are already
   exposed and the resulting bytes spell their boundary (copying an
   integer byte; `Red.memcpy` copies a fragment as it is and exposes
@@ -11057,7 +11067,8 @@ profile refusal):
   not on those theorems); the copy through the loaded `v`, or
   through a call's result, is past `Slice.memcpyChainOk`. And of two
   ambiguities that share only one candidate: for three adjacent live,
-  exposed objects `A`, `B`, `C`, with `B` a complete array, the reloads of a pointer to the start of `B`
+  exposed objects `A`, `B`, `C`, the only candidates at their
+  boundaries, with `B` a complete array, the reloads of a pointer to the start of `B`
   and of one to its end are ambiguities between `A` and `B` and between
   `B` and `C`; only `B` makes `<` on them defined, and it has no rule
   in either order (`sameObj_shared_amb_none`). *Less defined than TS
@@ -11066,7 +11077,10 @@ profile refusal):
   `Mem.SameObj` rule for two unresolved ambiguities that share a
   candidate under which the comparison is defined, as above: it selects
   an admissible interpretation and supplies its block and the two
-  offsets, which `Red.ptrRel` then compares; a unique common candidate commits both identifiers to it,
+  offsets, at the model's block granularity, which `Red.ptrRel` then
+  compares, while C17's own condition, which 6.5.8p4–5 states for
+  subobjects (two scalar members of one structure `B` share its block
+  but only member order applies), stays a separate premise; a unique common candidate commits both identifiers to it,
   so that a later use cannot pick another, while two indistinguishable
   common interpretations leave the candidate undecided but record that
   the two identifiers choose alike, so that later accesses through
@@ -11141,7 +11155,8 @@ profile refusal):
     empty provenance exactly when the address its bytes spell has no
     live, exposed candidate (`charwrite_reload`, `charwrite_no_access`,
     `charwrite_unrevealed_no_access`, `addr_no_access`). With a
-    live, exposed object `y` just below an unexposed `x` at the time of
+    live, exposed object `y`, the only candidate, just below an
+    unexposed `x` at the time of
     the reload, and bytes that
     still spell `x`'s address, the reload is `y`'s one-past pointer,
     and `*p` is undefined all the same (`lower_only_chain`,

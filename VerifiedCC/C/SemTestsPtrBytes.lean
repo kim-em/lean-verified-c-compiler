@@ -53,8 +53,10 @@ need the byte lemmas of the address encoding, out of this file's scope).
   (docs/C-SEMANTICS.md, *Byte, member and union views through converted
   pointers*).
 * At the boundary of two adjacent exposed objects (`y`, block 2, just
-  below `x`), every decode of the address's integer bytes (`pInts`, or
-  the bytes `pStored` that `v[7] = v[7]` leaves) as a pointer is the
+  below `x`), every decode of two representations that reconstruct the
+  same address (`pInts`, eight integer bytes, or `pStored`, the seven
+  fragments and one integer byte that `v[7] = v[7]` leaves) as a
+  pointer is the
   ambiguity between them with the next identifier (`ptrInts_amb_fresh`,
   `boundary_load`; every load, `boundary_load_every`, specialised as
   `boundary_load_every_ints` and in `boundary_stored_chain`). Two loads of `p` give two

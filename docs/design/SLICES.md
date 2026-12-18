@@ -655,8 +655,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   at every type the operand is computed through (`Slice.memcpyChainOk`),
   so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
   char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
-  character view through a converted pointer held in a variable or
-  returned by a call, which passes the other operand checks (its
+  pointer whose visible pointee type holds no pointer, loaded from a
+  converted pointer held in a variable or returned by a call (a
+  character view, or `unsigned long *v = (unsigned long *)&p` copied
+  into with `sizeof p` bytes, 7.24.1p3), which passes the other operand checks (its
   pointee type holds no pointer, and the other operand's chain, its
   pointee type, its range check `Slice.memcpyRangeOk` and the size rules
   still apply), is docs/C-SEMANTICS.md's *Not yet
