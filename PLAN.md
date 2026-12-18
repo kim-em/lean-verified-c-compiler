@@ -1275,10 +1275,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       reader, #296, the frozen-AST compile API, #483, and the AST-only
       image check with the first part of its handoff, #648, #662, #680),
       and the rest may
-      land before or after it. What does depend on this exit is #293's
-      theorem chain: `ImageGuarantee`, the call-local refinement theorem,
-      `CImplements.toImage` and the loaded-call fixture consume these
-      statements (`docs/design/IMAGE-CHECK.md`, sections 8 and 9).
+      land before or after it. What depends on part of this exit is
+      #293's theorem chain: `ImageGuarantee`, the call-local refinement
+      theorem, `CImplements.toImage` and the loaded-call fixture
+      (`docs/design/IMAGE-CHECK.md` PRs 2 to 4 and 7b) consume #239's
+      statements, which have landed, not #241's `c_exec` or admission
+      tool (the fixture can discharge admission by proof); #293's
+      compile and replay chain (PRs 5, 6 and 7a) needs neither
+      (`docs/design/IMAGE-CHECK.md`, sections 8 and 9).
       Consumers still prove the source `C.StartupOK`
       for their units (below). `lean-ffi-proofs` milestone 1 and
       `verified_extern`'s `clang` level (its milestone 1) need only this
@@ -1327,9 +1331,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       includes the invariant-relative forms its consumers need, since
       arguments and shared entry memory cannot express a precondition on
       a private `static` (a divisor an earlier call initialises):
-      `C.CImplementsFrom units E Inv sym spec`, which proves the call from
-      every state satisfying a memory invariant `Inv` (which may describe
-      private blocks and shared ones) at an admitted entry, callbacks
+      `C.CImplementsFrom units E Inv sym spec`, which proves the call at
+      every admitted entry: a waiting configuration whose top frame is
+      no internal one (`CallerStack`) and whose memory is well formed
+      (`MInv`, which every state reachable from startup has), whose
+      address names `sym` as its one eligible target in every outcome of
+      the operations (`SymAddr`), whose response the contract permits
+      (`ContractOK`), that meets `spec.pre` and `CallAdmits`, and every
+      outcome of whose operations satisfies a memory invariant `Inv`
+      (which may describe private blocks and shared ones), callbacks
       included, and re-establishes `Inv` (`KeepsInv`) at the invocation's
       own return and at every event inside it that passes control to the
       environment with a callback admissible (`Yields`: each external
@@ -1441,9 +1451,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       Startup needs nothing new here: the source `C.StartupOK` statement
       is already in `VerifiedCCSpec`, and consumers at the `clang` level
       prove it for their units. Exit: `C.CallInTotal`,
-      `C.CImplements` and these forms in `VerifiedCCSpec`, and `c_exec` proving a
-      scalar loop with a non-vacuity theorem, with the standard axioms
-      only and the independent-kernel check.
+      `C.CImplements` and these forms in `VerifiedCCSpec` (landed);
+      `c_exec` proving a scalar loop with a non-vacuity theorem; and the
+      checked admission tool (#241) deciding `CallAdmits`, proved sound,
+      exercised on an actual call attempt into a fixture with a
+      parameter (one attempt it admits and one whose binding fails); all
+      with the standard axioms only and the independent-kernel check.
 
       Undefined behaviour is a proof obligation of this part, not
       something the semantics leaves stuck. In the C semantics it is an
@@ -1509,7 +1522,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer trusts the resolved helpers to perform exactly the stores the model has, whichever trace option it takes, and either excludes such compiler-introduced helper calls from the trace it exports or restricts the trace guarantees it exports.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
-      onto the live shared blocks. The view is keyed by address, not by
+      onto the live shared blocks. The slice is split by owner: #237
+      gives `Contract.pre`, `Contract.allowed` and `EnvSpec.topLevel` the
+      shared view, with the arguments' presentation, through C, `Lc` and
+      `Cfg`; #699 holds what #237 defers (the second view below,
+      allocator identity, the typed `va_list` cursor projection,
+      AbiMatch's target-side preservation of the view, the projected
+      history and the `AsmContract.allowed` extension); moving
+      `CallSpec` and `CallEntry` to the shared view is #239's; contract
+      libraries are #238's. The view is keyed by address, not by
       source block identifiers, so it is invariant under renaming
       blocks: a contract cannot tell whether an earlier private
       allocation was removed, which keeps the compiler's freedom to
@@ -1617,19 +1638,29 @@ frontend, report it to `lean-c-frontend` as an issue.
       blocks, so it is not that projection, and `Contract.pre` moves to
       the new projection too: no external-call or top-level contract sees
       private memory. Inline assembly's `AsmContract.pre` is unchanged,
-      but `AsmContract.allowed` receives the shared view too, part of
-      this slice (#237): it sees the trace, operands and proposed event
-      only today, so it cannot require a callee's precondition after the
-      operations of a callback from a pending `asmMemory` block, which
-      `toImage`'s callback coverage needs (*Prerequisites*). The trace
+      and #237 keeps `AsmContract.allowed` as it is too, but
+      `AsmContract.allowed` must later receive the shared view (#699): it
+      sees the global trace, the block's inputs and its own history
+      only today, so for a callback from a pending `asmMemory` block it
+      cannot require the callee's precondition of memory the block's
+      earlier `asmStep`s wrote (a callback's own `callIn` may carry only
+      input and output operations, `asmRespOK`), which `toImage`'s
+      callback coverage needs (*Prerequisites*); its fixture writes the
+      flag in an earlier `asmStep`. The trace
       is a second route to memory: contracts and `CallSpec`'s
       predicates receive it, and since #493 each `retOut` event carries
       a `Snapshot` that AbiMatch relates to the target's whole data
       memory, so an earlier return's snapshot could show a byte that is
-      private now. So the slice gives contracts and specifications a
-      projected history, each snapshot restricted to the bytes the view
-      would show at that return, and keeps the full snapshot for the
-      boundary relation.
+      private now. A `Snapshot` is only bytes, and current memory cannot
+      say afterwards which of them were shared at that return (the
+      object may have died since), so each `retOut` also carries, as
+      data, the mask of bytes shared at that return, and contracts and
+      specifications receive the history with each snapshot restricted
+      to its mask; `CImplementsFrom`, which quantifies over a supplied
+      `log`, takes the masks from it. The full snapshot stays for the
+      boundary relation. Until that lands (#699), a contract that reads
+      a past snapshot can see private bytes, a documented exception to
+      "no contract sees private memory".
       Today `pre` is checked before `ToAbi` and `ExposeClosure` share an
       external call's argument blocks. With the shared-only view, `pre`
       and `allowed` see memory after that exposure, in both the
@@ -1639,29 +1670,34 @@ frontend, report it to `lean-c-frontend` as an issue.
       accept others (a contract requiring a 16-byte-aligned address for
       a local with 4-byte alignment), so contract UB is checked for each
       chosen placement, keeping the non-angelic placement rule
-      (`docs/C-SEMANTICS.md`), not only by the absence of a call step. Each check of a proposed response
-      (`allowed`, `topLevel`) sees the memory immediately before that
-      response, so it includes environment steps that wrote or freed
-      memory after control passed to the environment (a decrement
-      contract judging a free on `extRet` sees the count after the
-      decrement); a `callIn`'s admission check is separate, and sees the
-      post-operation view described below (the event's memory operations
-      applied), never used to validate a pre-response obligation. A
+      (`docs/C-SEMANTICS.md`), not only by the absence of a call step. The check of a proposed
+      `extRet`, `envStep`, `exit` or `abort` (`allowed`, `topLevel`) sees
+      the memory of the waiting state immediately before that response,
+      so it includes environment steps that wrote or freed memory after
+      control passed to the environment (a decrement contract judging a
+      free on `extRet` sees the count after the decrement). The check of
+      a `callIn` (`ContractOK`, through `topLevel` with nothing pending or
+      the pending call's `allowed` otherwise) sees the memory after the
+      event's operations, in every outcome of them, where its arguments
+      are decoded; a policy about memory before the call in is stated
+      through the second view below. The placement fallback
+      (`envPlaceUB`) keeps its check on the memory before the operations,
+      which have no outcome there. This is #237's interface. A
       contract also sees the shared view when control passed to the
       environment, kept for each pending call and, with nothing pending,
       the view at the last transfer of control to the environment at the
       top level (startup or the last `retOut`), kept across the top-level
       `envStep`s FOLLOWUP-7 adds, since a later `envStep`
       can overwrite a byte the response depends on (the entry-memory
-      promise of *Environment contracts*), so it receives both views.
-      These are source-side, state-level checks: the pre-response view is
-      the source state before the response step, and masks and type
-      information stay there; a `callIn`'s admission check (its
-      arguments, and what the event's memory operations allocate and
-      initialise for it) sees the post-operation view, the source state
-      after the event's memory operations, which AbiMatch relates to the
-      machine memory after those operations, separately from the
-      pre-response view. On the target side AbiMatch's matching
+      promise of *Environment contracts*), so it receives both views;
+      this second view, kept in every IR's pending frame, is deferred
+      from #237 to #699. These are source-side, state-level checks: the
+      pre-response view is the source state before the response step,
+      and masks and type information stay there; a `callIn`'s check sees
+      the source state after the event's memory operations, which
+      AbiMatch relates to the machine memory after those operations.
+      `CallAdmits` stays a separate condition, on binding in the full
+      decoded state. On the target side AbiMatch's matching
       relation supplies the corresponding machine memory before each
       response, `extRet` included (whose event carries memory after its
       operations), so target events stay machine facts. A `docs/C-SEMANTICS.md` change, re-proved through every
@@ -1669,13 +1705,22 @@ frontend, report it to `lean-c-frontend` as an issue.
       read memory (`strlen`, a decrement that frees at zero) and a
       top-level contract that requires a valid object behind an argument,
       each tested in C, `Lc` and `Cfg`. The valid-object requirement
-      on a call in's argument is part of that `callIn`'s admission
-      check, on the post-operation view, so an object the same event
-      allocates and initialises is seen, and one it frees is not; a
-      `callIn` that fails it is the environment's violation (`envBad`),
-      distinct from operations with no outcome and from a read that
-      disagrees with memory, which have no step; the fixture covers a
-      same-event allocation and a same-event free. The view includes
+      on a call in's argument is that `callIn`'s `topLevel` check, on
+      the memory after its operations, so an object the same event
+      allocates and initialises is seen, and one it frees is not; the
+      fixture covers a same-event allocation and a same-event free. A
+      `callIn` the contract forbids is the environment's violation
+      (`envBad`), as is an operation list with a classified violation
+      (`Mem.EnvBadOps`, freeing the callee's block, say); a permitted
+      read that cannot place what it exposes takes the placement
+      fallback (`envPlaceUB`); and a read that disagrees with memory
+      before any violation has no step. The check is about the pointer
+      as decoded: an address equal both to one past one shared object
+      and to the base of the next decodes ambiguously, so the requirement
+      is about the modelled decoding and shared storage, and the
+      concrete foreign provenance of the caller's pointer (C17 6.5.6p8,
+      6.5.9p6) stays a caller obligation wherever an exported guarantee
+      needs it. The view includes
       every live shared block: objects shared at startup (an exported
       `int ready = 1`, `ExportReach`), unit storage shared by an earlier
       return, and announced foreign blocks. Foreign storage the model
@@ -1720,10 +1765,16 @@ frontend, report it to `lean-c-frontend` as an issue.
       per-byte fragment tag (carried by AbiMatch as ghost data, like the
       definedness mask) that `pre` can test, until a provenance- and definedness-preserving copy
       operation exists (a follow-up). The compiled `memcpy` builtin
-      covers only the uses its intake accepts (constant sizes up to 4096
-      bytes, result discarded); other copies of pointers or padding,
-      such as variable-length ones, have no path and wait for that
-      follow-up.
+      covers only the uses its intake accepts (`Slice.memcpySize?` and
+      the size forms the slice reads: an integer literal, possibly
+      converted or cast to `size_t`, or a `sizeof`, from 0 to 4096, not
+      a constant expression such as `1 + 1`; the result discarded; and
+      `[slice.ptr-bytes]`: when either side holds a pointer, both point
+      to the same type and the size is a multiple of it, so copying a
+      pointer's representation into a character buffer, defined by
+      C17 6.2.6.1p4 and 7.24.2.1p2, is refused); other copies of
+      pointers or padding, such as variable-length ones, have no path
+      and wait for that follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
       headers (`<stdlib.h>`, `<string.h>` and `<stdio.h>` with their
@@ -1744,10 +1795,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       violations are excused. `toImage` transports the outcomes its
       premises cover: today the slice refuses every `asm` statement
       (`slice.asm`), and until milestone 9's inline-assembly lowering
-      and #237's `AsmContract.allowed` extension land `toImage` rejects
+      and the `AsmContract.allowed` extension (#699) land `toImage` rejects
       bound units with an `asmMemory` block (*Prerequisites*), so its
-      traps are the builtin's, and `ImageGuarantee` (#293's PR 2) states
-      a matched trap case for them, met by `trap`. Its
+      traps are the builtin's; `docs/design/IMAGE-CHECK.md`'s outcome
+      list has no trap case yet, so #293's PR 2 must add a matched trap,
+      met by `trap`, and the image theorem keeps every `asm` block out
+      (a register-only `asm volatile ("ud2" ::: "cc")` can trap with
+      `asmMemory` false) until it covers the assembly traps it admits. Its
       safety part holds with no progress premise: no finite prefix of
       the call reaches undefined behaviour, but for the environment's
       placement fallback (above), including a prefix that ends
@@ -1756,8 +1810,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       forbids divergence), since `toImage` uses it to discharge
       `compile_safe`'s premise for every source execution. Its totality
       part's premise is that the environment makes progress on the work it
-      controls: between control passing to it and its next event that
-      returns control or ends the process, it takes finitely many steps;
+      controls: between control passing to it and its next transfer of
+      control back to the units or a terminal state (a process end, or
+      an assembly block's silent trap, which `CallInTotal.trap`
+      handles as a finite outcome), it takes finitely many steps;
       and each pending operation, an external call or any inline-assembly
       block (`Step.asmIdle` can loop in a register-only block too;
       `asmMemory`, a `memory` clobber or nonempty basic `asm`, decides
@@ -1785,9 +1841,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       `callIn`'s operations and the memory before them) to the result,
       the memory after the return and the invocation's trace, with
       `ends` and `trap` for permitted process ends and traps. Memory is
-      given as `Contract.pre` sees it (`Mem.envView`, private blocks
-      included) until the memory-aware slice's shared projection
-      replaces it for both (#237, below). `ImageGuarantee` and
+      given as `Mem.envView` (private blocks included, as `Contract.pre`
+      saw it before #237) until #239 moves `CallSpec` and `CallEntry` to
+      #237's shared view (*Memory-aware contracts*). `ImageGuarantee` and
       `CImplements.toImage` (both forms, with the call-local refinement
       theorem and entry coverage, #240) are designed in
       `docs/design/IMAGE-CHECK.md` (#293, which owns them, sections 3–4;
@@ -1802,9 +1858,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       functions, reused across units when the body and its resolved
       dependencies are equal: the functions and objects it refers to,
       with their types, the composite types and layouts its type
-      references resolve to in the unit, and the contracts and callee
-      specifications its proof assumes (a wrapper proved to return zero
-      under one `EnvSpec` need not under another). Otherwise the proof is
+      references resolve to in the unit, the target and the unit's
+      effective semantic profile (its edition: `ContractOK` selects a
+      contract's clauses by the calling unit's profile, so an identical
+      wrapper around `ext()` can return 0 under C99 and 1 under C17), and
+      the contracts and callee specifications its proof assumes (a
+      wrapper proved to return zero under one `EnvSpec` need not under
+      another); a regression test shows that reuse across editions is
+      refused. Otherwise the proof is
       over those dependencies as parameters;
       and `c_exec`, a
       symbolic executor with loop invariants. `C.CallInTotal`,
@@ -1999,7 +2060,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         them in slice intake (`Slice.checkAttrs`) and in `C.Linked.WF`
         (`noFunAttrs`, `noObjAttrs` admit visibility-only attributes;
         `visDef` requires a C unit to define every symbol a unit declares
-        hidden and refers to), proves that resolution erases them
+        hidden and refers to, as `usedSyms` tracks references, which can
+        miss one kept only in a typed static initialiser such as
+        `_Bool b = &s;`, which `ResolveOK.visDef` checks and the driver
+        refuses, `Driver/BoolInit.lean`), proves that resolution erases them
         (`VerifiedCC/C/VisErase.lean`), and checks each hidden name's
         visibility in the image (`ImageCheck.visProblems`); #677 accepts
         a hidden definition the linker made local in a dynamically linked
@@ -2183,8 +2247,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       So the foreign signature comes from a checked source and enters on
       the source side: the checked prototype completes the declaration
       the unit already has, which gives the call's C and IR call types,
-      and the name stays in `Iface.extNames`, so the image check needs
-      no signature. The pinned `lean.h` does not
+      and the name stays in `Iface.extNames`. The production checker
+      still derives each foreign function's arity from the unit's
+      prototypes (`ForeignFn.arity`, `arityProblems`) until PR C3 removes
+      that requirement, so the completed declaration must feed that
+      derivation too (an unprototyped one gives `noArity`); no new
+      full-signature input is needed. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
       contracts belong downstream (*Components*), so the emitted-C
       fixture pins a small table of runtime entry prototypes as fixture
@@ -2233,7 +2301,15 @@ frontend, report it to `lean-c-frontend` as an issue.
         six-argument limit lifted (`docs/design/ABI-MATCH.md` leaves
         both in place), for the bootstrap: the generated
         `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
-        with seven pointer parameters;
+        with nine pointer parameters (three on the stack), and the
+        regression uses that generated signature. Foreign calls above six
+        arguments also meet the link-time arity gates
+        (`Linked.wfErrors`' `LinkError.arity`, `noArity`) and the legacy
+        `X64.Boundary.arity` premise of the open path, which PR C3 and
+        #552 remove (`docs/design/ABI-MATCH.md`), a further prerequisite
+        of the checked bootstrap: the generated `Driver/VisAttr.c` calls
+        the runtime's `lean_apply_11` with twelve arguments, exercised
+        beside the compiled-to-compiled witness;
       - `void *` values in parameters, locals and results, and
         object-pointer cast intake and lowering, for the EmitC fixtures,
         small ones included (`lean_alloc_small_object` keeps
@@ -2316,10 +2392,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `Slice.linkFree` reject);
       - milestone 9's inline-assembly lowering with AbiMatch cases for
         assembly entry, steps and return, and the memory-aware
-        extension of `AsmContract.allowed` with the shared state (#237;
-        it sees the trace, operands and proposed event only today, so it
-        cannot require a callee's precondition after the callback's
-        memory operations), before `toImage` covers callbacks from a
+        extension of `AsmContract.allowed` with the shared state (#699,
+        deferred from #237; it sees the global trace, the block's inputs
+        and its own history only today, so it cannot require a callee's
+        precondition of memory the block's earlier `asmStep`s wrote), before `toImage` covers callbacks from a
         pending assembly block; until both land the image corollary
         rejects bound units with a block for which `asmMemory` holds
         (the only kind `asmRespOK` lets call back,
