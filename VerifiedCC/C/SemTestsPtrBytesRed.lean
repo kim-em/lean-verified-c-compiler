@@ -92,16 +92,19 @@ theorem x_live (m : Mem) (h : m.blocks 0 = some (xBlk true)) : m.isLiveObject 0 
 
 /-! ### The boundary pair -/
 
-/-- **`<`, `<=` and `-` on the two boundary ambiguities**: 0, 1 and 0,
-and the memory links them; **every** step of `<` is that one. -/
+/-- **`<` and `<=` on the two boundary ambiguities**: 0 and 1, and the
+memory links them; **every** step of each is that one. -/
 theorem boundary_rel (c : Nat → AByte) :
     Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
       Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 1) []) ((M2 c).link 0 1) ∧
-      ∀ r' m', Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
-        r' = .val (.int 0) [] ∧ m' = (M2 c).link 0 1 := by
+      (∀ r' m', Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
+        r' = .val (.int 0) [] ∧ m' = (M2 c).link 0 1) ∧
+      ∀ r' m', Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
+        r' = .val (.int 1) [] ∧ m' = (M2 c).link 0 1 := by
   have hs := (sameObj_distinct_amb (M2 c) 2 0 0 1 (by decide) rfl rfl (x_live _ rfl)).1
   refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (Or.inl rfl) noConflict_nil2 hs,
-    .ptrRel (o₁ := 0) (o₂ := 0) (Or.inr (Or.inr (Or.inl rfl))) noConflict_nil2 hs, fun r' m' h => ?_⟩
+    .ptrRel (o₁ := 0) (o₂ := 0) (Or.inr (Or.inr (Or.inl rfl))) noConflict_nil2 hs, fun r' m' h => ?_,
+    fun r' m' h => ?_⟩ <;>
   cases h with
   | vmStride hk => simp_all [vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -184,6 +187,45 @@ theorem boundary_conflict_none (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
     | vmStride hk => simp_all [vmStride]
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | ptrDiff hnc => exact conflict_wr hnc
+
+/-- The two boundary ambiguities, unlinked, committed apart: a use of the
+first picked `x` (a load commits the upper block, `boundary_deref`), and
+a use of the second picked `y` (`q - 1` commits the lower,
+`link_sub_then_load`). -/
+abbrev MO (c : Nat → AByte) : Mem := ((M2 c).commit (.amb 2 0 0) true).commit (.amb 2 0 1) false
+
+/-- **Committed apart, they are in different objects**: the first is `&x`,
+the second one past `y`; `<` and `-` have no step (6.5.8p5, 6.5.6p9),
+while `==` is 1, the two addresses being equal (`Mem.PtrEq.known`; 6.5.9p6
+for one past `y` and the start of `x` adjacent to it). -/
+theorem committed_apart (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
+    (MO c).norm (.amb 2 0 0) = .blk 0 0 ∧ (MO c).norm (.amb 2 0 1) = .blk 2 16 ∧
+      ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (MO c) r' m' ∧
+      ¬ Red ctxA (subR (.amb 2 0 0) (.amb 2 0 1)) (MO c) r' m' ∧
+      ∃ m'', Red ctxA (cmpR .eq (.amb 2 0 0) (.amb 2 0 1)) (MO c) (.val (.int 1) []) m'' := by
+  have h0 : (MO c).norm (.amb 2 0 0) = .blk 0 0 := by simp [Mem.commit, Mem.choiceOf, Mem.norm, M2, qm]
+  have h1 : (MO c).norm (.amb 2 0 1) = .blk 2 16 := by
+    simp [Mem.commit, Mem.choiceOf, Mem.norm, Mem.blockSize, M2, qm, yBlk]
+  refine ⟨h0, h1, fun h => ?_, fun h => ?_, ⟨_, Red.ptrEq (X := ctxA) (o := .eq) (a := pE) (b := pE) (fe := false)
+      (ty := intTy) (p := .amb 2 0 0) (q := .amb 2 0 1) (f₁ := []) (f₂ := []) (m := MO c) (r := true) (Or.inl rfl)
+      noConflict_nil2 (by
+        rw [h0, h1]
+        exact .known (a₁ := 0x1000) (a₂ := 0x1000) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩
+          (by rintro b o₁ o₂ ⟨h₁, h₂⟩; cases h₁; cases h₂)
+          (by simp [Mem.ptrAddr, Mem.commit, Mem.choiceOf, M2, qm, xBlk])
+          (by simp [Mem.ptrAddr, Mem.commit, Mem.choiceOf, M2, qm, yBlk]))⟩⟩
+  · cases h with
+    | vmStride hk => simp_all [vmStride]
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | cmpFlt hf => simp [cmpFltOf] at hf
+    | cmpCplx ho => simp at ho
+    | cmpNullptr ho => simp at ho
+    | ptrEq ho => simp at ho
+    | ptrRel _ _ hs => rw [h0, h1] at hs; cases hs
+  · cases h with
+    | vmStride hk => simp_all [vmStride]
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | ptrDiff _ hs => rw [h0, h1] at hs; cases hs
 
 /-! ### Uses after the link -/
 
@@ -495,9 +537,12 @@ theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c
 /-- `x` allocated by the environment (so it may free it, `Mem.EnvOps.free`). -/
 def xE : Block := { xBlk true with owner := .envHeap }
 
-/-- The boundary memory with `x` the environment's. -/
+/-- `y` allocated by the environment. -/
+def yE : Block := { yBlk with owner := .envHeap }
+
+/-- The boundary memory with `x` and `y` the environment's. -/
 def ME (c : Nat → AByte) : Mem :=
-  { M2 c with blocks := fun b => if b = 0 then some xE else (M2 c).blocks b }
+  { M2 c with blocks := fun b => if b = 0 then some xE else if b = 2 then some yE else (M2 c).blocks b }
 
 /-- **The environment frees `x` after the link** (`Mem.EnvOps.free`, 6.2.4p2).
 The free keeps the class: the two linked, uncommitted pointers then
@@ -516,12 +561,12 @@ theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem
       ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1))
         (((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).update 7 { xE with born := 9 }) r' m' := by
   have h0 : (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 0) = .blk 2 16 := by
-    simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm, xE, xBlk, yBlk]
+    simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm, xE, xBlk, yE, yBlk]
   have h1 : (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 1) = .blk 2 16 := by
-    simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm, xE, xBlk, yBlk]
+    simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm, xE, xBlk, yE, yBlk]
   refine ⟨.free rfl rfl rfl rfl .nil, h0, h1, ?_, .free rfl rfl rfl rfl .nil, fun h => ?_⟩
   · exact .ptrRel (o₁ := 16) (o₂ := 16) (Or.inl rfl) noConflict_nil2
-      (by rw [h0, h1]; exact .blk ⟨yBlk, by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm], rfl, rfl⟩)
+      (by rw [h0, h1]; exact .blk ⟨yE, by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm], rfl, rfl⟩)
   · cases h with
     | vmStride hk => simp_all [vmStride]
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -536,5 +581,55 @@ theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem
         obtain ⟨blk, hb, ha, -⟩ := hl
         simp at hb
         subst hb; exact absurd ha (by decide)
+
+/-- No `<` on a pointer pair that normalises to two pointers into a dead
+block. -/
+theorem lt_dead_none (m m' : Mem) (p q : Ptr) (b o₁ o₂ : Nat) (hp : m.norm p = .blk b o₁) (hq : m.norm q = .blk b o₂)
+    (hd : ¬ m.isLiveObject b) (r' : RExpr) : ¬ Red ctxA (cmpR .lt p q) m r' m' := by
+  intro h
+  cases h with
+  | vmStride hk => simp_all [vmStride]
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | cmpFlt hf => simp [cmpFltOf] at hf
+  | cmpCplx ho => simp at ho
+  | cmpNullptr ho => simp at ho
+  | ptrEq ho => simp at ho
+  | ptrRel _ _ hs => rw [hp, hq] at hs; cases hs with | blk hl => exact hd hl
+
+/-- **The other lifetime branches** (6.2.4p2). Right after the free of
+`x`, the class committed to `x` has no `<` step; with `y` freed instead,
+the unchosen linked pair normalises to `&x`, the surviving upper
+candidate, and `<` is 0 there; with both freed, neither normalises into a
+live object and `<` has no step. -/
+theorem free_other_branches (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem) :
+    ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE) r' m' ∧
+      Mem.EnvOps A ((ME c).link 0 1) [.free 0x0ff0] (((ME c).link 0 1).free 2 yE) ∧
+      (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 0) = .blk 0 0 ∧
+      (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 1) = .blk 0 0 ∧
+      Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (((ME c).link 0 1).free 2 yE) (.val (.int 0) [])
+        (((ME c).link 0 1).free 2 yE) ∧
+      Mem.EnvOps A ((ME c).link 0 1) [.free 0x1000, .free 0x0ff0]
+        ((((ME c).link 0 1).free 0 xE).free 2 yE) ∧
+      ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) ((((ME c).link 0 1).free 0 xE).free 2 yE) r' m' := by
+  have hy0 : (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 0) = .blk 0 0 := by
+    simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, ME, M2, qm, xE, xBlk, yE, yBlk]
+  have hy1 : (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 1) = .blk 0 0 := by
+    simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, ME, M2, qm, xE, xBlk, yE, yBlk]
+  refine ⟨lt_dead_none ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE) m' (.amb 2 0 0) (.amb 2 0 1) 0 0 0
+      (by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm])
+      (by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm])
+      (fun ⟨blk, hb, ha, _⟩ => (by
+        simp [Mem.free, Mem.update, Mem.link, Mem.commit, ME, M2, qm] at hb; subst hb; simp at ha)) r',
+    .free rfl rfl rfl rfl .nil, hy0, hy1,
+    .ptrRel (o₁ := 0) (o₂ := 0) (Or.inl rfl) noConflict_nil2
+      (by rw [hy0, hy1]; exact .blk ⟨xE, by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm], rfl, rfl⟩),
+    .free rfl rfl rfl rfl (.free rfl rfl rfl rfl .nil),
+    lt_dead_none ((((ME c).link 0 1).free 0 xE).free 2 yE) m' (.amb 2 0 0) (.amb 2 0 1) 2 16 16
+      (by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm,
+        xE, xBlk, yE, yBlk])
+      (by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm,
+        xE, xBlk, yE, yBlk])
+      (fun ⟨blk, hb, ha, _⟩ => (by
+        simp [Mem.free, Mem.update, Mem.link, ME, M2, qm] at hb; subst hb; simp at ha)) r'⟩
 
 end VerifiedCC.C.SemTestsPtrBytesRed

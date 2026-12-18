@@ -7,8 +7,9 @@
    between one past a and &b[0] when b is placed just after a and both
    are exposed (docs/C-SEMANTICS.md, Restrictions, 3), and since #440
    PR 2 y < z is then 0 (Mem.SameObj.ambLink); with b placed before a
-   (as GCC 11.5 places them at -O2) both are one past a, and y < z is 0
-   by the block rule. GCC 11.5 returns 0 either way. The refusal stays
+   (as GCC 11.5 places them at -O2) and no other live, exposed object
+   starting where a ends, both are one past a, and y < z is 0 by the
+   block rule (with such an object, ambLink again gives 0). GCC 11.5 returns 0 either way. The refusal stays
    until #440 PR 3.
    expect: slice.ptr-bytes */
 int a[1], b[1];

@@ -242,7 +242,7 @@ plan = "the-source-semantics"
 milestone = ""
 prs = [457]
 issues = [440]
-note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 tracks relational comparisons of separately decoded ambiguous pointers, the gap behind it (#457 is its tests and docs)"
+note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 PR 2 (#494) defines the relational comparisons of separately decoded ambiguous pointers that were the gap behind it, and #440 PR 3 lifts the guard (#457 is its tests and docs)"
 
 [[unblocker]]
 id = "d72-unions"

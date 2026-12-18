@@ -874,7 +874,8 @@ theorem revealFrags_choices {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags 
 
 /-- **A reconstructing decode keeps earlier links and choices**: a decode
 by `Mem.Decode.ptrInts` that gives an ambiguity changes no class and no
-recorded choice (it only moves the counter, `ptrInts_amb_fresh`), so a
+recorded choice (it moves the counter, `ptrInts_amb_fresh`, and may
+reveal the address of a live fragment's block, `Mem.RevealFrags`), so a
 reload after a link and a commit leaves both in place. -/
 theorem ptrInts_keeps_choices {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}
     (h : Mem.Decode m .ptr bs m' (.ptr (.amb b₁ b₂ i))) (hw : Mem.wholePtr bs = none) :

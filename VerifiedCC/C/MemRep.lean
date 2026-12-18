@@ -15,9 +15,9 @@ class has one representative to record its choice under: the initial
 memory gives that (`InitMem.ambRepId`), `link` keeps it (`link_repIdem`),
 and nothing else changes `ambRep` (`commit_ambRep`). Linking two
 identifiers already linked changes nothing (`link_same`), and a link leaves
-an identifier in neither class as it was (`link_other`), and a fresh one,
-under `link_fresh`'s premises (its own representative, in neither
-class), stays unlinked. Idempotence alone does not say an identifier is
+an identifier outside `j`'s class as it was (`link_other`); in
+particular one that is its own representative keeps it (`link_fresh`),
+though a link into its class can add members to it. Idempotence alone does not say an identifier is
 fresh: `ambRep 2 = 0` with `ambRep 0 = 0` is idempotent.
 -/
 
@@ -61,8 +61,9 @@ theorem link_other {m : Mem} {i j k : Nat} (h : m.ambRep k ≠ m.ambRep j) :
     (m.link i j).ambRep k = m.ambRep k := by
   simp [link_ambRep, h]
 
-/-- A fresh identifier, its own representative and outside `j`'s class,
-stays unlinked. -/
+/-- A link keeps the representative of an identifier `k` that is its own
+representative and outside `j`'s class. (It does not keep `k`'s class a
+singleton: `link k j` puts `j`'s class into it.) -/
 theorem link_fresh {m : Mem} {i j k : Nat} (hk : m.ambRep k = k) (hj : m.ambRep j ≠ k) :
     (m.link i j).ambRep k = k := by
   rw [link_other (by rw [hk]; exact fun h => hj h.symm), hk]

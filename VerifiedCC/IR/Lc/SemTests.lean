@@ -376,7 +376,8 @@ theorem irM_live (ch : Nat → Option Bool) (b : BlockId) (hb : b = 0 ∨ b = 1 
 candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
 `<` is 0, `<=` is 1 and the difference 0, and each step's memory links
 the two identifiers, so a later choice through either is read through the
-other. -/
+other: the upper through 1 is read through 0, the lower through 0 through
+1. -/
 theorem lc_amb_link :
     InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩)) (irM fun _ => none)
       (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
@@ -384,7 +385,8 @@ theorem lc_amb_link :
       (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun _ => none).link 0 1) ∧
     InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) (irM fun _ => none)
       (ρI.set ⟨.offset, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
-    (((irM fun _ => none).link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true := by
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true ∧
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 0) false).choiceOf 1 = some false := by
   have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 0 1 1))
       ((irM fun _ => none).link 0 1) 1 0 0 := by
     have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
@@ -395,7 +397,7 @@ theorem lc_amb_link :
   refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
     .ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
     .ptrDiff (o₁ := 0) (o₂ := 0) ρI_eval.1 ρI_eval.2.1 hs (by decide) (by decide) (by decide),
-    by simp [Mem.link, Mem.commit, Mem.choiceOf, irM]⟩
+    by simp [Mem.link, Mem.commit, Mem.choiceOf, irM], by simp [Mem.link, Mem.commit, Mem.choiceOf, irM]⟩
 
 /-- **The crossed rule in IR**: the start of block 1 (`.amb 0 1 0`) minus
 one past it (`.amb 1 2 2`, linked to 3) is `-4` elements of 4 bytes, and
@@ -417,6 +419,49 @@ theorem lc_amb_crossed :
     rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))
   refine ⟨.ptrDiff (o₁ := 0) (o₂ := 16) ρI_eval.1 ρI_eval.2.2.1 hs (by decide) (by decide) (by decide), ?_, ?_, ?_⟩ <;>
     simp [Mem.commit, Mem.choiceOf, irM]
+
+/-- **The crossed rule in IR, relational**: the start of block 1
+`<` one past it is 1, and 0 in the other order, each step committing both
+classes to block 1 (`ambUpLow`, `ambLowUp`). -/
+theorem lc_amb_crossed_rel :
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨4⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1))
+      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) ∧
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨4⟩) (.temp ⟨1⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 0))
+      (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true) ∧
+    (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true).choiceOf 0 = some true ∧
+    (((irM fun _ => none).commit (.amb 1 2 2) false).commit (.amb 0 1 0) true).choiceOf 3 = some false := by
+  have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have h4 : (irM fun _ => none).norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  refine ⟨.ptrRel (o₁ := 0) (o₂ := 16) (by decide) ρI_eval.1 ρI_eval.2.2.1
+      (by rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))),
+    .ptrRel (o₁ := 16) (o₂ := 0) (by decide) ρI_eval.2.2.1 ρI_eval.1
+      (by rw [h0, h4]; exact .ambLowUp (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))), ?_, ?_⟩ <;>
+    simp [Mem.commit, Mem.choiceOf, irM]
+
+/-- **Committed apart, in IR**: identifiers 0 and 1, same candidates,
+unlinked, 0 committed to block 1 and 1 to block 0: `<` and the difference
+have no step. -/
+theorem lc_amb_apart (ρ' : Cfg.Temps) (m' : Mem) :
+    ¬ InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩))
+      (irM fun k => if k = 0 then some true else if k = 1 then some false else none) ρ' m' ∧
+    ¬ InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4)
+      (irM fun k => if k = 0 then some true else if k = 1 then some false else none) ρ' m' := by
+  constructor <;> intro h
+  · cases h with
+    | ptrEq ho => simp at ho
+    | ptrRel _ hp hq hs =>
+      rw [ρI_eval.1] at hp; rw [ρI_eval.2.1] at hq; cases hp; cases hq
+      simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr] at hs
+      cases hs
+  · cases h with
+    | ptrDiff hp hq hs =>
+      rw [ρI_eval.1] at hp; rw [ρI_eval.2.1] at hq; cases hp; cases hq
+      simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr] at hs
+      cases hs
 
 /-- **Aliases already committed, in IR**: with the class of 2 and 3
 committed to block 1 (one past it), `.amb 0 1 0 < .amb 1 2 3` is 1 and

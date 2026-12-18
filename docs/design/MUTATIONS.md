@@ -6145,10 +6145,10 @@ so two loads are distinct ambiguities, which `Mem.SameObj` relates since
 #440 PR 2 by linking them (`ambLink`, `Mem.link`: later uses pick
 alike); intact fragments of an ambiguous pointer reload as that one
 ambiguity. Two ambiguities sharing exactly one candidate are related by
-committing both to it (`ambUpLow`, `ambLowUp`), and neither rule applies
-once either side has a recorded choice (`sameObj_amb_committed_none` for
-the same candidates, and VerifiedCC/C/SemTestsPtrBytesRed.lean
-`sameObj_crossed_committed_none` for the crossed rules; one side
+committing both to it (`ambUpLow`, `ambLowUp`). `ambLink` does not apply
+once either side has a recorded choice (`sameObj_amb_committed_none`),
+nor do the crossed rules (VerifiedCC/C/SemTestsPtrBytesRed.lean
+`sameObj_crossed_committed_none`; one side
 normalised to its other candidate, `sameObj_shared_committed_other_none`,
 `alias_other_choice`). That file also checks the steps that consume the
 rules (`Red.ptrRel`, `Red.ptrDiff`), the uses after a link, linked aliases,

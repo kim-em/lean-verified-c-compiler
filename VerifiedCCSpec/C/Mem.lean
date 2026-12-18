@@ -549,8 +549,9 @@ decode or conversion issued (below `ambNext`). The premises that neither
 has a choice keep a link or a commit from contradicting a choice already
 made; they do not make an identifier not yet issued safe to link: the
 rules, `Red.ptrRel` and `InstrStep.ptrCmp` included, accept such inputs
-when a fixture supplies them, and the next decode would then inherit the
-link, but no reachable execution has them. The
+when a fixture supplies them, and a later reconstruction can then inherit
+the link, when the identifier it issues is already in the linked class;
+no reachable execution has them. The
 common block is at the model's block granularity, as for block
 pointers. Any other pair is undefined. -/
 inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat → Prop
