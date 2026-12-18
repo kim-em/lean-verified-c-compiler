@@ -2196,14 +2196,15 @@ try:
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
     # headless Chromium: four text columns and four numeric ones leave 227
-    # px at 1280 px); every level is on the program pages.
+    # px at 1280 px); every level is on the program pages. The fifth text
+    # column is the Theorem column (#698).
     thead2 = re.search(r"(?s)<h2>Programs</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
     heads2 = re.findall(r"<th[ >]", thead2)
     nums2 = re.findall(r'<th class="num">', thead2)
     check("generate: with benchmark results, the index's programs table has at most 6 numeric columns "
           "(ruling 12)" + ("" if len(nums2) <= 6 else f": {len(nums2)}"),
           len(nums2) == 6 and "-O0" not in thead2 and "-Os" not in thead2 and "size vs" not in idx2
-          and len(heads2) == 4 + 3 + 6 + 1)
+          and len(heads2) == 5 + 3 + 6 + 1)
     pg2 = open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read()
     per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
     rows2 = {m.group(1): re.findall(r'<td class="num">([^<]*)</td>', m.group(2))
