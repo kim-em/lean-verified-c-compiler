@@ -14,6 +14,10 @@ import shutil
 import sys
 import tempfile
 
+if sys.version_info < (3, 11):  # lib_roots reads lakefile.toml with tomllib (docs/TOOLCHAIN.md)
+    print(f"FAIL mutation-check: Python 3.11 or later is needed (tomllib), not {sys.version.split()[0]}")
+    sys.exit(1)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import mutation_check as mc  # noqa: E402
@@ -312,6 +316,9 @@ try:
     with open(mc.ilean_path(b, "T/X.lean"), "wb") as f:
         f.write(b"\xff")
     check("decl_range: an ilean that is not UTF-8 is refused", "cannot be read" in rng(b))
+    with open(mc.ilean_path(b, "T/X.lean"), "w", encoding="utf-8") as f:
+        f.write("[" * 200000 + "]" * 200000)
+    check("decl_range: an ilean nested past Python's recursion limit is refused (r11's P3)", "cannot be read" in rng(b))
     for order, label in [('"t": [], "t": [0, 0, 0, 27, 0, 8, 0, 9]', "a malformed one first"),
                          ('"t": [0, 0, 0, 27, 0, 8, 0, 9], "t": []', "a malformed one last")]:
         with open(mc.ilean_path(b, "T/X.lean"), "w", encoding="utf-8") as f:
@@ -428,13 +435,13 @@ try:
                 ("a reached constant's value changed, no reference (r10's P1-1)",
                  dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
                  "ENVCHANGED")]:
-            mc.env_report = lambda base, mods, now=now: seen_env.append(sorted(mods)) or now
+            mc.env_report = lambda base, mods, mode="test", now=now: seen_env.append((sorted(mods), mode)) or now
             r = mc.env_recheck(envt, em, base_rep)
             check(f"env_recheck: {label}: {want or 'counts'}", (r and r[0]) == want)
         check("env_recheck: imports the test's imports (the test failed, so it has no .olean)",
-              seen_env[0] == ["Mid", "Side"])
+              seen_env[0] == (["Mid", "Side"], "imports"))
 
-        def env_fail(base, mods):
+        def env_fail(base, mods, mode="test"):
             raise mc.EnvError("no olean")
         mc.env_report = env_fail
         check("env_recheck: a report that fails is ENVFAIL", mc.env_recheck(envt, em, base_rep) == ("ENVFAIL", "no olean"))
@@ -448,7 +455,7 @@ try:
     import time as _time  # noqa: E402
     try:
         for label, text in [
-                ("not JSON", "{"), ("NaN", '{"modules": {"X": NaN}}'), ("a repeated member", '{"modules": {}, "modules": {}}'),
+                ("not JSON", "{"), ("NaN", '{"modules": {"X": NaN}}'), ("a repeated member", '{"modules": {}, "modules": {}}'), ("nested past the recursion limit", "[" * 200000 + "]" * 200000),
                 ("another member", '{"modules": {}, "x": 1}'),
                 ("a malformed record", '{"modules": {"X": {"imports": []}}}'),
                 ("a record whose imports are a number", json.dumps({"modules": {"X": dict(rec([]), imports=5)}})),
@@ -459,7 +466,7 @@ try:
                  json.dumps({"modules": {"X": rec([], {"X.p": ["Typo"]}, consts=["X.p"])}})),
                 ("the asked module missing", json.dumps({"modules": {}}))]:
             def fake(cmd, cwd, tmpdir=None, text=text):
-                with open(cmd[5], "w", encoding="utf-8") as fh:
+                with open(cmd[6], "w", encoding="utf-8") as fh:
                     fh.write(text)
                 return 0, ""
             mc.run = fake
@@ -472,15 +479,15 @@ try:
         runs = []
 
         def fake_ok(cmd, cwd, tmpdir=None):
-            runs.append((cmd, tmpdir, os.path.dirname(cmd[5]) == tmpdir))
-            with open(cmd[5], "w", encoding="utf-8") as fh:
+            runs.append((cmd, tmpdir, os.path.dirname(cmd[6]) == tmpdir))
+            with open(cmd[6], "w", encoding="utf-8") as fh:
                 json.dump({"modules": {"X": rec([])}}, fh)
             return 0, ""
         mc.run = fake_ok
         r = mc.env_report(envt, ["X", "X"])
         check("env_report: runs `lake env lean --run` on the script, its output in a TMPDIR of its own, removed after",
               r == {"X": rec([])} and runs[0][0][:5] == ["lake", "env", "lean", "--run", mc.ENV_SCRIPT]
-              and runs[0][0][6:] == ["X"] and runs[0][2] and not os.path.exists(runs[0][1]))
+              and runs[0][0][5] == "test" and runs[0][0][7:] == ["X"] and runs[0][2] and not os.path.exists(runs[0][1]))
         mc.run = lambda cmd, cwd, tmpdir=None: (1, "boom")
         try:
             mc.env_report(envt, ["X"])
@@ -513,9 +520,9 @@ try:
         asked = []
 
         def per_test(cmd, cwd, tmpdir=None):
-            asked.append(cmd[6:])
-            with open(cmd[5], "w", encoding="utf-8") as fh:
-                json.dump(per[cmd[6]], fh)
+            asked.append(cmd[7:])
+            with open(cmd[6], "w", encoding="utf-8") as fh:
+                json.dump(per[cmd[7]], fh)
             return 0, ""
         mc.run = per_test
         r = mc.env_reports(envt, ["B", "A", "A"])
@@ -565,6 +572,15 @@ try:
               and "EVAL_EXEMPT lists E.lean:9" in e[2])
     finally:
         mc.EVAL_EXEMPT = saved_ex
+    with open(os.path.join(evt, "Bad.lean"), "wb") as fh:
+        fh.write(b"def x := 1 -- \xff\n")
+    mc.EVAL_EXEMPT = {}
+    try:
+        e = mc.eval_errors(evt, ["Bad.lean", "Gone.lean"])
+    finally:
+        mc.EVAL_EXEMPT = saved_ex
+    check("eval_errors: a file that is not UTF-8, or no longer there, is reported, not raised (r11's P2-4)",
+          len(e) == 2 and e[0].startswith("Bad.lean cannot be read") and e[1].startswith("Gone.lean cannot be read"))
 
     # check(): a KILLED mutant is rechecked (env_recheck), and counts only
     # if that passes; another result is not rechecked.
@@ -684,7 +700,7 @@ try:
                 print(p.stdout + p.stderr)
     erep = {}
     if built:
-        p = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, os.path.join(envl, "r.json"), "D"], cwd=ROOT,
+        p = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "test", os.path.join(envl, "r.json"), "D"], cwd=ROOT,
                            capture_output=True, text=True, env=eenv)
         if p.returncode == 0:
             with open(os.path.join(envl, "r.json"), encoding="utf-8") as fh:
@@ -785,7 +801,7 @@ try:
                                 os.path.join(env3, n + ".lean")], cwd=ROOT, capture_output=True,
                                env=dict(lenv, LEAN_PATH=os.path.join(env3, out)))
         if have_lean:
-            subprocess.run(["lean", "--run", mc.ENV_SCRIPT, os.path.join(env3, out + ".json"), "M"], cwd=ROOT,
+            subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "imports", os.path.join(env3, out + ".json"), "M"], cwd=ROOT,
                            capture_output=True, env=dict(lenv, LEAN_PATH=os.path.join(env3, out)))
         try:
             with open(os.path.join(env3, out + ".json"), encoding="utf-8") as fh:
@@ -794,6 +810,69 @@ try:
             flags3.append(None)
     check("mutation_env.lean: an import's flags are recorded (`public import K` exported, `import K` not)",
           flags3 == [["K exported=true all=false meta=false"], ["K exported=false all=false meta=false"]])
+    # A test module that is a `module` file is refused (r11's P1-1 and
+    #     P2-1): Lean elaborates T over what A and B export, so K, behind
+    #     A's private import, is hidden and T builds; importing T's closure
+    #     whole, as for a file that is not a module, would clash K's name
+    #     with B's.
+    env4 = os.path.join(work, "envlean4")
+    os.makedirs(os.path.join(env4, "out"))
+    built4 = have_lean
+    for n, text in (("K", "module\npublic def fixturePrivateFlag : Nat := 0\n"), ("A", "module\nimport K\n"),
+                    ("B", "module\npublic def fixturePrivateFlag : Bool := true\n"),
+                    ("T", "module\nimport A\nimport B\ntheorem t : fixturePrivateFlag = fixturePrivateFlag := rfl\n")):
+        with open(os.path.join(env4, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if built4:
+            p = subprocess.run(["lean", "-R", env4, "-o", os.path.join(env4, "out", n + ".olean"),
+                                os.path.join(env4, n + ".lean")], cwd=ROOT, capture_output=True, text=True,
+                               env=dict(lenv, LEAN_PATH=os.path.join(env4, "out")))
+            built4 = p.returncode == 0
+            if not built4:
+                print(p.stdout + p.stderr)
+    p4 = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "test", os.path.join(env4, "r.json"), "T"], cwd=ROOT,
+                        capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env4, "out"))) \
+        if built4 else None
+    check("mutation_env.lean: a test module that is a `module` file is refused, before its closure is imported "
+          "(r11's P1-1, P2-1)", p4 is not None and p4.returncode != 0 and "is a `module` file" in p4.stderr + p4.stdout
+          and "already contains" not in p4.stderr + p4.stdout and not os.path.exists(os.path.join(env4, "r.json")))
+
+    # Two test modules declaring `t` with different types (r11's P2-2):
+    #     Lake builds them apart, and env_reports reports them apart, while
+    #     one environment importing both is refused.
+    env5 = os.path.join(work, "envlean5")
+    os.makedirs(os.path.join(env5, "out"))
+    built5 = have_lean
+    for n, text in (("T1", "theorem t : True := trivial\n"), ("T2", "theorem t : (0 : Nat) = 0 := rfl\n")):
+        with open(os.path.join(env5, n + ".lean"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if built5:
+            p = subprocess.run(["lean", "-R", env5, "-o", os.path.join(env5, "out", n + ".olean"),
+                                os.path.join(env5, n + ".lean")], cwd=ROOT, capture_output=True, text=True, env=lenv)
+            built5 = p.returncode == 0
+            if not built5:
+                print(p.stdout + p.stderr)
+
+    def lean_env5(cmd, cwd, tmpdir=None):
+        p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
+                           capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env5, "out")))
+        return p.returncode, p.stdout + p.stderr
+    saved_run5, apart5, together5 = mc.run, None, None
+    if built5:
+        mc.run = lean_env5
+        try:
+            apart5 = sorted(mc.env_reports(env5, ["T1", "T2"]))
+        except mc.EnvError as e:
+            apart5 = str(e)
+        try:
+            mc.env_report(env5, ["T1", "T2"])
+            together5 = "accepted"
+        except mc.EnvError as e:
+            together5 = str(e)
+        mc.run = saved_run5
+    check("env_reports: two test modules declaring `t` with different types are reported apart (r11's P2-2), "
+          "one report of both is refused", isinstance(apart5, list) and {"T1", "T2"} <= set(apart5)
+          and together5 not in (None, "accepted"))
 
     e2e = os.path.join(work, "e2e")
     os.makedirs(os.path.join(e2e, "T"))
@@ -1278,11 +1357,17 @@ try:
     e = mc.setup_errors(globt, [dict(id="gl", file="T/F.lean", hunks=[], test=("T/Test.lean", "t"))], built=False)
     check("setup_errors: a library with `globs` (r10's P2-8; none of the repository's has them) is a setup error",
           any("sets `globs`, which this check does not support" in x for x in e))
-    check("lib_roots: the repository's libraries, Tests from tests/lean",
-          ("tests/lean", [["DriverTests"], ["DriverPlanTests"], ["IntakeTests"], ["ImageStartTests"],
-                          ["CompiledLoadedTests"], ["IntsTests"], ["BoolTests"], ["StructsTests"],
-                          ["LinkConjunctTests"], ["VoidPtrTests"]]) in mc.lib_roots(ROOT)
-          and (".", [["VerifiedCC"]]) in mc.lib_roots(ROOT))
+    libt = os.path.join(work, "libt")
+    os.makedirs(libt, exist_ok=True)
+    with open(os.path.join(libt, "lakefile.toml"), "w", encoding="utf-8") as f:
+        f.write('name = "l"\n[[lean_lib]]\nname = "Main"\n[[lean_lib]]\nname = "Tests"\nsrcDir = "tests/lean"\n'
+                'roots = ["DriverTests", "A.B"]\n[[lean_lib]]\nname = "Lib"\nsrcDir = "./src/"\n')
+    check("lib_roots: each library's source directory (`.` by default) and roots (its name by default)",
+          mc.lib_roots(libt) == [(".", [["Main"]]), ("tests/lean", [["DriverTests"], ["A", "B"]]),
+                                 ("src", [["Lib"]])])
+    rlibs = mc.lib_roots(ROOT)
+    check("lib_roots: the repository's VerifiedCC library, and a Tests library from tests/lean holding DriverTests",
+          (".", [["VerifiedCC"]]) in rlibs and any(d == "tests/lean" and ["DriverTests"] in r for d, r in rlibs))
     check("hunk_errors: a missing file is reported, one of an uninstalled package skipped",
           any(e.startswith("nofile:") for e in errs) and not any(e.startswith("pkg:") for e in errs))
     check("hunk_errors: a missing file of an installed package is reported",
@@ -1703,7 +1788,7 @@ try:
         calls.append(cmd[:2])
         if cmd[:2] == ["lake", "env"]:  # env_report: T.H and T.G import T.F, which imports the package's X
             r = {"X": [], "T.F": ["X"], "T.H": ["T.F"], "T.G": ["T.F"]}
-            with open(cmd[5], "w", encoding="utf-8") as f:
+            with open(cmd[6], "w", encoding="utf-8") as f:
                 json.dump({"modules": {m: dict(imports=i, import_flags=i, entries=[], syntax_constants=[],
                                                reach={k: {"modules": v, "hash": "0"}
                                                       for k, v in stub["reach"].get(m, {}).items()})
@@ -1949,12 +2034,16 @@ try:
     tmods = sorted({mc.module_of(m["test"][0]) for m in mc.MUTATIONS})
     import time  # noqa: E402
     t_env = time.time()
-    rb = subprocess.run(["lake", "build", *tmods], cwd=ROOT, capture_output=True, text=True,
-                        env=dict(os.environ, LAKE_RESTORE_ARTIFACTS="true", TMPDIR=work))
-    check(f"env_errors: the {len(tmods)} test modules are built, their .olean files in .lake/build"
-          f"{'' if rb.returncode == 0 else ': ' + (rb.stdout + rb.stderr)[-2000:]}", rb.returncode == 0)
     try:
-        envrep = mc.env_report(ROOT, tmods)
+        rb = subprocess.run(["lake", "build", *tmods], cwd=ROOT, capture_output=True, text=True,
+                            env=dict(os.environ, LAKE_RESTORE_ARTIFACTS="true", TMPDIR=work))
+        rb_rc, rb_out = rb.returncode, rb.stdout + rb.stderr
+    except OSError as e:  # r11's P2-6
+        rb_rc, rb_out = None, f"`lake` could not be started: {e}"
+    check(f"env_errors: the {len(tmods)} test modules are built, their .olean files in .lake/build"
+          f"{'' if rb_rc == 0 else ': ' + rb_out[-2000:]}", rb_rc == 0)
+    try:
+        envrep = mc.env_reports(ROOT, tmods)
         envbad = mc.env_errors(ROOT, envrep, mc.MUTATIONS)
     except mc.EnvError as e:
         envrep, envbad = {}, [str(e)]

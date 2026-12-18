@@ -7,7 +7,7 @@ import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTests
 
 /-!
-# The tactic and term macros of `VerifiedCC.C.SemTestsVolatile`
+# Tactic macros of `VerifiedCC.C.SemTestsVolatile`
 
 They live here, not in the test module, so that a named test's own module declares no
 syntax (scripts/mutation_check.py, `env_errors`; docs/design/MUTATIONS.md, *How it
@@ -40,9 +40,11 @@ macro "vslice" : tactic => `(tactic| first
   | vinslice
   | trivial)
 
-/-- Closes each premise of `Step.initZeroVol` for the tests below, by
-premise rather than by position, so that a mutant adding or removing a
-premise still fails in the test that names it. -/
+/-- Closes each premise of `Step.initZeroVol` for the tests below,
+independently of its position (whichever alternative proves it). A
+mutant that changes the rule is rejected by the positive or negative
+theorem that distinguishes the changed premise, not by this macro: one
+adding a premise it can prove (`True`) passes here. -/
 macro "zeroVol_tac" : tactic =>
   `(tactic| first | rfl | exact id | decide | exact .known rfl rfl rfl | exact fun h => by cases h)
 

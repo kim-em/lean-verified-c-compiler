@@ -1,6 +1,6 @@
 # Mutation checks of the trusted code
 
-PLAN.md (*Validation*) asks for mutation testing of the semantics and the
+PLAN.md (*Testing*, item 10) asks for mutation testing of the semantics and the
 target lifting: deliberate bugs, injected one at a time, that the
 regression tests must catch. `scripts/mutation-check.sh` does this.
 
@@ -78,7 +78,8 @@ replaces a short distinctive piece of text in one definition, runs
 * `ENVCHANGED`: the build fails inside the named test, but a module
   between the mutated one and the test adds something different to the
   parser or elaborator than in the baseline, or its code reaches
-  something different (`env_recheck`, below);
+  something different, or code it already reached has changed (its
+  hash; `env_recheck`, below);
 * `ENVFAIL`: that check could not be run on the mutant's build;
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below).
@@ -115,7 +116,11 @@ half-open, so an error at its end (a command written right after the
 test's last token) is not the test's. Only an error in the test's own
 file counts: a failed build with no error inside the named test is
 `ELSEWHERE`, wherever its errors are, as before. The baseline's
-ranges hold for every mutant's build, whose test module may not
+ranges hold for every mutant's build that passes the checks below
+(within their scope: the mutated module and the repository's modules
+between it and the test; a pinned package's modules between them are
+not compared, so a package parser changed by a mutant of an earlier
+package module is not seen), whose test module may not
 elaborate far enough to write an ilean of its own: a mutation whose
 named test is in the file it changes is a setup error before the build (name a test in another
 file). Any edit there, even a line-preserving one on earlier lines (an
@@ -136,8 +141,12 @@ of its own.
 imports the built modules without running their initializers or
 attribute handlers, once per named test's module (`env_reports`: two
 tests that do not import each other may declare the same name, which
-one environment importing both refuses). For every module in the
-closure it reads:
+one environment importing both refuses). It imports a test's whole
+closure, as Lean does for a file that is not a `module` file, and so
+refuses a test module that is one (a setup error; none of the
+repository's is): Lean elaborates such a file over only what its
+imports export, which could hide a module the full import would load.
+For every module in the closure it reads:
 
 - its direct imports, with their flags (public or private, `all`,
   `meta`), which decide what syntax an importer receives;
@@ -204,7 +213,9 @@ module may not declare its own syntax, and a comment or string holding
 one of those words needs an exemption. The way out of all of these and
 the same-file rule is to read the mutant's own ranges (#497).
 
-The ranges are exact for the forms Lean accepts: strings,
+The recorded ranges are exact for the forms Lean accepts (which names
+a mutation may give, and which test modules the environment check
+accepts, are restricted as described here and above): strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
 quotations, a file's own syntax and two commands on one line (a
 column-precise range separates them). Before #417 a line-based scan
@@ -325,8 +336,10 @@ mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
 It is not part of `tests/run.sh`. The whole list, about 2,800 mutations at
-about 40 s per mutant per core (with each `KILLED` mutant's `env_recheck`,
-about 4 s, on top), takes about 7.8 hours of four cores, so
+about 40 s per mutant per core for its build, takes about 7.8 hours of
+four cores for the builds alone, and about 8.6 hours with each `KILLED`
+mutant's `env_recheck` (about 4 s; nearly every mutant is `KILLED`), on
+top of the harness's own baseline build, so
 locally one runs the mutations of the definitions one changed (by
 identifier) or a shard.
 
@@ -339,9 +352,10 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 350 of the about 2,800 mutations takes about 59 minutes on a hosted
-runner's four cores, after a `lake build` of about 15 minutes with a
-warm cache: more than the timeout, so at that rate a shard does not
+about 350 of the about 2,800 mutations takes about 59 minutes of mutant
+builds on a hosted runner's four cores, about 64 with the rechecks, after
+a `lake build` of about 15 minutes with a warm cache and the harness's
+own baseline build: more than the timeout, so at that rate a shard does not
 finish (the shard count was sized for about 710 mutations; #476).
 
 ## Where the tests live

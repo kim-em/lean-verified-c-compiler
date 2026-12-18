@@ -23,9 +23,10 @@ macro "ap_get" gp:term:max o:term:max : tactic =>
   `(tactic| exact get_ap $gp $o rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
 
 set_option hygiene false in
-/-- The `VaShape` premise of `Red.vaArgReg` and `Red.vaArgOvf` for a
-`va_arg` type with no variable length: it holds whatever the recorded
-type. -/
+/-- The `VaShape` premise of `Red.vaArgReg` and `Red.vaArgOvf` for the
+scalar and simple pointer `va_arg` types these tests request: it holds
+whatever the recorded type. (Not for every type with no variable length:
+`int (*)[2]` against `int (*)[3]` compares the fixed lengths.) -/
 macro "va_shape" : tactic =>
   `(tactic| (intro _ t _ _ _ _; cases t <;> (try (rename_i q; cases q)) <;> trivial))
 

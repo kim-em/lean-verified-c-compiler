@@ -1,5 +1,6 @@
 """Mutation checks of the trusted code's regression tests (PLAN.md,
-*Validation*: mutation testing of the semantics and the target lifting).
+*Testing*, item 10: mutation testing of the semantics and the target
+lifting).
 
 Each mutation is a small textual change to a definition of trusted code
 (`trusted`: the specification, `VerifiedCCSpec/`, with the pinned
@@ -21,7 +22,8 @@ test's module, and reports
 * `ENVCHANGED` the build fails inside the named test, but a module
   between the mutated one and the test adds something else to the
   parser or elaborator than in the baseline, or its code reaches
-  something else (env_recheck);
+  something else, or code it already reached is now different (its
+  hash; env_recheck);
 * `ENVFAIL`  that check could not be run on the mutant's build;
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private).
@@ -6336,8 +6338,8 @@ def decl_range(base, tfile, name):
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f, object_pairs_hook=_unique_members, parse_constant=_no_constant)
-    except (OSError, ValueError) as e:  # ValueError: not UTF-8, not JSON (NaN, Infinity) or a member repeated
-        raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")
+    except (OSError, ValueError, RecursionError) as e:  # ValueError: not UTF-8, not JSON (NaN, Infinity) or a
+        raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")  # member repeated
     v = data.get("version", "absent") if isinstance(data, dict) else "absent"
     if type(v) is not int or v != ILEAN_VERSION:
         raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
@@ -6603,9 +6605,11 @@ def _no_constant(c):
     raise ValueError(f"{c} is not JSON")
 
 
-def env_report(base, modules):
+def env_report(base, modules, mode="test"):
     """ENV_SCRIPT's report on the import closure of MODULES, built in the
-    tree BASE: module name to its record (ENV_KEYS). Run with a TMPDIR of
+    tree BASE: module name to its record (ENV_KEYS). MODE `test` (MODULES
+    are test modules; one that is a `module` file is refused) or `imports`
+    (MODULES are a test's imports, for env_recheck). Run with a TMPDIR of
     its own, removed afterwards (`lean` leaves a file there). Any failure,
     to start it included, is an EnvError."""
     try:
@@ -6616,7 +6620,7 @@ def env_report(base, modules):
         out = os.path.join(tmp, "env.json")
         with ENV_SLOTS:
             try:
-                rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, out] + sorted(set(modules)), base,
+                rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, mode, out] + sorted(set(modules)), base,
                               tmpdir=tmp)
             except OSError as e:
                 raise EnvError(f"{ENV_SCRIPT} could not be started: {e}")
@@ -6625,7 +6629,7 @@ def env_report(base, modules):
         try:
             with open(out, encoding="utf-8") as f:
                 data = json.load(f, object_pairs_hook=_unique_members)  # a number anywhere fails the shape check
-        except (OSError, ValueError, SpanError) as e:
+        except (OSError, ValueError, RecursionError, SpanError) as e:
             raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -6740,7 +6744,7 @@ def env_recheck(scratch, m, mods):
     mod, test = source_module(m["file"]), module_of(m["test"][0])
     scope = sorted(env_scope(scratch, mods, mod, test) - {test})
     try:
-        now = env_report(scratch, mods[test]["imports"])
+        now = env_report(scratch, mods[test]["imports"], mode="imports")
     except EnvError as e:
         return "ENVFAIL", str(e)
     changed = [d for d in scope if now.get(d) != mods[d]]
@@ -6779,8 +6783,12 @@ def eval_errors(base, files):
     the exemptions that match no such line."""
     bad, used = [], set()
     for file in sorted(f for f in files if f.endswith(".lean") and not f.startswith(".lake/")):
-        with open(os.path.join(base, file), encoding="utf-8", newline="") as f:
-            lines = f.read().split("\n")
+        try:
+            with open(os.path.join(base, file), encoding="utf-8", newline="") as f:
+                lines = f.read().split("\n")
+        except (OSError, UnicodeDecodeError) as e:
+            bad.append(f"{file} cannot be read as UTF-8 text: {e}")
+            continue
         for n, line in enumerate(lines, 1):
             if any(w in line for w in EVAL_WORDS):
                 key = next((k for k in EVAL_EXEMPT if k[:2] == (file, n) and line.startswith(k[2])), None)

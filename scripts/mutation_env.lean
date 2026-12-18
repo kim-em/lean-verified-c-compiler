@@ -4,18 +4,26 @@ open Lean
 /-!
 # What a module adds to the parser and elaborator (scripts/mutation_check.py)
 
-`lake env lean --run scripts/mutation_env.lean OUT M₁ M₂ …` imports the modules `Mᵢ`
-and writes to the file OUT one JSON object: for every module in their import closure,
+`lake env lean --run scripts/mutation_env.lean MODE OUT M₁ M₂ …` imports the modules
+`Mᵢ` and writes to the file OUT one JSON object, `{"modules": {…}}`: for every module in
+their import closure, an object with
 
 * `imports`: its direct imports;
+* `import_flags`: each of them with its `public` (`exported`), `all` and `meta` flags;
 * `entries`: what it adds to the extensions that change how later text parses or
   elaborates: the parser extension (tokens, syntax kinds, categories, parsers), the
   macro and elaborator attributes, and the `initialize`/`builtin_initialize`
   registrations;
 * `syntax_constants`: its constants whose type is a parser, a macro or an elaborator
   (a `local` one leaves no exported entry, but its constant is still in the module);
-* `reach`: for each of those constants and each initializer, the modules holding a
-  constant its code can reach (`reach`).
+* `reach`: for each of those constants and each declaration an entry names, an object
+  with `modules`, the modules holding a constant its code can reach, and `hash`, a hash
+  of those constants' names, types and values (`reach`).
+
+MODE `test` names test modules, built: it refuses one that is a `module` file, since
+Lean elaborates such a file over only what its imports export, not over the whole
+closure imported here. MODE `imports` names a test's imports (the recheck of a mutant,
+whose test has no `.olean`).
 
 The environment is imported without `loadExts`, so no module's initializers or
 attribute handlers run here. scripts/mutation_check.py refuses a mutation of a module
@@ -85,7 +93,7 @@ def isCore (n : Name) : Bool :=
 /-- The modules holding a constant that the code of `n` can reach: `n`'s value, and
 what that value uses, transitively, stopping at Lean's own modules. A `partial`
 definition's `_unsafe_rec` and an `implemented_by` target are followed too. With them,
-a hash of every reached constant's name and value, so that a mutant whose elaboration
+a hash of every reached constant's name, type and value, so that a mutant whose elaboration
 gives one of them another value (a parser chosen by a tactic, say) is seen even when no
 reference changes. -/
 def reach (env : Environment) (n : Name) : NameSet × UInt64 := Id.run do
@@ -114,8 +122,19 @@ def reach (env : Environment) (n : Name) : NameSet × UInt64 := Id.run do
 def strs (a : Array String) : Json := Json.arr (a.map Json.str)
 
 def main (args : List String) : IO UInt32 := do
-  let out :: mods := args | throw (IO.userError "usage: mutation_env.lean OUT MODULE...")
+  let mode :: out :: mods := args
+    | throw (IO.userError "usage: mutation_env.lean (test|imports) OUT MODULE...")
+  unless mode == "test" || mode == "imports" do
+    throw (IO.userError s!"mutation_env.lean: the mode is `test` or `imports`, not `{mode}`")
   initSearchPath (← findSysroot)
+  if mode == "test" then
+    -- Lean elaborates a non-module file over its whole import closure (`.private`), the
+    -- level imported here; a `module` file sees only what its imports export.
+    for m in mods do
+      let (d, _) ← readModuleData (← findOLean m.toName)
+      if d.isModule then
+        throw (IO.userError s!"the test module {m} is a `module` file: this check imports a test's closure as \
+          Lean does for a file that is not one (docs/design/MUTATIONS.md, *How it runs*)")
   let env ← importModules (mods.toArray.map fun a => ({ module := a.toName } : Import)) {}
   let mut res : Array (String × Json) := #[]
   for h : i in [0:env.header.moduleNames.size] do

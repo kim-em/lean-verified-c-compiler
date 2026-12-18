@@ -7,7 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsEnumFloat
 
 /-!
-# The tactic and term macros of `VerifiedCC.C.SemTestsConvAlign`
+# Tactic macros of `VerifiedCC.C.SemTestsConvAlign`
 
 They live here, not in the test module, so that a named test's own module declares no
 syntax (scripts/mutation_check.py, `env_errors`; docs/design/MUTATIONS.md, *How it
