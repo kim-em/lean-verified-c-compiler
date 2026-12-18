@@ -711,12 +711,15 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
   -- The dependency file each host step that preprocesses assembly writes
   -- (by the step's position), for `shareDepFiles`: with `-MD` or `-MMD`
   -- given directly (then gcc ignores `DEPENDENCIES_OUTPUT` and
-  -- `SUNPRO_DEPENDENCIES`), and none forwarded with `-Wp,` or
-  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded one, so
-  -- that file is left to gcc).
+  -- `SUNPRO_DEPENDENCIES`), and no file forwarded with `-Wp,` or
+  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded `-MF`,
+  -- `-MD` or `-MMD`, so that file is left to gcc; a forwarded `-M` or
+  -- `-MM` changes only the mode, and the driver's file is still the one
+  -- written, #654's first review).
   let mut asmDeps : Std.HashMap Nat String := {}
+  let fwdFile := (cppFwdArgs o).any fun a => ["-MD", "-MMD", "-MF"].contains (a.name?.getD "")
   let asmDep (i : Input) : Option String :=
-    if i.lang == .asmCpp && hasDepFile o && (forwardedDepOutput o).isNone &&
+    if i.lang == .asmCpp && hasDepFile o && !fwdFile &&
         !depNamesLinkOutput o i staged then some (depFile o i) else none
   -- The objects no dependency file replaces (`Step.copy`): `-c`'s, a
   -- link's saved ones (`-save-temps`), and a staged link's output.
@@ -937,11 +940,20 @@ structure CompileOut where
 /-- Whether the existing file `dst` is one of the files `keep` (device and
 inode, symbolic links followed, as `stat -L` reports them): one `stat` of
 `dst`, and, if it exists, one of all of `keep` (those that do not exist
-give no line). -/
+give no line). A `dst` that is a dangling symbolic link is one of `keep`
+if it resolves to the path one of them does (`realpath -m`): a staged
+link's output not yet made (#654's first review). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   if keep.isEmpty then return false
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
-  if d.exitCode != 0 then return false
+  if d.exitCode != 0 then
+    let isLink ← IO.Process.output { cmd := "test", args := #["-L", dst] }
+    if isLink.exitCode != 0 then return false
+    let r ← IO.Process.output { cmd := "realpath", args := #["-m", "--", dst] ++ keep }
+    if r.exitCode != 0 then return false
+    return match (r.stdout.splitOn "\n").filter (· != "") with
+      | t :: ks => ks.contains t
+      | [] => false
   let id := d.stdout.trimAscii.toString
   let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep }
   return (ks.stdout.splitOn "\n").any (· == id)

@@ -178,23 +178,21 @@ decisive_autoconf() {
   awk '/^configure:[0-9]+: checking /{buf=""} {buf=buf $0 "\n"} /^configure:[0-9]+: error:/{printf "%s", buf; exit}' "$1"
 }
 
-# without_predef FILE: a Make dependency file (or Ninja's log, one record
-# per line) as normalised logical lines (continuations joined, words
-# separated by one space, empty lines dropped), without GCC's implicit
-# <stdc-predef.h> and its -MP rule: lean-cc writes the dependency file of
-# compiled C from the files the frontend's preprocessor read, which do
-# not include it (issue #540; docs/DRIVER.md, *Dependency files*), and
-# these sources include no system header. Line continuations are joined,
-# so a difference in wrapping that removing it makes does not count.
+# without_predef FILE: a Make dependency file as normalised logical lines
+# (continuations joined, words separated by one space, empty lines
+# dropped), without GCC's implicit <stdc-predef.h> and its -MP rule:
+# lean-cc writes the dependency file of compiled C from the files the
+# frontend's preprocessor read, which do not include it (issue #540;
+# docs/DRIVER.md, *Dependency files*), and these sources include no
+# system header. Line continuations are joined, so a difference in
+# wrapping that removing it makes does not count. A space in a name is
+# Make's `\ `, kept in its word.
 without_predef() {
   [ -r "$1" ] || return 1
   awk 'function emit(line,   n, w, i, out) {
-         # A line of Ninja'"'"'s log names one path, spaces and all.
-         if (line ~ /^[ \t]/ && line ~ /\/stdc-predef\.h[ \t]*$/) return
-         # In Make'"'"'s syntax a space in a name is `\ `: kept in its word.
          gsub(/\\ /, "\001", line)
          n = split(line, w, /[ \t]+/); out = ""
-         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /\/stdc-predef\.h:?$/) {
+         for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /(^|\/)stdc-predef\.h:?$/) {
            gsub(/\001/, "\\ ", w[i]); out = out (out == "" ? "" : " ") w[i] }
          if (out != "") print out
        }
@@ -202,16 +200,31 @@ without_predef() {
        END { if (acc != "") emit(acc) }' "$1"
 }
 
-# The normaliser itself: a <stdc-predef.h> under a directory with a
+# ninja_records FILE: the log of `ninja -t deps` as one line per record,
+# sorted (the order of the log is the order of the build): the record's
+# header without its counts (`#deps N`, `deps mtime N`), then each path
+# byte for byte after a tab (Ninja indents each by four spaces), but
+# GCC's implicit <stdc-predef.h> (`without_predef`).
+ninja_records() {
+  [ -r "$1" ] || return 1
+  sed 's/, deps mtime [0-9]*//; s/ #deps [0-9]*//' "$1" \
+    | awk '/^[^ ]/ { if (l != "") print l; l = $0; next }
+           /^    / { q = substr($0, 5); if (q !~ /(^|\/)stdc-predef\.h$/) l = l "\t" q }
+           END { if (l != "") print l }' | LC_ALL=C sort
+}
+
+# The normalisers themselves: a <stdc-predef.h> under a directory with a
 # space (CPATH, say), in Make's syntax and in Ninja's log, is dropped
-# whole, and other names with a space are kept.
-wp_t=$(mktemp -d); printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk"
-printf 'x.o: deps mtime 1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a b.h\n' > "$wp_t/nj"
-if [ "$(without_predef "$wp_t/mk")" = 'x.o: x.c a\ b.h mini.h' ] \
-   && [ "$(without_predef "$wp_t/nj" | tr '\n' '|')" = 'x.o: deps mtime 1 (VALID)|x.c|a b.h|' ]; then
-  pass "without_predef: an implicit header under a directory with a space is dropped whole"
-else fail "without_predef: $(without_predef "$wp_t/mk" | tr '\n' '|') / $(without_predef "$wp_t/nj" | tr '\n' '|')"; fi
-rm -r "$wp_t"
+# whole, and other names with spaces are kept as they are.
+wp_t=$out/wp-selftest
+if mkdir "$wp_t" \
+   && printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk" \
+   && printf 'x.o: #deps 4, deps mtime 1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n\n' > "$wp_t/nj"; then
+  mk=$(without_predef "$wp_t/mk"); nj=$(ninja_records "$wp_t/nj")
+  if [ "$mk" = 'x.o: x.c a\ b.h mini.h' ] && [ "$nj" = "$(printf 'x.o: (VALID)\tx.c\ta  b.h\tstdc-predef.h ')" ]; then
+    pass "without_predef, ninja_records: an implicit header under a directory with a space is dropped whole, other names kept"
+  else fail "without_predef, ninja_records: $mk / $(printf '%s' "$nj" | tr '\t' '|')"; fi
+else fail "without_predef, ninja_records: the fixtures could not be written in $wp_t"; fi
 
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 
@@ -384,13 +397,9 @@ PY
   demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
   # for every object as gcc's, but gcc's implicit <stdc-predef.h>
-  # (`without_predef`). One line per object (its block of the log),
-  # sorted: the order of the log is the order of the build.
-  ninja_deps() { (cd "$1" && ninja -t deps) | sed 's/, deps mtime [0-9]*//' \
-    | awk '/^[^ ]/{if (l != "") print l; l=$0; next} NF{l=l " " $1} END{if (l != "") print l}' | sort; }
-  # (Each record's count of dependencies, `#deps N`, is dropped too.)
-  ninja_deps "$d/lean" | sed 's/ #deps [0-9]*//' > "$d/lean-deps0.txt"; without_predef "$d/lean-deps0.txt" > "$d/lean-deps.txt"
-  ninja_deps "$d/gcc" | sed 's/ #deps [0-9]*//' > "$d/gcc-deps0.txt"; without_predef "$d/gcc-deps0.txt" > "$d/gcc-deps.txt"
+  # (`ninja_records`: one line per object, sorted).
+  (cd "$d/lean" && ninja -t deps) > "$d/lean-deps0.txt"; ninja_records "$d/lean-deps0.txt" > "$d/lean-deps.txt"
+  (cd "$d/gcc" && ninja -t deps) > "$d/gcc-deps0.txt"; ninja_records "$d/gcc-deps0.txt" > "$d/gcc-deps.txt"
   if [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt" \
      && ! grep -q stdc-predef "$d/lean-deps0.txt"; then
     pass "meson: Ninja's dependency log is gcc's, without its implicit <stdc-predef.h>"

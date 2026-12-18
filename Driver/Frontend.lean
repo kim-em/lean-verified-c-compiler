@@ -170,12 +170,13 @@ and the conditional features of C17 6.10.8.3), which the frontend's
 profile and `frontendMacros` set and the host preprocessing pass sets
 the same way (`profileCppArgs`), and the standard macros glibc's
 `stdc-predef.h` derives from them. A user's `-D` or `-U` of one is
-refused when compiling: the host's implicit `stdc-predef.h` would derive
-`__STDC_IEC_559__` from an overridden `__GCC_IEC_559`, which the
-frontend (without that implicit include) would not, so the host's side
-pass (`-save-temps`' `.i`, `-H`'s list) would follow another branch than
-the compiled program. (The dependency file of compiled C lists the
-frontend's own reads, issue #540.) -/
+refused when compiling, as the driver sets them itself (the profile).
+Where the host's side pass runs (`-save-temps`' `.i`, `-H`'s list), an
+override could also make it follow another branch than the compiled
+program: the host's implicit `stdc-predef.h` would derive
+`__STDC_IEC_559__` from `-D__GCC_IEC_559=2`, which the frontend (without
+that implicit include) would not. (The dependency file of compiled C
+lists the frontend's own reads, issue #540.) -/
 def profileMacroNames : List String :=
   ["__GCC_IEC_559", "__GCC_IEC_559_COMPLEX", "__STDC_IEC_559__", "__STDC_IEC_559_COMPLEX__",
     "__STDC_IEC_60559_BFP__", "__STDC_IEC_60559_COMPLEX__", "__STDC_NO_VLA__", "__STDC_NO_ATOMICS__",

@@ -168,10 +168,12 @@ query is not a link, and nothing it would publish has been checked. It
 publishes no image: a staged link leaves the file `-o` names as it was
 (but for the other outputs the user names, as *Staging* says). This holds
 whether or not the check takes the link (staged, or in place outside its
-scope, `-Wl,-z,lazy` say), with one exception in place: when the user's
-own dependency file has the output's name (not `/dev/null`), it is
-written as GCC writes it (*Dependency files*), and that write's changed
-stamp is taken for the link's output, which then succeeds as GCC's does; a partial link
+scope, `-Wl,-z,lazy` say), with one exception in place: when a
+dependency file is the output (by its name, the user's `-MF` or the
+default one, `-MD x.S -o app.d`, or as another name of it, a symbolic
+link; not `/dev/null`), it is written as GCC writes it (*Dependency
+files*), and that write's changed stamp is taken for the link's output,
+which then succeeds as GCC's does; a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -323,7 +325,11 @@ dependency file is not written through it, so a link or check that fails
 leaves `app` as it was (GCC's preprocessor writes it), and one that
 succeeds ends as GCC's, `app` the new executable (but for a hard link
 made before the build, which keeps the old executable, where GCC's holds
-the rule: a departure). When compiling, assembling or linking (not `-E`, `-M` or
+the rule: a departure). A dangling symbolic link to the output not yet
+made is taken for it too, by the path it resolves to. Assembly with
+preprocessing is covered when a forwarded option only sets the mode
+(`-Wp,-M`, `-Wp,-MM`); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
+leaves that file to gcc. When compiling, assembling or linking (not `-E`, `-M` or
 `-MM`, whose host preprocessor writes each unit's in turn), several units
 with one dependency file (a link of several inputs with `-o`, each
 unit's `OUT.d`, one `-MF` for several inputs, or two inputs with one
@@ -1448,10 +1454,11 @@ publishing nothing. A link that is not checked (foreign objects only) writes its
 output in place; its records are read only if this link wrote it (its
 device, inode, size and time changed), so a linker query such as
 `-Wl,--version` neither reads nor removes an existing output, with the
-exception *Inputs* gives: when the user's own dependency file has the
-output's name (`-MD -MF app main.S -Wl,--version -o app`), that write's
-changed stamp is taken for the link's output, so the file (now the
-dependency file) is read for records as a written output is. At
+exception *Inputs* gives: when a dependency file written is the output
+(`-MD -MF app main.S -Wl,--version -o app`, the default of `-MD main.S
+-Wl,--version -o app.d`, or another name of it), that write's changed
+stamp is taken for the link's output, so the file (now the dependency
+file) is read for records as a written output is. At
 `/dev/null`, whose stamp a write does not change, the link counts as
 written unless the linker is given an option after which GNU ld writes
 nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,

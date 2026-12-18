@@ -882,16 +882,19 @@ for mf in "sub/../out.o" "lnk.o" "hl.o"; do
     || fail "-c -MD -MF $mf -o out.o: lean-cc $al_lean; gcc $al_gcc"
 done
 # A -MF path that names a directory is not the object's name (#634:
-# out.o/, out.o/.): gcc cannot open it and fails, and so does lean-cc.
-for mf in out.o/ out.o/.; do
+# out.o/, out.o/., out.o/..): the copy is planned, and gcc cannot open
+# it and fails, as lean-cc does, naming it.
+for mf in out.o/ out.o/. out.o/..; do
   for who in gcc lean; do
     rm -rf "$work"; cp -a "$tmpl" "$work"
     if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err")
     else (cd "$work" && "$cc" -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err"); fi
     eval "al_$who=\$?"
   done
-  [ "$al_gcc" != 0 ] && [ "$al_lean" != 0 ] && pass "-c -MD -MF $mf -o out.o: fails, as in gcc" \
-    || fail "-c -MD -MF $mf -o out.o: lean-cc exit $al_lean; gcc exit $al_gcc"
+  (cd "$work" && "$cc" -### -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.plan") || al_lean="$al_lean; -### failed"
+  [ "$al_gcc" != 0 ] && [ "$al_lean" = 1 ] && grep -qF "file: $mf" "$out/al.err" && grep -qF "\"-copy\" " "$out/al.plan" \
+    && grep -qF "\"$mf\"" "$out/al.plan" && pass "-c -MD -MF $mf -o out.o: the copy is planned, and fails naming it, as in gcc" \
+    || fail "-c -MD -MF $mf -o out.o: lean-cc exit $al_lean ($(head -1 "$out/al.err")); gcc exit $al_gcc"
 done
 # Several -c units whose shared dependency file is another name of one
 # object: with -MF sub/../b.o a.S b.S gcc's last assembly leaves b.o an
@@ -1485,26 +1488,51 @@ for src in du.c "main.S du2.c"; do
 done
 #   The same when the default dependency file is the earlier output
 #   under another name (#634: app.d a symbolic link to app): it is not
-#   written through, so a link that fails leaves app as it was (gcc's
-#   preprocessor writes app; a departure). A link that succeeds leaves
-#   app the new executable and app.d the link to it, as gcc does.
-for src in du.c "main.S du2.c"; do
+#   written through, so a link or check that fails leaves app as it was
+#   (gcc's preprocessor writes app; a departure): ld fails (C; .S beside
+#   C; .S with a forwarded -M, which sets only the mode, beside a recorded
+#   object), or the check after ld (-nostdlib, no checked main). A
+#   dangling link to app, not yet made, is not written through either.
+(cd "$tmpl" && "$cc" -c du2.c -o du2r.o) || fail "-c du2.c: the recorded fixture is not compiled"
+for args in "du.c|undefined reference" "main.S du2.c|undefined reference" "-Wp,-M main.S du2r.o|undefined reference" \
+    "-nostdlib solo.S du2.c|must define 'int main(void)'"; do
+  src=${args%%|*}; want=${args#*|}
   rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s app "$work/app.d"; cp "$work/app" "$out/du.seed"
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" -MD $src -o app 2>"$out/du.err"); then fail "-MD $src -o app, app.d -> app, an unresolved symbol: linked"
-  elif ! grep -q 'undefined reference' "$out/du.err"; then fail "-MD $src -o app, app.d -> app: $(head -1 "$out/du.err")"
-  elif cmp -s "$work/app" "$out/du.seed" && [ -L "$work/app.d" ]; then pass "-MD $src -o app, app.d -> app, a link that fails: app is left as it was"
+  if (cd "$work" && "$cc" -MD $src -o app 2>"$out/du.err"); then fail "-MD $src -o app, app.d -> app: linked"
+  elif ! grep -q "$want" "$out/du.err"; then fail "-MD $src -o app, app.d -> app: $(head -1 "$out/du.err")"
+  elif cmp -s "$work/app" "$out/du.seed" && [ "$(readlink "$work/app.d")" = app ]; then pass "-MD $src -o app, app.d -> app, a link that fails: app is left as it was"
   else fail "-MD $src -o app, app.d -> app, a link that fails: app replaced ($(head -1 "$work/app"))"; fi
 done
-for who in gcc lean; do
-  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s app "$work/app.d"
-  if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD solo.S du2.c -o app 2>"$out/du.err")
-  else (cd "$work" && "$cc" -MD solo.S du2.c -o app 2>"$out/du.err"); fi
-  rc=$?; k="exit $rc: $(file -b "$work/app" | cut -d, -f1); $( [ -L "$work/app.d" ] && echo link)"; eval "du_$who=\$k"
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s app "$work/app.d"
+if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> app (dangling): linked"
+elif [ ! -e "$work/app" ] && grep -q 'undefined reference' "$out/du.err"; then pass "-MD du.c -o app, app.d -> app not yet made, a link that fails: no app is made"
+else fail "-MD du.c -o app, app.d -> app (dangling): $(head -c 60 "$work/app" 2>/dev/null); $(head -1 "$out/du.err")"; fi
+rm -f "$tmpl/du2r.o"
+#   A link that succeeds: app the new executable, as gcc leaves it; app.d
+#   still the symbolic link to it. A hard link made before the build is
+#   another file once the link replaces app: gcc's holds the rule, and
+#   lean-cc's the old executable (the documented departure).
+for kind in sym hard; do
+  for who in gcc lean; do
+    rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && gcc "${base[@]}" solo.S -o app) || fail "solo.S: the seed is not linked"
+    if [ $kind = sym ]; then ln -s app "$work/app.d"; else ln "$work/app" "$work/app.d"; fi
+    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD solo.S du2.c -o app 2>"$out/du.err")
+    else (cd "$work" && "$cc" -MD solo.S du2.c -o app 2>"$out/du.err"); fi
+    rc=$?; k="exit $rc: $(file -b "$work/app" | cut -d, -f1); $(readlink "$work/app.d"); $(file -bL "$work/app.d" | cut -d, -f1)"
+    [ $kind = sym ] && { (cd "$work" && ./app.d) || k="$k; app.d does not run"; }
+    eval "du_$who=\$k"
+  done
+  if [ $kind = sym ]; then
+    case $du_gcc in "exit 0: ELF"*"; app; ELF"*) ;; *) fail "-MD solo.S du2.c -o app, app.d -> app: gcc (the control): $du_gcc" ;; esac
+    [ "$du_lean" = "$du_gcc" ] && pass "-MD solo.S du2.c -o app, app.d -> app: app linked, app.d its link, as gcc leaves them" \
+      || fail "-MD solo.S du2.c -o app, app.d -> app: lean-cc $du_lean; gcc $du_gcc"
+  else
+    case $du_gcc in "exit 0: ELF"*"; ; ASCII text") ;; *) fail "-MD solo.S du2.c -o app, app.d a hard link: gcc (the control): $du_gcc" ;; esac
+    case $du_lean in "exit 0: ELF"*"; ; ELF"*) pass "-MD solo.S du2.c -o app, app.d a hard link: app linked, app.d the old executable (a departure)" ;;
+      *) fail "-MD solo.S du2.c -o app, app.d a hard link: lean-cc $du_lean; gcc $du_gcc" ;; esac
+  fi
 done
-case $du_gcc in "exit 0: ELF"*"; link") ;; *) fail "-MD solo.S du2.c -o app, app.d -> app: gcc (the control): $du_gcc" ;; esac
-[ "$du_lean" = "$du_gcc" ] && pass "-MD solo.S du2.c -o app, app.d -> app: app linked, app.d its link, as gcc leaves them" \
-  || fail "-MD solo.S du2.c -o app, app.d -> app: lean-cc $du_lean; gcc $du_gcc"
 #   A staged link that writes no output (a linker query) fails after the
 #   link: the same, for C and for .S beside a recorded object (#378's
 #   twenty-first review).
