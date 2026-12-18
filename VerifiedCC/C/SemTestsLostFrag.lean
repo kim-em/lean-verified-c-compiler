@@ -103,13 +103,13 @@ def objN (n al : Nat) (bytes : Nat → AByte) : Block :=
 /-- `p`: an `int *` holding the eight fragments of `&local`. -/
 def pBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .undef
 
-/-- `saved`: an `unsigned char` (zero bytes, a fixture simplification:
+/-- `saved`: an `unsigned char` (one zero-valued byte, a fixture simplification:
 the example leaves it uninitialised, but the trace writes it before any
 read). -/
 def savedBlk : Block := objN 1 1 fun _ => .int 0
 
-/-- `local`: an `int`, placed at `0x1234`, not yet exposed (zero bytes,
-a fixture simplification: its value is never read). -/
+/-- `local`: an `int`, placed at `0x1234`, not yet exposed (four
+zero-valued bytes, a fixture simplification: its value is never read). -/
 def localBlk0 : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234 }
 
 /-- `local` once the `q[0]` read of `before = q[0]` has exposed it. -/

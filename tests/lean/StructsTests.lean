@@ -713,8 +713,9 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, (unsigned char *)&p, 1); return 0; }" ==
   some ["slice.ptr-bytes"]
 #guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
--- The two checks of the entry: an operand not converted to `void *` gets
--- `slice.expr`, and the pairwise check then returns true; the range
+-- The operand-shape check and the two decision-72 checks: an operand not
+-- converted to `void *` gets `slice.expr` from the operand-shape check,
+-- and the pairwise check then returns true; the range
 -- check (`copyWithin`, which follows `&*`) can still refuse; `&*` and a
 -- subscript applied to an inline cast of `&p` end the type check's chain
 -- (`memcpyChain` stops at `&`; `slice.pun` refuses them; `&*q` with a
@@ -733,7 +734,9 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard accepted "unsigned char saved; int f(void) { { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; __builtin_memcpy(&saved, &*q, 1); } return saved; }"
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; const void *s = &p; __builtin_memcpy(&saved, s, 1); return 0; }" ==
   some ["slice.expr"]
--- A whole copy between pointer objects of one type stays in.
+-- A whole copy between pointer objects of one type stays in, also into
+-- character storage reached through a `void *` (the visible types agree).
+#guard accepted "int f(void) { unsigned char b[16]; { int local; int *p = &local; void *v = b; int **d = v; __builtin_memcpy(d, &p, sizeof p); } return b[0]; }"
 #guard accepted "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
 -- The other operand paths the entry names as admitted: a `void *` read
 -- from an object, and character and `void *` (not `const void *`)
