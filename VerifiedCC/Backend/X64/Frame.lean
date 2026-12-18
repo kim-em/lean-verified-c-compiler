@@ -11,7 +11,7 @@ import VerifiedCC.Bridge.Layout
 Milestone 3 (`docs/design/COMPILER-ARCH.md`, *Assignment and emission*).
 The frame layout of a function under an assignment, the prologue, the
 epilogue and the System V call sequence, as Kraken directives. They move
-to the asm library's proved frames and calls (kim-em/lean-x86-64-asm
+to the asm library's proved frames and calls (kim-em/lean-verified-asm
 milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`;
 everything that knows the frame's shape is in this file, so the switch is
 local.

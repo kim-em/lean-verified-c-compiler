@@ -96,6 +96,11 @@ theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m
     · rfl
   · rfl
 
+theorem zeroPick {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : OwnK m m' := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact refl _
+  · exact commit _ q c
+
 theorem commitAdd (m : Mem) (p : Ptr) (k : Int) : OwnK m (m.commitAdd p k) := by
   unfold Mem.commitAdd
   split
@@ -157,7 +162,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | @copy _ _ _ pd ps _ _ _ _ _ _ _ _ _ _ _ _ hbd =>
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
-  | copyZero => exact refl _
+  | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
   | farith => exact refl _
   | fconv => exact refl _
 

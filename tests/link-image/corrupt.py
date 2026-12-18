@@ -34,13 +34,19 @@ usage: corrupt.py IN OUT KIND ARG...
   reloff RELA I D   add D to r_offset of relocation I of RELA
   relat RELA I SYM  set r_offset of relocation I of RELA to the value of the symbol SYM
   dyntag TAG V      set the value of every dynamic-section entry with tag TAG to V
+  retag TAG NEW     set the tag of every dynamic-section entry with tag TAG to NEW
+                    (both: the entries before the first DT_NULL)
   relro D           add D to p_memsz of PT_GNU_RELRO
   phdrvaddr D       add D to p_vaddr of PT_PHDR
   secunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)
   dynadd TAG V      turn the first DT_NULL entry of the dynamic section into (TAG, V),
                     keeping a DT_NULL after it
+  dynpad TAG V      turn the second-to-last entry of the dynamic section, a DT_NULL
+                    after the first and before another, into (TAG, V): past the terminator
+  dynpadis TAG V    fail unless the second-to-last entry of the dynamic section is (TAG, V),
+                    after a DT_NULL and before a last DT_NULL (DST is an unchanged copy)
   dynend TAG SECTION  set the value of every dynamic-section entry with tag TAG to the
-                    end address of SECTION (sh_addr + sh_size)
+                    end address of SECTION (sh_addr + sh_size), before the first DT_NULL
   interpvaddr D     add D to p_vaddr of PT_INTERP
   hashloop          in .hash, make the chain of the first nonempty bucket's symbol y
                     point back to y (a cycle reachable from a bucket)
@@ -48,9 +54,12 @@ usage: corrupt.py IN OUT KIND ARG...
   relrodup          turn PT_GNU_STACK into a copy of PT_GNU_RELRO (a second header)
   reladdat RELA SYM D  add D to r_addend of the relocation of RELA whose r_offset is SYM's value
   relmove RELA SYM SYM2  set r_offset of the relocation of RELA at SYM's value to SYM2's value
+  relaaddend RELA SECTION SYM  set r_addend of the relocation of RELA whose r_offset is
+                    SECTION's address to the value of SYM (.symtab)
   phdrnull          set the type of PT_PHDR to PT_NULL
   phdrswap          swap the first two program headers (PT_PHDR, then the next one)
   symword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V
+  symwordis SYM V   fail unless those 8 bytes are V (DST is an unchanged copy)
   gnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol
                     SYM (its chain-end bit kept), so that a lookup of SYM misses
   tls FIELD D       add D to FIELD (offset, vaddr, filesz, memsz or align) of PT_TLS
@@ -222,11 +231,20 @@ def main():
     elif kind == "reldup":
         a, t = section(b, args[0]), section(b, args[1])
         struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
-    elif kind == "symword":
-        addr, = struct.unpack_from("<Q", b, symbol(b, args[0]) + 8)
-        t = next(t for t in sections(b) if t["addr"] <= addr and addr + 8 <= t["addr"] + t["size"] and t["type"] != 8
-                 and t["flags"] & 2)
-        struct.pack_into("<Q", b, t["off"] + addr - t["addr"], int(args[1], 0))
+    elif kind in ("symword", "symwordis"):
+        so = symbol(b, args[0])
+        addr, = struct.unpack_from("<Q", b, so + 8)
+        shndx, = struct.unpack_from("<H", b, so + 6)
+        ss = sections(b)
+        if not 0 < shndx < len(ss):
+            raise SystemExit(f"{args[0]} is not defined in a section")
+        t = ss[shndx]
+        if not (t["addr"] <= addr and addr + 8 <= t["addr"] + t["size"] and t["type"] != 8 and t["flags"] & 2):
+            raise SystemExit(f"{args[0]}'s word is not in its section's file contents")
+        if kind == "symword":
+            struct.pack_into("<Q", b, t["off"] + addr - t["addr"], int(args[1], 0))
+        elif struct.unpack_from("<Q", b, t["off"] + addr - t["addr"])[0] != int(args[1], 0):
+            raise SystemExit(f"the word at {args[0]} is not {args[1]}")
     elif kind == "secbyte":
         h = section(b, args[0])
         b[h["off"] + int(args[1], 0)] ^= 0xFF
@@ -245,13 +263,15 @@ def main():
         h = section(b, args[0])
         value, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
         struct.pack_into("<Q", b, h["off"] + 24 * int(args[1], 0), value)
-    elif kind == "dyntag":
+    elif kind in ("dyntag", "retag"):
         h = next(h for h in sections(b) if h["type"] == 6)
         n = 0
         for i in range(h["size"] // 16):
             t, = struct.unpack_from("<Q", b, h["off"] + 16 * i)
+            if t == 0:
+                break
             if t == int(args[0], 0):
-                struct.pack_into("<Q", b, h["off"] + 16 * i + 8, int(args[1], 0))
+                struct.pack_into("<Q", b, h["off"] + 16 * i + (8 if kind == "dyntag" else 0), int(args[1], 0))
                 n += 1
         if n == 0:
             raise SystemExit(f"no dynamic tag {args[0]}")
@@ -302,12 +322,29 @@ def main():
         if 0 not in tags[i + 1:]:
             raise SystemExit("no spare DT_NULL entry")
         struct.pack_into("<QQ", b, h["off"] + 16 * i, int(args[0], 0), int(args[1], 0))
+    elif kind == "dynpad":
+        h = next(h for h in sections(b) if h["type"] == 6)
+        tags = [struct.unpack_from("<Q", b, h["off"] + 16 * i)[0] for i in range(h["size"] // 16)]
+        if 0 not in tags:
+            raise SystemExit("no DT_NULL entry")
+        if len(tags) < 3 or tags.index(0) >= len(tags) - 2 or tags[-1] != 0 or tags[-2] != 0:
+            raise SystemExit("no two DT_NULL entries after the terminator")
+        struct.pack_into("<QQ", b, h["off"] + 16 * (len(tags) - 2), int(args[0], 0), int(args[1], 0))
+    elif kind == "dynpadis":
+        h = next(h for h in sections(b) if h["type"] == 6)
+        ents = [struct.unpack_from("<QQ", b, h["off"] + 16 * i) for i in range(h["size"] // 16)]
+        tags = [t for t, _ in ents]
+        if not (len(ents) >= 3 and 0 in tags and tags.index(0) < len(ents) - 2 and tags[-1] == 0
+                and ents[-2] == (int(args[0], 0), int(args[1], 0))):
+            raise SystemExit(f"the entry before the last DT_NULL is not ({args[0]}, {args[1]}) past the terminator")
     elif kind == "dynend":
         e = section(b, args[1])
         h = next(h for h in sections(b) if h["type"] == 6)
         n = 0
         for i in range(h["size"] // 16):
             t, = struct.unpack_from("<Q", b, h["off"] + 16 * i)
+            if t == 0:
+                break
             if t == int(args[0], 0):
                 struct.pack_into("<Q", b, h["off"] + 16 * i + 8, e["addr"] + e["size"])
                 n += 1
@@ -337,6 +374,15 @@ def main():
         else:
             to, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
             struct.pack_into("<Q", b, o, to)
+    elif kind == "relaaddend":
+        h = section(b, args[0])
+        at = section(b, args[1])["addr"]
+        value, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
+        o = next((h["off"] + 24 * i for i in range(h["size"] // 24)
+                  if struct.unpack_from("<Q", b, h["off"] + 24 * i)[0] == at), None)
+        if o is None:
+            raise SystemExit(f"no relocation of {args[0]} at {args[1]}")
+        struct.pack_into("<Q", b, o + 16, value)
     elif kind in ("phdrnull", "phdrswap"):
         phoff, = struct.unpack_from("<Q", b, 32)
         phnum, = struct.unpack_from("<H", b, 56)
