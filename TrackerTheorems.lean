@@ -14,3 +14,4 @@ import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Cond
 import TrackerTheorems.Logic.Stack
 import TrackerTheorems.Logic.Measure
+import TrackerTheorems.Logic.FnDecay
