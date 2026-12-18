@@ -128,7 +128,7 @@ theorem hdr_errors : True := by
   run_tac expectEq (err (List.replicate 64 0)) (some .badMagic)
   run_tac expectEq (err (header 1 2 62)) (some (.badIdent "EI_CLASS (ELFCLASS64 = 2)" 1))
   run_tac expectEq (err ((header 2 2 62).take 40)) (some (.truncated "the ELF header" 0 64 40))
-  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" 1))
+  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE or a shared object)" 1))
   run_tac expectEq (err (header 2 2 3)) (some (.badHeader "e_machine (EM_X86_64 = 62)" 3))
   trivial
 
@@ -798,8 +798,8 @@ theorem dyn_relro_code : True := by
 `-nostdlib` link is the real case), nothing applies it, by
 the trusted premise on static startup (an `ET_DYN` file without one, a
 shared object or a static PIE, is dynamically loaded for the RELRO
-helpers, `relro_shared_object`, and refused by the reader,
-`Elf.File.toRawImage`), and the range may
+helpers, `relro_shared_object`; the reader refuses a static PIE and
+reads a shared object since PIC PR 4a, `Elf.File.toRawImage`), and the range may
 meet our pieces' objects; in a file with one it may not (PR 21's fourth
 review). -/
 theorem dyn_relro_static : True := by
@@ -1108,8 +1108,8 @@ static case is tests/link-image.sh's `get-relro2`). -/
 def relroTwoStaticF : Elf.File := staticOf relroTwoF
 
 /-- `relroTwoF` of ELF type `ET_DYN`: a PIE (with its `PT_INTERP`), or,
-without it, a shared object (`relroRanges`; the helpers only, until the
-reader accepts shared objects). -/
+without it, a shared object (`relroRanges`; the helpers only, on a
+constructed file). -/
 def relroTwoDynF (interp : Bool) : Elf.File :=
   let segs := if interp then relroTwoF.segments else relroTwoF.segments.filter (·.type != Elf.PT_INTERP)
   { relroTwoF with header := { relroTwoF.header with type := Elf.ET_DYN, phnum := segs.length }, segments := segs }
@@ -1177,7 +1177,8 @@ def relroNoInterpF (type : Nat) : Elf.File :=
     segments := (relroF 0x1000).segments.filter (·.type != Elf.PT_INTERP) }
 
 /-- **A shared object's RELRO applies** (`ImageCheck.relroRanges`, the
-helper's classification; the reader refuses such a file until PIC PR 4):
+helper's classification; the reader reads such a file by the rules of
+PIC PR 4a, `shared_reader`):
 `ld.so` protects an `ET_DYN` file's `PT_GNU_RELRO` though it has no
 `PT_INTERP`; in a supported static `ET_EXEC`, by the trusted premise
 on static startup nothing protects it. -/
@@ -1489,8 +1490,9 @@ def pieF (tags : List (Nat × Nat) := pieTags) (dynRel : Elf.Reloc := copy5) (ty
 /-- A relative relocation of `.dynbss`. -/
 def rel8 : Elf.Reloc := { offset := 0x400180, type := 8, sym := 0, addend := 0x1234 }
 
-/-- The reader: an `ET_DYN` with `DF_1_PIE` passes; without it (a shared
-library) it is refused, as is `DF_1_PIE` in an `ET_EXEC`. A relative
+/-- The reader: an `ET_DYN` with `DF_1_PIE` passes; one with a program
+interpreter without it is refused, as is `DF_1_PIE` in an `ET_EXEC` (a
+shared object, without an interpreter, is `shared_reader`'s). A relative
 relocation passes in a PIE, not with a symbol, and not in a non-PIE. -/
 theorem pie_reader : True := by
   run_tac expectEq (dynErr (pieF)) none
@@ -1559,29 +1561,55 @@ theorem shared_layout : True := by
   run_tac expectEq (sharedLayoutErr (withLoadAlign (pieF) 1)) none
   trivial
 
-/-- A file with the symbol table `syms` (entry 0 first), a shared object
-unless `shared` is false. -/
-def localsF (syms : List Elf.Symbol) (shared : Bool := true) : Elf.File :=
+/-- A hand-made file with the symbol table `syms` (entry 0 first) and
+dynamic symbol table `dyn`, a shared object unless `shared` is false, its section 1 an allocated, executable `.text` at `0x1000`
+of `0x100` bytes. -/
+def localsF (syms : List Elf.Symbol) (shared : Bool := true) (dyn : List Elf.Symbol := []) : Elf.File :=
   let header : Elf.Header :=
     { type := if shared then 3 else 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 0, shstrndx := 0 }
-  { bytes := ByteArray.empty, header := header, segments := [], sections := [ImageTests.sec0], symbols := syms,
-    hasSymtab := true, relocs := [] }
+  { bytes := ByteArray.empty, header := header, segments := [],
+    sections := [ImageTests.sec0, { ImageTests.textSec with addr := 0x1000, size := 0x100 }], symbols := syms,
+    hasSymtab := true, relocs := [], dynsyms := dyn }
 
-def locSym (index : Nat) (name : String) (bind size : Nat) (type : Nat := 2) : Elf.Symbol :=
-  { index, name, value := 0x1000 + index, size, bind, type, shndx := 0xfff1 }
+/-- Symbol `index`, at `0x1000 + 8 * index` in section `shndx` (1, the
+`.text` of `localsF`). -/
+def locSym (index : Nat) (name : String) (bind size : Nat) (type : Nat := 2) (shndx : Nat := 1)
+    (value : Nat := 0x1000 + 8 * index) : Elf.Symbol :=
+  { index, name, value, size, bind, type, shndx }
 
+/-- Kept: the global `g`, the local function `hid` and object `obj`.
+Left out: a local of a global's name (`g`), two locals of one name
+(`dup`), a local of size 0 (`zero`) or of no type (`label`), an absolute
+one (`abs`) and one past its section's end (`past`), and a local of a
+name another local has whatever its type or size (`twofold`, an
+`STT_NOTYPE` of size 0 beside it), an undefined global has (`ext`, an
+import), or a dynamic symbol has (`dyn`, `locDyn`). -/
 def localsSyms : List Elf.Symbol :=
   [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
    locSym 1 "g" 1 4, locSym 2 "hid" 0 4, locSym 3 "dup" 0 4, locSym 4 "dup" 0 4, locSym 5 "zero" 0 0,
-   locSym 6 "obj" 0 8 (type := 1), locSym 7 "g" 0 4, locSym 8 "label" 0 4 (type := 0)]
+   locSym 6 "obj" 0 8 (type := 1), locSym 7 "g" 0 4, locSym 8 "label" 0 4 (type := 0),
+   locSym 9 "abs" 0 4 (shndx := 0xfff1), locSym 10 "past" 0 4 (value := 0x10fe),
+   locSym 11 "twofold" 0 4, locSym 12 "twofold" 0 0 (type := 0), locSym 13 "ext" 0 4,
+   locSym 14 "ext" 1 0 (shndx := 0) (value := 0), locSym 15 "dyn" 0 4]
+
+def locDyn : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   { index := 1, name := "dyn", value := 0, size := 0, bind := 1, type := 2, shndx := 0 }]
 
 /-- **A shared object's local definitions** (GNU ld's hidden ones): its
 loader view's symbols are the global ones and each local function or
-object of nonzero size whose name no global and no other local has; an
+object of nonzero size inside its allocated section whose name no other
+local, no non-local symbol and no dynamic symbol has (`localsSyms`); an
 executable's are the global ones alone. -/
 theorem shared_locals : True := by
-  run_tac expectEq (((localsF localsSyms).rawSymbols).toOption.map (·.map (·.name))) (some ["g", "hid", "obj"])
-  run_tac expectEq (((localsF localsSyms (shared := false)).rawSymbols).toOption.map (·.map (·.name))) (some ["g"])
+  run_tac (expectEq ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption
+    (some [{ name := "g", value := 0x1008, size := 4, func := true },
+           { name := "hid", value := 0x1010, size := 4, func := true },
+           { name := "obj", value := 0x1030, size := 8, func := false }]))
+  run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
+    (some [{ name := "g", value := 0x1008, size := 4, func := true }]))
+  -- `dyn` is taken by the dynamic symbol table alone.
+  run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn"])
   trivial
 
 /-- An `R_X86_64_64` naming a global object the executable defines in a

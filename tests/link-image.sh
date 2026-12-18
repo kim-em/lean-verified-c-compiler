@@ -1051,9 +1051,12 @@ printf 'int add(int a, int b) { return a + b; }\nint twice(int a) { return a * 2
 printf 'int twice(int a) { return a * 2; }\nint quad(int a) { return twice(twice(a)); }\n' > "$so/call.c"
 printf 'long labs(long);\nlong mag(long a) { return labs(a) + 1; }\n' > "$so/imp.c"
 printf 'static int c;\nstatic int *p = &c;\nint bump(void) { *p = *p + 1; return *p; }\n' > "$so/ptr.c"
+printf 'int counter;\nint bump(void) { counter = counter + 1; return counter; }\n' > "$so/ctr.c"
+printf 'int counter = 5;\nint get(void) { return 7; }\n' > "$so/obj.c"
 printf '{ global: add; local: *; };\n' > "$so/hide.map"
+printf '{ global: bump; local: *; };\n' > "$so/ctr.map"
 printf 'V1 { global: add; twice; local: *; };\n' > "$so/v1.map"
-for u in lib call imp ptr; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
+for u in lib call imp ptr ctr obj; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
 solink() { local s=$1 o=$2; shift 2; gcc -shared -Wl,-z,now,-z,relro,--emit-relocs "$so/$s.s" "$@" -o "$so/$o.so" 2>"$so/link-err" \
   || { fail "shared object: link $o.so: $(head -3 "$so/link-err")"; return 1; }; }
 checkso() { "$cc" --check-image="$so/$1.so" --c-unit="$so/$2.c" -fPIE "${@:3}"; }
@@ -1061,22 +1064,62 @@ acceptso() {
   if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"
   else fail "shared object: $1 must pass: $(head -3 "$so/err")"; fi
 }
+# A fixture's premise (what the linker made of it), or a failure: never a
+# skipped case. `sosyms SO TABLE` lists `readelf -W` TABLE (--dyn-syms or
+# --syms) of SO.so, or fails.
+sosyms() { readelf -W "$2" "$so/$1.so" 2>"$so/readelf-err" || { fail "shared object: readelf $2 $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
+premise() { local what=$1; shift; if "$@"; then return 0; else fail "shared object: fixture premise: $what"; return 1; fi; }
+# The value of NAME in TABLE of SO.so (the first row), or nothing.
+soval() { readelf -W "$3" "$so/$1.so" 2>/dev/null | awk -v n="$2" '$8 == n { print $2; exit }'; }
 B=-Wl,-Bsymbolic-functions
 solink lib plain $B && acceptso "two exports (gcc -shared -z now -Bsymbolic-functions)" plain lib
 solink lib soname $B -Wl,-soname,libfoo.so.1 && acceptso "with a DT_SONAME" soname lib
 solink lib entry $B -Wl,-e,0x12345678 && acceptso "e_entry outside every loadable segment is not read" entry lib
-solink lib hide $B -Wl,--version-script="$so/hide.map" \
-  && ! readelf --dyn-syms "$so/hide.so" | has -w twice && readelf -s "$so/hide.so" | has -E 'LOCAL +DEFAULT +[0-9]+ twice$' \
-  && acceptso "an export hidden by a version script is checked as a local .symtab definition" hide lib
-solink lib defsym $B -Wl,--defsym,extra=_fini && acceptso "a linker-defined name at CRT code carries no promise" defsym lib
+if solink lib hide $B -Wl,--version-script="$so/hide.map" && sosyms hide --dyn-syms > "$so/hide.dyn" && sosyms hide --syms > "$so/hide.sym" \
+  && premise "hide.so: twice not in .dynsym" bash -c "! grep -qw twice '$so/hide.dyn'" \
+  && premise "hide.so: twice a local of .symtab" grep -qE 'FUNC +LOCAL +DEFAULT +[0-9]+ twice$' "$so/hide.sym"; then
+  acceptso "an export hidden by a version script is checked as a local .symtab definition" hide lib
+  python3 -I "$src/corrupt.py" "$so/hide.so" "$so/hidemoved.so" symval twice 1 2>"$so/corrupt-err" \
+    && reject "shared object: our hidden definition moved in .symtab" 'ImageError.symbol "twice"' checkso hidemoved lib \
+    || fail "shared object: fixture hidemoved: $(head -3 "$so/corrupt-err")"
+fi
+# An external object of ours that a function refers to, made local by a
+# version script: checked at its .symtab address (C17 6.2.2p2: its
+# linkage is the source's, its ELF binding the linker's).
+if solink ctr ctrhide $B -Wl,--version-script="$so/ctr.map" && sosyms ctrhide --syms > "$so/ctrhide.sym" \
+  && premise "ctrhide.so: counter a local object of .symtab" grep -qE 'OBJECT +LOCAL +DEFAULT +[0-9]+ counter$' "$so/ctrhide.sym"; then
+  acceptso "an external object of ours hidden by a version script" ctrhide ctr
+fi
+if solink obj objexp $B && sosyms objexp --dyn-syms > "$so/objexp.dyn" \
+  && premise "objexp.so: counter a global object of .dynsym" grep -qE 'OBJECT +GLOBAL +DEFAULT +[0-9]+ counter$' "$so/objexp.dyn"; then
+  reject "shared object: an exported object of ours" "counter: in our pieces but not a function" checkso objexp obj
+fi
+if solink lib defsym $B '-Wl,--defsym,extra=ADDR(.fini)' && sosyms defsym --dyn-syms > "$so/defsym.dyn" \
+  && premise "defsym.so: extra a section-backed global of .dynsym" grep -qE 'NOTYPE +GLOBAL +DEFAULT +[0-9]+ extra$' "$so/defsym.dyn" \
+  && premise "defsym.so: extra at _fini" test -n "$(soval defsym _fini --syms)" -a "$(soval defsym extra --dyn-syms)" = "$(soval defsym _fini --syms)"; then
+  acceptso "a linker-defined dynamic symbol at CRT code carries no promise" defsym lib
+fi
+if solink lib defsymtwice $B -Wl,--defsym,twice=_fini \
+  && premise "defsymtwice.so: twice at _fini" test -n "$(soval defsymtwice _fini --syms)" -a "$(soval defsymtwice twice --syms)" = "$(soval defsymtwice _fini --syms)"; then
+  reject "shared object: --defsym moves an export's name to CRT code" 'ImageError.symbol "twice"' checkso defsymtwice lib
+fi
 solink call callsym $B && acceptso "calls between exports, bound locally by -Bsymbolic-functions" callsym call
 solink imp imp $B && acceptso "an import through the PLT (labs)" imp imp
 solink ptr ptr $B && acceptso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr
 if [ -e "$so/plain.so" ]; then
-  reject "shared object: a startup symbol asked for" "a shared object has no startup symbol" checkso plain lib --start=init
-  gcc -shared -Wl,-z,relro,-Bsymbolic-functions,--emit-relocs "$so/lib.s" -o "$so/lazy.so" \
-    && reject "shared object: lazy binding (no -z now)" "lazy binding: link with -z now" checkso lazy lib
-  strip -s "$so/plain.so" -o "$so/stripped.so" && reject "shared object: stripped" "no symbol table" checkso stripped lib
+  reject "shared object: a startup symbol asked for" "a shared object has no startup symbol (given init)" checkso plain lib --start=init
+  reject "shared object: --start=_start asked for" "a shared object has no startup symbol (given _start)" checkso plain lib --start=_start
+  acceptso "no startup contract (--start=)" plain lib --start=
+  if "$cc" --check-image="$so/plain.so" --loader-only 2>"$so/err"; then pass "shared object: the loader's view (--loader-only)"
+  else fail "shared object: the loader's view must pass: $(head -3 "$so/err")"; fi
+  reject "shared object: --start=_start asked for (--loader-only)" "a shared object has no startup symbol (given _start)" \
+    "$cc" --check-image="$so/plain.so" --loader-only --start=_start
+  gcc -shared -Wl,-z,lazy,-z,relro,-Bsymbolic-functions,--emit-relocs "$so/lib.s" -o "$so/lazy.so" 2>"$so/link-err" \
+    && reject "shared object: lazy binding (-z lazy)" "lazy binding: link with -z now" checkso lazy lib \
+    || fail "shared object: link lazy.so: $(head -3 "$so/link-err")"
+  strip -s "$so/plain.so" -o "$so/stripped.so" 2>"$so/strip-err" \
+    && reject "shared object: stripped" "no symbol table" checkso stripped lib \
+    || fail "shared object: fixture stripped: $(head -3 "$so/strip-err")"
   solink lib seg $B -Wl,-Ttext-segment=0x10000 \
     && reject "shared object: the first loadable segment above 0" "a shared object whose first loadable segment's p_vaddr 0x10000 is not 0" checkso seg lib
   for a in 1 0; do
@@ -1084,20 +1127,29 @@ if [ -e "$so/plain.so" ]; then
       && reject "shared object: p_align $a" "has p_align $a, not a positive multiple of the page size" checkso align$a lib \
       || fail "shared object: fixture align$a: $(head -3 "$so/corrupt-err")"
   done
+  abs="an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns"
   solink lib abs $B -Wl,--defsym,add2=0x1234 \
-    && reject "shared object: an absolute dynamic symbol" "add2: an absolute (SHN_ABS) symbol glibc's lookup finds" checkso abs lib
-  solink lib alias $B -Wl,--defsym,twin=twice && readelf --dyn-syms "$so/alias.so" | has -E 'FUNC +GLOBAL +DEFAULT +[0-9]+ twin$' \
-    && reject "shared object: a dynamic alias of an export" "twin: not an external function definition of our units" checkso alias lib
-  tw=$(readelf -sW "$so/plain.so" | awk '$8 == "twice" { print $2; exit }')
-  solink lib absentry $B -Wl,--defsym,twin=0x$tw && readelf --dyn-syms "$so/absentry.so" | has -E "^ +[0-9]+: 0*$tw .* ABS twin\$" \
-    && reject "shared object: an absolute dynamic symbol at an export's link-time address" "twin: an absolute (SHN_ABS) symbol glibc's lookup finds" checkso absentry lib
+    && reject "shared object: an absolute dynamic symbol" "add2: $abs" checkso abs lib
+  tw=$(soval plain twice --syms)
+  if solink lib alias $B -Wl,--defsym,twin=twice && sosyms alias --dyn-syms > "$so/alias.dyn" \
+    && premise "alias.so: twin a global function of .dynsym" grep -qE 'FUNC +GLOBAL +DEFAULT +[0-9]+ twin$' "$so/alias.dyn" \
+    && premise "alias.so: twin at twice" test -n "$(soval alias twice --syms)" -a "$(soval alias twin --dyn-syms)" = "$(soval alias twice --syms)"; then
+    reject "shared object: a dynamic alias of an export" "twin: not an external function definition of our units" checkso alias lib
+  fi
+  if premise "plain.so: twice has a value" test -n "$tw" && solink lib absentry $B -Wl,--defsym,twin=0x$tw \
+    && sosyms absentry --dyn-syms > "$so/absentry.dyn" \
+    && premise "absentry.so: twin absolute at twice's value" grep -qE "^ +[0-9]+: 0*$tw .* ABS twin\$" "$so/absentry.dyn"; then
+    reject "shared object: an absolute dynamic symbol at an export's link-time address" "twin: $abs" checkso absentry lib
+  fi
   solink lib v1 $B -Wl,--version-script="$so/v1.map" \
-    && reject "shared object: a named version script (its version node V1 is absolute)" "V1: an absolute (SHN_ABS) symbol glibc's lookup finds" checkso v1 lib
-  reject "shared object: an export with a named version" "add: a named symbol version" checkso v1 lib
-  for t in "dynbind twice 0:local:not STB_GLOBAL" "dynbind twice 2:weak:not STB_GLOBAL" "dynother twice 3:protected:not of default visibility" \
-           "gnuhashmiss twice:miss:glibc's lookup through the hash table does not find it"; do
-    IFS=: read -r op name want <<< "$t"
-    python3 -I "$src/corrupt.py" "$so/plain.so" "$so/$name.so" $op 2>"$so/corrupt-err" \
+    && reject "shared object: a named version script (its version node V1 is absolute)" "V1: $abs" checkso v1 lib \
+    && reject "shared object: an export with a named version" "add: not version index 1 in DT_VERSYM's table" checkso v1 lib
+  for t in "plain:dynbind twice 0:local:not STB_GLOBAL" "plain:dynbind twice 2:weak:not STB_GLOBAL" \
+           "plain:dynbind twice 10:unique:not STB_GLOBAL" "plain:dynother twice 3:protected:not of default visibility" \
+           "gnu:gnuhashmiss twice:miss:glibc's lookup through the hash table does not find it"; do
+    IFS=: read -r base op name want <<< "$t"
+    [ "$base" = gnu ] && { solink lib gnu $B -Wl,--hash-style=gnu || continue; }
+    python3 -I "$src/corrupt.py" "$so/$base.so" "$so/$name.so" $op 2>"$so/corrupt-err" \
       && reject "shared object: an export that is $name" "twice: $want" checkso $name lib \
       || fail "shared object: fixture $name: $(head -3 "$so/corrupt-err")"
   done

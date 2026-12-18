@@ -67,8 +67,9 @@ then refuses to run unless `--loader-only` asks for the loader's view
 alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
 model and runs no disassembler, so it needs neither `objdump` nor an
 environment return label; PR 18's third review). `--start` names the
-startup symbol the entry point must be (default `_start`; `--start=` for
-no startup contract). `--objdump` names the disassembler (default `objdump`, or
+startup symbol the entry point must be (`--start=` for no startup
+contract; without the option, `_start` for an executable and none for a
+shared object, `startFor`). `--objdump` names the disassembler (default `objdump`, or
 `$VCC_OBJDUMP`); the tests use it to substitute a wrong one.
 -/
 
@@ -86,7 +87,9 @@ unless `--start` names another. -/
 def defaultStart : String := "_start"
 
 /-- The environment's return label of a shared object, a placeholder:
-`crti.o`'s `_fini`, foreign code GCC links into every shared object.
+`crti.o`'s `_fini`, foreign code of the ordinary GCC link with its start
+files (`-nostartfiles` leaves it out; `--env-ret` then names a foreign
+code label the image has).
 The check of an executable needs some foreign code label
 (`ImageCheck.model`, `Link.link`); nothing a shared object's guarantee
 says reads it, since each call in has its own return address
@@ -128,8 +131,9 @@ def dynLinkFlags : List String := ["-Wl,-z,now", "-Wl,--emit-relocs"]
 
 /-- **The environment's return label** of the image `b`: `envRet` if one
 is given (`--env-ret`), else `__vcc_env_ret` if the image defines it (the
-tests' startup file), else the startup symbol `start` (default
-`_start`). With glibc's startup code, `main`'s caller is
+tests' startup file), else for a shared object `_fini`
+(`sharedEnvRet`), else the startup symbol `start` (`startFor`; `_start`
+if none). With glibc's startup code, `main`'s caller is
 `__libc_start_call_main`, whose return site has no symbol (and, linked
 against `libc.so.6`, is outside the image). The label is sound to choose
 freely: the milestone-3 semantics (`Open.lts`, `Open.closedLTS`) never
@@ -147,20 +151,28 @@ def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) :
       | .error _ => (true, false)
     if defined then defaultEnvRet else if shared then sharedEnvRet else start.getD defaultStart
 
-/-- A shared object has no startup symbol and no single return address
-(docs/design/CODE-MODELS.md, section 10): `start` is none unless one is
-asked for other than the default (`--start=`, which the check then
-refuses, `ImageCheck.sharedStartProblems`). -/
-def startFor (b : ByteArray) (start : Option String) : Option String :=
-  match VerifiedCC.Target.Elf.parse b with
-  | .ok f => if f.isShared && start == some defaultStart then none else start
-  | .error _ => start
+/-- **The startup symbol** of the image `b`, from the `--start` option
+`given` (`none`: no `--start`; `some none`: `--start=`, no startup
+contract; `some (some l)`: `--start=l`). Without the option, an
+executable's is `_start` (`defaultStart`), and a shared object, which has
+no startup symbol and no single return address
+(docs/design/CODE-MODELS.md, section 10), has none; a startup symbol
+asked of a shared object, `_start` included, is kept, for the check to
+refuse (`ImageCheck.sharedStartProblems`). -/
+def startFor (b : ByteArray) (opt : Option (Option String)) : Option String :=
+  match opt with
+  | some s => s
+  | none =>
+    match VerifiedCC.Target.Elf.parse b with
+    | .ok f => if f.isShared then none else some defaultStart
+    | .error _ => some defaultStart
 
-/-- Check the linked file `path`; the problems, as lines. Without a
+/-- Check the linked file `path`, with the `--start` option `start`
+(`startFor`); the problems, as lines. Without a
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
-    (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
+    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
     IO (List String) := do
   let b ← IO.FS.readBinFile path
   let start := startFor b start
@@ -240,7 +252,7 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
     (iface : Option VerifiedCC.Target.Open.Iface := none)
     (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface
+  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
@@ -360,7 +372,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   let mut units : Array CompiledUnit := #[]
   let mut foreign : Array ForeignFn := #[]
   let mut envRet : Option String := none
-  let mut start : Option String := some defaultStart
+  -- The `--start` option, if given (`startFor`).
+  let mut start : Option (Option String) := none
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
@@ -389,7 +402,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
     else if let some v := valueOf "--env-ret=" a then envRet := some v
-    else if let some v := valueOf "--start=" a then start := if v.isEmpty then none else some v
+    else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
@@ -457,7 +470,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
     let ps ← if loaderOnly then
-        pure ((loaderProblems (← IO.FS.readBinFile path) start).map toString)
+        let b ← IO.FS.readBinFile path
+        pure ((loaderProblems b (startFor b start)).map toString)
       -- With C units only, their source interface is checked too (the
       -- foreign definitions of their declarations fit, `Open.objsFit`,
       -- `Open.declsFit`; PR 21's second review). A registry unit has no

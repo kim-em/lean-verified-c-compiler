@@ -1,7 +1,8 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10), its PRs 2 (#304) and 3 implemented.** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304), 3 and 4a implemented (PIC PR 4a reads
+and checks a shared object, section 10).** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -308,7 +309,9 @@ of these hold:
   run as an executable, but the marker, which GNU ld gives every PIE, is
   what tells a PIE from a shared library, so the reader requires it
   (#169's thirteenth review). So is one without an interpreter
-  (`-static-pie`, which relocates itself);
+  (`-static-pie`, which relocates itself). These are the rules for a
+  PIE; since PIC PR 4a an `ET_DYN` file without an interpreter or
+  `DF_1_PIE` is read as a shared object, by section 10's rules;
 * eager binding, as today;
 * its first program header is its one `PT_PHDR`, matching the table as
   today, so glibc has the bias before it reads any address from a
@@ -502,7 +505,9 @@ does not read the link default: the link gets no `-pie` or `-no-pie` of
 the driver's, so it is gcc's own, and the check reads the kind from the
 image: its ELF type and its marker `DF_1_PIE` (in `DT_FLAGS_1`). An
 `ET_DYN` image with the marker is a PIE; an `ET_EXEC` image without it
-is not; an `ET_DYN` image without it (a shared object) is refused, and
+is not; an `ET_DYN` image without it is refused as an executable (a
+shared object is read by section 10's rules since PIC PR 4a, but the
+driver does not link one before PR 6), and
 so is a fixed-address `-pie` link, which GNU ld makes an `ET_EXEC` with
 the marker (`docs/DRIVER.md`; #187's sixth, twenty-eighth and
 twenty-ninth reviews). A `specs` file
@@ -784,9 +789,10 @@ names another, and that PR may refine, merge or replace them.
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
   The loader fact is page alignment only. `PieTransfer.dvd_bias`'s
-  premise is stronger (the bias a multiple of `Elf.File.loadAlign`,
+  premise was stronger (the bias a multiple of `Elf.File.loadAlign`,
   which comes from `PT_LOAD`'s `p_align` and is 2 MiB in an ordinary
-  GNU ld link with a 2 MiB maximum page size). Upstream glibc 2.34
+  GNU ld link with a 2 MiB maximum page size); since PIC PR 4a it is
+  stated over `Elf.File.biasAlign`, the page for a shared object. Upstream glibc 2.34
   guarantees no more than a page for a shared object, though this
   host's 2.34 build, with a backport, honoured a 2 MiB `p_align` in a
   `dlopen` probe. So the library check does not rely on `loadAlign`.
@@ -1593,8 +1599,8 @@ Each PR is reported before it starts.
    `Image.addr f.name`, with the return address pushed.
    `ev_call_direct` uses its effect (`importCall_wp`), and takes the
    push fault apart (`ev_call_pushFault`). In a checked ELF image that
-   gives the import a PLT symbol (`Elf.File.pltSymbols`, today for
-   dynamically linked executables; PR 4 adds shared objects) that address
+   gives the import a PLT symbol (`Elf.File.pltSymbols`, for
+   dynamically linked executables and, since PIC PR 4a, shared objects) that address
    is the PLT entry; for a foreign function linked into the image it is
    the function's own. The tests
    (`Compile/CodeModelTests.lean`) check the emitted labels and calls,
@@ -1633,9 +1639,10 @@ Each PR is reported before it starts.
    boundary nor `TotalStatement`'s. GNU ld 2.41 makes such a
    hidden definition `STB_LOCAL` in `.symtab` and drops it from
    `.dynsym`, and the same happens to an external data definition
-   hidden to comply with D2. `Elf.File.rawSymbols` discards local
-   definitions today, so `LinkCheck.symErrors` would report the model
-   symbol missing. The shared profile therefore validates localised
+   hidden to comply with D2. `Elf.File.rawSymbols` discarded local
+   definitions before PIC PR 4a, so `LinkCheck.symErrors` reported the
+   model symbol missing; it now keeps a shared object's qualifying
+   locals (`Elf.File.localCandidate`). The shared profile therefore validates localised
    definitions separately from the dynamic exports. A model symbol of
    ours that is not in `.dynsym` must be a `.symtab` definition, local
    or global, under its own name, at its checked address, in our
@@ -1791,7 +1798,10 @@ Each PR is reported before it starts.
    (`CheckImage.sharedEnvRet`), with `tests/link-image.sh` fixtures (the
    units compiled at the PIE level, which emits the PIC code for units
    with no alias call) and mutants; docs/TRUST.md, *Shared objects*,
-   lists the premises PR 5's statement takes. PR 4b: the relocation
+   records the premises of 4a's checks that PR 5's statement takes (the
+   relocation premises, the conditions before the modelled start and
+   those on import destinations at each use stay with their scheduled
+   work above). PR 4b: the relocation
    rules, the slots and lookup metadata on protected pages, the
    initialiser and finaliser targets, the library's bias transfer
    without an entry point, and the loaded-run fixtures. The refusal of

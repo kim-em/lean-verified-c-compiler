@@ -1700,10 +1700,9 @@ executables*) passes the linked-image check when the reader
     `ld.so` applies it to the executable it starts (a `PT_INTERP`) and
     to every shared object it loads (an `ET_DYN` file, with a
     `PT_INTERP` or, usually, without one; the RELRO helpers treat an
-    `ET_DYN` file without one as dynamically loaded, while the reader
-    refuses every such file, shared object or static PIE, until the
-    shared-object check of docs/design/CODE-MODELS.md, section 10,
-    admits shared objects). Without a program
+    `ET_DYN` file without one as dynamically loaded; the reader refuses
+    a static PIE and reads a shared object by the rules of *Shared
+    objects* below, PIC PR 4a). Without a program
     interpreter, an executable's startup code is trusted not to apply
     it (a static glibc's, which does, is outside the check, refused for
     its `R_X86_64_IRELATIVE` relocations), so the check ignores
@@ -1877,10 +1876,12 @@ at its link addresses, together with the reader's PIE rules
 ### Shared objects (milestone 6, PIC PR 4a)
 
 The reader and the check of a shared object (`gcc -shared
--Wl,-z,now`: an `ET_DYN` file without `PT_INTERP` and without
-`DF_1_PIE`, `Elf.File.isShared`; docs/design/CODE-MODELS.md, section
-10). No correctness statement covers a shared object yet: the library
-statement is PR 5's (D4), and the driver does not link one with
+-Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
+`Elf.File.isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
+test) and which the reader then accepts, with its dynamic linking
+information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
+refused). No correctness statement covers a shared object yet: the
+library statement is PR 5's (D4), and the driver does not link one with
 `-shared` before PR 6. What the check establishes of one, and the
 facts it trusts, are recorded here for that statement.
 
@@ -1891,41 +1892,67 @@ facts it trusts, are recorded here for that statement.
   read (`toRawImage`, `ImageCheck.entryProblemsOf`: `ld.so` does not
   start a shared object, and a library with an `e_entry` outside every
   loadable segment passes), no startup symbol
-  (`ImageCheck.sharedStartProblems`), `DT_SONAME` accepted (once, a
-  string of `DT_STRTAB`), and each loadable segment's `p_align` a
-  positive multiple of the page (`Elf.File.sharedLayoutErrors`, as glibc
-  2.34's `_dl_map_object_from_fd` requires of a shared object; 0 is the
-  checker's own refusal). The bias rule asks every alignment of our
-  pieces and of the objects our units declare to divide the page
-  (`Elf.File.biasAlign`), not `loadAlign`.
-- **Exports** (`ImageCheck.sharedExportProblems`). Every lookup-visible
-  `SHN_ABS` dynamic symbol is refused, whatever its value and type (glibc
-  does not add the load bias to one; GNU ld's version node of a named
-  version script is one). A dynamic symbol inside our pieces is an
-  export only as an external function definition of our units (with C
-  units, an entry of `Open.Iface.entries`), under its own name, at the
-  address the model checked for it, `STT_FUNC` in a section inside our
-  `.text`, `STB_GLOBAL`, with default visibility and no named version,
-  and found by glibc's lookup through the hash table
-  (`Elf.File.lookupFinds`); anything else there is refused, a dynamic
-  alias included. Our objects in `.dynsym` are refused as before
-  (`dynExport`, D2). Other defined names, the CRT's and those GNU ld
-  adds, carry no promise: they are the environment's.
+  (`ImageCheck.sharedStartProblems`; without `--start` the driver asks
+  none, and any startup symbol asked, `_start` included, is refused, by
+  `--loader-only` too), `DT_SONAME` accepted (once, a NUL-terminated
+  UTF-8 string of `DT_STRTAB`: UTF-8, as for every name the reader
+  reads, is the checker's restriction, not ELF's), and each loadable
+  segment's `p_align` a positive multiple of the page
+  (`Elf.File.sharedLayoutErrors`, as glibc 2.34's
+  `_dl_map_object_from_fd` requires of a shared object; 0, with which
+  glibc requires `p_vaddr` and `p_offset` equal, is the checker's own
+  refusal). The bias rule asks every alignment of our pieces and of the
+  objects our units declare to divide the page (`Elf.File.biasAlign`),
+  not `loadAlign`.
+- **Exports** (`ImageCheck.sharedExportProblems`), over every entry of
+  `.dynsym` but entry 0:
+  - an undefined one has value 0 (glibc's lookup for `dlsym` can return
+    an undefined symbol of nonzero value; the checker's profile refuses
+    one);
+  - an absolute (`SHN_ABS`) one, global, weak or GNU unique and of a
+    type glibc's lookup returns, is refused whatever its value,
+    visibility or place in the hash table, whether or not a lookup
+    would find it (glibc does not add the load bias to one; GNU ld's
+    version node of a named version script is one);
+  - any other one whose value is in our pieces, whatever its binding or
+    type, is an export: `STT_FUNC` (an object of ours there, or any
+    other symbol, is refused), an external function definition of our
+    units (with C units, an entry of `Open.Iface.entries`), under its
+    own name, at the address the model checked for it, that address in
+    our `.text` (its section index is an ordinary one, as the reader
+    requires of every symbol, but which section it names is not
+    checked: the address is), `STB_GLOBAL`, with default visibility,
+    version index 1 (the hidden bit clear) in the table `DT_VERSYM`
+    names (glibc's), and found by glibc's lookup through the hash table
+    (`Elf.File.lookupFinds`); anything else there is refused, a dynamic
+    alias included.
+  Other defined names, outside our pieces (the CRT's and those GNU ld
+  adds), carry no promise: they are the environment's.
 - **Trusted, beyond the PIE case:**
   - **`ld.so` maps a shared object** at one bias of its choosing, a
     multiple of the page, every `PT_LOAD` at `p_vaddr` plus the bias
     (the relative layout kept), below `2 ^ 47`; upstream glibc 2.34
     guarantees no larger alignment for a shared object, so the check
-    does not rely on `p_align` beyond the page. It writes the bias
-    relocations as for a PIE.
+    does not rely on `p_align` beyond the page. It writes each
+    `R_X86_64_RELATIVE` field as for a PIE, the bias plus its addend.
+    The reader's other PIE rule, an `R_X86_64_64` naming the file's own
+    object taken for a bias relocation (`Elf.File.selfObjects`), is
+    reused for a shared object provisionally: a default-visible object
+    a shared object defines can be preempted by the executable's, so
+    that rule is not a fact about a library, and PR 4b's relocation
+    rules replace it.
   - **GNU ld 2.41 localises a hidden definition**: an external
     definition made hidden by its visibility or a version script is an
     `STB_LOCAL` symbol of `.symtab` at its address and is left out of
-    `.dynsym`. The check reads such a local definition (a function or
-    object of nonzero size whose name no global and no other local has,
-    `Elf.File.rawSymbols`), so a model symbol of ours that is not
-    exported is still checked at its address; a stripped library is
-    refused (`noSymtab`).
+    `.dynsym`. The check reads such a local definition
+    (`Elf.File.rawSymbols`, `Elf.File.localCandidate`): a function or
+    object of nonzero size inside the allocated section its index names,
+    whose name no other local of `.symtab` has (whatever its type or
+    size), and no non-local symbol of either table nor any entry of
+    `.dynsym` has (a file's `static` function is not an imported
+    external one of its name, C17 6.2.2p2-3). So a model symbol of ours
+    that is not exported is still checked at its address; a stripped
+    library is refused (`noSymtab`).
   - **glibc's named lookup** (`dlsym` on the library's handle, its
     default version) finds an export where the hash walk the check
     models finds it, `STB_GLOBAL` and of a type glibc looks up, as for

@@ -8,7 +8,8 @@ import VerifiedCC.Target.LinkCheck
 # Reading a linked x86-64 ELF executable or shared object
 
 `Elf.parse` reads the bytes of an ELF file as the gABI lays it out (ELF64,
-little-endian, `EM_X86_64`, `ET_EXEC`): the file header, the program
+little-endian, `EM_X86_64`; `ET_EXEC`, or `ET_DYN` for a PIE or a shared
+object): the file header, the program
 headers, the section headers with their names, the symbol table
 (`SHT_SYMTAB` and its string table) and the relocation sections
 (`SHT_RELA`, present when `ld` ran with `--emit-relocs`). Every read is
@@ -231,6 +232,8 @@ def SHN_XINDEX := 0xffff
 def STB_LOCAL := 0
 def STB_GLOBAL := 1
 def STB_WEAK := 2
+/-- GNU's unique binding, which glibc's lookup treats as global. -/
+def STB_GNU_UNIQUE := 10
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
 def STT_FUNC := 2
@@ -394,7 +397,7 @@ def parseHeader (b : ByteArray) : R Header := do
   unless ver == 1 do throw (.badIdent "EI_VERSION" ver)
   need b "the ELF header" 0 64
   let type := le b 16 2
-  unless type == ET_EXEC || type == ET_DYN do throw (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" type)
+  unless type == ET_EXEC || type == ET_DYN do throw (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE or a shared object)" type)
   let machine := le b 18 2
   unless machine == EM_X86_64 do throw (.badHeader "e_machine (EM_X86_64 = 62)" machine)
   let version := le b 20 4
@@ -1171,8 +1174,11 @@ holding its value at bias 0 (`RawSection.withBias`). `dataByteAt` and
 Static PIEs and PIEs whose first loadable segment is not at 0 or whose
 segments end past `pieSpan` are refused.
 
-A shared object (`isShared`: `ET_DYN` without `PT_INTERP` and without
-`DF_1_PIE`; docs/design/CODE-MODELS.md, section 10) is read as a PIE is,
+A shared object (docs/design/CODE-MODELS.md, section 10) is a file of
+which `isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
+predicate) and which the reader then accepts: `dynamicErrors` and
+`toRawImage` require its dynamic linking information without
+`DF_1_PIE` (with it, the file is a static PIE, refused). It is read as a PIE is,
 at bias 0, with the same bias relocations: `ld.so` maps it at one
 page-aligned bias of its choosing (docs/TRUST.md, *The dynamic loader*).
 What differs: no program interpreter and no `PT_PHDR` first, `e_entry`
@@ -1194,7 +1200,8 @@ def isPie : Bool := f.header.type == ET_DYN
 (`toRawImage` refuses one with `DF_1_PIE`, a static PIE). -/
 def isShared : Bool := f.header.type == ET_DYN && !f.segments.any (·.type == PT_INTERP)
 
-/-- `DT_SONAME`, which only a shared object may have. -/
+/-- `DT_SONAME`: the checker's profile accepts it only in a shared object
+(the ELF gABI has an executable's ignored; this checker refuses it). -/
 def DT_SONAME := 14
 
 /-- glibc's `dl_new_hash`, the `DT_GNU_HASH` hash of a name: from 5381,
@@ -1931,9 +1938,12 @@ def dynamicErrors : R Unit := do
       let some s := f.tagSection t ty
         | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
       unless f.loadBacked s do throw (.dynamic s!"the table {nm} names is not loaded from its file contents")
-  -- The loader reads the names `DT_NEEDED`, `DT_RPATH` and `DT_RUNPATH`
-  -- give at their offsets in the dynamic string table: each must be a
-  -- NUL-terminated string of it (PR 21's eighth review);
+  -- The loader reads the names `DT_NEEDED`, `DT_RPATH`, `DT_RUNPATH`
+  -- and a shared object's `DT_SONAME` give at their offsets in the
+  -- dynamic string table: each must be a NUL-terminated string of it
+  -- (PR 21's eighth review), and UTF-8, as every name the reader reads
+  -- (`str`): a restriction of the checker's profile, not of ELF, whose
+  -- strings are any bytes;
   -- checked before the version requirements, which name `DT_NEEDED`
   -- entries (PR 21's eleventh review).
   for (t, v) in f.dynamic do
@@ -2135,6 +2145,17 @@ def dsoHandleSize (s : Symbol) : Nat :=
       f.sections.any (fun t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
   else s.size
 
+/-- A local symbol of a shared object's `.symtab` that may stand for a
+definition made local (`rawSymbols`): a function or object of nonzero
+size whose section index names an allocated, non-thread-local section
+holding all of it (not `SHN_UNDEF`, whose section 0 is not allocated, nor
+`SHN_ABS`, whose value no section backs and which names no section). -/
+def localCandidate (s : Symbol) : Bool :=
+  s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT) &&
+    match f.sections[s.shndx]? with
+    | some t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + s.size ≤ t.addr + t.size
+    | none => false
+
 /-- The global and weak symbols the check sees. -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
@@ -2154,21 +2175,36 @@ def rawSymbols : R (List RawSym) := do
   -- In a shared object, a definition made local by its visibility or a
   -- version script (GNU ld 2.41 turns a hidden external definition into
   -- an `STB_LOCAL` one of `.symtab` and leaves it out of `.dynsym`;
-  -- docs/TRUST.md, *The dynamic loader*): each local function or object
-  -- of nonzero size whose name no global and no other local has, so that
-  -- a model symbol of ours made local is checked at its address all the
-  -- same (docs/design/CODE-MODELS.md, section 10). Linker-made locals of
-  -- size 0 (`_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`) are left out.
+  -- docs/TRUST.md, *The dynamic loader*), so that a model symbol of ours
+  -- made local is checked at its address all the same
+  -- (docs/design/CODE-MODELS.md, section 10). A candidate is a local
+  -- function or object of nonzero size inside the allocated section its
+  -- section index names (`localCandidate`), whose name
+  -- * no other local symbol of `.symtab` has, whatever its type, size or
+  --   section, and
+  -- * no non-local symbol of either table has, defined or not (a
+  --   versioned name included), nor any entry of `.dynsym`: a file's
+  --   `static` function is a different entity from an external one of
+  --   its name (C17 6.2.2p2-3), so a local of an imported, PLT or
+  --   dynamic name is not ours, and is left out rather than taking that
+  --   name from the loader's view.
+  -- Linker-made locals of size 0 (`_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`)
+  -- are left out.
   if f.isShared then
-    let locals := f.definedSymbols.filter fun s =>
-      s.bind == STB_LOCAL && s.size > 0 && (s.type == STT_FUNC || s.type == STT_OBJECT)
+    let mut taken : Std.HashSet String := {}
+    for s in f.symbols do
+      if s.index != 0 && s.bind != STB_LOCAL then taken := taken.insert s.name
+    for s in f.dynsyms do
+      if s.index != 0 then taken := taken.insert s.name
     let mut count : Std.HashMap String Nat := {}
-    for s in locals do count := count.insert s.name ((count.getD s.name 0) + 1)
-    for s in locals do
-      if !seen.contains s.name && count.getD s.name 0 == 1 then
+    for s in f.symbols do
+      if s.index != 0 && s.bind == STB_LOCAL && s.type != STT_SECTION && s.type != STT_FILE then
+        count := count.insert s.name ((count.getD s.name 0) + 1)
+    for s in f.definedSymbols do
+      if f.localCandidate s && !taken.contains s.name && count.getD s.name 0 == 1 then
         seen := seen.insert s.name
         out := out.push
-          { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, weak := false }
+          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
   -- The dynamic symbols the executable defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
   let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value
@@ -2220,16 +2256,16 @@ def pieLayoutErrors : R Unit := do
     | none => pure ()
     for g in f.loads do
       if g.pages.2 > pieSpan then
-        throw (.unsupported s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for")
+        throw (.unsupported (if f.isShared then s!"a shared object whose loadable segment {g.index} ends beyond {hex pieSpan}, the checker's limit for a PIE, kept for a shared object" else s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for"))
     if f.loadAlign > pieAlignMax then
-      throw (.unsupported s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0")
+      throw (.unsupported (if f.isShared then s!"a shared object whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, the checker's limit for a PIE, kept for a shared object" else s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0"))
 
 /-- **A shared object's segments** (docs/design/CODE-MODELS.md,
 section 10): each loadable segment's `p_align` is a positive multiple of
 the page (4096), as glibc 2.34's `_dl_map_object_from_fd` requires of a
-shared object before it maps one (`p_align` 1 is refused there; 0, which
-glibc passes for page-congruent addresses and offsets, is refused here
-too, conservatively). -/
+shared object before it maps one (`p_align` 1 is refused there; 0,
+with which glibc requires `p_vaddr` and `p_offset` equal, is refused
+here too, conservatively). -/
 def sharedLayoutErrors : R Unit := do
   if f.isShared then
     for g in f.loads do
