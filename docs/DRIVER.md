@@ -347,8 +347,13 @@ forwarded to the preprocessor of assembly (`-Wp,-MF,F`, `-Xpreprocessor`,
 which take precedence over a direct `-MF`) stays gcc's; with `-MD` or
 `-MMD` given directly, gcc ignores `DEPENDENCIES_OUTPUT` and
 `SUNPRO_DEPENDENCIES`, and so do the shared files. An assembler
-dependency file (`-Wa,--MD=F`) at the same path as a shared one is
-replaced by it. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+dependency file (`-Wa,--MD=F`), or any other assembler output, at the
+same path as a shared one is replaced by it, and so is one at the path of
+a lone `.S` unit's dependency file when that file is published by a copy
+(guarded: `-c`, which has objects to keep, a link that saves its objects,
+or a staged link; `-MD -Wa,--MD=app.d solo.S rec.o -o app` ends with the
+preprocessor's rule, where GCC's ends with the assembler's, a departure,
+#654). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).

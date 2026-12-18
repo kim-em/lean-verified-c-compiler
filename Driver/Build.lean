@@ -947,19 +947,21 @@ structure CompileOut where
 component but the last must exist), if a file could be created there:
 no name of a directory (`samePath.dirLike`) in `p` or in the text of a
 symbolic link it goes through last (`app.d -> app/` cannot be opened),
-followed for at most 40 links, as the kernel does. -/
+followed for at most 40 links, as the kernel does (none past them). -/
 def creatablePath (p : String) : IO (Option String) := do
   let mut q := p
+  let mut ended := false
   for _ in [0:40] do
     if samePath.dirLike q then return none
     let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", q] }
-    if r.exitCode != 0 then break
+    if r.exitCode != 0 then ended := true; break
     let t := (r.stdout.dropSuffix "\x00").toString
     q := if t.startsWith "/" then t else
       match (System.FilePath.mk q).parent with
       | some d => (d / t).toString
       | none => t
-  if samePath.dirLike q then return none
+  -- More than 40 links: the kernel's `ELOOP`, no file is made there.
+  if !ended || samePath.dirLike q then return none
   let r ← IO.Process.output { cmd := "readlink", args := #["-f", "-z", "--", p] }
   if r.exitCode != 0 then return none
   return some (r.stdout.dropEndWhile (· == '\x00')).toString

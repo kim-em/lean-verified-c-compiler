@@ -1501,11 +1501,21 @@ for args in "du.c|undefined reference" "main.S du2.c|undefined reference" "-Wp,-
   src=${args%%|*}; want=${args#*|}
   rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s app "$work/app.d"; cp "$work/app" "$out/du.seed"
   # shellcheck disable=SC2086
-  case $src in *-MF*) md= ;; *) md=-MD ;; esac
-  if (cd "$work" && "$cc" $md $src -o app 2>"$out/du.err"); then fail "-MD $src -o app, app.d -> app: linked"
-  elif ! grep -q "$want" "$out/du.err"; then fail "-MD $src -o app, app.d -> app: $(head -1 "$out/du.err")"
-  elif cmp -s "$work/app" "$out/du.seed" && [ "$(readlink "$work/app.d")" = app ]; then pass "-MD $src -o app, app.d -> app, a link that fails: app is left as it was"
-  else fail "-MD $src -o app, app.d -> app, a link that fails: app replaced ($(head -1 "$work/app"))"; fi
+  case $src in *-MF*) cmd=$src ;; *) cmd="-MD $src" ;; esac
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" $cmd -o app 2>"$out/du.err"); then fail "$cmd -o app, app.d -> app: linked"
+  elif ! grep -q "$want" "$out/du.err"; then fail "$cmd -o app, app.d -> app: $(head -1 "$out/du.err")"
+  elif cmp -s "$work/app" "$out/du.seed" && [ "$(readlink "$work/app.d")" = app ]; then pass "$cmd -o app, app.d -> app, a link that fails: app is left as it was"
+  else fail "$cmd -o app, app.d -> app, a link that fails: app replaced ($(head -1 "$work/app"))"; fi
+done
+#   The control: with the dependency file elsewhere, a forwarded mode's
+#   rule is published (before the link, which fails: main.S is no main).
+for fw in "-Wp,-M" "-Xpreprocessor -M -MD"; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  (cd "$work" && "$cc" $fw -MF sep.d main.S du2r.o -o app 2>"$out/du.err")
+  if grep -q 'main\.S' "$work/sep.d" 2>/dev/null && grep -q 'hdr\.h' "$work/sep.d"; then pass "$fw -MF sep.d main.S du2r.o -o app: sep.d has the rule"
+  else fail "$fw -MF sep.d main.S du2r.o -o app: sep.d $(head -1 "$work/sep.d" 2>&1); $(head -1 "$out/du.err")"; fi
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s app "$work/app.d"
 if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> app (dangling): linked"
@@ -1521,7 +1531,12 @@ elif [ ! -e "$work/app.d" ] && [ "$(readlink "$work/app")" = app.d ] && grep -q 
   pass "-MD du.c -o app, app -> app.d not yet made, a link that fails: app.d is not made"
 else fail "-MD du.c -o app, app -> app.d (dangling): $(head -c 60 "$work/app.d" 2>/dev/null); $(head -1 "$out/du.err")"; fi
 #   A dependency path that cannot be opened is not taken for the output
-#   (app.d -> app/, app.d -> missing/../app): the write fails, as gcc's.
+#   (app.d -> app/, app.d -> missing/../app): the write fails, as gcc's;
+#   also with app not yet made (no app is made).
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s app/ "$work/app.d"
+if (cd "$work" && "$cc" -MD solo.S du2.c -o app 2>"$out/du.err"); then fail "-MD solo.S du2.c -o app, app.d -> app/, no app: linked"
+elif grep -q 'file: app\.d' "$out/du.err" && [ ! -e "$work/app" ] && [ ! -L "$work/app" ]; then pass "-MD solo.S du2.c -o app, app.d -> app/, no app: the write fails, no app is made"
+else fail "-MD solo.S du2.c -o app, app.d -> app/, no app: $(head -1 "$out/du.err")"; fi
 for tgt in app/ missing/../app; do
   for who in gcc lean; do
     rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s "$tgt" "$work/app.d"
@@ -1591,6 +1606,16 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app.d"
 if (cd "$work" && "$cc" -MD solo.S -Wl,--version -o app.d > /dev/null 2>"$out/sd.err") && has 'solo\.S' < "$work/app.d"; then
   pass "-MD solo.S -Wl,--version -o app.d: the dependency file is written"
 else fail "-MD solo.S -Wl,--version -o app.d: $(head -1 "$out/sd.err"); app.d: $(head -1 "$work/app.d")"; fi
+#   ... so is one the user names as the output, or one that is a
+#   symbolic link to it (#654).
+for v in mf sym; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"
+  if [ $v = mf ]; then args="-MD -MF app solo.S"; else ln -s app "$work/app.d"; args="-MD solo.S"; fi
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" $args -Wl,--version -o app > "$out/sd.out" 2>"$out/sd.err") && grep -q 'GNU ld' "$out/sd.out" && has '^app: solo\.S' < "$work/app"; then
+    pass "$args -Wl,--version -o app ($v): ld answers, the dependency file is written to app"
+  else fail "$args -Wl,--version -o app ($v): $(head -1 "$out/sd.err"); app: $(head -1 "$work/app")"; fi
+done
 # The dependency file of compiled C is published only once its object
 # is assembled: an assembly that fails after the compilation (its -o in
 # a directory that does not exist) leaves no t.d, and an earlier one as
