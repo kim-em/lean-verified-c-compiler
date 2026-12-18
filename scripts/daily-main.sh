@@ -64,7 +64,12 @@ if [ "${1:-}" = --suite ]; then
   step() {
     local name=$1 limit=$2 rc; shift 2
     echo "daily-main: $(TZ=Australia/Sydney date +'%H:%M %Z'): $name"
-    timeout -k 5m "$limit" "$@" > "$run/logs/$name.log" 2>&1; rc=$?
+    # A log that cannot be made: the check is not run, and has no result
+    # (the run's setup says why).
+    if ! : > "$run/logs/$name.log"; then
+      echo "the suite could not write logs/$name.log; $name was not run" >> "$run/setup.txt"; return 125
+    fi
+    timeout -k 5m "$limit" "$@" >> "$run/logs/$name.log" 2>&1; rc=$?
     printf '%s\t%s\t%s\n' "$name" "$rc" "$*" >> "$run/checks.tsv" || exit 3
     return "$rc"
   }
@@ -393,9 +398,12 @@ if [ -n "$have" ]; then
   tcs=("$(tr -d '[:space:]' < "$wt/lean-toolchain" 2> /dev/null)")
   # Every lake_tc assignment (one or more; none at all when tests/run.sh
   # still installs a toolchain is unreadable).
-  mapfile -t lts < <(sed -n -E "s/^[[:space:]]*(local[[:space:]]+)?lake_tc=['\"]?([^'\"[:space:]]*)['\"]?[[:space:]]*\$/\2/p" "$wt/tests/run.sh" 2> /dev/null)
-  if [ "${#lts[@]}" -gt 0 ]; then tcs+=("${lts[@]}")
-  elif grep -q 'elan toolchain install\|lake_tc' "$wt/tests/run.sh" 2> /dev/null; then tcs+=("")
+  # Each line assigning lake_tc must be one this reads (a plain, local or
+  # export assignment of one value, quoted or not).
+  mapfile -t lts < <(sed -n -E "s/^[[:space:]]*((local|export|declare)([[:space:]]+-[a-z]+)*[[:space:]]+)?lake_tc=['\"]?([^'\"[:space:]]*)['\"]?[[:space:]]*\$/\4/p" "$wt/tests/run.sh" 2> /dev/null)
+  nas=$(grep -c -E '(^|[^A-Za-z0-9_$])lake_tc=' "$wt/tests/run.sh" 2> /dev/null)
+  if [ "${#lts[@]}" -gt 0 ] && [ "${#lts[@]}" = "${nas:-0}" ]; then tcs+=("${lts[@]}")
+  elif [ "${nas:-0}" != 0 ] || grep -q 'elan toolchain install' "$wt/tests/run.sh" 2> /dev/null; then tcs+=("")
   fi
   for tc in "${tcs[@]}"; do
     if ! [[ "$tc" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$ ]]; then

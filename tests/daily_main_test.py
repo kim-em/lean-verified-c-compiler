@@ -340,6 +340,9 @@ try:
     check("ran-suite: not a skip after a build that passed", rs(rows_run(["build\t000\tb", "tests\tskip\tx"])) == 1)
     check("ran-suite: not a four-field row", rs(rows_run(["build\t1\tb", "tests\tskip\tx\ty"])) == 1)
     check("ran-suite: no tests row", rs(rows_run(["build\t0\tb"])) == 1)
+    check("ran-suite: not a tests row followed by a malformed one", rs(rows_run(["build\t0\tb", "tests\t0\tt", "tests\t1\tt\tx"])) == 1)
+    _, probs, rows = dm.read_plan_rows(rows_run(["audit\t0\ta", "audit\t1\ta\tx"]))
+    check("a passing row and a malformed retry: no result", "audit" not in rows and len(probs) == 1, (rows, probs))
     _, probs, rows = dm.read_plan_rows(rows_run(["build\t000\tb", "audit\t01\ta", "x\t\tc", "y\t1\t"], ["tests", "build", "tests"]))
     check("statuses are made canonical; empty fields and repeated plan names are problems",
           rows == {"build": ("0", "b"), "audit": ("1", "a")} and len(probs) == 3, (rows, probs))

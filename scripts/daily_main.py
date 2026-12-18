@@ -281,21 +281,21 @@ def read_plan_rows(run):
         else:
             plan.append(n)
     rows, twice = {}, set()
-    for l in read_small(run / "checks.tsv"):
-        if not l.strip():
-            continue
+    lines = [l for l in read_small(run / "checks.tsv") if l.strip()]
+    # A name on two lines (well formed or not) has no result.
+    names = collections.Counter(l.split("\t", 1)[0] for l in lines)
+    for l in lines:
         parts = l.split("\t")
+        if names[parts[0]] > 1:
+            if parts[0] not in twice:
+                problems.append(("setup: a check with two results in checks.tsv", l))
+                twice.add(parts[0])
+            continue
         if len(parts) != 3 or not parts[0] or not parts[2].strip() \
                 or not re.fullmatch(r"[0-9]{1,3}|skip", parts[1]):
             problems.append(("setup: a malformed line in checks.tsv", l))
             continue
-        name, st = parts[0], parts[1] if parts[1] == "skip" else str(int(parts[1]))
-        if name in rows or name in twice:
-            problems.append(("setup: a check with two results in checks.tsv", l))
-            rows.pop(name, None)
-            twice.add(name)
-            continue
-        rows[name] = (st, parts[2])
+        rows[parts[0]] = (parts[1] if parts[1] == "skip" else str(int(parts[1])), parts[2])
     return plan, problems, rows
 
 
