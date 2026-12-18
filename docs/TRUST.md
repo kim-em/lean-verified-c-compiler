@@ -908,8 +908,9 @@ are written to be read.
     a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`, checked of
     the memory after the return frees its scopes and shares its
     result's closure: with two live shared objects at one address
-    holding different bytes there none exists and the return has no
-    step; every `MInv` memory has one,
+    holding different defined integer bytes there (`intByte`) none
+    exists and `Step.retOut` cannot fire, though another return rule,
+    such as `Step.retNoreturnUB`, still can; every `MInv` memory has one,
     `snapOK_snapOf`; it holds of every state reachable from startup in
     a program whose units meet `UnitsAt`, `SInvAt.star`), and every outcome of whose call
     operations (every memory `EnvOps` permits after them) satisfies

@@ -37,7 +37,8 @@ divergence.
 
 The premise is stated for any LTS, given a depth of each state (the
 number of frames, internal ones included; where the environment has a
-turn at a depth, the frame there is a pending operation) and
+turn at a positive depth, the frame there is a pending operation; a
+turn at depth 0 has no pending frame, and is a top-level turn) and
 which states are the environment's turns, so that the C semantics and
 the target state it with the same definition. The reading above needs
 two things of the instantiation, which the C one has: the depth counts
@@ -59,11 +60,13 @@ variable {σ ε : Type}
 /-- **Environment progress** of an infinite execution `x`, given the
 `depth` of each state and which states are the environment's turns
 (`turn`): no depth `D` that the execution never drops below from some
-step `i` on (under the stack discipline of the module documentation,
-the frame at `D` stays for ever: a pending operation, if the environment
-has turns there, or an internal call in which the units loop, which
-meets the condition with no turn at `D`) has
-infinitely many turns at exactly `D`. This says both halves of the
+step `i` on has infinitely many turns at exactly `D`. Under the stack
+discipline of the module documentation, for a positive `D` the frame at
+`D` then stays for ever: a pending operation (which may stay suspended
+with no turn at `D` while a callback computes deeper) or an internal
+call; at `D = 0` there is no frame, and the turns there are the
+environment's top-level ones (the repeated top-level calls of
+`int h() { return 7; }` fail the condition at 0). This says both halves of the
 premise (module documentation): infinitely many consecutive turns of one
 operation keep its depth, and so do infinitely many callbacks that each
 return to it. -/

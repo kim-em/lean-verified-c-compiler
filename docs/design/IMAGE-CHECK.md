@@ -302,9 +302,11 @@ clobber, or a basic `asm` with a non-empty template, whether or not the
 code accesses memory; #236, *the first exit*). This holds whether or not a callback is
 admissible at once. It alone does not make a callback that the
 contract admits only later in the same foreign turn start from `Inv`
-(the environment's steps in between may break it); with the next
-premise, which covers those steps, such a callback also starts from
-`Inv`, even while an outer invocation is suspended (an invocation may
+(the environment's steps in between may break it, and an earlier
+callback of the same turn may return in between); with the next
+premise, which covers the environment's steps, and the earlier
+callback's return guarantee (`KeepsInv`), such a callback also starts
+from `Inv` in every outcome of its own operations, even while an outer invocation is suspended (an invocation may
 break `Inv` during its own computation, but restores it at each yield).
 And it needs either a
 proof that `Inv` is determined by a private-state projection that
