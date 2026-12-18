@@ -402,10 +402,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
       rw [hsub] at this; simp only [hv] at this
       simp at this
   | initString =>
-    -- No string step is in the slice (`Typed.initStep`).
-    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_cons_self ..)
-    cases fl <;> simp [Typed.initStep] at this
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>
@@ -529,7 +526,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | retInternal _ hp =>
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | retIndetUB | retOutUB => trivial
+  | retIndetUB | retOutUB | retOutShareUB => trivial
   | retOut => exact typedF_recordEv hs _
   | extRet _ _ _ hp =>
     exact ⟨ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
@@ -543,12 +540,13 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
+  | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS | asmS0 => simp [Progress.SInvAt, Progress.GoodSAt, Typed.stmt] at hsi
   | asmNext | asmEnter => simp [Progress.SInvAt, Progress.GoodCAt] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
-  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

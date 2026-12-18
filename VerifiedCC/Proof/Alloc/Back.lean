@@ -316,24 +316,25 @@ theorem back_retInt (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {v' : Opt
       obtain ⟨ρ, hρ, hag⟩ := resultIn_back hS hs h2
       exact ⟨_, Step.retInt h1 hρ, .run (runRel_resume hs _ _ hrun.same.heap hag) hstk'⟩
 
-theorem back_retOut {v' : Option (Bits × VReg)} {m' : FMem}
+theorem back_retOut {v' : Option (Bits × VReg)} {m' : FMem} {sn : C.Snapshot}
     (hrun : RunRel S a' [] (.ret v') a code term) (hstk : StkRel S stk' stk)
     (h0 : ∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') (h1 : v' = none → a'.fn.sig.ret = none)
-    (h2 : FrameMem a'.sp a'.base m m') :
-    ∃ s1, Step P FL (.run a code term stk m) (some (.retOut (v'.map fun (w, r) => .mk w.n (low w (a'.regs r))))) s1 ∧
+    (h2 : FrameMem a'.sp a'.base m m') (h3 : SnapAt FL stk' a'.outSP m' sn) :
+    ∃ s1, Step P FL (.run a code term stk m) (some (.retOut (v'.map fun (w, r) => .mk w.n (low w (a'.regs r))) sn)) s1 ∧
       SR S (.wait stk' m' a'.outSP a'.heap) s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨v, rfl, rfl⟩ := Term.rename_ret hrun.eterm.symm
   rw [retVal_eq hrun, hrun.same.outSP, hrun.same.heap]
   rw [hrun.same.sp, hrun.same.base] at h2
   rw [hrun.same.sig] at h1
-  exact ⟨_, Step.retOut ((notInternal_rel hstk).mp h0) (fun hv => h1 (by rw [hv]; rfl)) h2, .wait hstk⟩
+  rw [hrun.same.outSP, SnapAt, stkReserved_rel hstk] at h3
+  exact ⟨_, Step.retOut ((notInternal_rel hstk).mp h0) (fun hv => h1 (by rw [hv]; rfl)) h2 h3, .wait hstk⟩
 
-theorem back_retOutMissing {t : Sty} {y : BitVec (width t).n} {m' : FMem}
+theorem back_retOutMissing {t : Sty} {y : BitVec (width t).n} {m' : FMem} {sn : C.Snapshot}
     (hrun : RunRel S a' [] (.ret none) a code term) (hstk : StkRel S stk' stk)
     (h0 : ∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') (h1 : a'.fn.sig.ret = some t)
-    (h2 : FrameMem a'.sp a'.base m m') :
-    ∃ s1, Step P FL (.run a code term stk m) (some (.retOut (some (.mk (width t).n y)))) s1 ∧
+    (h2 : FrameMem a'.sp a'.base m m') (h3 : SnapAt FL stk' a'.outSP m' sn) :
+    ∃ s1, Step P FL (.run a code term stk m) (some (.retOut (some (.mk (width t).n y)) sn)) s1 ∧
       SR S (.wait stk' m' a'.outSP a'.heap) s1 := by
   obtain rfl := code_nil hrun.ecode
   obtain ⟨v, rfl, hv⟩ := Term.rename_ret hrun.eterm.symm
@@ -343,7 +344,8 @@ theorem back_retOutMissing {t : Sty} {y : BitVec (width t).n} {m' : FMem}
     rw [hrun.same.outSP, hrun.same.heap]
     rw [hrun.same.sp, hrun.same.base] at h2
     rw [hrun.same.sig] at h1
-    exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2, .wait hstk⟩
+    rw [hrun.same.outSP, SnapAt, stkReserved_rel hstk] at h3
+    exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2 h3, .wait hstk⟩
 
 theorem back_trap (hrun : RunRel S a' [] .trap a code term) :
     ∃ s1, Step P FL (.run a code term stk m) none s1 ∧ SR S .trapped s1 := by
@@ -375,8 +377,8 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
     | br h1 h2 => exact back_br P FL hS hrun hstk h1 h2
     | brWrong h1 => exact back_brWrong P FL hrun hstk h1
     | retInt h1 h2 => exact back_retInt P FL hS hrun hstk h1 h2
-    | retOut h0 h1 h2 => exact back_retOut P FL hrun hstk h0 h1 h2
-    | retOutMissing h0 h1 h2 => exact back_retOutMissing P FL hrun hstk h0 h1 h2
+    | retOut h0 h1 h2 h3 => exact back_retOut P FL hrun hstk h0 h1 h2 h3
+    | retOutMissing h0 h1 h2 h3 => exact back_retOutMissing P FL hrun hstk h0 h1 h2 h3
     | trap => exact back_trap P FL hrun
   | wait hstk =>
     cases hst with

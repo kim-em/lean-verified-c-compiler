@@ -139,10 +139,21 @@ end
 theorem zeroL_jf {base : Expr .ptr} {es : Nat} {k n cs n'} (h : ZeroL base es k n cs n') : JFree cs := by
   cases h <;> rfl
 
+theorem strSt_jf {s : SlotId} {off bs n cs n'} (h : StrSt s off bs n cs n') : JFree cs := by
+  induction h with
+  | nil => exact .nil
+  | cons _ _ ho _ ih => exact ((offR_jf ho).append (.instr _)).append ih
+
+theorem strFill_jf {s : SlotId} {o w count N n cs n'} (h : StrFill s o w count N n cs n') : JFree cs := by
+  cases h with
+  | none => exact .nil
+  | some _ ho hz => exact (offR_jf ho).append (zeroL_jf hz)
+
 theorem lowI_jf {fl : Bool} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i n st n') : st.jumpFree = true := by
   cases h with
   | store _ _ _ hl ho => exact (((lowR_jf hl).append (offR_jf ho)).append (.instr _)).seqJF
   | zero _ _ ho hz => exact ((offR_jf ho).append (zeroL_jf hz)).seqJF
+  | string _ _ hs hf => exact ((strSt_jf hs).append (strFill_jf hf)).seqJF
 
 theorem lowIs_jf {fl : Bool} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') : JFree sts := by
   induction h with

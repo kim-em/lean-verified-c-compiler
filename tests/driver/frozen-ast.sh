@@ -520,6 +520,11 @@ gate 'r["config"]["codegen"]["optLevel"]="O4"' g26.json "$gs" "a frozen record w
 gate 'del r["config"]["codegen"]["dataSections"]' g27.json "$gs" "a frozen record with no dataSections"
 gate 'r["config"]["codegen"]["dataSections"]="yes"' g28.json "$gs" "a frozen record with a dataSections that is not a Boolean"
 gate 'r["config"]["codegen"]["functionSections"]="yes"' g29.json "$gs" "a frozen record with a functionSections that is not a Boolean"
+# The PIC level: 0, a frozen compile having no PIC setting (at PIE level
+# 0, where a nonzero PIC level is otherwise well formed).
+gate 'r["config"]["codegen"]["pie"]=0; r["config"]["codegen"]["pic"]=2' g30.json "PIC level is not 0, the only one a frozen unit" "a frozen record with PIC level 2"
+gate 'del r["config"]["codegen"]["pic"]' g31.json "no member 'config.codegen.pic'" "a frozen record without its PIC level"
+[ "$(member a.o.vcc.json config.codegen.pic)" = 0 ] && pass "record: a frozen record's PIC level is 0" || fail "record: frozen PIC level"
 # The digest's length and its characters, each alone.
 gate 'r["producer"]["executableSha256"]="a"*63' g15.json "version and a digest" "an executable digest of 63 hexadecimal digits"
 gate 'r["producer"]["executableSha256"]="A"*64' g16.json "version and a digest" "an executable digest of 64 uppercase digits"

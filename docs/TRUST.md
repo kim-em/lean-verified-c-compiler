@@ -68,16 +68,15 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof pie p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p)`:
-  the profile it is given, and the code model of the PIE level it is
-  given (`CUnit.codeModelOf`), reach the `Opts` of the statements (the
-  pin fixes the application of `codeModelOf`, not its level-to-model
-  mapping, which `tests/lean/DriverTests.lean` checks); that
-  the driver gives the profile and the level its flags, its `-std=` or a
-  record select (`Codegen.profile`, `Options.withStd`, `Options.pieLevel`,
-  a record's dialect and level) is outside
-  this check), with the standard axioms only,
+  (`compileProgram path tag prof cm p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm } p)`:
+  the profile and the code model it is given reach the `Opts` of the
+  statements; that the driver gives the profile its flags, its `-std=`
+  or a record select (`Codegen.profile`, `Options.withStd`, a record's
+  dialect), and the code model of the PIE and PIC levels they select
+  (`CUnit.codeModelOf` of `Options.pieLevel` and `Options.picLevel`, or
+  of a record's levels, a mapping `tests/lean/DriverTests.lean`
+  checks), is outside this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -626,7 +625,23 @@ with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` (`res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
-depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
+depth (`initStep_of`). A string step (`InitStep.string path units
+count`, an array initialised from a literal, PR #226) widens the
+predicates under `NoStuckStatement`, `TotalIntakeStatement` and
+`TotalWTStatement` (`InSlice`, `Typed.initStep`; their golden files in
+`tests/statement-deps` were regenerated). Three parts, separately.
+The frontend elaborates the literal and the destination type: it
+chooses `units` (the literal's code units with its terminating null
+last, C17 6.4.5p6, or fewer under its permissive truncation of an
+overlong literal) and `count` (`char s[2] = "ab"` gives `units = [97,
+98, 0]`, `count = 2`, no null copied); for its check of the literal's
+prefix against the element type see `LeanCFrontend.Elab.stringInitFor?`.
+The AST carries no prefix, so that the prefix suits the element type
+(6.7.9p14, p15) is an obligation of the elaboration,
+relating the C source to the AST the theorems are about. For the judgement's check on the AST see
+`StringStepOK`; for what the slice adds see `Slice.strArrOk` and
+`Slice.compInitStep`; for the rule see `C.Step.initString`; for the
+facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`. `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),
@@ -974,9 +989,22 @@ its boundary assumes of the other code in the process:
   parameter; a return or an `asm` block's end carrying one is impossible,
   and `AccsMatch.vol` matches no volatile event of an `unread` value
   (mutant `c1-accs-unread`).
-  `Event.forbidden` is never produced by a C step. Both are C-side
-  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
-  trusted text.
+  `Event.forbidden` is never produced by a C step. `AbiVal.unread`,
+  `Event.callInUncovered` and `Event.forbidden` are C-side vocabulary
+  for the trusted `Abi.EvMatch` relation (`AccsMatch` for a machine
+  memory event, an instruction's accesses; `AbiMatch` for every other
+  machine event), so they are trusted text. The
+  relation has cases for all three since PR C2a: `ArgsInAt` matches an
+  `unread` argument exactly to a stack slot that is not readable (a
+  slot is readable when every value byte, not counting the slot's
+  padding, is mapped and inside the free stack), the
+  `callInUncovered` case a machine call in at the same address with the
+  same operations, and `AccsMatch.forbidden` an unmatched access that
+  touches a range of `Ctx.volRanges` (the static volatile ranges
+  `Open.volRangesOf` selects: those of objects our units define, or
+  declare and use),
+  ending its block. The statements use
+  the relation from PR C2c on.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
@@ -1017,7 +1045,19 @@ its boundary assumes of the other code in the process:
   units' exported state, or writing output, for ever after the last
   return) has those operations in no trace, so the theorems say nothing
   about them; the behaviour they relate ends at that return
-  (docs/C-SEMANTICS.md, *Restrictions*, 10).
+  (docs/C-SEMANTICS.md, *Restrictions*, 10). The memory those reads
+  start from is constrained, though: the return carries the data memory
+  at the return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), and
+  a return the source witness actually matches (one before the source's
+  trace is cut off, by undefined behaviour or by an environment
+  violation) has a source return whose snapshot
+  satisfies `C.Mem.SnapOK`: every byte of a live shared object is
+  mapped, even one with no value in the source, and agrees with the
+  source's byte wherever `intByte` defines one (#36's snapshot part,
+  decision 61:a). That fixes
+  the bytes at the boundary; later environment activity is in a trace
+  only as the operations of a later event that carries them, and
+  top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`; the closed C semantics boots that form and `int
@@ -1210,6 +1250,22 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Objects that cannot all be placed below the bound** (issue #309,
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
+  `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
+  `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
+  `EnvBadOps.allocBad` and `ArgsMem.mk` (and the proved lemma
+  `Proof.CStep.alloc_consistent`). The trust is that these rules are the
+  model's, not C17's: C17
+  sets no limit on the number of objects (5.2.4.1 gives minimum
+  capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
+  `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
+  the rules of restriction 1, see `SemTestsRestriction1.table` (issue
+  #313; the legacy per-placement rules, #375). For the target's
+  addresses, see `Bridge.MemInv.placement` and `MemInv.keepsBound`. The
+  statement text of `Correctness.lean` is unchanged (its dependency fingerprints
+  change). Proof-level interfaces, such as the bridge's placement
+  witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the
@@ -1334,6 +1390,98 @@ its boundary assumes of the other code in the process:
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.
+
+### What the concurrent target model assumes of `libatomic` (milestone 10, planned)
+
+docs/design/CONCURRENCY.md, 5.2, specifies these; they bind once the
+concurrency PRs land.
+- **Each `libatomic` helper call is one atomic step for its
+  C-observable effects**, whether the call is direct or through an
+  environment-supplied pointer under the generic foreign-call contract
+  (the premise is about the helper, not the call form): its applicable
+  effects take effect together (for an object-access helper, its access
+  to the atomic object and its copies to and from the caller's buffers,
+  `*val`, `*ret`, `*out`, `*expected`, `*desired`; for a fence, its
+  fence; for a lock-free query, its answer), in one environment
+  step of the calling thread, while the call is pending, for a call that crosses the unit boundary (a helper called within foreign code is that component's contract's effect), keeping the
+  store order below and the buffering it permits. The helpers'
+  instruction sequences (their half-word copies, retry loops and
+  internal samples) are not modelled. **A process-wide termination by
+  another thread (`_Exit`, `abort`, a trap, or the final `exit` that
+  stops every thread) inside a helper call, cutting its grouped effects, is outside
+  the model.** The store orders the
+  design relies on are stated with it, one per helper: the 1-, 2-,
+  4- and 8-byte store, exchange, RMW and compare-exchange are locked
+  whatever the order; the generic exact-width exchange writes `*ret`
+  after its locked operation, whatever the C order; a failed generic or
+  sized compare-exchange reads `*expected` before its locked comparison
+  and writes it back after, so the write-back can still be buffered at
+  return. For a named call, intake and dispatch refuse a statically
+  misaligned or wrongly sized operand, and an operand found misaligned
+  at execution goes `wrong` at a check at the call's entry (1.4, N5, 6.3.2.3p5 and p7, 6.5.3.2p4)
+  before any helper effect or buffer access, so the premise covers only helper effects
+  that execute after that check; a call through an
+  environment-supplied pointer has no recorded site for that check, and
+  the same width and alignment are an execution premise of it. Both
+  conditions are on the atomic object, at the width the helper accesses
+  (one byte for `__atomic_test_and_set_N`), not the caller's buffers, whose
+  copies are ordinary accesses under their own requirements, and on
+  object-access helpers only: a lock-free query (whose
+  argument may be null, 7.17.5.1p3, footnote 260) and a fence access no object and
+  take only the one-step premise, in either call form.
+- **Single-copy atomicity and fast strings are abstracted**
+  (CONCURRENCY.md 5.4, D7): the model performs every access, and every
+  store of a fast-string instruction, once and indivisibly. Of SDM
+  11.1.1's guarantees the model uses only those for naturally aligned
+  accesses of up to 8 bytes, unaligned 16-, 32- and 64-bit ones within a cache line and
+  locked instructions (not the AVX 16-byte moves), and SDM
+  11.2.4.1 lets a fast-string store be repeated or reordered within the
+  instruction. The difference is observable only to a concurrent
+  conflicting access, which is a source race charged by the two
+  accesses' origins (3.3), so the theorem's guarantee does not depend on
+  it.
+- **Named entry points bind to the pinned runtime**: every direct call
+  that gets a named entry point's contract (the sized helpers, the
+  lock-free query, the flag functions and the fences) resolves, in the
+  linked image, to that entry point's definition in the pinned
+  `libatomic` below. For the four generic helpers' generated calls only the address is
+  checked (Part B's `HelperRefsOK`, behind #228: site and relocation against the recorded
+  binding); that the recorded address is the pinned runtime's definition is this premise. A call through an environment-supplied
+  pointer keeps the generic foreign-call contract.
+- **An unmapping finds no other thread's pending store to the page**
+  (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
+  target model uses): when the pinned allocator or the kernel removes a
+  page's mapping, no live allocation or reservation remains on it and
+  no other thread's store buffer holds a store to it,
+  the allocator's silent writes after a `free` included. The source
+  sees no such store, so it has no verdict to give. The unmapping call
+  also drains the unmapping thread's whole store buffer, not only its
+  stores to the page (CONCURRENCY.md 5.2).
+- **A mapped page has the image's permissions while it stays mapped**, on every byte a modelled access reaches (a page's other bytes, alignment padding or `.eh_frame` past a `.rodata` hull, may differ), one present at startup included, which no foreign component reprotects (`mprotect` to `PROT_READ` or `PROT_NONE`)
+  (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
+  a page a foreign component maps later and exposes to compiled code
+  (a `PROT_READ` buffer passed to a callback) is writable exactly where
+  the image's permissions say; and no two virtual bytes the model sees alias the same writable storage (a page mapped twice with `MAP_SHARED` is outside the model: TSO drains a store to one virtual address; CONCURRENCY.md 5.2, 5.5).
+- **The pinned runtime**: `libatomic.so.1.2.0` from the package
+  `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
+  `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
+  checked by the hardware tests before they run. On the AMD host the
+  guaranteed atomic operations and locked-operation atomicity of SDM
+  11.1.1–11.1.2 and the x86-TSO properties of SDM 11.2.2–11.2.4 that
+  5.2 and 5.4 rely on are a
+  hardware premise too.
+- **Not a `libatomic` premise: the lock-free-query fold.** When the
+  frontend folds `__atomic_is_lock_free` or `atomic_is_lock_free` to a
+  constant, it does not evaluate the argument (CONCURRENCY.md 1.2.15)
+  and no helper call occurs; a query that does not fold is an emitted
+  helper call under the named query contract and the named-entry-point
+  binding premise above. The driver's pre-fold gate admits only a null
+  pointer constant or `&` of an identifier naming a static or automatic
+  object as the pointer argument (CONCURRENCY.md 1.2.15, 1.4), whose
+  evaluation reads, writes and commits nothing and is never undefined,
+  and refuses a size or null-pointer argument whose constant fold
+  overflows (1.4), so the fold erases nothing observable.
+
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 
@@ -2279,11 +2427,14 @@ These come with later milestones (PLAN.md, *The correctness theorems*).
 None of them is used by `spike_correct`:
 
 - the frontend's elaboration and the external preprocessor;
-  of a static initialiser, the theorems are about its flattened items
-  (`GlobalInit.flat`, which the lowering, emission and the C semantics'
-  startup memory all read); that they agree with its typed form
-  (`GlobalInit.typed`, which only the slice check reads) is the
-  frontend's obligation;
+  of a static initialiser, the flattened items (`GlobalInit.flat`)
+  supply the startup bytes (the lowering, emission and the C semantics'
+  startup memory read them); its typed form (`GlobalInit.typed`) is
+  read by the slice check and by the frontend's checker, whose `WellTyped`
+  requires the two to agree (`InitAgrees`, checked); for the semantics'
+  startup check see `C.InitExprsOK` (in `C.StartupOK`);
+  that they are faithful to the source is the elaboration's
+  obligation;
 - the asm library's printer;
 - the linker, the C library and the startup objects (including the
   driver's startup code for freestanding links, `Driver.startupAsm`);

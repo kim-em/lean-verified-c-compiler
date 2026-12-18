@@ -136,8 +136,8 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
         | .internal c dst rest term' :: stk' =>
           obtain ⟨temps, ht⟩ := Option.isSome_iff_exists.1 (h3 c dst rest term' stk' rfl)
           exact ⟨_, _, .retInternal h1 h2 (frameMem_refl _ _ _) ht⟩
-        | [] => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _)⟩
-        | .pending .. :: _ => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _)⟩
+        | [] => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _) (fun _ _ _ => rfl)⟩
+        | .pending .. :: _ => exact ⟨_, _, .retOut (fun _ _ _ _ _ h => by cases h) h1 h2 (frameMem_refl _ _ _) (fun _ _ _ => rfl)⟩
       · by_cases hm : ∃ t x, v = none ∧ a.fn.sig.ret = some t ∧ ∀ c dst rest term stk',
             stk = .internal c dst rest term :: stk' → (setDst c.temps dst (some ⟨t, x⟩)).isSome
         · obtain ⟨t, x, rfl, h1, h3⟩ := hm
@@ -145,9 +145,9 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
           | .internal c dst rest term' :: stk' =>
             obtain ⟨temps, ht⟩ := Option.isSome_iff_exists.1 (h3 c dst rest term' stk' rfl)
             exact ⟨_, _, .retInternalMissing h1 (frameMem_refl _ _ _) ht⟩
-          | [] => exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
+          | [] => exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _) (fun _ _ _ => rfl)⟩
           | .pending .. :: _ =>
-            exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _)⟩
+            exact ⟨_, _, .retOutMissing (x := x) (fun _ _ _ _ _ h => by cases h) h1 (frameMem_refl _ _ _) (fun _ _ _ => rfl)⟩
         · exact ⟨_, _, .retWrong hr hm⟩
     | .trap => exact ⟨_, _, .trap⟩
 

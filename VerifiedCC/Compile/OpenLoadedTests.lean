@@ -233,7 +233,7 @@ the environment calls `f` (at `0x401000`) with `5`; `f` returns `7`
 the environment then has control with nothing pending, a final state. -/
 theorem id_call_return :
     ∃ t, Star (Open.lts OI) (Open.init idState)
-      [.callIn 0x401000 [Open.abiOf 32 5] [], .retOut (some (Open.abiOf 32 7))] t ∧ (Open.lts OI).final t := by
+      [.callIn 0x401000 [Open.abiOf 32 5] [], .retOut (some (Open.abiOf 32 7)) (X64.byte s2.data.dmem)] t ∧ (Open.lts OI).final t := by
   have h1 : Open.Step OI (Open.init idState) (some (.callIn 0x401000 [Open.abiOf 32 5] []))
       (.run s1 [.env sv1 0 (some (.int 32))] []) :=
     Open.Step.callIn (e := ⟨"f", "f", ⟨[.int 32], some (.int 32)⟩⟩) (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
@@ -246,7 +246,7 @@ theorem id_call_return :
       · rw [oi_ext] at h; cases h
       · cases h; revert hpc; decide
     · exact id_fetch
-  have h3 : Open.Step OI (.run s2 [.env sv1 0 (some (.int 32))] []) (some (.retOut (some (Open.abiOf 32 7))))
+  have h3 : Open.Step OI (.run s2 [.env sv1 0 (some (.int 32))] []) (some (.retOut (some (Open.abiOf 32 7)) (X64.byte s2.data.dmem)))
       (.wait s2 [] []) :=
     Open.Step.retOut (by decide) (by unfold Saved.Holds; decide) rfl
   have hs := Star.step (L := Open.lts OI) h1 (Star.step (L := Open.lts OI) h2
@@ -508,7 +508,7 @@ address, which is the return of `f` to the environment. -/
 theorem tc_call_out :
     ∃ t, Star (Open.lts TI) (Open.init idState)
       [.callIn 0x401000 [Open.abiOf 32 5] [], .extCall "g" [Open.abiOf 32 5],
-        .extRet (some (Open.abiOf 32 9)) [], .retOut (some (Open.abiOf 32 9))] t ∧ (Open.lts TI).final t := by
+        .extRet (some (Open.abiOf 32 9)) [], .retOut (some (Open.abiOf 32 9)) (X64.byte d3.dmem)] t ∧ (Open.lts TI).final t := by
   have hnil : ∀ (b : Nat) (m : DataMem), Open.EnvMem TI b m [] [] m [] := fun _ m =>
     ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
   have h1 : Open.Step TI (Open.init idState) (some (.callIn 0x401000 [Open.abiOf 32 5] []))
@@ -531,7 +531,7 @@ theorem tc_call_out :
   have h4 : Open.Step TI (.wait t2 [.ext "g" (Saved.of d1.regs) 0 (some (.int 32)), .env sv1 0 (some (.int 32))] [])
       (some (.extRet (some (Open.abiOf 32 9)) [])) (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some (.int 32))] []) :=
     Open.Step.extRet (d' := d3) (hnil _ _) rfl (by unfold Saved.Holds; decide) (by decide) rfl
-  have h5 : Open.Step TI (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some (.int 32))] []) (some (.retOut (some (Open.abiOf 32 9))))
+  have h5 : Open.Step TI (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some (.int 32))] []) (some (.retOut (some (Open.abiOf 32 9)) (X64.byte d3.dmem)))
       (.wait ⟨d3, Int64.ofBitVec 0⟩ [] []) :=
     Open.Step.retOut (by decide) (by unfold Saved.Holds; decide) rfl
   refine ⟨_, Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2 (Star.step (L := Open.lts TI) h3

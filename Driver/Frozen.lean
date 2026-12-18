@@ -236,11 +236,11 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- The profile of the manifest's edition (as `CUnit.compileCSrc` takes
   -- the edition of `-std=`).
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
-  let obj ← CUnit.compileProgram what tag prof s.pie unit
+  let obj ← CUnit.compileProgram what tag prof (CUnit.codeModelOf s.pie 0) unit
   let asm := obj.asm.print
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
-           opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie },
+           opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0 },
            note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, ns, root, path } }
 
 end Driver.Frozen

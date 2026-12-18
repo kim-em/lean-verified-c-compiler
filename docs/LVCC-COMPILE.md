@@ -92,7 +92,7 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   flag table (docs/DRIVER.md, *The profile*). On Linux the record needs
   `/proc` (for the executable's digest); without it the invocation is
   refused before the compile. The supported preprocessing options
-  (`-D`, `-U`, `-I`, `-include`, `-std=`, the PIE level) can change the
+  (`-D`, `-U`, `-I`, `-include`, `-std=`, the PIE and PIC levels) can change the
   unit, and so the theorems' input: `-DWORD_MUL=7` and `-DWORD_MUL=8`
   give different units, each in its own record.
 
@@ -139,26 +139,28 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 
 | Member | Contents |
 |---|---|
-| `format`, `version` | `"vcc-ast-record"`, `2` (version 1's profile had no `std`). A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `2`, `2.0` and `20e-1` are the same `version`. |
+| `format`, `version` | `"vcc-ast-record"`, `2` (version 1's profile had no `std`). Until records are kept across lean-cc versions (greenfield development), the version is not a compatibility discriminator: two lean-cc builds that both write version 2 can require different members, and the check refuses any version but this lean-cc's. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `source.pic`, `config.codegen.pie`, `config.codegen.pic`) are compared by value: `2`, `2.0` and `20e-1` are the same `version`. This lean-cc's version 2 requires the PIC fields (`config.codegen.pic`, `source.pic`), which an earlier version-2 writer did not write: a record without them is refused (this project keeps no compatibility path for its own earlier records). |
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (`lean-cc --compile-frozen`, *Frozen units*); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`; lean-cc must be run directly (docs/DRIVER.md, the paragraph before *The threat model*); the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`LeanCFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program before the intake (for `c-source`, the program the frontend elaborated; for `frozen-ast`, the program the `--ast=` input decodes to, which the writer does not otherwise tie to the pinned elaboration: *Frozen units*), and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). Both producers write a record only when the program, and the post-intake unit, are exactly what their encodings decode to, compared structurally (`Frozen.roundTrip`, the derived `BEq` of `Ast.Program`): a program with a type-table entry of more than 4096 nodes as a tree, for which that comparison can take time exponential in the size of the shared type graph, gets no record: `-c` fails after writing the object, and a frozen compile fails before writing anything; either way an earlier record at the destination is kept (docs/DRIVER.md says what to do then, for each producer). A program the encoding cannot represent (an enumeration whose compatible type is a bit-field's, whose width the encoding drops, #480) is refused where the writer is given it in memory: by the library entry `Frozen.compile` and by the source writer (`AstRecord.toJson`); the pinned frontend gives one only for C23's fixed underlying type, which `-c` refuses before the writer, and the frozen command line compiles the program its `--ast=` input decodes to, the width already lost. |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as does an ordinary quoted header with `#pragma GCC system_header`, whose presumed file stays out of the list; the list is of files, not of tokens, which the intake's `Slice.prune` takes. For `frozen-ast`: `kind` `"pinned-record"`, with `manifest`, the canonical text of the pinned environment's manifest (`Manifest.toJson.render`, whose SHA-256 is the pinned record's `manifest`), and `record`, the canonical text of the pinned record of the elaboration (`Pinned.Record.render`), from which the classification is computed (*Frozen units*). `"origins"` (per-definition origins, lean-c-frontend#200) is reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. For `c-source`, `unit = Slice.prune (· ∈ systemFiles) ast`; for `frozen-ast`, `unit` is the frozen intake of `ast` (*Frozen units*). |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). `profile`: the unit's `C.Profile`, field by field, its edition `std` (`"c99"` or `"c17"`) among them: for `c-source` the edition of the dialect, for `frozen-ast` that of the manifest's dialect (`Frozen.editionOf`). `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level; for `c-source`, it also seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0, and ordinary preprocessing, `-U__PIE__` say, can change them afterwards; a unit that tests them can elaborate to another AST, which `ast` and `unit` hold; for `frozen-ast` it selects the code model only, and is recorded in the note: the record holds the manifest's macro options and the canonical encoding of the AST supplied, which no frozen setting changes), `visibility` (both writers write `"default"`: `-c` refuses another `-fvisibility=` with C input, #245, and a frozen compile has no visibility setting; the check of a `c-source` record accepts any of `"default"`, `"hidden"`, `"internal"` and `"protected"` as an informational value, and that of a `frozen-ast` record only `"default"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). `profile`: the unit's `C.Profile`, field by field, its edition `std` (`"c99"` or `"c17"`) among them: for `c-source` the edition of the dialect, for `frozen-ast` that of the manifest's dialect (`Frozen.editionOf`). `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` and `pic` (the PIE and PIC levels; for `c-source`, they seed the GNU macros jointly: a PIE level above 0 defines all four of `__PIE__`, `__pie__`, `__PIC__` and `__pic__` as that level; else a PIC level above 0, from a last `-fpic` (1) or `-fPIC` (2), defines `__PIC__` and `__pic__` alone as it; with both 0 none is defined; a nonzero `pic` has `pie` 0; ordinary preprocessing, `-U__PIE__` say, can change the macros afterwards; a unit that tests them can elaborate to another AST, which `ast` and `unit` hold; for `frozen-ast`, `pic` is always 0, a frozen compile having no PIC setting, and `pie` selects the code model only, and is recorded in the note: the record holds the manifest's macro options and the canonical encoding of the AST supplied, which no frozen setting changes), `visibility` (both writers write `"default"`: `-c` refuses another `-fvisibility=` with C input, #245, and a frozen compile has no visibility setting; the check of a `c-source` record accepts any of `"default"`, `"hidden"`, `"internal"` and `"protected"` as an informational value, and that of a `frozen-ast` record only `"default"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` and `pic` (`CUnit.codeModelOf`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, which adds a local alias for each external function the unit defines and points the unit's own direct calls at it, so that its assembly differs from `nonPic`'s when the unit defines an external function (a unit that defines no external function prints the same: one of declarations, internal functions or data definitions alone, say), else `nonPic`, which emits the same code as `pie`); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
 | `frozen` | `frozen-ast` only, in place of `source`: `noteFormat` `"vcc-unit-frozen-1"` (the object's frozen unit record), `manifest` (the manifest's digest) and `main` (the logical primary file, `Pinned.Record.main`). |
-| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
+| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `pic`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
 <config.unitTag.tag>, profile: <config.profile>, codeModel: <the code
-model of config.codegen.pie>}}`, the theorems' own
+model of config.codegen.pie and config.codegen.pic>}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
-record holds the PIE level itself (`config.codegen.pie`); the identity
-holds only its code model, so the `-fpie` and `-fPIE` records of one
-unit document, tag and profile have one identity. The
+record holds the PIE and PIC levels themselves (`config.codegen.pie`,
+`config.codegen.pic`); the identity holds only the code model they
+select (`CUnit.codeModelOf`), so the `-fpie` and `-fPIE` records of one
+unit document, tag and profile have one identity, as do its `-fpic` and
+`-fPIC` records (`"pic"`). The
 profile is rendered in its canonical form whatever the order of the
 record's members: today one profile per edition,
 `{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17"}`
@@ -173,21 +175,21 @@ represents lossily (an enumeration whose compatible type is a
 bit-field's) would have the identity of another. Equivalently, a
 consumer can decode the record's `unit.document` and compare it with its
 own program structurally. For example, a unit tagged `t`
-at PIE level 0 whose document is `D` has the identity
+at PIE and PIC levels 0 whose document is `D` has the identity
 `{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined","std":"c17"},"codeModel":"nonPic"}}`
 (with `D` escaped as a JSON string), and the same unit compiled under
 `-std=c99` has `"std":"c99"` in its place.
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
 check replays the pruning of (check 5), what the tag is derived from, the
-PIE level beyond its code model, the other `codegen` settings, how the record was produced (`producer`,
+PIE and PIC levels beyond their code model (PIC levels 1 and 2 contribute the same code model, `pic`), the other `codegen` settings, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. Equal
 encodings are equal programs because both producers record a unit only
 when its encoding decodes to the unit itself, compared structurally (the
 `ast` row; #480): the encoding does not represent every program exactly. A link's
-identity is the ordered list of its units' identities. The version covers
-the record's members, not the identity's rendering: identities are
+identity is the ordered list of its units' identities. The version names
+the record's members as this lean-cc writes them (see `format`, `version`), not the identity's rendering: identities are
 compared as one lean-cc computes them, not persisted across lean-cc
 versions.
 
@@ -265,9 +267,11 @@ naming the first check that failed (`AstRecord.checkWith`):
    part
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
-   the code model of `config.codegen.pie` (`CUnit.compileProgram`, the
-   driver's compile function, with `CUnit.codeModelOf`; a
-   `config.codegen.pie` other than 0, 1 or 2 is refused here)
+   the code model of `config.codegen.pie` and `config.codegen.pic`
+   (`CUnit.compileProgram`, the driver's compile function, given
+   `CUnit.codeModelOf` of the two; each must be an integer from 0
+   through 2, and a nonzero PIC level needs PIE level 0, else the record
+   is refused here, before its assembly is compared)
    prints
    assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one
@@ -275,7 +279,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    (`fnv1a64`) is that of the replayed assembly, and its provenance is
    the record's: the source path, `canonical` (also
    `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
-   (also `config.codegen.pie`), the preprocessor arguments and the
+   (also `config.codegen.pie`) and the PIC level (also
+   `config.codegen.pic`; `source.pie` and `source.pic` are each compared
+   with the note's), the preprocessor arguments and the
    include-path variables; and `config.profile`'s `std` is the edition
    that dialect selects (`editionOf`). The tag is the one lean-cc derives from the
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
@@ -317,7 +323,7 @@ What this does and does not establish:
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
   (`config.unitTag.tag`, `config.profile`, and the code model of
-  `config.codegen.pie`). Check 8 alone shows only
+  `config.codegen.pie` and `config.codegen.pic`). Check 8 alone shows only
   that its elaborated AST equals the record's `ast.document`. The check
   recomputes the relations it can (the pruning, the compilation, the
   object); it does not authenticate that lean-cc elaborated that AST,
@@ -536,8 +542,10 @@ as above (the AST given, last):
    is `Frozen.tagOf` of the three; `config.profile` is
    `C.Profile.ofStd` of the edition of the manifest's dialect
    (`Frozen.editionOf`: a C23 manifest has none, and is refused by the
-   compile too); `config.codegen.pie` is a PIE level
-   (as in check 6 above) and `visibility` is `"default"`; and compiling
+   compile too); `config.codegen.pie` and `config.codegen.pic` are
+   levels as in check 6 above, `config.codegen.pic` is 0 (a frozen
+   compile has no PIC setting, so its code model is the PIE level's), and
+   `visibility` is `"default"`; and compiling
    the unit as above prints assembly whose digest is `object.asmSha256`;
 7. the object carries exactly one unit record note, a frozen one, whose
    tag, assembly hash, PIE level, namespace, root and path are the
@@ -560,10 +568,10 @@ domain*). What follows is how a record's unit enters them.
 returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
 checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
 theorems are about*). The pair the statements quantify over is
-`((⟨tag, prof, CUnit.codeModelOf pie⟩ : Opts), q)`, where `q` is
+`((⟨tag, prof, CUnit.codeModelOf pie pic⟩ : Opts), q)`, where `q` is
 the AST that `unit.document` encodes, `tag` is `config.unitTag.tag`,
 `prof` is the profile `config.profile` names (`C.Profile.ofStd` of its
-`std`) and `pie` is `config.codegen.pie`.
+`std`), `pie` is `config.codegen.pie` and `pic` is `config.codegen.pic`.
 
 ### The guarantees
 
