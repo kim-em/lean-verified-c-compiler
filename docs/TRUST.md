@@ -1464,6 +1464,7 @@ concurrency PRs land.
   `*val`, `*ret`, `*out`, `*expected`, `*desired`; for a fence, its
   fence; for a lock-free query, its answer), in one environment
   step of the calling thread, while the call is pending, for a call that crosses the unit boundary (a helper called within foreign code is that component's contract's effect), keeping the
+  origins CONCURRENCY.md 6.2 assigns (under the generic contract, the access to the atomic object has origin `env` and the copies to and from the caller's buffers origin `prog`, so a race between two such calls' object accesses is `envWrong`), and keeping the
   store order below and the buffering it permits. The helpers'
   instruction sequences (their half-word copies, retry loops and
   internal samples) are not modelled. **A process-wide termination by

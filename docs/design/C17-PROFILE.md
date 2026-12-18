@@ -1258,10 +1258,11 @@ byte, member and union views through converted pointers
 - planned (milestone 10, #149): the model keeps the pinned glibc's `errno` accesses in the
   allocator calls, which 7.22.3p2 leaves out of race determination, so a race
   on a published `errno` slot with one is `wrong` (CONCURRENCY.md 2.2); blocking, on #428.
-- planned (milestone 10, #149): a race of a `call_once` initialiser rerun after the
-  runtime's reset, or of a TSS destructor invocation past C17's budget, with a
-  peer's access is `wrong` (CONCURRENCY.md 1.2.29, 1.2.30); blocking, on the
-  follow-up that CONCURRENCY.md 12 lists (#477).
+- planned (milestone 10, #149): a `wrong` verdict reached only through one of the
+  profile's runtime departures (a `call_once` rerun after the runtime's reset, TSS
+  destructor invocations past C17's budget or skipped by a truncated pass, `tss_create`'s unwritten `*key`, the null-key clear, the result
+  departures; CONCURRENCY.md 1.2.29 to 1.2.36); blocking, on the follow-up that
+  CONCURRENCY.md 12 lists (#477).
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in
