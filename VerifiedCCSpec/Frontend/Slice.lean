@@ -1177,12 +1177,15 @@ pointer type of a stricter alignment (`Ty.size`, which is the alignment
 of a scalar of the slice; a structure or union, or `void`, counts as 1,
 so a structure or union destination is never stricter, and a structure
 or union source ties with any one-byte destination: `(char *)sp` and
-`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
-pointer to `T` not aligned for `T` (from a foreign caller) converted to
-`unsigned char *` and back would be undefined at the conversion back,
-where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known
-imprecisions*). A conversion from `void *` checks no alignment
-(`fromVoidPtr`). -/
+`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the
+destination's alignment at the value, which the intake cannot show, so
+the check refuses whatever the value: for a pointer to `T` aligned for
+`T`, whose round trip through `unsigned char *` C17 6.3.2.3p7 defines, a
+conservative refusal (issue #361); for one not aligned for `T` (from a
+foreign caller) the conversion back is undefined in C17 (6.3.2.3p7) as
+in the model (docs/C-SEMANTICS.md, `c17-4`, *Known imprecisions*). A
+conversion from `void *` checks no alignment (`fromVoidPtr`; more
+defined than C17 for a misaligned value, `c17-4`). -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>

@@ -605,8 +605,9 @@ union's its table entry's, an enumerated type's its compatible type's,
 and at least the alignment the frontend keeps on the pointee type
 (`Quals.align`). The natural layout falls back to 1 for the types
 without one here (for example `void`, a function type, an incomplete
-structure or union, an incomplete GNU enumerated type, an `_Atomic` of
-one of these) before the maximum with `Quals.align`. The result is the
+structure or union, an incomplete GNU enumerated type, an `_Atomic`
+incomplete structure or union, recorded at alignment 0) before the
+maximum with `Quals.align`. The result is the
 requirement of the checked branch of `Conv.ptrToPtr`. -/
 def ptrAlign (T : Target) (P : Program) (q : QualType) : Nat :=
   max q.quals.align (rowAlign T P q.ty)
@@ -672,9 +673,11 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
   placement (`Mem.Aligned`, as for an access; docs/C-SEMANTICS.md,
   *Alignment*). A conversion from `void *` is not checked: its value may
   be a pointer to the destination type converted to `void *`, which
-  converts back to a pointer equal to it (6.3.2.3p1), aligned or not (an
-  `int *` from the integer 1, 6.3.2.3p5); an access through the result
-  is still checked. Nor is a conversion that only adds qualifiers
+  converts back to a pointer equal to it (6.3.2.3p1); the model gives the
+  equal pointer aligned or not (an `int *` from the integer 1, 6.3.2.3p5),
+  more defined than C17, where the misaligned result is undefined
+  (6.3.2.3p7; docs/C-SEMANTICS.md `c17-4`); an access through the
+  result is still checked. Nor is a conversion that only adds qualifiers
   (`addsQuals`): 6.3.2.3p2 defines it, and its result compares equal to
   the original. -/
   | ptrToPtr {src dst q p} : dst = .pointer q →

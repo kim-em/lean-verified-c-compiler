@@ -323,8 +323,10 @@ theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ b
 
 def voidQT : QualType := .mk .void {} none
 
-/-- The conversion back from `void *` is defined, though the pointer is
-not aligned for `int` (C11 6.3.2.3p1). -/
+/-- The conversion back from `void *` steps in the model, though the
+pointer is not aligned for `int`: the model's exemption (`fromVoidPtr`),
+more defined than C17, where 6.3.2.3p7 makes the misaligned result
+undefined (docs/C-SEMANTICS.md `c17-4`). -/
 theorem void_ptr_round_trip :
     Conv T P Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inl rfl)

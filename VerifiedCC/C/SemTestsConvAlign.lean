@@ -123,8 +123,10 @@ def unitCA : Program where
   globals := #[]
   functions := #[]
 
-/-- A decoy unit whose entry 0 is `struct C`, of alignment 1. -/
-def unitDecoy : Program := { unitCA with composites := #[compC] }
+/-- A decoy unit whose composite entry 0 is `struct C`, of alignment 1,
+and whose enumeration entry 0 is `enum F` (alignment 8, where `unitCA`'s
+`enum E` has 4). -/
+def unitDecoy : Program := { unitCA with composites := #[compC], enums := #[enumF] }
 
 /-- `unitCA` is unit 1, after the decoy: a rule that read unit 0's table,
 not the activation's, would give entry 0 alignment 1. -/
@@ -425,6 +427,38 @@ def ctxDecoy : Ctx := ⟨LCA, Act.start 0 default default⟩
 
 theorem red_decoy_conv_step : Red ctxDecoy (castS 2) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb :=
   .conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)))
+
+/-- `(enum E *)p` for a `char *p` at address 4: in unit 1 (`enum E`,
+alignment 4) it steps; in unit 0, the decoy, whose enumeration entry 0
+is `enum F` (alignment 8), it has none: the rule takes the activation's
+enumeration table too. -/
+def castE (a : Nat) : RExpr :=
+  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false) (qt (.pointer eQT)) [.val (.ptr (.addr a)) []]
+
+theorem red_enum_unit :
+    Red ctxCA (castE 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb ∧
+      ¬ ∃ r' m', Red ctxDecoy (castE 4) Mem.empty.bumpAmb r' m' := by
+  refine ⟨.conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))), ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc => revert hc; no_conv
+  | convEnumFlt _ hs => cases hs
+
+/-- `(struct S *)up` for an `unsigned *up` at address 2 (a foreign
+caller's, 6.3.2.3p5): the intake admits the cast (equal type
+alignments), and the semantics judges the value: undefined (6.3.2.3p7). -/
+def castUS : RExpr :=
+  .op (.conv .pointerToPointer (rv (.pointer (.mk (.int .uint) {} none))) true false) (qt (.pointer sQT))
+    [.val (.ptr (.addr 2)) []]
+
+theorem red_uint_struct_conv_ub : RedWrong ctxCA castUS Mem.empty.bumpAmb := by
+  refine .inl ⟨⟨by simp [RExpr.done], by simp only [NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc => revert hc; no_conv
+  | convEnumFlt _ hs => cases hs
 
 /-- `(struct S *)cp` for a `const struct S *cp` at address 2: a cast
 that removes a qualifier is checked (C17 6.3.2.3p7), so it has no step;

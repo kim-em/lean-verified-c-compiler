@@ -1283,7 +1283,9 @@ use of the member checks the alignment of what it uses, at the address
 it is at (`Mem.Aligned`): a scalar load or store its type's (`accessOf`,
 the scalar type's alignment, not a GNU `aligned` typedef's kept
 `Quals.align`), a whole-aggregate one the aggregate's (`objAlign`), a
-bit-field its storage unit's (alignment 1, *Bit-fields*), and an array
+bit-field none (`BFAt` resolves the enclosing extent at alignment 1;
+C17 6.7.2.1p11 leaves the storage unit's alignment unspecified;
+*Bit-fields*), and an array
 member's decay the array's (`decayExtent`, `rowAlign`: for `struct S {
 int a[2]; }`, `(void)(p->a)` at an address 2 modulo 4 is undefined). A
 misaligned structure pointer that reaches a member access without a
@@ -2182,7 +2184,10 @@ Each tagged conversion node of the frontend has one meaning:
   the function exposed at exactly that address, or empty provenance
   (`Mem.IntToFunPtr`; implementation-defined, 6.3.2.3p5);
 * `pointerToPointer`: the same value (6.3.2.3p1, p2, p7, p8), undefined
-  if not aligned for the referenced type (6.3.2.3p7, *Alignment*);
+  on the checked branch if not aligned for the referenced type (6.3.2.3p7,
+  *Alignment*); not checked from `void *` (`c17-4`) or when it only adds
+  qualifiers (6.3.2.3p2), and an implicit qualifier-only conversion at a
+  comparison is not checked either (`Red.convQualImplicit`, 6.5.9p2);
 * `toVoid`: the value is discarded (6.3.2.2);
 * `lvalue`: reading the object (6.3.2.1p2), `Red.load`; undefined if a
   side effect on it in the designator is unsettled (6.5p2, *Unsequenced
@@ -12128,18 +12133,21 @@ checked for compatibility (*Type compatibility*).
   structures and unions, so no compiled program has such an
   initialiser. The fix for scalar members, in PR 3, is for `initStore`
   and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p7 leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` (tests/intake/reject/volatile.c, struct-volatile-member.c, volatile-struct-init.c; issue #289).
-* A conversion from `void *` is not checked for alignment, and a pointer
-  to `T` not aligned for `T` (only an implementation-defined integer
-  conversion or bytes make one) converted to a pointer to another
-  non-`void` type and back is undefined at the conversion back, although
-  C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
-  aligned: the semantics does not record the type a pointer value came
-  from. The intake keeps this out of reach (#221, decision 72): it
-  refuses a conversion from a pointer other than `void *` to a pointer
-  type of a stricter alignment (`Slice.checkBackCast`: `(int
-  *)(unsigned char *)p`), while `(int *)(void *)(unsigned char *)p`,
-  checked by no alignment, is in. Less defined than C17 (6.3.2.3p7),
-  kept out by `Slice.checkBackCast` (tests/lean/VoidPtrTests
+* A conversion from `void *` is not checked for alignment (`c17-4`).
+  A pointer to `T` not aligned for `T` (an implementation-defined
+  integer conversion, bytes, the environment or an unchecked conversion
+  from `void *` make one) converted to a pointer to another non-`void`
+  type and back is undefined at the conversion back, as in C17: the
+  result is not correctly aligned for `T` (6.3.2.3p7), however aligned
+  the intermediate pointer; through `void *` the model gives the equal
+  pointer and is more defined (`c17-4`). A suitably aligned pointer's
+  round trip is defined in both (in the model at a revealed or known
+  address; an unrevealed one is `c17-129`'s case). The intake refuses a conversion from a
+  pointer other than `void *` to a pointer type of a stricter alignment
+  (#221, decision 72; `Slice.checkBackCast`: `(int *)(unsigned char
+  *)p`), whatever the value, a conservative refusal for an aligned one
+  (issue #361), while `(int *)(void *)(unsigned char *)p`, checked by no
+  alignment, is in. The refusal is by `Slice.checkBackCast` (tests/lean/VoidPtrTests
   `voidptr_outside`, the `slice.conv` assertions on `(int *)(unsigned
   char *)p`). The alignment is approximated by `Ty.size`, in which a
   structure or union counts as 1: `(int *)p` of a `struct s { int a; }
@@ -12149,9 +12157,10 @@ checked for compatibility (*Type compatibility*).
   alignments (the destination's `compAlign` from the unit's composite
   table, the source's `srcAlign`, an estimate falling back to 1 where
   `objAlign` has no layout), with `checkBackCast` applying
-  independently: it refuses `(struct S
-  *)(char *)sp` also for a suitably aligned `sp`, whose round trip C17
-  6.3.2.3p7 defines, a conservative refusal of the intake (issue #361),
+  independently: for a `struct S` of alignment above 1 (`struct S { int
+  x; }`), `checkCompCast` refuses `(struct S *)(char *)sp` (which
+  `checkBackCast` admits) also for a suitably aligned `sp`, whose round
+  trip C17 6.3.2.3p7 defines (with `struct S { char x; }` both admit it), a conservative refusal of the intake (issue #361),
   apart from what the semantics does at a known address; for a
   misaligned `sp` the conversion back is undefined in C17 by 6.3.2.3p7,
   as in the model.

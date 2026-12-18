@@ -415,9 +415,11 @@ theorem voidptr_outside : True := by
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
   -- A conversion to a pointer type of a stricter alignment from a pointer
   -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):
-  -- the semantics checks the destination's alignment, so the round trip of
-  -- a pointer to `int` not aligned for it through `unsigned char *`, which
-  -- C17 6.3.2.3p7 defines, would be undefined. The comparison is of
+  -- the semantics checks the destination's alignment at the value, which
+  -- the intake cannot show: for an aligned `int *`, whose round trip
+  -- through `unsigned char *` C17 6.3.2.3p7 defines, the refusal is
+  -- conservative (#361); for a misaligned one the conversion back is
+  -- undefined in C17 as in the model (C-SEMANTICS `c17-4`). The comparison is of
   -- `Ty.size` (see `Slice.checkBackCast`; conservative: a structure counts
   -- as 1, so `(int *)sp` is refused). Through `void *` it is in.
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") ["slice.conv"]

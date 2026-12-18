@@ -32,6 +32,7 @@ int main(void) {
   putchar('0' + t);
   putchar(o == hide(&d) ? 'y' : 'n');
   putchar(o1 == (struct opaque *)(void *)c1 ? 'y' : 'n');
+  putchar((char *)o1 == c1 ? 'y' : 'n');
   putchar('\n');
   return 0;
 }

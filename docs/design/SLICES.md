@@ -759,11 +759,15 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   approximated by `Ty.size`, in which a structure or union counts as 1,
   so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
   structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
-  checks the destination's alignment, so the round trip of an `int *`
-  not aligned for `int` (a foreign caller's) through `unsigned char *`,
-  which C17 6.3.2.3p7 defines, would be undefined (docs/C-SEMANTICS.md,
-  *Known imprecisions*); through `void *` (`(int *)(void *)cp`) it is
-  in. A cast of a pointer to its
+  checks the destination's alignment at a known address, which the
+  intake cannot show, so the check refuses whatever the value: for an
+  aligned `int *`, whose round trip through `unsigned char *` C17
+  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
+  not aligned for `int` (a foreign caller's), the conversion back is
+  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
+  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
+  it is in, where for a misaligned value the model is more defined
+  (`c17-4`). A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
   `intToPointer` (`ptrtoint.c`, `staticcast.c`).
@@ -822,8 +826,11 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `(struct node *)n->next`). Refused: everything else, such as the address of
   a member, or of an object, of another type, and pointer arithmetic
   between the conversions that hides the chain's start (a literal `+ 0`
-  or `- 0` does not: `(struct s *)((char *)(void *)&g.in + 0)` is a
-  round trip, refused by `Slice.checkCompCast` alone) (`(union u *)&g.i`, `(union u *)(void
+  or `- 0` does not: for `struct s { int a; }` and a structure `struct
+  o { struct s in; int z; } g`, `(struct s *)((char *)(void *)&g.in +
+  0)` is a round trip, refused by `Slice.checkCompCast` alone, as
+  `struct s`'s alignment 4 exceeds `char`'s; with `struct s { char a;
+  }` it is in, and with a union `g` `slice.union-addr` refuses it too) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a

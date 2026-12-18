@@ -265,7 +265,7 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
                        "included)", rules) == "void-ptr")
 # The message template Slice.checkCompCast emits (its `reject` in its own
 # definition, interpolations filled in) classifies as the alignment rule's.
-with open(os.path.join(ROOT, "VerifiedCCSpec/Frontend/Slice.lean")) as f_:
+with open(os.path.join(ROOT, "VerifiedCCSpec/Frontend/Slice.lean"), encoding="utf-8") as f_:
     slice_src = f_.read()
 cc_body = slice_src.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
 cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
