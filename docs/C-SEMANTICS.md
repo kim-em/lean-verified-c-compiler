@@ -98,8 +98,8 @@ summarised here, not re-argued.
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
 | `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
-| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a nested callback's return, undefined behaviour at entry and in a callback, and which divergences are excused |
-| `SemTestsCallSpecObs.lean` | specifications that observe the entry, the memory before and after, and the invocation's trace |
+| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), undefined behaviour at entry and in a callback, and which divergences are excused |
+| `SemTestsCallSpecObs.lean` | a postcondition that observes the entry, the memory before and after, and the invocation's trace |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -10065,10 +10065,14 @@ object has no placement, so the call is undefined at entry;
 `startup_needs_ok` assumes the startup checks (`StartupOK`).
 `SemTestsCallSpecCb.lean` has callbacks and environment turns, and
 imports only the shared fixtures (`SemTestsCallSpecBase.lean`):
-`pq_nested` takes only the invocation's own return for `post` (`int p()
-{ asm ("nop"); return 7; }`, whose block calls `q` back, which returns
-8), `k_entry_unsafe` and `pqN_unsafe` reach undefined behaviour at the
-entry (`callInUB`) and inside a callback (`safe`), `w_loops_rejected`
+`pq_nested` proves `int p() { asm ("nop"); return 7; }`, whose block
+calls `q` back, which returns 8, totally correct, called after an
+earlier call and with an output operation: its `post` holds only of the
+invocation's own return, its `ends` and `trap` only of the block's
+`exit` and traps with that entry and trace, and the block may idle for
+ever, which `total` excuses. `k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
+(`k_entry_ub`, `pqN_runs`) reach undefined behaviour at the entry
+(`callInUB`) and inside a callback (`safe`), `w_loops_rejected`
 rejects `while (1) asm ("nop");` (fresh operations at a reused depth:
 the environment makes progress), `g_cb_progress` finds progress in a
 callback that loops in the units, and `idle_excused`,
@@ -10077,8 +10081,7 @@ for ever, one that calls back for ever, and a callback whose own block
 idles for ever. `SemTestsCallSpecObs.lean` proves `h` against a
 specification of the trace before the call, its operations, the byte
 they write before and after, and the invocation's trace
-(`flag_observed`), and rejects a process end and a trap with `ends` and
-`trap` that inspect the trace (`x_ends_rejected`, `x_trap_rejected`).
+(`flag_observed`).
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
 takes a real startup (`SemTestsTls.LV_boots`) to an `EnvClosed` memory.

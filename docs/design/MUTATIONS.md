@@ -6288,16 +6288,22 @@ each killed by the named test.
 
 ### Callbacks, environment turns and observing specifications
 
-The callback fixtures (#239, 2a″) add 14 mutants. Their tests are in
+The callback fixtures (#239, 2a″) add 19 mutants. Their tests are in
 two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
-fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: these mutants
-break `h_total` or `g_diverges` there first, which `mutation_check.py`
-would count as `ELSEWHERE`. Its tests are:
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
+mutants break `h_total` or `g_diverges` there first, which
+`mutation_check.py` would count as `ELSEWHERE`, and the layout lets
+every named test be reached. Its tests are:
 
-* a nested callback (`int p() { asm ("nop"); return 7; }`, whose block
-  calls `q` back, which returns 8, in an environment that allows only
-  that), where `pq_nested` gives the return field from `p`'s
-  `CallInTotal` for the specification that allows everything;
+* a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
+  block calls `q` back, which returns 8; of the block's labelled
+  responses the environment allows only those and an `exit` before the
+  callback), called after an earlier call and with an output operation:
+  `pq_nested` proves its `CallInTotal` for a specification whose `post`
+  holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
+  of the block's `exit` and traps with that entry (trace before the
+  call, operations, memory) and the invocation's trace, and under which
+  the block may idle for ever, which `total` must excuse;
 * undefined behaviour at entry (an unplaceable parameter) and inside the
   callback (a `_Noreturn` `q`);
 * executions with environment turns, against `Progress`: a loop of fresh
@@ -6309,8 +6315,8 @@ would count as `ELSEWHERE`. Its tests are:
 `VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
 which none of its mutants breaks. It checks the entry's trace,
 operations and memory, the memory after the return and the trace that
-`post`, `ends` and `trap` receive. The 14 identifiers were run together
-(`python3 scripts/mutation_check.py -j 4` followed by the 14
+`post` receives. The 19 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 19
 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the named
 test.
 
@@ -6324,8 +6330,13 @@ test.
 | `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
 | `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
 | `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
-| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecObs `x_ends_rejected` | not measured |
-| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecObs `x_trap_rejected` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-log` | C/CallSpec | CallInTotal.halt: ends receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-ops` | C/CallSpec | CallInTotal.halt: ends receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
 | `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the pending depth count, so an operation idling for ever has progress | C/SemTestsCallSpecCb `idle_excused` | not measured |
 | `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only an unbroken run of turns fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |

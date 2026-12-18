@@ -939,12 +939,14 @@ are written to be read.
   function's block at the address is not the symbol's; a call whose
   `asm` block breaks an invariant before yielding does not keep it; the
   startup checks are assumed),
-  `VerifiedCC/C/SemTestsCallSpecCb.lean` (a nested callback's return is
-  not the invocation's; undefined behaviour at entry and inside a
+  `VerifiedCC/C/SemTestsCallSpecCb.lean` (a call with a callback is
+  totally correct: a nested callback's return is not the invocation's,
+  a process end and a trap are checked with the entry and trace, and a
+  block idling for ever is excused; undefined behaviour at entry and inside a
   callback is rejected; fresh operations at a reused depth and a
   callback looping in the units are not excused, an operation idling or
   calling back for ever, and a callback waiting for ever deeper, are),
-  `VerifiedCC/C/SemTestsCallSpecObs.lean` (specifications of the entry's
+  `VerifiedCC/C/SemTestsCallSpecObs.lean` (a postcondition of the entry's
   trace, operations and memory, the memory after the return and the
   invocation's trace), and
   `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a

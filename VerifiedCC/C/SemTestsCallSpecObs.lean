@@ -7,20 +7,17 @@ import VerifiedCC.C.SemTestsCallSpec
 /-!
 # Tests of specifications that observe the entry, memory and trace (#239)
 
-`C.CallInTotal`'s `post`, `ends` and `trap` receive the entry (the trace
-before the call, the arguments, the operations of the `callIn` and the
-memory before them) and the invocation's trace, and `post` the memory
-after the return too. The tests here use each of them:
+`C.CallInTotal`'s `post` receives the entry (the trace before the call,
+the arguments, the operations of the `callIn` and the memory before
+them), the memory after the return and the invocation's trace.
+`flag_observed` checks all of these but the arguments: `h`
+(`return 7;`) meets a specification of the trace before the call, the
+call's operations (a write of 1 to block 1's byte), the byte before
+them (0) and after the return (1), and the invocation's trace (only the
+matching `retOut`). (The entry and trace that `ends` and `trap` receive
+are checked by `SemTestsCallSpecCb.pq_nested`.)
 
-* `flag_observed`: `h` (`return 7;`) meets a specification of the trace
-  before the call, the call's operations (a write of 1 to block 1's
-  byte), the byte before them (0) and after the return (1), and the
-  invocation's trace (only the matching `retOut`);
-* `x_ends_rejected`, `x_trap_rejected`: specifications whose `ends` and
-  `trap` rule out one trace each reject `x`'s process end and trap
-  after its block.
-
-They use `SemTestsCallSpec`'s proof of `h` (`h_total`), which no
+It uses `SemTestsCallSpec`'s proof of `h` (`h_total`), which no
 mutation of these inputs breaks (docs/design/MUTATIONS.md, *Milestone
 14: function specifications*).
 -/
@@ -87,53 +84,5 @@ theorem flag_observed : CallInTotal LH EnvSpec.any flagObs [] (hMem2 flagBlk) lo
           by simp [Mem.setBytes]⟩, rfl, rfl⟩
       · rw [hc] at h'; cases h'
     | cons x t => obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
-
-/-! ### Process ends and traps that inspect the trace
-
-`x` (`asm ("");`, then falling off its end): the specifications rule out
-one trace each, and allow every other outcome. -/
-
-/-- No process end right after the block. -/
-def xEndsSpec : CallSpec where
-  pre _ := True
-  post _ _ _ _ := True
-  ends _ tr := tr ≠ [.asm xInfo [], .exit 0 []]
-  trap _ _ := True
-
-/-- **A process end is checked with its trace** (`CallInTotal.halt`). -/
-theorem x_ends_rejected : ¬ CallInTotal SemTestsCallSpec.LX EnvSpec.any xEndsSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
-  hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl rfl
-
-/-- No trap during the block. -/
-def xTrapSpec : CallSpec where
-  pre _ := True
-  post _ _ _ _ := True
-  ends _ _ := True
-  trap _ tr := tr ≠ [.asm xInfo []]
-
-theorem x_traps :
-    Star (openLTS SemTestsCallSpec.LX EnvSpec.any) (.wait [] (fnMem "x"), []) [hCall, .asm xInfo []]
-      (.trapped, [hCall, .asm xInfo []]) := by
-  have h1 : (openLTS SemTestsCallSpec.LX EnvSpec.any).step (.wait [] (fnMem "x"), []) (some hCall)
-      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) :=
-    ⟨Step.callIn (bs := []) trivial ⟨0, _, "x", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil, rfl⟩
-  have h2 : (openLTS SemTestsCallSpec.LX EnvSpec.any).step
-      (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
-      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"),
-        [hCall, .asm xInfo []]) := by
-    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
-    · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
-    · have : asmMemory xInfo = false := by decide
-      exact this ▸ .none
-  have h3 : (openLTS SemTestsCallSpec.LX EnvSpec.any).step
-      (.wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x"), [hCall, .asm xInfo []])
-      none (.trapped, [hCall, .asm xInfo []]) :=
-    ⟨Step.asmTrap trivial, by simp⟩
-  simpa using Star.step h1 (Star.step h2 (Star.step h3 (.refl _)))
-
-/-- **A trap is checked with its trace** (`CallInTotal.trap`). -/
-theorem x_trap_rejected : ¬ CallInTotal SemTestsCallSpec.LX EnvSpec.any xTrapSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
-  hT.trap [.asm xInfo []] _ x_traps (by simp [InCall, invDepth]) rfl rfl
 
 end VerifiedCC.C.SemTestsCallSpecObs
