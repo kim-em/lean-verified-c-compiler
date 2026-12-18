@@ -1216,7 +1216,7 @@ def regH : List Event := [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 0
 call returning `0` (7.22.4.4p2, 7.22.4.2p2, p3). -/
 def exitE : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun log _ _ ev => ev = .callIn 64 [] [] → regH <:+: log }
+      { allowed := fun _ log _ _ ev => ev = .callIn 64 [] [] → regH <:+: log }
     else Contract.any }
 
 /-- The trace after `atexit(h)` returned `0`. -/
@@ -1246,8 +1246,8 @@ theorem atexit_reads_main_tls :
             (logH ++ [.extCall "exit" [.mk 32 0]] ++ [.callIn 64 [] []])) ∧
         Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
           (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
-      ¬ ContractOK exitE [.extCall "exit" [.mk 32 0]] [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) ∧
-      ¬ ContractOK exitE [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0]]
+      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0]] [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) ∧
+      ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0]]
         [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) := by
   have hb : mH7.blocks 0 = some xBlk7 := rfl
   have hh : mH7.blocks 3 = some hBlk := rfl
@@ -1260,7 +1260,7 @@ theorem atexit_reads_main_tls :
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
       ?_, .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl)) (.done fun b blk _ hb' => ?_)) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
-        (show ContractOK exitE (logH ++ [.extCall "exit" [.mk 32 0]]) [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
+        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0]]) [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0]], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
@@ -1778,7 +1778,7 @@ response (here `pthread_create` returning `0`), as the boundary asks of
 the environment's specification, makes an unannounced success a contract
 violation as well. -/
 def createContract : Contract :=
-  { allowed := fun _ _ _ ev => ∀ ops, ev = .extRet (some (.mk 32 0)) ops → EnvOp.threadStart ∈ ops }
+  { allowed := fun _ _ _ _ ev => ∀ ops, ev = .extRet (some (.mk 32 0)) ops → EnvOp.threadStart ∈ ops }
 
 def EC : EnvSpec := { contract := fun f => if f = "pthread_create" then createContract else Contract.any }
 

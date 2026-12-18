@@ -614,7 +614,7 @@ theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea sh
 
 /-- The contract of `f`: it returns 0, touching nothing. -/
 def retZeroSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
+  { contract := fun f => if f = "f" then { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
       else Contract.any }
 
 /-- A response the contract does not allow is a contract violation, and

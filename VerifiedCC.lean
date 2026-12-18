@@ -1,6 +1,7 @@
 import VerifiedCCSpec
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsR1
+import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
@@ -60,6 +61,7 @@ import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.AbiTests
+import VerifiedCC.Target.AbiClassify
 import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm

@@ -195,18 +195,18 @@ theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : A
 
 end
 
-theorem ObjsPos.locals {ps : List Program} (h : ObjsPos ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
+theorem ObjsPos.locals {ps : List Program} [Profiles ps] (h : ObjsPos ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
     ∀ x lv, a.localVar x = some lv → ∀ n, C.objSize Target.x86_64_linux ((srcL ps).comps a.unit) lv.type.ty = some n →
       0 < n := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
-theorem ObjsPos.params {ps : List Program} (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n :=
   fun p hp n hn => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n (objSize_of_sizeOf hn)
 
-variable {ps : List Program} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event}
 
 /-- **Every step of the C semantics keeps live objects of positive
 size**, given the objects of the units' definitions positive sizes. -/

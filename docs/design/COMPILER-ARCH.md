@@ -198,7 +198,15 @@ the target of its simulation).
   the trace so far, which the contracts see), open, with `C.Mem`, the C
   semantics' `CallStep`-style internal and external calls (`ToAbiList`,
   `ExposeClosure`, `extCall`), its returns (`retInternal`, `retOut`), and
-  its environment steps and contract checks reused, not restated. The
+  environment rules of its own that correspond to C's (`Lc.Step.extRet`
+  and the rest), over C's relations on the environment's operations
+  (`Mem.EnvOps`, `Mem.EnvBadOps`), with its own `Lc.EnvViolation`: from related states, an environment response that is an `Lc` violation is a C violation, and a response that `Lc` takes as an ordinary step may be a C violation when a check only C makes fails (a library clause, or a value of the C type, such as a `_Bool` result of 2), which the proof maps to C's `envBad`; of the contract checks it
+  keeps only the top-level caller's, since a response or call that a
+  library clause forbids is C's undefined behaviour or environment
+  violation, which every `Lc` behaviour extending C's trace to that
+  point refines (`Beh.Improves`: C's trace up to the undefined step, or
+  up to and including the offending response, is a prefix of the `Lc`
+  one; the proof matches it by C's `envBad` or `callUB`). The
   symbols of `us` are those of the C units in the same order, so the
   startup memory is the same `C.InitMem`.
 * **Symbol numbering (one order for the whole chain).** Block `i` of
@@ -231,7 +239,8 @@ the target of its simulation).
   (`VerifiedCCSpec/Frontend/Scoped.lean`) of each unit and the startup
   premise `InitMem`, and excludes `.stuck` from the initial state
   `(.wait [] m₀, [])`, for the units linked at `Target.x86_64_linux`
-  with `Profile.base` for every unit, in `openLTS`; see the statement.
+  with any profile for each unit (the units' own, `srcOf`'s, in the
+  theorems), in `openLTS`; see the statement.
   `InSlice` alone is not enough (`ScopeTests.checkGap`: an `InSlice` AST
   with an unbound local). `Scoped` follows from `Typed` and `InSlice`
   (`WellTyped.scoped_of_typed`), and both from

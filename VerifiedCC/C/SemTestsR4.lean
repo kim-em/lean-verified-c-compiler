@@ -163,7 +163,7 @@ def LO : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- `f` may be called once (as `exit`, C11 7.22.4.4p2). -/
 def onceSpec : EnvSpec :=
-  { contract := fun g => if g = "f" then { pre := fun log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
+  { contract := fun g => if g = "f" then { pre := fun _ log _ _ => Event.extCall "f" [] ∉ log } else Contract.any }
 
 /-- After a first call, the precondition, which sees the trace, rejects a
 second one: undefined behaviour of the units, not a response the
@@ -203,7 +203,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
 
 /-- `exit` may not be called with status 0. -/
 def noZeroExit : EnvSpec :=
-  { contract := fun f => if f = "exit" then { pre := fun _ vs _ => vs ≠ [.int 0] } else Contract.any }
+  { contract := fun f => if f = "exit" then { pre := fun _ _ vs _ => vs ≠ [.int 0] } else Contract.any }
 
 /-- Returning 0 from `main` calls `exit(0)`, whose precondition fails:
 undefined, as the explicit call is. -/
@@ -452,7 +452,7 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 forbids computing for ever. -/
 def putcharMustSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ => False }
+      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- A silent step of the environment during an external call keeps the
@@ -668,17 +668,17 @@ the memory without it (`Mem.envView`). -/
 /-- A precondition that would distinguish the bookkeeping: it holds only
 once a call has bound a definition of `f`. -/
 def boundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" ≠ none } }
+  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" ≠ none } }
 
 /-- A precondition that holds only while no call has bound one. -/
 def unboundSpec : EnvSpec :=
-  { contract := fun _ => { pre := fun _ _ m => m.extDefs "f" = none } }
+  { contract := fun _ => { pre := fun _ _ _ m => m.extDefs "f" = none } }
 
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
-theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
+theorem env_view_ignores_extDefs (c : Contract) (std : Std) (vs : List Val) (m : Mem)
     (d : String → Option (Nat × FunType × Bool)) :
-    c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
+    c.pre std log vs (Mem.envView { m with extDefs := d }) ↔ c.pre std log vs m.envView := Iff.rfl
 
 /-- ... and has none: `boundSpec`'s precondition never holds, so no call
 to the environment is made, whatever the memory, also one in which an
