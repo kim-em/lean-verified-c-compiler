@@ -54,8 +54,8 @@ for each KILLED mutant; and, on the merge path, no line holding
 `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's;
 `run_tac` is outside this, issue #507).
 An error in the test's file makes a candidate kill if it starts inside
-that range, by line and column (env_recheck then decides between
-KILLED and ENVCHANGED); an error in another file never counts.
+that range, by line and column (env_recheck then makes it KILLED,
+ENVCHANGED or ENVFAIL); an error in another file never counts.
 After a baseline build that passes, a named test with no recorded range
 or more than one candidate, whose file cannot be read, or whose ilean
 is missing, malformed, of another version than ILEAN_VERSION or fails
@@ -6829,6 +6829,9 @@ def env_report(base, modules, mode="test"):
                 re.fullmatch(re.escape(i) + r" exported=(true|false) all=(true|false) meta=(true|false)", f)
                 for i, f in zip(rec["imports"], rec["import_flags"])):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} does not give each import its flags")
+        if any(len(set(rec[k])) != len(rec[k]) for k in ENV_UNORDERED):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} repeats a name in its syntax constants, parsers or "
+                           f"roots")
         if not set(rec["parsers"]) <= set(rec["syntax_constants"]) or set(rec["roots"]) != set(rec["reach"]):
             raise EnvError(f"{ENV_SCRIPT}'s record of {name} has a parser that is no syntax constant, or a root "
                            f"with no reach (or a reach of no root)")
@@ -6898,8 +6901,10 @@ def command_syntax(mods, closure):
     """The (module, entry) pairs of the modules CLOSURE, outside Lean's
     own, that add a command or expand one (ENV_SCRIPT's `commands`: a
     parser of the `command` category, a command elaborator, or a macro
-    whose syntax kind no parser is registered for in another category,
-    Lean's built-in ones included: a `macro_rules` for `#check` is one).
+    whose syntax kind is a command's, or one no parser is registered for
+    at all, Lean's built-in ones included, unless a parser constant of
+    that name exists, a `local syntax` whose registration stayed in its
+    module: a `macro_rules` for `#check` is one).
     Such a macro can emit a declaration along with a `#guard` or an
     `example`, every one with the invocation's range."""
     return [(d, e) for d in sorted(closure) if d.split(".")[0] not in ENV_CORE for e in mods[d]["commands"]]
@@ -7228,10 +7233,55 @@ def package_prefix_errors(base, tfiles):
 # A dynamic quotation `(p| ...)`: Lean resolves the parser's name p as a
 # global name, at the quotation, through the test file's own `open`,
 # `export` and `namespace` commands, and falls back to a parser alias.
-# Between the tokens, whitespace and comments (`/- ... -/`, `-- ...`); the
-# name, dotted, its components plain or escaped (`«foo bar»`).
-_QSEP = r"(?:\s|/-(?:(?!-/).)*-/|--[^\n]*(?:\n|$))*"  # a block comment ends at its first `-/`
-DYNAMIC_QUOTATION = re.compile(r"`\(" + _QSEP + r"(?:«[^»]*»|[^\s|()`«»/-])+" + _QSEP + r"\|", re.S)
+
+
+def _skip_separators(text, i):
+    """The position after the whitespace and comments at I in TEXT: a
+    line comment `-- ...`, or a block comment `/- ... -/`, nested as
+    Lean nests them (an unclosed one runs to the end)."""
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+        elif text.startswith("--", i):
+            e = text.find("\n", i)
+            i = len(text) if e < 0 else e + 1
+        elif text.startswith("/-", i):
+            depth, i = 1, i + 2
+            while i < len(text) and depth:
+                if text.startswith("/-", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("-/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        else:
+            return i
+    return i
+
+
+def dynamic_quotation(text):
+    """The start and end of the first dynamic quotation's head in TEXT,
+    "`(" NAME "|", with whitespace and comments between the tokens, the
+    name dotted, its components plain or escaped (`«foo bar»`); or None."""
+    for q in re.finditer(r"`\(", text):
+        i = _skip_separators(text, q.end())
+        n = i
+        while i < len(text):
+            if text[i] == "«":
+                e = text.find("»", i)
+                if e < 0:
+                    break
+                i = e + 1
+            elif not (text[i].isspace() or text[i] in "|()`«»/-"):
+                i += 1
+            else:
+                break
+        if i == n:
+            continue
+        i = _skip_separators(text, i)
+        if i < len(text) and text[i] == "|":
+            return q.start(), i + 1
+    return None
 
 
 def quotation_errors(base, tfile):
@@ -7248,11 +7298,11 @@ def quotation_errors(base, tfile):
             text = f.read()  # newline="": a lone CR is no line break to Lean, nor here
     except (OSError, UnicodeDecodeError) as e:
         return [f"the named test file {tfile} cannot be read for dynamic quotations: {e}"]
-    q = DYNAMIC_QUOTATION.search(text)
+    q = dynamic_quotation(text)
     if not q:
         return []
-    line = text.count("\n", 0, q.start()) + 1
-    return [f"the named test file {tfile} holds a dynamic quotation ({' '.join(q.group(0).split())}, line {line}): the "
+    line = text.count("\n", 0, q[0]) + 1
+    return [f"the named test file {tfile} holds a dynamic quotation ({' '.join(text[q[0]:q[1]].split())}, line {line}): the "
             f"parser it names is resolved through the file's own `open` and `export` commands, which a mutation "
             f"of a declaration can change, moving where the quotation ends; move it to a helper module"]
 

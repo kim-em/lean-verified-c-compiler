@@ -115,8 +115,8 @@ kill if Lake reports an error in the test's file that starts inside that range, 
 code-point column, as Lean's messages count them; the range is
 half-open, so an error at its end (a command written right after the
 test's last token) is not the test's. A candidate kill is `KILLED` if
-the environment recheck (below) finds the baseline's records, and
-`ENVCHANGED` otherwise. Only an error in the test's own
+the environment recheck (below) finds the baseline's records,
+`ENVCHANGED` if it finds others, and `ENVFAIL` if it cannot be made. Only an error in the test's own
 file counts: a failed build with no error inside the named test is
 `ELSEWHERE`, wherever its errors are, as before. The baseline's
 ranges are used for every mutant's build, whose test module may not
@@ -196,10 +196,12 @@ module in a registered named test's closure holds such code (a package's
 other modules may: Kraken.Parser's `asmIdentToken` is one). So is any
 mutation whose test's closure adds or expands a command outside Lean's
 own modules (`command_syntax`): a parser of the `command` category, a
-command elaborator, or a macro whose syntax kind no parser is
-registered for in another category, Lean's built-in parsers and the
+command elaborator, or a macro whose syntax kind is a command's, or one
+no parser is registered for at all, Lean's built-in parsers and the
 atomic kinds of literals and identifiers (`num`, `str` and the like)
-included (a `macro_rules` for `#check` is one; one for the term
+included, unless a parser constant of that name exists (a helper's
+`local syntax`, whose registration stayed in its module, so no parser
+makes such a node where the test is parsed) (a `macro_rules` for `#check` is one; one for the term
 `show ... from`, or for a numeral, is not). The report classifies them (`commands`). A declaration such a command emits shares
 the invocation's range with every other command it emits, a `#guard` or
 an `example`, and a macro can start with `theorem ` itself, which the
@@ -371,7 +373,11 @@ component, so the report could look in the package's; the check
 inspects each package's Lean output directory,
 `.lake/packages/<p>/.lake/build/lib/lean`, for `<top>` or `<top>.olean`,
 before the baseline build and again after it, when a package built
-by it could have gained one), a mutation of
+by it could have gained one; only the named test's own module is
+checked: another module of its closure whose first component a
+package's output also has can make the report miss its `.olean`, which
+fails the report, a setup error or `ENVFAIL`, not a wrong verdict, and
+no registered test's closure has one), a mutation of
 its named test's own file, and a stale
 hunk in a repository file: one whose text occurs other than exactly
 once, overlapping occurrences counted, or that replaces the empty text
@@ -434,9 +440,9 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list, about 2,900 mutations at
-about 40 s per mutant per core for its build, takes about 8.0 hours of
-four cores for the builds alone, and about 8.8 hours with each `KILLED`
+It is not part of `tests/run.sh`. The whole list, about 2,930 mutations at
+about 40 s per mutant per core for its build, takes about 8.1 hours of
+four cores for the builds alone, and about 8.9 hours with each `KILLED`
 mutant's `env_recheck` (about 4 s; nearly every mutant is `KILLED`), on
 top of the harness's own baseline build, so
 locally one runs the mutations of the definitions one changed (by
@@ -451,8 +457,8 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 361 of the about 2,900 mutations takes about 60 minutes of mutant
-builds on a hosted runner's four cores, about 66 with the rechecks, after
+about 367 of the about 2,930 mutations takes about 61 minutes of mutant
+builds on a hosted runner's four cores, about 67 with the rechecks, after
 a `lake build` of about 15 minutes with a warm cache and the harness's
 own baseline build: more than the timeout, so at that rate a shard does not
 finish (the shard count was sized for about 710 mutations; #476).
@@ -1449,7 +1455,8 @@ block at the very end of the list, killed by `Target/ElfTests.lean` and
 `Target/ImageTests.lean`. Most of those tests compare strings or parse
 bytes with functions the kernel does not reduce, so they are proofs of
 `True` whose `run_tac expectEq a b` fails the elaboration unless `a == b`;
-`run_tac` (a tactic; the command is `run_cmd`) is in `CONT_WORDS`.
+`run_tac` (a tactic; the command is `run_cmd`) was in `CONT_WORDS`, the
+scanner's list then (the ranges are now Lean's own, #417).
 `img-subtract` changes two hunks: with only one, the mutant is
 equivalent (the guard `b ≤ cur` makes `max cur b` equal to `b`).
 

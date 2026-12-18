@@ -511,6 +511,14 @@ try:
                  dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
                                                                          "Pkg exported=true all=false meta=false"])),
                  "ENVCHANGED"),
+                ("the mutated module's import becoming `all` (r23's P2)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
+                                                                         "Pkg exported=false all=true meta=false"])),
+                 "ENVCHANGED"),
+                ("the mutated module's import becoming `meta` (r23's P2)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init exported=false all=false meta=false",
+                                                                         "Pkg exported=false all=false meta=true"])),
+                 "ENVCHANGED"),
                 ("a reached constant's value changed, no reference (r10's P1-1)",
                  dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
                  "ENVCHANGED")]:
@@ -579,6 +587,10 @@ try:
                  (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
                                                     reach={"X.p": {"modules": ["X"], "hash": "9" * 4301}})}}),
                   "is malformed")),
+                ("a repeated syntax constant (r23's P3)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    syntax_constants=["X.p", "X.p"])}}),
+                  "repeats a name")),
                 ("a reach hash that is no number (r16's P3)",
                  (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
                                                     reach={"X.p": {"modules": ["X"], "hash": "missing"}})}}),
@@ -798,7 +810,7 @@ try:
     with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
         pin = f.read().strip().rsplit(":v", 1)[-1]
     have_lean = shutil.which("lean") is not None
-    ver = subprocess.run(["lean", "--version"], cwd=ROOT, capture_output=True, text=True,
+    ver = subprocess.run(["lean", "--version"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
                          env=lenv).stdout if have_lean else ""
     have_lean = have_lean and f"version {pin}," in ver
     check(f"end to end: `lean` on PATH is lean-toolchain's {pin} (these tests run it, through elan, with no "
@@ -809,7 +821,7 @@ try:
         success), print the command and its output once."""
         if not have_lean:
             return subprocess.CompletedProcess(args, 127, "", "lean not on PATH")
-        p = subprocess.run(["lean"] + args, cwd=ROOT, capture_output=True, text=True, env=lenv)
+        p = subprocess.run(["lean"] + args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=lenv)
         if (p.returncode == 0) != ok:
             print(f"lean {' '.join(args)} exited {p.returncode}:\n{p.stdout}{p.stderr}")
         return p
@@ -834,14 +846,14 @@ try:
             fh.write(text)
         if built:
             p = subprocess.run(["lean", "-R", envl, "-o", os.path.join(envl, "out", n + ".olean"),
-                                os.path.join(envl, n + ".lean")], cwd=ROOT, capture_output=True, text=True, env=eenv)
+                                os.path.join(envl, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=eenv)
             built = p.returncode == 0
             if not built:
                 print(p.stdout + p.stderr)
     erep = {}
     if built:
         p = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "test", os.path.join(envl, "r.json"), "D"], cwd=ROOT,
-                           capture_output=True, text=True, env=eenv)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=eenv)
         if p.returncode == 0:
             with open(os.path.join(envl, "r.json"), encoding="utf-8") as fh:
                 erep = json.load(fh)["modules"]
@@ -895,7 +907,7 @@ try:
                 fh.write(text)
             if built2:
                 p = subprocess.run(["lean", "-R", env2, "-o", os.path.join(env2, out, n + ".olean"),
-                                    os.path.join(env2, n + ".lean")], cwd=ROOT, capture_output=True, text=True,
+                                    os.path.join(env2, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                    env=dict(lenv, LEAN_PATH=os.path.join(env2, out)))
                 built2 = p.returncode == 0
                 if not built2:
@@ -907,7 +919,7 @@ try:
 
     def lean_env(cmd, cwd, tmpdir=None):  # `lake env lean --run SCRIPT OUT M...` on the fixture's build lp["dir"]
         p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
-                           capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env2, lp["dir"])))
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env2, lp["dir"])))
         return p.returncode, p.stdout + p.stderr
     gm = dict(id="g", file="G.lean", hunks=[], test=("T.lean", "t"))
     res2 = None
@@ -937,7 +949,8 @@ try:
     #     syntax from M's importers).
     env3 = os.path.join(work, "envlean3")
     flags3 = []
-    for out, head in (("pub", "public import K"), ("priv", "import K")):
+    for out, head in (("pub", "public import K"), ("priv", "import K"), ("all", "import all K"),
+                      ("meta", "meta import K")):
         os.makedirs(os.path.join(env3, out), exist_ok=True)
         for n, text in (("K", "module\npublic def k : Nat := 1\n"), ("M", f"module\n{head}\n")):
             with open(os.path.join(env3, n + ".lean"), "w", encoding="utf-8") as fh:
@@ -954,8 +967,10 @@ try:
                 flags3.append([f for f in json.load(fh)["modules"]["M"]["import_flags"] if f.startswith("K ")])
         except (OSError, ValueError, KeyError):
             flags3.append(None)
-    check("mutation_env.lean: an import's flags are recorded (`public import K` exported, `import K` not)",
-          flags3 == [["K exported=true all=false meta=false"], ["K exported=false all=false meta=false"]])
+    check("mutation_env.lean: an import's flags are recorded (`public import K` exported, `import K` not, "
+          "`import all K` all, `meta import K` meta: r23's P2s)",
+          flags3 == [["K exported=true all=false meta=false"], ["K exported=false all=false meta=false"],
+                     ["K exported=false all=true meta=false"], ["K exported=false all=false meta=true"]])
     # A test module that is a `module` file is refused (r11's P1-1 and
     #     P2-1): Lean elaborates T over what A and B export, so K, behind
     #     A's private import, is hidden and T builds; importing T's closure
@@ -971,13 +986,13 @@ try:
             fh.write(text)
         if built4:
             p = subprocess.run(["lean", "-R", env4, "-o", os.path.join(env4, "out", n + ".olean"),
-                                os.path.join(env4, n + ".lean")], cwd=ROOT, capture_output=True, text=True,
+                                os.path.join(env4, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env=dict(lenv, LEAN_PATH=os.path.join(env4, "out")))
             built4 = p.returncode == 0
             if not built4:
                 print(p.stdout + p.stderr)
     p4 = subprocess.run(["lean", "--run", mc.ENV_SCRIPT, "test", os.path.join(env4, "r.json"), "T"], cwd=ROOT,
-                        capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env4, "out"))) \
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env4, "out"))) \
         if built4 else None
     check("mutation_env.lean: a test module that is a `module` file is refused, before its closure is imported "
           "(r11's P1-1, P2-1)", p4 is not None and p4.returncode != 0 and "is a `module` file" in p4.stderr + p4.stdout
@@ -994,14 +1009,14 @@ try:
             fh.write(text)
         if built5:
             p = subprocess.run(["lean", "-R", env5, "-o", os.path.join(env5, "out", n + ".olean"),
-                                os.path.join(env5, n + ".lean")], cwd=ROOT, capture_output=True, text=True, env=lenv)
+                                os.path.join(env5, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=lenv)
             built5 = p.returncode == 0
             if not built5:
                 print(p.stdout + p.stderr)
 
     def lean_env5(cmd, cwd, tmpdir=None):
         p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
-                           capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env5, "out")))
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env5, "out")))
         return p.returncode, p.stdout + p.stderr
     saved_run5, apart5, together5 = mc.run, None, None
     if built5:
@@ -1040,6 +1055,8 @@ try:
                      "namespace «grammar tools»\nscoped macro \"step_t\" : tactic => `(tactic| trivial)\n"
                      "end «grammar tools»\n"),
              ("H6c", "import Lean\nmacro_rules | `(#check $e) => `(#check ($e))\n"),
+             ("H6f", "import Lean\nopen Lean Elab Command\nelab_rules : command | `(#check $_e) => pure ()\n"),
+             ("H6g", "import Lean\nopen Lean Parser\ndef leadP : Parser := ident\n"),
              ("H6e", "import Lean\nmacro_rules | `(424242) => `(0)\nmacro_rules | `(b\"x\") => `(ByteArray.empty)\n"
                      "local syntax (name := fixtureZeroTerm) \"fixtureZero\" : term\n"
                      "macro_rules | `(fixtureZero) => `(0)\ndef helperZero : Nat := fixtureZero\n"),
@@ -1049,14 +1066,16 @@ try:
              ("T6b", "import H6b\nimport M6\ntheorem named : True := show True from trivial\n"),
              ("T6c", "import H6c\nimport M6\ntheorem named : True := trivial\n"),
              ("T6d", "import H6d\nimport M6\ntheorem named : True := trivial\n"),
-             ("T6e", "import H6e\nimport M6\ntheorem named : okFlag = true := rfl\n")]
+             ("T6e", "import H6e\nimport M6\ntheorem named : okFlag = true := rfl\n"),
+             ("T6f", "import H6f\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6g", "import H6g\nimport M6\ntheorem named : True := trivial\n")]
 
     def build6(srcs):
         for n, text in srcs:
             with open(os.path.join(env6, n + ".lean"), "w", encoding="utf-8") as fh:
                 fh.write(text)
             p = subprocess.run(["lean", "-R", env6, "-o", os.path.join(env6, "out", n + ".olean"),
-                                os.path.join(env6, n + ".lean")], cwd=ROOT, capture_output=True, text=True,
+                                os.path.join(env6, n + ".lean")], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
             if p.returncode != 0:
                 print(p.stdout + p.stderr)
@@ -1066,32 +1085,38 @@ try:
 
     def lean_env6(cmd, cwd, tmpdir=None):
         p = subprocess.run(["lean", "--run", os.path.join(ROOT, mc.ENV_SCRIPT)] + cmd[5:], cwd=ROOT,
-                           capture_output=True, text=True, env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=os.path.join(env6, "out")))
         return p.returncode, p.stdout + p.stderr
-    errs6 = None
+    errs6, reps6 = None, None
     if built6:
         saved_run6 = mc.run
         mc.run = lean_env6
         try:
-            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d", "T6e"])
+            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g"])
             errs6 = {t: mc.env_errors(env6, reps6, [dict(id="m6", file="M6.lean", hunks=[], test=(t + ".lean", "named"))])
-                     for t in ("T6", "T6b", "T6c", "T6d", "T6e")}
+                     for t in ("T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g")}
         except mc.EnvError as e:
             errs6 = str(e)
         finally:
             mc.run = saved_run6
-    for t, what, refused in [("T6", "H6, a command macro that starts with `theorem ` (r18's P1-1)", True),
-                             ("T6b", "H6b, a `macro_rules` for the built-in term `show` and a scoped tactic macro in "
-                                     "`«grammar tools»` (r19's P2-4, P3-8)", False),
-                             ("T6c", "H6c, a `macro_rules` for the built-in `#check`", True),
-                             ("T6d", "H6d, a command elaborator", True),
-                             ("T6e", "H6e, `macro_rules` for a numeral (its node kind `num`; r21's P2), a byte string "
-                                     "and a helper's `local syntax` (r22's P2s)",
-                              False)]:
+    for t, what, want in [("T6", "H6, a command macro that starts with `theorem ` (r18's P1-1)", "adds or expands a command"),
+                          ("T6b", "H6b, a `macro_rules` for the built-in term `show` and a scoped tactic macro in "
+                                  "`«grammar tools»` (r19's P2-4, P3-8)", None),
+                          ("T6c", "H6c, a `macro_rules` for the built-in `#check`",
+                           "adds or expands a command (macro Lean.Parser.Command.check"),
+                          ("T6d", "H6d, a command elaborator with its own command parser", "adds or expands a command"),
+                          ("T6e", "H6e, `macro_rules` for a numeral (its node kind `num`; r21's P2), a byte string "
+                                  "and a helper's `local syntax` (r22's P2s)", None),
+                          ("T6f", "H6f, only a command elaborator, for the built-in `#check` (r23's P2)",
+                           "adds or expands a command (command_elab Lean.Parser.Command.check"),
+                          ("T6g", "H6g, a compiled leading `Parser` only (r23's P3)",
+                           "leadP, compiled parser code of H6g")]:
         e = errs6.get(t) if isinstance(errs6, dict) else None
-        check(f"env_errors: a test whose closure holds {what} is {'refused' if refused else 'not refused'}",
-              e is not None and ((len(e) == 1 and "adds or expands a command" in e[0])
-                                 if refused else e == []))
+        check(f"env_errors: a test whose closure holds {what} is {'refused' if want else 'not refused'}",
+              e is not None and ((len(e) == 1 and want in e[0]) if want else e == []))
+    check("env_report: the leading compiled parser is a syntax constant and a parser of H6g (r23's P3)",
+          isinstance(reps6, dict) and "leadP" in reps6["T6g"]["H6g"]["parsers"]
+          and "leadP" in reps6["T6g"]["H6g"]["syntax_constants"])
 
     # A dynamic quotation in a named test's file (r18's P1-2, r19's P1-1
     #     to P1-3, r20's P1-1 to P1-3): what its parser's name resolves to
@@ -1106,6 +1131,8 @@ try:
                     ("Cm2", "def q := 0\n-- `(num /- note -/| 1)\n"),
                     ("Cm3", "def q := 0\n-- `(num --x\n| 1)\n"),
                     ("Esc", "def q := 0\n-- `(«foo bar»| 1)\n"),
+                    ("Nest1", "def q := 0\n-- `(/- outer /- inner -/ tail -/ num| 1)\n"),
+                    ("Nest2", "def q := 0\n-- `(num /- outer /- inner -/ tail -/| 1)\n"),
                     ("Neg", "def q := `(a - b) -- `(x) | y\n"),
                     ("Neg2", "def quoted := `( /- first -/ 0)\n\ndef helper : Nat → Nat :=\n  /- second -/\n"
                              "  fun | 0 => 0 | _ => 1\n"),
@@ -1120,7 +1147,7 @@ try:
     check("quotation_errors: one in a comment, with spaces and a dotted name, is refused too",
           len(mc.quotation_errors(qdir, "Spaced.lean")) == 1)
     check("quotation_errors: a category's quotation is refused too", len(mc.quotation_errors(qdir, "Cat.lean")) == 1)
-    for n in ("Cm1", "Cm2", "Cm3", "Esc"):
+    for n in ("Cm1", "Cm2", "Cm3", "Esc", "Nest1", "Nest2"):
         check(f"quotation_errors: a quotation head with a comment or an escaped name ({n}) is refused (r21's P3)",
               len(mc.quotation_errors(qdir, n + ".lean")) == 1)
     check("quotation_errors: static quotations and a `|` later on the line are not refused",
@@ -1285,7 +1312,7 @@ try:
     ilu = mc.ilean_path(e2e, "T/Hu.lean")
     os.makedirs(os.path.dirname(ilu), exist_ok=True)
     pu = subprocess.run(["lean", "-R", e2e, "-i", ilu, os.path.join(e2e, "T", "Hu.lean")], cwd=ROOT,
-                        capture_output=True, text=True, env=dict(lenv, LEAN_PATH=e2e)) if hm_ok else None
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(lenv, LEAN_PATH=e2e)) if hm_ok else None
     if pu is not None and pu.returncode != 0:
         print(pu.stdout + pu.stderr)
     check("end to end: a theorem a command macro emits, sharing the invocation's range with another (r13's P1), is "
@@ -1559,7 +1586,7 @@ try:
 
     def listed(*args):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "mutation_check.py"), "--list", *args],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         return [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip()], r.returncode
     ids3, rc = listed("--shard", "2/3")
     check("--list --shard 2/3 lists the indices 1 modulo 3",
@@ -1745,7 +1772,7 @@ try:
     #     missing file is reported, and so is every failed lookup; only a
     #     package with no checkout is skipped.
     import subprocess  # noqa: E402
-    head_before = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True,
+    head_before = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  env=mc.git_env())
     # The fixture's Git ignores the user's and the system's configuration
     # (a signing or hook setting there must not break the suite).
@@ -2073,7 +2100,7 @@ try:
                   any(e.startswith("locked:") and "cannot be reached" in e for e in lerrs) and lsk == {})
     finally:
         os.chmod(os.path.join(locked, ".lake", "packages"), 0o755)
-    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True,
+    head_after = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 env=mc.git_env())
     check("pinned_source: the fixtures leave the repository's HEAD as it was",
           head_after.returncode == head_before.returncode and head_after.stdout == head_before.stdout)
@@ -2391,7 +2418,7 @@ try:
     import time  # noqa: E402
     t_env = time.time()
     try:
-        rb = subprocess.run(["lake", "build", *tmods], cwd=ROOT, capture_output=True, text=True,
+        rb = subprocess.run(["lake", "build", *tmods], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
                             env=dict(os.environ, LAKE_RESTORE_ARTIFACTS="true", TMPDIR=work))
         rb_rc, rb_out = rb.returncode, rb.stdout + rb.stderr
     except OSError as e:  # r11's P2-6
@@ -2414,6 +2441,12 @@ try:
           f"constants in the repository's; {time.time() - t_env:.0f}s)", envbad == [])
     for e in envbad[:50]:
         check("env_errors: " + e, False)
+    # Every registered named test has one range in the restored build (r23's
+    #     P3: a stale name is otherwise found only by a mutation run).
+    rbad = ["not checked: the test modules could not be built"] if rb_rc != 0 else mc.test_ranges(ROOT, mc.MUTATIONS)[1]
+    check(f"test_ranges: every registered named test has one range in the build", rbad == [])
+    for e in rbad[:50]:
+        check("test_ranges: " + e, False)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
