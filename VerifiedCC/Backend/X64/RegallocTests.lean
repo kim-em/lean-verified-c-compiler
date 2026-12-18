@@ -810,6 +810,12 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
             unless m''.check do throw (IO.userError s!"{f.path} ({lvl}): the destructed unit fails Mx.Unit.check")
             unless (emit o m'' place).isOk do
               throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
+            -- No function is lost or reordered by selection, allocation or
+            -- destruction (the checks below `zip` the units' functions).
+            let names : List String := g.funcs.map (·.name.name)
+            unless m.funcs.map (·.name.name) == names && m'.funcs.map (·.name.name) == names
+                && m''.funcs.map (·.name.name) == names do
+              throw (IO.userError s!"{f.path} ({lvl}): the selected, allocated or destructed unit has other functions than the middle end's {names}")
             for (fn, fn') in m.funcs.zip m'.funcs do
               let n := regCount fn
               let n' := regCount fn'

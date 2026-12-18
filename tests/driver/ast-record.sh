@@ -227,6 +227,25 @@ if "$cc" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 &
    && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level or preprocessing than the record" < k.log; then
   pass "check: -O1 -fpie and -O1 -fno-pie records name the level and the PIE level and check; another PIE level is refused"
 else fail "check: -O1 with an explicit PIE level ($(tail -2 r.log k.log))"; fi
+# The level and the PIC-only model together: a -fPIC -O1 record of a
+# unit whose code depends on both (p[i]'s indexed lea at -O1, the alias
+# call of its own function under pic) names pic 2, PIE level 0 and O1,
+# and checks. Each setting edited alone is refused by the check that
+# reads it: the code model's PIC level (config.codegen.pic 0, nonPic, no
+# alias) and the level (O0) by the replayed assembly, the provenance's
+# PIC level (source.pic 0) by the object's note.
+printf 'long at(long *p, long i) { return p[i]; }\nlong use(long *p, long i) { return at(p, i); }\n' > lvc.c
+if "$cc" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \
+   && py 'import json; c = json.load(open("lvc.rec"))["config"]["codegen"]; s = json.load(open("lvc.rec"))["source"]; assert (c["optLevel"], c["pie"], c["pic"], s["pie"], s["pic"]) == ("O1", 0, 2, 0, 2), (c, s)' \
+   && "$cc" --check-ast-record=lvc.rec lvc.o > k.log 2>&1 && has "matches lvc.o" < k.log \
+   && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["pic"] = 0; json.dump(r, open("lvcp.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
+   && py 'import json; r = json.load(open("lvc.rec")); r["source"]["pic"] = 0; json.dump(r, open("lvcs.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level or preprocessing than the record" < k.log \
+   && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvcl.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
+  pass "check: a -fPIC -O1 record names pic 2, PIE level 0 and O1 and checks; its code model, its level or its provenance PIC level edited alone is refused"
+else fail "check: -fPIC -O1 record ($(tail -2 r.log k.log))"; fi
 # Every spelling records its own level (the writer's, and the note's, which
 # the check compares): -O is O1, the last level given wins.
 lvok=1

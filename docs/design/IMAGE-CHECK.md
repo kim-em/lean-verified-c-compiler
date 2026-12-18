@@ -438,10 +438,13 @@ checker first, as the driver does after elaboration, and checks the
 pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
-**Accepted configurations.** `compileProgram` takes the tag, the
-semantic profile, the PIE level, whose code model
-(`CUnit.codeModelOf`) is the third field of `Compile.Opts`, and (since
-#424, after the reviewed baseline) the optimisation level, its fourth
+**Accepted configurations.** `compileProgram path tag prof cm lvl`
+takes the tag, the semantic profile, the code model `cm`, the third
+field of `Compile.Opts`, which the driver derives from the recorded PIE
+and PIC levels together (`CUnit.codeModelOf pie pic`: `pie` at a PIE
+level above 0, else `pic` at a PIC level above 0, else `nonPic`; so
+`pie = 0, pic = 2` is `.pic`, with its local aliases), and (since #424,
+after the reviewed baseline) the optimisation level `lvl`, its fourth
 field `optLevel` (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
@@ -585,7 +588,10 @@ where its tag says) though not rejected; a declaration-only unit has no
 tag-dependent content in the image. The
 checker supplies evidence for the link premise only; instantiating
 `toImage` with the tagged list (with PR 4's lemma that `srcOf` does not
-depend on the tags) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
+depend on the options the checker adopts from the records: stated as
+invariance of `srcOf` under equality of the ordered ASTs and profiles,
+which is all it reads, so it covers the tags, the code models and, since
+#424, the optimisation levels at once) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
 (`Driver.AstRecord.identity`, `sameIdentity`) and, from PR 6, the
 ordered-list comparison, the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
@@ -681,7 +687,8 @@ which is what the theorem takes and what `compileProgram` uses. Since
 of the identity (AST record version 3, `Driver.AstRecord.identity`); at
 the reviewed baseline (version 1) it was provenance, as it did not
 change what `compileProgram` did then. The other recorded driver
-settings (the PIE level beyond its code model) are provenance: replay checks that they
+settings (the raw PIE and PIC levels beyond the code model they select:
+`-fpic` and `-fPIC` give one code model, `pic`) are provenance: replay checks that they
 are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
@@ -788,7 +795,7 @@ each line links the round and names its finding numbers.
 **Design items.**
 - PR 5: the encoding of the intake inputs, the record format's versioning, and the `vcc-ast-record` fields shared with #290's CLI producer (one version for both).
 - PR 6: the certificate format the consumer's reader supplies.
-- PR 4: the proof that `srcOf` does not depend on unit tags, or the checked instantiation that replaces it.
+- PR 4: the proof that `srcOf` depends only on the ordered ASTs and profiles (so not on the tags, code models or optimisation levels the checker adopts from the records), or the checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract.
 
 **Interim classification and intake (PR 5, PR 8).**

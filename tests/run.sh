@@ -1310,6 +1310,27 @@ assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     check_lv "a recordless image of e at -O0 and d at -O1, both under -DK=1, checks with -DK=1 -O0 e.c -O1 d.c" ok "$lv/appde-n" -DK=1 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
     check_lv "the same image fails on the model with -DK=2 (only the -O1 unit, d.c, depends on K)" mismatch "$lv/appde-n" -DK=2 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
   else fail "level: the -DK=1 mixed-level fixture: $(head -3 "$out/stage.err")"; fi
+  #   The PIC-only model at a nonzero level: pc1.c, whose code depends on
+  #   __PIC__ (2 under -fPIC, so p[i]) and which calls its own function
+  #   (an alias call under pic), at -fPIC -O1, with pm.c at -fPIC -O0.
+  printf '#ifdef __PIC__\n#define PK __PIC__\n#else\n#define PK 0\n#endif\nlong at(long *p, long i) { return p[i + PK - 2]; }\nlong use(long *p, long i) { return at(p, i); }\n' > "$lv/pc1.c"
+  printf 'long use(long *p, long i);\nlong w[4] = { 1, 2, 3, 4 };\nint main(void) { return use(w, 1) == 2 ? 0 : 1; }\n' > "$lv/pm.c"
+  #   Standalone emission at -fPIC -O1: the -S text before its note, with
+  #   the alias call, and not the -fPIC -O0 text.
+  if "$cc" -fPIC -O1 -S "$lv/pc1.c" -o "$lv/pc1.s" 2>"$out/stage.err" && "$cc" --emit-c-unit="$lv/pc1.c" -fPIC -O1 -o "$lv/pce1.s" 2>>"$out/stage.err" \
+     && "$cc" --emit-c-unit="$lv/pc1.c" -fPIC -O0 -o "$lv/pce0.s" 2>>"$out/stage.err" \
+     && cmp -s <(before_note "$lv/pc1.s") "$lv/pce1.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$lv/pce1.s" && ! cmp -s "$lv/pce0.s" "$lv/pce1.s"; then
+    pass "level: --emit-c-unit -fPIC -O1 prints the -fPIC -O1 -S text before its note (an alias call), not the -fPIC -O0 one"
+  else fail "level: --emit-c-unit -fPIC -O1: $(head -3 "$out/stage.err")"; fi
+  if "$cc" -fPIC -O1 -c "$lv/pc1.c" -o "$lv/pc1.o" 2>"$out/stage.err" && "$cc" -fPIC -O0 -c "$lv/pm.c" -o "$lv/pm0.o" 2>>"$out/stage.err"; then
+    lv_link "a -fPIC -O0 object and a -fPIC -O1 object" "$lv/apppc" "$lv/pm0.o" "$lv/pc1.o"
+    check_lv "--check-image of the -fPIC mixed-level link from its records (pic at O0 and at O1)" ok "$lv/apppc"
+    if objcopy --remove-section=.note.vcc.unit "$lv/apppc" "$lv/apppc-n"; then
+      check_lv "its recordless image checks with -fPIC -O0 pm.c -O1 pc1.c" ok "$lv/apppc-n" -fPIC -O0 --c-unit="$lv/pm.c" -O1 --c-unit="$lv/pc1.c"
+      check_lv "and fails on the model with pc1.c at -O0 (the level)" mismatch "$lv/apppc-n" -fPIC -O0 --c-unit="$lv/pm.c" -O0 --c-unit="$lv/pc1.c"
+      check_lv "and with -fno-pie (the PIC model: no alias, another PK)" mismatch "$lv/apppc-n" -fno-pie -O0 --c-unit="$lv/pm.c" -O1 --c-unit="$lv/pc1.c"
+    else fail "level: the unit notes of apppc are not removed"; fi
+  else fail "level: the -fPIC mixed-level objects: $(head -3 "$out/stage.err")"; fi
   check_lv "a recordless image of a at -O1 and b at -O0 checks with -O1 a.c -O0 b.c (an explicit -O0 resets the level)" ok "$lv/app10-n" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
   check_lv "the level persists over --c-units: -O1 a.c b.c fails on the model (b is -O0 there)" mismatch "$lv/app10-n" -O1 --c-unit="$lv/a.c" --c-unit="$lv/b.c"
   check_lv "a at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O1 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
@@ -1641,35 +1662,32 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
   && pass "separate link: without the flag, that link gets a note that nothing was checked" \
   || fail "separate link: unused archive without the flag: $(head -3 "$out/stage.err")"
 #     A unit record of the previous format (`vcc-unit-3`, which has no
-#     level; made here by rewriting the format word of a current note):
-#     an object given to the link, or an archive member it takes, is
-#     refused by name (rebuild it) and nothing is published; a member the
-#     link does not take has its notes scanned but is not replayed, so the
-#     link is checked and runs.
-#     (Only the format word, the first field of each VCC note's
-#     descriptor in the .note.vcc.unit sections, is rewritten: the same
-#     bytes elsewhere, such as in a recorded path, are left alone.)
-v3() { python3 -I -c '
-import struct, sys
-b = bytearray(open(sys.argv[1], "rb").read())
-first = sys.argv[3:] == ["first"]  # only the first VCC note (a linked image has one per unit)
-shoff, = struct.unpack_from("<Q", b, 0x28); shent, shnum, shstr = struct.unpack_from("<HHH", b, 0x3a)
-sh = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shent) for i in range(shnum)]
-name = lambda o: bytes(b[sh[shstr][4] + o:b.index(0, sh[shstr][4] + o)])
-n = 0
-for s in sh:
-    if name(s[0]) != b".note.vcc.unit": continue
-    o, end = s[4], s[4] + s[5]
-    while o + 12 <= end:
-        nsz, dsz, _ = struct.unpack_from("<III", b, o)
-        d = o + 12 + (nsz + 3) // 4 * 4
-        if bytes(b[o + 12:o + 12 + nsz]) == b"VCC\0" and b[d:d + 11] == b"vcc-unit-4\0" and not (first and n):
-            b[d:d + 10] = b"vcc-unit-3"; n += 1
-        o = d + (dsz + 3) // 4 * 4
-assert n == 1, n
-open(sys.argv[2], "wb").write(b)' "$@"; }
+#     level): an object given to the link, or an archive member it takes,
+#     is refused by name (rebuild it) and nothing is published; a member
+#     the link does not take has its notes scanned but is not replayed, so
+#     the link is checked and runs.
+#     (The old layout itself, as an older lean-cc wrote it: the unit's -S
+#     text, its note's descriptor given the format word vcc-unit-3 and
+#     no level field (field 9), its length and padding recomputed, then
+#     assembled.)
+v3s() {  # SRC OUT.o: SRC (in $sl/src, compiled with -Iinc) with a vcc-unit-3 note
+  (cd "$sl/src" && "$cc" -S -Iinc "$1" -o "$2.s") && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-4" and fs[-1] == b"" and len(fs) - 1 == 13 + int(fs[12]), fs[:13]
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[10:]
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
+}
 v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild"
-if v3 "$sl/b.o" "$sl/b3.o" && v3 "$sl/unused.o" "$sl/unused3.o" \
+if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
   if "$cc" "$sl/a.o" "$sl/b3.o" -o "$sl/app-v3" 2>"$out/stage.err"; then fail "separate link: an object with a vcc-unit-3 record must be refused"
@@ -1680,14 +1698,16 @@ if v3 "$sl/b.o" "$sl/b3.o" && v3 "$sl/unused.o" "$sl/unused3.o" \
   elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3m" ]; then pass "separate link: an archive member the link takes with a vcc-unit-3 record is refused by name, nothing published"
   else fail "separate link: vcc-unit-3 member: $(head -3 "$out/stage.err")"; fi
   sep_checked "a link with an untaken vcc-unit-3 archive member" "$sl/app-v3u" "$sl/a.o" "$sl/b.o" -L"$sl" -lunused3
-  #   The standalone replay (`--check-image=FILE`, its own note reading):
-  #   the checked image passes, and with one of its notes rewritten to
-  #   vcc-unit-3 it is refused by name.
-  if "$cc" --check-image="$sl/app-v3u" 2>"$out/stage.err" && v3 "$sl/app-v3u" "$sl/app-v3i" first; then
+  #   The standalone replay (`--check-image=FILE`, its own note reading)
+  #   of images gcc links (-z now, --emit-relocs): with b.o the image
+  #   passes (the control), with b3.o it is refused by name.
+  rm -f "$sl/app-v3c" "$sl/app-v3i"
+  if gcc -Wl,-z,now -Wl,--emit-relocs "$sl/a.o" "$sl/b.o" -o "$sl/app-v3c" 2>"$out/stage.err" && "$cc" --check-image="$sl/app-v3c" 2>>"$out/stage.err" \
+     && gcc -Wl,-z,now -Wl,--emit-relocs "$sl/a.o" "$sl/b3.o" -o "$sl/app-v3i" 2>>"$out/stage.err"; then
     if "$cc" --check-image="$sl/app-v3i" 2>"$out/stage.err"; then fail "separate link: --check-image of an image with a vcc-unit-3 record must be refused"
-    elif grep -qF "$v3msg" "$out/stage.err"; then pass "separate link: --check-image of an image with a vcc-unit-3 record is refused by name (the untouched image passes)"
+    elif grep -qF "$v3msg" "$out/stage.err"; then pass "separate link: --check-image of an image with a vcc-unit-3 record is refused by name (the same link with the current record passes)"
     else fail "separate link: --check-image, vcc-unit-3 image: $(head -3 "$out/stage.err")"; fi
-  else fail "separate link: --check-image of the checked image, or its vcc-unit-3 rewrite: $(head -3 "$out/stage.err")"; fi
+  else fail "separate link: --check-image of the gcc-linked control, or the vcc-unit-3 image: $(head -3 "$out/stage.err")"; fi
 else fail "separate link: the vcc-unit-3 objects"; fi
 #     A linker script that discards one included unit's note: refused,
 #     not taken for foreign code.

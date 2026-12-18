@@ -582,8 +582,8 @@ another level gives its assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-P
 `-fPIC` likewise, the last of them winning (`CheckImage.pieArgs`). It
 elaborates the source afresh and prints its assembly, which is the text an
 earlier compile wrote before its unit note whenever both compile the same
-post-intake unit with the same `Compile.Opts` (its profile, code model
-and unit tag; other units or models can happen to give the same text, such as an
+post-intake unit with the same `Compile.Opts` (its profile, code model,
+optimisation level and unit tag; other units or models can happen to give the same text, such as an
 alias-free unit under `pie` and `nonPic`). Inputs that can change the
 unit, the profile or the tag include a `-D` or a
 `-std=` the compile had (`--emit-c-unit` takes neither, and compiles

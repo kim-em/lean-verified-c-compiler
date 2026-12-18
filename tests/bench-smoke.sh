@@ -1546,6 +1546,18 @@ if [ -w /dev/full ]; then
     && ! grep -q "instructions / gcc-O1" "$mm/efull.err" \
     && pass "micro measure: a report that cannot be written to --out gives no comparison (neither family)" || fail "micro measure: --out /dev/full (rc=$mrc): $(tail -n 2 "$mm/efull.err")"
 fi
+# A destination that is standard error's own file (`--out F 2>F`, or a
+# hard link to F): refused before anything is measured (the comparisons,
+# at standard error's offset, would overwrite the report), F left with
+# the refusal alone.
+rm -f "$mm/same.tsv" "$mm/same-link.tsv"
+mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 --out "$mm/same.tsv" 2> "$mm/same.tsv" || mrc=$?
+src=$mrc; : > "$mm/same2.err"; ln -f "$mm/same2.err" "$mm/same-link.tsv"
+mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/same-link.tsv" 2> "$mm/same2.err" || mrc=$?
+[ "$src" -eq 2 ] && grep -q "names the file standard error writes to" "$mm/same.tsv" && ! grep -q "instructions" "$mm/same.tsv" \
+  && [ "$mrc" -eq 2 ] && grep -q "names the file standard error writes to" "$mm/same2.err" && ! grep -q "instructions" "$mm/same2.err" \
+  && pass "micro measure: --out naming standard error's file (itself or a hard link) is refused before measuring, no report and no comparison" \
+  || fail "micro measure: --out on standard error's file (rc=$src/$mrc): $(tail -n 2 "$mm/same.tsv")"
 rm -f "$mm/counts"
 # A compiler that exits, leaving a helper holding its output: the
 # deadline passes, and the group, the helper with it, is killed.

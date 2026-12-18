@@ -25,8 +25,9 @@ exit, never a crash.
 The same path serves `lean-cc --emit-c-unit=FILE.c [CODE-MODEL] [-O<level>] [-o OUT.s]`
 (a C file compiled on its own, `compileC`) and `--check-image=IMAGE [-O<level>]
 --c-unit=FILE.c`, each at its optimisation level (`Opts.optLevel`);
-`CODE-MODEL` is one of `CheckImage.pieArgs`: `-fpie`, `-fPIE`, `-fno-pie`,
-`-fno-PIE`, `-fno-pic` or `-fno-PIC` (docs/DRIVER.md).
+`CODE-MODEL` is one or more of `CheckImage.pieArgs`, the eight code-model
+flags `-fpie`, `-fPIE`, `-fpic`, `-fPIC`, `-fno-pie`, `-fno-PIE`,
+`-fno-pic` and `-fno-PIC`, the last of them winning (docs/DRIVER.md).
 -/
 
 namespace Driver.CUnit
@@ -157,8 +158,9 @@ success, the object and its assembly text as `emitText` returns it,
 which the driver emits before the unit record's note (issue #110);
 otherwise why it cannot be. It is the text to which `-S` and `-c`
 append the note, before `-S` writes it and `-c` assembles it, for a compile of the one
-unit with the options `o` (at its PIE level and optimisation level,
-`o.pieLevel` and `o.codegen.optLevel`), and the unit's own tag, not one `uniqueTag`
+unit with the options `o` (under the code model of its PIE and PIC
+levels, `o.pieLevel` and `o.picLevel`, and at its optimisation level,
+`o.codegen.optLevel`), and the unit's own tag, not one `uniqueTag`
 gives a repeated input (Codex round 9 on PR #206), for the same
 elaborated program: each command elaborates the file afresh, so a unit
 whose text depends on the translation (`__TIME__`, C17 6.10.8.1p1) can

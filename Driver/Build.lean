@@ -1209,9 +1209,12 @@ frame pointer (frames are addressed from `%rsp`), gives every definition
 default visibility in `.text`, `.rodata`, `.data` or `.bss`, contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note, `UnitRecord.noteAsm`, with its source path, its PIE
-level and its optimisation level: a replay preprocesses the unit with
-the PIE level's macros and compiles it at the optimisation level). So it
+non-allocated note, `UnitRecord.noteAsm`, with its source path, its
+code-model word (`UnitRecord.codeModelWord`: the PIE level, or `pic1` or
+`pic2` for a PIC-only compile) and its optimisation level: a replay
+preprocesses the unit with that word's macros, the PIE level's four or,
+for `pic1` and `pic2`, `__pic__` and `__PIC__` alone, compiles it under
+its code model, and at the optimisation level). So it
 honours every setting except: debug
 information, a visibility other than `default`, keeping the frame
 pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.

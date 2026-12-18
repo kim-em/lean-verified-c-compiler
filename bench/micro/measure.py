@@ -77,7 +77,9 @@ recorded is `mismatch`), then perf's exit and the output, and last the
 instruction floor. A deadline runs from
 before the launch and covers the output and the exit together: output
 or an exit observed after it, or bytes read after it, are a timeout.
-An empty `--cc`, `--base-cc` or `--out` operand is refused. If the report cannot be
+An empty `--cc`, `--base-cc` or `--out` operand is refused, and so is an
+`--out` naming the file standard error writes to (itself or a hard link:
+the comparisons would overwrite the report). If the report cannot be
 written, no comparison is printed (exit 1).
 `gcc`, `perf` and `size` must be on PATH, gcc must build
 waitstatus.c, and Python and the kernel must provide pidfds
@@ -151,6 +153,7 @@ import select
 import selectors
 import shutil
 import signal
+import stat
 import statistics
 import subprocess
 import sys
@@ -357,6 +360,15 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     return p.returncode, bytes(out), bytes(err)
 
 
+def _same_file(st, fd):
+    """Is `st` (a regular file's status) the file open on descriptor `fd`?"""
+    try:
+        other = os.fstat(fd)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) == (other.st_dev, other.st_ino)
+
+
 def tail(err):
     lines = err.decode(errors="replace").strip().splitlines()
     return lines[-1] if lines else ""
@@ -542,6 +554,13 @@ def run(a, ap):
     for name, v in (("--cc", a.cc), ("--base-cc", a.base_cc), ("--out", a.out)):
         if v == "":
             ap.error(f"{name} is given an empty operand")
+    if a.out:
+        try:
+            out_st = os.stat(a.out)
+        except OSError:
+            out_st = None
+        if out_st is not None and _same_file(out_st, 2):
+            ap.error(f"--out names the file standard error writes to ({a.out})")
     if not 1 <= a.reps <= 100:
         ap.error("--reps is from 1 to 100")
     for name, v in (("--timeout", a.timeout), ("--build-timeout", a.build_timeout)):
@@ -670,7 +689,18 @@ def run(a, ap):
         os.kill(os.getpid(), signal.SIGTERM)
     try:
         if a.out:
-            with open(a.out, "w") as f:
+            # Opened without truncating, so that a destination that is
+            # standard error's own file (`--out F 2>F`, or a hard link to
+            # it) is refused before its contents are touched: the
+            # comparisons, written at standard error's own offset, would
+            # overwrite the report.
+            fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o666)
+            with os.fdopen(fd, "w") as f:
+                if _same_file(os.fstat(fd), 2):
+                    print(f"measure: --out names the file standard error writes to ({a.out}); no report and no comparison is given",
+                          file=sys.stderr)
+                    sys.exit(1)
+                os.ftruncate(fd, 0)
                 f.write(text)
         else:
             sys.stdout.write(text)
