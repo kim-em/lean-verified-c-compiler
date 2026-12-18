@@ -213,15 +213,15 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   there, and `retOut` stepped). For a compiled unit the stubs are in the
   code, so `boundary_of_compile` no longer takes `hsep`.
 - **Executable extent** (`extent`): the executable's start address plus
-  the sum of its directives' sizes is at most `2^47` (so no directive's address wraps, and every
-  label lies in the canonical lower half). The executable may extend past
+  the sum of its directives' sizes is at most `2^47` (so no directive's
+  address wraps, and every byte it occupies lies in the canonical lower
+  half; a zero-sized label at its end may be at `2^47` itself). The executable may extend past
   the code range on either side: a linked program's executable is its
   pieces in address order, and the labels and data directives of its
-  data sections give the data labels their addresses, and no data
-  directive is fetched (`Fetch` asks for the code range; a zero-sized
-  data label at an instruction's address is inert there). The bound is on
-  the end: the last byte is below `2^47`, and a zero-sized label may sit
-  at `2^47` itself (`edge_extent_inclusive`, `edge_not_loaded`). Until PR 10's first review
+  data sections give the data labels their addresses, and only an instruction does work when fetched (`Fetch` asks for the code range and an instruction in the group of directives at `pc`; a zero-sized directive with it, a label or empty data, must be inert). The bound is on
+  the end: the last byte is below `2^47` (`edge_extent_inclusive`,
+  `edge_loaded`, `edge_not_loaded`), and a zero-sized label may sit at
+  `2^47` itself. Until PR 10's first review
   the bound was `codeHi`, which no linked program with data could meet,
   so its loader assumption was vacuous; `fixture_loaded`
   (`Target/LinkTests.lean`) shows a linked program with `.rodata`,
@@ -732,8 +732,9 @@ modifier Kraken would use its unresolved-symbol fallback.
 
 **The executable** (`Linked.exe`): the pieces' directives in address
 order, gaps `blank`, starting at the first piece. It may extend past the
-code range on either side (lld puts `.rodata` below `.text`): the data
-pieces' data directives are never fetched; their bytes are data
+code range on either side (lld puts `.rodata` below `.text`): of the
+data pieces' directives only zero-sized inert ones (labels, empty data)
+may be in a group `Fetch` admits; their bytes are data
 memory (`InitMem`), and `Loaded.extent` bounds the executable by `2^47`,
 not by the code range. Kraken resolves labels
 within it (`addr_eq`: `exe.labels.label? l = Linked.addr l`, computed
@@ -856,9 +857,12 @@ as the model's instruction (`Target/Disasm.lean`). A passing file gives
 the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
 facts, for exactly the `model` of the units (`checkFile_nil`). The driver
 runs it after the links docs/TRUST.md, *Which links get the check*, lists
-(`Driver/CheckImage.lean`); the others, such as a link with `-z lazy`,
-run with a note that the link was not checked, or are refused under
-`-fvcc-require-image-check`.
+(`Driver/CheckImage.lean`); its other final links of an executable,
+such as one with `-z lazy`, run with a note that the link was not
+checked, or are refused under `-fvcc-require-image-check`. A partial
+link (`-r`) makes an object, checked when it is linked into an
+executable; a link `lean-cc` does not run (Lake's own `clang`, say) gets
+neither, and `lean-cc --check-image=FILE` checks it afterwards.
 
 ## The open semantics with the C events (milestone 3, `Target/X64/Open.lean`)
 

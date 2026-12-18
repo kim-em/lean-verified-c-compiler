@@ -43,8 +43,10 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   stack of the loader (`Stack`). The executable is the pieces in
   address order, so it may extend past the code on either side: the
   labels and data directives of `.rodata`, `.data` and `.bss` give the
-  data labels their addresses; no data directive is fetched (`X64.Fetch` asks
-  for the code range); their bytes are data memory (`InitMem`).
+  data labels their addresses; only an instruction does work when
+  fetched (`X64.Fetch` asks for the code range and an instruction in the
+  group of directives at `pc`; a zero-sized directive with it, a label or
+  empty data, must be inert); their bytes are data memory (`InitMem`).
   `X64.Loaded.extent` bounds the executable only by the canonical lower
   half, not by the code's range (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, and

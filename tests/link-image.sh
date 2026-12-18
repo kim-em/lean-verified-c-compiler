@@ -1368,6 +1368,7 @@ else
   # A foreign object with a function nothing calls in its own section:
   # --gc-sections must collect it (the GC cases show GC ran).
   gcc -c -O2 -fPIC -ffunction-sections "$src/lld-gc.c" -o "$ld2/lld-gc.o" || fail "lld: gcc -c lld-gc.c"
+  nm "$ld2/lld-gc.o" 2>/dev/null | has -E ' T lld_gc_unused$' || fail "lld: lld-gc.o does not define lld_gc_unused"
   # lldrun NAME TYPE GC ER LINK-COMMAND...: the link's layout is lld's
   # (a nonempty `.relro_padding`, `SHT_NOBITS`, ending where
   # `PT_GNU_RELRO` ends; `.rodata` below `.text`), its ELF type is TYPE
@@ -1383,16 +1384,23 @@ else
     local pad pa ps re ro tx
     pad=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".relro_padding" && $2 == "NOBITS" { print $3, $5 }')
     pa=${pad% *}; ps=${pad#* }
-    re=$(awk '$1 == "GNU_RELRO" { printf "%d\n", strtonum($3) + strtonum($6) }' "$ld2/$name.seg")
+    # The hex fields are added by bash (mawk has no strtonum).
+    re=$(awk '$1 == "GNU_RELRO" { print $3, $6 }' "$ld2/$name.seg")
+    [ -n "$re" ] && re=$(( ${re% *} + ${re#* } ))
     if [ -z "$pad" ] || [ $((16#$ps)) -eq 0 ] || [ -z "$re" ] || [ $((16#$pa + 16#$ps)) -ne "$re" ]; then
       fail "lld: $name: no nonempty SHT_NOBITS .relro_padding ending with PT_GNU_RELRO (padding ${pad:-none}, RELRO end ${re:-none})"; return; fi
     ro=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".rodata" { print $3 }')
     tx=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".text" { print $3 }')
     if [ -z "$ro" ] || [ -z "$tx" ] || [ $((16#$ro)) -ge $((16#$tx)) ]; then fail "lld: $name: .rodata (${ro:-none}) is not below .text (${tx:-none})"; return; fi
     if ! readelf -h "$ld2/$name" | has -E "Type: +$ty "; then fail "lld: $name: not of ELF type $ty"; return; fi
-    if [ "$gc" = 1 ] && nm "$ld2/$name" | has -E ' lld_gc_unused$'; then fail "lld: $name: --gc-sections did not collect lld_gc_unused"; return; fi
-    if [ "$er" = 1 ] && ! readelf -rW "$ld2/$name" | awk '/^Relocation section .\.rela\.text/ { f = 1; next } /^Relocation section/ { f = 0 } f' \
-         | has -E ' sum [+-]'; then fail "lld: $name: --emit-relocs kept no relocation of the call of sum in .rela.text"; return; fi
+    if [ "$gc" = 1 ]; then
+      local syms
+      if ! syms=$(nm "$ld2/$name" 2>&1); then fail "lld: $name: nm failed: $syms"; return; fi
+      if has -E ' lld_gc_unused$' <<< "$syms"; then fail "lld: $name: --gc-sections did not collect lld_gc_unused"; return; fi
+    fi
+    if [ "$er" = 1 ] && ! readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
+         | has -E ' R_X86_64_(PLT32|PC32) +[0-9a-f]+ +sum [+-]'; then
+      fail "lld: $name: --emit-relocs kept no R_X86_64_PLT32 or PC32 relocation of the call of sum in .rela.text"; return; fi
     readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1
     if ! has '/lld-a\.c$' < "$ld2/$name.rec" || ! has '/lld-b\.c$' < "$ld2/$name.rec"; then fail "lld: $name: a unit record is missing"; return; fi
     if ! "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 || [ -s "$ld2/$name.chk" ]; then
@@ -1403,13 +1411,19 @@ else
     else fail "lld: $name: wrote '$(od -c "$ld2/$name.out" | head -2)' with status $st, not 4 and a newline and 0"; fi
   }
   # The host clang must take --ld-path (clang 12 and later), else the
-  # host group is skipped.
+  # host group is skipped; a clang that takes it but cannot link with
+  # lld is a failure, with its diagnostic.
   printf 'int main(void) { return 0; }\n' > "$ld2/probe.c"
-  if command -v clang > /dev/null && clang -fuse-ld=lld --ld-path="$lld" "$ld2/probe.c" -o "$ld2/probe" > /dev/null 2>&1; then
+  if ! command -v clang > /dev/null; then echo "SKIP link-image: lld: no clang on PATH for the host-library links"
+  elif ! clang -fuse-ld=lld --ld-path="$lld" -### "$ld2/probe.c" -o "$ld2/probe" > /dev/null 2>&1; then
+    echo "SKIP link-image: lld: the clang on PATH does not take --ld-path (clang 12 and later)"
+  elif ! clang -fuse-ld=lld --ld-path="$lld" "$ld2/probe.c" -o "$ld2/probe" > "$ld2/probe.log" 2>&1; then
+    fail "lld: clang --ld-path=$lld cannot link a probe: $(head -3 "$ld2/probe.log")"
+  else
     lldrun lld-np EXEC 0 0 clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now "${np[@]}"
     lldrun lld-pie DYN 0 0 clang -fuse-ld=lld --ld-path="$lld" -pie -Wl,-z,now "${pie[@]}"
     lldrun lld-np-er EXEC 0 1 clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now -Wl,--emit-relocs "${np[@]}"
-  else echo "SKIP link-image: lld: no clang on PATH that takes --ld-path for the host-library links"; fi
+  fi
   if [ -n "$lp" ] && [ -x "$lp/bin/clang" ] && [ -x "$lp/bin/ld.lld" ]; then
     lk=("$lp/bin/clang" --sysroot="$lp" -fuse-ld=lld --ld-path="$lp/bin/ld.lld" -L"$lp/lib" -L"$lp/lib/glibc")
     lldrun lake-pie DYN 1 0 "${lk[@]}" -Wl,-z,now -Wl,--gc-sections "${pie[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared

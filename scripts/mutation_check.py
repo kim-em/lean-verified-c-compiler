@@ -767,7 +767,8 @@ MUTATIONS += [
     dict(id="tgt-loaded-extent",
          what="Loaded.extent: only the executable's start address is bounded (its "
               "directives' sizes are not summed), so an image whose oversized directive wraps a "
-              "later instruction round onto an external's stub is loaded (review 24)",
+              "later instruction round onto an external's stub is loaded (the wrapped-directive "
+              "failure review 24 addressed)",
          file=X64,
          hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
                  "  extent : I.exe.startAddr.toBitVec.toNat < 2 ^ 47\n")],
@@ -779,6 +780,13 @@ MUTATIONS += [
          hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
                  "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 64\n")],
          test=(TGTTESTS, "edge_not_loaded")),
+    dict(id="x64-extent-exclusive",
+         what="Loaded.extent: the bound is strict, so an executable ending exactly at 2^47 "
+              "is not loaded (#490's third review)",
+         file=X64,
+         hunks=[("  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum ≤ 2 ^ 47\n",
+                 "  extent : I.exe.startAddr.toBitVec.toNat + (I.exe.program.map (·.size)).sum < 2 ^ 47\n")],
+         test=(TGTTESTS, "edge_loaded")),
     dict(id="src-envbad-extret",
          what="EnvViolation: a return with a bad access is a violation with no external call "
               "pending (the prerequisite becomes True), so an unsolicited return from the "

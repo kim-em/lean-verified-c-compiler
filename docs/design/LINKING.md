@@ -58,8 +58,7 @@ from the trace. So a linked program is again one `Image`:
   The executable is the pieces in address order, so it may extend past
   the code range on either side (lld puts `.rodata` below `.text`): the
   labels and data directives of `.rodata`, `.data` and `.bss` give the
-  data labels their addresses; no data directive is fetched (`Fetch` asks for
-  the code range). `Loaded.extent` therefore bounds the executable only
+  data labels their addresses; only an instruction does work when fetched (`Fetch` asks for the code range and an instruction in the group of directives at `pc`; a zero-sized directive with it, a label or empty data, must be inert). `Loaded.extent` therefore bounds the executable only
   by the canonical lower half (`2^47`), neither by `codeHi` nor by
   `codeLo` (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, so `LinkLoaded`
