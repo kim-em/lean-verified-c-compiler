@@ -76,7 +76,10 @@ replaces a short distinctive piece of text in one definition, runs
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
-  normally refused as a setup error before any mutant runs).
+  normally refused as a setup error before any mutant runs);
+* `NOTEST`: the file cannot be read, or a scan of it that completes
+  finds the named test declared nowhere (a scan that refuses first
+  gives `NOSPAN`; likewise normally a setup error).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -100,8 +103,9 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause, `with`, `by`, `:=`, a closing bracket, a `--` comment or a
-  plain `/-` comment). Any other column-0 line starts a command
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--`
+  comment or a plain `/-` comment). Any other column-0 line, a
+  `deriving` line aside (it has its own rule, below), starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
   needed there (twenty-first review; before it, a list of commands missed
@@ -110,7 +114,7 @@ commands, so two kinds of line end a span:
   modifiers, is a keyword that only starts a command: `theorem`, `def`,
   `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
   `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
-  `macro`, `syntax`, `notation`, `elab`, `deriving instance`, ...
+  `macro`, `syntax`, `notation`, `elab`, ...
   (`COMMAND` in the script). No term, tactic or clause of a declaration
   starts with one (twenty-second review: an indented `opaque` after the
   named theorem used to stay in its span, so an error there was
@@ -146,9 +150,94 @@ as if that token began the line: in column 0 if the line where the
 comments began does, indented otherwise. So `/- note -/ opaque other`
 ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
-that is only comments continues it. A span that runs into a block
-comment (or string) never closed by the end of the file has no
-determinable end and is refused like an ambiguous line.
+that is only comments continues it.
+
+Four forms are refused rather than lexed (#411; no test file uses
+any). If a file holds one anywhere, every span in it is refused, naming
+the form and its line:
+
+* a raw string literal: an `r"`, `r#"`, ... outside comments and strings
+  as the quote toggling reads them, whatever precedes the `r` (so an
+  identifier ending in `r` directly before a string is refused too), or
+  the text `r#"`, `r##"`, ... anywhere, comments and strings included
+  (the error names the text found). A hashless `r"` inside a string
+  (`"+r"`, an asm constraint), outside an interpolation's `{...}`, is
+  text to the toggling and is not detected;
+* a block comment still open at the end of the line where it opened, if
+  a token comes before it on that line (`trivial /- note` followed by
+  `-/ theorem u`) or the line began inside a comment or a string (at
+  any depth: an inner `/-` in a comment counts). The line-based scan
+  would not see a command after it, or would take a constructor named
+  after a keyword for one. Outside a block comment, a doc comment's
+  opener `/--` or `/-!` is three characters (`/--/` does not close
+  itself); inside one, `/--/` is a nested `/-` and its closer, as in
+  Lean. A leading comment,
+  alone on its lines, is judged as above;
+* a `'"'` (or `'\"'`) after anything but a space, an opening bracket (`(`, `[`, `{`,
+  `⟨`), a comma, a semicolon or `=`: it is a
+  character literal after a prefix operator or notation (`!'"'`,
+  `²'"'`) but an identifier's apostrophe before a string after an
+  identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
+  which, so a string may be misplaced;
+* a `/-`, `--`, `r#`, a `'"'` or `'\"'`, or an `r"` after no identifier character, inside
+  the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
+  as the toggling reads it (a conservative text trigger, best effort:
+  #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
+  comment or a raw string, or holds a quote, which the toggling takes for string text, so
+  a quote in it would be misread. An ordinary string holding C code
+  (`"{ n--; }"`) is no interpolation and is not refused.
+
+A line beginning with `deriving`, in column 0 or indented, is judged
+alone: `deriving instance` and `deriving noncomputable instance`, with
+only spaces between the words, are commands and end the span. A
+clause `deriving C, ...` continues it in column 0 and is refused when
+indented, both as on main. The rule decides the `deriving` line only:
+the lines after it are judged by the rules above, as on main (so a
+class list continued on an indented line continues the span if that
+line passes the usual continuation checks, and one continued in
+column 0, `deriving Repr,` then `BEq`, ends it there).
+A column-0 identifier such as `deriving.x` or `deriving'` continues the
+span, as before; a non-ASCII character next to `deriving` or
+`deriving instance` (`deriving℀`, `derivingα`, `deriving§`,
+`deriving instanceα`) may continue an identifier and is refused.
+Any other spelling (a comment, a line break or whitespace other than
+spaces after `deriving` or `noncomputable`) is refused. This rule
+comes before the column-0 rule above: a column-0 `deriving` line that it
+refuses is not taken for a command.
+
+Strings are lexed as by main's parser: outside a recognised character
+literal (`'"'` after a space or bracket), a quote opens one and the next
+unescaped quote closes it, whatever introduces it (`s!"..."` included;
+its `{...}` terms are not lexed). That toggling misplaces text in an
+escaped identifier `«...»`, in an interpolation's `{...}`, in a
+syntax quotation `` `(...) `` and in a `raw⟦...⟧` term, where the `deriving` rules could act on
+text; and a file may declare syntax that makes a command's spelling a
+term (a notation `deriving noncomputable instance ...`, a
+`@[term_parser]`). So main's parser before #411, kept verbatim in the
+script (`_main_decl_span_lines`) and run on the same lines (Lean's: see
+below), referees the files the whole-file refusals above leave (they
+are checked first, so a raw string refuses a file that also declares a
+name twice). Its refusal of a duplicate declaration always stands. In a file that holds a `«`, a `` `( `` or a
+`⟦` (anywhere, comments included), a `{` inside an ordinary string as the
+toggling reads it (not in a comment), or a word that declares syntax
+(`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
+`declare_syntax_cat`, an attribute such as `term_parser` or
+`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `#eval`,
+`parserExtension` or `Parser`, which may register syntax; anywhere,
+with no left boundary: comments, qualified names (`Lean.Parser.node`)
+and a word glued to a literal (`0notation`) included), a span other
+than main's is refused. So the `deriving` rules give a span of their
+own only in files the toggling reads as Lean does, with Lean's own
+syntax; elsewhere the result is main's or a refusal. Syntax a file
+imports is not seen: no module of the repository declares a notation
+spelled like a command.
+
+Lines are counted as Lean counts them, by both parsers: a line ends at
+LF (CRLF is one break), not at a lone CR inside a string.
+
+A span that runs into a block comment (or string) never closed by the
+end of the file has no determinable end and is refused like an
+ambiguous line.
 
 An indented line that may start either a command or a part of the
 declaration (`open ... in` and `set_option ... in`, which are also
@@ -156,9 +245,11 @@ tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
 alone, which may begin a structure field; a `#` command such as
 `#guard`, which may also be a tactic) is not guessed at: if one occurs
 inside a named test's span, or the test's name is declared more than
-once or not at all, the script refuses to run (setup error, exit 2,
+once or not at all, or the span check finds its file missing,
+unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
-`NOSPAN`. The test files are written so that this does not happen (none
+`NOSPAN` (`NOTEST` for a file that cannot be read, or a completed scan
+that finds the name nowhere). The test files are written so that this does not happen (none
 of the current named tests needs it). An error in the following
 declaration, whatever it is, is thus never attributed to the named test.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
@@ -171,7 +262,9 @@ commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
 `initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
 comment delimiter or other non-identifier character written directly
 after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
-tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
+tactic, term and identifier lines that continue a span; the refused
+forms, the referee against main's parser, the `deriving` command
+spellings, Lean's line counting and an unreadable named-test file) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module
