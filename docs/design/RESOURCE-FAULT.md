@@ -94,17 +94,9 @@ has two consequences:
   unmapped guard below it. The only permitted fault is
   `Open.Step.guard` (see it). For how the code generator grows a frame,
   see `Frame.grow`.
-* **Target faults are permitted after a source prefix.** `Beh.Improves`
-  permits a target fault after any trace prefix the source can produce
-  (its third clause). `SafeAt`'s conclusion has the same clause, and
-  also the release after an `envBad` prefix. `LTS.fault` is the target's
-  own: "Source semantics have none".
-* **`BSim`.** It releases the target where the source can silently
-  reach `ub ∨ envBad` (`SilentBad`). In the other arm of
-  `BSim.refines`, a target fault first matches the target's prefix
-  (`sim.star`), and `Behaves.exists_of_star` then supplies a source
-  behaviour extending that prefix. That behaviour may take further
-  source steps, but none has to match the fault.
+* **Target faults are permitted after a source prefix**: see
+  `Beh.Improves`, `SafeAt` and `LTS.fault`.
+* **`BSim`**: see `SilentBad` and `BSim.refines`.
 * **Today related states are bounded.** The
   bridge's memory invariant gives every source block a target address
   below `2 ^ 47` (`MemInv.consistent`: the target addresses are a
@@ -222,21 +214,15 @@ Notes on the definitions:
   `placement_of_consistent`.
 * **Two allocations that are not the units' own keep the bound**
   (`Mem.KeepsBound`; see `EnvOps.alloc`, `EnvBadOps.allocBad` and
-  `ArgsMem`). This is the same principle as `Placement`, applied to the
-  memory before the step. Without it, an environment allocation could
-  take the only bounded hole that an unrevealed local needs, and `argv`
-  could take the only bounded slot of a private static. Either would
-  push the unit's object above the bound out of a bounded memory. A
-  later reveal could then fail, or a cast through `Aligned` could become
-  undefined, where the old semantics had an `allocBad` or no such
-  `ArgsMem`.
+  `ArgsMem`). The reason is decision 72: without it, an environment
+  allocation could take the only bounded hole that an unrevealed local
+  needs (`env_alloc_keeps_bound`), and `argv` the only bounded slot of a
+  private static (`argv_keeps_bound`).
 
 What this means:
 
-* **Observations in a bounded memory are as before.** In a memory with
-  a bounded placement, the placements that count are the bounded ones,
-  so a reveal (`ValidAddr`), a comparison (`PlaceWith`) and an alignment
-  check (`Aligned`) mean what they meant before #309 in that memory.
+* **Observations in a bounded memory are as before** (see `Placement`,
+  `ValidAddr`, `PlaceWith` and `Aligned`; decision 72).
   Every memory the semantics reached before #309 had a bounded
   placement. Allocations are not observations: for when an allocation's
   placement premise now holds, see `Proof.CStep.alloc_consistent` and its
@@ -296,23 +282,17 @@ be revealed: take its position in a bounded placement
 (`reveal_exists_of_bounded`). That is still so in a memory with a bounded
 placement. With none, a reveal can fail.
 
-**One quantifier for the placement fallbacks of #309.** A step that
-reveals does so inside one atomic relation (`CallStep`, `ToAbiRet` with
-its closure, `RevealMore`, `EnvOps`, `BFWrite`). A choice of addresses
-that fails part way is not a state. For the quantifier of each fallback,
-see `Step.callUB`, `Step.envPlaceUB` (with `EnvPlaceFail.readClosure`)
-and, for the new rules, `SemTestsRestriction1.table`.
+**The placement fallbacks of #309.** A step that reveals does so inside
+one atomic relation (`CallStep`, `ToAbiRet` with its closure,
+`RevealMore`, `EnvOps`, `BFWrite`); a choice of addresses that fails part
+way is not a state. See `Step.callUB`, `Step.envPlaceUB` and, for the new
+rules, `SemTestsRestriction1.table`.
 
-The legacy per-placement rules are different, and stay so (the
-coordinator's ruling): the UB rules that take a `RevealMore` choice (see
-each constructor; `RedUB.placed` is one) fire if some placement choice
-leaves the step undefined: the placement is the
-implementation's choice, not the program's, so a step must be defined
-for every placement it may pick. `held` inherits the judgment of the
-`RedUB` it replays. `asmUB` and `asmS0UB` stay per
-placement for the contract's precondition likewise; for which failed
-placements reach them and which reach `asmPlaceUB` and `asmS0PlaceUB`,
-see those constructors. In a memory with no bounded placement this is no
+The legacy per-placement rules (see each constructor; `RedUB.placed`,
+`held`, `asmUB` and `asmS0UB` among them) stay as they are (the
+coordinator's ruling): the placement is the implementation's choice, not
+the program's, so a step must be defined for every placement it may
+pick. In a memory with no bounded placement this is no
 decision-72 regression: such a memory is reachable only after
 an allocation that was undefined on main, or from a startup memory main
 had no initial state for. Making them existential over
@@ -324,14 +304,8 @@ Each reveal site was checked for an undefined fallback:
   `CStep.bootUB`.
 * **Sites that already have one**: see `SemTestsRestriction1.table`. A
   cast to `int` can have a `Red` result at a low address and a
-  `RedUB.placed` witness at one too high for `int` (C17 6.3.2.3p6). A `va_list` pointer field that needs
-  a reveal to decode has no undefined fallback at decoding:
-  `VaPtrField.none` gives `.addr 0` instead, an exception to R1b; a
-  `va_arg` that then uses the field can fail and take `exprUB`.
-  `VaListGet`'s integer `gp_offset` field has no such fallback: when
-  its decoding needs a reveal that fails, `VaListGet` fails, and
-  `va_copy`, `va_arg` and `va_end` (without its `vaLive` alternative)
-  can reach `exprUB` or `RedUB.placed`.
+  `RedUB.placed` witness at one too high for `int` (C17 6.3.2.3p6). For `va_list` decoding, see `VaPtrField` (an
+  exception to R1b), `VaListGet` and `Red.vaEnd`.
 * **Asm operands and accesses.** An operand's evaluation can itself
   reveal (an integer register input `(long)&x`), with the fallbacks
   above. For the start of the block, see `Mem.AllPlaced`, `Step.asmEnter`
@@ -339,10 +313,8 @@ Each reveal site was checked for an undefined fallback:
 * **Seven sites without a fallback**, each with a new rule (for its
   premises, see the constructor):
   * `Step.retOutShareUB` (see `Mem.ExposeClosure`): it can fire with
-    `return 0`. In a reachable memory with a bounded
-    placement every closure exists, so this matters only where the old
-    semantics was undefined or had no initial state.
-  * `Step.asmPlaceUB` (every operand evaluated) and
+    `return 0`.
+  * `Step.asmPlaceUB` and
     `Step.asmS0PlaceUB` (no operands).
   * `Step.initZeroVolUB`. The zero initialisation of a volatile scalar
     at a subobject path reveals the containing block, which need not be
@@ -414,7 +386,7 @@ not refute it). Its conclusion keeps the `envBad` release.
 * **(R1a)** and **(R1b)**: see `SemTestsRestriction1.Class`,
   `SemTestsRestriction1.table` and, for each entry's witness test or
   pending entry, `witnesses` and `pending` (on `resource-fault-impl`); for the
-  quantifier of each rule, see *One quantifier* (#375). Free bytes need
+  quantifier of each rule, see *The placement fallbacks of #309* (#375). Free bytes need
   not be missing: alignment, fragmentation, a recorded comparison, or the
   need to place several blocks at once (`asm`) can rule out every
   address.
@@ -510,14 +482,12 @@ bounded. Tests pin these cases (section 6):
 * the placement of `argv` beside a private static, likewise;
 * an over-aligned access whose alignment the bound forced.
 
-`FragsInBlock` keeps `envPlaceUB` (through `readExpose`),
-`initZeroBFUB` and `litZeroBFUB` from a live fragment beyond its block's
-end, whose exposure fails at `PtrToInt`'s offset check on main as here
-(see `Mem.FragsInBlock`). For the units' own allocations, see
+For a live fragment beyond its block's end, see `Mem.FragsInBlock`
+(#401). For the units' own allocations, see
 `alloc_consistent` and its premises. Executions that go on through a memory with no bounded
 placement were undefined before, or had no initial state (abstract
 startup), so they are more defined now. For the fallbacks there, see
-*One quantifier* (#375 for the legacy per-placement rules).
+*The placement fallbacks of #309* (#375 for the legacy per-placement rules).
 
 There, `Aligned` ranges over every consistent placement. This is the
 model's way of checking a placement that C17 leaves unspecified: C17
@@ -598,7 +568,7 @@ address is part of that work, not all of it.
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
-| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
+| decision 72 | see section 2 | see section 2 | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | section 2.3, *Milestone 8* (for the observations a pass matches), and OPT.md |
 
 ## 4. Decision
@@ -609,9 +579,7 @@ Option (iii), as a conservative extension:
   outcomes C17 gives them**: unsigned recursive divergence and a return
   of 0 (C17 5.1.2.3, 6.2.5p9, 6.5.2.2p11, 5.1.2.2.3p1; for what is proved,
   see section 2.3). The compiled outcomes are then
-  constrained by them, subject to the theorem's guard-fault and release
-  clauses, and given that every relevant source behaviour is that
-  outcome (section 2.3).
+  constrained by them, under the conditions section 2.3 states for each.
 * **It needs no statement-text review.** It changes neither
   `Behaviour.lean` nor `Correctness.lean` (for the trusted changes, see
   section 6).
@@ -676,7 +644,7 @@ with proof work between them. The steps are:
      `Asm.lean`), `asmS0PlaceUB`,
      `initZeroVolUB`, `initZeroBFUB` and `envPlaceUB` (with `envRespOps`
      and `EnvRespOK`), and `RedUB.litZeroBFUB` in `Expr.lean` (see
-     section 2.3, *One quantifier*);
+     section 2.3, *The placement fallbacks of #309*);
    * the docstrings of `AllocLocals`, `vlaAllocUB` and `allocaUB`: only
      the placement component changes;
    * `Closed.lean` (`bootParamsUB`) and `Tls.lean` likewise.
@@ -722,8 +690,7 @@ with proof work between them. The steps are:
    * **The conservative extension, one test per case, each with a mutant
      that drops `Placement`'s implication at that site**, in
      `SemTestsPlacement`, which imports only trusted specification
-     modules (`Mem`, through `Env` and `Args`) so that no proof rejects a
-     mutant first:
+     modules (`Mem`, through `Env` and `Args`):
      * two holes: after any reveal of `x`, `y` can still be revealed
        (`two_holes_reveal`; mutant `rf-validaddr-placement`);
      * a comparison with a raw pointer above the bound
@@ -773,7 +740,7 @@ declarations govern:
 * the placement definitions' summaries (see `Block.Fits`, `Consistent`,
   `Bounded`, `Placement`, `ValidAddr`, `PlaceWith`, `Aligned`,
   `KeepsBound`);
-* the fallback premises in *One quantifier*, the reveal-site inventory
+* the fallback premises in *The placement fallbacks of #309*, the reveal-site inventory
   and section 6 (see each constructor);
 * the baseline allocation and callback inventory of section 1 (see the
   allocation relations, `CallInShape`, `EnvViolation`, `Step.callInUB`);
