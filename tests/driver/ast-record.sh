@@ -473,7 +473,7 @@ __attribute__((visibility("default"))) unsigned expdef(unsigned x) { return x + 
 C
 if "$cc" -c expdef.c -o expdef.o -fvcc-ast-record=expdef.rec > ce.log 2>&1; then
   mutate expdef.rec expdefh.rec 'r["config"]["codegen"]["visibility"] = "hidden"'
-  expect_refused "a record whose visibility is not its note's" "PIE level, visibility or preprocessing than the record" \
+  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility or preprocessing than the record" \
     --check-ast-record=expdefh.rec expdef.o
 else fail "record: expdef.c ($(tail -2 ce.log))"; fi
 # A record whose unit is another unit's, with every digest made consistent:

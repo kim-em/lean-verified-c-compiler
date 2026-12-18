@@ -381,7 +381,7 @@ else fail "--emit-c-unit hexp.c"; fi
 # out (their own allowlist, visArgs), as -c does.
 for v in protected internal; do
   if "$cc" --emit-c-unit="$src/hexp.c" -fvisibility=$v -o "$out/emv.s" 2>"$out/emv.err"; then fail "--emit-c-unit -fvisibility=$v must be refused"
-  else has "takes only -o OUT, -fpie, -fPIE or -fno-pie, and -fvisibility=hidden or -fvisibility=default" < "$out/emv.err" \
+  else has "and -fvisibility=hidden or -fvisibility=default" < "$out/emv.err" && has "takes only -o OUT, the code-model flags" < "$out/emv.err" \
     && pass "--emit-c-unit -fvisibility=$v is refused" || fail "--emit-c-unit -fvisibility=$v: $(head -2 "$out/emv.err")"; fi
   if "$cc" --check-image="$out/sep" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 -fvisibility=$v 2>"$out/civ.err"; then
     fail "--check-image --c-unit -fvisibility=$v must be refused"
