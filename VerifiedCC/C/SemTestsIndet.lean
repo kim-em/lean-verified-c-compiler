@@ -732,12 +732,15 @@ def regSrc : String :=
   "  return a + d + j + p + *q + k + l + o + t.n + (r != 0);\n" ++
   "}\n"
 
-/-- The locals of `f` by source name, with whether each is `register`-like. -/
-def regLikes : Except String (List (String × Bool)) :=
+/-- The locals of `f` by source name, with whether each is `register`-like,
+and whether it would be with the frontend's `notRegisterable` cleared (the
+body's own walk alone, `Stmt.addrTaken` and `explicitAlign`). -/
+def regLikes : Except String (List (String × Bool × Bool)) :=
   match parse regSrc with
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
-    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
+    | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv =>
+        (lv.source, regLikeIn fb lv, regLikeIn fb { lv with notRegisterable := false }))
     | _ => .error "no function f with a body"
 
 /-- **`&b`, the decay of `c`, `&e.n`, the decay of the member `g.m` and
@@ -748,7 +751,10 @@ counted as one too (`Expr.asmBaseLocalOf`, conservatively)**, `j` is declared wi
 its member) and `r` are assigned to (6.3.2.1p2: "not declared with an
 initializer and no assignment to it has been performed"); only `a` and
 `d` are `register`-like. (A parameter is no local here: its bytes are
-written on entry.) -/
+written on entry.) Each holds of the body's own walk, with the frontend's
+`notRegisterable` cleared, as for an AST the frontend did not mark (its
+checker does not require the mark where the body takes an address), and
+with the mark as the frontend gives it. -/
 theorem frontend_regLike : True := by
   run_tac do
     match regLikes with
@@ -758,7 +764,7 @@ theorem frontend_regLike : True := by
         ("k", false), ("l", false), ("o", false), ("q", false), ("r", false), ("t", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
-        | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
+        | some (_, r', w) => unless r == r' && r == w do throwError m!"{n}: got {r'} ({w} without the mark), want {r}"
         | none => throwError m!"no local {n} in {got}"
   trivial
 
@@ -783,26 +789,26 @@ def erasedLikes : Except String (List (String × Bool)) :=
     | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
     | _ => .error "no function f with a body"
 
-/-- **Today's behaviour where the frontend erases a use** (`c17-140`,
-less defined than C17): `&s` in a `sizeof` operand, `&k` in an array
-bound's `sizeof`, `&g` in an unselected `_Generic` association, `&h` in
-a `_Generic` controlling expression, and the `_Alignas(0)` of `z` leave
-no trace in the body the frontend builds, so all five are taken as `register`-like, though none could have been
-declared `register` (6.5.3.2p1, 6.7.5p2). Pinned until the frontend
-keeps the uses. -/
+/-- **Where the frontend erases a use**: `&s` in a `sizeof` operand, `&k`
+in an array bound's `sizeof`, `&g` in an unselected `_Generic`
+association, `&h` in a `_Generic` controlling expression, and the
+`_Alignas(0)` of `z` leave no trace in the body the frontend builds, and
+none of the five could have been declared `register` (6.5.3.2p1,
+6.7.5p2): the frontend marks each `notRegisterable`, so none is
+`register`-like. -/
 theorem frontend_regLike_erased : True := by
   run_tac do
     match erasedLikes with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      let want := [("s", true), ("g", true), ("h", true), ("k", true), ("z", true), ("b", false)]
+      let want := [("s", false), ("g", false), ("h", false), ("k", false), ("z", false), ("b", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
         | none => throwError m!"no local {n} in {got}"
   trivial
 
-/-- More uses the frontend erases (`c17-140`): type names' bounds under
+/-- More uses the frontend erases: type names' bounds under
 `_Alignof`, `_Alignas` and `__builtin_types_compatible_p`, a prototype
 parameter's bound (a block-scope declaration and a `typedef`), the
 operands of `__alignof__`, `__typeof__` and `__builtin_constant_p` (in
@@ -858,21 +864,20 @@ def erasedAlignD : Except String Bool :=
       | none => .error "no local d"
     | _ => .error "no function f with a body"
 
-/-- **The further erased uses of `c17-140`** (round 4 of #532): each of
-`a1`..`a16` has its address taken where the frontend keeps no trace, so
-it is taken as `register`-like, though none could have been declared
-`register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d`, never
-assigned, has its explicit alignment (`_Alignas` of a type name), which
-is checked directly too. Pinned until the frontend keeps the uses
-(lean-c-frontend#285, merged 92db4912; in the pin, `LocalVar.notRegisterable` not yet used). -/
+/-- **The further erased uses** (round 4 of #532): each of `a1`..`a16`
+has its address taken where the body keeps no trace, and none could have
+been declared `register` (6.5.3.2p1): the frontend marks each
+`notRegisterable`, so none is `register`-like. `n`, whose `&n` is kept,
+is not either; `d`, never assigned, has its explicit alignment
+(`_Alignas` of a type name), which is checked directly too. -/
 theorem frontend_regLike_erased2 : True := by
   run_tac do
     match erasedLikes2 with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      let want := [("a1", true), ("a2", true), ("a3", true), ("a3t", true), ("a4", true),
-        ("a5", true), ("a6", true), ("a6e", true), ("a7", true), ("a8", true), ("a9", true),
-        ("a10", true), ("a11", true), ("a12", true), ("a13", true), ("a14", true), ("a15", true), ("a16", true), ("n", false), ("d", false)]
+      let want := [("a1", false), ("a2", false), ("a3", false), ("a3t", false), ("a4", false),
+        ("a5", false), ("a6", false), ("a6e", false), ("a7", false), ("a8", false), ("a9", false),
+        ("a10", false), ("a11", false), ("a12", false), ("a13", false), ("a14", false), ("a15", false), ("a16", false), ("n", false), ("d", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
