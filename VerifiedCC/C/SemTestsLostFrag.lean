@@ -8,7 +8,7 @@ import VerifiedCC.C.SemTestsMemcpy
 # Regression tests of the C semantics: a copied pointer byte whose pointee dies
 
 Definitions-only tests that pin a case less defined than C17
-(docs/C-SEMANTICS.md, *Pointers through bytes*, `c17-140`; issue #514).
+(docs/C-SEMANTICS.md, *Pointers through bytes*, `c17-143`; issue #514).
 `__builtin_memcpy` copies abstract bytes (`Red.memcpy`), so one byte of a
 pointer object holding a pointer's fragments, copied into an `unsigned
 char`, is that pointer's fragment, not an integer byte. A character read
@@ -25,9 +25,9 @@ written with its GNU builtin counterpart):
 then `saved == before`. Block 0 is `p` (8 bytes, its pointer's eight
 fragments), block 1 is `saved` (1 byte), block 2 is `local` (4 bytes,
 placed, not yet exposed), block 3 is `q` (8 bytes, the fragments of
-`&p`). `lf_consistent` gives this synthetic fixture a consistent
-placement (`Mem.Consistent`; the blocks' birth times are not those of an
-execution).
+`&p`). `lf_consistent` gives this synthetic fixture a consistent and
+bounded placement (`Mem.Consistent`, `Mem.Bounded`; the blocks' birth
+times are not those of an execution).
 
 * `lost_frag_before`: the lvalue conversion of `q[0]` (`p`'s byte 0)
   gives `0x34`, the low byte of `local`'s address, exposes `local`, and
@@ -36,13 +36,19 @@ execution).
   fragment 0 in `saved`;
 * `lost_frag_live`: while `local` lives, the lvalue conversion of
   `saved` gives `0x34`, and nothing else;
-* `lost_frag_scope_exit`: the block's exit (`Step.nullEnd`) ends the
-  lifetimes of `local`, `p` and `q`, giving `lfDead`, and nothing else;
+* `lost_frag_scope_exit`: the block's exit (`Step.nullEnd`) is its only
+  step and gives `lfDead`, where `local`, `p` and `q` are dead and
+  `saved` is alive and holds the fragment;
 * `lost_frag_dead`: there the lvalue conversion of `saved` gives
   `undef`, and nothing else;
-* `lost_frag_use_no_step`: whatever that conversion gives, its
-  promotion to `int` has no step, so `saved == before` is undefined; and
-  a comparison with an `undef` operand has none either;
+* `lost_frag_use_no_step`: whatever that conversion gives, the redex of
+  its promotion to `int` has no step, and neither has a comparison redex
+  with an `undef` operand; the promotion redex is in the slice
+  (`RedInSlice`), so `Step.exprUB` makes the expression undefined (the
+  state-level step itself is not built here);
+* `own_bytes_dead` (`c17-144`, the sibling case): a character read of
+  `p`'s own byte once `local` is dead gives `undef`, and nothing else,
+  and its promotion has no step;
 * `lost_frag_use_control`: on the value and footprint C17's run gives
   `saved` (`0x34`, the read of block 1), the promotion gives `0x34`, and
   the comparison with `before`'s `0x34` gives 1, so the refusals above
@@ -51,7 +57,8 @@ execution).
 These pin today's behaviour. The fix is C2 of #267's indeterminate-read
 fix (docs/design/CHOICE-ORACLE.md, section 9: a character read of a
 pointer-fragment byte, live or dead, yields that byte of the pointer's
-address under the run's placement). When C2 lands, `lost_frag_dead` and
+address under the run's placement). When C2 lands, `own_bytes_dead`,
+`lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
 comparison.
@@ -76,19 +83,19 @@ def savedBlk : Block := objN 1 1 fun _ => .int 0
 /-- `local`: an `int`, placed at `0x1234`, not yet exposed. -/
 def localBlk0 : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234 }
 
-/-- `local` once the read of `before` has exposed it. -/
+/-- `local` once the `q[0]` read of `before = q[0]` has exposed it. -/
 def localBlk : Block := { localBlk0 with exposed := true }
 
 /-- `q`: an `unsigned char *` holding the eight fragments of `&p`. -/
 def qBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .undef
 
-/-- The memory before the read of `before`. -/
+/-- The memory before the `q[0]` read of `before = q[0]`. -/
 def lfMem0 : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else if b = 1 then some savedBlk
       else if b = 2 then some localBlk0 else if b = 3 then some qBlk else none,
     next := 4, clock := 4, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-/-- The memory after the read of `before` (`local` exposed). -/
+/-- The memory after the `q[0]` read of `before = q[0]` (`local` exposed). -/
 def lfMem : Mem := lfMem0.update 2 localBlk
 
 /-- The memory after `__builtin_memcpy(&saved, q, 1)`. -/
@@ -105,9 +112,10 @@ def lfDead : Mem := lfCopied.freeAll innerBlocks
 def lfPl (b : BlockId) : Nat := if b = 0 then 0x1000 else if b = 1 then 0x1010 else if b = 3 then 0x1018 else 0x1234
 
 /-- `lfPl` is a consistent placement of the memory before the read
-(alignment, the recorded address, the address bound, disjointness). -/
-theorem lf_consistent : Mem.Consistent lfMem0 lfPl := by
-  refine ⟨?_, ?_, by simp [lfMem0]⟩
+(alignment, the recorded address, `Block.Fits`, disjointness), and a
+bounded one (`Mem.Bounded`: every block below `Mem.addrBound`). -/
+theorem lf_consistent : Mem.Consistent lfMem0 lfPl ∧ Mem.Bounded lfMem0 lfPl := by
+  refine ⟨⟨?_, ?_, by simp [lfMem0]⟩, ?_⟩
   · intro b blk h
     rcases b with _ | _ | _ | _ | b <;>
       simp [lfMem0, lfPl, pBlk, savedBlk, localBlk0, qBlk, objN] at h ⊢ <;> subst h <;>
@@ -115,6 +123,10 @@ theorem lf_consistent : Mem.Consistent lfMem0 lfPl := by
   · intro b b' blk blk' hne h h' _ _
     rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
       simp [lfMem0, lfPl, pBlk, savedBlk, localBlk0, qBlk, objN] at h h' hne ⊢ <;> subst h <;> subst h' <;> simp
+  · intro b blk h
+    rcases b with _ | _ | _ | _ | b <;>
+      simp [lfMem0, lfPl, pBlk, savedBlk, localBlk0, qBlk, objN] at h ⊢ <;> subst h <;>
+      simp [Mem.addrBound]
 
 /-- `unsigned char`. -/
 def ucQT : QualType := .mk (.int .uchar) {} none
@@ -179,7 +191,7 @@ theorem noClash (fp : Footprint) (t : Touch) (_ht : t.write = false) (hfp : ∀ 
   obtain ⟨u, hu, hw, -⟩ := h
   simp_all
 
-/-- **The read of `before`**: the lvalue conversion of `q[0]` (`p`'s byte
+/-- **The `q[0]` read of `before = q[0]`**: the lvalue conversion of `q[0]` (`p`'s byte
 0 as `unsigned char`) gives `0x34` (the low byte of `local`'s
 address) and exposes `local` (memory `lfMem`), and nothing else. -/
 theorem lost_frag_before :
@@ -258,10 +270,15 @@ that is its only step. -/
 theorem lost_frag_scope_exit (L : Linked) (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     (stk : List Frame) :
     Step L E log (.stmt .null (.endBlock innerBlocks k) a stk lfCopied) none (.stmt .null k a stk lfDead) ∧
-      ∀ e s', Step L E log (.stmt .null (.endBlock innerBlocks k) a stk lfCopied) e s' →
-        e = none ∧ s' = .stmt .null k a stk lfDead := by
-  refine ⟨.nullEnd, fun e s' h => ?_⟩
-  cases h <;> first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
+      (∀ e s', Step L E log (.stmt .null (.endBlock innerBlocks k) a stk lfCopied) e s' →
+        e = none ∧ s' = .stmt .null k a stk lfDead) ∧
+      (lfDead.blocks 0).map Block.alive = some false ∧ (lfDead.blocks 2).map Block.alive = some false ∧
+      (lfDead.blocks 3).map Block.alive = some false ∧ (lfDead.blocks 1).map Block.alive = some true ∧
+      (lfDead.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) := by
+  refine ⟨.nullEnd, fun e s' h => ?_, ?_⟩
+  · cases h <;> first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
+  · simp [lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update, Mem.setBytes,
+      Mem.getBytes, pBlk, qBlk, savedBlk, localBlk, localBlk0, objN]
 
 /-- **Once `local` is dead**, the lvalue conversion of `saved` gives
 `undef`, and nothing else: the fragment of a pointer to a dead object
@@ -314,24 +331,27 @@ theorem promote_undef_no_step (fe : Bool) (fp : Footprint) (m : Mem) :
   | _ => first | contradiction | simp_all
 
 /-- **The use**: whatever the lvalue conversion of `saved` gives once
-`local` is dead (`lost_frag_dead`), its promotion to `int` (6.3.1.1p2)
-has no step, so `saved == before` is undefined, where C17 defines it and
-gives 1; and the comparison itself has no step on an `undef` operand. -/
+`local` is dead (`lost_frag_dead`), the redex of its promotion to `int`
+(6.3.1.1p2) has no step, and the comparison redex has none on an `undef`
+operand; so `saved == before`, which C17 defines as 1, has a stuck redex
+of the slice (`RedInSlice`), which `Step.exprUB` makes undefined. -/
 theorem lost_frag_use_no_step (fe : Bool) (f₂ : Footprint) (a b : Ast.Expr) :
     (∀ r m', Red ctxA loadR lfDead r m' → ∃ v fp, r = .val v fp ∧
+        RedInSlice ctxA.L.target (.op (.conv .intPromotion savedE false fe) intTy [.val v fp]) ∧
         ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val v fp]) m' r' m'') ∧
       ∀ fp, ¬ ∃ r m', Red ctxA (.op (.cmp .eq (.signed 32) a b false) intTy
         [.val .undef fp, .val (.int 0x34) f₂]) lfDead r m' := by
   refine ⟨fun r m' h => ?_, fun fp => ?_⟩
   · obtain ⟨fp, rfl⟩ := lost_frag_dead.2 r m' h
-    exact ⟨_, _, rfl, promote_undef_no_step fe fp m'⟩
+    exact ⟨_, _, rfl, ⟨by simp [RExpr.done], .inl ⟨⟨_, rfl⟩, _, rfl⟩⟩, promote_undef_no_step fe fp m'⟩
   · rintro ⟨r, m', h⟩
     cases h with
     | vmStride hk => simp [vmStride] at hk
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => first | contradiction | simp_all
 
-/-- The touch of the read of `before` (block 4, say). -/
+/-- A touch like that of a later read of `before` (block 4: `before` is not
+in the fixture; only the comparison redex sees it). -/
 def beforeTouch : Touch := ⟨false, 4, 0, 1, false, false, false, .plain⟩
 
 /-- Two operands that only read do not conflict. -/
@@ -356,5 +376,58 @@ theorem lost_frag_use_control (fe : Bool) (a b : Ast.Expr) :
   · have h := Red.cmpInt (X := ctxA) (o := .eq) (k := .signed 32) (a := a) (b := b) (fe := false) (ty := intTy)
       (x := 0x34) (y := 0x34) (f₁ := [savedTouch]) (f₂ := [beforeTouch]) (m := lfDead) rfl noConflict_reads
     simpa [cmpNum] using h
+
+/-! ### The pointer object's own bytes (`c17-144`)
+
+`static int *p; unsigned char *q = (unsigned char *)&p; { int x; p = &x; }
+return q[0] <= 255;`: once `x` is dead, `p`'s value is indeterminate
+(6.2.4p2), and a character read of one of its bytes gives an unspecified
+byte (6.2.6.1p4, p5; `unsigned char` has no trap representation), so C17
+returns 1. Here the read gives `undef`, whose promotion has no step. In
+the fixture, block 0 is `p`, holding the fragments of `&x`, and block 2
+is `x`, freed. -/
+
+/-- The memory with `p` alive and `x` (block 2) dead. -/
+def ownDead : Mem := lfMem.free 2 localBlk
+
+/-- **The read of `q[0]`** once `x` is dead gives `undef`, and nothing
+else; its promotion to `int` has no step. This flips when C2 of #267's
+indeterminate-read fix lands (a dead pointer's byte then reads as that
+byte of its address under the run's placement). -/
+theorem own_bytes_dead (fe : Bool) :
+    (∃ r m', Red ctxA beforeR ownDead r m') ∧
+      ∀ r m', Red ctxA beforeR ownDead r m' → ∃ fp, r = .val .undef fp ∧
+        ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val .undef fp]) m' r' m'' := by
+  have hnl : ¬ Mem.LivePtr ownDead (ownDead.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [ownDead, lfMem, lfMem0, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  have hnone : ownDead.intBytes [.frag (.blk 2 0) 0] = none := by decide +kernel
+  have hdec : ∀ m' v, Mem.Decode ownDead (.int 1 false) [.frag (.blk 2 0) 0] m' v → v = .undef := by
+    intro m' v hd
+    cases hd with
+    | int he hi =>
+      cases he with
+      | fragLive hl _ _ => exact absurd hl hnl
+      | fragDead _ he => cases he; simp [hnone] at hi
+      | other hne _ => exact absurd rfl (hne _ _)
+    | indet _ _ _ _ => simp [Chunk.isByte, Chunk.size]
+  have hd : Mem.Decode ownDead (.int 1 false) [.frag (.blk 2 0) 0] ownDead .undef := by
+    have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
+    simpa [Chunk.isByte, Chunk.size] using h
+  refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+    (noClash _ _ rfl (by simp))⟩, ?_⟩
+  intro r m' h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hc hl _ =>
+    simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    obtain ⟨hr, hb, hd'⟩ := hl
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    cases hb
+    obtain rfl := hdec _ _ hd'
+    exact ⟨_, rfl, promote_undef_no_step fe _ _⟩
+  | _ => first | contradiction | simp_all
 
 end VerifiedCC.C.SemTestsLostFrag
