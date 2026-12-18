@@ -261,4 +261,14 @@ theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List Compil
     exact ⟨by rw [Rebase.objsFit_rebase]; exact h1,
       Rebase.declsFit_rebase hwf hfits (fun x hx => dvd_bias hβa (ha1 x hx)) (fun x hx => dvd_bias hβa (ha2 x hx)) h2.1⟩
 
+/-- The transfer's interface for a shared object: a passing check, `isPie`
+and `BiasOk` alone give `AtBias` (no `isShared = false` premise). -/
+example {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    (h : checkFile b listing units foreign envRet start iface = []) :
+    ∃ f R L ours fc, Elf.parse b = .ok f ∧
+      (f.isPie = true → ∀ β, f.BiasOk β → AtBias f R L units ours fc envRet start iface β) := by
+  obtain ⟨f, R, L, ours, fc, hp, -, -, -, -, -, hat⟩ := checkFile_nil_at h
+  exact ⟨f, R, L, ours, fc, hp, hat⟩
+
 end VerifiedCC.Target.PieTransfer

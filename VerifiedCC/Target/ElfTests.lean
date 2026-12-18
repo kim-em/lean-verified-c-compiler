@@ -2312,6 +2312,11 @@ theorem shared_relocs : True := by
   -- Relocation and dynamic sections by their tags and type, not their
   -- names: a COPY in a renamed `.rela.dyn`, a defined slot in a renamed
   -- `DT_JMPREL` table, a repeated tag in a renamed `.dynamic`.
+  -- A COPY into a zero-filled (`SHT_NOBITS`) destination.
+  run_tac do
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.name == ".dynbss" then { x with type := 8 } else x }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
   run_tac do
     let ren (f : Elf.File) : Elf.File := { f with dynRelocs := f.dynRelocs.map fun rs => { rs with name := ".rela.foreign" } }
     expectEq (dynErr (ren (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))

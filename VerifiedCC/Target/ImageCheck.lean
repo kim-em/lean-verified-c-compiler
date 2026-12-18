@@ -1003,8 +1003,8 @@ in order of their starts, cover each of `relroRanges` without a gap
 (`relroCovered`): glibc's `mprotect` of an unmapped page fails, and at
 startup the loader aborts before `e_entry`. For a shared object this is
 a conservative restriction of the checker: glibc reserves the whole
-span, so a whole-page hole between loadable segments stays mapped
-`PROT_NONE`, but
+span, so a whole-page hole between loadable segments is mapped
+`PROT_NONE` before RELRO protection, but
 the check still asks the declared segments to cover the range. It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
 `dynamicProblems` (PR 21's eighth review). The count check
@@ -1107,9 +1107,10 @@ def sharedLoadProblems (f : Elf.File) : List Problem :=
 
 /-- **A shared object's initialisers and finalisers are foreign code**
 (PIC PR 4b; docs/design/CODE-MODELS.md, section 10). `ld.so` calls
-`DT_INIT`, each entry of `DT_INIT_ARRAY`, and when it finalises the
+`DT_INIT`, the entries of `DT_INIT_ARRAY`, and when it finalises the
 object (at unload, or through `exit`) `DT_FINI_ARRAY`'s entries and `DT_FINI`, as loader
-callbacks, not calls in, so the checker requires none to be our code:
+callbacks, not calls in, so the checker requires none of the declared
+entries to be our code:
 each target is in an allocated executable section with file contents
 and outside our pieces. A tag's target is its value (glibc adds the
 bias); a table entry's is the addend of the one `R_X86_64_RELATIVE` at

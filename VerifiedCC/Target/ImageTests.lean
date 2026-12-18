@@ -1976,6 +1976,12 @@ def soInitF (tags : List (Nat × Nat)) (rel : List (Nat × Int) := []) (n : Nat 
 
 def soInitWhy (f : Elf.File) : List String := (initFiniProblems f fixtureL).map toString
 
+/-- `fixtureL` with a second text piece of ours, a copy of `main` at
+`0x401018` (inside `.text`, after `helper`). -/
+def soTwoTextL : Linked :=
+  { fixtureL with pieces := fixtureL.pieces ++
+      ((fixtureL.pieces.filter fun p => !p.foreign && p.kind == .text).map fun p => { p with base := 0x401018 }) }
+
 def soInitMsg (w why : String) : List String := [s!"the shared object's {w}: {why}"]
 
 /-- **The initialisers and finalisers are foreign code** (ruling 3):
@@ -2089,6 +2095,14 @@ theorem shared_init_fini : True := by
     (soInitMsg "DT_INIT" "its target 0x401000 is in our pieces"))
   run_tac (expectEq (((dynamicProblems { soInitF [(13, 0x401000)] with dynRelocs := [] } fixtureL).map toString).filter
     (·.startsWith "the shared object's")) (soInitMsg "DT_FINI" "its target 0x401000 is in our pieces"))
+  -- And for an array with neither direct tag.
+  run_tac (expectEq (((dynamicProblems (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x401000)]) fixtureL).map toString).filter
+    (·.startsWith "the shared object's")) (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x401000 is in our pieces"))
+  -- A target in a second text piece of ours, by a tag and by an entry.
+  run_tac (expectEq ((initFiniProblems (soInitF [(13, 0x401018)]) soTwoTextL).map toString)
+    (soInitMsg "DT_FINI" "its target 0x401018 is in our pieces"))
+  run_tac (expectEq ((initFiniProblems (soInitF [(25, 0x3000), (27, 8)] [(0x3000, 0x401018)]) soTwoTextL).map toString)
+    (soInitMsg "DT_INIT_ARRAY entry 0" "its target 0x401018 is in our pieces"))
   trivial
 
 end VerifiedCC.Target.ImageTests

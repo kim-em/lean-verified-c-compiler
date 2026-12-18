@@ -1241,6 +1241,7 @@ if solink ptr ptr $B && relocs ptr && premise "ptr.so: a R_X86_64_RELATIVE at p 
   pn=$(ptrname ptr p)
   if python3 -I "$src/corrupt.py" "$so/ptr.so" "$so/ptrword.so" symword "$pn" 0 2>"$so/corrupt-err" \
     && premise "ptrword.so: its bytes differ from ptr.so's" differs "$so/ptr.so" "$so/ptrword.so" \
+    && premise "ptrword.so: the file word at p is 0" python3 -I "$src/corrupt.py" "$so/ptrword.so" "$so/ptrword.chk" symwordis "$pn" 0 \
     && relocs ptrword && premise "ptrword.so: the R_X86_64_RELATIVE at p kept" relative_at ptrword; then
     acceptedso "our relative word's file bytes changed, its addend kept" ptrword ptr && ptrword_ok=1
   else fail "shared object: fixture ptrword: $(head -3 "$so/corrupt-err")"; fi

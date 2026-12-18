@@ -1964,8 +1964,8 @@ facts it trusts, are recorded here for that statement.
     GNU ld's default script meets (a custom script can still leave a
     slot outside `PT_GNU_RELRO`) and a layout leaving a slot unprotected, as `-z norelro` does, does
     not, docs/COMPLETENESS.md). What the slot holds when protection
-    starts is the loader's binding only if nothing changed it during
-    relocation, before the modelled start. Two conditions of
+    starts is the loader's binding only if nothing wrote it after the
+    loader filled it and before protection. Two conditions of
     docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
     that: no call into our units before relocation ends and the
     `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
@@ -1997,7 +1997,8 @@ facts it trusts, are recorded here for that statement.
     the targets of `DT_INIT`, `DT_FINI` and each entry of
     `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
     the one `R_X86_64_RELATIVE` at it) are in allocated executable
-    sections with file contents, outside our pieces: `ld.so` runs them as loader callbacks, not calls
+    sections with file contents, outside our pieces (the checker checks
+    every declared entry): `ld.so` dispatches them as loader callbacks, not calls
     in, so the checker requires their entries to be foreign code. Each of those tags and the two size tags occurs at most
     once (`Elf.File.initFiniTags`; glibc reads the last), and a table
     comes with its size. A table of size 0 has no entry and passes; a

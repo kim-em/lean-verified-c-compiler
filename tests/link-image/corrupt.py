@@ -57,6 +57,7 @@ usage: corrupt.py IN OUT KIND ARG...
   phdrnull          set the type of PT_PHDR to PT_NULL
   phdrswap          swap the first two program headers (PT_PHDR, then the next one)
   symword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V
+  symwordis SYM V   fail unless those 8 bytes are V (DST is an unchanged copy)
   gnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol
                     SYM (its chain-end bit kept), so that a lookup of SYM misses
   tls FIELD D       add D to FIELD (offset, vaddr, filesz, memsz or align) of PT_TLS
@@ -228,11 +229,14 @@ def main():
     elif kind == "reldup":
         a, t = section(b, args[0]), section(b, args[1])
         struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
-    elif kind == "symword":
+    elif kind in ("symword", "symwordis"):
         addr, = struct.unpack_from("<Q", b, symbol(b, args[0]) + 8)
         t = next(t for t in sections(b) if t["addr"] <= addr and addr + 8 <= t["addr"] + t["size"] and t["type"] != 8
                  and t["flags"] & 2)
-        struct.pack_into("<Q", b, t["off"] + addr - t["addr"], int(args[1], 0))
+        if kind == "symword":
+            struct.pack_into("<Q", b, t["off"] + addr - t["addr"], int(args[1], 0))
+        elif struct.unpack_from("<Q", b, t["off"] + addr - t["addr"])[0] != int(args[1], 0):
+            raise SystemExit(f"the word at {args[0]} is not {args[1]}")
     elif kind == "secbyte":
         h = section(b, args[0])
         b[h["off"] + int(args[1], 0)] ^= 0xFF
