@@ -744,7 +744,10 @@ theorem env_static_startup : InitMem LE mE := by
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => by
+    revert hb; simp only [mE]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>

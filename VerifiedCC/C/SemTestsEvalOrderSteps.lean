@@ -163,7 +163,7 @@ theorem m0_init : InitMem LW m0 := by
     intro b blk hb
     rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | _ | b
@@ -179,6 +179,7 @@ theorem m0_init : InitMem LW m0 := by
     rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
     · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
     · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
 

@@ -18598,6 +18598,23 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 pl) →\n      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2)\n        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 xs a' m' bs →\n      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2 :: bs)", "  | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →\n      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).1 pl) →\n      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).2)\n        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).1 xs a' m' bs →\n      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := false)).2 :: bs)")],
          test=(C_TESTS_IX, "allocLocals_regLike")),
+    dict(id="ix-initmem-reglike",
+         what="InitMem: a startup block may be register-like (drops notRegLike's content)",
+         file=C_PROG,
+         hunks=[("  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false",
+                 "  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = blk.regLike")],
+         test=(TLS_TESTS, "regLike_not_init")),
+    dict(id="ix-initmem-reglike-pick",
+         what="InitMem: a startup block may be register-like, so a never-written byte need not pick",
+         file=C_PROG,
+         hunks=[("  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false",
+                 "  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = blk.regLike")],
+         test=(TLS_TESTS, "init_read_picks")),
+    dict(id="ix-tlsinstance-reglike",
+         what="TlsInstance: a later thread's instance may be register-like (drops regLike's content)",
+         file=C_TLS,
+         hunks=[("  regLike : blk.regLike = false", "  regLike : blk.regLike = blk.regLike")],
+         test=(TLS_TESTS, "regLike_not_instance")),
 ]
 
 if __name__ == "__main__":

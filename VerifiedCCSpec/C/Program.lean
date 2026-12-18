@@ -671,6 +671,13 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   `va_copy` (a `static va_list` starts uninitialised, C11 7.16.1.3p2). -/
   vaSlots : ∀ b o, m.vaSlots b o = none
   vaLive : ∀ b o, m.vaLive b o = false
+  /-- No startup object is `register`-like: every block here has static
+  storage duration (the symbols' objects, thread-local ones' main
+  instances among them, the string literals, the environment's static
+  storage), and C17 6.3.2.1p2's `register` case covers only objects of
+  automatic storage duration, so a character read of a never-written
+  byte of one picks a byte (`Mem.LoadChar.pick`). -/
+  notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

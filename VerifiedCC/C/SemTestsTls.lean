@@ -595,7 +595,7 @@ theorem main_instances {L : Linked} {m : Mem} (hm : InitMem L m) {b : BlockId} {
   obtain ⟨d, hd', htl⟩ := ht
   have htls : L.tlsBlock b = true := by
     simp only [Linked.tlsBlock, hs, List.any_eq_true]; exact ⟨d, hd', htl⟩
-  exact ⟨blk, rfl, hb, htls, ⟨blk, hb, by simp⟩, ha, hborn, hd⟩
+  exact ⟨blk, rfl, hb, htls, ⟨blk, hb, by simp⟩, ha, hborn, hd, hm.notRegLike _ _ hb⟩
 
 /-- **The main thread's instance of `x` is its startup block**, an
 instance for the thread started at time 0, holding `3` (6.2.4p4:
@@ -623,7 +623,7 @@ theorem fresh_instance_init (m₀ : Mem) (hm : InitMem LT m₀) (t : Nat) (blk :
 thread's start. -/
 theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tlsBlockOf s t = some blk) :
     (L.objDecls s).any (·.2.threadLocal) = true ∧ (∃ u g, L.objDefs s = [(u, g)]) ∧
-      InitBlock L s blk ∧ blk.alive = true ∧ blk.born = t ∧ blk.died = none := by
+      InitBlock L s blk ∧ blk.alive = true ∧ blk.born = t ∧ blk.died = none ∧ blk.regLike = false := by
   unfold Linked.tlsBlockOf at h
   split at h
   · cases h
@@ -633,7 +633,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
     split at h
     · rename_i n hn
       obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
+      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl, rfl⟩
     · cases h
   · cases h
 
@@ -664,7 +664,7 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   unfold Mem.allocTls at h
   obtain ⟨blk, hb, he⟩ := Option.map_eq_some_iff.mp h
   cases he
-  obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied⟩ := tlsBlockOf_init hb
+  obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied, hrl⟩ := tlsBlockOf_init hb
   obtain ⟨blk₀, hb₀, hi₀, -⟩ := hm₀.blocks b₀ s hs
   have hsym : s ∈ L.syms := List.mem_of_getElem? hs
   obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h6⟩ := objUnit_eq hw hsym hd hi
@@ -673,7 +673,7 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   have htls : L.tlsBlock b₀ = true := by simp only [Linked.tlsBlock, hs]; exact htl
   refine ⟨rfl, rfl, rfl, fun b' hb' => by simp [Mem.update, hb'], blk, by simp [Mem.update], htls,
     ⟨blk₀, hb₀, by rw [h1, h1'], by rw [h2, h2'], by rw [h3, h3'], by rw [h4, h4'],
-      funext fun i => by rw [h5, h5'], by rw [h6, h6']⟩, ha, hborn, hdied⟩
+      funext fun i => by rw [h5, h5'], by rw [h6, h6']⟩, ha, hborn, hdied, hrl⟩
 
 /-! #### A startup memory of the valid program `LV` -/
 
@@ -714,7 +714,10 @@ theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => by
+    revert hb; simp only [mV]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs
     match b, hs with
@@ -759,6 +762,33 @@ theorem LV_initMem : InitMem LV mV := by
     · left; omega
     · right; omega
   · intro c hc; cases hc
+
+/-- **No startup block is `register`-like** (`InitMem.notRegLike`, C17
+6.3.2.1p2's `register` case being of automatic storage only): `mV` with
+every block marked `register`-like is not a startup memory of `LV`. -/
+theorem regLike_not_init :
+    ¬ InitMem LV { mV with blocks := fun b => (mV.blocks b).map fun blk => { blk with regLike := true } } :=
+  fun h => by
+    have := h.notRegLike 0 _ rfl
+    simp at this
+
+/-- **A character read of a never-written byte of a startup block picks
+it** (`Mem.LoadChar.pick`): the block has static or thread storage
+duration, so it is not `register`-like (`InitMem.notRegLike`), as when
+`__builtin_memcpy` copies an uninitialised local's bytes into a static. -/
+theorem init_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {blk : Block}
+    (hm : InitMem L m) (hl : m.Load (.int 1 s) al p b off m' .undef) (hb : m.blocks b = some blk)
+    (hu : blk.contents off = .undef) (x : BitVec 8) :
+    m.LoadChar s al p b off (m'.update b (Mem.setBytes blk off [.int x])) (.int (intOfBytes s [x])) :=
+  .pick hl hb (hm.notRegLike _ _ hb) hu
+
+/-- **No later thread's instance is `register`-like** (`TlsInstance.regLike`):
+a block marked so is no instance of `x`, whatever else it holds. -/
+theorem regLike_not_instance (t : Nat) (blk : Block) :
+    ¬ TlsInstance LV mV 0 t { blk with regLike := true } :=
+  fun h => by
+    have := h.regLike
+    simp at this
 
 /-- **`LV` links, `mV` is a startup memory of it, and its static
 initialisers' addresses are within their objects** (`InitAddrsOK`; the

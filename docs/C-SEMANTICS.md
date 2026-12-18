@@ -10053,6 +10053,13 @@ relocations `a + 4` and `a + 1` are within their objects
 undefined from startup (`openInit` starts in `wrong`, `CStep.bootUB`;
 `static_addr_out_of_bounds_ub`).
 
+No startup block is `register`-like (`InitMem.notRegLike`; for a later
+thread's instances, `TlsInstance.regLike`): every one has static or
+thread storage duration, and 6.3.2.1p2's `register` case is of automatic
+storage only, so a character read of a never-written byte of one (copied
+into a static by `__builtin_memcpy` from an uninitialised local, say)
+picks a byte (*Bytes and the uninitialised-read rule*).
+
 No external function's definition is fixed yet (`Mem.extDefs` is empty:
 the first call of each fixes it).
 
