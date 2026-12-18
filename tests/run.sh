@@ -4079,7 +4079,7 @@ if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && 
          && LC_ALL=C readelf -hW "$uo/lcc" | has "Type: *$kind " \
          && timeout 20 "$uo/lcc" > "$uo/lcc.txt" && cmp -s "$uo/lcc.txt" "$uo/ref.txt"; then
         pass "unwind: _Unwind_Backtrace through lean-cc $lvl frames ($pie, $kind, image checked) is gcc's"
-      else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' < "$uo/lcc.txt" 2>/dev/null)"; fi
+      else fail "unwind: $lvl $pie: $(head -2 "$uo/lcc.err") $(tr '\n' ' ' 2>/dev/null < "$uo/lcc.txt")"; fi
       # The image keeps, among its retained relocations, one of
       # .rela.eh_frame against each compiled function's entry (its FDE's
       # start), and --check-image, from the units' records, accepts it.
@@ -4117,15 +4117,15 @@ PY
   }
   if ctl base '(?!)' && [ "$crc" -eq 0 ] && cmp -s "$uo/base.txt" "$uo/ref.txt"; then
     pass "unwind: the control path (-O1 assembly linked by gcc) gives gcc's backtrace"
-  else fail "unwind: the control path: exit $crc, $(tr '\n' ' ' < "$uo/base.txt" 2>/dev/null)"; fi
+  else fail "unwind: the control path: exit $crc, $(tr '\n' ' ' 2>/dev/null < "$uo/base.txt")"; fi
   if ctl nocfi '^\t\.cfi_' && [ "$crc" -eq 0 ] && [ "$(tr '\n' ' ' < "$uo/nocfi.txt")" = "? " ]; then
     pass "unwind: without its CFI the backtrace ends at h's frame, which has no FDE (the test sees the CFI)"
-  else fail "unwind: the backtrace without CFI: exit $crc, $(tr '\n' ' ' < "$uo/nocfi.txt" 2>/dev/null)"; fi
+  else fail "unwind: the backtrace without CFI: exit $crc, $(tr '\n' ' ' 2>/dev/null < "$uo/nocfi.txt")"; fi
   if ctl norr '^\t\.cfi_(remember|restore)_state' && { [ "$crc" -lt 124 ] || [ "$crc" -gt 127 ]; } \
      && [ "$(head -1 "$uo/norr.txt")" = h ] && [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; then
     pass "unwind: without its remember/restore pairs the walk reaches h, then goes wrong (exit $crc: the test sees them)"
-  else fail "unwind: the backtrace without remember/restore pairs: exit $crc, $(tr '\n' ' ' < "$uo/norr.txt" 2>/dev/null)"; fi
-else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' < "$uo/ref.txt" 2>/dev/null)"; fi
+  else fail "unwind: the backtrace without remember/restore pairs: exit $crc, $(tr '\n' ' ' 2>/dev/null < "$uo/norr.txt")"; fi
+else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' 2>/dev/null < "$uo/ref.txt")"; fi
 # The unwind and exception flags, either way and mixed, give the default
 # assembly, CFI and all: the tables are always emitted.
 if "$cc" -S "$uw/chain.c" -o "$uo/fl0.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.cfi_startproc' "$uo/fl0.s")" = 4 ]; then

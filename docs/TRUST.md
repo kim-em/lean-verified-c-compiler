@@ -2966,7 +2966,9 @@ relocations against `.text`. These unwind tables are
   lets them find the FDEs (the linker's `.eh_frame_hdr` and its
   `PT_GNU_EH_FRAME`, which `ld` makes when asked with `--eh-frame-hdr`:
   GCC's driver, and so lean-cc's link through it, asks for every link
-  but a plain `-static` one; a direct `ld` call must ask itself; without the
+  but a plain `-static` one (including the freestanding links to which
+  lean-cc adds `-static`); a direct `ld` call must ask itself for
+  header-based discovery; without the
   header and without frame registration libgcc finds no FDE, though a
   debugger may still read `.eh_frame` from the file): `_Unwind_Backtrace`
   and other backtraces (a debugger's, a profiler's), C++ exceptions and
@@ -3010,8 +3012,8 @@ relocations against `.text`. These unwind tables are
   was emitted, whose unit record has this lean-cc's format, records the
   hash of its assembly then. When a checked link or `--check-image`
   replays its unit with the inputs it records, and the replay's assembly
-  hashes differently (as it does when the unit has a function that now
-  gets CFI), record-based verification fails as stale: a checked link
+  hashes differently (the unit's assembly differs when it has a function
+  that now gets CFI), record-based verification fails as stale: a checked link
   publishes no image, a standalone `--check-image` fails, and the
   message asks for the object to be rebuilt. For a unit with no such
   function (data only, or only functions past the limits) the CFI change
