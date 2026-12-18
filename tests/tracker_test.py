@@ -607,11 +607,11 @@ try:
                                   + [os.path.join(ROOT, src)], capture_output=True).returncode == 0
         check("classics: the defaults and valid boundary overrides compile as strict C17 (-std=c17 -pedantic-errors)",
               all(strict("scripts/tracker/classics/fib.c", d) for d in (None, "-DFIB_MAX=0", "-DFIB_MAX=46",
-                                                                        "-DFIB_MAX=36"))
+                                                                        "-DFIB_MAX=38"))
               and all(strict("scripts/tracker/classics/hanoi.c", d) for d in (None, "-DDISCS=0", "-DDISCS=40",
-                                                                            "-DDISCS=26")))
+                                                                            "-DDISCS=27")))
         check("classics: FIB_MAX and DISCS out of range (also as conditional expressions) are rejected",
-              compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=36")
+              compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=38")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=46")
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=-1")
@@ -620,7 +620,7 @@ try:
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=40")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=41")
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0 ? 0 : 47")
-              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=26")
+              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=27")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=-1")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0 ? 0 : -1")
               # Zero in C's unsigned int, nonzero in #if's uintmax_t (C17 6.10.1p4).
@@ -1853,7 +1853,22 @@ try:
     rpath = os.path.join(work, "r.json")
     with open(rpath, "w") as f:
         json.dump(results, f)
-    benchfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "*.json")))
+    # The committed baselines only: the cases below add their own lean-cc
+    # files (the committed lean-cc results are checked at the end).
+    benchfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "gcc-*.json")))
+    leanfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "lean-cc-*.json")))
+    blive = gen.load_bench(benchfiles + leanfiles)
+    with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
+        g1_ = json.load(f)
+    with open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")) as f:
+        l1_ = json.load(f)
+    check("bench/results: the committed lean-cc -O1 and gcc results give the classics' ratios (and only theirs)",
+          leanfiles and all(abs(gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", "-O1"), n, True)
+                                - l1_["workloads"][n]["runtime"]["median"] / g1_["workloads"][n]["runtime"]["median"]) < 1e-9
+                            and gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", lv), n, True) is not None
+                            and gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", "-Os"), n, False) is not None
+                            for n in ("fib", "hanoi") for lv in ("-O0", "-O2", "-O3"))
+          and gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)

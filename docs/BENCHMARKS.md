@@ -695,25 +695,45 @@ tree on a cache hit just as after a download.
 ## Sample results
 
 `bench/results/` holds results files from the pinned machine (our own
-measurements, not third-party material), taken on 2026-12-14 under
-protocol version 3 from commit `88d7b23`:
+measurements, not third-party material), taken on 2026-12-18 between
+23:28 and 23:52 AEDT under protocol version 4, from commit `6ebecfd8c`
+(the workload table, `tests/MANIFEST` and the repository inputs of this
+version). `lean-cc` was built on the pinned machine from commit
+`946415805` (whose Lean sources are this version's) and run as
+`--cc lean-cc`, from `PATH`. Every run started with every load average
+at most 0.91 and ended with every one at most 1.08, and none has a noisy
+workload:
 
-- `gcc-O1.json`: the baseline, full run in target mode (load averages
-  at most 0.15 at the start and 0.94 at the end). `compare.py --targets` of the
-  baseline against itself gives a verdict, so it is protocol-grade.
-- `gcc-O0.json`: `gcc -O0`, full run (at most 0.28 at the start, 1.0 at the end).
+- `gcc-O1.json`: the baseline, full run in target mode. `compare.py
+  --targets` of the baseline against itself gives a verdict, so it is
+  protocol-grade.
+- `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
+  other baseline levels.
 - `gcc-Os-size.json`: `gcc -Os`, sizes only (`--size-only`).
-- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`: `compare.py` output.
+- `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
+  of the targets' suite and the compile-time experiment (recorded as
+  failures), and builds, runs and checks the two classics.
+- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`,
+  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output (the last with
+  `--targets`, which fails, as it must while `lean-cc` refuses the
+  suite).
+
+`lean-cc -O1` against `gcc -O1` on the classics: `fib` 4.21x (1.94 s
+against 0.46 s), `hanoi` 4.98x (2.05 s against 0.41 s); against
+`gcc -O0`, 3.74x and 3.33x. Total loadable size 1.18x and 1.23x, object
+`.text` 4.70x and 3.93x.
 
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geometric mean is **1.79x** (13 workloads, worst
-`embench-depthconv` 3.38x, CoreMark 3.08x in target mode); total loadable
-size 1.16x, object `.text` 1.53x; and `-O0` compiles `sqlite3.c` in 0.38x
-the time (2.94 s against 7.74 s). `embench-tarfind` is faster at `-O0`
-(0.73x); this is GCC's behaviour on this program, reproduced across runs.
-`embench-tarfind` is marked noisy in the `-O0` run (spread 7%).
-`gcc -Os` against `gcc -O1`: total loadable size 0.93x, object `.text`
-0.76x.
+both; the runtime geomean over the targets' suite is **1.79x** (13
+workloads, worst `embench-depthconv` 3.37x, CoreMark 3.09x in target
+mode); total loadable size 1.16x, object `.text` 1.53x; and `-O0`
+compiles `sqlite3.c` in 0.38x the time (2.97 s against 7.76 s).
+`embench-tarfind` is faster at `-O0` (0.73x); this is GCC's behaviour on
+this program, reproduced across runs. `gcc -O2` and `-O3` against
+`gcc -O1`: runtime 0.85x and 0.86x. `gcc -Os` against `gcc -O1`: total
+loadable size 0.93x, object `.text` 0.76x.
+
+There are no clang results: the pinned machine has no clang installed.
 
 ## TODO
 
