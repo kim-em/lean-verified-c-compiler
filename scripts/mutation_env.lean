@@ -1,0 +1,109 @@
+import Lean
+open Lean
+
+/-!
+# What a module adds to the parser and elaborator (scripts/mutation_check.py)
+
+`lake env lean --run scripts/mutation_env.lean OUT M₁ M₂ …` imports the modules `Mᵢ`
+and writes to the file OUT one JSON object: for every module in their import closure,
+
+* `imports`: its direct imports;
+* `entries`: what it adds to the extensions that change how later text parses or
+  elaborates: the parser extension (tokens, syntax kinds, categories, parsers), the
+  macro and elaborator attributes, and the `initialize`/`builtin_initialize`
+  registrations;
+* `syntax_constants`: its constants whose type is a parser, a macro or an elaborator
+  (a `local` one leaves no exported entry, but its constant is still in the module);
+* `reach`: for each of those constants and each initializer, the modules holding a
+  constant its code can reach (`reach`).
+
+The environment is imported without `loadExts`, so no module's initializers or
+attribute handlers run here. scripts/mutation_check.py refuses a mutation of a module
+`M` when such code, in `M` or in a module between `M` and the named test, can reach `M`
+(docs/design/MUTATIONS.md, *How it runs*).
+-/
+
+/-- Types whose constants are parsers, macros or elaborators. -/
+def syntaxTypes : List Name := [
+  ``Lean.ParserDescr, ``Lean.TrailingParserDescr, ``Lean.Parser.Parser,
+  ``Lean.Parser.TrailingParser, ``Lean.Macro, ``Lean.Elab.Term.TermElab,
+  ``Lean.Elab.Command.CommandElab, ``Lean.Elab.Tactic.Tactic]
+
+def parserEntry : Parser.ParserExtension.OLeanEntry → String
+  | .token t => s!"token {t}"
+  | .kind k => s!"kind {k}"
+  | .category c d _ => s!"category {c} {d}"
+  | .parser c d leading ft prio => s!"parser {c} {d} {leading} {prio} {ft}"
+
+def keyedEntries {γ : Type} (label : String) (a : KeyedDeclsAttribute γ) (env : Environment)
+    (i : ModuleIdx) : Array String :=
+  (a.ext.ext.getModuleEntries env i).map fun
+    | .global e => s!"{label} {e.key} {e.declName}"
+    | .scoped ns e => s!"{label} scoped {ns} {e.key} {e.declName}"
+
+/-- The module's entries in each extension that can change how a later file parses or
+elaborates, one string each. -/
+def entries (env : Environment) (i : ModuleIdx) : Array String :=
+  (Parser.parserExtension.ext.getModuleEntries env i).map (fun
+    | .global e => parserEntry e
+    | .scoped ns e => s!"scoped {ns} {parserEntry e}")
+  ++ keyedEntries "macro" Elab.macroAttribute env i
+  ++ keyedEntries "term_elab" Elab.Term.termElabAttribute env i
+  ++ keyedEntries "command_elab" Elab.Command.commandElabAttribute env i
+  ++ keyedEntries "tactic" Elab.Tactic.tacticElabAttribute env i
+  ++ keyedEntries "doElem_elab" Elab.Do.doElemElabAttribute env i
+  ++ keyedEntries "precheck" Elab.Term.Quotation.precheckAttribute env i
+  ++ (regularInitAttr.ext.getModuleEntries env i).map (fun (f, g) => s!"init {f} {g}")
+  ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (f, g) => s!"builtin_init {f} {g}")
+
+/-- Lean's own modules, which no module of the repository or its packages can change. -/
+def isCore (n : Name) : Bool :=
+  n.getRoot matches `Init | `Std | `Lean | `Lake
+
+/-- The modules holding a constant that the code of `n` can reach: `n`'s value, and
+what that value uses, transitively, stopping at Lean's own modules. A `partial`
+definition's `_unsafe_rec` and an `implemented_by` target are followed too. -/
+def reach (env : Environment) (n : Name) : NameSet := Id.run do
+  let mut seen : NameSet := {}
+  let mut mods : NameSet := {}
+  let mut todo := #[n]
+  while h : todo.size > 0 do
+    let c := todo.back
+    todo := todo.pop
+    if seen.contains c then continue
+    seen := seen.insert c
+    let some idx := env.getModuleIdxFor? c | continue
+    let m := env.header.moduleNames[idx.toNat]!
+    if isCore m then continue
+    mods := mods.insert m
+    let some ci := env.find? c | continue
+    if let some v := ci.value? (allowOpaque := true) then
+      todo := todo ++ v.getUsedConstants
+    todo := todo.push (c ++ `_unsafe_rec)
+    if let some t := Compiler.getImplementedBy? env c then todo := todo.push t
+  return mods
+
+def strs (a : Array String) : Json := Json.arr (a.map Json.str)
+
+def main (args : List String) : IO UInt32 := do
+  let out :: mods := args | throw (IO.userError "usage: mutation_env.lean OUT MODULE...")
+  initSearchPath (← findSysroot)
+  let env ← importModules (mods.toArray.map fun a => ({ module := a.toName } : Import)) {}
+  let mut res : Array (String × Json) := #[]
+  for h : i in [0:env.header.moduleNames.size] do
+    let name := env.header.moduleNames[i]
+    let d := env.header.moduleData[i]!
+    let cs := d.constants.filterMap fun c =>
+      if syntaxTypes.contains c.type.getAppFn.constName then some c.name else none
+    let inits := (regularInitAttr.ext.getModuleEntries env i ++ builtinInitAttr.ext.getModuleEntries env i)
+      |>.foldl (fun a (f, g) => (a.push f).push g) #[] |>.filter (!·.isAnonymous)
+    let roots := if isCore name then #[] else cs ++ inits
+    let rs := roots.map fun r =>
+      (r.toString, strs ((reach env r).toList.toArray.map (·.toString)))
+    res := res.push (name.toString, Json.mkObj [
+      ("imports", strs (d.imports.map (·.module.toString))),
+      ("entries", strs (entries env i)),
+      ("syntax_constants", strs (cs.map (·.toString))),
+      ("reach", Json.mkObj rs.toList)])
+  IO.FS.writeFile out (Json.mkObj [("modules", Json.mkObj res.toList)]).compress
+  return 0

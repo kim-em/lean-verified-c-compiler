@@ -75,6 +75,11 @@ replaces a short distinctive piece of text in one definition, runs
   check reads the package's working tree, which Lake leaves as it is
   when it is at the pin with local edits, so the two can disagree on a
   locally edited package);
+* `ENVCHANGED`: the build fails inside the named test, but a module
+  between the mutated one and the test adds something different to the
+  parser or elaborator than in the baseline, or its code reaches
+  something different (`env_recheck`, below);
+* `ENVFAIL`: that check could not be run on the mutant's build;
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below).
 
@@ -117,23 +122,63 @@ file). Any edit there, even a line-preserving one on earlier lines (an
 unclosed string, say) or one after the test (an indented tactic), could
 move the test's extent away from the baseline's range, and Lean writes
 no ilean for the mutant's file, which fails, to read the mutant's own.
-For the same reason a mutation's file may not declare syntax, before or
-after its hunks (`syntax_errors`, a setup error before the build for a
-repository file, after it for a package's, and checked for every
-registered mutation on the merge path by `tests/mutation_check_test.py`):
-a test is parsed with the syntax its imports declare, so a mutant that
-changes it (a tactic's keyword respelt, say) can end the test early,
-and an error in what was its last tactic then lies inside the
-baseline's range though it is now a command of its own. This is a
-checked restriction, not a property of the code: no mutated file
-declares syntax today, and a mutation that needs a file declaring
-syntax would need span-aware handling (the mutant's own parse). Flagged,
-outside comments, strings and character literals: a command at a
-line's start (`syntax`, `macro`, `macro_rules`, `notation`, `infix`,
-`infixl`, `infixr`, `prefix`, `postfix`, `declare_syntax_cat`,
-`binder_predicate`, `elab`, `elab_rules`, `initialize`,
-`builtin_initialize`, after any attributes and modifiers) and a parser
-or macro attribute (`@[…_parser]`, `attribute [macro …]`).
+For the same reason, code that runs while the test is parsed and
+elaborated may not depend on the mutated module. A test's module is
+parsed with the syntax its imports declare and elaborated with their
+macros and elaborators. Their compiled code runs during the test's
+build, so a mutant that changes what it does could move the test's
+extent away from the baseline's range. For example, a tactic's keyword
+respelt can end the test early, and an error in what was its last
+tactic then lies inside the baseline's range though it is now a command
+of its own.
+
+`scripts/mutation_env.lean`, run with `lake env lean --run` (`env_report`),
+imports the built modules without running their initializers or
+attribute handlers. For every module in the closure it reads:
+
+- what the module adds to the parser extension (tokens, kinds,
+  categories, parsers), to the macro and elaborator attributes, and to
+  the `initialize` registrations;
+- its constants whose type is a parser, macro or elaborator (a `local`
+  one leaves no exported entry);
+- for each of those constants and each initializer, the modules its code
+  can reach. Reach follows the value's constants transitively, plus a
+  `partial` definition's `_unsafe_rec` and an `implemented_by` target,
+  and stops at `Init`, `Std`, `Lean` and `Lake`.
+
+A mutation of module M is refused (`env_errors`, a setup error after the
+baseline build) if such code reaches M from M itself or from a module of
+the repository in the test's import closure that imports M. A mutation
+whose module the test does not import is refused too. Code that only
+quotes syntax (`macro "vdecide" : tactic => ...`) reaches its own module
+only, and is not refused.
+
+A `KILLED` mutant counts only if the same report on the mutant's build
+(`env_recheck`, importing the test's imports: the test failed, so it has
+no `.olean`) gives those modules the baseline's records: imports,
+entries, constants and reach. Otherwise the mutant is `ENVCHANGED`, or
+`ENVFAIL` if the report fails. The named test's own module is checked
+on the baseline only.
+
+On the merge path, `tests/mutation_check_test.py` asserts that every
+registered mutation passes `env_errors`. It needs the build, and it
+restores the test modules' `.olean` files into `.lake/build`
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2743 today; 42
+constants of the repository are such code, all quoting macros.
+
+The static reach cannot see code that evaluates a mutated definition by
+name or by reduction at elaboration time and adds declarations. So, as a
+checked restriction, no root-package `.lean` file may contain `run_cmd`,
+`run_elab`, `run_meta` or `#eval` as a raw substring (`eval_errors`, on
+the merge path), except at the lines `EVAL_EXEMPT` lists, each with its
+reason. Today it lists five `#eval`s that only check and throw. A new
+one fails the merge path until it is listed or moved.
+
+Recorded restrictions (P3, over-refusal): a mutation whose module such
+code does reach is refused even if the code would not change, and a
+comment or string holding one of those words needs an exemption. The
+way out of both this check and the same-file rule is to read the
+mutant's own ranges (#497).
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -144,8 +189,9 @@ guessed the spans and refused the forms it could not read (#409, #410,
 components (a namespace or private prefix before them is allowed), as
 Lean prints it, or, spelled `_root_.X`, as exactly X (a private prefix
 aside), which picks `A.t` beside a `B.A.t` that `A.t` alone would also
-match (a name spelled with `«»` is refused; names that need `«»` are
-not supported), against every declaration the
+match (a name spelled with `«` or `»` is refused; names that need `«»` are
+not supported; components are compared whole, so `t` does not match
+`«A.t»`), against every declaration the
 module defines (the ilean's `references`, so a duplicate whose other
 declaration has no recorded range is still found); a declaration whose
 range lies strictly inside another's (a `where` or `let rec` helper)
@@ -177,7 +223,7 @@ version stops the run, so a toolchain that changes the format fails
 loudly instead of being misread. After a baseline build that passes, a
 named test with no recorded range or more than one candidate, a test
 file that cannot be read or is not UTF-8, or an ilean that is missing,
-not JSON, of another module, without `decls`, `references` or a
+not JSON (`NaN` and `Infinity` included), of another module, without `decls`, `references` or a
 `directImports` list of `[module, isPrivate, isAll, isMeta]` entries,
 with a malformed record (eight natural numbers, each range non-empty)
 or not matching the source is a setup error (exit 2), before any
@@ -191,9 +237,13 @@ strings), a named-test file that is not an existing `.lean` file with
 no other `.` in its path (so it is the source of the module built for
 it: `Spike.SemTests.lean` would name `Spike/SemTests`'s module), or
 whose module has another source (`X.lean` beside `tests/lean/X.lean`,
-both module `X`), a mutation's file that declares syntax, a
-mutation of its named test's own file, and a stale hunk in a
-repository file (exit 2), and so does a named test's earlier ilean or trace that cannot
+both module `X`), or that is in no library of `lakefile.toml` (a root
+of the library whose source directory holds it must be a prefix of its
+module, whose components must be plain identifiers: `Smoke-Test.lean`
+would need `«»`), a mutation of its named test's own file, and a stale
+hunk in a repository file: one whose text occurs other than exactly
+once, overlapping occurrences counted, or that replaces the empty text
+(exit 2), and so does a named test's earlier ilean or trace that cannot
 be removed from the private copy; a package's hunks are checked after
 the baseline build, as under `NOPATCH`.
 
@@ -213,8 +263,13 @@ declared token holding a quote, a raw string in an interpolation, and
 #410's declaration heads: `public`, `meta`, `class inductive`, `class
 abbrev`, `coinductive`, a doc comment on the line, `decreasing_by`),
 with Lean's messages for a copy with errors placed after another
-declaration's end on the same line; and the private copies (a
-symlinked `.lake/build`, a dangling symlink). The end-to-end checks need
+declaration's end on the same line; the environment check
+(`env_errors`, `env_recheck` and `env_report` on synthetic reports, and,
+end to end, `scripts/mutation_env.lean` on fixtures built with
+`lean -o`: a tactic elaborator reading another module's definition, r9's
+case, is refused, a quoting macro is not) and `eval_errors`; and the
+private copies (a symlinked `.lake/build`, a dangling symlink). The
+end-to-end checks need
 `lean` on PATH, and it must be lean-toolchain's version (through elan;
 no build): otherwise they FAIL, with a message saying so, rather than
 being skipped.

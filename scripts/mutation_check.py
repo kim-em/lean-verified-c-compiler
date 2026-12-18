@@ -18,6 +18,11 @@ test's module, and reports
   definition has changed; update the mutation; normally refused as a
   setup error before the mutants run, see hunk_errors, which
   tests/mutation_check_test.py also runs on every mutation);
+* `ENVCHANGED` the build fails inside the named test, but a module
+  between the mutated one and the test adds something else to the
+  parser or elaborator than in the baseline, or its code reaches
+  something else (env_recheck);
+* `ENVFAIL`  that check could not be run on the mutant's build;
 * `COPYFAIL` the scratch copy could not be made of private files (see
   copy_private).
 
@@ -29,9 +34,14 @@ directory; a dangling or cyclic symlink is refused (exit 2).
 A test's range is Lean's own: the half-open range its module's .ilean
 records for the declaration (decl_range), read after the baseline
 build, which rebuilds the named tests' modules from their current text
-(drop_test_metadata); a mutation may not change its named test's own
-file (a setup error before the build), so the baseline's range is the
-mutant's.
+(drop_test_metadata), and used for the mutant's build too. That holds
+because the mutant parses and elaborates the test's file as the
+baseline did, which two checked restrictions keep: a mutation may not
+change its named test's own file (a setup error before the build), and
+no parser, macro, elaborator or initializer that runs while the test is
+built may reach the mutated module (env_errors, a setup error after
+the build; env_recheck for each KILLED mutant; and, on the merge path,
+no `run_cmd`, `run_elab`, `run_meta` or `#eval` but EVAL_EXEMPT's).
 An error in the test's file counts for the test if it starts inside
 that range, by line and column; an error in another file never does.
 After a baseline build that passes, a named test with no recorded range
@@ -41,9 +51,12 @@ the source checks (a stale one) is a setup error (exit 2), before any
 mutant is built. A named-test file that Lean cannot parse fails the
 baseline build (exit 1) if setup reaches the build. Before the build, a
 path not in normal form, a named-test file that is not an existing
-`.lean` source of its module, a mutation of its test's own file, a
-stale hunk in a repository file or a file holding a CR stops the run
-(exit 2); a package's hunks are checked after the build.
+`.lean` source of its module or in no library of lakefile.toml, a
+mutation of its test's own file, a stale hunk (or one replacing the
+empty text) in a repository file, a repository file holding a CR, or
+a named test's earlier ilean or trace that cannot be removed stops the
+run (exit 2). After the build, a package's hunks (a stale one, or its
+file holding a CR) and env_errors are checked (exit 2).
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -68,6 +81,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -6059,8 +6073,13 @@ def run_env(cmd):
     return None
 
 
-def run(cmd, cwd):
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run_env(cmd))
+def run(cmd, cwd, tmpdir=None):
+    """CMD's exit status and output (stdout and stderr), run in CWD
+    (run_env), with TMPDIR set to TMPDIR if given."""
+    env = run_env(cmd)
+    if tmpdir:
+        env = dict(env or os.environ, TMPDIR=tmpdir)
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
     return p.returncode, p.stdout
 
 
@@ -6300,7 +6319,7 @@ def decl_range(base, tfile, name):
     `decls` or `references`, or a record that is malformed or does not
     fit the source, if the name has more than one candidate, or if the
     source at the recorded name position is not the name (a stale ilean)."""
-    if "«" in name:
+    if "«" in name or "»" in name:
         raise SpanError(f"the test name {name} is spelled with `«»`: spell it as Lean prints it "
                         f"(names that need `«»` are not supported)")
     if name in ("", "_root_", "_root_."):
@@ -6310,8 +6329,8 @@ def decl_range(base, tfile, name):
     rel = os.path.relpath(path, base)
     try:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f, object_pairs_hook=_unique_members)
-    except (OSError, ValueError) as e:  # ValueError: not UTF-8, not JSON or a member repeated
+            data = json.load(f, object_pairs_hook=_unique_members, parse_constant=_no_constant)
+    except (OSError, ValueError) as e:  # ValueError: not UTF-8, not JSON (NaN, Infinity) or a member repeated
         raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")
     v = data.get("version", "absent") if isinstance(data, dict) else "absent"
     if type(v) is not int or v != ILEAN_VERSION:
@@ -6498,6 +6517,17 @@ def read_file(base, file):
         raise SourceError(f"{file} cannot be read: {e}")
 
 
+def occurrences(s, old):
+    """The number of places OLD starts in S, overlapping ones counted
+    (`aa` starts twice in `aaa`, where str.count finds one); an empty OLD
+    is refused by hunk_errors and apply."""
+    n, i = 0, s.find(old)
+    while i >= 0:
+        n += 1
+        i = s.find(old, i + 1)
+    return n
+
+
 def hunk_errors(base, muts, require_packages=False, source=read_file):
     """The mutations (in the tree BASE) whose hunks do not apply: as
     `apply` does, each hunk in turn, its text occurring exactly once in
@@ -6525,7 +6555,10 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
                        f"CRLF, so a mutation's file may not")
             continue
         for old, new in m["hunks"]:
-            n = s.count(old)
+            if not old:
+                bad.append(f"{m['id']}: a hunk of {m['file']} replaces the empty text, which names no place")
+                break
+            n = occurrences(s, old)
             if n != 1:
                 bad.append(f"{m['id']}: hunk occurs {n} times in {m['file']}: {old[:60]!r}")
                 break
@@ -6533,155 +6566,180 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
     return bad
 
 
-# Syntax a mutated file may not declare: a test elsewhere is parsed with
-# the syntax its imports declare, so a mutant changing it could move the
-# test's extent away from the baseline's range (an indented tactic
-# becoming a command of its own). Commands at a line's start, and the
-# syntax and parser attributes, outside comments, strings and character
-# literals.
-SYNTAX_CMD = re.compile(
-    r"^[ \t]*(?:@\[[^\]\n]*\][ \t\n]*)?(?:(?:scoped|local|private|public|protected|noncomputable|partial|unsafe|meta)"
-    r"[ \t]+)*(syntax|macro|macro_rules|notation|infix|infixl|infixr|prefix|postfix|declare_syntax_cat|"
-    r"binder_predicate|elab|elab_rules|initialize|builtin_initialize)(?![\w'!?.])", re.M)
-SYNTAX_ATTR = re.compile(r"(?:@\[|\battribute[ \t]*\[)[^\]]*?(?<![\w.])(\w*parser|builtin_macro|macro)(?![\w'!?.])")
+# What a test is parsed and elaborated with (docs/design/MUTATIONS.md,
+# *How it runs*). A test's module is parsed with the
+# syntax its imports declare and elaborated with their macros and
+# elaborators, whose compiled code runs while it is built: a mutant that
+# changes what that code does could move the test's extent away from the
+# baseline's range (an indented tactic becoming a command of its own).
+# ENV_SCRIPT reads, from the built modules' environment (no initializer or
+# attribute handler runs), what each module adds to the parser and the
+# elaborator, and which modules that code can reach (env_report); a
+# mutation of a module M is refused if such code, in M or in a module of
+# the repository between M and the named test, can reach M (env_errors),
+# and a KILLED mutant counts only if those modules' records are the
+# baseline's (env_recheck).
+ENV_SCRIPT = "scripts/mutation_env.lean"
+ENV_KEYS = {"imports": list, "entries": list, "syntax_constants": list, "reach": dict}
+# One environment check holds about 4.6 GB (the imported modules' .olean
+# files, mapped): at most ENV_SLOTS run at once, whatever -j is.
+ENV_SLOTS = threading.BoundedSemaphore(4)
 
 
-NEXT_LEXEME = re.compile(r"""--|/-|r#*"|"|'""")
-COMMENT_EDGE = re.compile(r"/-|-/")
-STRING_END = re.compile(r'\\.|"', re.S)
-CHAR_LIT = re.compile(r"'(?:\\.|[^\\'\n])'")
+class EnvError(Exception):
+    """ENV_SCRIPT failed, or wrote something other than its report."""
 
 
-def code_only(text):
-    """TEXT with its comments (`--`, nested `/- -/`, doc comments),
-    strings (plain, interpolated, raw) and character literals blanked,
-    line breaks kept, so a scan of it sees only code."""
-    parts, i, n = [], 0, len(text)
-
-    def blank(a, b):
-        parts.append(re.sub(r"[^\n]", " ", text[a:b]))
-    while True:
-        g = NEXT_LEXEME.search(text, i)
-        if not g:
-            parts.append(text[i:])
-            break
-        a, tok = g.start(), g.group()
-        if tok[0] == "r" and a > 0 and _id_rest(text[a - 1]):  # `r` ends an identifier: not a raw string
-            parts.append(text[i:a + 1])
-            i = a + 1
-            continue
-        if tok == "'" and (not CHAR_LIT.match(text, a) or (a > 0 and _id_rest(text[a - 1]))):
-            parts.append(text[i:a + 1])  # a prime in a name, not a character literal
-            i = a + 1
-            continue
-        parts.append(text[i:a])
-        if tok == "--":
-            j = text.find("\n", a)
-            j = n if j < 0 else j
-        elif tok == "/-":
-            depth, j = 1, a + 2
-            while depth:
-                e = COMMENT_EDGE.search(text, j)
-                if not e:
-                    j = n
-                    break
-                depth += 1 if e.group() == "/-" else -1
-                j = e.end()
-        elif tok[0] == "r":
-            k = text.find('"' + tok[1:-1], g.end())
-            j = n if k < 0 else k + len(tok) - 1
-        elif tok == '"':
-            j = g.end()
-            while True:
-                e = STRING_END.search(text, j)
-                if not e:
-                    j = n
-                    break
-                j = e.end()
-                if e.group() == '"':
-                    break
-        else:
-            j = CHAR_LIT.match(text, a).end()
-        blank(a, j)
-        i = j
-    return "".join(parts)
+def _no_constant(c):
+    raise ValueError(f"{c} is not JSON")
 
 
-_SYNTAX_SEEN = {}
-
-
-def declared_syntax(text):
-    """The first syntax declaration in TEXT (SYNTAX_CMD, SYNTAX_ATTR): its
-    line and keyword, or None."""
-    if text in _SYNTAX_SEEN:
-        return _SYNTAX_SEEN[text]
-    code = code_only(text)
-    hits = [g for g in (SYNTAX_CMD.search(code), SYNTAX_ATTR.search(code)) if g]
-    g = min(hits, key=lambda g: g.start(1)) if hits else None
-    _SYNTAX_SEEN[text] = r = g and (code.count("\n", 0, g.start(1)) + 1, g.group(1))
-    return r
-
-
-LEXICAL = re.compile(r"""["`]|--|/-|-/|r#|'(?:\\.|[^\\'\n])'""")
-
-
-def _mutant_syntax(s, code, old, new):
-    """The first syntax declaration in S once its one hunk OLD -> NEW is
-    applied, given CODE, S's code_only, which declares none. If the hunk,
-    with two characters either side, holds nothing lexical (LEXICAL: no
-    string, comment or character-literal edge), the lexing outside it is
-    unchanged, so only the text around it is scanned again: from the
-    line holding it (or an attribute list still open there) to its end."""
-    i = s.find(old)
-    a, b = max(0, i - 2), i + len(old) + 2
-    if LEXICAL.search(s[a:i] + old + s[i + len(old):b]) or LEXICAL.search(s[a:i] + new + s[i + len(old):b]):
-        return declared_syntax(s.replace(old, new))
-    seg = new if code[i:i + len(old)] == old else re.sub(r"[^\n]", " ", new)  # code, or all inside a comment
-    c = code[:i] + seg + code[i + len(old):]
-    start = c.rfind("\n", 0, i) + 1
-    attr = max(c.rfind("@[", 0, i), c.rfind("attribute", 0, i))
-    if attr >= 0 and "]" not in c[attr:i]:
-        start = min(start, c.rfind("\n", 0, attr) + 1)
-    end = c.find("\n", i + len(seg))
-    window = c[start:len(c) if end < 0 else end]
-    hits = [g for g in (SYNTAX_CMD.search(window), SYNTAX_ATTR.search(window)) if g]
-    if not hits:
-        return None
-    g = min(hits, key=lambda g: g.start(1))
-    return c.count("\n", 0, start + g.start(1)) + 1, g.group(1)
-
-
-def syntax_errors(base, muts, source=read_file):
-    """The mutations whose file (in the tree BASE, before or after their
-    hunks) declares syntax (declared_syntax): refused, since a test is
-    parsed with its imports' syntax. `source` as for hunk_errors; a file
-    it cannot give, or whose hunks do not apply, is left to hunk_errors."""
-    bad, codes = [], {}
-    for m in muts:
+def env_report(base, modules):
+    """ENV_SCRIPT's report on the import closure of MODULES, built in the
+    tree BASE: module name to its record (ENV_KEYS). Run with a TMPDIR of
+    its own, removed afterwards (`lean` leaves a file there)."""
+    tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+    try:
+        out = os.path.join(tmp, "env.json")
+        with ENV_SLOTS:
+            rc, log = run(["lake", "env", "lean", "--run", ENV_SCRIPT, out] + sorted(set(modules)), base, tmpdir=tmp)
+        if rc != 0:
+            raise EnvError(f"{ENV_SCRIPT} failed (exit {rc}): {log.strip()[-1000:]}")
         try:
-            s = source(base, m["file"])
-        except SourceError:
+            with open(out, encoding="utf-8") as f:
+                data = json.load(f, object_pairs_hook=_unique_members)  # a number anywhere fails the shape check
+        except (OSError, ValueError, SpanError) as e:
+            raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    mods = data.get("modules") if isinstance(data, dict) else None
+    if not isinstance(mods, dict) or set(data) != {"modules"}:
+        raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
+    for name, rec in mods.items():
+        if not (isinstance(rec, dict) and set(rec) == set(ENV_KEYS)
+                and all(isinstance(rec[k], t) for k, t in ENV_KEYS.items())
+                and all(isinstance(x, str) for k in ("imports", "entries", "syntax_constants") for x in rec[k])
+                and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in rec["reach"].values())):
+            raise EnvError(f"{ENV_SCRIPT}'s record of {name} is malformed")
+    missing = sorted({i for rec in mods.values() for i in rec["imports"]} - set(mods))
+    if missing or not set(modules) <= set(mods):
+        raise EnvError(f"{ENV_SCRIPT}'s report lacks the modules {', '.join(missing or sorted(set(modules) - set(mods)))}")
+    return mods
+
+
+def source_module(file):
+    """The module of the mutated FILE: a package's (.lake/packages/P/A/B.lean
+    is A.B, its library's source directory being the package's), or the
+    repository's (module_of)."""
+    pkg = package_root(file)
+    return module_of(file[len(pkg) + 1:] if pkg else file)
+
+
+def root_module(base, mod):
+    """MOD is a module of the repository itself (the root package): its
+    source is in the tree BASE, outside .lake, or under tests/lean."""
+    p = mod.replace(".", "/") + ".lean"
+    return os.path.isfile(os.path.join(base, p)) or os.path.isfile(os.path.join(base, TESTS_SRC, p))
+
+
+def env_closure(mods, tops):
+    """TOPS and every module they import, directly or not, in the report MODS."""
+    seen, todo = set(), list(tops)
+    while todo:
+        m = todo.pop()
+        if m not in seen:
+            seen.add(m)
+            todo += mods[m]["imports"]
+    return seen
+
+
+def env_scope(base, mods, mod, test):
+    """The modules whose parser and elaborator code a mutation of MOD could
+    change for the test module TEST: MOD, and each module of the
+    repository in TEST's import closure (TEST included) that imports MOD,
+    directly or not."""
+    return {mod} | {d for d in env_closure(mods, [test]) if root_module(base, d) and mod in env_closure(mods, [d])}
+
+
+def env_errors(base, mods, muts):
+    """The mutations refused by the baseline's report MODS (env_report on
+    their test modules, in the built tree BASE): a mutated module outside
+    its test's import closure, or one that code in its scope (env_scope:
+    a parser, macro or elaborator, or an initializer) can reach."""
+    bad = []
+    for m in muts:
+        mod, test = source_module(m["file"]), module_of(m["test"][0])
+        if test not in mods or mod not in env_closure(mods, [test]):
+            bad.append(f"{m['id']}: {m['file']} (module {mod}) is not imported by its named test's module {test}")
             continue
-        if not s:
-            continue
-        d, when = declared_syntax(s), ""
-        if d is None:
-            if m["file"] not in codes:
-                codes[m["file"]] = code_only(s)
-            when = " once mutated"
-            if len(m["hunks"]) == 1 and s.count(m["hunks"][0][0]) == 1:
-                d = _mutant_syntax(s, codes[m["file"]], *m["hunks"][0])
-            else:
-                t = s
-                for old, new in m["hunks"]:
-                    if t.count(old) != 1:
-                        break
-                    t = t.replace(old, new)
+        hits = [(d, r) for d in sorted(env_scope(base, mods, mod, test))
+                for r, reached in sorted(mods[d]["reach"].items()) if mod in reached]
+        if hits:
+            d, r = hits[0]
+            bad.append(f"{m['id']}: {r}, a parser, macro, elaborator or initializer of {d}, can run code of {mod}, "
+                       f"the mutated module, while {test} is parsed and elaborated"
+                       f"{f' (and {len(hits) - 1} more)' if len(hits) > 1 else ''}: a mutation's module may not "
+                       f"reach such code")
+    return bad
+
+
+def env_recheck(scratch, m, mods):
+    """For a KILLED mutant (built in SCRATCH), None if the modules between
+    its mutated module and its test (env_scope, the test's own excepted:
+    it failed, so it has no .olean) add the same to the parser and the
+    elaborator as in the baseline's report MODS, with the same imports and
+    reach; otherwise the status and the reason."""
+    mod, test = source_module(m["file"]), module_of(m["test"][0])
+    scope = sorted(env_scope(scratch, mods, mod, test) - {test})
+    try:
+        now = env_report(scratch, mods[test]["imports"])
+    except EnvError as e:
+        return "ENVFAIL", str(e)
+    changed = [d for d in scope if now.get(d) != mods[d]]
+    if changed:
+        return "ENVCHANGED", (f"{', '.join(changed)} {'adds' if len(changed) == 1 else 'add'} to the parser or "
+                              f"elaborator, or reach{'es' if len(changed) == 1 else ''}, what the baseline's did not")
+    return None
+
+
+# A root-package `.lean` file may not evaluate code while it is built
+# (`run_cmd`, `run_elab`, `run_meta`, `#eval`, as raw substrings): such
+# code could read a mutated definition and add declarations, which the
+# static reach of env_errors does not see. EVAL_EXEMPT lists the ones
+# that only check and print: (file, line, the line's start) and why.
+EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
+EVAL_EXEMPT = {
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 642, "#eval show CoreM _root_.Unit from do"):
+        "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
+    ("VerifiedCC/Compile/PipelineTests.lean", 58, "#eval checkPipeline"):
+        "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 655, "#eval checkSlice"):
+        "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
+        "an IO check of the intake corpus that throws on a failure; adds no declaration",
+    ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
+        "an IO check of one program that throws on a failure; adds no declaration",
+}
+
+
+def eval_errors(base, files):
+    """The lines of the root package's `.lean` FILES (in the tree BASE)
+    holding an EVAL_WORDS substring that EVAL_EXEMPT does not list, and
+    the exemptions that match no such line."""
+    bad, used = [], set()
+    for file in sorted(f for f in files if f.endswith(".lean") and not f.startswith(".lake/")):
+        with open(os.path.join(base, file), encoding="utf-8", newline="") as f:
+            lines = f.read().split("\n")
+        for n, line in enumerate(lines, 1):
+            if any(w in line for w in EVAL_WORDS):
+                key = next((k for k in EVAL_EXEMPT if k[:2] == (file, n) and line.startswith(k[2])), None)
+                if key:
+                    used.add(key)
                 else:
-                    d = declared_syntax(t)
-        if d:
-            bad.append(f"{m['id']}: {m['file']} declares syntax{when} (line {d[0]}, `{d[1]}`), which a mutation's "
-                       f"file may not: a test's extent depends on its imports' syntax")
+                    bad.append(f"{file}:{n} evaluates code while it is built ({line.strip()[:60]!r}): move it, or "
+                               f"add it to EVAL_EXEMPT with the reason it adds no declaration")
+    bad += [f"EVAL_EXEMPT lists {k[0]}:{k[1]} ({k[2]!r}), which holds no such line" for k in sorted(EVAL_EXEMPT)
+            if k not in used]
     return bad
 
 
@@ -6729,8 +6787,8 @@ def pinned_source(pins, skipped, unpinned, copied=None):
     copy would follow but a blob does not: refused rather than resolved). A package the manifest does not pin is
     added to UNPINNED (a stale target); a file the pinned tree does not
     have, or has as a directory or submodule, is missing (None). Blobs
-    are read as UTF-8 with universal newlines, as `read_file` reads the
-    tree."""
+    are read as UTF-8 with no newline translation, as `read_file` reads
+    the tree (a CR is kept, so hunk_errors refuses it)."""
     env = git_env()
     fetch_safe = git_no_fetch_ok()
 
@@ -6803,6 +6861,39 @@ def pinned_source(pins, skipped, unpinned, copied=None):
     return source
 
 
+MODULE_COMPONENT = re.compile(r"[A-Za-z_][A-Za-z0-9_']*")
+
+
+def lib_roots(base):
+    """The root package's libraries (lakefile.toml in the tree BASE): each
+    one's source directory (`.` by default) and roots (its name by
+    default). Lake builds a module of a library if a root is a prefix of
+    its name, by components."""
+    import tomllib  # Python 3.11
+    with open(os.path.join(base, "lakefile.toml"), "rb") as f:
+        conf = tomllib.load(f)
+    return [(os.path.normpath(lib.get("srcDir", ".")), [r.split(".") for r in lib.get("roots", [lib["name"]])])
+            for lib in conf.get("lean_lib", [])]
+
+
+def test_module_error(tfile, libs):
+    """Why Lake cannot build the named test file TFILE as module_of(TFILE)
+    of a root-package library LIBS (lib_roots), or None: each component of
+    the module's name must be a plain identifier (`Smoke-Test` or
+    `My Test` would need `«»`, which Lake's target names do not take), and
+    a root of the library whose source directory holds TFILE a prefix of
+    it."""
+    mod = module_of(tfile).split(".")
+    if not all(MODULE_COMPONENT.fullmatch(c) for c in mod):
+        return f"the named test file {tfile} gives the module {'.'.join(mod)}, whose components are not all plain " \
+               f"identifiers (letters, digits, `_` and `'`, not starting with a digit)"
+    src = TESTS_SRC.rstrip("/") if tfile.startswith(TESTS_SRC) else "."
+    if not any(d == src and any(r == mod[:len(r)] for r in roots) for d, roots in libs):
+        return f"the named test file {tfile} is in no library of lakefile.toml (module {'.'.join(mod)}, source " \
+               f"directory {src})"
+    return None
+
+
 def setup_errors(base, muts, built):
     """The hunks' setup errors before the baseline build (`built` false:
     the hunks outside packages) or after it (`built` true: the packages'
@@ -6813,7 +6904,7 @@ def setup_errors(base, muts, built):
     ileans."""
     if built:
         pkg = [m for m in muts if in_package(m["file"])]
-        return hunk_errors(base, pkg, require_packages=True) + syntax_errors(base, pkg)
+        return hunk_errors(base, pkg, require_packages=True)
     # Paths in normal form, as trusted() requires: the same-file rule below
     # compares the mutation's file with its test's by path.
     bad = [f"{m['id']}: the path {p} is not in normal form (no `.`, `..`, doubled `/` or leading `/`)"
@@ -6830,6 +6921,11 @@ def setup_errors(base, muts, built):
     # (`Spike.SemTests.lean` would name Spike/SemTests's module), and the
     # only one (module_of maps both `tests/lean/X.lean` and `X.lean` to X,
     # and Lake builds X from one of them).
+    try:
+        libs = lib_roots(base)
+    except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as e:
+        libs = None
+        bad.append(f"lakefile.toml cannot be read for its libraries, so no named test file can be checked: {e}")
     for tfile in sorted({m["test"][0] for m in muts}):
         other = tfile[len(TESTS_SRC):] if tfile.startswith(TESTS_SRC) else TESTS_SRC + tfile
         if not (tfile.endswith(".lean") and "." not in tfile[:-len(".lean")]
@@ -6839,8 +6935,10 @@ def setup_errors(base, muts, built):
         elif os.path.lexists(os.path.join(base, other)):
             bad.append(f"the named test file {tfile} and {other} are both sources of the module "
                        f"{module_of(tfile)}: name the one Lake builds, and remove the other")
+        elif libs is not None and test_module_error(tfile, libs):
+            bad.append(test_module_error(tfile, libs))
     repo = [m for m in muts if not in_package(m["file"])]
-    return bad + hunk_errors(base, repo) + syntax_errors(base, repo)
+    return bad + hunk_errors(base, repo)
 
 
 ERR = re.compile(r"^error: (?:\./)?(\S+?\.lean):(\d+):(\d+):")
@@ -6872,7 +6970,9 @@ def apply(path, hunks):
     if "\r" in s:
         return f"{path} holds a CR: hunks are written with LF and would not match a CRLF, so a mutation's file may not"
     for old, new in hunks:
-        n = s.count(old)
+        if not old:
+            return "a hunk replaces the empty text, which names no place"
+        n = occurrences(s, old)
         if n != 1:
             return f"pattern occurs {n} times: {old[:60]!r}"
         s = s.replace(old, new)
@@ -6886,7 +6986,7 @@ def first_errors(out, n=2):
     return ", ".join(errs[:n]) or "(no located error)"
 
 
-def check(base, work, m, keep, full, rng):
+def check(base, work, m, keep, full, rng, mods):
     t0 = time.time()
     scratch = os.path.join(work, m["id"])
     try:
@@ -6901,6 +7001,8 @@ def check(base, work, m, keep, full, rng):
         with open(os.path.join(work, m["id"] + ".log"), "w", encoding="utf-8") as f:
             f.write(out)
         st, info = classify(rng, m, rc, out)
+        if st == "KILLED":
+            st, info = env_recheck(scratch, m, mods) or (st, info)
         if full:
             rc2, out2 = run(["lake", "build"], scratch)
             with open(os.path.join(work, m["id"] + ".full.log"), "w", encoding="utf-8") as f:
@@ -7638,13 +7740,19 @@ def main(argv):
         bad = setup_errors(base, muts, built=True)
         ranges, rbad = test_ranges(base, muts)
         bad += rbad
+        if not bad:
+            try:
+                mods = env_report(base, [module_of(m["test"][0]) for m in muts])
+                bad += env_errors(base, mods, muts)
+            except EnvError as e:
+                bad.append(str(e))
         if bad:
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
         with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]]), muts))
+            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], mods), muts))
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:
