@@ -40,6 +40,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -860,10 +861,6 @@ class Program:
         if not self.gen:
             return None
         gendir = os.path.join(tmp, self.name + "-generated")
-        # A step must stay waitable (waitid below): an inherited ignored
-        # SIGCHLD would have the kernel reap it at exit.
-        if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
-            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
         os.makedirs(gendir)
         env = dict(os.environ, CC=gcc)
         g = os.path.join(REPO, self.gen[0])
@@ -872,57 +869,27 @@ class Program:
         shown = os.path.relpath(g, REPO) if os.path.realpath(g).startswith(os.path.realpath(REPO) + os.sep) \
             else os.path.basename(g)
         cmd = ["bash", g, self.root, gendir] + self.gen[1:]
-        # In its own process group (session), which is killed when the step
-        # exits or times out, so that no compiler or generator it started
-        # keeps running (or writing into GENDIR) after it. Its output goes
-        # to files, not pipes, so the wait is for the step itself: a child
-        # left holding the output open cannot hold it up.
-        with tempfile.TemporaryFile(dir=tmp) as fo, tempfile.TemporaryFile(dir=tmp) as fe:
-            # A SIGTERM or SIGHUP (_terminate) between the launch and the
-            # `try` that owns the child would leave its group running: it
-            # is held until that `try` is entered, and acted on there.
-            _CANCEL["defer"] = True
-            try:
-                p = subprocess.Popen(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                                     stdout=fo, stderr=fe, start_new_session=True)
-            except OSError as e:
-                _CANCEL["defer"] = False
-                if _CANCEL["pending"] is not None:
-                    raise SystemExit(128 + _CANCEL["pending"])
-                return f"{shown}: {type(e).__name__}"
-            # The leader is waited for without being reaped (WNOWAIT), so
-            # its PID, the group's ID, cannot be reused before the group is
-            # signalled; only then is it reaped.
-            deadline = time.monotonic() + TIMEOUT
-            timed_out = True
-            try:
-                _CANCEL["defer"] = False
-                if _CANCEL["pending"] is not None:
-                    raise SystemExit(128 + _CANCEL["pending"])
-                while True:
-                    if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-                        timed_out = False
-                        break
-                    # The status is checked once more at the deadline: a
-                    # step that exited during the last sleep has not timed
-                    # out.
-                    if time.monotonic() >= deadline:
-                        break
-                    time.sleep(0.02)
-            finally:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                p.wait()
-            if timed_out:
-                return f"{shown}: TimeoutExpired"
-            if p.returncode != 0:
-                for fh in (fo, fe):
-                    # Only the tail is read: a verbose log is not loaded whole.
-                    fh.seek(max(0, os.fstat(fh.fileno()).st_size - 4000))
-                    sys.stderr.write(fh.read(4000).decode("utf-8", "replace"))
-                return f"{shown} exited with status {p.returncode}"
+        # procgroup.run_group: in a process group (session) of its own,
+        # which is killed and reaped, every member, when the step exits,
+        # times out or is cancelled, so that no compiler or generator it
+        # started keeps running (or writing into GENDIR) after it. Its
+        # output goes to files, not pipes, so the wait is for the step
+        # itself: a child left holding the output open cannot hold it up.
+        # A SIGTERM, SIGHUP or SIGINT (_terminate) from the launch on is
+        # taken in its wait, so the step's group is killed before the
+        # collection exits.
+        try:
+            r = procgroup.run_group(cmd, TIMEOUT, cwd=REPO, env=env, input=None, keep=4000,
+                                    taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT}, tmpdir=tmp)
+        except subprocess.TimeoutExpired:
+            return f"{shown}: TimeoutExpired"
+        except OSError as e:
+            return f"{shown}: {type(e).__name__}"
+        if r.returncode != 0:
+            # Only the tails are read: a verbose log is not loaded whole.
+            for b in (r.stdout, r.stderr):
+                sys.stderr.write(b.decode("utf-8", "replace"))
+            return f"{shown} exited with status {r.returncode}"
         absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
         if absent:
             return f"{shown} did not write {', '.join(absent)}"
@@ -1345,26 +1312,18 @@ def cpu_model():
     return platform.processor() or None
 
 
-# Cancellation held while a generation step is being launched (see
-# Program.generate): `pending` is the signal that arrived meanwhile.
-_CANCEL = {"defer": False, "pending": None}
-
-
 def _terminate(signum, _frame):
     """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
-    (a generation step's process group, in its own session, is killed;
-    the scratch directory is removed). Held, while a step is being
-    launched, until the code that will kill it owns it."""
-    if _CANCEL["defer"]:
-        _CANCEL["pending"] = signum
-        return
+    (the scratch directory is removed). While a generation step runs,
+    procgroup.run_group takes these signals in its wait, from the launch
+    on, and runs this there, so the step's process group is killed and
+    reaped before the exit goes on."""
     raise SystemExit(128 + signum)
 
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _terminate)
     signal.signal(signal.SIGHUP, _terminate)
-    # Ctrl-C too, so that it is held across a step's launch like the others
-    # (a KeyboardInterrupt there would leave the step's session running).
+    # Ctrl-C too, so that it is taken in a step's wait like the others.
     signal.signal(signal.SIGINT, _terminate)
     sys.exit(main())
