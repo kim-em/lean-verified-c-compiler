@@ -35,7 +35,9 @@ label), lays out the unit's data from its `DataItem`s, and builds both
   unit's global symbol definitions.
 
 Both come from one list of `EItem`s per section, so they cannot drift
-apart. The asm library's checker (`Program.check`) is then run, then
+apart; the `.text` program items add the functions' CFI directives
+(`funcItems`), and with those erased they are that list's items
+(`eraseCfi_text`), which the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
 emission's checks (`unitChecks`) and the distinctness of the symbol
 definitions; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),
@@ -139,6 +141,126 @@ def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assign
     (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) ([], [], 0)
   entryLabels o fi f ++ (prologue c.toFCtx f.params ++
     jumpTo (blockLabel o fi f.entry) ++ blocks ++ tramps ++ [.label (endLabel o fi)])
+
+/-! ### Call frame information
+
+Each function's `.text` items carry CFI directives (`.cfi_*`, absolute
+forms only), from which the assembler writes the function's `.eh_frame`
+entry, so that unwinders (`_Unwind_Backtrace`, `gdb`'s backtrace, C++
+exceptions through C frames) can pass through its frame. They are not
+in the model (`itemsModel` passes over them); the proofs cover only their
+structure (`Emit.total`: operand ranges and nesting, and that erasing
+them gives the model's items), not the CFA and register rules they state
+(docs/TRUST.md, *Call frame information*).
+
+The canonical frame address (CFA) is the frame base `B`, the caller's
+`rsp` before its `call` (`Frame`). At the entry `rsp = B - 8`, the
+psABI's initial rule (CFA `rsp + 8`, the return address at CFA - 8).
+The rows:
+* after each `sub rsp, k` of the prologue, `.cfi_def_cfa_offset` of the
+  bytes below `B` so far, ending at the frame's `size`;
+* after the store of each saved register at offset `o` below `B`,
+  `.cfi_offset r, -o`;
+* each epilogue is bracketed by `.cfi_remember_state` and, after its
+  `ret`, `.cfi_restore_state`, so that the code after it has the body's
+  rows; inside it, `.cfi_restore r` follows the reload of each saved
+  register and `.cfi_def_cfa_offset` each `add rsp, k`.
+
+A function past the backend's CFI limits (`cfiFits`: a CFA offset of
+`2 ^ 31` or more, the asm library checker's bound, or code that might be
+`2 ^ 31` bytes or more, this backend's) gets no CFI. -/
+
+/-- The DWARF number of a register (x86-64 psABI, *DWARF Register Number
+Mapping*). -/
+def dwarfReg : Reg64 → Nat
+  | .rax => 0 | .rdx => 1 | .rcx => 2 | .rbx => 3 | .rsi => 4 | .rdi => 5 | .rbp => 6 | .rsp => 7
+  | .r8 => 8 | .r9 => 9 | .r10 => 10 | .r11 => 11 | .r12 => 12 | .r13 => 13 | .r14 => 14 | .r15 => 15
+
+/-- Program items of the Kraken directives of some code. -/
+def krItems (c : Code) : List (Item X86Asm.x86_64) := c.map .kraken
+
+/-- The items without their CFI directives. -/
+def eraseCfi (its : List (Item X86Asm.x86_64)) : List (Item X86Asm.x86_64) :=
+  its.filter fun | .cfi _ => false | _ => true
+
+/-- `grow n` from a CFA offset `cur`, with a `.cfi_def_cfa_offset` after
+each `sub rsp, k`. -/
+def growCfi (cur n : Nat) : List (Item X86Asm.x86_64) :=
+  if _h : n ≤ guardSize then
+    (if n = 0 then [] else
+      [.kraken (i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat n))))),
+       .cfi (.defCfaOffset (cur + n)),
+       .kraken (i64 (w := .W8) (.cmp (.mem (atReg .rsp 0)) (.imm (.int64 0))))])
+  else
+    [.kraken (i64 (.sub (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat guardSize))))),
+     .cfi (.defCfaOffset (cur + guardSize)),
+     .kraken (i64 (w := .W8) (.cmp (.mem (atReg .rsp 0)) (.imm (.int64 0))))] ++
+    growCfi (cur + guardSize) (n - guardSize)
+termination_by n
+decreasing_by unfold guardSize at *; omega
+
+/-- `shrink n` from a CFA offset `cur`, with a `.cfi_def_cfa_offset`
+after each `add rsp, k`. -/
+def shrinkCfi (cur n : Nat) : List (Item X86Asm.x86_64) :=
+  if _h : n ≤ shrinkMax then
+    (if n = 0 then [] else
+      [.kraken (i64 (.add (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat n))))),
+       .cfi (.defCfaOffset (cur - n))])
+  else
+    .kraken (i64 (.add (.reg (r64 .rsp)) (.imm (.int64 (Int64.ofNat shrinkMax))))) ::
+      .cfi (.defCfaOffset (cur - shrinkMax)) :: shrinkCfi (cur - shrinkMax) (n - shrinkMax)
+termination_by n
+decreasing_by unfold shrinkMax at *; omega
+
+/-- The prologue with its CFI. -/
+def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) : List (Item X86Asm.x86_64) :=
+  growCfi 8 (c.fr.size - 8) ++
+  c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
+  krItems ((params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax)
+
+/-- The epilogue with its CFI, bracketed by `.cfi_remember_state` and
+`.cfi_restore_state`. -/
+def epilogueCfi (c : FCtx) : List (Item X86Asm.x86_64) :=
+  .cfi .rememberState ::
+  c.fr.saves.flatMap (fun (r, o) => krItems (ldRsp r (c.fr.rspOff o)) ++ [.cfi (.restore (dwarfReg r))]) ++
+  shrinkCfi c.fr.size (c.fr.size - 8) ++ [.kraken (i64 (w := .W64) .ret), .cfi .restoreState]
+
+/-- The items of `code`, with every occurrence of `E` (an epilogue) replaced
+by `A` (the epilogue with its CFI). -/
+def withEpilogues (E : Code) (A : List (Item X86Asm.x86_64)) : Code → List (Item X86Asm.x86_64)
+  | [] => []
+  | d :: ds =>
+    if _h : E ≠ [] ∧ (d :: ds).take E.length = E then
+      A ++ withEpilogues E A ((d :: ds).drop E.length)
+    else .kraken d :: withEpilogues E A ds
+termination_by c => c.length
+decreasing_by
+  · have : 0 < E.length := List.length_pos_iff.mpr _h.1
+    simp only [List.length_drop, List.length_cons]; omega
+  · simp
+
+/-- Whether a function gets CFI (the backend's CFI limits): its frame's
+size, the largest CFA offset, is below `2 ^ 31` (the asm library
+checker's `badCfiOffset` bound), and its code, at 15 bytes (the longest
+instruction) per directive, is below `2 ^ 31` bytes (this backend's own
+bound, so that the FDE's signed 32-bit range covers it). -/
+def cfiFitsN (size len : Nat) : Bool :=
+  decide (size < 2 ^ 31) && decide (15 * len < 2 ^ 31)
+
+@[inherit_doc cfiFitsN]
+def cfiFits (c : FCtx) (code : Code) : Bool := cfiFitsN c.fr.size code.length
+
+/-- The program items of function `fi`: its code (`emitFunc`), with its
+CFI if it fits (`cfiFits`). -/
+def funcItems (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : List (Item X86Asm.x86_64) :=
+  let code := emitFunc o fns fi f a
+  let c := (SCtx.ofFunc o fns fi f a).toFCtx
+  let pre := entryLabels o fi f
+  let pro := prologue c f.params
+  if cfiFits c code then
+    krItems pre ++ [.cfi .startproc] ++ prologueCfi c f.params ++
+      withEpilogues (epilogue c) (epilogueCfi c) (code.drop (pre.length + pro.length)) ++ [.cfi .endproc]
+  else krItems code
 
 /-! ### Data -/
 
@@ -319,7 +441,10 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     [(.text, text), (.rodata, dataOf .rodata), (.data, dataOf .data), (.bss, dataOf .bss)].filter
       (!·.2.isEmpty)
   let lowered := parts.map fun (k, es) => (k, EItem.lower 0 (.dir (.label (startLabel o k)) :: es))
-  let sections : List (Section X86Asm.x86_64) := lowered.map fun (k, (its, _)) => { name := secName k, items := its }
+  let textItems : List (Item X86Asm.x86_64) := .kraken (.label (startLabel o .text)) ::
+    u.funcs.zipIdx.flatMap fun (f, fi) => funcItems o fns fi f (alloc f)
+  let sections : List (Section X86Asm.x86_64) := lowered.map fun (k, (its, _)) =>
+    { name := secName k, items := if k = .text then textItems else its }
   let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
     { kind := k, start := startLabel o k, dirs := sds, align := secAlign u k }
   let funSyms : List Symbol := u.funcs.zipIdx.map fun (f, fi) =>
@@ -431,13 +556,140 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
 
 /-! ### The model is the program's (`Object.Models`)
 
-Both come from the same items (`EItem.lower`), so the model's directives
-are the program's (`lower_model`, given that every instruction encodes,
+Both come from the same items (`EItem.lower`; for `.text`, the program's
+items with their CFI directives erased, `eraseCfi_text`), so the model's
+directives are the program's (`lower_model`, given that every instruction encodes,
 which `unitChecks`' `dirPlaceable` checks), its sections' alignments the
 largest of their alignment items (`secAlign_eq`), and its symbol
 definitions the program's global symbols (`emitUnit_models`). -/
 
 section Models
+
+/-! #### CFI directives are not in the model -/
+
+theorem eraseCfi_append (a b : List (Item X86Asm.x86_64)) : eraseCfi (a ++ b) = eraseCfi a ++ eraseCfi b :=
+  List.filter_append ..
+
+theorem eraseCfi_krItems (c : Code) : eraseCfi (krItems c) = krItems c := by
+  induction c with
+  | nil => rfl
+  | cons d c ih => simp only [krItems, List.map_cons, eraseCfi, List.filter_cons] at *; simp [ih]
+
+theorem eraseCfi_cfi (d : VerifiedAsm.CfiDirective) (b : List (Item X86Asm.x86_64)) :
+    eraseCfi (.cfi d :: b) = eraseCfi b := by
+  simp [eraseCfi]
+
+theorem eraseCfi_kraken (d : Directive) (b : List (Item X86Asm.x86_64)) :
+    eraseCfi (.kraken d :: b) = .kraken d :: eraseCfi b := by
+  simp [eraseCfi]
+
+theorem krItems_append (a b : Code) : krItems (a ++ b) = krItems a ++ krItems b := List.map_append ..
+
+theorem eraseCfi_growCfi (cur n : Nat) : eraseCfi (growCfi cur n) = krItems (grow n) := by
+  rw [growCfi, grow]
+  split
+  · split
+    · rfl
+    · simp [eraseCfi, krItems, growStep]
+  · rw [eraseCfi_append, eraseCfi_growCfi, krItems_append]
+    simp [eraseCfi, krItems, growStep]
+termination_by n
+decreasing_by unfold guardSize at *; omega
+
+theorem eraseCfi_shrinkCfi (cur n : Nat) : eraseCfi (shrinkCfi cur n) = krItems (shrink n) := by
+  rw [shrinkCfi, shrink]
+  split
+  · split
+    · rfl
+    · simp [eraseCfi, krItems]
+  · rw [eraseCfi_kraken, eraseCfi_cfi, eraseCfi_shrinkCfi]
+    simp only [krItems, List.map_cons]
+termination_by n
+decreasing_by unfold shrinkMax at *; omega
+
+theorem eraseCfi_flatMap {α : Type} (l : List α) (F : α → List (Item X86Asm.x86_64)) :
+    eraseCfi (l.flatMap F) = l.flatMap (fun a => eraseCfi (F a)) := by
+  induction l with
+  | nil => rfl
+  | cons a l ih => simp [List.flatMap_cons, eraseCfi_append, ih]
+
+theorem krItems_flatMap {α : Type} (l : List α) (F : α → Code) :
+    krItems (l.flatMap F) = l.flatMap (fun a => krItems (F a)) := by
+  simp [krItems, List.map_flatMap]
+
+theorem eraseCfi_nil : eraseCfi [] = [] := rfl
+
+theorem eraseCfi_prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) :
+    eraseCfi (prologueCfi c params) = krItems (prologue c params) := by
+  unfold prologueCfi prologue
+  simp only [eraseCfi_append, eraseCfi_growCfi, eraseCfi_krItems, eraseCfi_flatMap, eraseCfi_cfi, eraseCfi_nil,
+    List.append_nil, krItems_append, krItems_flatMap]
+
+theorem eraseCfi_epilogueCfi (c : FCtx) : eraseCfi (epilogueCfi c) = krItems (epilogue c) := by
+  unfold epilogueCfi epilogue
+  simp only [List.cons_append, eraseCfi_cfi, eraseCfi_append, eraseCfi_shrinkCfi, eraseCfi_krItems,
+    eraseCfi_flatMap, eraseCfi_nil, eraseCfi_kraken, List.append_nil, krItems_append, krItems_flatMap]
+  simp only [krItems, List.map_cons, List.map_nil]
+
+theorem eraseCfi_withEpilogues (E : Code) (A : List (Item X86Asm.x86_64)) (hA : eraseCfi A = krItems E) :
+    ∀ code : Code, eraseCfi (withEpilogues E A code) = krItems code
+  | [] => by simp [withEpilogues, eraseCfi, krItems]
+  | d :: ds => by
+    rw [withEpilogues]
+    split
+    · rename_i h
+      rw [eraseCfi_append, hA, eraseCfi_withEpilogues E A hA _, ← krItems_append]
+      congr 1
+      conv => rhs; rw [← List.take_append_drop E.length (d :: ds)]
+      rw [h.2]
+    · rw [eraseCfi_kraken, eraseCfi_withEpilogues E A hA ds]
+      rfl
+termination_by code => code.length
+decreasing_by
+  · rename_i h
+    have : 0 < E.length := List.length_pos_iff.mpr h.1
+    simp only [List.length_drop, List.length_cons]; omega
+  · simp
+
+theorem emitFunc_pro_split (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    ∃ rest, emitFunc o fns fi f a = entryLabels o fi f ++ prologue (SCtx.ofFunc o fns fi f a).toFCtx f.params ++ rest := by
+  unfold emitFunc; dsimp only
+  generalize List.foldl _ _ _ = r
+  obtain ⟨b, t, n⟩ := r
+  exact ⟨jumpTo (blockLabel o fi f.entry) ++ b ++ t ++ [.label (endLabel o fi)], by simp only [List.append_assoc]⟩
+
+theorem eraseCfi_funcItems (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    eraseCfi (funcItems o fns fi f a) = krItems (emitFunc o fns fi f a) := by
+  unfold funcItems
+  simp only
+  split
+  · obtain ⟨rest, h⟩ := emitFunc_pro_split o fns fi f a
+    rw [h, List.drop_left' (by simp)]
+    rw [eraseCfi_append, eraseCfi_append, eraseCfi_append, eraseCfi_append, eraseCfi_krItems,
+      eraseCfi_prologueCfi, eraseCfi_withEpilogues _ _ (eraseCfi_epilogueCfi _)]
+    rw [eraseCfi_cfi, eraseCfi_cfi, eraseCfi_nil]
+    simp only [List.append_nil, krItems_append, List.append_assoc]
+  · exact eraseCfi_krItems _
+
+theorem itemsModel_eraseCfi : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
+    itemsModel pos its = itemsModel pos (eraseCfi its)
+  | _, [] => rfl
+  | pos, it :: its => by
+    cases it with
+    | cfi d => rw [eraseCfi_cfi]; exact itemsModel_eraseCfi pos its
+    | _ =>
+      simp only [eraseCfi, List.filter_cons, ite_true] at *
+      simp only [itemsModel]
+      congr 1; funext d; rw [itemsModel_eraseCfi]; rfl
+
+theorem alignOf_eraseCfi : ∀ its : List (Item X86Asm.x86_64), alignOf its = alignOf (eraseCfi its)
+  | [] => rfl
+  | it :: its => by
+    cases it with
+    | cfi d => rw [eraseCfi_cfi]; exact alignOf_eraseCfi its
+    | align k f => simp only [eraseCfi, List.filter_cons, ite_true, alignOf]; rw [alignOf_eraseCfi its]; rfl
+    | _ => simp only [eraseCfi, List.filter_cons, ite_true, alignOf]; rw [alignOf_eraseCfi its]; rfl
+
 
 theorem dirSize?_of_placeable {d : Directive} (h : dirPlaceable ⟨d, dirSize d⟩ = true) :
     dirSize? d = some (dirSize d) := by
@@ -615,6 +867,28 @@ theorem alignOf_ofCode (c : Code) : EItem.alignOf (EItem.ofCode c) = 1 :=
     obtain ⟨d, -, rfl⟩ := List.mem_map.mp he; nofun
 
 
+/-- The program item of an emission item. -/
+def EItem.item : EItem → Item X86Asm.x86_64
+  | .dir d => .kraken d
+  | .zero n => .zero n
+  | .align k => .align k .explicit
+
+theorem EItem.lower_items (pos : Nat) (es : List EItem) : (EItem.lower pos es).1 = es.map EItem.item := by
+  induction es generalizing pos with
+  | nil => rfl
+  | cons e es ih => cases e <;> simp [EItem.lower, ih, EItem.item]
+
+/-- Without its CFI, the program's `.text` is the items of the code. -/
+theorem eraseCfi_text (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    eraseCfi (.kraken (.label (startLabel o .text)) ::
+      u.funcs.zipIdx.flatMap fun x => funcItems o (funcNames u) x.2 x.1 (alloc x.1)) =
+    (EItem.lower 0 (.dir (.label (startLabel o .text)) ::
+      (u.funcs.zipIdx.map fun x => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))).flatMap
+        fun x => EItem.ofCode x.2)).1 := by
+  rw [EItem.lower_items, eraseCfi_kraken, eraseCfi_flatMap]
+  simp only [List.map_cons, EItem.item, List.map_flatMap, List.flatMap_map, eraseCfi_funcItems]
+  simp [EItem.ofCode, krItems, Function.comp_def, EItem.item]
+
 theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true) :
     ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
@@ -625,21 +899,24 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   obtain ⟨x, hx, rfl⟩ := mem_zip_map _ _ _ p hp
   have hpl := hb _ (List.mem_map_of_mem hx)
   obtain ⟨k, es⟩ := x
-  refine ⟨?_, ?_, ?_, ?_⟩
-  · cases k <;> rfl
-  · simp [EItem.lower]
-  · exact lower_model 0 _ hpl
-  · simp only [Function.comp, alignOf_lower]
-    simp only [EItem.alignOf]
-    simp only [List.mem_filter, List.mem_cons, List.mem_nil_iff, or_false] at hx
-    rcases hx.1 with h | h | h | h <;> cases h
-    · rw [secAlign_text]
+  simp only [List.mem_filter, List.mem_cons, List.mem_nil_iff, or_false] at hx
+  rcases hx.1 with h | h | h | h <;> cases h
+  · refine ⟨rfl, rfl, ?_, ?_⟩
+    · simp only [Function.comp_apply, ite_true]
+      rw [itemsModel_eraseCfi, eraseCfi_text]
+      exact lower_model 0 _ hpl
+    · simp only [Function.comp_apply, ite_true]
+      rw [alignOf_eraseCfi, eraseCfi_text, alignOf_lower, secAlign_text]
+      simp only [EItem.alignOf]
       refine (EItem.alignOf_of_noAlign _ fun e he k' => ?_).symm
       obtain ⟨_, -, he⟩ := List.mem_flatMap.mp he
       obtain ⟨d, -, rfl⟩ := List.mem_map.mp he; nofun
-    · exact secAlign_eq o u _ _
-    · exact secAlign_eq o u _ _
-    · exact secAlign_eq o u _ _
+  all_goals
+    refine ⟨rfl, by simp [EItem.lower], ?_, ?_⟩
+    · simpa only [Function.comp_apply, reduceCtorEq, ↓reduceIte] using lower_model 0 _ hpl
+    · simp only [Function.comp_apply, reduceCtorEq, ↓reduceIte, alignOf_lower]
+      simp only [EItem.alignOf]
+      exact secAlign_eq o u _ _
 
 theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     ∀ d ∈ (emitUnit o u alloc).defs, ∃ sym ∈ (emitUnit o u alloc).asm.symbols,

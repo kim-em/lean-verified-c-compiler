@@ -77,6 +77,15 @@ prs = []
 issues = []
 
 [[unblocker]]
+id = "ptr-diff"
+title = "Pointer subtraction (p - q, of type ptrdiff_t)"
+order = 16
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = [366]
+
+[[unblocker]]
 id = "provenance"
 title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
 order = 32
@@ -283,7 +292,7 @@ issues = [245]
 
 [[unblocker]]
 id = "codegen-settings"
-title = "Code-generation settings the verified backend does not implement yet (frame pointer, unwind tables, -fexceptions, -fno-plt)"
+title = "Code-generation settings the verified backend does not implement yet (frame pointer, -fno-plt; unwind tables and -fexceptions until #247)"
 order = 41
 plan = "the-compiler"
 milestone = ""
@@ -752,6 +761,15 @@ unblocker = "floats"
 code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
+
+# The subtraction of two pointers (C17 6.5.6p9), which the intake refuses
+# whatever its operands (Slice.lean, ExprNode.forbidden?); its variably
+# modified form is slice.vla. Before the catch-all, whose aggregates it
+# is not.
+[[rule]]
+code = "slice.expr"
+match = "^pointer subtraction \\(of type ptrdiff_t\\) is outside the slice$"
+unblocker = "ptr-diff"
 
 [[rule]]
 code = "slice.expr"
