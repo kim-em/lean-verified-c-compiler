@@ -847,7 +847,7 @@ violation now holds), and `callIn_internal_no_step` with the violation
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address need lie in the code, so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (the semantics before review 24) | TargetTests `wrapStub_not_loaded` | CodegenProof |
+| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address is bounded (no sum of its directives' sizes), so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (restoring the wrapped-directive failure review 24 addressed; before review 24 not even the start address was bounded) | TargetTests `wrapStub_not_loaded` | CodegenProof |
 | `src-envbad-extret` | Lang | `EnvViolation`: a return with a bad access is a violation with no external call pending, so an unsolicited return from the quiescent state steps to `envWrong` (the semantics before review 24) | SemTests `unsolicited_extRet_no_step` | Bridge/Proof, ConstPropProof |
 | `src-envbad-callin` | Lang | `EnvViolation`: a call in with a bad access is a violation inside an internal call, where `Step.callIn` has no step (the semantics before review 24) | SemTests `callIn_internal_no_step` | Bridge/Proof, ConstPropProof, Progress |
 
@@ -951,7 +951,7 @@ directives run past `.text`), so the fixture is not loaded; the two
 
 | Mutation | File | Change | Killed by |
 |---|---|---|---|
-| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review) | LinkTests `fixture_loaded` |
+| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review), so a linked program whose executable runs past `codeHi` is not loaded | LinkTests `fixture_loaded` |
 | `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
 | `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
 | `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
@@ -6215,6 +6215,17 @@ was run once and killed by its named test.
 | `rf-envresp-decode` | C/Step | EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined | C/SemTestsDeep `env_ret_bad_bool_not_ub` | not measured |
 | `rf-envresp-decode-callin` | C/Step | EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined | C/SemTestsAbiShape `callIn_unread_not_respOK` | not measured |
 
+## A call in's target, judged after its operations (issue #487)
+
+| Mutation | File | Change | Designated test | Also rejected by |
+|---|---|---|---|---|
+| `cv-callin-before` | C/Step | Step.callIn: the target is judged before the operations, so a callback the reads make callable does not start | C/SemTestsCallInVis `callIn_after_reads` | not measured |
+| `cv-callinvol-before` | C/Step | Step.callInVol: the target is judged before the operations, so a callback with volatile parameters the reads make callable does not start | C/SemTestsCallInVis `callInVol_after_ops` | not measured |
+| `cv-callinub-before` | C/Step | Step.callInUB: the target is judged before the operations, so a callback the reads make callable whose parameters cannot be placed is not undefined | C/SemTestsCallInVis `callInUB_after_ops` | not measured |
+| `cv-envviol-target-before` | C/Step | EnvViolation (callIn): the no-target check uses the memory before the operations, so a callback the reads make callable is a violation | C/SemTestsCallInVis `callIn_after_reads_ok` | not measured |
+| `cv-envviol-shape-before` | C/Step | EnvViolation (callIn): in the EnvOps arm, uses the CallInShape before the operations, admitting an ill-shaped call in as a violation | C/SemTestsCallInVis `callIn_after_reads_arity` | not measured |
+| `cv-uncov-target-before` | C/Step | EnvViolation (callInUncovered): in the EnvOps arm, the target is judged before the operations, so an uncovered callee the reads make callable is no violation | C/SemTestsCallInVis `uncovered_after_reads` | not measured |
+
 ## Issue #359: qualification conversions (C17 6.3.2.3p2)
 
 `c-r1-conv-align` and `c-r4-void-round-trip` follow the new premise of
@@ -6278,6 +6289,31 @@ on that path it is equivalent.
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
 
+## Issue #244: units the link discarded
+
+A `--gc-sections` link can discard a recorded unit whole
+(`ImageCheck.unitDiscarded`, `discardsOf`; docs/DRIVER.md, *Units the
+link discarded*). `tests/link-image.sh` also checks these on GNU ld's
+links and lean-cc's own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-discard-partial` | ImageCheck | unitDiscarded: a unit the link kept part of is taken as discarded whole | ImageTests `discard_partial` | not measured |
+| `img-discard-defined` | ImageCheck | unitDiscarded: a unit with no anchor in the image but one of its external names there is taken as discarded | ImageTests `discard_defined` | not measured |
+| `img-discard-dynsym` | ImageCheck | SymIndex.of: the dynamic symbol table is not read, so a name of the unit only in .dynsym is no evidence | ImageTests `discard_defined` | not measured |
+| `img-discard-binding` | ImageCheck | SymIndex.globalDef: a symbol of any binding counts as one of the unit's external names, so another file's static of that name refuses the discard | ImageTests `discard_whole` | not measured |
+| `img-discard-local` | ImageCheck | unitDiscarded: a local symbol of one of the unit's labels is no evidence that the unit was kept | ImageTests `discard_local_kept` | not measured |
+| `img-discard-no-anchor` | ImageCheck | unitDiscarded: a piece without an anchor no longer keeps its unit, so a unit whose other anchors are gone is taken as discarded | ImageTests `discard_no_anchor` | not measured |
+| `img-discard-symtab` | ImageCheck | discardsOf: an image without a symbol table is classified like one with an empty table (every unit seems discarded) | ImageTests `discards_no_symtab` | not measured |
+| `img-discard-all` | ImageCheck | discardsOf: a link whose units all seem discarded is refused only through the fallback, as unwitnessed (discardUnwitnessed), not as allDiscarded | ImageTests `discards_all` | not measured |
+| `img-discard-witness` | ImageCheck | discardsOf: a discard needs no unit's retained local anchor to witness that the local symbols were not stripped | ImageTests `discards_unwitnessed` | not measured |
+| `img-discard-listed` | ImageCheck | discardsOf: a link with a unit's classification problem (a partial discard, say) flags no discard, so the units it discarded whole are not listed | ImageTests `discards_listed_on_refusal` | not measured |
+| `img-discard-defined-only` | ImageCheck | SymIndex.globalDef: an undefined symbol of one of the unit's names counts as evidence that the unit was kept | ImageTests `discard_undefined_weak` | not measured |
+| `img-discard-undefined-anchor` | ImageCheck | SymIndex.of: an undefined symbol of an anchor's name counts as the anchor | ImageTests `discard_undefined_anchor` | not measured |
+| `img-discard-dynsym-file` | ImageCheck | discards: the file's dynamic symbol table is not passed on, so a name of the unit only in .dynsym is no evidence | ImageTests `discards_dynsym_file` | not measured |
+| `img-discard-copies` | ImageCheck | copiesProblem: a unit the image carries two identical records of, with one copy's anchors, passes as kept | ImageTests `discards_copies` | not measured |
+| `img-discard-copies-anchorless` | ImageCheck | copiesProblem: a unit carried twice with a piece that has no anchor is refused as kept in part, not left to place | ImageTests `discards_copies` | not measured |
+
 ## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -6333,9 +6369,26 @@ reload is shown, and every pointer result has empty provenance. In `qm`, at the 
 `x`, the only candidates at `0x1000`, every load of `p`
 holding reconstructed bytes spelling `0x1000`, their shared boundary
 (`pInts`, `pStored`), is the ambiguity with the next identifier,
-so two loads are distinct ambiguities that `Mem.SameObj` does not
-relate; intact fragments of an ambiguous pointer reload as that one
-ambiguity.
+so two loads are distinct ambiguities, which `Mem.SameObj` relates since
+#440 PR 2 by linking them (`ambLink`, `Mem.link`: later uses pick
+alike); intact fragments of an ambiguous pointer reload as that one
+ambiguity. Two ambiguities sharing exactly one candidate, the upper of one and the
+lower of the other, a live object block, in distinct classes with no
+recorded choice, are related by committing both to it (`ambUpLow`, `ambLowUp`); a pair whose
+only common candidate is in the same position has no rule. `ambLink` does not apply
+once either side has a recorded choice (`sameObj_amb_committed_none`),
+nor do the crossed rules (VerifiedCC/C/SemTestsPtrBytesRed.lean
+`sameObj_crossed_committed_none`; one side
+normalised to its other candidate, VerifiedCC/C/SemTestsPtrBytes.lean
+`sameObj_shared_committed_other_none` and SemTestsPtrBytesRed.lean
+`alias_other_choice`). That file also checks the steps that consume the
+rules (`Red.ptrRel`, `Red.ptrDiff`), the uses after a link, linked aliases,
+unsequenced operands, the environment's returns and frees;
+VerifiedCC/IR/Lc/SemTests.lean `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel` and
+`lc_amb_alias` the IR forms. `Mem.choiceOf` reads a choice
+through the representative `Mem.ambRep`, and `Mem.commit` records it
+there (`link_picks_alike`); VerifiedCC/C/MemRep.lean proves that `link`
+keeps the representative idempotent.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6344,8 +6397,15 @@ ambiguity.
 | `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
 | `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
-| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb_none` | not measured |
+| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct identifiers with the same candidates also compare without a link, returning the memory unchanged, so later uses of the two can pick differently | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
 | `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
+| `c440-link-dropped` | C/Mem | SameObj.ambLink: two ambiguities in previously separate classes are not linked, so their later uses pick independently: one can pick x and the other y | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
+| `c440-link-choice-premise` | C/Mem | SameObj.ambLink: the first may already have a recorded choice; the link keeps it and the unresolved second inherits it, while the rule still reports the upper block even when that choice is the lower one | C/SemTestsPtrBytes `sameObj_amb_committed_none` | not measured |
+| `c440-uplow-choice-premise` | C/Mem | SameObj.ambUpLow: the first may already have a recorded choice, so a raw pair whose first is committed to its other candidate still compares in the shared block | C/SemTestsPtrBytesRed `sameObj_crossed_committed_none` | not measured |
+| `c440-uplow-one-commit` | C/Mem | SameObj.ambUpLow: only the first records the shared candidate, so the second can later pick its other one | C/SemTestsPtrBytes `sameObj_shared_amb` | not measured |
+| `c440-link-noop` | C/Mem | Mem.link: changes nothing, so ambiguities in previously separate classes stay separate after a link and do not pick alike | C/SemTestsPtrBytes `link_picks_alike` | not measured |
+| `c440-commit-key-self` | C/Mem | Mem.commit: records the choice for the identifier itself, not its representative, so a commit through a nonrepresentative is read by no member of the class, itself included | C/SemTestsPtrBytes `link_picks_alike` | not measured |
+| `c440-choiceof-self` | C/Mem | Mem.choiceOf: reads the identifier's own choice, not its representative's, so a link has no effect on reading | C/SemTestsPtrBytes `link_picks_alike` | not measured |
 
 ## Issue #418: conversions to pointers to structures, unions and enumerated types
 
@@ -6381,3 +6441,54 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+## Issue #244: lld's `.relro_padding`
+
+The ELF reader leaves lld's zero-filled padding at the end of
+`PT_GNU_RELRO`, when nonempty (`rawSections` takes only nonempty
+allocated sections into the view), out of the
+section view only under all of
+`Elf.File.relroPadding`'s conditions (docs/TRUST.md). Eight mutants
+drop a condition or one of its separate checks: the name; the type and
+the header's `SHF_WRITE` (two rows); the symbol value check (a non-TLS
+symbol's raw `st_value` in the section's range, whatever its section),
+the symbol index check (any symbol)
+and the dynamic symbol table (three rows); and the RELRO end and that the
+segment is `PT_GNU_RELRO` (two rows). One more reads a thread-local
+symbol's offset as an address, one compares a reserved section index
+(`SHN_ABS`) with the section's, and one drops the padding from an
+executable segment.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-relro-pad-name` | Elf | File.relroPadding: a section of any name is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-nobits` | Elf | File.relroPadding: a section with file contents (not SHT_NOBITS) is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-write` | Elf | File.relroPadding: a section whose header lacks SHF_WRITE is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a matching raw st_value alone (absolute ones included) no longer keeps the section; the index check remains | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table's parsed entries are not consulted, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends (any PT_GNU_RELRO header suffices) | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-relro-type` | Elf | File.relroPadding: the end of any segment counts, not only PT_GNU_RELRO's, so the padding's own PT_LOAD ending with it suffices | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-abs-index` | Elf | File.relroPadding: a reserved section index (SHN_ABS) is compared with the section's index, so an absolute symbol keeps a padding section that extended numbering gives that number | ElfTests `relro_padding_out` | not measured |
+| `elf-relro-pad-tls` | Elf | File.relroPadding: a thread-local symbol's value, an offset in the TLS block, is read as an address, so it keeps the padding | ElfTests `relro_padding_out` | not measured |
+| `elf-relro-pad-exec` | Elf | rawSections: the padding is left out even in an executable segment, so the writable-and-executable check does not see it | ElfTests `relro_padding_kept` | not measured |
+
+## Issue #244: `.text` and `.rodata` share a rank
+
+`SecKind.rank` gives `.text` and `.rodata` one rank (ledger 86), so lld's
+layout, read-only data below the code, links; writable data still
+follows, and `.bss` after `.data`. `X64.Loaded.extent` is only the
+no-wrap bound, so such a link can be loaded (`LinkLowTests.fixture_loaded`).
+That an image's code range holds no
+read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
+`check_code_mapped_ro`) has no mutant: weakening it breaks the proof of
+`LinkCheck.check_code_unmapped` first.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extent-ceiling` | X64/Machine | Loaded.extent: the bound is 2^64, not 2^47, so an executable running a byte past the canonical lower half is loaded | TargetTests `edge_not_loaded` | not measured |
+| `x64-extent-exclusive` | X64/Machine | Loaded.extent: the bound is strict, so an executable ending exactly at 2^47 (its last byte the last of the canonical lower half) is not loaded | TargetTests `edge_loaded` | not measured |
+| `x64-extent-code-start` | X64/Machine | Loaded.extent: the executable's start address must again be at least codeLo, so a link with .rodata below .text is never loaded | LinkLowTests `fixture_loaded` | not measured |
+| `link-rank-rodata-split` | Link | SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order | LinkTests `rodata_before_text` | not measured |
+| `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
+| `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |

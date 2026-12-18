@@ -55,11 +55,12 @@ from the trace. So a linked program is again one `Image`:
 * its code range is the `.text` hull, its read-only data the `.rodata`
   hull and the kept `PT_GNU_RELRO` ranges (`Linked.toImage`,
   `Linked.relro`); the stack is the loader's (`Linked.Stack`).
-  The executable runs past the code range: after `.text` come the
-  labels and data directives of `.rodata`, `.data` and `.bss`, which give
-  the data labels their addresses and are never fetched (`Fetch` asks for
-  the code range). `Loaded.extent` therefore bounds the executable by the
-  canonical lower half (`2^47`), not by `codeHi` (PR 10's first review:
+  The executable is the pieces in address order, so it may extend past
+  the code range on either side (lld puts `.rodata` below `.text`): the
+  labels and data directives of `.rodata`, `.data` and `.bss` give the
+  data labels their addresses; only an instruction does work when fetched (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). `Loaded.extent` therefore bounds the executable only
+  by the canonical lower half (`2^47`), neither by `codeHi` nor by
+  `codeLo` (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, so `LinkLoaded`
   was vacuous for them; `fixture_loaded` now proves it for the test
   fixture);
@@ -79,8 +80,18 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 
 ## Sections and permissions
 
-`SecKind` is `.text`, `.rodata`, `.data`, `.bss`, in that address order
-(`Linked.wfErrors` checks it; ld's default non-PIC layout). Permissions:
+`SecKind` is `.text`, `.rodata`, `.data`, `.bss`. Their address order
+is `SecKind.rank`'s (`Linked.wfErrors` checks it): `.text` and `.rodata`
+share a rank, so their pieces may come in any order, interleaved too
+(by default GNU ld places `.rodata` after `.text`, lld before it;
+issue #244, ledger 86), then `.data`, then `.bss`. In an image, code
+and read-only data still may not interleave: no non-executable section
+meets the model's code range, the hull of its `.text` pieces, even in
+part (`LinkCheck.codeUnmappedOk`), and, in the full ELF check, no
+writable or executable loadable segment maps memory in the model's
+`.rodata` hull (`ImageCheck.roSegmentProblems`), so code between two
+read-only pieces is refused too, and no non-executable loadable segment
+maps memory in the code range (`segmentProblems`). Permissions:
 
 | Section | Kraken | Data memory | Read | Write | Execute |
 |---|---|---|---|---|---|
@@ -454,9 +465,27 @@ review).
   that name are this section's;
 * read-only `SHT_NOTE` sections (`.note.gnu.property`, which gcc emits)
   are loader metadata, like the ELF and program headers the first segment
-  maps below `.text`, and are not part of the program. Mapped bytes
-  outside every section are environment memory: the model never reads,
-  writes or executes them (`X64.Fetch` and the permissions refuse);
+  maps below `.text`, and are not part of the program. Bytes the ELF
+  file maps outside every section of the view are not compared with the
+  model (the comparison reads `RawImage.sections`; an omitted note or
+  `.relro_padding` still had its header, load, permissions and overlaps
+  checked by the reader first). Inside the model's code range (a gap between `.text`
+  and `.init`, say) they are no data memory (`Loaded.code`), and no
+  instruction there is fetched as ours. Outside it, where the model maps
+  them as data memory, they are environment data, under two separate
+  rules: our instructions reach them as `Image.perms` allows (a write
+  needs the span outside `Image.readOnly`, so not in a kept RELRO
+  range), and for the environment's listed operations (`Open.Ops.read`,
+  `Open.Ops.write`) the byte being mapped is the whole access
+  condition (its allocations, `Open.Ops.alloc`, also need no read-only
+  byte), a listed read still reporting the byte earlier operations
+  left;
+* lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
+  nonempty (empty sections are absent from the section view), is left
+  out of the section view, only under the conditions of
+  `Elf.File.relroPadding` and in a non-executable load segment, so that
+  no piece of the model is there; what
+  is trusted of its memory is in docs/TRUST.md, *lld's `.relro_padding`*;
 * each symbol name once.
 
 ### The model of a linked file (`Target/ImageCheck.lean`)
@@ -633,14 +662,18 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation: freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`); only a user's `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`). Outside it by its options: a user's `-static` or `-z lazy` link with the host C library. Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these gets a note on standard error (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
 | executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's delivery of one comes later (PIC PR 6; *Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
-`postLink` runs after a link `lean-cc` performs of C units it compiled in
-the same invocation, with those units (`CUnit.unitOfObj`) and the
-foreign functions their prototyped declarations name with their
+`postLink` is the image comparison the post-link gate of
+`Driver/Main.lean` reaches after its own checks (the map, the records,
+their replay, the listing of discards, any of which may refuse the link
+before it). It runs after a link `lean-cc` performs of C units it compiled in
+the same invocation (or replayed from their records), with those of them
+the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
+discarded*) and the foreign functions their prototyped declarations name with their
 arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
@@ -660,21 +693,34 @@ outside its scope (`Driver.uncheckedReason`): a static glibc
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
-docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) are
-foreign to a later link (the driver does not know them as ours): any
-final link of an executable for which the build plan compiles no C in
-the invocation (objects, archives, `-l` libraries, assembly alone;
-`Driver.uncheckedFinalLink`) gets a note, and is refused under
-`-fvcc-require-image-check` (PR 21's ninth and tenth reviews);
-`--check-image --c-unit=FILE.c...` checks such an image.
+docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+records (`.note.vcc.unit`), and a later link of them is checked from
+those records, replayed (docs/DRIVER.md, *Checking separate links*),
+against the units the link kept; a final link with no record in its
+inputs and no C compiled in the invocation gets a note, and is refused
+under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
+`--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
+from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
+from the given sources. The record-based check reads `FILE` once and
+its result is about those bytes: a consumer keeps that version of the
+file.
 `lean-cc --check-image=FILE --unit=NAME...
 --foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
-mode). Without a `--unit` every byte would be foreign and the
-comparisons vacuous, so the check refuses to run unless `--loader-only`
-asks for the loader's view alone (`ImageCheck.loaderProblems`: the
+mode). The units come from registered units (`--unit`) and C files
+compiled again (`--c-unit`), both together when both are given, or, with
+neither, from the unit records the image carries (`UnitRecord`). With
+any `--unit`, the C-source interface and the C link check
+(`CLinkCheck`) are skipped for the whole invocation, so a mixed one
+checks its C units' images but not their C interface. With no unit with
+code or data from any of them (none at all, or only declarations, such
+as a `--c-unit` holding `extern int f(void);`; `hasCheckedBytes`) every
+byte would be foreign and the comparisons vacuous, so the check refuses
+to run. `--loader-only` is a separate invocation, which takes neither
+`--unit` nor `--c-unit` and replays no record, and checks the loader's view
+alone (`ImageCheck.loaderProblems`: the
 reader's loader view, no writable and executable section, the
 startup symbol, and, for a dynamically loaded file, the RELRO checks
 on the file alone: at most one `PT_GNU_RELRO` header, its pages mapped

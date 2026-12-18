@@ -389,13 +389,37 @@ user.
    (`LinkedFrom` in `Correctness.lean` is the full predicate). That the real linker's output is `L` is
    shown by `lean-cc --check-image` where it applies (for the checked
    units' code, data and placement; foreign code bytes are opaque to the
-   model), provided that the
+   model. With the image's records, no `--c-unit`, the check reads the
+   file once and what it shows is about those bytes, so the consumer
+   keeps that version of the file rather than reading it again; with
+   `--c-unit`, `objdump` reads the file again, so the consumer keeps the
+   file unchanged while the check runs), provided that the
    check's units (its `--c-unit` sources or the unit notes it replays)
-   are the consumer's theorem inputs, in the same order, and the
+   are the consumer's theorem inputs, in the same order: with `--c-unit`,
+   the order of those arguments; with the image's records, the order of
+   their first occurrence among the image's notes, identical records
+   counted once, then the discarded units removed (with the image's
+   records, no `--c-unit`, the units a `--gc-sections` link discarded
+   whole are not among them: the check lists each by its record on
+   standard output, and such a record certifies nothing, so the
+   consumer's unit must not be listed; the line names the record's path,
+   canonical path, tag, assembly hash and directory, which help identify
+   the discarded record (within a checked image the tag identifies it,
+   two distinct records with one tag being refused), but do not identify
+   the consumer's object: two compiles from one path and directory whose
+   options change nothing in the assembly share them all, so the consumer compares its object's
+   `.note.vcc.unit` descriptor with the image's records (which names the
+   note; item 2 ties the proof to the saved AST record, not to the AST
+   the image check's replay builds, so the consumer establishes that the
+   replayed AST and options are its theorem inputs, or `LinkedFrom` for
+   its original inputs directly); with `--c-unit`, every piece of
+   each given unit must be placed in the image, and nothing is listed;
+   docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
-   shows its own agree; the image check does not read these records. It is a premise for a link outside that
-   check, including Lake's (docs/TRUST.md,
+   shows its own agree; the image check does not read the JSON AST records. It is a premise for a link outside that
+   check, including Lake's link of a Lean executable, which the check
+   does not yet accept (docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
    `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
@@ -429,8 +453,20 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means rests on the frontend's
   elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
-- **No Lake PIE link guarantee yet.** The image check refuses Lake's
-  default link: lazy binding and lld's layout (#290).
+- **No Lake link guarantee yet.** `lean-cc --check-image=FILE` checks
+  an `lld` link of C alone with the layout flags of Lake's link (the
+  repository's Lean toolchain's `clang` with `lld`, a PIE,
+  `--gc-sections`; not its full link line) with eager binding added,
+  `-z now` (lld's layout: `SecKind.rank`, `Elf.File.relroPadding`;
+  tests/link-image.sh), over the units the link kept (a recorded unit
+  it discards whole is listed by its record, and certifies nothing; one
+  it discards in part is refused; docs/DRIVER.md, *Lean's Lake*, *Units
+  the link discarded*). It refuses lazy binding, which Lake's default link
+  uses. It also refuses Lake's link of a Lean executable, even with
+  `moreLinkArgs := #["-Wl,-z,now"]`: the Lean runtime has objects in
+  `PT_GNU_RELRO`, and the check (`ImageCheck.dynamicProblemsWith`)
+  refuses a nonempty, page-rounded `PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding its start to the page holding its end, exclusive, as glibc protects) that meets the extent of an object of the model's symbol table, foreign ones included (an object of size 0 when its address is in the range, and one of size 0 that our units reference, whose extent is unknown, when it starts below the range's end; only an 8-byte `__dso_handle` of a PIE that the checked units do not reference is exempt) ("the candidate range [0x3fa000, 0x413000) a header describes
+  (PT_GNU_RELRO) meets our pieces, code or an object"; #244).
 
 ### What a consumer trusts at `lvcc-compile`
 

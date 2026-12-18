@@ -61,15 +61,24 @@ Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
 writes records its unit, and the linker keeps the records of what it
 links), each recompiled as it was compiled (`CUnit.compileRecorded`).
+A unit the link discarded whole (`--gc-sections`; `ImageCheck.discards`),
+established with a retained local anchor as the witness that the
+image's local symbols were not
+stripped, is named by its record on standard output (`discardedLine`)
+and left out of the check, which runs over the units the link kept. A
+unit it kept part of is refused (the established discards are still
+listed). A link that seems to have discarded every unit, or some with no
+witness, is refused, its units named on standard error and none on
+standard output (docs/DRIVER.md, *Units the link discarded*).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
 mode). `--check-image` exits with status 0 when the image passes and 1
 with every problem listed otherwise; `--emit-unit` prints a registered
-unit as GNU `as` source. Without a `--unit` every allocated byte would be
-foreign, so the comparisons with the model would be vacuous: the check
-then refuses to run unless `--loader-only` asks for the loader's view
-alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
+unit as GNU `as` source. Without a unit with code or data (a `--unit`, a
+`--c-unit` or a record) every allocated byte would be foreign, so the
+comparisons with the model would be vacuous: the check then refuses to
+run unless `--loader-only` asks for the loader's view alone (PR 18's first review: `ImageCheck.loaderProblems`, which builds no
 model and runs no disassembler, so it needs neither `objdump` nor an
 environment return label; PR 18's third review). `--start` names the
 startup symbol the entry point must be (`--start=` for no startup
@@ -159,6 +168,22 @@ def envRetOf (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (envRet : 
       | .error _ => (true, false)
     if defined then defaultEnvRet else if shared then sharedEnvRet else start.getD defaultStart
 
+/-- `listing` of the file `path`, or, with its bytes read already (`b`),
+of a private copy of them in a directory `scratch` makes (the driver's
+`mkTempDir`, with its `TMPDIR` fallback; #467's fifth review), removed
+after, so that the disassembler sees the bytes the check reads (#467's
+third review). -/
+def listingOf (objdump path : String) : Option (ByteArray × IO String) → IO (Except String String)
+  | none => listing objdump path
+  | some (b, scratch) => do
+    let dir ← scratch
+    try
+      let tmp := dir ++ "/image"
+      CUnit.writeFileChecked tmp b
+      listing objdump tmp
+    finally
+      IO.FS.removeDirAll dir
+
 /-- `envRetOf` of the image `b`. -/
 def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) : String :=
   envRetOf (VerifiedCC.Target.Elf.parse b) envRet start
@@ -187,14 +212,16 @@ def startFor (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (opt : Opt
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
-    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
-    IO (List String) := do
-  let b ← IO.FS.readBinFile path
+    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
+  let b ← match snapshot with
+    | some (b, _) => pure b
+    | none => IO.FS.readBinFile path
   -- One parse for both choices (the check parses the image itself).
   let p := VerifiedCC.Target.Elf.parse b
   let start := startFor p start
   let envRet := envRetOf p envRet start
-  let (lst, err) := match ← listing objdump path with
+  let (lst, err) := match ← listingOf objdump path snapshot with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
   return err ++ (checkFile b lst units foreign envRet start iface).map toString
@@ -273,6 +300,46 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+
+/-- **The units the link discarded** (`--gc-sections`;
+`ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
+with the problems found; `copies`, how many identical records of each
+unit the image carries. A file that cannot be parsed discards nothing
+here: the check reports it. -/
+def discardFlags (b : ByteArray) (units : List CompiledUnit) (copies : List Nat := []) : List Bool × List Problem :=
+  -- No unit to classify: the image is not parsed (#467's tenth review).
+  if units.isEmpty then ([], []) else
+  match VerifiedCC.Target.Elf.parse b with
+  | .error _ => (units.map fun _ => false, [])
+  | .ok f => discards f units copies
+
+/-- The distinct records `notes`, in the order first seen, each with how
+many times it occurs: one pass (#467's fourth review). -/
+def recordCounts (notes : List String) : List (String × Nat) := Id.run do
+  let mut counts : Std.HashMap String Nat := {}
+  let mut order : Array String := #[]
+  for r in notes do
+    match counts[r]? with
+    | some n => counts := counts.insert r (n + 1)
+    | none => counts := counts.insert r 1; order := order.push r
+  return order.toList.map fun r => (r, counts.getD r 1)
+
+/-- A field of a listing line, kept on one line: a backslash and a line
+break are written `\\`, `\n` and `\r`. -/
+def oneLine (s : String) : String :=
+  s.foldl (fun acc c => acc ++ match c with
+    | '\\' => "\\\\" | '\n' => "\\n" | '\r' => "\\r" | c => c.toString) ""
+
+/-- The line, on standard output, naming a unit the link discarded by its
+record (docs/DRIVER.md, *Units the link discarded*): the unit is no part
+of the checked program, and its record certifies nothing. Each field is
+kept on one line (`oneLine`). The record's assembly hash (`fnv1a64`, as in
+the object's `.note.vcc.unit`) helps identify the record; it does not
+tell apart two compiles whose options change nothing in the assembly
+(docs/DRIVER.md: a consumer compares the descriptors). -/
+def discardedLine (display : String) (d : UnitRecord.Record) : String :=
+  s!"lean-cc: {oneLine display}: discarded unit {oneLine d.path} (canonical {oneLine d.canonical}, tag {d.tag}, " ++
+    s!"hash {d.hash}, compiled in {oneLine d.cwd}): none of its symbols is in the image, so it is not checked and its record certifies nothing"
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -406,6 +473,9 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   -- options given (`frontendArg`), which replay the unit's compilation.
   let mut cUnits : Array String := #[]
   let mut cOpts : Array String := #[]
+  -- The image's bytes, once read for the discards, so that the check
+  -- compares the same bytes.
+  let mut imageBytes : Option ByteArray := none
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -459,7 +529,24 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   -- recompiled as it was compiled (`CUnit.compileRecorded`).
   if let some path := image then
     if units.isEmpty && !loaderOnly && emit.isNone then
-      for r in ((← UnitRecord.notesOfFile path).2).eraseDups do
+      -- One snapshot of the image (#467's third review): its records,
+      -- the discards, the check, and the disassembler's view
+      -- (`checkPath`) all come from these bytes, so a file replaced
+      -- during the replay cannot pair one image's records with
+      -- another's bytes.
+      let b ← IO.FS.readBinFile path
+      imageBytes := some b
+      let notes ← if UnitRecord.isElf b then
+          match UnitRecord.notesOfElf b with
+          | .ok ns => pure ns
+          | .error e => return ← fail s!"lean-cc: {path}: {e}"
+        else pure []
+      -- Each distinct record is replayed once, with how many times the
+      -- image carries it (two copies of one object): a discarded unit is
+      -- listed once per occurrence, and a kept one must be kept in every
+      -- copy (`ImageCheck.copiesProblem`).
+      let mut recs : Array (UnitRecord.Record × Nat) := #[]
+      for (r, n) in recordCounts notes do
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
@@ -467,10 +554,33 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
-          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag)
+          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (d, n)
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
+      -- One tag per unit (two units of one tag would have ambiguous
+      -- anchors), over every record, before the discards are read: the
+      -- classification tells units apart by their anchors' names (#467's
+      -- third review).
       if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
         return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
+      -- The units the link discarded whole (`--gc-sections`; issue #244)
+      -- are no part of the checked program: each is named, by its record,
+      -- on standard output, once per occurrence of its record in the
+      -- image, and the check
+      -- runs over the others. A unit the link kept part of is refused,
+      -- after the established discards are listed (`ImageCheck.discards`).
+      if !units.isEmpty then
+        let (ds, ps) := discardFlags b units.toList (recs.toList.map (·.2))
+        -- Written and flushed before the diagnostics of the checks that
+        -- follow (#467's fifth review): a listing that cannot be written fails the check.
+        let lines := (recs.toList.zip ds).flatMap fun ((d, n), gone) =>
+          if gone then List.replicate n (discardedLine path d ++ "\n") else []
+        unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines).toUTF8
+        unless ps.isEmpty do
+          IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
+          for p in ps do IO.eprintln s!"  {p}"
+          return 1
+        units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
@@ -508,7 +618,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         let wf := if registryUnits then [] else
           ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
-          envRet start objdump ifc))
+          envRet start objdump ifc (imageBytes.map (·, scratch))))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

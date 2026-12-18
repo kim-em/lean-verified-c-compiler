@@ -62,7 +62,9 @@ used.
   metadata, like the file and program headers that the first segment also
   maps: they are not part of the program and are left out, as is a
   dynamically linked file's read-only dynamic-linking metadata
-  (`dynMeta`);
+  (`dynMeta`); so is lld's zero-filled `.relro_padding` at the end of
+  `PT_GNU_RELRO`, under the conditions of `relroPadding` and in a
+  non-executable load segment (out of the section view, not unmapped);
 * the symbols: see `rawSymbols`, `dynDefSymbols` and `pltSymbols`;
   a symbol's section index names a section, or is `SHN_ABS`;
 * the program-header table is one Linux loads: one to 73 entries (at
@@ -2104,6 +2106,49 @@ def dynMeta (s : Section) : Bool :=
       (s.type == SHT_STRTAB && (f.dynsymSection.map (·.link == s.index)).getD false) ||
       f.segments.any (fun g => g.type == PT_INTERP && g.vaddr == s.addr && g.filesz == s.size))
 
+/-- **lld's `.relro_padding`**: the zero-filled writable section lld
+appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
+lld's effective common page size (which `-z common-page-size` does not
+set alone: lld also bounds it by the maximum page size). It is not part of the program.
+This rule, and the reading below, concern a nonempty padding section:
+`rawSections` loads, checks for overlaps and puts in the section view
+only the nonempty allocated sections (other than `.tbss`), so an empty
+`.relro_padding` (lld emits one when the RELRO region already ends on
+that boundary) is none of those, as no empty section is (#488's sixth
+review). `Elf.parse` still decodes its header and name, and its name
+still counts in `rawSections`' duplicate-name check (#488's seventh
+review). A nonempty one is left out
+of the section view (docs/TRUST.md) only when all four hold: the
+section is named `.relro_padding`; it is `SHT_NOBITS` and its header
+has `SHF_WRITE` (the section's own flag, not its segment's `PF_W`); no
+symbol of the symbol table or the dynamic symbol table is in it; and it
+ends
+exactly where a `PT_GNU_RELRO` segment ends. A symbol is in it when
+its section index names it, whatever its type (an ordinary index: a
+reserved one such as `SHN_ABS` names no section, even where extended
+numbering gives a section that number; #488's fifth review). A symbol is also in it
+when its raw `st_value` lies in `[sh_addr, sh_addr + sh_size)`, unless it
+is thread-local (its value is an offset in the TLS block): the
+comparison is numeric, whatever the symbol's section, so an absolute
+constant (`SHN_ABS`) whose value falls there keeps the section too
+(#488's eighth review). A nonempty one is still read as any
+section first: its segment must load it and grant its flags
+(`rawSection`), and it may not overlap another nonempty allocated
+section in image memory (`sectionOverlapErrors`, which leaves out
+`.tbss`); `rawSections` keeps it when its segment is executable, so that
+an image the rest of the reader accepts (`toRawImage`, which can still
+refuse it first, for a missing symbol table, say) is refused by the
+writable-and-executable check (`loaderFileProblems`, which
+`--loader-only` reports); the full check may refuse it earlier, while
+building the model (its layout, where it is a `.text` piece, or a
+missing environment return label). -/
+def relroPadding (s : Section) : Bool :=
+  s.name == ".relro_padding" && s.nobits && s.write &&
+    !((f.symbols ++ f.dynsyms).any fun y =>
+      (y.shndx < SHN_LORESERVE && y.shndx == s.index) ||
+        (y.type != STT_TLS && s.addr ≤ y.value && y.value < s.addr + s.size)) &&
+    f.segments.any fun g => g.type == PT_GNU_RELRO && g.vaddr + g.memsz == s.addr + s.size
+
 /-- The segment loading the section, and the section as the check sees it. -/
 def rawSection (s : Section) : R RawSection := do
   let some seg := f.loads.find? fun g => g.vaddr ≤ s.addr && s.addr + s.size ≤ g.vaddr + g.memsz
@@ -2139,7 +2184,8 @@ def rawSections : R (List RawSection) := do
   let ss ← (f.sections.filter fun s => s.alloc && s.size > 0 && !s.tbss).mapM fun s => do
     pure (s, ← f.rawSection s)
   let kept := ss.filterMap fun (s, r) =>
-    if (s.type == SHT_NOTE || f.dynMeta s) && !r.write && !r.exec then none else some r
+    if (s.type == SHT_NOTE || f.dynMeta s) && !r.write && !r.exec then none
+    else if f.relroPadding s && !r.exec then none else some r
   -- A checked section's name is the file's only section of that name, so
   -- `objdump`'s rows, listed by section name, are this section's (PR 18's
   -- second review).

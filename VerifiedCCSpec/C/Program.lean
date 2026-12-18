@@ -707,6 +707,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   exposedShared : ∀ b blk, m.blocks b = some blk → blk.exposed = blk.shared
   revealed : ∀ b blk, m.blocks b = some blk → (blk.addr.isSome = blk.shared)
   ambFresh : ∀ i, m.ambChoice i = none
+  /-- No ambiguity is linked to another yet (`Mem.link`). -/
+  ambRepId : ∀ i, m.ambRep i = i
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none

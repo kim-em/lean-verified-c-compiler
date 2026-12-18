@@ -1433,8 +1433,9 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
 printf 'SECTIONS { /DISCARD/ : { *b.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-note.ld"
 if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-T,"$sl/drop-note.ld" -o "$sl/app-dropped" 2>"$out/stage.err"; then
   fail "separate link: a linker script discarding a unit's record must fail the link"
-elif grep -q "its unit record is not in the image" "$out/stage.err" && [ ! -e "$sl/app-dropped" ]; then
-  pass "separate link: a unit whose record the linker script discards fails the link (the link's map shows it was included)"
+elif grep -q "of $sl/b.o among its discarded input sections" "$out/stage.err" \
+    && grep -q "so a lean-cc unit would not be checked" "$out/stage.err" && [ ! -e "$sl/app-dropped" ]; then
+  pass "separate link: a unit whose record the linker script discards fails the link (the link's map lists the record as discarded)"
 else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
 #     A map on standard output replaces the one the check reads: refused;
 #     a map file of the user's is written and read.
@@ -1630,7 +1631,8 @@ cp "$sl/b.o" "$sl/0xb.o"
 printf 'SECTIONS { /DISCARD/ : { *0xb.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-0x.ld"
 if (cd "$sl" && "$cc" a.o 0xb.o -Wl,-T,drop-0x.ld -o app-0x 2>"$out/stage.err"); then
   fail "separate link: a discarded record of 0xb.o must fail the link"
-elif grep -q "the link included 0xb.o, a lean-cc unit" "$out/stage.err" && [ ! -e "$sl/app-0x" ]; then
+elif grep -q "input section .note.vcc.unit of 0xb.o among its discarded input sections" "$out/stage.err" \
+    && grep -q "so a lean-cc unit would not be checked" "$out/stage.err" && [ ! -e "$sl/app-0x" ]; then
   pass "separate link: the map's owner 0xb.o (a relative path starting with 0x) is read, and its discarded record fails the link"
 else fail "separate link: 0x owner: $(head -3 "$out/stage.err")"; fi
 #     A relative CPATH directory is read against the compile's directory,
