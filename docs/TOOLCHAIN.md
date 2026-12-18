@@ -102,10 +102,12 @@ driver also runs the host `gcc`: once to read its compile default
 source), when the frontend compiles or checks a C input given directly
 with no code-model flag giving the level (`Options.needsPieLevel`: not
 under `-###`, `-E`, `-M` or `-MM`; a recorded unit's replay takes the
-level from its record), and, when C it compiles asks for a
-dependency file, `-save-temps` or `-H`, for one preprocessing pass that
-writes the dependency file or the `.i` file, or prints `-H`'s include
-tree on standard error. The pinned host toolchain is that of
+level from its record), and, when C it compiles asks for
+`-save-temps` or `-H`, for a side preprocessing pass that writes the `.i`
+file or prints `-H`'s include tree on standard error (the host's
+preprocessing, which can differ from the frontend's). The dependency file
+of compiled C is written from the files the frontend's own preprocessor
+read (`Driver/DepFile.lean`, issue #540), not by a host pass. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
