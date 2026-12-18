@@ -688,8 +688,15 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 ### What a consumer trusts at `lvcc-compile`
 
 The trusted base listed for every `lean-cc -c` object (docs/TRUST.md) is
-trusted here too, including the record writer and its check. The
-record's check compares the object's digest with the record, and the
+trusted here too, including the record writer and its check, with one
+scope. Its source-only parts, the frontend's elaboration of the C text,
+its private header cache and the source preprocessor, are premises only
+of a source-to-AST claim: a `c-source` record, or a consumer that
+relates a frozen unit's AST to C text. A frozen replay neither opens
+that cache nor runs a preprocessor, so for the claim about the frozen
+object and its AST they are not premises (an absent or stale header
+cache is not one); the driver's I/O, the host assembler and the
+effective definitions below remain premises for it. The record's check compares the object's digest with the record, and the
 note's FNV-1a hash with the replayed assembly. It does not compare the
 object's code with the assembly. That rests on the asm library's
 printer and the host assembler, and `--check-image` compares the checked units' code
