@@ -320,6 +320,18 @@ try:
     check("the mutation list has no mutation of its named test's own file",
           [m["id"] for m in mc.MUTATIONS if m["file"] == m["test"][0]] == [])
 
+    # apply changes no byte outside its hunks: a lone CR and a CRLF
+    # elsewhere in the file are kept (no newline translation).
+    crf = os.path.join(work, "cr.lean")
+    raw = b'def q : String := "a\rb"\r\ndef n : Nat := 0\ndef z := 1\r\n'
+    with open(crf, "wb") as f:
+        f.write(raw)
+    applied = mc.apply(crf, [("Nat := 0", "Nat := 1")])
+    with open(crf, "rb") as f:
+        got = f.read()
+    check("apply: the bytes outside the hunk are unchanged (a lone CR and CRLFs kept)",
+          applied is None and got == raw.replace(b"Nat := 0", b"Nat := 1"))
+
     # classify: by position inside the half-open range; another file
     # never counts.
     m = dict(test=("T/X.lean", "t"))

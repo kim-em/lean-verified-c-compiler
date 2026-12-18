@@ -6464,7 +6464,7 @@ def read_file(base, file):
     if not os.path.isfile(path):
         raise SourceError(f"{file} is not a regular file")
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", newline="") as f:  # as `apply` reads it: no newline translation
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         raise SourceError(f"{file} cannot be read: {e}")
@@ -6663,13 +6663,18 @@ def classify(rng, m, rc, out):
 
 
 def apply(path, hunks):
-    s = open(path, encoding="utf-8").read()
+    """Apply HUNKS to the file PATH, in turn, changing no byte outside
+    them: read and written without newline translation (newline=""), so a
+    lone CR or a CRLF elsewhere in the file is kept as it is."""
+    with open(path, encoding="utf-8", newline="") as f:
+        s = f.read()
     for old, new in hunks:
         n = s.count(old)
         if n != 1:
             return f"pattern occurs {n} times: {old[:60]!r}"
         s = s.replace(old, new)
-    open(path, "w", encoding="utf-8").write(s)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(s)
     return None
 
 

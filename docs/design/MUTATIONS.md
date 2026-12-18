@@ -232,10 +232,14 @@ finish (the shard count was sized for about 710 mutations).
 The bridge proofs (`Spike/Bridge/*`) reject nearly every change to the
 source definitions, so a test behind them (`Spike/Examples.lean` imports
 `Bridge.Proof`) is never reached by a source mutant: in a first run every
-source mutation named against `Examples.lean` was `ELSEWHERE`. The tests
-the source mutations name are therefore in `Spike/SemTests.lean`, which
-imports only `Spike.Lang`, and checks the definitions directly. Likewise
-`Spike/TargetTests.lean` imports only `Target.X64`. The machine-level
+source mutation named against `Examples.lean` was `ELSEWHERE`. The
+Spike source mutations therefore name tests in `Spike/SemTests.lean`,
+which imports only `VerifiedCCSpec.Spike.Lang`, and checks the
+definitions directly; these were the first examples, and later
+mutations name tests the same way beside their definitions' own tests
+(the C semantics' in `C/SemTests*.lean`, for example `se-void-value`
+in `C/SemTestsCompLit.lean`). Likewise `Spike/TargetTests.lean`
+imports only `VerifiedCCSpec.Target.X64.Machine`. The machine-level
 guard checks of `CodegenProof/Guard.lean` sit behind the codegen proofs,
 which survive the X64 mutations named against them.
 
