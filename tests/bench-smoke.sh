@@ -1502,7 +1502,9 @@ MICRO_TEST_SIGNAL_AT_PUBLISH=1 mrun pubsig --cc "$mm/cc-good" --base-cc "$mm/cc-
 [ $mrc -eq 0 ] && [ "$(grep -c $'\tok\t' "$mm/pubsig.tsv")" -eq 36 ] && ! grep -q "stopped by signal" "$mm/pubsig.err" \
   && grep -q "O0: candidate / base instructions, geometric mean" "$mm/pubsig.err" && grep -q "O1: candidate / base instructions, geometric mean 0.9000: fewer;" "$mm/pubsig.err" \
   && grep -q "wall times are indicative only" "$mm/pubsig.err" \
-  && pass "micro measure: a SIGTERM at the publication point is held off: the whole report and every comparison, exit 0" || fail "micro measure: signal at publication (rc=$mrc): $(tail -n 3 "$mm/pubsig.err")"
+  && [ "$(sed -n 's/^measure: \([^,:]*\).*/\1/p' "$mm/pubsig.err" | tr '\n' '|')" = \
+       "lean-cc-O0 instructions / gcc-O1|lean-cc-O1 instructions / gcc-O1|gcc-O0 instructions / gcc-O1|base-O0 instructions / gcc-O1|base-O1 instructions / gcc-O1|O0|O1|wall times are indicative only (not protocol-grade)|" ] \
+  && pass "micro measure: a SIGTERM at the publication point is held off: the whole report and every comparison (the five gcc-O1-relative lines, both candidate/base lines, the wall notice, in order), exit 0" || fail "micro measure: signal at publication (rc=$mrc): $(tail -n 3 "$mm/pubsig.err")"
 rm -f "$mm/counts"
 # perf's own nonzero exit, all else right: 'mismatch'.
 MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib

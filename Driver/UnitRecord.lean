@@ -24,7 +24,12 @@ frontend options (`-std=`, `-w` and the preprocessor arguments the
 frontend takes, `Driver.frontendOptions`), the PIE level, the
 optimisation level, the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
-printed assembly (`fnv1a64`); `Record` lists the fields in order. The hash is a mandatory
+printed assembly (`fnv1a64`). The descriptor's wire order is
+`Record.encode`'s, not `Record`'s: the format word, the source path,
+canonical path, directory, tag, hash, `-std=`, `-w`, PIE level and
+optimisation level, then `CPATH` and `C_INCLUDE_PATH`, then the count
+of the preprocessor arguments (a decimal) and the arguments, each field
+NUL-terminated. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
 whose recompiled assembly hashes otherwise is refused, by a link and by
 `--check-image`, before the image is compared (PR 61's third and fourth

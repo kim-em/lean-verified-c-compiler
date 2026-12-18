@@ -327,12 +327,22 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
+# note_level OBJ: the optimisation level (field 9) of OBJ's one vcc-unit-4
+# descriptor, the NUL-terminated fields of Record.encode.
+note_level() {
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"vcc-unit-4\0") == 1
+fs = b[b.index(b"vcc-unit-4\0"):].split(b"\0")
+print(fs[9].decode())' "$1"
+}
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
 elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(head -1 "$out/cg.err")"
 elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
 elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
+elif [ "$(note_level "$work/base.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline object's unit note does not name O2 (field 9)"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
@@ -344,9 +354,11 @@ else
     # -O3's unit record (the -S text's final .note.vcc.unit section) names
     # its own level, O3 (docs/DRIVER.md, *Checking separate links*), so
     # for it only the text before the note is compared, and the note must
-    # name O3; every other variant is the same level, note and all.
+    # name O3 (field 9 of the object's descriptor, the baseline's naming
+    # O2); every other variant is the same level, note and all.
     elif [ "$v" = -O3 ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
-           && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s"; }; then why="other assembly before the unit note (or no note, or the note does not name its level)"
+           && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s" \
+           && [ "$(note_level "$work/v.o" 2>/dev/null)" = O3 ]; }; then why="other assembly before the unit note (or no note, or the object's note does not name O3)"
     elif [ "$v" != -O3 ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
     elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
     elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"

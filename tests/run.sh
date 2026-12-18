@@ -933,6 +933,21 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   lv_link "an -O0 object linked with a source compiled at -O1 in the same invocation" "$lv/app0c" -O1 "$lv/a0.o" "$lv/b.c"
   check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  #   The published image's notes: a's (from a0.o) names O0 and b's,
+  #   written by the link that compiled it, O1 (field 9 of each
+  #   vcc-unit-4 descriptor; -O1 and -O2 select the same rules, so the
+  #   replay alone does not tell them apart).
+  python3 -I -c 'import os, sys
+b = open(sys.argv[1], "rb").read()
+lv = {}
+i = b.find(b"vcc-unit-4\0")
+while i >= 0:
+    fs = b[i:].split(b"\0")
+    lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
+    i = b.find(b"vcc-unit-4\0", i + 1)
+assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
+    && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
+    || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
   #   And from the published image's records alone: b's note, written by
   #   the link that compiled it, names -O1 (a note at -O0 would fail).
   check_lv "--check-image of the same-invocation link from its records alone replays b at -O1" ok "$lv/app0c"

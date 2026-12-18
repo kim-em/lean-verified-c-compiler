@@ -391,7 +391,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` means `-O2`: no optional optimisation is specific to it); `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default` (#245); `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (the dated exception); `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default` (#245); `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -953,7 +953,7 @@ passes them itself, as the example and the test do.
 |---|---|
 | `-I <toolchain>/include`, `-DNDEBUG` | accepted (preprocessing) |
 | `-ffp-contract=off` | accepted: the profile's choice (*The profile*) |
-| `-O3` | accepted; it means `-O2` |
+| `-O3` | accepted; it selects `-O2`'s optional rules (the same code), and its unit records name `O3` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
 | `-fPIC` | refused until milestone 6's PIC compile side lands. An object for an executable can take `-fPIE` instead, as above, if its source does not depend on the code-model macros (`-fPIE` defines `__PIE__` and `__pie__`, which `-fPIC` leaves undefined, so an `#ifdef __PIE__` takes the other branch) and the PIE code model suits it; not one for a shared library (Lake's `precompileModules` and shared `lean_lib` facets) |
@@ -1043,8 +1043,9 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   environment: the replay sets them so, whatever the link's environment
   has, and restores them after (`CUnit.withRecordedSearchPaths`; PR 61's
   third review);
-* the preprocessor arguments in order (`-D`, `-U`, `-I`, `-include`,
-  `-pthread`), as `frontendOptions` reads them.
+* the count of the preprocessor arguments (a decimal, NUL-terminated
+  like every field; `0` with none), then the arguments in order (`-D`,
+  `-U`, `-I`, `-include`, `-pthread`), as `frontendOptions` reads them.
 
 The check never trusts a record for soundness: it recompiles the unit,
 and the image must match the recompiled model, as with `--c-unit`. A

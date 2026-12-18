@@ -439,9 +439,10 @@ pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
 **Accepted configurations.** `compileProgram` takes the tag, the
-semantic profile and the PIE level, whose code model
-(`CUnit.codeModelOf`) is the third field of `Compile.Opts` (see
-`Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
+semantic profile, the PIE level, whose code model
+(`CUnit.codeModelOf`) is the third field of `Compile.Opts`, and (since
+#424, after the reviewed baseline) the optimisation level, its fourth
+field `optLevel` (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept what the driver accepts,
@@ -672,10 +673,12 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 
 **Theorem options and driver settings.** The identity compares
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
-which is what the theorem takes and what `compileProgram` uses. The
-other recorded driver settings (at the reviewed baseline, the optimisation level among them,
-which does not change what `compileProgram` does today, and the PIE
-level beyond its code model) are provenance: replay checks that they
+which is what the theorem takes and what `compileProgram` uses. Since
+#424 the optimisation level is a field of `Compile.Opts`, and so part
+of the identity (AST record version 2, `Driver.AstRecord.identity`); at
+the reviewed baseline (version 1) it was provenance, as it did not
+change what `compileProgram` did then. The other recorded driver
+settings (the PIE level beyond its code model) are provenance: replay checks that they
 are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
