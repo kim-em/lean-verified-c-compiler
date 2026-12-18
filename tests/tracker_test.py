@@ -4939,6 +4939,40 @@ check("classify: a string literal's label is strings; another symbol the slice d
 check("classify: an identity pointer cast is void-ptr",
       gen.classify("slice.conv", "a cast of 'pointer to a structure or union type' to its own type (an identity pointer cast) "
                    "is outside the slice", rules) == "void-ptr")
+# A conversion between pointer types with a float or double pointee
+# counts under floats, not also the pointer fallback's void-ptr (the
+# messages lean-cc gives for Lua, glibc-libm and sqlite3-shell; the check
+# takes pointer conversions of slice types, 'void *' included), and an
+# initialiser of a subobject of a type refused for its own reason under
+# that type's unblocker, not also the catch-all's aggregates (linux-lib's
+# lib/sort.c:296). Each single-feature type gets its own unblocker alone;
+# a type naming two features keeps both (volatile double); a pointer
+# conversion with no typed cause is still the pointer fallback's void-ptr
+# (linux-lib's identity cast), and a structure subobject still aggregates.
+PCONV_ = ("a conversion between different pointer types from '{}' to '{}' is outside the slice (only between "
+          "pointer types of the slice, 'void *' included)")
+SUBINIT_ = "an initialiser of a subobject of type '{}' is outside the slice"
+check("classify_all: a float or double pointee conversion is floats only; a typed subobject initialiser is its type's",
+      ca_("slice.conv", PCONV_.format("pointer to double", "pointer to void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to const void")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to float", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to char")) == ["floats"]
+      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["floats", "volatile"]
+      and ca_("slice.conv", PCONV_.format("pointer to long double", "pointer to void")) == ["unsupported"]
+      and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
+      and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
+              "the slice") == ["void-ptr"]
+      and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
+      and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
+      and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("unsigned __int128")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("long double _Complex")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["floats", "volatile"]
+      and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
+      and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
+      and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
+      and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
+      and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
 # used by a row and named in the docs; the rows with a driver are linked
