@@ -9,7 +9,7 @@
 # larger). The summary of a set of ratios is their geometric mean,
 # exp(mean(ln r)). Only workloads whose output was checked in both files
 # take part; any other workload is listed as excluded, and with --targets an
-# excluded workload is a failure (a workload cannot drop out silently).
+# excluded workload of the targets' suite is a failure (a workload cannot drop out silently).
 # Workloads outside the targets' suite (run.py's targets=False: the
 # classics) are reported with their ratios but take no part in the
 # summaries, the worst ratio or the exclusions the targets count.
@@ -18,6 +18,7 @@
 # pinned gcc -O1 baseline:
 #   runtime: geomean <= 1.15 and every workload <= 2.0       (hard)
 #   code size: geomean of total loadable size <= 1.25        (soft: reported)
+# all over the targets' suite (the classics are reported beside it).
 #   compile time of sqlite3.c <= 3.0                         (hard)
 # It exits 1 if a hard target fails. A verdict is given only for
 # protocol-grade inputs (see protocol_problems below): target mode, the
@@ -223,7 +224,7 @@ def main():
         else:
             notes.append("not in the targets")
         out["runtime"][n] = dict(base=rb, new=rn, ratio=round(r, 4), targets=target)
-        print(f"{n:22} {rb:9.4f} {rn:9.4f} {r:7.3f}  {'; '.join(notes)}")
+        print(f"{n:22} {rb:9.4f} {rn:9.4f} {r:7.3f}" + (f"  {'; '.join(notes)}" if notes else ""))
     gm = geomean(timed)
     worst = max(timed) if timed else None
     out["runtime_geomean"] = rnd(gm)
@@ -239,6 +240,11 @@ def main():
             continue
         bid = b.get("build_id", n)
         if bid in seen.values():
+            # A build both suites use is represented by a workload of the
+            # targets' suite, so that it counts in the targets' summary.
+            prev = next(k for k, v in seen.items() if v == bid)
+            if bench_run.in_targets(n) and not bench_run.in_targets(prev):
+                seen = {(n if k == prev else k): v for k, v in seen.items()}
             continue
         seen[n] = bid
     hdr = "".join(f" {m[0] + '.' + m[1]:>16}" for m in SIZE_METRICS)
@@ -283,8 +289,8 @@ def main():
         sg = gms[SIZE_METRICS[0]]
         checks = [
             ("runtime geomean <= 1.15", gm is not None and gm <= RUNTIME_GEOMEAN_MAX, True),
-            ("every workload <= 2.0x", worst is not None and worst <= RUNTIME_WORST_MAX, True),
-            ("no excluded workloads", not out["excluded"], True),
+            ("every workload of the targets' suite <= 2.0x", worst is not None and worst <= RUNTIME_WORST_MAX, True),
+            ("no excluded workloads in the targets' suite", not out["excluded"], True),
             ("compile time sqlite3.c <= 3.0x", ct is not None and ct <= COMPILE_TIME_MAX, True),
             ("total loadable size geomean <= 1.25 (soft)", sg is not None and sg <= SIZE_GEOMEAN_SOFT, False),
         ]

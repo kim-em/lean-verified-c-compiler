@@ -812,7 +812,7 @@ class Program:
             self.link, self.run = True, bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
-            self.unset_env = []
+            self.unset_env = list(spec.get("unset_env", []))
             self.gen, self.gen_srcs = [], []
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(os.path.join(cache, self.record), self.record), (REPO, "")])

@@ -77,7 +77,7 @@ Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
 licence and its evidence). The sizes are chosen so that each workload runs
 for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 
-| Workload | Source (pinned in `tests/MANIFEST`) | Licence | Build | Run | Output check |
+| Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
 | `coremark` | CoreMark, eembc/coremark `1f483d5b` | Apache-2.0 | the 5 core files + `posix/core_portme.c`, `-DPERFORMANCE_RUN=1`, `-DFLAGS_STR="<flags>"`, `-lrt` | target mode: `0x0 0x0 0x66 400000 7 1 2000` (performance seeds, 400000 iterations, 2000-byte data); smoke mode: 20000 iterations (see *CoreMark and its run rules*) | target mode: CoreMark's own verdict "Correct operation validated." and no error of any kind (which includes its at-least-10-s rule), `CoreMark Size : 666`, `crcfinal` equals the recorded value; plus an untimed validation build (`-DVALIDATION_RUN=1`, seeds `0x3415 0x3415 0x66`, same iterations) held to the same checks. Smoke mode: per-algorithm CRCs validated (no `[0]ERROR!` CRC line, no "Cannot validate"); the too-short-run error is accepted |
 | `embench-md5sum` | Embench-IoT `09c2ed8c`, `src/md5sum/md5.c` | MIT | + `bench/embench/harness.c` (ours), `-DGLOBAL_SCALE_FACTOR=3000` | (none) | the workload's own `verify_benchmark` |
@@ -126,7 +126,7 @@ Notes on the selection:
   not depend on `pairs` order or addresses.
 - **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
   tracker's small programs (docs/TRACKER.md), and the only workloads
-  `lean-cc` compiles today. Recursive calls and integer arithmetic only:
+  `lean-cc` compiles today. Recursive integer arithmetic, with a little output (`putchar`):
   they say nothing about the suite's mix, so they are **not in the
   targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
   reports their ratios but leaves them out of the geometric means, the
@@ -222,18 +222,21 @@ mismatch in a record the run does not use is not.
 For each workload, `ratio = median(new) / median(base)`; above 1 means the
 compiler under test is slower. The suite summary is the geometric mean
 `exp(mean(ln ratio))` over the workloads of the targets' suite (all but
-the classics) whose output was checked in both files. Every workload counts once: the suite is not weighted by suite or
+the classics) whose output was checked in both files. Every workload of the targets' suite counts once: the suite is not weighted by suite or
 by runtime. A workload that failed to build, run or check in either file
-is listed as excluded, and with `--targets` any exclusion is a failure.
+is listed as excluded, and with `--targets` any exclusion from the
+targets' suite is a failure (a classic's is listed, and fails nothing).
 
 ## Targets
 
 From PLAN.md, *Testing* item 9. The base is `gcc -O1`. The targets are
 over the PLAN's suite: CoreMark, Embench-IoT, the Benchmarks Game,
 SQLite and Lua. The classics (`fib`, `hanoi`) are not in it; their
-ratios are reported beside it, and a classic that fails or is missing
-in one file is listed (`excluded_reported`) without failing "no
-excluded workloads".
+ratios are reported beside it, and a classic recorded as failed in one
+file is listed (`excluded_reported`) without failing "no excluded
+workloads". A classic missing from a file altogether (neither measured
+nor recorded as failed) still means no verdict, like any missing
+workload (below).
 
 - **Runtime:** geometric mean of the ratios **at most 1.15**, and **no
   single workload above 2.0**. Per-workload ratios are always reported.
@@ -720,7 +723,7 @@ workload:
 
 `lean-cc -O1` against `gcc -O1` on the classics: `fib` 4.21x (1.94 s
 against 0.46 s), `hanoi` 4.98x (2.05 s against 0.41 s); against
-`gcc -O0`, 3.74x and 3.33x. Total loadable size 1.18x and 1.23x, object
+`gcc -O0`, 3.74x and 3.33x. Against `gcc -O1`, total loadable size 1.18x and 1.23x, object
 `.text` 4.70x and 3.93x.
 
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under

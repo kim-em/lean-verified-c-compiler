@@ -1862,13 +1862,28 @@ try:
         g1_ = json.load(f)
     with open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")) as f:
         l1_ = json.load(f)
-    check("bench/results: the committed lean-cc -O1 and gcc results give the classics' ratios (and only theirs)",
-          leanfiles and all(abs(gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", "-O1"), n, True)
-                                - l1_["workloads"][n]["runtime"]["median"] / g1_["workloads"][n]["runtime"]["median"]) < 1e-9
-                            and gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", lv), n, True) is not None
-                            and gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", "-Os"), n, False) is not None
-                            for n in ("fib", "hanoi") for lv in ("-O0", "-O2", "-O3"))
-          and gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
+    def num_(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+    lv_ = {}
+    for lv in ("-O0", "-O1", "-O2", "-O3"):
+        with open(os.path.join(ROOT, "bench", "results", f"gcc-{lv[1:]}.json")) as f:
+            lv_[lv] = json.load(f)
+    with open(os.path.join(ROOT, "bench", "results", "gcc-Os-size.json")) as f:
+        os_ = json.load(f)
+    want_ = {(n, lv): l1_["workloads"][n]["runtime"]["median"] / lv_[lv]["workloads"][n]["runtime"]["median"]
+             for n in ("fib", "hanoi") for lv in lv_}
+    wants_ = {(n, b): l1_["workloads"][n]["size"]["exe"]["load_memsz"] / f_["workloads"][n]["size"]["exe"]["load_memsz"]
+              for n in ("fib", "hanoi") for b, f_ in (("-O1", g1_), ("-Os", os_))}
+    got_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", k[1]), k[0], True) for k in want_}
+    gots_ = {k: gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", k[1]), k[0], False) for k in wants_}
+    with_ratio_ = {w["name"] for w in br.WORKLOADS for lv in ("-O0", "-O1", "-O2", "-O3")
+                   if gen.bench_ratio(blive, ("lean-cc", "-O1"), ("gcc", lv), w["name"], True) is not None}
+    bad_ = ([k for k in want_ if not num_(got_[k]) or abs(got_[k] - want_[k]) > 1e-9]
+            + [k for k in wants_ if not num_(gots_[k]) or abs(gots_[k] - wants_[k]) > 1e-9])
+    check("bench/results: the committed lean-cc -O1 and gcc results give the classics' runtime ratios against "
+          "gcc -O0 to -O3 and size ratios against -O1 and -Os, each the quotient of the files' values, and no "
+          f"other workload a runtime ratio (wrong or missing: {bad_}; with ratios: {sorted(with_ratio_)})",
+          bool(leanfiles) and not bad_ and with_ratio_ == {"fib", "hanoi"})
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)

@@ -28,7 +28,7 @@ geomean (targets)                     -                -                -       
 
 targets (BASE is the pinned gcc -O1 baseline):
   FAIL  runtime geomean <= 1.15
-  FAIL  every workload <= 2.0x
-  FAIL  no excluded workloads
+  FAIL  every workload of the targets' suite <= 2.0x
+  FAIL  no excluded workloads in the targets' suite
   FAIL  compile time sqlite3.c <= 3.0x
   FAIL  total loadable size geomean <= 1.25 (soft)

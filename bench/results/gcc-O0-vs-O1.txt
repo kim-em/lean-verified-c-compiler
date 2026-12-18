@@ -5,16 +5,16 @@ ratio = NEW / BASE; summary = geometric mean
 workload                  base s     new s   ratio  notes
 coremark                 14.2107   43.8498   3.086  > 2x
 embench-md5sum            0.4109    0.8986   2.187  > 2x
-embench-tarfind           0.4010    0.2932   0.731  
+embench-tarfind           0.4010    0.2932   0.731
 embench-depthconv         0.4183    1.4114   3.374  > 2x
 bg-nbody                  0.4582    0.9645   2.105  > 2x
-bg-fannkuchredux          0.1791    0.3322   1.855  
-bg-spectralnorm           0.4218    0.4697   1.113  
+bg-fannkuchredux          0.1791    0.3322   1.855
+bg-spectralnorm           0.4218    0.4697   1.113
 bg-mandelbrot             0.5279    1.4862   2.816  > 2x
-bg-fasta                  0.4008    0.4496   1.122  
-bg-binarytrees            0.2603    0.2873   1.104  
+bg-fasta                  0.4008    0.4496   1.122
+bg-binarytrees            0.2603    0.2873   1.104
 sqlite-speedtest1         0.5894    1.2048   2.044  > 2x
-lua-tables                0.3669    0.6439   1.755  
+lua-tables                0.3669    0.6439   1.755
 lua-objects               0.6785    1.4482   2.135  > 2x
 fib                       0.4602    0.5173   1.124  not in the targets
 hanoi                     0.4111    0.6157   1.498  not in the targets

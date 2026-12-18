@@ -461,7 +461,7 @@ json_has "$t/full.json" '"WRONG OUTPUT" in d["failures"]["bg-nbody"] and "bg-nbo
 # The classics are this repository's own sources (no manifest record, so
 # nothing to fetch or verify): built, run and checked against
 # bench/expected.tsv in a full run, and fingerprinted.
-json_has "$t/full.json" 'all(d["workloads"][n]["check"] == "ok" and d["workloads"][n]["manifest_record"] == "repo" and d["workloads"][n]["suite"] == "Classics" for n in ("fib", "hanoi")) and all(len(d["protocol"]["inputs"]["repo"]["scripts/tracker/classics/" + f]) == 64 for f in ("fib.c", "hanoi.c"))' \
+json_has "$t/full.json" 'all(d["workloads"][n]["check"] == "ok" and d["workloads"][n]["manifest_record"] == "repo" and d["workloads"][n]["suite"] == "Classics" for n in ("fib", "hanoi")) and all(d["protocol"]["inputs"]["repo"]["scripts/tracker/classics/" + f] == __import__("hashlib").sha256(open("scripts/tracker/classics/" + f, "rb").read()).hexdigest() for f in ("fib.c", "hanoi.c"))' \
   && pass "a full run measures and checks the classics fib and hanoi, with no manifest record" || fail "classics in a full run"
 py bench/compare.py "$t/full.json" "$t/full.json" --json "$t/cmp-full.json" > /dev/null \
   && json_has "$t/cmp-full.json" '"bg-nbody" in d["excluded"] and "bg-nbody" not in d["runtime"]' \
@@ -562,7 +562,11 @@ def classicfail(e):
     e["workloads"].pop("fib")
     e.setdefault("failures", {})["fib"] = "compile failed (1)"
 write("classicfail", classicfail)
-write("classicslow", lambda e: e["workloads"]["hanoi"]["runtime"].update(median=e["workloads"]["hanoi"]["runtime"]["median"] * 10))
+def classicslow(e):
+    h = e["workloads"]["hanoi"]
+    h["runtime"].update(median=h["runtime"]["median"] * 10)
+    h["size"]["exe"]["load_memsz"] *= 10
+write("classicslow", classicslow)
 def targetfail(e):
     e["workloads"].pop("bg-fasta")
     e.setdefault("failures", {})["bg-fasta"] = "compile failed (1)"
@@ -589,9 +593,9 @@ py bench/compare.py "$t/proto-O1.json" "$t/proto-classicfail.json" --targets --j
   && pass "compare.py --targets: a failed classic is listed but does not fail the targets" \
   || fail "compare.py --targets with a failed classic (rc=$rc)"
 py bench/compare.py "$t/proto-O1.json" "$t/proto-classicslow.json" --targets --json "$t/ccs.json" > "$t/ccs.txt"; rc=$?
-[ $rc -eq 0 ] && json_has "$t/ccs.json" 'abs(d["runtime"]["hanoi"]["ratio"] - 10) < 1e-3 and d["runtime"]["hanoi"]["targets"] is False and d["runtime_geomean"] == 1.0 and d["runtime_worst"] == 1.0 and d["runtime"]["coremark"]["targets"] is True' \
+[ $rc -eq 0 ] && json_has "$t/ccs.json" 'abs(d["runtime"]["hanoi"]["ratio"] - 10) < 1e-3 and d["runtime"]["hanoi"]["targets"] is False and d["runtime_geomean"] == 1.0 and d["runtime_worst"] == 1.0 and d["runtime"]["coremark"]["targets"] is True and abs(d["size"]["hanoi"]["exe.load_memsz"]["ratio"] - 10) < 1e-3 and d["size_geomean"]["exe.load_memsz"] == 1.0' \
   && grep -q '^hanoi .*not in the targets' "$t/ccs.txt" \
-  && pass "compare.py --targets: a classic's ratio is reported but not in the geometric mean or the worst ratio" \
+  && pass "compare.py --targets: a classic's runtime and size ratios are reported but not in the geometric means or the worst ratio" \
   || fail "compare.py --targets with a slow classic (rc=$rc)"
 py bench/compare.py "$t/proto-O1.json" "$t/proto-targetfail.json" --targets --json "$t/ctf.json" > "$t/ctf.txt"; rc=$?
 [ $rc -eq 1 ] && grep -q "FAIL  no excluded workloads" "$t/ctf.txt" && json_has "$t/ctf.json" '"bg-fasta" in d["excluded"]' \

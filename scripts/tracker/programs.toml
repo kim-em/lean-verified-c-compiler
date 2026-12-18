@@ -16,8 +16,9 @@
 #            sources, include directories, defines and libraries are
 #            bench/run.py's (WORKLOADS), so the two agree, and srcs,
 #            root, record and the like are not given. Every listed workload
-#            must have the same build. A classic with bench (fib, hanoi)
-#            keeps its run, args and stdin
+#            must have the same build. A program with bench is always
+#            linked (link is not read). A classic with bench (fib, hanoi)
+#            keeps its run, args, stdin and unset_env
 #   record   other programs: the tests/MANIFEST record, or "repo" for this
 #            repository's own files
 #   root     the directory srcs and incs are relative to: under
@@ -358,7 +359,6 @@ name = "fib"
 title = "Recursive Fibonacci"
 kind = "classic"
 bench = ["fib"]
-link = true
 run = true
 
 [[program]]
@@ -366,7 +366,6 @@ name = "hanoi"
 title = "Towers of Hanoi"
 kind = "classic"
 bench = ["hanoi"]
-link = true
 run = true
 
 [[program]]
