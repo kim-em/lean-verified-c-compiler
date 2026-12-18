@@ -989,12 +989,13 @@ forms are unchanged (`(struct S *)(int *)n` stays refused). A
 pointer-to-integer conversion the frontend retains in a static
 initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
 value it folds is an integer constant), and neither conversion is pure
-for an automatic object's initialiser checks (`Expr.readsNothing`: an
-out-of-order list with one is `slice.init-order`'s, a GNU range
-replicating one `slice.range`'s; a static object's initializer is
+for an automatic object's initialiser checks (`Expr.readsNothing`: a
+retained store value with one out of layout order is
+`slice.init-order`'s, a retained replicated GNU range value with one
+`slice.range`'s; a static object's initializer is
 checked as its values, `checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
-long)&x;` before the slice check. The
+long)&x;` (one with an identifier) before the slice check. The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
 guards of tests/lean/IntakeTests.lean.

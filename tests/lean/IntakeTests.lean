@@ -1575,9 +1575,10 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
--- matters (exposure), so it is not pure (`Expr.readsNothing`): an
--- initialiser list out of layout order with one, and a GNU range
--- replicating one, are refused; one in layout order is admitted.
+-- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
+-- retained values of an automatic initialiser's steps, one out of layout
+-- order with one, and a GNU range replicating one, are refused; one in
+-- layout order is admitted, and so is one an override drops.
 #guard ids? "static int a[1] = {3}, b[1] = {7}; int f(void) { int *p = a + 1, *q = b; if (p != q) return 0; int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0] = (int *)(unsigned long)b }; return *v[1]; }" == some ["slice.init-order"]
 #guard ids? "int a[3]; int f(void) { int *v[2] = { [0 ... 1] = (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.range"]
 -- Each direction alone, in an automatic object's initialiser; a static
@@ -1588,6 +1589,16 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(void) { int *v[2] = { [0 ... 1] = (int *)16 }; return v[0] == v[1]; }" == some ["slice.range"]
 #guard ids? "int *p[2] = { [0 ... 1] = (int *)16 };" == some []
 #guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some []
+#guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []
+-- Element-access spellings outside `goodPun`'s forms stay refused.
+#guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some ["slice.pun"]
+#guard ids? "int f(int k, int *p, unsigned long n) { return *(k ? p : (int *)n); }" == some ["slice.pun"]
+#guard ids? "int f(unsigned long n) { return *&*(int *)n; }" == some ["slice.pun"]
+-- The integer spellings of the recorded byte-value gaps are admitted
+-- (docs/C-SEMANTICS.md, `c17-143`, `c17-144`, `c17-147`).
+#guard ids? "unsigned char f(void) { int x = 1; int *p = &x; unsigned char c; __builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1); return c; }" == some []
+#guard ids? "unsigned char f(void) { int x = 1; int *p = &x; return ((unsigned char *)(unsigned long)&p)[0]; }" == some []
+#guard ids? "unsigned f(void) { unsigned x; unsigned *q = &x; (void)q; return *(unsigned *)(unsigned long)&x + 1u; }" == some []
 -- `punBase` through a pointer conversion of equal alignment.
 #guard ids? "unsigned f(unsigned long n) { return *(unsigned *)(int *)n; }" == some []
 #guard ids? "static int x = 7; static unsigned long t = (unsigned long)&x; int f(void) { return t != 0; }" == some ["slice.init"]

@@ -750,9 +750,11 @@ read memory, and so are the conversions between pointers and integers
 (since #440 PR 3b): a pointer-to-integer conversion exposes its block,
 and an integer-to-pointer one gives the provenance of what is exposed
 when it is evaluated (`C.Mem.IntToPtr`), so where it is evaluated matters
-(an out-of-order initialiser list, `checkInitOrder`, and a replicated GNU
-range value, `checkReplicated`, are refused with one). Its value is then
-fixed for the whole initialiser. -/
+(in an automatic object's initialiser steps, a retained value with one
+out of layout order, `checkInitOrder`, and a replicated GNU range value
+with one, `checkReplicated`, are refused; a static object's initializer
+is checked as its values, `checkStaticInit`). When it returns true, the
+value is fixed for the whole initialiser. -/
 def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 

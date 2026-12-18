@@ -43,6 +43,11 @@ int main(void) {
      ones (the implementation's mapping sign-extends, as GCC's does). */
   short m = -1;
   if ((unsigned long)(int *)m != ~0UL) return 9;
+  /* An unsigned short with its high bit set zero-extends. */
+  unsigned short um = 0x8001;
+  if ((unsigned long)(int *)um != 0x8001UL) return 13;
+  /* A pointer whose address fits converts to unsigned char. */
+  if ((unsigned char)(int *)200 != 200) return 14;
   putchar('x');
   /* A runtime zero converts to the null pointer, as the constant does
      (6.3.2.3p3), and a reconstructed one-past pointer compares equal to

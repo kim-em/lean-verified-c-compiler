@@ -12194,9 +12194,12 @@ when the pointer has block provenance (for an ambiguous pointer
 both candidates are exposed already) and leaving memory
 unchanged for a bare address (`(long)(int *)0`, `Mem.PtrToInt.addr`),
 and is undefined for a dead pointer or a result the type cannot
-represent (`Conv.ptrToInt`, `RedUB.ptrToIntRange`; 6.2.4p2, 6.3.2.3p6;
-an execution whose placement makes `(unsigned char)p` out of range is
-undefined, as C17 has it); an integer-to-pointer conversion takes the
+represent (`Conv.ptrToInt`, `RedUB.ptrToIntRange`; 6.2.4p2, 6.3.2.3p6:
+the model's mapping is the address itself, so an execution whose
+placement makes `(unsigned char)p` out of range is undefined, as
+6.3.2.3p6 has it for a result the type cannot represent; GCC's mapping
+truncates instead, so its code gives `(unsigned char)(void *)256` as 0,
+an outcome of an execution the model makes undefined); an integer-to-pointer conversion takes the
 provenance TS 6010 gives the address, a live, exposed object whose
 range, one past the end included, covers it, an ambiguity between two,
 or none (`Conv.intToPtr`, `Mem.IntToPtr`;
@@ -12268,20 +12271,22 @@ uninitialised `x`), as the spellings through a pointer variable do. Where a conv
 evaluated matters (a pointer-to-integer one exposes, an
 integer-to-pointer one takes the provenance of what is exposed then), so
 `Expr.readsNothing` does not count either as pure: an automatic object's initialiser list
-out of layout order with one (`int *v[2] = { [1] = (int *)((unsigned
+whose retained stores (those elaboration keeps, an overridden value
+dropped, 6.7.9p19) are out of layout order, one of their values with a conversion (`int *v[2] = { [1] = (int *)((unsigned
 long)a + sizeof a), [0] = (int *)(unsigned long)b };`, where the
 semantics' list order and GCC's layout order expose `b` at different
 times, 6.7.9p23) is refused by `slice.init-order`, and a GNU range
-designator replicating one in an automatic object's initialiser (`[0 ... 1] = (int *)((unsigned long)a +
+designator whose retained, replicated value has one, in an automatic object's initialiser (`[0 ... 1] = (int *)((unsigned long)a +
 sizeof a)`, evaluated once per element here; GCC's documentation
 promises only that its side effects happen once) by `slice.range`
 (`Slice.checkReplicated`); a static object's initializer is checked as
 its typed and flattened values (`Slice.checkStaticInit`), where neither
 refusal applies (`int *p[2] = { [0 ... 1] = (int *)16 };` at file
-scope is admitted). Tests (tests/lean/IntakeTests.lean, the #440 PR
-3b guards). Tests:
-tests/intake/accept/ptr-int.c; `conv_ptr_int_edges` and the source
-guards in tests/lean/IntakeTests.lean; `voidptr_outside` in
+scope is admitted). Tests: tests/intake/accept/ptr-int.c;
+tests/intake/reject/static-ptrtoint-null.c and static-ptrtoint-agg.c;
+`conv_ptr_int_edges`, `intToPtr_pun`, `ptr_int_conv_impure`,
+`static_ptrToInt_rejected` and the #440 PR 3b source guards in
+tests/lean/IntakeTests.lean; `voidptr_outside` in
 tests/lean/VoidPtrTests.lean.
 
 **Kept in since #440 PR 2.** These three entries were *not yet kept
