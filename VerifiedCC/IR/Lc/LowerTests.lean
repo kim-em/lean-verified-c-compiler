@@ -580,9 +580,7 @@ def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
 /-! String steps (the strings slice) and `Typed.initStep` (see there):
 `char s[3] = "ok"` and `char s[2] = "ab"` (the null dropped) are typed;
-a step copying fewer units than fit, dropping more than the null, or
-copying more than the literal or the array has is not, nor is one into
-an array of a volatile type. -/
+for the steps refused below see `Typed.initStep` and `Slice.strArrOk`. -/
 
 def chArr (n : Nat) (q : Ast.Quals := {}) : Ast.QualType := .mk (.array (.mk (.int .char) q none) (.fixed n)) {} none
 
@@ -1750,7 +1748,8 @@ def slotOff (env : List (Nat × (Nat × Int × Bool))) : IR.Expr .ptr → Option
   | .temp x => env.lookup x.idx
   | _ => none
 
-/-- The destinations of a statement's stores, in order: `init s:o` for
+/-- The destinations of a statement's `.init` instructions (and the
+`base` entries below), in order: `init s:o` for
 an `init` at offset `o` of slot `s`, `init s:o+i` for one through the
 pointer a `ptrAdd` of a variable index made from offset `o` of slot `s`
 (a zero loop's store), `init ?` for any other address; and `base s:o`

@@ -125,8 +125,8 @@ theorem piece_encode {p : List (BitVec 8)} {w : Bits} (hw : bitsOf (8 * p.length
 section
 variable {G : Cfg.Ctx} {tgt : List St × Lc.Cont} {mC : C.Mem}
 
-/-- **The stores of the pieces** of `bs` from offset `off`: see
-`zgood_strSt` and `ZGood`. -/
+/-- **The stores of the pieces** of `bs` from offset `off`: for the
+stores see `StrSt`, for their run `ZGood`. -/
 theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some b) :
     ∀ {off bs n cs n'}, StrSt s off bs n cs n' →
     ∀ {L : List St} {B : Lc.Cont} {mC₀ : C.Mem} {blk : C.Block},

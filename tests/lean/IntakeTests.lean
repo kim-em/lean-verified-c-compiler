@@ -644,9 +644,8 @@ theorem string_init_accepted :
       idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 98, 99, 0] 3]))) = ([], [], []) := by
   decide +kernel
 
-/-- A string step whose counts are not those of `C.Step.initString` (fewer
-units copied than fit, more than the null dropped, more copied than the
-literal has, or more than the array has) is refused. -/
+/-- String steps with counts `Slice.strArrOk` refuses (see there and
+`C.Step.initString`) are refused. -/
 theorem string_init_counts :
     (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 1])),
       idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 99, 0] 2])),

@@ -721,8 +721,9 @@ def main(argv):
             k += 1
     bad = 0
     for f in files:
-        # newline="": the byte allowlist sees the file's own line endings.
-        with open(f, newline="") as fh:
+        # newline="": the byte allowlist sees the file's own line endings;
+        # an undecodable byte becomes U+FFFD, which it refuses.
+        with open(f, newline="", errors="replace") as fh:
             for ln, msg in check(fh.read(), allow):
                 print(f"{f}:{ln}: {msg}")
                 bad += 1

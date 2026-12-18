@@ -1117,6 +1117,19 @@ def run(d):
     t("membership and the CLI: a CRLF or CR file gets no strinit allowance, an LF file does",
       [difftest.membership(fh.name, cfgs)[0] for fh in crs.values()] == ["in", "out", "out"]
       and [quiet(check_slice.main, ["--allow", "strinit", fh.name]) for fh in crs.values()] == [0, 1, 1])
+    # A byte that is not UTF-8 (Latin-1 `é` in a comment): the CLI
+    # refuses the allowance and goes on to the next file, no traceback.
+    lat = os.path.join(d, "latin1.c")
+    with open(lat, "wb") as fh:
+        fh.write(b"char a[] = \"x\"; // caf\xe9\nint main(void) { return a[0] != 120; }\n")
+    nxt = os.path.join(d, "after-latin1.c")
+    with open(nxt, "w") as fh:
+        fh.write("long n;\n")
+    cli_out = __import__("io").StringIO()
+    with contextlib.redirect_stdout(cli_out):
+        cli_rc = check_slice.main(["--allow", "strinit", lat, nxt])
+    t("CLI: an undecodable byte withholds the strinit allowance and the check goes on to the next file",
+      cli_rc == 1 and f"{lat}:" in cli_out.getvalue() and f"{nxt}:" in cli_out.getvalue())
     by, ni = difftest.corpus_tally([{"corpus": "dir", "class": "not-in-slice"}, {"corpus": "dir", "class": "agree"},
                                     {"corpus": "dir", "class": "not-in-slice"},
                                     {"corpus": "frontend", "class": "agree"}, {"corpus": "frontend", "class": "slice-check-error"}])

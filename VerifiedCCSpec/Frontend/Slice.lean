@@ -2521,8 +2521,7 @@ def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep)
 /-- Why `compInitStep` refuses a string step into the subobject `sty` at
 `off` of an object of type `ty`: the premise of `initFits` and
 `strArrOk` that fails, for the diagnostic, in this order: the shape of
-the array (an enumerated element type has no size in the semantics, so
-`initFits` fails on it too), the element kind (`intKindOk`), the fit,
+the array (for an enumerated element type see `C.objSize`), the element kind (`intKindOk`), the fit,
 the volatility, then the counts. -/
 def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
     (units : Array Nat) (count : Nat) : String :=

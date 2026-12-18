@@ -8251,7 +8251,8 @@ startup memory holds them like any other static initialiser.
   semantics (see `C.initBytes`); the intake refuses its type, an intake
   restriction (see `Slice.checkCompObj`).
 * For the units the intake refuses see `Slice.prune` and
-  `InSlice.strings` (`slice.string`), and for the uses `slice.expr`: the compiler emits no literal objects yet. An array
+  `InSlice.strings` (`slice.string`), and for the uses `Slice.checkExpr` and
+  `Slice.ExprNode.forbidden?`: the compiler emits no literal objects yet. An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
