@@ -35,6 +35,7 @@ usage: corrupt.py IN OUT KIND ARG...
   relat RELA I SYM  set r_offset of relocation I of RELA to the value of the symbol SYM
   dyntag TAG V      set the value of every dynamic-section entry with tag TAG to V
   retag TAG NEW     set the tag of every dynamic-section entry with tag TAG to NEW
+                    (both: the entries before the first DT_NULL)
   relro D           add D to p_memsz of PT_GNU_RELRO
   phdrvaddr D       add D to p_vaddr of PT_PHDR
   secunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)
@@ -253,6 +254,8 @@ def main():
         n = 0
         for i in range(h["size"] // 16):
             t, = struct.unpack_from("<Q", b, h["off"] + 16 * i)
+            if t == 0:
+                break
             if t == int(args[0], 0):
                 struct.pack_into("<Q", b, h["off"] + 16 * i + (8 if kind == "dyntag" else 0), int(args[1], 0))
                 n += 1

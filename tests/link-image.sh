@@ -1470,8 +1470,9 @@ elif solink ptrext ptrext $B && relocs ptrext \
 fi
 # Loaded runs: a gcc host loads a checked library with dlopen(RTLD_LAZY)
 # and calls an export N times (`l` a long(long) with the argument, `i` an
-# int(int), `v` an int(void)), with no profiling, auditing, preloading or
-# forced eager binding from the environment.
+# int(int), `v` an int(void)), with the loader's profiling, auditing,
+# preload, eager-binding, debug and trace variables cleared from the
+# environment (`/etc/ld.so.preload` is the host's).
 cat > "$so/host.c" <<'HOST'
 #include <dlfcn.h>
 #include <stdio.h>

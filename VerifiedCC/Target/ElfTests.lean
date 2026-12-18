@@ -2298,7 +2298,8 @@ theorem shared_relocs : True := by
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   run_tac expectEq (dynErr { pieF with dynsyms := defSlotSyms }) none
   -- A later slot is checked too: the first (`labs`) is allowed, the
-  -- second names `twice`, which the library defines.
+  -- second names `twice`, which the library defines. (Its field at
+  -- `0x400108` is past `.got`: the name refusal comes first.)
   run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs })
     (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   -- A twin of type `STT_NOTYPE`, and a slot whose own symbol is a
@@ -2309,7 +2310,8 @@ theorem shared_relocs : True := by
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   -- An `ET_EXEC`'s defined slot is not this rule's.
   run_tac expectEq (dynErr { dynF with dynsyms := defSlotSyms }) none
-  -- A COPY after a relative relocation is refused at its index.
+  -- A COPY after a relative relocation is refused at its index (its
+  -- field at `0x400188` is past `.dynbss`: the COPY refusal comes first).
   run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
       if rs.index == 8 then { rs with relocs := [rel8, { copy5 with offset := 0x400188 }] } else rs })
     (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object")))
@@ -2339,6 +2341,12 @@ theorem shared_relocs : True := by
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with type := 0 } else d })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- The definition before the undefined entry the slot names.
+  run_tac (expectEq (dynErr { sharedF with
+      dynsyms := dynSyms.map (fun d => if d.index == 1 then { d with shndx := 2, value := 0x400050 }
+        else if d.index == 2 then { d with name := "labs", value := 0, size := 0, bind := 1, type := 2, shndx := 0 } else d),
+      dynRelocs := (sharedF).dynRelocs.map fun rs => { rs with relocs := rs.relocs.map fun r => if r.type == 7 then { r with sym := 2 } else r } })
     (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   -- Two undefined entries of the name pass.
   run_tac expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := 0, value := 0 } else d }) none

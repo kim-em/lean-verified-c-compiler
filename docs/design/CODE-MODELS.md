@@ -993,8 +993,9 @@ names another, and that PR may refine, merge or replace them.
   must lie on pages the loader actually protects, within the image's
   single `PT_GNU_RELRO` range (`relroRanges`' page rounding; in the
   full check, for the nonempty tables, as an empty one has no entry).
-  The loader makes those pages read-only after relocation; that they
-  stay read-only is a premise (below). A link with
+  glibc makes those pages read-only after relocation; their later uses
+  rest on the premise (below) that their bytes, mapping and read access
+  are preserved. A link with
   `-z norelro`, or a layout that leaves them writable, is refused.
   Fixtures link with `-Wl,-init,f`, and change an array entry's
   relocation addend after linking so that it points at one of our
@@ -1867,8 +1868,8 @@ Each PR is reported before it starts.
    those on import destinations at each use stay with their scheduled
    work above). PR 4b, implemented: the relocation rules
    (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
-   only for names with no definition in `.dynsym`, each initialiser and
-   finaliser tag at most once; `Elf.File.selfObjects` has no object of a
+   only for names with no definition in `.dynsym`; `Elf.File.dynamicErrors`:
+   each initialiser and finaliser tag at most once; `Elf.File.selfObjects` has no object of a
    shared object, so an `R_X86_64_64` naming the library's own object is
    not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
    pages and the loader metadata (lookup tables, `.dynamic`,

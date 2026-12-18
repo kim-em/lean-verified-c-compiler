@@ -1427,7 +1427,7 @@ on the relocation's type and symbol, and `finds` here is `lookupFinds
 syms` of the symbol and its name (the same `lookupStart` of the same
 `lookupTable`, read once, and `lookupWalk` of the same bucket), so
 `selfObjectAt` of this map is `selfObjectIn` of the dynamic symbol
-table. None in a shared object (PIC PR 4b): an object a library defines
+table, in a file that is not a shared object. None in a shared object (PIC PR 4b): an object a library defines
 with default visibility may be preempted by an earlier definition in the
 lookup scope (the executable's, say), so the file alone does not
 establish that an `R_X86_64_64` naming it resolves into the library,
