@@ -11,7 +11,6 @@ any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
 import errno
-import faulthandler
 import glob
 import io
 import json
@@ -2691,10 +2690,12 @@ try:
                 return None
         return got_ if len(set(got_)) == len(got_) and all(v_ > 0 for v_ in got_) else None
     # The in-process collections below run their waiter in this process:
-    # a waiter that never returns ends the whole test run (exit status
-    # nonzero, with every thread's traceback) after an hour, instead of
+    # a waiter that never returns ends the whole test run (SIGKILL from a
+    # watchdog process, so that no thread of this one is started, and
+    # none can take a signal the tests send) after an hour, instead of
     # hanging it.
-    faulthandler.dump_traceback_later(3600, exit=True)
+    hang_wd_ = subprocess.Popen(["sh", "-c", f"sleep 3600 && kill -KILL {os.getpid()}"], start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # A generation step that times out is killed with everything it
     # started: a background child must not outlive it.
     late_ = os.path.join(work, "gen-late-marker")
@@ -2703,17 +2704,21 @@ try:
         # The child waits for a release that never comes (bounded, 300 s,
         # so that a regression cannot leave it running), its pid published.
         # Whether it was killed is read from its reaping (group_spy_), not
-        # from a marker racing a clock.
-        f.write(f'(end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done; '
-                f'touch "{late_}") &\necho $! > "{late_}.pid.t" && mv "{late_}.pid.t" "{late_}.pid"\nsleep 300\n')
+        # from a marker racing a clock. Its parent, a subshell, exits at
+        # once, so that the child is the collector's (the subreaper's) to
+        # reap: no shell of the step can reap it first.
+        f.write(f'( (end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done; '
+                f'touch "{late_}") & echo $! >| "{late_}.pid.t" && mv -f "{late_}.pid.t" "{late_}.pid" )\n'
+                f'sleep 300\n')
     gen_programs(slowgen_)
     old_timeout_ = collect.TIMEOUT
     # A timeout that fires before the step has published its child tests
     # nothing (there is no child yet): then again, with a longer one.
     try:
-        for t_ in (1, 4, 16, 64, 256):
-            if os.path.exists(late_ + ".pid"):
-                os.remove(late_ + ".pid")
+        for t_ in (1, 4, 16, 64, 256, 1024):
+            for x_ in (late_ + ".pid", late_ + ".pid.t"):
+                if os.path.exists(x_):
+                    os.remove(x_)
             collect.TIMEOUT = t_
             with group_spy_() as spy0_:
                 rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
@@ -2730,12 +2735,17 @@ try:
     late2_ = os.path.join(work, "gen-linger-marker")
     lingergen_ = os.path.join(work, "gen-linger.sh")
     with open(lingergen_, "w") as f:
-        # Two members left: the subshell and its sleep, each pid published
-        # (the step exits only once both are) to check that each is reaped.
+        # Two members left, each holding the step's output, each pid
+        # published before the step exits, to check that each is reaped:
+        # a sleep, and a shell that waits for the sleep to end (it touches
+        # the marker if the sleep ends without it). Each one's parent, a
+        # subshell, exits at once, so that both are the collector's (the
+        # subreaper's) to reap: no shell of the step can reap them first.
         f.write(open(genscript_).read()
-                + f'(sleep 300 & echo $! > "{late2_}.b.t" && mv "{late2_}.b.t" "{late2_}.b"; wait; touch "{late2_}") &\n'
-                + f'echo $! > "{late2_}.a.t" && mv "{late2_}.a.t" "{late2_}.a"\n'
-                + f'while [ ! -s "{late2_}.b" ]; do sleep 0.01; done\n')
+                + f'( sleep 300 & echo $! >| "{late2_}.b.t" && mv -f "{late2_}.b.t" "{late2_}.b" )\n'
+                + f'( (end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && kill -0 "$(cat "{late2_}.b")" '
+                  f'2>/dev/null; do sleep 0.1; done; touch "{late2_}") & '
+                  f'echo $! >| "{late2_}.a.t" && mv -f "{late2_}.a.t" "{late2_}.a" )\n')
     gen_programs(lingergen_)
     # Each is reaped by the step's wait, a member of its group (none is
     # left a zombie under a PID 1 that never reaps): it is seen reaped
@@ -2813,7 +2823,7 @@ try:
         # TICK.ended.
         # TICK.ready marks the first tick written (the handshake waits for
         # it, not for TICK, which exists from before its first byte).
-        f.write(f'sleep 300 & echo $! > "{tick_}.pid.t" && mv "{tick_}.pid.t" "{tick_}.pid"\n'
+        f.write(f'( sleep 300 & echo $! >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid" )\n'
                 f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
                 f'echo x >> "{tick_}"; [ -e "{tick_}.ready" ] || touch "{tick_}.ready"; sleep 0.1; done\n'
                 f'touch "{tick_}.ended"\n')
@@ -2921,7 +2931,8 @@ try:
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
               twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"])
               and not os.path.exists(tick_ + ".ended") and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
-    faulthandler.cancel_dump_traceback_later()
+    os.killpg(hang_wd_.pid, signal.SIGKILL)
+    hang_wd_.wait()
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: collect.main sets it to SIG_DFL for the
     # whole collection, which goes on, and it is ignored again after.
