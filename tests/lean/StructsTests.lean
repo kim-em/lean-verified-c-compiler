@@ -686,6 +686,12 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- member access's base are still walked for `slice.union-addr`.
 #guard ids? "union U { int *p; long n; } g; long n;
   int f(void) { __builtin_memcpy(&g.p, &n, sizeof n); return 0; }" == some ["slice.union-addr"]
+#guard ids? "union U { int *p; long n; } g; long n;
+  int f(void) { __builtin_memcpy(&n, &g.p, sizeof n); return 0; }" == some ["slice.union-addr"]
+-- The former ptr-bytes-union.c witness: a relational comparison of two
+-- pointers reloaded through union members from an integer's bytes.
+#guard accepted "int a[1], b[1]; union P { int *p; unsigned long n; };
+  int main(void) { union P x = {0}, y = {0}, z = {0}; x.p = a + 1; y.n = x.n; z.n = x.n; return y.p < z.p; }"
 #guard ids? "struct S { int x; }; union U { struct S s; long n; } g;
   int f(int k) { return (k ? &g.s : &g.s)->x; }" == some ["slice.union-addr", "slice.union-addr"]
 -- c17-143 (#514): one byte of a pointer copied into an `unsigned char`
