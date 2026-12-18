@@ -504,6 +504,16 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if readsMap then
     if ld.any (fun a => ["-M", "-print-map", "--print-map"].contains (a.name?.getD "")) || userMap == some "-" then
       die "lean-cc: a checked link reads the linker's map to know which inputs it included; a map printed on standard output (-Wl,-M, --print-map, -Map=-) is not supported with it; name a map file (-Wl,-Map=FILE)"
+    -- The map must name every input the link included, those it
+    -- discarded whole too, for the records to be counted against them
+    -- (#467's seventh review): `--no-print-map-discarded` (the last of
+    -- it and `--print-map-discarded` wins) hides them.
+    let pmd := ld.filterMap fun a => match a.name? with
+      | some n => if ["-no-print-map-discarded", "--no-print-map-discarded"].contains n then some false
+        else if ["-print-map-discarded", "--print-map-discarded"].contains n then some true else none
+      | none => none
+    if pmd.getLast? == some false then
+      die "lean-cc: a checked link reads the input sections the link discarded from the linker's map; --no-print-map-discarded, which leaves them out, is not supported with it"
     -- ld 2.39 reads no `%` in a map's name, newer ones replace it by the
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
@@ -619,13 +629,57 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
         if owners.isEmpty then
           die s!"lean-cc: {out}: the linker's map ({mf}) names no input file (not GNU ld's map?), so which inputs it included is not known; the linked-image check cannot run"
-        for (n, rs) in ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty) do
+        let noteRows ← match UnitRecord.mapNoteRows mapText with
+          | .ok rs => pure rs
+          | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
+        let ownerRecs ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty)
+        let recsOf : Std.HashMap String (List String) := ownerRecs.foldl (fun m (n, rs) => m.insert n rs) {}
+        -- Each input section of unit records the map lists, one by one
+        -- (#467's eighth to tenth reviews): one a linker script discarded
+        -- (`/DISCARD/`) or placed in another output section, where it is
+        -- not read, is refused, whatever file it came from; and
+        -- each one kept counts its file's records once, so a file the
+        -- link included twice (directly and as a thin archive's member)
+        -- counts twice.
+        let mut expected : Std.HashMap String (Nat × String) := {}
+        let mut placed : Std.HashSet String := {}
+        for row in noteRows do
+          -- Only the shape the reader understands is accepted (#467's
+          -- checkpoint ruling): every input section of that name, of any
+          -- file, placed in the output section of that name.
+          let rs := recsOf.getD row.owner []
+          -- Why the shape is refused: a lost unit only for a file with
+          -- records (#467's eleventh review).
+          let why := if rs.isEmpty then
+              s!"{row.owner} carries no lean-cc unit record, but the check reads only maps where every input section of that name is in the output section of that name"
+            else "so a lean-cc unit would not be checked"
+          match row.out with
+          | none => die s!"lean-cc: {out}: the linker's map lists an input section {UnitRecord.sectionName} of {row.owner} among its discarded input sections (a linker script discarded it?); {why}; not supported"
+          | some o =>
+            if o != UnitRecord.sectionName then
+              die s!"lean-cc: {out}: the linker's map shows an input section {UnitRecord.sectionName} of {row.owner} placed in another output section ({o}; a linker script moved it?), where it would not be read; {why}; not supported"
+          if rs.isEmpty then continue
+          placed := placed.insert row.owner
+          for r in rs do
+            expected := expected.insert r ((expected.getD r (0, row.owner)).1 + 1, row.owner)
+        -- Every input the link included (its map) keeps its records in
+        -- the output.
+        for (n, rs) in ownerRecs do
           for r in rs do
             unless outRecs.contains r do
               let what := match UnitRecord.decode r with
                 | .ok d => d.path
                 | .error e => e
               die s!"lean-cc: {out}: the link included {n}, a lean-cc unit ({what}), but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
+          unless rs.isEmpty || placed.contains n do
+            die s!"lean-cc: {out}: the link included {n}, which has unit records, but the linker's map shows no input section {UnitRecord.sectionName} of it placed in the output, so how many times the image must carry them is not known; not supported"
+        let outCounts : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, k) => m.insert r k) {}
+        for (r, (k, n)) in expected.toList do
+          if outCounts.getD r 0 < k then
+            let what := match UnitRecord.decode r with
+              | .ok d => d.path
+              | .error e => e
+            die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one? or a partial link, ld -r, left one object more than one input section {UnitRecord.sectionName}, each counted as a copy of the object: not supported), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
         -- of the image: one with records is refused, as when it is named
@@ -645,7 +699,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
-        for r in extra.eraseDups do
+        for (r, _) in CheckImage.recordCounts extra do
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
             | .error e => die s!"lean-cc: {out}: {e}"
@@ -667,6 +721,43 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- before any way out of the check (PR 61's third review).
         if free then
           if let some e := CLinkCheck.mainProblem (us.map (·.prog)) then die s!"lean-cc: {out}: {e}"
+        -- One tag per unit: two units with one tag (one file compiled
+        -- twice) have ambiguous anchors. Over every unit, before the
+        -- discards are read: the classification tells units apart by
+        -- their anchors' names (#467's third review).
+        if let some u := us.find? fun u => (us.filter (·.obj.tag == u.obj.tag)).length > 1 then
+          die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
+        -- The units the link discarded whole (`--gc-sections`; issue
+        -- #244) are no part of the checked program: each is named, by its
+        -- record, on standard output, once per occurrence of its record in
+        -- the image (two copies of one object), and the check runs over
+        -- the others; a unit kept must be kept in every copy
+        -- (`ImageCheck.copiesProblem`).
+        -- A unit the link kept part of, or a link that seems to have
+        -- discarded every unit, is refused, after the established
+        -- discards are listed (`ImageCheck.discards`).
+        let copies := outCounts
+        -- A unit compiled in the invocation whose record is not in the
+        -- image (a linker script discarded its note) is refused, as for a
+        -- recorded input (#467's fifth review): its discard could not be
+        -- listed by a record the image carries.
+        if let some u := here.find? fun u => !copies.contains u.record then
+          die s!"lean-cc: {out}: the unit {u.path}, compiled in this invocation, is linked but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
+        let (ds, ps) := CheckImage.discardFlags (← IO.FS.readBinFile path) (us.map fun u => CUnit.unitOfObj u.path u.obj)
+          (us.map fun u => copies.getD u.record 1)
+        let mut lines : Array String := #[]
+        for (u, gone) in us.zip ds do
+          if gone then
+            match UnitRecord.decode u.record with
+            | .ok d => lines := lines ++ (List.replicate (copies.getD u.record 1) (CheckImage.discardedLine out d ++ "\n")).toArray
+            | .error e => die s!"lean-cc: {out}: {e}"
+        -- Written and flushed before the diagnostics of the checks that
+        -- follow, and before the output
+        -- is published (#467's fifth review).
+        unless lines.isEmpty do CUnit.writeStdoutChecked (String.join lines.toList).toUTF8
+        unless ps.isEmpty do
+          die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map fun p => s!"  {p}"))
+        let us := ((us.zip ds).filter (!·.2)).map (·.1)
         -- No unit in the image (an archive of lean-cc's units of which the
         -- link took no member): nothing is checked, which
         -- `-fvcc-require-image-check` refuses (PR 61's first review).
@@ -683,10 +774,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             die s!"lean-cc: -fvcc-require-image-check: {out}: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the image"
           notChecked.set (some "its lean-cc units have no code or data (declarations alone), so the check would compare nothing")
           return
-        -- One tag per unit: two units with one tag (one file compiled
-        -- twice) have ambiguous anchors.
-        if let some u := us.find? fun u => (us.filter (·.obj.tag == u.obj.tag)).length > 1 then
-          die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
         do
           -- The source units link (`C.Linked.WF`, a premise of the
           -- refinement theorem), checked by `CLinkCheck.wfCheck`

@@ -581,7 +581,9 @@ theorem mFr_no_envOps (v : BitVec 8) :
     · simp [mFr] at hb
 
 /-- **`env_read_place_ub`'s read with no call pending is not `.wrong`**
-(see `EnvRespOK`; mutant `rf-envresp-pending`). -/
+(see `EnvRespOK`, which for an `envStep` asks for an external call at
+the head of the stack, so the same holds with an `asm` block there; this test takes the
+empty stack; mutant `rf-envresp-pending`). -/
 theorem env_read_no_pending (log : List Event) (v : BitVec 8) :
     ¬ Step SemTests.L2 {} log (.wait [] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
   intro h
@@ -1136,7 +1138,7 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
-  have hw : VerifiedCC.Proof.CStep.MInv mCh :=
+  have hw : VerifiedCC.C.MInv mCh :=
     ⟨fun b hb => by
       rcases b with _ | _ | _ | _ | _ | b
       all_goals first | (exfalso; revert hb; decide) | simp [mCh],

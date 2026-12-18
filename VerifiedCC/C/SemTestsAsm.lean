@@ -257,7 +257,7 @@ theorem asm_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : Li
 current value 7 (a read-write register output) and `y`'s value 5, as
 32-bit ABI values; nothing is shared (no `"memory"` clobber); its
 register output will be stored to `x`. The event is recorded for the
-pending external call below it. -/
+nearest pending frame below it (`recordEv`), here an external call. -/
 theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     Step L .any log (.expr (.val (.int 5) [])
@@ -711,8 +711,9 @@ theorem asm_idle (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ins : Li
     Step L E log (.wait [.asm addInfo ins [] [] [] k a] mem) none (.wait [.asm addInfo ins [] [] [] k a] mem) :=
   .asmIdle
 
-/-- **Events during a block** (a callback's return) go to the block's
-history, for its contract, and not to an external call below it. -/
+/-- **A callback's return during a block** is recorded in the history of
+the block at the head, for its contract (`recordEv`), and not in any
+pending frame below it (here an external call). -/
 theorem asm_record (ins : List (Option AbiVal)) (k : Cont) (a : Act) (f : String) (args : List AbiVal) (rt : QualType)
     (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (sn : Snapshot) :
     recordEv [.asm addInfo ins [] [] [] k a, .pending f args [] rt e c k' a'] (.retOut none sn) =

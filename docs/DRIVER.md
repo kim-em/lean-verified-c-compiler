@@ -998,8 +998,40 @@ extern_lib libfx pkg := do
 Lake then links the archive into the package's executables itself
 (the toolchain's `clang` with `lld`); `lean-cc` does not take part in
 that link, so the linked-image check does not run on it. `lean-cc
---check-image=FILE` checks a supported GNU `ld` link (*Checking separate
-links*); checking Lake's `lld`-linked image is #244's.
+--check-image=FILE` checks an image from its records afterwards
+(*Checking separate links*), GNU `ld`'s or `lld`'s, for a link of C
+alone with eager binding (lazy binding is refused). A recorded unit
+whose sections `--gc-sections` discards whole is no unit of the checked
+link: the check lists it by its record and checks the units the link
+kept; one it discards in part is refused (*Units the link discarded*).
+`tests/link-image.sh` checks `lld` links of lean-cc's objects: host links (PIE and non-PIE, `-z now`), and links
+with the repository's Lean toolchain's (`lean-toolchain`, found by
+`lean --print-prefix`) `clang`, its sysroot and its `ld.lld` and
+`--gc-sections`, the layout flags of Lake's link of plain C (not its
+full link line: the toolchain's own `-l:ld.so` group and
+`-lpthread_nonshared`, say, are not given), with `-z now` added: once with the
+toolchain's default, a PIE (as Lake links), and once with `-no-pie`;
+and a PIE of those links with a recorded unit `--gc-sections` discards
+whole, listed.
+Lake's link of a Lean executable is checked the same way, with
+`moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
+the check refuses): `tests/run.sh`'s `lake` area builds a Lean
+executable whose `extern_lib` is lean-cc's and checks it with
+`--check-image`. The Lean runtime it links has objects in
+`PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
+vtables), which our units do not mention; the check
+(`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
+`PT_GNU_RELRO` range (`ImageCheck.relroRanges`: from the page holding
+its start to the page holding its end, exclusive, as glibc protects)
+as overlapping (`Problem.relro`) only where it meets our pieces, code,
+or an object of the model's symbol table that our units mention (one
+of modeled size 0, whose extent is unknown, when it starts below the
+range's end). Its other RELRO refusals stand: a range page left
+unmapped (`relroUnmapped`), more than one `PT_GNU_RELRO` header
+(`relroMultiple`), and a range the model drops because one of our
+pieces or a resolved writable extent of a unit meets it (`relroDropped`;
+one ending exactly at the range's start does not). Why an object our units do
+not mention may lie there is docs/TRUST.md, *The dynamic loader*.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it
 also replaces the compiler of the C that Lean emits for every module and
@@ -1054,7 +1086,7 @@ passes them itself, as the example and the test do.
 | `-O3` | accepted; it means `-O2` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
-| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link `lean-cc` does not check. Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, so they stay outside `lean-cc`'s checks: PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
+| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link Lake does not have `lean-cc` check; `lean-cc --check-image` checks it afterwards in the eager configuration (`moreLinkArgs := #["-Wl,-z,now"]`, *Lean's Lake*). Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, which does not have `lean-cc` check them (a shared object linked externally can still be checked by `--check-image`, PIC PR 4a's profile; this PR's Lake test is of the eager executable link): PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
 | `-fvisibility=hidden` | refused until #245 (symbol visibility). Leaving it out, as above, suits the test's executable, whose definitions nothing outside it references, but it changes the objects' ELF visibility, which others can tell apart: an object consumer, an exporting link (`-rdynamic`), a shared library the executable links against that references one of its definitions (the link then exports it), and GNU `ld`'s `--gc-keep-exported` (which the pinned `lld` does not take). C linkage (C17 6.2.2) is the same either way |
 
 So the whole set is not accepted yet; with `-fvisibility=hidden` handled
@@ -1294,9 +1326,27 @@ refused it before it ran. Each other record is replayed
 and the unit is compiled with the recorded tag rather than a fresh
 `uniqueTag`, and with the code model of the recorded PIE or PIC level. A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
-`postLink` runs as for C compiled in the invocation: `CLinkCheck`
-across all the C units, `ifaceProblems`, the image check, and for
-`-nostdlib` the startup's call of `main`. The output is published only
+checking runs as for C compiled in the invocation. For `-nostdlib`,
+first `CLinkCheck.mainProblem`, over every unit the link carries: one of
+them must define `main`, with external linkage, returning `int` and
+taking no arguments. The check takes a definition whose empty list
+declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
+the intake refuses a definition without a prototype, so a bare `int
+main() { ... }` is refused there. One with a prototype `int main(void);`
+before it is taken (the definition's declarator then has the composite
+type, with the prototype, 6.2.7p3-4). So is one with the prototype only
+after it. There C17 does not change the definition's type: the
+identifier at the later declaration has the composite type
+(6.2.7p3-4), but the intake reads the frontend's merged entry for the
+function, after elaboration, which has the prototype. `int main(void) { ... }` is taken; C23's
+`int main()` is a prototype. That `main` has this type is the
+driver's startup contract for a freestanding link (C17 5.1.2.1p1: there
+the entry point is implementation-defined). Then two units with one tag are refused, and the
+discards are read (*Units the link discarded*). Then, over the units the
+link kept: `CLinkCheck.problem`, `ifaceProblems`, the image check, and
+for `-nostdlib` the startup's call of `main`. A unit replayed but
+discarded whole is listed, not compared, and its declarations are not
+checked against the kept units. The output is published only
 if the check passes. A link that included none of the recorded units (an
 archive of which it took no member), or whose units have no code or data
 (declarations alone, `CUnit.hasCheckedBytes`), checks nothing: it gets a
@@ -1379,6 +1429,135 @@ defends against. The frontend's guard against those two variables
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
 
+**Units the link discarded (`--gc-sections`; issue #244).** A linker
+that garbage-collects sections (GNU ld or lld with `--gc-sections`, which
+Lake's default link passes) can drop a recorded unit nobody refers to.
+Its record stays: the notes are not allocated, and unless a linker script
+discards them (*The check after the link* refuses that for the driver's
+own links: it reads each input section named `.note.vcc.unit` its map
+lists (`UnitRecord.mapNoteRows`, one per row, so a file included twice,
+directly and as a thin archive's member, counts twice). The reader
+accepts only that shape: one among the map's discarded input sections (a
+script's `/DISCARD/` of it) or placed in an output section other than
+`.note.vcc.unit` (a script moving or renaming it, where it is not read)
+is refused, whatever file it came from, as is a map line the reader
+cannot parse (docs/COMPLETENESS.md); each one kept counts its file's
+records once, and the image must carry each record at least as many
+times; an input section of another name is foreign and not read,
+the name read whole, trailing spaces included (`".note.vcc.unit "` is
+another name); an object with records and more than one input section
+`.note.vcc.unit` (a partial link that kept them apart) is refused, as
+its rows cannot be told from copies of it (docs/COMPLETENESS.md);
+`--no-print-map-discarded`, which would leave the discarded input
+sections out of the map, is refused with a checked
+link; the standalone check has only the image's notes and cannot tell),
+the linker copies them whatever it discards. Before the
+check, the image's symbol tables are read against each recorded unit
+(`ImageCheck.discards`, `unitDiscarded`, `discardsOf`):
+
+The symbols read are the symbol table's defined ones (`.symtab`, of any
+binding, but for section, file and thread-local symbols and the
+TLS boundary markers `Elf.File.tlsBound` recognizes (the linker's
+markers at the start or end of a TLS section or of the `PT_TLS`
+segment, which may lie inside the segment, at the end of `.tdata`
+before `.tbss`), `Elf.File.definedSymbols`) and the dynamic symbol table's defined ones
+(`.dynsym`); an undefined symbol (a weak reference, say) is a reference,
+not evidence. The anchors and the local labels are looked for in the
+symbol table alone, the names the unit defines in both.
+
+* every label that places one of the unit's pieces (its anchors) is a
+  symbol of the image's symbol table: the unit is kept, and checked. So
+  is a unit with a piece that starts with no label (which the placement
+  then refuses) and a unit with no pieces (declarations alone, which
+  leaves the check nothing to compare if no other unit has code or
+  data);
+* none of its anchors is, and nothing else of the unit is in the symbol
+  tables either (no defined global or weak symbol, in `.symtab` or
+  `.dynsym`, of a name the unit defines, and no defined local symbol in
+  `.symtab` of one of its other local labels, such as its
+  internal-linkage objects and functions and the labels the compiler
+  generates, which its tag qualifies): the link discarded the unit whole. It is no unit of the
+  checked link: the check runs over the units the link kept (the
+  theorems' `LinkedFrom` of those units), and the discarded unit is
+  named on standard output, by its record, one line per occurrence of
+  the record in the image (two copies of one object give two lines, as
+  does a partial link, `ld -r`, holding two; a line feed, carriage return or backslash
+  in a field is written `\n`, `\r` or `\\`, so a line is one up to its
+  line feed; other Unicode line separators, U+2028 say, are written as
+  they are):
+  `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
+  hash HASH, compiled in CWD): ...`, where `HASH` is the record's
+  FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
+  holds it. The fields help identify the discarded record; within one
+  image the tag identifies it (two distinct records with one tag are refused,
+  below), and identical records give identical lines. They do not
+  identify an object across invocations: two compiles of one source
+  whose options differ but change nothing in the assembly (an unused
+  `-D`) have one path, tag, directory and hash. A consumer establishing
+  that its object's record is the one listed compares the records
+  themselves, its object's `.note.vcc.unit` descriptor with the image's. **A discarded unit's record certifies
+  nothing**: no theorem is about that unit in this image, and nothing of
+  it is compared with the image. A consumer of a record
+  (docs/LVCC-COMPILE.md) must check that its unit is not among them;
+* anything else is refused: some anchors in the image and others not
+  (the link kept part of the unit, which `LinkedFrom`, placing every
+  section of every object, cannot describe), a unit the image carries
+  `n > 1` identical records of with an anchor there fewer than `n` times
+  and not none (some copies, or parts of them, kept and others discarded,
+  which cannot be told apart; `copiesProblem`), or no anchor but another of
+  the unit's symbols (whether the unit was discarded cannot be told: an
+  image whose local symbols were stripped, `ld -x`, is one). A unit
+  classified as kept is still placed and compared: every copy kept with
+  its anchors repeated (`copies2`) is refused at placement, which needs
+  each anchor to name one symbol. The units
+  established as discarded are still listed before the refusal.
+
+Two distinct records with one tag (one source compiled twice, with
+other `-D`s, say) are refused before the discards are read, by both
+entry points: the classification tells units apart by their anchors'
+names, which the tag qualifies (identical records, two copies of one
+object, are counted instead). The discards are read only after every
+record that needs it has been replayed (a unit compiled in the
+driver's invocation is taken from memory): a record that cannot be
+replayed, or replays stale, refuses the link first, and nothing is
+listed (the classification needs each unit's pieces, which only its
+compilation gives; *Failures*). The listing is written, and flushed,
+before the diagnostics of the checks that follow it (a linker's own
+messages, `--print-gc-sections`, come before it).
+
+A discard is established only with a witness that the image's local
+symbols were not stripped: a unit's local anchor retained in the image
+(every C unit's `.text` anchor is local; a unit the link kept part of
+counts, though it is refused). It shows the link did not strip every
+local anchor (`-x`); a link that strips some local symbols and not
+others (`-X` drops only temporary ones, which no anchor is) is not
+told apart from one that strips none. Without one (`ld
+-x` strips every local anchor), the check cannot establish that the
+units that seem discarded were discarded, and
+the link is refused, as is one whose units all seem discarded (nothing
+would be compared with a model): by `--check-image=FILE`, and by the
+driver's own link, which then publishes nothing, with or without
+`-fvcc-require-image-check`. Such a refusal names the units on standard
+error and lists none on standard output: none is established as
+discarded. Under `-nostdlib` the driver first requires a checked
+prototyped, external, zero-parameter `int main` definition among the
+units the link carries (*The check after the
+link*), before the discards are read. An image without a symbol table is refused by
+the reader, as before. The reading assumes the symbol tables are the
+linker's own: a link that edits them unit by unit (GNU ld's
+`--retain-symbols-file` keeping one unit's anchors and not another's),
+or an earlier link of its inputs that did (an `ld -r -x` that stripped
+one recorded unit's anchors in an aggregate whose code the final link
+keeps), is outside what the check defends against (*The threat model*); whatever
+it makes the check call discarded is foreign code to the model, of which
+no theorem says anything, as for an object whose note was removed
+(*Foreign code*). Units given with `--unit` or `--c-unit` are not read
+this way: every piece of each must be placed in the image (a unit of
+declarations alone has none), and nothing is listed. Only the check from
+the image's records lists discarded units.
+The check writes no machine-readable output; the lines on standard output
+are its listing of the discarded units.
+
 **Foreign code.** An object without a record (gcc's, assembly, a
 library) is foreign, as before: its code is the environment's. Removing
 a lean-cc object's note (`objcopy --remove-section .note.vcc.unit`) makes
@@ -1405,9 +1584,18 @@ is.
   compilation, the link and any replaying `--check-image` makes those expansions
   reproducible (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example
-  with different `-D`), so their anchors would be ambiguous;
+  with different `-D`), so their anchors would be ambiguous: among every
+  replayed record, before the discards are read;
+* the link discarded part of a unit, or its discards cannot be
+  established (*Units the link discarded*);
 * the link put a unit into the output that the pre-scan did not find,
-  or included a recorded input whose record is not in the output, or a
+  or included a recorded input whose record is not in the output, or
+  inputs that carry a record more times than the output does, or its map
+  lists an input section named `.note.vcc.unit` among the discarded input
+  sections or places one in another output section (a foreign one too),
+  or the link leaves the discarded input
+  sections out of its map (`--no-print-map-discarded`; all as in *Units
+  the link discarded*), or a
   member of a name that two members of a recorded archive have, or a
   member the map names that several archives have, or no archive has,
   or one that is also an object file of that name; or loaded a shared
@@ -1415,15 +1603,21 @@ is.
   cannot find;
 * a row of the link's map cannot be read;
 * an included unit's record has options the frontend does not take;
-* the image does not match.
+* the image does not match, compared with the units the link kept.
 
 A final link of an executable with no record in its inputs and no C
 compiled in the invocation is not checked. It gets a note, and
 `-fvcc-require-image-check` refuses it before anything runs.
 `lean-cc --check-image=FILE` with no `--c-unit` (and no `--unit` or
-`--loader-only`) reads the records of `FILE` itself and checks the image
-against them (refusing units of declarations alone, which leave nothing
-to compare). Code that no record names is foreign there too.
+`--loader-only`) reads the records of `FILE` itself, replays them, and
+checks the image against the units the link kept (*Units the link
+discarded*), refusing a link whose kept units are all of declarations
+alone, which leaves nothing to compare. Code that no record names is foreign there too. The
+check reads `FILE` once and checks those bytes (its records, the image,
+and the disassembly of a private copy); its result is about that
+version of the file, so a consumer who ties it to a proof must keep
+that version, not read `FILE` again afterwards, which may have been
+replaced.
 
 **Paths in executables.** A record holds build paths (the source, its
 canonical path, the directory, the `-I` arguments), and the linked
@@ -1506,7 +1700,7 @@ then runs it (`execute`), or prints it for `-###`.
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
 | write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
-| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
+| check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
 Every host preprocessing and assembly step gets `-march=x86-64
 -mtune=generic` first, so that the predefined feature macros describe the
@@ -1604,8 +1798,12 @@ compiler detection, and each is tested:
 test runs Lake with its artifact cache off, `LAKE_ARTIFACT_CACHE=false`,
 so no artifact for the new key exists; the test's lakefile
   names a launcher of `lean-cc`, whose bytes it changes; a lakefile
-  naming `lean-cc` itself, as above, traces `lean-cc`'s); and that with the exact
-  set the build stops at the refusal of `-fvisibility=hidden`, with its reason. Skipped
+  naming `lean-cc` itself, as above, traces `lean-cc`'s); that
+  `--check-image` refuses Lake's default (lazy) link of the executable,
+  and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244); and
+  that with the exact set the build stops at the refusal of `-fvisibility=hidden`,
+  with its reason. Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson

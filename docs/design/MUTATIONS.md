@@ -847,7 +847,7 @@ violation now holds), and `callIn_internal_no_step` with the violation
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address need lie in the code, so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (the semantics before review 24) | TargetTests `wrapStub_not_loaded` | CodegenProof |
+| `tgt-loaded-extent` | X64 | `Loaded.extent`: only the executable's start address is bounded (no sum of its directives' sizes), so an image whose oversized directive wraps a later instruction onto an external's stub is loaded (restoring the wrapped-directive failure review 24 addressed; before review 24 not even the start address was bounded) | TargetTests `wrapStub_not_loaded` | CodegenProof |
 | `src-envbad-extret` | Lang | `EnvViolation`: a return with a bad access is a violation with no external call pending, so an unsolicited return from the quiescent state steps to `envWrong` (the semantics before review 24) | SemTests `unsolicited_extRet_no_step` | Bridge/Proof, ConstPropProof |
 | `src-envbad-callin` | Lang | `EnvViolation`: a call in with a bad access is a violation inside an internal call, where `Step.callIn` has no step (the semantics before review 24) | SemTests `callIn_internal_no_step` | Bridge/Proof, ConstPropProof, Progress |
 
@@ -951,7 +951,7 @@ directives run past `.text`), so the fixture is not loaded; the two
 
 | Mutation | File | Change | Killed by |
 |---|---|---|---|
-| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review) | LinkTests `fixture_loaded` |
+| `tgt-extent-codehi` | X64 | `Loaded.extent`: the whole executable must end by `codeHi` (the semantics before the review), so a linked program whose executable runs past `codeHi` is not loaded | LinkTests `fixture_loaded` |
 | `tgt-ro-noncanonical` | X64 | `Loaded.readOnly`: read-only data need only end below `2 ^ 64` | LinkTests `roHigh_not_loaded` |
 | `link-foreign-instr` | Link | `wfErrors`: a foreign piece may hold any directive, an instruction included | LinkTests `foreign_instr` |
 | `link-too-high` | Link | `wfErrors`: the image need only end below `2 ^ 64` | LinkTests `piece_too_high` |
@@ -4381,12 +4381,12 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
-| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-objects` | Target/ImageCheck | retired (issue #244, foreign RELRO): every object our units do not mention may lie under PT_GNU_RELRO; `relro-foreign-unmentioned` mutates the rule | — | — |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (only one starting strictly inside the range is still refused; one at its start passes) | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
-| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-name` | Target/ImageCheck | retired (issue #244, foreign RELRO): the `__dso_handle` exemption is subsumed | — | — |
+| `m6-relro-dso-used` | Target/ImageCheck | retired (issue #244, foreign RELRO): `relro-foreign-mentioned` mutates the mention rule for every object | — | — |
+| `m6-relro-dso-pie` | Target/ImageCheck | retired (issue #244, foreign RELRO): a non-PIE's unmentioned `__dso_handle` is exempt too | — | — |
 
 ## Milestone 6, PIC PR 4a (shared objects)
 
@@ -6246,6 +6246,31 @@ was run once and killed by its named test.
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
 
+## Issue #244: units the link discarded
+
+A `--gc-sections` link can discard a recorded unit whole
+(`ImageCheck.unitDiscarded`, `discardsOf`; docs/DRIVER.md, *Units the
+link discarded*). `tests/link-image.sh` also checks these on GNU ld's
+links and lean-cc's own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-discard-partial` | ImageCheck | unitDiscarded: a unit the link kept part of is taken as discarded whole | ImageTests `discard_partial` | not measured |
+| `img-discard-defined` | ImageCheck | unitDiscarded: a unit with no anchor in the image but one of its external names there is taken as discarded | ImageTests `discard_defined` | not measured |
+| `img-discard-dynsym` | ImageCheck | SymIndex.of: the dynamic symbol table is not read, so a name of the unit only in .dynsym is no evidence | ImageTests `discard_defined` | not measured |
+| `img-discard-binding` | ImageCheck | SymIndex.globalDef: a symbol of any binding counts as one of the unit's external names, so another file's static of that name refuses the discard | ImageTests `discard_whole` | not measured |
+| `img-discard-local` | ImageCheck | unitDiscarded: a local symbol of one of the unit's labels is no evidence that the unit was kept | ImageTests `discard_local_kept` | not measured |
+| `img-discard-no-anchor` | ImageCheck | unitDiscarded: a piece without an anchor no longer keeps its unit, so a unit whose other anchors are gone is taken as discarded | ImageTests `discard_no_anchor` | not measured |
+| `img-discard-symtab` | ImageCheck | discardsOf: an image without a symbol table is classified like one with an empty table (every unit seems discarded) | ImageTests `discards_no_symtab` | not measured |
+| `img-discard-all` | ImageCheck | discardsOf: a link whose units all seem discarded is refused only through the fallback, as unwitnessed (discardUnwitnessed), not as allDiscarded | ImageTests `discards_all` | not measured |
+| `img-discard-witness` | ImageCheck | discardsOf: a discard needs no unit's retained local anchor to witness that the local symbols were not stripped | ImageTests `discards_unwitnessed` | not measured |
+| `img-discard-listed` | ImageCheck | discardsOf: a link with a unit's classification problem (a partial discard, say) flags no discard, so the units it discarded whole are not listed | ImageTests `discards_listed_on_refusal` | not measured |
+| `img-discard-defined-only` | ImageCheck | SymIndex.globalDef: an undefined symbol of one of the unit's names counts as evidence that the unit was kept | ImageTests `discard_undefined_weak` | not measured |
+| `img-discard-undefined-anchor` | ImageCheck | SymIndex.of: an undefined symbol of an anchor's name counts as the anchor | ImageTests `discard_undefined_anchor` | not measured |
+| `img-discard-dynsym-file` | ImageCheck | discards: the file's dynamic symbol table is not passed on, so a name of the unit only in .dynsym is no evidence | ImageTests `discards_dynsym_file` | not measured |
+| `img-discard-copies` | ImageCheck | copiesProblem: a unit the image carries two identical records of, with one copy's anchors, passes as kept | ImageTests `discards_copies` | not measured |
+| `img-discard-copies-anchorless` | ImageCheck | copiesProblem: a unit carried twice with a piece that has no anchor is refused as kept in part, not left to place | ImageTests `discards_copies` | not measured |
+
 ## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -6373,3 +6398,350 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+## Issue #244: lld's `.relro_padding`
+
+The ELF reader leaves lld's zero-filled padding at the end of
+`PT_GNU_RELRO`, when nonempty (`rawSections` takes only nonempty
+allocated sections into the view), out of the
+section view only under all of
+`Elf.File.relroPadding`'s conditions (docs/TRUST.md). Eight mutants
+drop a condition or one of its separate checks: the name; the type and
+the header's `SHF_WRITE` (two rows); the symbol value check (a non-TLS
+symbol's raw `st_value` in the section's range, whatever its section),
+the symbol index check (any symbol)
+and the dynamic symbol table (three rows); and the RELRO end and that the
+segment is `PT_GNU_RELRO` (two rows). One more reads a thread-local
+symbol's offset as an address, one compares a reserved section index
+(`SHN_ABS`) with the section's, and one drops the padding from an
+executable segment.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-relro-pad-name` | Elf | File.relroPadding: a section of any name is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-nobits` | Elf | File.relroPadding: a section with file contents (not SHT_NOBITS) is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-write` | Elf | File.relroPadding: a section whose header lacks SHF_WRITE is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a matching raw st_value alone (absolute ones included) no longer keeps the section; the index check remains | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table's parsed entries are not consulted, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends (any PT_GNU_RELRO header suffices) | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-relro-type` | Elf | File.relroPadding: the end of any segment counts, not only PT_GNU_RELRO's, so the padding's own PT_LOAD ending with it suffices | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-abs-index` | Elf | File.relroPadding: a reserved section index (SHN_ABS) is compared with the section's index, so an absolute symbol keeps a padding section that extended numbering gives that number | ElfTests `relro_padding_out` | not measured |
+| `elf-relro-pad-tls` | Elf | File.relroPadding: a thread-local symbol's value, an offset in the TLS block, is read as an address, so it keeps the padding | ElfTests `relro_padding_out` | not measured |
+| `elf-relro-pad-exec` | Elf | rawSections: the padding is left out even in an executable segment, so the writable-and-executable check does not see it | ElfTests `relro_padding_kept` | not measured |
+
+## The lean-c-frontend f8a2f9da bump (#526)
+
+`ExprNode.call`'s `generated` flag (lean-c-frontend#228) moves the hunk
+text of `cc-call-entry-hole` and `s1-names-local-call`. `NodeInSlice`'s
+`fabs` arm, which now admits `double` only, moves `b2-flt-nis`. All three
+were rerun and are still killed. The new mutations cover the
+double-only premise of `Red.fltBuiltin`, the `fabs` arm of `NodeInSlice`,
+and the intake's refusals of the new nodes (#228, #230, #195) and of
+GCC's static flexible-member initialiser (#214).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `b2-flt-double` | C/Expr | Red.fltBuiltin: a fabs node at long double steps on a binary64 operand | C/SemTestsBuiltins2 `fabs_off_double_stuck` | not measured |
+| `b2-flt-nis-any` | C/Expr | NodeInSlice: fabs is in the slice at every type (fabsf undefined, not stuck) | C/SemTestsBuiltins2 `fabs_off_double_stuck` | not measured |
+| `s1-generated-call` | Frontend/Slice | Slice.ExprNode.forbidden?: a call the frontend generates for an atomic operation is in the slice | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-to-integral` | Frontend/Slice | Slice.ExprNode.forbidden?: the roundings to an integral value lose their slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-copysign` | Frontend/Slice | Slice.ExprNode.forbidden?: __builtin_copysign loses its slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-elementwise` | Frontend/Slice | Slice.ExprNode.forbidden?: the elementwise minimum and maximum lose their slice.builtin refusal | tests/lean/IntakeTests `new_nodes_forbidden` | not measured |
+| `s1-flex-init` | Frontend/Slice | Slice.checkGlobal: a static initialiser of a flexible array member with one element loses its slice.init refusal (its type keeps slice.type) | tests/lean/IntakeTests `flex_init_rejected` | not measured |
+
+## Issue #244: `.text` and `.rodata` share a rank
+
+`SecKind.rank` gives `.text` and `.rodata` one rank (ledger 86), so lld's
+layout, read-only data below the code, links; writable data still
+follows, and `.bss` after `.data`. `X64.Loaded.extent` is only the
+no-wrap bound, so such a link can be loaded (`LinkLowTests.fixture_loaded`).
+That an image's code range holds no
+read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
+`check_code_mapped_ro`) has no mutant: weakening it breaks the proof of
+`LinkCheck.check_code_unmapped` first.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `x64-extent-ceiling` | X64/Machine | Loaded.extent: the bound is 2^64, not 2^47, so an executable running a byte past the canonical lower half is loaded | TargetTests `edge_not_loaded` | not measured |
+| `x64-extent-exclusive` | X64/Machine | Loaded.extent: the bound is strict, so an executable ending exactly at 2^47 (its last byte the last of the canonical lower half) is not loaded | TargetTests `edge_loaded` | not measured |
+| `x64-extent-code-start` | X64/Machine | Loaded.extent: the executable's start address must again be at least codeLo, so a link with .rodata below .text is never loaded | LinkLowTests `fixture_loaded` | not measured |
+| `link-rank-rodata-split` | Link | SecKind.rank: .rodata ranks after .text again, so lld's .rodata below the code is out of section order | LinkTests `rodata_before_text` | not measured |
+| `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
+| `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |
+
+## Issue #244: foreign objects under `PT_GNU_RELRO`
+
+`ImageCheck.dynamicProblemsWith` refuses a candidate `PT_GNU_RELRO`
+range (a nonempty page-rounded range a header describes, read
+independently of the model's kept ranges, `Linked.relro`) that meets an
+object our units mention (or, for one of modeled size 0, starts below
+the range's end), and no longer one our units do not mention
+(docs/TRUST.md, *The dynamic loader*). This retires `m6-relro-objects`,
+`m6-relro-dso-name`, `m6-relro-dso-used` and `m6-relro-dso-pie` (the
+`__dso_handle` exemption is subsumed). Two mutants change the mention
+filter: one widens the exemption to every object, one removes the
+filter. The mention filter's removal is close to the rule before this
+PR but not the same: that rule also exempted an unmentioned 8-byte
+`__dso_handle` in an `ET_DYN` file (`f.isPie`), and refused an unmentioned object of size 0 only when
+it started in the range. Three more move a boundary by one (#550's
+fourth review): the last protected byte for each kind of extent, and
+the size-0 cutoff (a mentioned one-byte object taken as of unknown
+extent); one drops the function exclusion (#550's fifth review).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `relro-foreign-mentioned` | Target/ImageCheck | dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned foreign one may | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused under PT_GNU_RELRO (and one of size 0 below the range) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |
+| `relro-foreign-funcs` | Target/ImageCheck | dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 refuses a range above it | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-last-byte` | Target/ImageCheck | dynamicProblems: an object of positive size our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-unknown-last-byte` | Target/ImageCheck | dynamicProblems: an object of size 0 our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_unknown_extent` | not measured |
+| `relro-unknown-size-one` | Target/ImageCheck | dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at the range's start is refused | Target/ElfTests `relro_foreign_objects` | not measured |
+
+## Milestone 14: function specifications
+
+The C-level function specifications (#239; `C/CallSpec.lean`, and the
+environment-progress premise in `Sem/Progress.lean`): the invocation's
+extent (`invDepth`, `InCall`), the depth and turns of a state
+(`State.depth`, `State.IsWait`), the fields of `CallInTotal`,
+`KeepsInv.ret`, the premises of `CImplementsFrom` (`CallerStack`,
+`MInv`, `SymAddr` and each of its three clauses, `CallAdmits` and its
+`DefCovered` premise, the precondition, the invariant after the call's
+operations), and the turns and progress of `total`. `ContractOK` has
+none: a response it refuses either has no entry step (the arguments'
+shape fails, `CallInShape`, or the whole operation list has neither an
+outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
+`.envWrong` (`Step.envBad`), which has no further step, so each
+obligation is satisfied or vacuous there and dropping the premise
+changes no conclusion.
+Each mutation is killed by a test of
+`VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
+mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
+in `VerifiedCC/Proof/CallSpec/EnvClosed.lean`, a proof there) that shows the bug: a rejection (a
+wrong result, a `_Noreturn` return, a return that cannot share, a body
+stuck at a pragma (`q_stuck_rejected`), a return breaking
+an invariant, a trap, a process end, a diverging loop, an invariant the
+operations establish, another callable function at the address), a
+specification with a false precondition (`h_pre_false`), a positive
+fixture (`fn_symAddr`, `h_admits_any`, `admits_uncovered`), or, for
+`CallerStack`, the step inversion that needs it (`stepOut`). The
+premises' use in `CImplementsFrom` is tested apart from the predicates:
+`cs-cimpl-symaddr-drop` by `no_h_vacuous`, `cs-cimpl-keepsinv-drop` by
+`h_cimpl_breaks_priv`, `cs-cimpl-callerstack-drop`
+by `h_seven` (whose proof needs the stack's top frame to be no internal
+one), `cs-cimpl-admits-drop` by `p_admits_used` (`void p(int n)`, whose
+argument decodes in a well-formed memory, `MInv`, where a recorded
+comparison puts the next block at 65, so `n`'s object, of alignment 4,
+has no placement, so
+the call in is undefined at entry, `Step.callInUB`, and only the failed
+admission condition makes the statement hold). `cs-admits-decode-before`
+decodes in the memory before the call's operations: `p_admits_alloc`
+takes the same call with an environment allocation of one byte at 65,
+after which `n`'s object is the next block, which has a placement (68
+is one), so the call binds there but not before it. The target is
+judged after the operations too, in `CallAdmits` and in `SymAddr`, as
+the `callIn` steps judge it (#487): `cs-admits-target-before` by
+`rk_not_admits` (a call whose own read shares `p`'s block, after which
+`n` has no placement) and `cs-symaddr-before` by `after_reads_symAddr`
+(the same read makes `SemTestsCallInVis`' static `f` the only target).
+Each of the three asks about every outcome of the operations, not one:
+a read of a fragment of a pointer to an unrevealed block reveals it at
+either of two addresses with the same low byte. `cs-symaddr-some` is
+killed by `fu_not_symAddr` (`p`'s block at 64 or 320),
+`cs-admits-some` by `o5_not_admits` (an object at 68, where `n` must
+be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (the invariant
+holds after the reveal at 68, not at 324). `cs-symaddr-onedef-inside`
+asks the one-definition clause only of the outcomes, so that operations
+with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
+`cs-admits-none` makes
+`CallAdmits` reject every call whose arguments decode for a covered
+target; where none does, `CallAdmits` holds either way
+(`admits_no_target`). `cs-admits-uncovered` drops its `DefCovered`
+premise: `admits_uncovered` takes a call in to `void cb(enum u x)`, with
+a decoding of its argument as the predicate quantifies over it (the
+`callInUncovered` event itself decodes none), in a memory with no
+placement, so no binding exists (`uc_decodes_no_bind`). Such a call is
+the environment's violation as `EnvViolation`'s `callInUncovered` arm
+judges it: with an outcome of the whole operation list, the definition
+an uncovered target in that outcome; with a violation, an uncovered
+target in the memory before the operations.
+`KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
+mutated with the proofs that the semantics keeps the baseline invariant
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
+test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
+callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
+fixtures (below).
+`cs-minv-bounded` mutates `MInv` itself, its
+`bounded` clause, which no specification test needs on its own
+(`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
+`died_not_minv` and `cons_not_minv`; `cs-minv-bounded-live` and
+`cs-minv-cons-nocon` a dead block at `next` and the recorded comparisons,
+by `dbnd_not_minv` and `con_not_minv`, `cs-minv-bounded-next` a block above
+`next`, by `gap_not_minv`):
+`bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which depends on no
+proof that uses `MInv`: it imports the definitions and the shared
+fixtures of `VerifiedCC.C.SemTests`) takes a memory with a live block at its `next` that meets
+the other clauses. `pk_not_admits` does not kill `cs-admits-all-outcomes`
+other than by breaking its proof: with no operations, its one outcome
+makes the added premise hold, so the statement stays true; the read of
+`fuc_not_admits` reveals `p` at 64 in only some outcomes. The 57
+identifiers of the table were run together in one batch (`python3
+scripts/mutation_check.py -j 4` followed by the 57 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 57/57 killed by the named test.
+The placement exception of `safe` (`EnvPlaceStep`) is tested here at
+entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
+step by `hN_unsafe`); the nested case, a callback attempted with a
+nonempty waiting stack, is tested with the callback fixtures (#519,
+`ep_nested`, a `CallInTotal` judgment of that one attempt; its mutant
+`cs-envplace-toplevel` restricts the exception to an empty stack). So is `KeepsInv.yield`'s `InCall t` guard
+(a yield after the invocation has returned is not asked about), with
+its own fixture and mutant in #519.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
+| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and total (through its InCall antecedent; InfExec.Progress itself is intact) say nothing, and KeepsInv.yield neither (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_seven admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-envplace-wait-drop` | C/CallSpec | EnvPlaceStep: the step need not be from a waiting configuration (nor its memory the configuration's), so a computing state's step with an environment label whose operations fail for want of a placement is excused | C/SemTestsCallSpec `envPlace_needs_wait` | not measured |
+| `cs-envplace-label-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the step's own label's, so a silent turn from a waiting memory in which some response's read would fail is excused | C/SemTestsCallSpec `envPlace_needs_label` | not measured |
+| `cs-envplace-fail-drop` | C/CallSpec | EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused | C/SemTestsCallSpec `envPlace_needs_fail` | not measured |
+| `cs-envplace-ops-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the response's own | C/SemTestsCallSpec `envPlace_own_ops` | not measured |
+| `cs-envplace-outcome-drop` | C/CallSpec | EnvPlaceStep: operations with an outcome are excused where another way of taking them fails | C/SemTestsCallSpec `envPlace_needs_no_outcome` | not measured |
+| `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `q_stuck_rejected` | not measured |
+| `cs-ret-post` | C/CallSpec | CallInTotal.ret: a return need not meet post | C/SemTestsCallSpec `h_not_eight` | not measured |
+| `cs-halt-drop` | C/CallSpec | CallInTotal.halt: a process end need not meet ends | C/SemTestsCallSpec `x_halt_rejected` | not measured |
+| `cs-halt-exit-only` | C/CallSpec | CallInTotal.halt: only a process end by exit need meet ends, not an abort | C/SemTestsCallSpec `x_abort_rejected` | not measured |
+| `cs-trap-empty-only` | C/CallSpec | CallInTotal.trap: only a trap with no earlier event of the invocation need meet trap | C/SemTestsCallSpec `x_trap_rejected` | not measured |
+| `cs-trap-drop` | C/CallSpec | CallInTotal.trap: a trap need not meet trap | C/SemTestsCallSpec `t_trap_rejected` | not measured |
+| `cs-total-drop` | C/CallSpec | CallInTotal.total: a call may diverge | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-progress-never` | Sem/Progress | InfExec.Progress: no execution has environment progress, so every divergence is excused | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-iswait-all` | C/CallSpec | State.IsWait: every state is the environment's turn, so a loop of the units at a fixed depth (gLoop) is the environment's | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
+| `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
+| `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: without the depth guard, every `retOut` that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (`h_keeps_of`, the kill site, excludes it by the depth guard; `h_keeps_flag`'s second call of `h` is that scenario); an `extRet` stays outside | C/SemTestsCallSpec `h_keeps_of` | not measured |
+| `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
+| `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
+| `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |
+| `cs-symaddr-onedef` | C/CallSpec | SymAddr: one of several definitions of the symbol will do | C/SemTestsCallSpec `hh_not_symAddr` | not measured |
+| `cs-cimpl-symaddr-drop` | C/CallSpec | CImplementsFrom: every call in is taken for a call of the symbol | C/SemTestsCallSpec `no_h_vacuous` | not measured |
+| `cs-admits-none` | C/CallSpec | CallAdmits: no call whose arguments decode for a covered target is admitted, so CImplements says nothing of them | C/SemTestsCallSpec `h_admits_any` | not measured |
+| `cs-admits-uncovered` | C/CallSpec | CallAdmits: the binding is checked for an uncovered definition too, whose call in is the environment's violation or has no step | C/SemTestsCallSpec `admits_uncovered` | not measured |
+| `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
+| `cs-cimpl-pre-drop` | C/CallSpec | CImplementsFrom: the precondition is not assumed | C/SemTestsCallSpec `h_pre_false` | not measured |
+| `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
+| `cs-cimpl-keepsinv-drop` | C/CallSpec | CImplementsFrom: the call need not re-establish the invariant | C/SemTestsCallSpec `h_cimpl_breaks_priv` | not measured |
+| `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-admits-decode-before` | C/CallSpec | CallAdmits: the arguments are decoded, and the parameters bound, from the memory before the call's operations | C/SemTestsCallSpec `p_admits_alloc` | not measured |
+| `cs-admits-target-before` | C/CallSpec | CallAdmits: the target is judged before the call's operations, so a call whose own read makes its callee callable is not constrained | C/SemTestsCallSpec `rk_not_admits` | not measured |
+| `cs-symaddr-before` | C/CallSpec | SymAddr: the target and its uniqueness are judged before the call's operations, so a callback the call's own read makes callable is not a call of the symbol | C/SemTestsCallSpec `after_reads_symAddr` | not measured |
+| `cs-symaddr-some` | C/CallSpec | SymAddr: one outcome of the call's operations in which the symbol is the only target suffices | C/SemTestsCallSpec `fu_not_symAddr` | not measured |
+| `cs-symaddr-onedef-inside` | C/CallSpec | SymAddr: the one-definition clause is asked only of the operations' outcomes, so with none every symbol has every address | C/SemTestsCallSpec `hh_not_symAddr_noOutcome` | not measured |
+| `cs-symaddr-unique-before` | C/CallSpec | SymAddr: only the target is judged after the call's operations, its uniqueness before them, so a function the call's own read shares at the address too does not count | C/SemTestsCallSpec `fh_not_symAddr` | not measured |
+| `cs-symaddr-unit` | C/CallSpec | SymAddr: another unit's function with the same declaration and body counts as the symbol | C/SemTestsCallSpec `s2_not_symAddr` | not measured |
+| `cs-symaddr-decl` | C/CallSpec | SymAddr: another function of the unit with the same body counts as the symbol | C/SemTestsCallSpec `h2_not_symAddr` | not measured |
+| `cs-admits-some` | C/CallSpec | CallAdmits: one outcome of the call's operations whose decodings bind suffices | C/SemTestsCallSpec `o5_not_admits` | not measured |
+| `cs-admits-all-outcomes` | C/CallSpec | CallAdmits: only a target callable in every outcome of the call's operations is constrained, so one the read reveals at the address in only some outcomes need not bind | C/SemTestsCallSpec `fuc_not_admits` | not measured |
+| `cs-admits-any-target` | C/CallSpec | CallAdmits: where a covered target's arguments decode, some target at the address binding them suffices, though another target's binding fails (Step.callInUB) | C/SemTestsCallSpec `pk_not_admits` | not measured |
+| `cs-admits-same-mem` | C/CallSpec | CallAdmits: only decodings that leave the memory unchanged are asked to bind, so a null object-pointer argument (which bumps the ambiguity counter) is not | C/SemTestsCallSpec `pv_not_admits` | not measured |
+| `cs-admits-first-param` | C/CallSpec | CallAdmits: only the first parameter need bind | C/SemTestsCallSpec `q2_not_admits` | not measured |
+| `cs-cimpl-inv-some` | C/CallSpec | CImplementsFrom: one outcome of the call's operations satisfying the invariant suffices | C/SemTestsCallSpec `o_inv_used` | not measured |
+| `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-minv-bounded` | C/MInv | MInv: blocks need not be below `next`, so a memory whose next allocation would overwrite a live block is well formed | C/SemTestsMInv `bnd_not_minv` | not measured |
+| `cs-minv-died` | C/MInv | MInv: a live block may have a recorded death, so two live shared bytes may share an address | C/SemTestsMInv `died_not_minv` | not measured |
+| `cs-minv-consistent` | C/MInv | MInv: no consistent placement is needed, so two live blocks may be recorded at one address | C/SemTestsMInv `cons_not_minv` | not measured |
+| `cs-minv-bounded-live` | C/MInv | MInv: only live blocks need be below next, so a dead block at next, whose identifier the next allocation would reuse, is allowed | C/SemTestsMInv `dbnd_not_minv` | not measured |
+| `cs-minv-bounded-next` | C/MInv | MInv: only the slot next need be empty, so a block above next, whose identifier a later allocation would reuse, is allowed | C/SemTestsMInv `gap_not_minv` | not measured |
+| `cs-minv-cons-nocon` | C/MInv | MInv: the placement need not agree with the recorded comparisons | C/SemTestsMInv `con_not_minv` | not measured |
+| `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
+
+The proofs that the semantics keeps `Mem.EnvClosed`
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add five mutants: three
+name general proofs there, and `cs-keepsinv-yield` and `cs-startup-nook`
+name the fixtures `y_breaks_priv` and `startup_needs_ok` (`int x; int *p
+= &x + 2;`, whose startup establishes `False` only through the startup
+checks) of `SemTestsCallSpec`, which does not import the proofs,
+so a mutant that breaks a proof still reaches it. All the identifiers
+of both tables were run together (`python3 scripts/mutation_check.py
+-j 4` followed by the identifiers, with `LAKE_ARTIFACT_CACHE=false`),
+each killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-yields-asm` | C/CallSpec | Yields: an asm event with asmMemory = false (an empty basic asm, an extended asm without a memory clobber) is classified as yielding | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
+| `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
+| `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
+| `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
+| `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |
+
+### Callbacks, environment turns and observing specifications
+
+The callback fixtures (#239, 2a″) add 21 mutants. Their tests are in
+two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
+mutants break `h_total` or `g_diverges` there first, which
+`mutation_check.py` would count as `ELSEWHERE`, and the layout lets
+every named test be reached. Its tests are:
+
+* a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
+  block's contract admits a callback of `q`, which returns 8; of the block's labelled
+  responses the environment allows only those and an `exit` before the
+  callback), called after an earlier call and with an output operation:
+  `pq_nested` proves its `CallInTotal` for a specification whose `post`
+  holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
+  of the block's `exit` and traps with that entry (trace before the
+  call, operations, memory) and the invocation's trace; the block may
+  idle for ever (`Step.asmIdle`), which the progress premise of `total`
+  excuses;
+* an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
+  (`pq_keeps`), while in a later top-level call of `p` the environment
+  writes the byte with the call's entry and `p` then yields
+  (`pq_later_breaks`): a yield of a later invocation does not count;
+* undefined behaviour at entry (an unplaceable parameter) and inside the
+  callback (a `_Noreturn` `q`);
+* the environment's placement failure during an external call
+  (`ep_nested`): `p` is called back while a call of `g` is pending, with
+  a read of a shared byte holding a fragment of a pointer to an object
+  that can get no address (the placed blocks fill every eligible address,
+  `[1, 2 ^ 47)`);
+  the call in is `Step.envPlaceUB` from a waiting state whose stack is
+  not the top level's, which `safe` excuses (`EnvPlaceStep`);
+* executions with environment turns, against `Progress`: a loop of fresh
+  blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
+  one block idling for ever, one calling back for ever, a callback
+  looping in the units, and one waiting for ever in a deeper block
+  (`p_cb_excused`, a test no mutant names).
+
+`VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
+which none of its mutants breaks. It checks the entry's trace,
+operations and memory, the memory after the return and the trace that
+`post` receives. The 21 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 21
+identifiers, with `LAKE_ARTIFACT_CACHE=false`): 21/21 killed by the
+named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-nested` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
+| `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-log` | C/CallSpec | CallInTotal.halt: ends receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-ops` | C/CallSpec | CallInTotal.halt: ends receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-envplace-toplevel` | C/CallSpec | EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call | C/SemTestsCallSpecCb `ep_nested` | not measured |
+| `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
+| `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
