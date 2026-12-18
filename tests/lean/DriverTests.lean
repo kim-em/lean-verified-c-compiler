@@ -3157,6 +3157,15 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
   | _ => false)
+-- The writer refuses a unit document other than the unit's canonical
+-- encoding (here another unit's).
+def recOtherDoc : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int g(void) { return 1; }").toOption
+  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked q).toOption
+  return { s with unitDocument := d }
+#guard (match recOtherDoc.map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit document is not the unit's canonical encoding" | _ => false)
 -- `.nonPic` at level 0 is written too.
 #guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with
   | some (.ok r) => (do

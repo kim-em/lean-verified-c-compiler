@@ -135,8 +135,9 @@ def manifestHid : Pinned.Manifest :=
              .identity "usr/h.h" "sys/h.h",
              .identity "src/../sys/h.h" "sys/h.h"] == #["sys/h.h"]
 -- `#include_next` and `#import` are inclusions: an `#include_next` from
--- after `usr` (entry 3) finds the header through the later system entry
--- `inc`.
+-- after `sys` (start 3, the entry `usr`) that finds the header through
+-- the later system entry `inc` is system, and one that finds it through
+-- `usr` is user.
 #guard sys #[.query (.find "#import" "h.h" false none 0 (some "sys/h.h"))] == #["sys/h.h"]
 #guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "inc/h.h"))] == #["inc/h.h"]
 #guard sys #[.query (.find "#include_next" "h.h" false none 3 (some "usr/h.h"))] == #[]
@@ -185,7 +186,7 @@ def chain (n : Nat) : Json := .obj #[("types", .arr <| #[.obj #[("kind", .str "i
 #guard ((Frozen.typeTreeSizes (chain (Frozen.maxTypeTree + 1))).toOption.map (·.extract (Frozen.maxTypeTree - 1) (Frozen.maxTypeTree + 2))) ==
   some #[Frozen.maxTypeTree, Frozen.maxTypeTree + 1, Frozen.maxTypeTree + 1]
 -- A program with a type over the bound is refused by the round trip
--- (function types of function types: 3^9 nodes as a tree).
+-- (function types of function types: T9 has 6 * 3^9 - 1 nodes as a tree).
 #guard match LeanCFrontend.elaborate {} ("typedef int (*T0)(int, int);\n" ++
     String.join ((List.range 9).map fun i => s!"typedef T{i} (*T{i+1})(T{i}, T{i});\n") ++ "T9 v;\n") "src/m.c" with
   | .ok e => match Frozen.roundTrip "p" e.program with
@@ -241,6 +242,42 @@ def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
 #guard match LeanCFrontend.elaborate {} sysSrc "src/m.c" with
   | .ok e => match compileProgram' { e.program with functions := e.program.functions.filter (·.name == "g") ++ e.program.functions } with
     | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
+    | .ok _ => false
+  | .error _ => false
+-- The checker runs after the pruning too: a unit it rejects once an
+-- unused system-header object is pruned (a `_Bool` initialised from its
+-- address, which the flattened initializer does not show as a reference)
+-- is refused by the second diagnostic.
+#guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
+  | .error e => (e.splitOn "without its unused system-header definitions").length == 2
+  | .ok _ => false
+-- A manifest built in memory whose text does not read back as itself (the
+-- profile's list out of order) is refused before any record could embed
+-- it.
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let m := { plainManifest with profile := { rejected := #[.atomics, .vla] } }
+    let i : Frozen.Input := { program := e.program, manifest := m, package := "p",
+                              record := { manifest := m.digest, main := "src/m.c", events := #[] } }
+    match Frozen.compile i { pie := 2 } with
+    | .error e => (e.splitOn "does not read back from its canonical text").length == 2
+    | .ok _ => false
+  | .error _ => false
+-- The round trip accepts a type of exactly `maxTypeTree` nodes (a pointer
+-- to a function returning int and taking 63 copies of a 64-node type and
+-- 61 ints: 2 + 1 + 63 * 64 + 61), and refuses one more.
+def boundSrc (extra : Nat) : String :=
+  let ints (n : Nat) := ", ".intercalate (List.replicate n "int")
+  let as := ", ".intercalate (List.replicate 63 "A")
+  let a := ints 61
+  let b := ints (61 + extra)
+  s!"typedef int (*A)({a});\ntypedef int (*B)({as}, {b});\nB v;\n"
+#guard match LeanCFrontend.elaborate {} (boundSrc 0) "src/m.c" with
+  | .ok e => (Frozen.roundTrip "p" e.program).toOption.isSome
+  | .error _ => false
+#guard match LeanCFrontend.elaborate {} (boundSrc 1) "src/m.c" with
+  | .ok e => match Frozen.roundTrip "p" e.program with
+    | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
     | .ok _ => false
   | .error _ => false
 -- A manifest target with the supported name but other facts is refused.

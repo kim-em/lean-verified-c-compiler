@@ -33,14 +33,16 @@ of the manifest and the record alone, so it replays exactly
 * the role of an included file is that of the search entry it was found
   through: system for a root with `system`, user otherwise;
 * a file found beside its includer (a quoted include, in the includer's
-  directory) is system only if none of the included files of that
-  directory, itself included, may be user (the record does not name the
-  includer), and a chain of such hits reaches it from a file found
-  through a system entry. The files that may be user are a least fixed
-  point: those with a user role, and those found beside one. So quoted
-  siblings of a system header that include one another, and a header
-  that includes itself inside its include guard, are system; a beside
-  hit no system entry leads to is not;
+  directory) is system only if its includer is, and the record names the
+  hit, not the includer: any included file of that directory, the hit
+  itself included, may be it. The files that may be user are a least
+  fixed point, seeded with the files with a user role and the beside
+  hits of a directory with no included file, and closed under being
+  found beside one; of the rest, the system files are those a chain of
+  beside hits reaches from a file found through a system entry. So
+  quoted siblings of a system header that include one another, and a
+  header that includes itself inside its include guard, are system; a
+  beside hit no system entry leads to is not;
 * the primary file (`Record.main`) is user;
 * a path the record names with conflicting roles, or whose role it does
   not show (a `#line` name, a file found by no recorded search), is user;
@@ -56,9 +58,11 @@ of each prunable entry, so an entry at a user file's location is never
 pruned, and where the classification cannot tell, the definition is
 kept and the intake only prunes less. (`Slice.prune` reads an entry's
 representative location, `loc.file`; the frontend keeps the others in
-`declLocs`: an internal object declared in a system header and again in
-a user file is one entry whose `loc` is the header's; a symbol's other C
-names go with its entry.)
+`declLocs`: an internal object tentatively defined in a system header
+and again in a user file, `static int x;` in both, is one entry whose
+`loc` is the header's, while one the user file defines with an
+initializer, `static int x = 1;`, has the user file's (C17 6.9.2p1-2); a
+symbol's other C names go with its entry.)
 -/
 
 namespace Driver.FrozenIntake

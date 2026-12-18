@@ -336,8 +336,9 @@ lean-cc --compile-frozen --ast=AST.json --pinned-record=RECORD.json --manifest=M
 
 with the PIE level `-fPIE`, `-fpie` or `-fno-pie` (or its spellings
 `-fno-PIE`, `-fno-pic`, `-fno-PIC`; one is required, the last given
-wins), and optionally `-O…`, `-f[no-]function-sections`,
-`-f[no-]data-sections` (provenance, as for `-c`) and
+wins), and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og`,
+`-f[no-]function-sections`, `-f[no-]data-sections` (provenance, as for
+`-c`) and
 `-fvisibility=default` (docs/DRIVER.md, *Frozen units*, has the full
 list);
 
@@ -408,17 +409,22 @@ existence queries, `#embed`, `__has_embed`, `__has_include`,
 header's inclusion role). Both rules below range over the included
 files only. An included file is a system file when:
 
-- every inclusion of it found it through a search entry of a root with
-  `system`, or beside its includer (a quoted include in the includer's
-  directory) where none of the included files of that directory, itself
-  included, may be a user file (the record does not name the includer),
-  and a chain of such hits reaches it from a file found through a system
-  entry. The files that may be user files are the least fixed point of:
-  a file with an inclusion this rule does not make system, and a file
-  found beside one. So every chain of inclusions that reaches a system
-  file starts at a system entry, and quoted siblings of a system header
-  that include one another, or a header that includes itself inside its
-  include guard, are system files;
+- every inclusion of it is a system one: found through a search entry
+  of a root with `system` (whatever file included it), or beside its
+  includer (a quoted include in the includer's directory) with a system
+  includer. The record names each hit but not its includer, so the
+  includer of a beside hit in a directory may be any included file of
+  that directory, the hit itself included. The files that may be user
+  files are the least fixed point seeded with each file that has an
+  inclusion through a user root's entry, as the primary file, through no
+  search entry the record's search can place, or beside an includer in a
+  directory with no included file, and closed under: a file found beside
+  a file that may be a user file. Of the rest, a file is a system file
+  when a chain of beside hits reaches it from a file with an inclusion
+  through a system entry (that file included). So quoted siblings of a
+  system header that include one another, and a header that includes
+  itself inside its include guard, are system files, and a beside hit no
+  system entry leads to is not;
 - and no included file with its canonical identity (the record's
   `identity` observations) is a user file, the primary file
   included, and its bytes are not the primary
@@ -431,8 +437,10 @@ root's entry, the primary file, a file with conflicting roles, a found
 path no search entry and no includer's directory gives, and a name no
 search found (a `#line` name). **Where the classification cannot tell,
 the definition is kept**: `Slice.prune` decides by the location of each
-prunable entry of the AST (an unused internal function or object,
-`Slice.funPrunable`, `globalPrunable`), so a user file's location is never
+prunable entry of the AST (a definition without external linkage and
+without symbol attributes, an internal function or object or a
+block-scope `static` object, `Slice.funPrunable`, `globalPrunable`,
+removed when no kept entry reaches it), so a user file's location is never
 pruned, and the uncertain cases only prune less, never more.
 `Slice.prune` reads one location of an entry, its representative
 `loc.file` (the frontend keeps the others in `declLocs`): an object with
@@ -458,8 +466,10 @@ as above; then:
 5. `ast.document` is checked as above, and its frozen intake (the
    classification from `intakeInputs`, then the checks of *The intake*)
    gives exactly `unit.document`;
-6. the unit tag's `root` and `path` are the primary file's, its
-   `namespace` is a package name with the manifest's digest, and `tag`
+6. the unit tag's `root` and `path` are the primary file's (a
+   normalized path without a NUL byte), its `namespace` is a package
+   name (nonempty, without `@` or a NUL byte) with the manifest's
+   digest, and `tag`
    is `Frozen.tagOf` of the three; `config.codegen.pie` is a PIE level
    (as in check 6 above) and `visibility` is `"default"`; and compiling
    the unit as above prints assembly whose digest is `object.asmSha256`;

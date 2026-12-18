@@ -556,10 +556,23 @@ def frozenMain (args : List String) : IO UInt32 := do
       if r.exitCode != 0 then
         die s!"lean-cc: --compile-frozen: the host assembler failed: {r.stderr.trimAscii}"
       let bytes ← IO.FS.readBinFile o
+      -- The object the checker takes (`AstRecord.checkWith`): an ELF64
+      -- x86-64 relocatable object, carrying exactly the unit's record.
+      unless AstRecord.isRelocatable bytes && UnitRecord.elfForTarget bytes do
+        die "lean-cc: --compile-frozen: the host assembler did not make an ELF64 x86-64 relocatable object (is gcc a compiler for x86_64-linux?)"
       unless (UnitRecord.notesOfElf bytes).toOption == some [desc] do
         die "lean-cc: --compile-frozen: the assembled object does not carry exactly the unit's record"
       if let some e ← astRecordDestRefusal? a.output false then die e
       CUnit.writeFileChecked a.output bytes
+      -- The record is published only for an object that reached the
+      -- disk complete: synchronised (`sync FILE`, coreutils fsync, so that
+      -- a write error the close would report is reported) and read back
+      -- exactly, as `publishAstRecord` does for the record.
+      let sy ← IO.Process.output { cmd := "sync", args := #["--", a.output] }
+      if sy.exitCode != 0 then
+        die s!"lean-cc: --compile-frozen: {a.output}: the object could not be synchronised ({sy.stderr.trimAscii}); no record is written"
+      unless (← IO.FS.readBinFile a.output) == bytes do
+        die s!"lean-cc: --compile-frozen: {a.output}: the object does not read back as written; no record is written"
       let exe ← AstRecord.executableSha256
       publishAstRecord a.astRecord (AstRecord.frozenEncode
         { version := versionString, executableSha256 := exe, out, object := bytes })

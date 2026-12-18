@@ -421,7 +421,7 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   let (root', path') ← Frozen.rootAndPath m r.main
   ensure (root == root' && path == path') "the record's unit tag names another root or path than its primary file"
   let pkg := (ns.dropEnd (digest.length + 1)).toString
-  ensure (ns == Frozen.namespaceOf pkg digest && !pkg.isEmpty && !pkg.contains '@')
+  ensure (ns == Frozen.namespaceOf pkg digest && Frozen.packageOk pkg)
     "the record's unit tag's namespace is not a package name with its manifest's digest"
   ensure (tag == Frozen.tagOf ns root path)
     "the record's unit tag is not the one lean-cc derives from its namespace, root and path"

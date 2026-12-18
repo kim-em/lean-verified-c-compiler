@@ -206,6 +206,23 @@ exec 3<&-
 [ "$ul" -ne 0 ] && has "names one of the inputs" < r10.log && cmp -s ul.o fa.ast.json \
   && pass "refuse: an output that is a hard link of an input given by the descriptor of an unlinked file, which is kept" \
   || fail "refuse: unlinked descriptor input: $(tail -1 r10.log)"
+# ... the same through /dev/fd/3, and through standard input redirected
+# from that open file.
+for how in fd stdin; do
+  cp fa.ast.json u2.ast.json; ln -f u2.ast.json u2.o
+  exec 3< u2.ast.json; rm -f u2.ast.json
+  if [ $how = fd ]; then
+    "$cc" --compile-frozen --ast=/dev/fd/3 --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+      -o u2.o -fvcc-ast-record=u2.rec -fPIE > r12.log 2>&1; u2=$?
+  else
+    "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+      -o u2.o -fvcc-ast-record=u2.rec -fPIE 0<&3 > r12.log 2>&1; u2=$?
+  fi
+  exec 3<&-
+  [ "$u2" -ne 0 ] && has "names one of the inputs" < r12.log && cmp -s u2.o fa.ast.json \
+    && pass "refuse: an unlinked input given as $how, aliasing the output, which is kept" \
+    || fail "refuse: unlinked input as $how: $(tail -1 r12.log)"
+done
 # ... also in a PID namespace of its own whose /proc is the outer one
 # (this process's PID there is not getPID's), where unshare can make one.
 if timeout 10 unshare -Urpf true 2>/dev/null; then
@@ -274,6 +291,14 @@ gate 'r["config"]["unitTag"]["namespace"]="@"+r["frozen"]["manifest"]' g7.json "
 gate 'r["config"]["unitTag"]["namespace"]="pkg@"+"0"*64' g8.json "not a package name with its manifest's digest" "a namespace with another digest"
 gate 'r["config"]["unitTag"]["root"]="lib"' g9.json "names another root or path" "another unit tag root"
 gate 'r["config"]["unitTag"]["path"]="x.c"' g10.json "names another root or path" "another unit tag path"
+# NUL bytes in the tag's inputs are refused by check 6's own diagnostic.
+gate 'r["config"]["unitTag"]["namespace"]="pkg\x00@"+r["frozen"]["manifest"]' g11.json "not a package name with its manifest's digest" "a namespace whose package name has a NUL byte"
+gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"main\":\"src/m.c\"","\"main\":\"src/m\\u0000.c\""); r["frozen"]["main"]="src/m\x00.c"' g12.json "NUL byte" "a primary file name with a NUL byte"
+# The informational settings come after the assembly and the note: with
+# one missing, another assembly digest, or another PIE level, is what is
+# reported.
+gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g13.json "compiles to other assembly" "a missing optLevel with another assembly digest (the assembly's diagnostic)"
+gate 'del r["config"]["codegen"]["optLevel"]; r["config"]["codegen"]["pie"]=1' g14.json "names another tag, assembly, PIE level" "a missing optLevel with another PIE level (the note's diagnostic)"
 # Producer-specific intake inputs come before the AST (check 4, then 5).
 tamper 'r["intakeInputs"]["record"]="x"; del r["ast"]' t6.json
 "$cc" --check-ast-record=t6.json a.o > t6.log 2>&1 && fail "check: two faults accepted" \

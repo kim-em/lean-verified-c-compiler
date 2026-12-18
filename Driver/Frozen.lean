@@ -173,7 +173,24 @@ def rootAndPath (m : Pinned.Manifest) (main : String) : Except String (String ×
   let parts := path.splitOn "/"
   unless !path.isEmpty && parts.all (fun c => !c.isEmpty && c != "." && c != "..") do
     throw s!"the record's primary file '{main}' is not a normalized path in the source root '{m.source}' (as the pinned frontend names it)"
+  if (m.source ++ path).contains '\x00' then throw "the primary file's name has a NUL byte"
   return (m.source, path)
+
+/-- Is `pkg` a package name a namespace can carry: nonempty, without `@`
+(the namespace's separator) or a NUL byte (the tag hash's)? The compile
+and the check of its record both require it. -/
+def packageOk (pkg : String) : Bool :=
+  !pkg.isEmpty && !pkg.contains '\x00' && !pkg.contains '@'
+
+/-- Do the manifest `m` and the record `r` read back from their texts as
+themselves (`Manifest.toJson.render`, `Record.render`), so that the record
+of the compile embeds texts its check takes as canonical? (A manifest
+built in memory with its profile's lists out of order does not.) -/
+def canonicalInputs (m : Pinned.Manifest) (r : Pinned.Record) : Bool :=
+  let mt := FrozenIntake.manifestText m
+  let rt := r.render
+  (Pinned.Manifest.parse mt).toOption.map FrozenIntake.manifestText == some mt &&
+    (Pinned.Record.parse rt).toOption.map (·.render) == some rt
 
 /-- **Compile a frozen unit** with the settings `s` (the module
 docstring), or say why it cannot be. -/
@@ -184,11 +201,12 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let digest := m.digest
   unless i.record.manifest == digest do
     throw s!"the pinned record names the manifest {i.record.manifest}, not this one ({digest})"
+  unless canonicalInputs m i.record do
+    throw "the manifest or the pinned record does not read back from its canonical text as itself (a profile list out of order, say)"
   let pkg := i.package
-  if pkg.isEmpty || pkg.contains '\x00' || pkg.contains '@' then
+  unless packageOk pkg do
     throw s!"the package name '{pkg}' must be nonempty, without '@' or a NUL byte"
   let (root, path) ← rootAndPath m i.record.main
-  if (root ++ path).contains '\x00' then throw "the primary file's name has a NUL byte"
   let ns := namespaceOf pkg digest
   let what := s!"{i.record.main} (frozen)"
   let astDocument ← roundTrip s!"{what}: the program" i.program
