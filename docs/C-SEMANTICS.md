@@ -10381,7 +10381,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
-| [Not yet kept out](#the-decision-72-refusals) (byte, member and union views through converted pointers) | 6.7.2.1p16, 6.2.6.1p4–5, 6.5p7, 7.24.2.1p2 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
+| [Not yet kept out](#the-decision-72-refusals) (byte, member and union views through converted pointers) | 6.3.2.3p5–6 (TS 6010), 6.5.8p5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
@@ -10995,38 +10995,53 @@ profile refusal):
   access written inline through the conversion is refused (`slice.pun`:
   `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`; a direct `(int *)&g`
   of a union is `slice.conv`), and so is a `__builtin_memcpy` operand
-  that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The forms
-  left in:
-  - with `int *p = (int *)(void *)&g; unsigned *q = (unsigned *)(void
-    *)&g;` for a union `g`, the pointers designate its members (C17
-    6.7.2.1p16) with no member selector, so `(*p = 1) + (*q = 2)` meets
-    `Touch.Same`'s one-object reading: the possible spurious undefined
-    behaviour of *Union members of the same size at the same offset*,
-    by a route `slice.union-unseq` and `slice.union-addr` do not see;
-  - a character-pointer view of pointer storage obtained by any
-    conversion, direct or through `void *`: with `unsigned char *v =
-    (unsigned char *)&p;`, a store `v[7] = v[7]`, or a
-    `__builtin_memcpy` through `v` or through `id((char *)&p)` for a
-    function returning its argument, replaces a pointer's fragment with
-    an integer byte, so a later `*p` has an address-only pointer
-    (`Decode.ptrInts`) and is undefined, where C17 defines the copy and
-    the load (6.2.6.1p4–5, 6.5p7, 7.24.2.1p2);
-  - with `int **slot = (int **)(void *)&u;` for a union holding a
-    pointer, `*slot` is no member access, so it gets past
-    `slice.ptr-bytes`, and two loads of the pointer member decode its
-    integer bytes afresh (`*slot < *slot` has no `Mem.SameObj` rule,
-    6.5.8p5).
+  that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The form
+  left in: with `int **slot = (int **)(void *)&u;` for a union holding
+  a pointer, `*slot` is no member access, so it gets past
+  `slice.ptr-bytes`, and where the pointer member holds integer bytes
+  (written through an integer member, say) at the boundary of two
+  adjacent exposed objects, each load decodes them as a fresh
+  ambiguous pointer (`Mem.Decode.ptrInts`; `ptrInts_amb_fresh` in
+  VerifiedCC/C/SemTestsPtrBytes.lean), and `*slot < *slot` has no
+  `Mem.SameObj` rule (`sameObj_distinct_amb_none`), where TS 6010's
+  user disambiguation resolves both alike (6.5.8p5). So is the same
+  pair of loads of a pointer one of whose fragments a character store
+  through a converted pointer replaced: after `v[7] = v[7]` with
+  `unsigned char *v = (unsigned char *)&p`, `p <= p` at such a
+  boundary. *Less defined
+  than TS 6010's user disambiguation (C17 6.3.2.3p5–6 leaves the
+  mapping implementation-defined): not yet kept out* (#440; the fix is
+  a `Mem.SameObj` rule for two ambiguities with the same candidates).
 
-  Keeping the `void *` forms out would mean refusing `void *` to `T *`
-  conversions of loaded pointers, such as `int *p = malloc(n)`. Keeping
-  the direct character views out would mean refusing the visible
-  conversion, and so the defined read-only uses that the semantics
-  handles, such as hashing or printing a pointer's bytes. Following a
-  call's arguments would not see a callee that converts itself. The
-  memcpy pointer-variable case (`t = &s.tag`) is the same kind. *Less defined than C17
-  (6.7.2.1p16, 6.2.6.1p4–5, 6.5p7, 7.24.2.1p2): not yet kept out*
-  (#440 records the candidate fixes, visible-form refusals as a
-  stopgap and the semantic fix).
+  Two forms this entry listed before are not less defined than C17:
+  - with `int *p = (int *)(void *)&g; unsigned *q = (unsigned *)(void
+    *)&g;` for a union `g`, `(*p = 1) + (*q = 2)` is two unsequenced
+    side effects on one scalar object: both lvalues designate the same
+    storage, and 6.5p7 lets either type access it, so it is undefined
+    in C17 (6.5p2) as here (`Touch.Same`). Admitting the union guards'
+    forms through a converted base is issue #455;
+  - a character-pointer view of pointer storage obtained by any
+    conversion, `unsigned char *v = (unsigned char *)&p;`. A copy of
+    the pointer's bytes through it keeps `*p` defined: `v[7] = v[7]`
+    reads the fragment, which exposes the pointer's object (TS 6010: a
+    non-pointer read of a pointer's representation), so the reload of
+    the bytes, no longer one pointer's fragments in order, is the
+    integer-to-pointer conversion of their value and finds it
+    (`Mem.Decode.ptrInts`; `char_read_exposes`, `char_store`,
+    `charcopy_keeps_access`). A store of a byte that was not read from
+    the fragment, `v[7] = 0` (the same value), or a `__builtin_memcpy`
+    of integer bytes through `v` or through `id((char *)&p)` for a
+    function returning its argument, leaves a later `*p` with empty
+    provenance unless the object was exposed otherwise
+    (`charwrite_no_access`, `addr_no_access`). DR 260's committee
+    response lets an implementation track the origin of a pointer, so
+    that two bitwise identical pointers need not be the same value, and
+    TS 6010 (PNVI-ae-udi), the baseline restriction 3 takes, gives
+    such a pointer no provenance. *Not less defined than C17 (DR 260 /
+    TS 6010 baseline).*
+
+  Keeping the `void *` form out would mean refusing `void *` to `T *`
+  conversions of loaded pointers, such as `int *p = malloc(n)`.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,

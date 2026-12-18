@@ -5941,3 +5941,18 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## Issue #440: a pointer's bytes rewritten through a character view
+
+`C/SemTestsPtrBytes.lean` pins what the memory model does with
+`unsigned char *v = (unsigned char *)&p`: `v[7] = v[7]` exposes `x` and
+keeps `*p` defined, `v[7] = 0` with no read does not (the DR260 / TS 6010
+baseline), and two decodes of a pointer's integer bytes are distinct
+ambiguities that `Mem.SameObj` does not relate.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c440-char-read-exposes` | C/Mem | Decode.int: a character read of a pointer's fragment reveals its object without exposing it, so v[7] = v[7] loses *p | C/SemTestsPtrBytes `char_read_exposes` | not measured |
+| `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read keeps *p | C/SemTestsPtrBytes `charwrite_no_access` | not measured |
+| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb_none` | not measured |
+| `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so two decodes share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |

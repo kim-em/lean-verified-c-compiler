@@ -17161,5 +17161,34 @@ MUTATIONS += [
          test=(C_TESTS_QC, "implicit_align_no_step")),
 ]
 
+# --- Issue #440: a pointer's bytes rewritten through a character view.
+C_TESTS_PB = "VerifiedCC/C/SemTestsPtrBytes.lean"
+MUTATIONS += [
+    dict(id="c440-char-read-exposes",
+         what="Decode.int: a character read of a pointer's fragment reveals its object without exposing it, so v[7] = v[7] loses *p",
+         file=C_MEM,
+         hunks=[("  | int {n s bs m' ints} : ExposeFrags m bs m' → intBytes m' bs = some ints →",
+                 "  | int {n s bs m' ints} : RevealFrags m bs m' → intBytes m' bs = some ints →")],
+         test=(C_TESTS_PB, "char_read_exposes")),
+    dict(id="c440-cand-unexposed",
+         what="Cand: an unexposed object is a candidate, so v[7] = 0 with no read keeps *p",
+         file=C_MEM,
+         hunks=[("blk.isObject ∧ blk.exposed ∧ blk.addr = some a ∧ a ≤ v ∧",
+                 "blk.isObject ∧ blk.addr = some a ∧ a ≤ v ∧")],
+         test=(C_TESTS_PB, "charwrite_no_access")),
+    dict(id="c440-amb-same-any",
+         what="SameObj.ambSame: two distinct ambiguities with the same candidates are in one object",
+         file=C_MEM,
+         hunks=[("  | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0",
+                 "  | ambSame {b₁ b₂ i j} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
+         test=(C_TESTS_PB, "sameObj_distinct_amb_none")),
+    dict(id="c440-ptrints-no-bump",
+         what="Decode.ptrInts: the ambiguity counter does not move, so two decodes share an ambiguity",
+         file=C_MEM,
+         hunks=[("      IntToPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .ptr bs m'.bumpAmb (.ptr p)",
+                 "      IntToPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .ptr bs m' (.ptr p)")],
+         test=(C_TESTS_PB, "ptrInts_amb_fresh")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
