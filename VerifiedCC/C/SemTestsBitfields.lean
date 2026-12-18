@@ -1292,11 +1292,120 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
   · intro h
     cases h with
     | initZeroBF => exact ⟨_, rfl⟩
+    | initZeroBFUB hbf _ _ hn =>
+      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+      exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim
     | initZero hsub => rw [ha] at hsub; cases hsub
     | initZeroVol hsub => rw [ha] at hsub; cases hsub
+    | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
     | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
+/-! ### A zero step with no address left (`Step.initZeroBFUB`, issue #309) -/
+
+/-- A `struct S1` object whose byte 0 is a fragment of a pointer to block 2. -/
+def blkFr : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0 }
+
+/-- A revealed block filling `[1, 2 ^ 47)`. -/
+def fillBlk : Block :=
+  { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
+    exposed := true, born := 0, died := none, volatile := [] }
+
+/-- A live one-byte object, not revealed. -/
+def tgtBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, volatile := [] }
+
+def memFr : Mem :=
+  { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- In `memFr`, block 2 cannot be revealed (the reveal cause of
+`bf_zero_place_ub` and `SemTestsCompLitBF.lit_bf_zero_place_ub`). -/
+theorem memFr_no_reveal : ¬ ∃ m₁ base, memFr.Reveal 2 m₁ base := by
+  rintro ⟨m₁, base, hr⟩
+  cases hr with
+  | known hb _ ha => simp [memFr, tgtBlk] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [memFr] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have := hd 1 fillBlk 1 (by decide) rfl rfl trivial
+    simp [fillBlk, tgtBlk, Mem.addrBound] at h1 this
+    omega
+
+/-- The zero of `a` cannot be written (see `Mem.BFWrite` and
+`memFr_no_reveal`). -/
+theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | mk hb hx _ _ =>
+    simp only [memFr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    have hk : bfKept bfA 0 (Mem.bfBytes blkFr bfA 0) = [.frag (.blk 2 0) 0] := by rfl
+    rw [hk] at hx
+    cases hx with
+    | fragLive _ hp _ =>
+      simp only [Mem.norm] at hp
+      cases hp with
+      | blk _ _ he =>
+        cases he with
+        | mk hr _ => exact memFr_no_reveal ⟨_, _, hr⟩
+    | fragDead hnl => exact hnl ⟨tgtBlk, rfl, rfl⟩
+    | other h => exact h _ _ rfl
+
+/-- `FragsInBlock` of the kept byte. -/
+theorem memFr_frags : ∀ blk, memFr.blocks 0 = some blk →
+    memFr.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blk bfA 0)) := by
+  intro blk hb p i hm _
+  simp only [memFr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  have hk : bfKept bfA 0 (Mem.bfBytes blkFr bfA 0) = [.frag (.blk 2 0) 0] := by rfl
+  rw [hk, List.mem_singleton] at hm
+  cases hm
+  exact ⟨tgtBlk, rfl, by decide⟩
+
+/-- **`Step.initZeroBFUB`'s witness**, in `memFr` (restriction 1 (b),
+issue #309). -/
+theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memFr) none .wrong :=
+  .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_frags memFr_no_bfwrite
+
+/-- **The zero step of `a` in `memB [7]` is not `.wrong`** (see
+`Step.initZeroBFUB`). -/
+theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) none .wrong := by
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  intro h
+  cases h with
+  | initZeroBFUB hbf _ _ hn =>
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
+  | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
+
 def outerTy : QualType := .mk (.composite 2) {} none
+
+/-- `blkFr` with its fragment two bytes into block 2. -/
+def blkOob : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 2) 0 else .int 0 }
+
+def memOob : Mem :=
+  { blocks := fun b => if b = 0 then some blkOob else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- No `FragsInBlock` of `memOob`'s kept byte. -/
+theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob bfA 0)) := by
+  intro h
+  have hk : bfKept bfA 0 (Mem.bfBytes blkOob bfA 0) = [.frag (.blk 2 2) 0] := by rfl
+  obtain ⟨blk, hb, hle⟩ := h (.blk 2 2) 0 (by rw [hk]; exact List.mem_singleton_self _) ⟨tgtBlk, rfl, rfl⟩
+  simp [memOob] at hb; subst hb; simp [tgtBlk] at hle
+
+/-- **The zero step of `a` in `memOob` is not `.wrong`** (see
+`Step.initZeroBFUB`; mutant `rf-initzerobf-inblock`). -/
+theorem bf_zero_oob_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memOob) none .wrong := by
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  intro h
+  cases h with
+  | initZeroBFUB hbf _ hfr _ =>
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    exact memOob_frags (hfr blkOob rfl)
+  | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
 
 /-- A `struct Outer` object holding the bytes `bs` (then zeros). -/
 def blkO (bs : List Nat) : Block :=

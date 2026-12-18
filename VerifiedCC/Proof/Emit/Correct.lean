@@ -469,6 +469,17 @@ instance {E : ECtx} {R : Nat → Bool} {sp : Nat} {M : DataMem} {m : Mx.FMem} :
       (E.I.base.stackLo ≤ x ∧ x < sp → (byte M x).isSome = (m x).isSome) ∧
         (¬ (E.I.base.stackLo ≤ x ∧ x < sp) → byte M x = m x)) := ⟨WaitAgree.agree⟩
 
+/-- **The snapshot at a return to the environment** (#36's snapshot
+part): when the target's memory `M` agrees with `Mx`'s memory `m` at a
+wait state, the target's bytes (`byte M`, the snapshot its `retOut`
+carries) are a snapshot of `m` (`Mx.SnapAt`). Kept for the switch to
+machine events, where `Abi.AbiMatch`'s `retOut` case compares the C
+snapshot with the machine's data memory. -/
+theorem WaitAgree.snapAt {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {M : DataMem} {m : Mx.FMem}
+    (hA : WaitAgree E (Mx.stkReserved stk) sp M m) (hlo : E.FL.stackLo = E.I.base.stackLo) :
+    Mx.SnapAt E.FL stk sp m (byte M) :=
+  fun x hr hfs => (hA x hr).2 (by rw [← hlo]; exact hfs)
+
 theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
     (hA : MemAgree E h R M m) (sp : Nat) : WaitAgree E R sp M m :=
   ⟨fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩, hA.mapped⟩

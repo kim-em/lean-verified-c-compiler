@@ -549,7 +549,7 @@ anyway; section 5.3 and 7.2 give the argument.
     `consume` a `seq_cst` clear, as for any runtime order. The order
     expression itself is evaluated, its reads and side effects included,
     unsequenced with the other operands (`memOrderOf` and `unseqRMW` at
-    the current pin, lean-c-frontend 521a0a90; at `82abe900d` one without
+    the current pin, lean-c-frontend f8a2f9da; at `82abe900d` one without
     side effects was dropped).
 15. **The folded lock-free query's argument is not evaluated (restriction).**
     `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
@@ -2496,6 +2496,8 @@ gives:
 The rule applies in both orders (3.3). Safety (`Sem.Safe`) then covers
 the units' races and the races of calls they make with their own
 arguments. This is decision D3.
+
+At the pin of kim-em/lean-c-frontend#228 (`f8a2f9da`), the intake's refusal of the generic helpers' generated calls is explicit: `Slice.ExprNode.forbidden?` refuses a `call` whose `generated` flag is set (`slice.atomic`; tests/lean/IntakeTests.lean checks that diagnostic, and tests/intake/reject/atomic-generated-call.c the driver profile's refusal before it), until these contracts and `HelperRefsOK` lift it.
 
 ## 3. The source memory model: lifting the sequential semantics
 

@@ -79,9 +79,9 @@ for them.
 * `__builtin_alloca`: a new block of `n` bytes aligned to 16, freed only
   when the function returns (`alloca_allocates`, `alloca_survives_break`,
   `alloca_freed_on_return`); a size of 0 gives a non-null pointer to a
-  block of its own of one byte (`alloca_zero_unique`); one that no placement holds is
-  undefined (`alloca_huge_ub`), as is an indeterminate one
-  (`alloca_indet_ub`); its operand's accesses are settled
+  block of its own of one byte (`alloca_zero_unique`); for when it is
+  undefined see `Step.allocaUB` (`alloca_huge_ub`, `alloca_fits_exactly`,
+  `alloca_indet_ub`, issue #309); its operand's accesses are settled
   (`alloca_settles`); it survives leaving the scope of a VLA declared
   before it (`alloca_after_vla_exit`); the declaration the frontend used,
   the first of its name, decides (`alloca_first_decl`); its operand is
@@ -123,8 +123,7 @@ def vzTy : QualType :=
   .mk (.array (.mk (.array (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 0)) {} none)
     (.variable bnd)) {} none) (.variable bnd)) {} none
 def lvY : LocalVar := { name := "y", type := vzTy, align := 4, loc := default }
-/-- `char w[n][2^32]`, `char g[n]` and `int z[n][0]` (rows of no size, a
-GNU extension). -/
+/-- `char w[n][1UL << 32]`, `char g[n]` and `int z[n][0]`. -/
 def wTy : QualType := .mk (.array (.mk (.array charQT (.fixed (2 ^ 32))) {} none) (.variable bnd)) {} none
 def gTy : QualType := .mk (.array charQT (.variable bnd)) {} none
 def zTy : QualType := .mk (.array (.mk (.array intTy (.fixed 0)) {} none) (.variable bnd)) {} none
@@ -191,13 +190,21 @@ theorem consistent_spread (m : Mem) (hc : m.constraints = []) (h : Spread m) :
     Mem.Consistent m (fun b => 1048576 * (b + 1)) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩ <;> dsimp only
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h b blk hb
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _)), by omega, ?_, by simp [h₄]⟩
+    refine Block.placed_of_le (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _))) (by omega) ?_ (by simp [h₄])
     exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 1048576 (h₃ : b + 1 ≤ 1048576)) h₁) (by decide)
   · obtain ⟨h₁, -, -, -⟩ := h b blk hb
     obtain ⟨h₁', -, -, -⟩ := h b' blk' hb'
     rcases Nat.lt_or_gt_of_ne hne with hlt | hlt
     · left; omega
     · right; omega
+
+/-- `consistent_spread`'s placement (see `Mem.placement_of_bounded`). -/
+theorem placement_spread (m : Mem) (hc : m.constraints = []) (h : Spread m) :
+    Mem.Placement m (fun b => 1048576 * (b + 1)) :=
+  Mem.placement_of_bounded (consistent_spread m hc h) fun b blk hb => by
+    obtain ⟨h₁, -, h₃, -⟩ := h b blk hb
+    have h3 : b + 1 ≤ 1048576 := h₃
+    exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 1048576 h3) h₁) (by decide)
 
 theorem spread_set (m : Mem) (b : BlockId) (blk : Block) (bs : List AByte) (h : Spread m)
     (hb : m.blocks b = some blk) : Spread ((m.commit (.blk b 0) true).update b (Mem.setBytes blk 0 bs)) := by
@@ -328,7 +335,7 @@ theorem vla_size_exact :
     cases hP; cases he
     exact absurd hs (by decide)⟩
 
-/-- `char w[n][2^32]` with `n = 2^32`: the exact size is `2^64`, which
+/-- `char w[n][1UL << 32]` with `n = 1UL << 32`: the exact size is `2 ^ 64`, which
 the `size_t` size expression wraps to 0. The allocation is undefined
 (the frontend's `docs/AST.md`, and its interpreter, which checks the
 exact product), not a block of one byte. -/
@@ -523,17 +530,24 @@ theorem vla_alloc_const_2d :
     vlaKind (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
       (.fixed 2)) {} none) = .object false := rfl
 
-/-- An array that no placement can hold (`2 ^ 47` bytes: the address
-space is `[0, 2 ^ 47)` and no block is at 0; `int a[2 ^ 45]`, its exact
-size) is undefined. -/
+/-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
+cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
+`Block.Fits`). -/
+theorem huge_unplaceable (m : Mem) (n al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) (hn : 2 ^ 47 ≤ n) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n al vr k).1 pl := by
+  rintro ⟨pl, hc⟩
+  have := hc.1 m.next
+  simp [Mem.alloc, Mem.update, Mem.addrBound, Block.Fits] at this
+  omega
+
+/-- `int a[n]` with the saved bound `1UL << 45` (`2 ^ 47` bytes) is
+undefined (see `Step.vlaAllocUB` and `Block.Fits`). -/
 theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int (2 ^ 47)) fp) (.vlaAlloc "a" 4) k actV stk (stored (2 ^ 45))) none .wrong := by
   refine .vlaAllocUB (lv := lvA) rfl (sizeKnown_of rfl rfl) ?_
-  rintro ⟨s, hs, -, pl, hc⟩
+  rintro ⟨s, hs, -, h⟩
   cases hs
-  have := hc.1 (stored (2 ^ 45)).next
-  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes] at this
-  omega
+  exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
 
 /-- An array of 0 bytes (of elements of no size, a GNU extension,
 `vla_size_empty`) is defined: a block of its own of one byte
@@ -605,7 +619,7 @@ callee's read does not join. -/
 def blkA7 : Block :=
   { size := 12, align := 16, contents := fun i => if i = 0 then .int 7 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
-def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
 def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
 def kBody : Cont := .endBlock [0] .stop
@@ -775,7 +789,7 @@ def blkB : Block :=
   { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
     died := none, volatile := [] }
 /-- `n` holds 2; the bound is not set yet on this pass. -/
-def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mN : Mem := { blocks := fun b => if b = 0 then some blkN else if b = 1 then some blkB else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- The bound after the store of 2. -/
 def mNB : Mem := (mN.commit (.blk 1 0) true).update 1 (Mem.setBytes blkB 0 ((bytesOfInt 8 2).map .int))
 
@@ -914,7 +928,7 @@ def blkB3 : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 3 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
 /-- `n` holds 1; the bound holds 3. -/
-def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mS : Mem := { blocks := fun b => if b = 0 then some blkN1 else if b = 1 then some blkB3 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def soE : Ast.Expr := .mk (.vlaSizeof vlaTy szE) ulongTy .rvalue default
 def soOp (k : RExpr) : RExpr := .op (.vlaSizeof vlaTy szE) ulongTy [k]
@@ -1014,7 +1028,7 @@ theorem compound_early_past_vla :
     RExpr.earlyOk true (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.val (.int 0) [], .val (.int 0) [], .src sizeE]) = true ∧
     exprEarlyOk true (.mk (.vmPtrAdd ptrE idxE builtinSz false) intTy .rvalue default) = false ∧
     RExpr.earlyOk true (.op (.vmPtrAdd ptrE idxE builtinSz false) intTy [.val (.int 0) [], .val (.int 0) []]) = false :=
-  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp)
       (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -1380,8 +1394,8 @@ caller's evaluated lengths (`snapLens`): the rule's layout premise is
 stated here with it, so a rule that recorded the types as written would
 not typecheck against this restatement (`vla_snap_lens` gives the
 recorded type, `int (*)[3]` for `&a` with `int a[m]`, `m == 3`). -/
-theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz}
-    (h0 : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e') (h1 : valsOf kids = some (.ptr p :: vs, fps)) (h2 : NoConflict fps) (h3 : m.norm p = .blk b 0) (h4 : m.blocks b = some blk) (h5 : blk.alive) (h6 : blk.kind = .function (some u) sym) (h7 : L.funDefIn u sym = some (d, body)) (h8 : d.type.variadic = true) (h9 : (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)) (h10 : L.CompatTy u a.unit (.function d.type) (.function fty)) (h11 : ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+theorem internalVa_records_snapped (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs gp o lay osz}
+    (h0 : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e') (h1 : valsOf kids = some (.ptr p :: vs, fps)) (h2 : NoConflict fps) (h3 : m.norm p = .blk b 0) (h4 : m.blocks b = some blk) (h5 : blk.alive) (h6 : blk.kind = .function (some u) sym) (h7 : L.funDefIn u sym = some (d, body)) (h8 : d.type.variadic = true) (h9 : (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)) (h10 : L.CompatTy u a.unit (.function d.type) (.function fty)) (h11 : ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
         (body.params.toList.map (·.incoming.ty.nonAtomic)) vs) (h12 : (∀ v ∈ vs, Passable m v)) (h13 : BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) (h14 : vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o)) (h15 : vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) =
@@ -1782,7 +1796,7 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     rcases hal with hv | hv | hal
     · cases hv
     · exact absurd hv (by decide)
-    have := hal _ (consistent_spread _ rfl
+    have := hal _ (placement_spread _ rfl
       (spread_alloc _ 48 16 _ _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)))
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
@@ -1948,10 +1962,62 @@ C side has no other bound on the stack. -/
 theorem alloca_huge_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     Step LV E log (.expr (allocE (2 ^ 47) fp) c k actA stk m) none .wrong := by
   refine .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) ?_
+  rintro ⟨n, fp', hk, h⟩
+  cases hk
+  exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
+
+/-- The placement for `alloca_fits_exactly`: the new block (2) at 16, the
+bound's block and `a` above the bound, apart. -/
+def plExact (b : BlockId) : Nat := if b = 2 then 16 else 2 ^ 47 + 1048576 * (b + 1)
+
+theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).1 plExact := by
+  have hs : Spread m1 := spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)
+  have hn : m1.next = 2 := rfl
+  have hd : (1048576 : Nat) ∣ 2 ^ 47 := ⟨2 ^ 27, by decide⟩
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
+  · simp only [Mem.alloc, Mem.update, hn] at hb
+    by_cases h2 : b = 2
+    · rw [ite_eq_left h2] at hb; cases hb; subst h2
+      simp [plExact, Block.Fits, Mem.addrBound]
+    · rw [ite_eq_right h2] at hb
+      obtain ⟨h₁, h₂, h₃, h₄⟩ := hs b blk hb
+      have ha : 0 < blk.align := Nat.pos_of_ne_zero fun h => by simp [h] at h₂
+      have hle := Nat.le_of_dvd (by decide) h₂
+      simp only [plExact, ite_eq_right h2]
+      refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₂ hd) (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _))),
+        by omega, ⟨ha, by simp only [Mem.addrBound]; omega, by simp [h₄]⟩, by simp [h₄]⟩
+  · simp only [Mem.alloc, Mem.update, hn] at hb hb'
+    simp only [plExact]
+    by_cases h2 : b = 2 <;> by_cases h2' : b' = 2
+    · exact absurd (h2.trans h2'.symm) hne
+    · rw [ite_eq_left h2] at hb ⊢; rw [ite_eq_right h2'] at hb' ⊢; cases hb; left; simp only; omega
+    · rw [ite_eq_right h2] at hb ⊢; rw [ite_eq_left h2'] at hb' ⊢; cases hb'; right; simp only; omega
+    · rw [ite_eq_right h2] at hb ⊢; rw [ite_eq_right h2'] at hb' ⊢
+      have := (hs b blk hb).1; have := (hs b' blk' hb').1
+      have := Nat.lt_or_gt_of_ne hne
+      omega
+  · exact absurd hc (by simp [Mem.alloc, Mem.update, show m1.constraints = [] from rfl])
+
+/-- **The bound is exact at alignment 16** (see `Step.alloca`,
+`Step.allocaUB` and `SemTestsPlacement.fits_exact`; issue #309). -/
+theorem alloca_fits_exactly (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem)
+    (h : fp.length ≤ 1) :
+    Step LV E log (.expr (allocE (2 ^ 47 - 16) fp) .discard k actA stk m1) none
+        (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (k.addBase 2) actA stk
+          (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign []).1) ∧
+      Step LV E log (.expr (allocE (2 ^ 47 - 15) fp) c k actA stk m) none .wrong := by
+  refine ⟨?_, ?_⟩
+  · have hv : vlaBytes (2 ^ 47 - 16) = 2 ^ 47 - 16 := by unfold vlaBytes; omega
+    have hc : ∃ pl, Mem.Consistent (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign []).1 pl :=
+      ⟨plExact, by rw [hv]; exact alloca_exact_consistent⟩
+    exact .alloca (allocE_noConflict _ fp h) rfl isAlloca .here hc
+  refine .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) ?_
   rintro ⟨n, fp', hk, pl, hc⟩
   cases hk
-  have := hc.1 m.next
-  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes] at this
+  have hv : vlaBytes (2 ^ 47 - 15) = 2 ^ 47 - 15 := by unfold vlaBytes; omega
+  rw [hv] at hc
+  have := (hc.1 m.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.2.1
+  simp only [allocaAlign, Mem.addrBound] at this
   omega
 
 /-- An indeterminate size is undefined. -/

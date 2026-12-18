@@ -101,7 +101,7 @@ def base : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blkOf 24 8 16) else if b = 1 then some (blkOf 176 16 128) else
       if b = 2 then some (blkOf 32 16 512) else if b = 3 then some (blkOf 24 8 48) else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def sPtr : Ptr := .blk 3 0
 
@@ -152,14 +152,14 @@ theorem getBytes_at {m : Mem} {b : BlockId} {blk : Block} (h : m.blocks b = some
 
 theorem aligned_addr {m : Mem} {b : BlockId} {blk : Block} {off al a : Nat} (hb : m.blocks b = some blk)
     (ha : blk.addr = some a) (h : al ∣ a + off) : m.Aligned (.blk b off) al := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   simp only [Mem.locOf]
   rw [(hc.1 b blk hb).2.2.2 a ha]
   exact Nat.mod_eq_zero_of_dvd h
 
 theorem aligned_of {m : Mem} {b : BlockId} {blk : Block} {off al : Nat} (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : m.Aligned (.blk b off) al := by
-  intro pl hc
+  intro pl ⟨hc, _⟩
   have h := (hc.1 b blk hb).1
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
@@ -1731,14 +1731,14 @@ def unitV : Program where
 def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 def exI (n : ExprNode) : Ast.Expr := .mk n intTy .rvalue default
-def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV
+def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV false
 
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := undefs, alive := true, addr := none, exposed := false, born := 0,
     died := none, volatile := [], kind := .function (some 0) "f" }
 
-def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+def mF : Mem := { blocks := fun b => if b = 0 then some fBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The blocks below `N` are small, aligned to a divisor of 256 and
 unplaced. -/
@@ -1762,8 +1762,9 @@ theorem consistent_fin (m : Mem) (N : Nat) (hN : N ≤ 1024) (hc : m.constraints
     exact ⟨hbN, this.1.1, this.1.2, this.2⟩
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := key b blk hb
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 256 _)),
-      (fun x : Nat => show 0 < 256 * (x + 1) by omega) b, ?_, by simp [h₄]⟩
+    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 256 (b + 1)))
+    have hpos := (fun x : Nat => show 0 < 256 * (x + 1) by omega) b
+    refine ⟨h0, hpos, Block.fits_of_le h0 hpos ?_ (by simp [h₄]), by simp [h₄]⟩
     exact (fun (x s : Nat) (_ : x < N) (_ : s ≤ 256) => show 256 * (x + 1) + s ≤ Mem.addrBound from
       Nat.le_trans (by omega : 256 * (x + 1) + s ≤ 2 ^ 20) (by decide)) b _ h₁ h₂
   · obtain ⟨-, h₂, -⟩ := key b blk hb
@@ -1827,8 +1828,8 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
 
 /-- **`Step.callUB` makes a call undefined only when it is not outside the
 domain** (`VaCallOut`, as `FltCallOut`). -/
-theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hrw : e.rmwOpen = false) :

@@ -71,9 +71,9 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
     m₁.ExposeClosure vs m₂
 
 /-- **A call C can make is at the call's node.** -/
-theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids vp vs fps l s}
-    (huniq : ∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
-      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids)
+theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids vp vs fps l s}
+    (huniq : ∀ fn' cargs' fty' gen' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty' gen') ty' kids') x e'' →
+      (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids)
     (hv : C.valsOf kids = some (vp :: vs, fps))
     (hnv : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
     (h : C.CallStep L E log e₁ c k a stk m l s) :
@@ -82,13 +82,13 @@ theorem cstep_at {L : C.Linked} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty ki
   | internalVa _ _ _ _ _ _ _ hdef hvar => rw [hnv hdef] at hvar; cases hvar
   | internal hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind
   | internalVol hp hv' hnc hn hb hal hk hdef _ hcomp hargs hpass _ hbind =>
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, rfl, hnc, hn, hb, hal, hk, hdef, hcomp, hargs, hpass, hbind⟩
   | external hp hv' hnc hn hb hal hk hext _ _ hpre hta hlen hx =>
-    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ _ _ hp (valsOf_done_kids hv')
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
@@ -192,7 +192,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
     (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     Reach EM ps us E i (.expr e c k a stk m, log) l t' := by
-  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
+  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, gen, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
     hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with

@@ -72,16 +72,19 @@ def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
 /-- The code model of a compile at the effective PIE level `pie`
-(`Options.pieLevel`, or a unit record's): `nonPic` at 0, `pie` otherwise. -/
-def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
-  if pie == 0 then .nonPic else .pie
+(`Options.pieLevel`, or a unit record's) and PIC level `pic`
+(`Options.picLevel`, or the record's): `pie` at a PIE level above 0,
+else `pic` at a PIC level above 0 (`-fpic`, `-fPIC`: the local aliases of
+docs/design/CODE-MODELS.md, section 10, D1), else `nonPic`. -/
+def codeModelOf (pie pic : Nat) : VerifiedAsm.CodeModel :=
+  if pie != 0 then .pie else if pic != 0 then .pic else .nonPic
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-and the code model of the effective PIE level `pie` (`codeModelOf`), or
-the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+and the code model `cm` (the driver's `codeModelOf` of the compile's
+levels), or the diagnostic. -/
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p with
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -92,13 +95,13 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof pie p =
+    compileProgram path tag prof cm p =
       Except.mapError (errorMessage path)
-        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p) := by
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -107,15 +110,15 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof pie p).map fun o => (o, o.asm.print)
+  (compileProgram path tag prof cm p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof pie p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof pie p) :=
+    emitText path tag prof cm p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof cm p) :=
   rfl
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -138,9 +141,9 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- accepted flag selects, so the standalone check derives the semantic
   -- profile from the dialect alone. The unit it reconstructs still
   -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
-  -- PIE level (`pieMacros`), which it must be given as at the compile.
+  -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.cProfile
-      o.pieLevel p).map (p, ·)
+      (codeModelOf o.pieLevel o.picLevel) p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`frontendOptions`,
@@ -160,7 +163,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.cProfile o.pieLevel p
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.cProfile (codeModelOf o.pieLevel o.picLevel) p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -194,8 +197,9 @@ def relativeSearchPath (v : String) : Bool :=
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
-preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
-flags and the host's default resolved it; #187's first review). The working directory is recorded only when
+preprocessor arguments, and the PIE and PIC levels, `Options.pieLevel`
+and `Options.picLevel`, as the flags and the host's default resolved
+them; #187's first review). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
@@ -210,7 +214,7 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -328,11 +332,11 @@ def resolveHostCC (cc : String) : IO String := do
   return abs r.stdout
 /-- The driver options of the record `r`: its preprocessor arguments, its
 dialect (and so the edition of its profile, `Options.withStd`), `-w`
-and its PIE level. -/
+and its PIE and PIC levels. -/
 def replayDriverOptions (r : UnitRecord.Record) : Options :=
   ({ cppArgs := r.cppArgs.toArray,
      cppFlags := if r.noWarnings then #["-w"] else #[],
-     codegen := { pie := some r.pie } } : Options).withStd (if r.std.isEmpty then none else some r.std)
+     codegen := { pie := some r.pie, pic := r.pic } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -366,10 +370,18 @@ frontend reads: where it writes its own headers
 caller's, not the compile's, which the record does not keep: the
 directory holds only the frontend's bundled headers, none of which
 spells `__FILE__` or another name of its own path, so where they are
-does not reach the output through the headers' text; the frontend
-rewrites a bundled header whose text differs on every run,
-`Headers.materialiseIn`, and that no other file is there is a trust
-point, docs/TRUST.md. The location can still change the include search:
+does not reach the output through the headers' text. In both
+preprocessor modes the frontend's probe writes the directory, rewriting a
+bundled header whose text differs, and refuses the run if any other entry
+is there (`Headers.materialiseIn`; with neither variable set the probe
+fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
+the directory's own name from its bundled headers in memory, and reads
+no header or resource in the directory from the disk under any spelling
+(`Env.frontendPath?`, `Env.onDiskIO`,
+`intakeCppHost`; the primary file is read as given, `readMain`). The external one also checks the
+directory again before the host compiler runs and, when the run returns
+a captured result, again before that result is used (`Headers.validate`;
+an I/O error of the run is `cpp.failed` at once). What remains trusted is in docs/TRUST.md. The location can still change the include search:
 an `-I` naming the compile's cache directory is dropped there as a
 duplicate of a system directory, and kept with another cache, so such a
 unit's replay may find other headers, and is refused as stale if the
@@ -464,10 +476,13 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
 (not a fresh `uniqueTag`: the anchors in the image carry that one) and
-the code model of its recorded PIE level (`codeModelOf`). The
+the code model of its recorded PIE and PIC levels (`codeModelOf`). The
 elaborated source, the compiled unit, and whether its printed assembly
-has the recorded hash (when not, the source, a header or an option
-changed since the compile: a diagnostic only, the image decides). -/
+has the recorded hash. When the regenerated assembly's hash and the
+recorded one differ (a source, header or option changed since the
+compile, say, or the note itself was altered), the callers refuse the unit as stale before
+comparing any image (`staleMessage`: the delivery link and
+`--check-image`). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
@@ -475,7 +490,7 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     | .error e => return .error e
     | .ok p =>
       -- The profile of its dialect (as `compileCSrc`).
-      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile r.pie p).map fun ob =>
+      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose

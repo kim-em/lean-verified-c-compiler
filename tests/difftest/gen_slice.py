@@ -16,9 +16,10 @@ literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
 which are outside the slice, for later slices; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
-counts, `memcpy` `__builtin_memcpy` of a literal size, `const`
-`const` and `restrict` qualifiers, and `voidptr` conversions through
-`void *` and casts to `int *`, all in the first slice since
+counts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`
+and `restrict` qualifiers, `voidptr` conversions through `void *` and
+casts to `int *`, and `strinit` `char` and `unsigned char` arrays
+initialised from string literals and `sizeof` of a literal, all in the first slice since
 milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
@@ -63,7 +64,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_ints  # noqa: E402
 
-GENERATOR_VERSION = 7
+GENERATOR_VERSION = 8
 
 INT_MAX = 2147483647
 INT_MIN = -2147483648
@@ -90,6 +91,7 @@ FEATURES = {
     "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block, also with locals in the shared outer block and on both sides (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
     "bits": (False, "GCC's byte swaps and bit counts (__builtin_bswap16/32/64, clz, ctz, popcount and their l and ll forms) on int operands, a clz or ctz operand made nonzero by an | (in the first slice since milestone 4)"),
     "memcpy": (False, "__builtin_memcpy of a literal size between distinct int variables (4 bytes), distinct int arrays (a multiple of 4 within both), or any two pointers (0 bytes), as a statement or the left operand of a comma (in the first slice since milestone 4)"),
+    "strinit": (False, "char and unsigned char arrays initialised from string literals (char s[] = \"ab\", char s[N] = \"ab\" with N from the literal's length: the null dropped, the null fitting exactly, or the rest zero-filled; octal and hex escapes), read through dt_idx in generated expressions and by constant subscripts in the observations, and sizeof of a string literal (in the first slice since milestone 4)"),
     "voidptr": (False, "int objects reached through void *: a void * initialised with an int's address, converted back implicitly or by a cast to int *, read or stored through (in the first slice since milestone 4, the void-pointer step)"),
     "const": (False, "const and restrict: const int globals, locals and parameters (read only), pointers to const int and int *const locals, reads through const int * and const int *restrict parameters, and the qualification conversion of int * to const int * (C17 6.3.2.3p2; in the slice since milestone 4, qualifiers)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
@@ -138,7 +140,7 @@ CALLER = -1
 class Var:
     def __init__(self, name, kind, depth, lifetime=None, assignable=True, addressable=True):
         self.name = name
-        self.kind = kind            # "int", "ptr", "fnptr", "arr"
+        self.kind = kind            # "int", "ptr", "cptr", "fnptr", "arr", "str" (a string-initialised array, +strinit)
         self.depth = depth          # GLOBAL for globals, else block depth
         # For "ptr": the longest pointee lifetime it may hold (an upper
         # bound on the depth of the pointee's block).
@@ -347,6 +349,8 @@ class Gen:
             choices += ["peq"]
         if self.has("arrays") and self.visible("arr"):
             choices += ["index", "index"]
+        if self.has("strinit"):
+            choices += ["ssize"] + (["sindex", "sindex"] if self.visible("str") else [])
         if self.has("const") and (self.ptr_sources(None) or self.visible("cptr")):
             choices += ["cread"]
         k = r.choice(choices)
@@ -434,6 +438,13 @@ class Gen:
         if k == "index":
             a = r.choice(self.visible("arr"))
             return f"{a.name}[dt_idx({e()}, {a.size})]"
+        if k == "sindex":
+            a = r.choice(self.visible("str"))
+            return f"{a.name}[dt_idx({e()}, {a.size})]"
+        if k == "ssize":
+            # sizeof of a literal: its units and the null (6.5.3.4p4),
+            # a size_t converted to int by the helper's parameter.
+            return f"dt_add(sizeof {self.str_lit()[0]}, {e()})"
         raise AssertionError(k)
 
     def ptr_sources(self, maxlife):
@@ -578,9 +589,18 @@ class Gen:
             opts.append("fnptr")
         if self.has("arrays"):
             opts.append("arr")
+        if self.has("strinit"):
+            opts.append("str")
         if self.has("const"):
             opts += ["cint", "cptr", "ptrc"]
         k = r.choice(opts)
+        if k == "str":
+            # Observed at once: the stored units, the null and the zero
+            # fill where present, are passed to `dt_out`, which folds every value into
+            # the checksum and prints the first 4,000 (docs/TESTING.md).
+            d = self.str_decl(depth)
+            v = self.scopes[-1][-1]
+            return [ind + d] + [f"{ind}dt_out({v.name}[{j}]);" for j in self.observed(v)]
         if k in ("cptr", "ptrc"):
             pe = self.ptr_expr(depth)
             if pe is None:
@@ -626,6 +646,60 @@ class Gen:
         line = f"{ind}int {name} = {self.int_expr()};"
         self.scopes[-1].append(Var(name, "int", depth))
         return [line]
+
+    def observed(self, v):
+        """The elements of array `v` the observations pass to `dt_out`: all of
+        them up to 16, else the first and last eight."""
+        return list(range(v.size)) if v.size <= 16 else list(range(8)) + list(range(v.size - 8, v.size))
+
+    def str_lit(self):
+        """A string literal and its units without the null: letters,
+        digits, spaces, and octal escapes of three digits or hex escapes
+        of two, each hex escape followed by `""`: the first quote closes
+        the string-literal token containing the escape and the second opens the next adjacent literal
+        (`"\\x41""F"`; at the run's end that next literal is empty;
+        6.4.5p5), so that a hex digit after it is not part of it."""
+        r = self.r
+        src, units = [], []
+        for _ in range(r.randrange(0, 12)):
+            c = r.randrange(10)
+            if c < 6:
+                ch = r.choice("abcdefghijklmnopqrstuvwxyz0123456789 XYZ")
+                src.append(ch)
+                units.append(ord(ch))
+            elif c < 8:
+                v = r.randrange(1, 256)
+                src.append(f"\\{v:03o}")
+                units.append(v)
+            else:
+                v = r.randrange(1, 256)
+                src.append(f"\\x{v:02x}\"\"")
+                units.append(v)
+        return '"' + "".join(src) + '"', units
+
+    def str_decl(self, depth):
+        """A char or unsigned char array initialised from a literal: its
+        size from the literal (`[]`, the null included), exactly the
+        literal without the null (the null dropped, C17 6.7.9p14), or
+        larger: one more (the null fits exactly) or more still (the rest
+        zero-filled, 6.7.9p21)."""
+        r = self.r
+        lit, units = self.str_lit()
+        name = self.fresh("s")
+        ty = r.choice(["char", "unsigned char"])
+        c = r.randrange(3)
+        if c == 0 or not units:
+            n, dim = len(units) + 1, ""
+        elif c == 1:
+            n = len(units)
+            dim = str(n)
+        else:
+            n = len(units) + r.randrange(1, 6)
+            dim = str(n)
+        v = Var(name, "str", depth, assignable=False, addressable=False)
+        v.size = n
+        (self.globals if depth == GLOBAL else self.scopes[-1]).append(v)
+        return f"{ty} {name}[{dim}] = {lit};"
 
     def stmt_memcpy(self, ind):
         """A copy whose ranges are disjoint and in bounds: 4 bytes between
@@ -928,6 +1002,10 @@ class Gen:
                 init = ", ".join(self.literal() for _ in range(r.randrange(0, n + 1)))
                 out.append(f"int {name}[{n}]" + (f" = {{{init}}};" if init else ";"))
                 self.globals.append(v)
+        if self.has("strinit"):
+            for _ in range(r.randrange(1, 3)):
+                d = self.str_decl(GLOBAL)
+                out.append(("static " if self.has("static") and self.p(0.3) else "") + d)
         if self.has("ptrinit"):
             for _ in range(r.randrange(0, 3)):
                 name = self.fresh("gp")
@@ -1020,8 +1098,8 @@ class Gen:
                 out.append(f"  dt_out({v.name});")
             elif v.kind == "ptr":
                 out.append(f"  dt_out(*{v.name});")
-            elif v.kind == "arr":
-                for j in range(v.size):
+            elif v.kind in ("arr", "str"):
+                for j in self.observed(v):
                     out.append(f"  dt_out({v.name}[{j}]);")
         for sc in self.scopes:
             for v in sc:
@@ -1040,7 +1118,7 @@ class Gen:
         ]
         ext = EXTERNALS + (EXTERNALS_FNPTR if self.has("fnptr") else "")
         helpers = HELPERS + (HELPERS_SHIFT if self.has("shift") else "") + \
-            (HELPERS_ARRAYS if self.has("arrays") else "") + \
+            (HELPERS_ARRAYS if self.has("arrays") or self.has("strinit") else "") + \
             (HELPERS_CONST if self.has("const") else "")
         self.gen_signatures()
         globs = self.gen_globals()

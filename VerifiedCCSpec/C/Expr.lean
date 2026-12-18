@@ -651,7 +651,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   -- The size of a variable length array in a type name, sequenced
   -- before the expression that uses the type (`Red.vlaBoundL`).
   | .vlaBoundExpr _ size _ => some [size]
-  | .call f args _ => some (f :: args.toList)
+  | .call f args _ _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
   | .complexPart _ e => some [e]
   -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
@@ -690,7 +690,7 @@ early read is given up when its right operand has one
 (`Red.compoundDrop`), and made only when it has none
 (`Red.compoundRead`). -/
 def CallReadyIn (r : RExpr) : Prop :=
-  ∃ f args fty ty kids x e', Plug r (.op (.call f args fty) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
+  ∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -1360,9 +1360,20 @@ format has no rule). -/
   modelled: it has no step, and is outside the semantics (stuck: `sqrt` is
   not in `NodeInSlice`; an indeterminate operand is undefined,
   `RedUB.sqrtOperand`). The operand's accesses are settled when the
-  builtin returns, as for the other builtins (C17 6.5.2.2p10). -/
+  builtin returns, as for the other builtins (C17 6.5.2.2p10). The node's
+  type is `double`: `fabsf` and `fabsl` (the `fabs` node at `float` and
+  `long double`, lean-c-frontend#230) have no step once their operand is
+  a value (the operand is evaluated first, and may itself step or be
+  undefined), also where `long
+  double` has `double`'s format and its value is a `.f64`
+  (`Target.x86_64_linux_ldbl64`). There `fabsl` of a `.f64` would compute
+  the right value, so the premise makes the rule more conservative, not more
+  correct: it is restricted to `double` until a `long double` `fabs` is
+  admitted, which the intake does not do (it refuses `fabs` at every type,
+  `slice.expr`). A change that admits `fabsl` revisits this premise. -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
       (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
+      ty.ty = .float .double →
       Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settleCall) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
@@ -1839,9 +1850,8 @@ format has no rule). -/
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ bfInitFoot bf b off) :: hs)) m'
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
-  a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
-  field's store footprint, settled. A unit beyond the object (`BFInit`)
-  has no step, stuck as `Step.initZeroBF` is. -/
+  a member not explicitly initialised), as `Step.initZeroBF` (see
+  `BFInit` and `RedUB.litZeroBFUB`). -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
@@ -2554,10 +2564,15 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
-  -- builtins2: `__builtin_fabs` (`Red.fltBuiltin`). Not `__builtin_sqrt`,
-  -- which has no step on a domain error, outside the semantics (stuck);
-  -- on an indeterminate operand it is undefined (`RedUB.sqrtOperand`).
-  | .builtin .fabs .., _ => True
+  -- builtins2: `__builtin_fabs` on `double` (`Red.fltBuiltin`). Not
+  -- `__builtin_sqrt`, which has no step on a domain error, outside the
+  -- semantics (stuck); on an indeterminate operand it is undefined
+  -- (`RedUB.sqrtOperand`). Not `fabsf` or `fabsl` either, the same node
+  -- at `float` or `long double` (lean-c-frontend#230), which have no rule:
+  -- with a value operand they are outside the slice (stuck, not
+  -- undefined; the operand is evaluated first and can be), and the intake
+  -- refuses them (`slice.expr`, as `fabs` at every type).
+  | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
   -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
@@ -3251,14 +3266,11 @@ def EntryRead (X : Ctx) : RExpr → Prop
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
 
-/-- A redex that has a step, and is nevertheless undefined in some
-execution (`Step.exprUBSome`): converting a pointer to an integer type
-when some placement consistent with what has been observed puts the
-address out of the type's range (C11 6.3.2.3p6). The placement is
-unspecified, so the execution in which it is out of range is undefined,
-even though `Conv.ptrToInt` gives a result in the others (an unrevealed
-`x` in `(int)&x`). -/
+/-- A redex undefined in some execution (`Step.exprUBSome`); see the
+constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
+  /-- The range check of a pointer-to-integer conversion (see
+  `Mem.PtrToInt`; C11 6.3.2.3p6). -/
   | ptrToIntRange {e cst fe ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
@@ -3408,6 +3420,15 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
+  /-- The resource fallback of a compound literal's zero step of a
+  bit-field (`Red.litZeroBF`), as `Step.initZeroBFUB` (restriction 1 (b),
+  issue #309). -/
+  | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
+      X.act.localVar x = some lv → steps.toList = .zero path :: rest →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
+      (¬ ∃ m', m.BFWrite bf b off 0 m') → LitSlots x ty hs →
+      RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
   -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
   /-- `__builtin_sqrt(x)` on an operand that is not a `double` value (an
   indeterminate one, `.undef` or `.mixed`) is undefined. This is the

@@ -58,7 +58,9 @@ docs/design/SLICES.md).
   linkage and definition status, without thread storage, not common
   symbols, and without symbol attributes (`section`, `alias`, `weak`,
   `visibility`, `used`). An initialiser's folding evaluated no floating
-  operation whose result C does not fix (`GlobalInit.freeFloat`). Their
+  operation whose result C does not fix (`GlobalInit.freeFloat`), and
+  gives no element of a flexible array member (`GlobalInit.flexCount`, a
+  GNU extension). Their
   flattened initialisers consist of zero runs, 1-, 2-, 4- and 8-byte integers and
   addresses. The flattened items alone are the initial bytes: the scalar
   types have no padding, and the padding of a structure or union is zero
@@ -73,8 +75,11 @@ docs/design/SLICES.md).
   explicit register variable. No file-scope `asm`; a file-scope `#pragma`
   has no effect on the unit's code and is ignored.
 * **Statements.** Expression statements, initialisations of locals
-  (stores and zero initialisation, of the whole object or of a subobject,
-  an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
+  (stores, zero initialisation and string steps, an array initialised
+  from a literal's code units, `strArrOk`; of the whole object or of a subobject,
+  an array element or a member at any depth, not a bit-field, on no path
+  through an array of arrays, also inside a structure member, so no row
+  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
   nor one whose value reads an object and is stored into two or more
   elements, each store evaluating it again: see `checkReplicated`;
@@ -124,7 +129,9 @@ docs/design/SLICES.md).
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
-  `__real__` and `__imag__`, atomic operations, `sizeof` of a variable
+  `__real__` and `__imag__`, atomic operations (with the calls of the
+  generic `libatomic` helpers that the frontend's lowering of one
+  generates, `generated`), `sizeof` of a variable
   length array, arithmetic on pointers to one, a cast of a pointer to
   its own type (an identity `cast`), and a floating operation in the scope of
   `#pragma STDC FENV_ACCESS ON` (its `fenvAccess` flag, also a
@@ -583,7 +590,7 @@ def ExprNode.what : ExprNode → String
   | .assign _ _ => "an assignment"
   | .compoundAssign .. => "a compound assignment" | .ptrCompoundAssign .. => "a compound assignment"
   | .intPtrAddAssign .. => "a compound assignment of a pointer to an integer"
-  | .incDec .. => "'++' or '--'" | .ptrIncDec .. => "'++' or '--'" | .call _ _ _ => "a call"
+  | .incDec .. => "'++' or '--'" | .ptrIncDec .. => "'++' or '--'" | .call _ _ _ _ => "a call"
   | .builtin .. => "a builtin" | .vaArg _ => "va_arg" | .compoundLit _ _ => "a compound literal"
   | .stmtExpr _ _ _ => "a statement expression"
   | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
@@ -765,7 +772,7 @@ def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       Expr.anyNode f a || Expr.anyNode f b || Expr.anyNode f c
-  | .call g args _ => Expr.anyNode f g || Expr.anyArgs f args
+  | .call g args _ _ => Expr.anyNode f g || Expr.anyArgs f args
   | .builtin _ args _ _ => Expr.anyArgs f args
   | .compoundLit _ steps => Expr.anySteps f steps
   | .stmtExpr _ body v => Stmt.anyArr f body || Expr.anyOpt f v
@@ -876,6 +883,23 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.expr", "a compound assignment adding a pointer to an integer (GNU) is outside the slice")
   | .atomicRMW .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicCompareExchange ..
   | .atomicFence _ | .atomicSignalFence _ => some ("slice.atomic", "atomic operations are outside the slice")
+  -- A call of a generic `libatomic` helper that the frontend's lowering of
+  -- an atomic operation made (`generated`, lean-c-frontend#228,
+  -- docs/AST.md, *Calls the lowering generates*): the atomic operation it
+  -- stands for is outside the slice, and the generic helpers' contracts
+  -- (docs/design/CONCURRENCY.md, 2.6) are not yet the semantics'.
+  | .call _ _ _ true =>
+    some ("slice.atomic", "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")
+  -- Builtins the semantics has no rule for: the roundings to an integral
+  -- value, `copysign` and Clang's elementwise minimum and maximum
+  -- (lean-c-frontend#230, #195). (`fabs`, which the frontend now also
+  -- gives `float` and `long double` operands, is refused above with
+  -- `sqrt`.)
+  | .builtin (.toIntegral _) .. =>
+    some ("slice.builtin", "__builtin_floor, __builtin_ceil, __builtin_trunc, __builtin_round, __builtin_rint and their variants are outside the slice")
+  | .builtin .copysign .. => some ("slice.builtin", "__builtin_copysign and its variants are outside the slice")
+  | .builtin (.elementwise _) .. =>
+    some ("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
     else none
@@ -1340,7 +1364,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
-  | .call fn args fty, fl => checkCallee loc fn fty fl ++ checkArgs args fl
+  | .call fn args fty _, fl => checkCallee loc fn fty fl ++ checkArgs args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
@@ -1413,7 +1437,9 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
   | .zero path, _ =>
     if pathOk path then ok else
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
-  | .string _ _ _, _ => reject "slice.init" loc "string initialisers are outside the slice"
+  -- A character or wide array initialised from a string literal: checked
+  -- with the object's type (`compInitStep`, `strArrOk`).
+  | .string _ _ _, _ => ok
 
 /-! ### GNU range designators without a temporary
 
@@ -1596,7 +1622,7 @@ def ExprNode.namesLocal (x : String) : ExprNode → Bool
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
       Expr.namesLocal x c || Expr.namesLocal x t || Expr.namesLocal x e
-  | .call f args _ => Expr.namesLocal x f || Expr.argsNameLocal x args
+  | .call f args _ _ => Expr.namesLocal x f || Expr.argsNameLocal x args
   | .builtin _ args _ _ => Expr.argsNameLocal x args
   | .compoundLit _ _ | .stmtExpr _ _ _ => true
 
@@ -1952,9 +1978,17 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl
   | .ret (some e), fl =>
-    -- `return e` with a `void` `e` (in a `void` function, a GNU
-    -- extension; C17 6.8.6.4p1 makes it a constraint violation, which the
-    -- frontend refuses but its `WellTyped` admits: issue #28).
+    -- `return e` with a `void` `e` as a node (in a `void` function, C17
+    -- 6.8.6.4p1 makes it a constraint violation; in a non-`void` one the
+    -- frontend refuses the conversion, 6.3.2.2p1 and 6.8.6.4p3,
+    -- `conv.incompatible`). The pinned frontend never gives this node:
+    -- in a `void` function, where GNU extensions are allowed (a GNU
+    -- dialect, an `__extension__` region, a system header), it elaborates
+    -- `return e;` with a `void` `e` (a GNU extension, lean-c-frontend#231)
+    -- to the two statements `e; return;`, which this check does not see,
+    -- and elsewhere, in a `void` function, it refuses it
+    -- (`stmt.return-value`). Its checker refuses
+    -- the raw node too (`StmtWT.retSome`). The refusal here is defensive.
     (match e.ty.ty with
       | .void => reject "slice.return-void" e.loc "a return statement with a void expression is outside the slice"
       | _ => ok) ++
@@ -2054,7 +2088,10 @@ mutual
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int *p =
-(int *)1;` is an eight-byte integer). Strings are outside the slice;
+(int *)1;` is an eight-byte integer). An array initialised from a string
+literal (`StaticInit.string`) is accepted here (for the object and its
+flattened data see `checkGlobal`); for a literal used as a pointer
+value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
@@ -2062,7 +2099,14 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl
   | .zero, _ => ok
-  | .string _, _ => reject "slice.init" loc "string initialisers are outside the slice"
+  -- A character or wide array initialised from a string literal: its
+  -- bytes are among the flattened ones, as for any other array (the
+  -- frontend's `StaticInit.string` carries the code units retained for
+  -- the destination (see `LeanCFrontend.Elab.toStatic`) and references
+  -- no literal object; an unreferenced `StringData` the elaboration may
+  -- still record, through brace elision into a nested member, is removed
+  -- by `prune`).
+  | .string _, _ => ok
 
 def checkStaticInits (loc : SrcPos) : List StaticInit → (floats : Bool := false) → Result
   | [], _ => ok
@@ -2089,6 +2133,15 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
         | some pos => reject "slice.init" pos
             s!"the initialiser of {what} folds a floating-point operation whose result is not unique, outside the slice"
         | none => ok) ++
+      -- GCC's static initialisation of a flexible array member (a GNU
+      -- extension, lean-c-frontend#214): the object can extend past `sizeof`
+      -- its type, which no rule of the semantics allocates
+      -- (`GlobalInit.flexCount`). The guard is on the count, not the
+      -- extent: it refuses the extension even where the elements add no
+      -- bytes (zero-sized elements, as a GNU empty structure's).
+      (if i.flexCount == 0 then ok else
+        reject "slice.init" g.loc
+          s!"the initialiser of {what} gives its flexible array member elements (a GNU extension), outside the slice") ++
       (if !typed.rejections.isEmpty || i.flat.all (DataItem.inSlice · floats) then ok else
         reject "slice.init" g.loc s!"the initialiser of {what} is outside the slice") ++
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
@@ -2545,7 +2598,7 @@ def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ =>
       compExpr cs a ++ compExpr cs b
   | .cond c a b => compExpr cs c ++ compExpr cs a ++ compExpr cs b
-  | .call fn args _ => compExpr cs fn ++ compArgs cs args
+  | .call fn args _ _ => compExpr cs fn ++ compArgs cs args
   | .builtin _ args _ _ => compArgs cs args
   -- Rejected by `checkExpr`.
   | .compoundLit _ _ | .stmtExpr _ _ _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .complexPart ..
@@ -2583,19 +2636,49 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
     | none => false
   | _, _ => false
 
-/-- An initialisation step of an object of type `ty`: its subobject
-exists (`C.subobject`: elements within their arrays, members that are no
-bit-fields) within the object (`initFits`); a store's is of a type of
-the slice (`QualType.slice?`: not `volatile`, say), and a zero
-initialisation's is an object of the slice. These are `Typed.initStep`'s
-facts of the subobject, so that an initialiser the lowering cannot store
-is refused here, never an internal error. Its path also meets no array
-of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
-over a member `int m[2][3]` would type and lower), but a restriction of
-the intake, which keeps the slice as it was before `C.subobject` had
-paths through arrays of arrays. An object whose type is outside
-the slice is refused for its type (`checkObjTy`), not for its
-initialisers. -/
+/-- The array `sty` at `path` in an object of type `ty`, initialised
+from the code units `units` of a string literal, `count` of them copied
+(the frontend's `InitStep.string`), meets this array predicate (for
+the slice's decision on the step see `compInitStep`, which also asks
+`initFits` and `rowsOnPath`; for the rule's premises see
+`C.Step.initString`): an array of a known
+number `n` of elements of an
+integer type of the slice (`intKindOk`, a restriction of the slice, not
+of the rule), with no volatile part and not
+inside a volatile object (`C.volAbove`), and `count` and `units` with: `count = min n units.size`, and at most one unit, the last,
+not copied (`units.size ≤ n + 1`). No null is checked. For the
+frontend's own check see `StringStepOK`; for the units the elaboration
+gives see docs/TRUST.md. -/
+def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (sty : QualType)
+    (units : Array Nat) (count : Nat) : Bool :=
+  match sty.ty with
+  | .array (.mk (.int k) _ _) (.fixed n) => intKindOk k && !VerifiedCC.C.hasVolatile sty &&
+      !VerifiedCC.C.volAbove cs ty path.toList && count == min n units.size && decide (units.size ≤ n + 1)
+  | _ => false
+
+/-- The diagnostic of the string branch of `compInitStep` (see there)
+past its `rowsOnPath` check: the premise of `initFits` and
+`strArrOk` that fails, for the diagnostic, in this order: the shape of
+the array (for an enumerated element type see `C.objSize`), the element kind (`intKindOk`), the fit,
+the volatility, then the counts. -/
+def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
+    (units : Array Nat) (count : Nat) : String :=
+  let what := s!"a string initialiser of a destination of type '{QualType.show sty}'"
+  match sty.ty with
+  | .array (.mk (.int k) _ _) (.fixed n) =>
+    if !intKindOk k then s!"{what} is outside the slice (its element type)"
+    else if !initFits cs ty off sty then s!"{what} that does not fit in its object is outside the slice"
+    else if VerifiedCC.C.hasVolatile sty || VerifiedCC.C.volAbove cs ty path.toList then
+      s!"{what} is outside the slice (a volatile array, or one inside a volatile object)"
+    else s!"{what} is outside the slice (the literal's {units.size} code units, {count} copied, are not a step of the semantics into {n} elements)"
+  | _ => s!"{what} is outside the slice (only arrays of a known length of a non-enumerated integer type)"
+
+/-- An initialisation step of an object of type `ty`: for what each case
+asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
+`strArrOk`, and the `.store` case's exemption, for which see that
+branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
+`Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
+zero case's volatility check, with `C.hasVolatile`). -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
@@ -2614,7 +2697,14 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
     | some (off, sty) => if initFits cs ty off sty then ok else
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"
     | none => reject "slice.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
-  | .string _ _ _, _ => ok
+  | .string path units count, _ =>
+    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
+    | some (off, sty) =>
+        if rowsOnPath cs ty path.toList then
+          reject "slice.init" loc "a string initialiser into or through an array of arrays is outside the slice"
+        else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
+        reject "slice.init" loc (strWhy cs ty path off sty units count)
+    | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
 
 mutual
 /-- The member accesses and initialisations of a statement of a function
@@ -2623,7 +2713,10 @@ def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt
   | .expr e, _ => compExpr cs e
   | .init x steps, fl =>
     match vars.find? (·.name == x) with
-    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs loc v.type st fl) ok
+    -- The declaration's own position (`v.loc`): a zero or string step
+    -- has none, and `loc` is only the position available, of an earlier
+    -- statement, of this one's first store, or of the enclosing one.
+    | some v => steps.foldl (fun acc st => acc ++ compInitStep cs v.loc v.type st fl) ok
     | none => ok
   | .block _ body, fl => compStmts cs vars loc body fl
   | .ite c t e, fl => compExpr cs c ++ compStmt cs vars c.loc t fl ++ compStmt cs vars c.loc e fl
@@ -3224,7 +3317,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
-  | .call f args _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
+  | .call f args _ _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
   | .conv .lvalue e _ _, _ => { accs := if track then [(Access.of addr e, 1)] else [] } ++ Expr.facts cs addr track e
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
@@ -3371,7 +3464,7 @@ def ExprNode.addrLocals : ExprNode → List String
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
     Expr.addrLocals c ++ Expr.addrLocals t ++ Expr.addrLocals e
-  | .call f args _ => Expr.addrLocals f ++ Expr.argsAddrLocals args
+  | .call f args _ _ => Expr.addrLocals f ++ Expr.argsAddrLocals args
   | .builtin _ args _ _ => Expr.argsAddrLocals args
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _ => []
@@ -3436,7 +3529,7 @@ def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
         "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the member within a structure or union holding a pointer: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
     d72Expr cs d ++ d72Expr cs s ++ d72Expr cs n
   | .builtin _ args _ _ => d72Args cs args
-  | .call f args _ => d72Expr cs f ++ d72Args cs args
+  | .call f args _ _ => d72Expr cs f ++ d72Args cs args
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => d72Expr cs e
@@ -3651,8 +3744,17 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- which the compiler does not emit yet, so a unit with any is refused,
   -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
   -- literal the frontend records though it folds the `sizeof`; `prune`
-  -- removes the literals of the header definitions it removes). A use of
-  -- a literal is refused where it is too (`slice.expr`, `slice.init`).
+  -- keeps only the literal objects its kept definitions designate, so it
+  -- also removes those the frontend recorded unreferenced, of a folded
+  -- `sizeof` or of brace elision). For a literal as an expression see
+  -- `checkExpr`, `prune` and `InSlice.strings`. An array
+  -- initialised from one references no literal object (`prune` removes
+  -- any entry left unreferenced): automatic, it is a
+  -- string step (`InitStep.string`); static, a `StaticInit.string` with
+  -- flattened startup bytes; with a later designator overriding an
+  -- element (`{ .a = "ab", .a[2] = 'x' }`), see
+  -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`
+  -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
@@ -3748,7 +3850,7 @@ def nodeStrs : ExprNode → List String
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprStrs a ++ exprStrs b ++ exprStrs c
-  | .call f args _ => exprStrs f ++ exprArrStrs args
+  | .call f args _ _ => exprStrs f ++ exprArrStrs args
   | .builtin _ args _ _ => exprArrStrs args
   | .compoundLit _ steps => stepArrStrs steps
   | .stmtExpr _ body v => stmtArrStrs body ++ optStrs v

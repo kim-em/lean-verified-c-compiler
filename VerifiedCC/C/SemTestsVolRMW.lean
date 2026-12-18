@@ -220,7 +220,9 @@ theorem vol_add_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩
 /-- **`Step.volRMW` makes the events pending, and the trace is the read,
 then the write:** after `v += 3` in a callback during the external call
 `f`, the open semantics makes the trace `[read, write]` and reaches the
-value 10, with both events in the call's history, in that order. -/
+value 10, with both events in the call's history, in that order (they
+go to the nearest pending frame, `recordEv`: an `asm` block's, in a
+callback from a block). -/
 theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (f : String) (args : List AbiVal)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     ∃ m', Star (openLTS L E) (.expr (vadd 3) .discard k a [.pending f args [] rt e c k' a'] (mem 8 seven), log)
@@ -536,6 +538,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | volCopy => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | litStoreUB => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | litStoreBFUB => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | litZeroBFUB => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | exprAggUB hp _ hn _ _ =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     simp [AggNodeIn, addN] at hn
@@ -615,7 +618,7 @@ theorem vol_add_misaligned_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     cases hl with
     | mk hres =>
       cases hres with
-      | blk _ _ _ _ hal => exact absurd (hal _ consistent16) (by decide)
+      | blk _ _ _ _ hal => exact absurd (hal _ placement16) (by decide)
   refine .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
     ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl (.inr ⟨?_, rfl⟩) ?_
   · rintro ⟨ev, hr⟩
@@ -946,11 +949,11 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
       (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
       (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (compoundNC_of (noConflict_nil_right _))
-        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl
           (.int (exposeInts _ [0, 0, 0, 0]) rfl))
         (.known rfl rfl rfl) (.int rfl)
         (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl rfl rfl)
         (by rintro ⟨x, hx, -, -, hs⟩; simp only [pTouches, List.append_nil, List.mem_cons, List.mem_nil_iff, or_false] at hx
             rcases hx with rfl | rfl <;> exact absurd hs.1 (by decide))
         (.int rfl))
@@ -1140,7 +1143,7 @@ def blkX2 : Block := { blkX with size := 24 }
 
 def memR : Mem :=
   { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX2 else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem memR_load : memR.Load .ptr 8 (.blk 0 0) 0 0 memR (.ptr (.blk 1 0)) :=
   .mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))
@@ -1421,7 +1424,7 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memR :=
-  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
+  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/
@@ -1448,13 +1451,13 @@ theorem vm_ptr_sub_held (a : Act) :
    _, rfl, by decide⟩
 
 /-- A call with no operands, ready. -/
-def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true)) intTy []
+def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true) false) intTy []
 
 /-- A call ready in the element size gives the held read up. -/
 theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
     Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyC]) m
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
-  .vmCompoundDrop ⟨_, _, _, _, _, .hole [], .hole [], .here, by simp⟩
+  .vmCompoundDrop ⟨_, _, _, _, _, _, .hole [], .hole [], .here, by simp⟩
 
 /-- The held read is a read-modify-write in progress, with its element
 size started too (`heldRead`): no call starts then. -/
