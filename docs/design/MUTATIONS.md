@@ -163,8 +163,12 @@ For every module in the closure it reads:
   `sym` simproc, dsimproc and discharger elaborators), to the
   `initialize` registrations;
 - the namespaces it declares (an `open` resolves a name among them),
-  but a declaration's own name, which an auxiliary declaration under it
-  (`foo.match_1`) makes a namespace;
+  but one whose only constants of the module under it are generated
+  ones (a declaration `foo` is a namespace once `foo.match_1` or
+  `foo.eq_1` exists, which a change of its body alone can add), and
+  private ones; an explicitly declared namespace with nothing under it,
+  one that is also a declaration's name, or one starting with `_` is
+  kept;
 - its constants whose type is one of those handlers' (a `local` one
   leaves no exported entry), and which of them are compiled parser code
   (type `Parser` or `TrailingParser`, not a `ParserDescr`);
@@ -233,9 +237,16 @@ tactic block, a command elaborator of a helper (one that evaluates a
 mutated definition and then opens a namespace with scoped syntax, say)
 or a hook like these, can change how a later command parses without
 any change the recheck sees. The way out is a check of the mutant's own
-command boundaries (#497). A parse change caused purely by declarations
-is checked: the report records the namespaces each module declares,
-since adding one can change what an `open` resolves to.
+command boundaries (#497). So, too, is a change in which scoped syntax
+or notation is active, through what an `open`, `open scoped`, `hiding`
+or `export` resolves to (a namespace a mutation adds, a homonym, a
+renamed declaration an `open ... hiding` names), even one caused by
+declarations alone: the report records the namespaces each module
+declares, which catches the plain cases, but not every resolution. The
+only exposure today is Kraken.X64.Sha256's scoped notation (`Σ₀`,
+`Σ₁`), the one non-core scoped syntax in any named test's closure; no
+`.lean` file of the repository uses `open scoped`, and no registered
+mutation adds or removes a namespace.
 
 Recorded restrictions (P3, over-refusal): a mutation whose module such
 code does reach is refused even if the code would not change, a test
@@ -376,9 +387,9 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list, about 2,800 mutations at
-about 40 s per mutant per core for its build, takes about 7.8 hours of
-four cores for the builds alone, and about 8.6 hours with each `KILLED`
+It is not part of `tests/run.sh`. The whole list, about 2,900 mutations at
+about 40 s per mutant per core for its build, takes about 8.0 hours of
+four cores for the builds alone, and about 8.8 hours with each `KILLED`
 mutant's `env_recheck` (about 4 s; nearly every mutant is `KILLED`), on
 top of the harness's own baseline build, so
 locally one runs the mutations of the definitions one changed (by
@@ -393,8 +404,8 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 350 of the about 2,800 mutations takes about 59 minutes of mutant
-builds on a hosted runner's four cores, about 64 with the rechecks, after
+about 361 of the about 2,900 mutations takes about 60 minutes of mutant
+builds on a hosted runner's four cores, about 66 with the rechecks, after
 a `lake build` of about 15 minutes with a warm cache and the harness's
 own baseline build: more than the timeout, so at that rate a shard does not
 finish (the shard count was sized for about 710 mutations; #476).

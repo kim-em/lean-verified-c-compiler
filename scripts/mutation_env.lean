@@ -98,20 +98,37 @@ def entries (env : Environment) (i : ModuleIdx) : Array (String × Option Name) 
   ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (f, g) => (s!"builtin_init {f} {g}", some f))
   ++ (builtinInitAttr.ext.getModuleEntries env i).map (fun (_, g) => ("", some g))
 
-/-- The namespaces module `i` declares that are not declarations (`Lean.namespacesExt`'s
-entries, which are names;
+/-- Names Lean generates under a declaration `foo` (its equations, recursors, matchers,
+proofs and the like), which a change of `foo`'s body or uses alone can add or remove. -/
+def generated (c : Name) : Bool :=
+  c.isInternalDetail || match c with
+    | .str _ s => ["eq_def", "eq_unfold", "induct", "mutual_induct", "splitter", "fun_cases", "below",
+        "brecOn", "binductionOn", "ibelow", "casesOn", "recOn", "rec", "noConfusion", "noConfusionType",
+        "ctorIdx", "sizeOf_spec", "inj", "injEq"].contains s
+    | _ => false
+
+/-- The namespaces module `i` declares (`Lean.namespacesExt`'s entries, which are names;
 the extension itself is private to Lean, so it is found by name among the registered
-ones). -/
+ones), but those whose only constants of the module under them are `generated` (a
+declaration `foo` is a namespace once `foo.match_1` exists) and private ones. A
+namespace declared with no constant under it, or one that is also a declaration's name,
+or one whose name starts with `_`, is kept. -/
 unsafe def namespaceEntries (env : Environment) (i : ModuleIdx) : IO (Array Name) := do
   let some ext := (← persistentEnvExtensionsRef.get).find?
       (privateToUserName ·.name == `Lean.namespacesExt)
     | throw (IO.userError "mutation_env.lean: no extension Lean.namespacesExt is registered")
+  -- For each proper prefix of a constant of the module: whether a constant under it is
+  -- not `generated`.
+  let mut under : Std.HashMap Name Bool := {}
+  for c in env.header.moduleData[i]!.constNames do
+    let g := generated c
+    let mut p := c.getPrefix
+    while !p.isAnonymous do
+      under := under.insert p (under.getD p false || !g)
+      p := p.getPrefix
   return (ext.getModuleEntries env i).filterMap fun e =>
     let n : Name := unsafeCast e
-    -- A declaration's own name is a namespace once an auxiliary declaration lives under it
-    -- (`foo.match_1`), which a change of `foo`'s body alone can add or remove: such names,
-    -- and private and internal ones, are left out.
-    if env.contains n || isPrivateName n || n.isInternal then none else some n
+    if isPrivateName n || under.get? n == some false then none else some n
 
 /-- Lean's own modules, which no module of the repository or its packages can change. -/
 def isCore (n : Name) : Bool :=

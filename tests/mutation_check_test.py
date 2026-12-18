@@ -762,7 +762,8 @@ try:
     envl = os.path.join(work, "envlean")
     os.makedirs(os.path.join(envl, "out"))
     envsrc = {"A": 'def markName : String := "mark"\ndef Extra.anchor : Nat := 0\n'
-                   'def pick (n : Nat) : Nat := match n with | 0 => 1 | _ => 2\n',  # `pick` is no namespace
+                   'def pick (n : Nat) : Nat := match n with | 0 => 1 | _ => 2\n'  # `pick` is no namespace
+                   'def Pv : Nat := 0\nnamespace Pv\nend Pv\nnamespace _Q\nend _Q\n',  # r15's P1-1, P1-2: kept
               "B": 'import Lean\nimport A\nopen Lean Elab Tactic\nelab "mk" : tactic => do\n'
                    '  unless markName == "mark" do throwError "renamed"\n',
               "C": 'import Lean\nimport B\nmacro "q" : tactic => `(tactic| done)\ninitialize pure ()\n'
@@ -805,7 +806,7 @@ try:
           and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
           and {k: v for k, v in erep["A"].items() if k != "import_flags"}
-          == dict(imports=["Init", "Init"], entries=[], namespaces=["Extra"], syntax_constants=[], parsers=[], roots=[],
+          == dict(imports=["Init", "Init"], entries=[], namespaces=["Extra", "Pv", "_Q"], syntax_constants=[], parsers=[], roots=[],
                   reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
     ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
