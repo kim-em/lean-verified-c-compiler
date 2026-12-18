@@ -5,8 +5,9 @@
    storage (Slice.memcpyChainOk). Without the refusal, y and z would
    load integer bytes with an integer-to-pointer provenance that is
    ambiguous between one past a and &b[0] (docs/C-SEMANTICS.md,
-   Restrictions, 3), so y < z would be undefined here, where TS 6010's
-   user disambiguation defines it (GCC 11.5 returns 0).
+   Restrictions, 3); since #440 PR 2, y < z is 0 here, as TS 6010's
+   user disambiguation and GCC 11.5 give, and the refusal stays until
+   #440 PR 3.
    expect: slice.ptr-bytes */
 int a[1], b[1];
 int main(void) {

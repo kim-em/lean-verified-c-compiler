@@ -6146,8 +6146,14 @@ so two loads are distinct ambiguities, which `Mem.SameObj` relates since
 alike); intact fragments of an ambiguous pointer reload as that one
 ambiguity. Two ambiguities sharing exactly one candidate are related by
 committing both to it (`ambUpLow`, `ambLowUp`), and neither rule applies
-once either side has a recorded choice (`sameObj_amb_committed_none`,
-`sameObj_shared_committed_other_none`). `Mem.choiceOf` reads a choice
+once either side has a recorded choice (`sameObj_amb_committed_none` for
+the same candidates, and VerifiedCC/C/SemTestsPtrBytesRed.lean
+`sameObj_crossed_committed_none` for the crossed rules; one side
+normalised to its other candidate, `sameObj_shared_committed_other_none`,
+`alias_other_choice`). That file also checks the steps that consume the
+rules (`Red.ptrRel`, `Red.ptrDiff`), the uses after a link, linked aliases
+and the environment's returns; VerifiedCC/IR/Lc/SemTests.lean `lc_amb_link`
+the IR forms. `Mem.choiceOf` reads a choice
 through the representative `Mem.ambRep`, and `Mem.commit` records it
 there (`link_picks_alike`); VerifiedCC/C/MemRep.lean proves that `link`
 keeps the representative idempotent.
@@ -6159,10 +6165,11 @@ keeps the representative idempotent.
 | `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
 | `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
-| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
+| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct identifiers with the same candidates also compare without a link, returning the memory unchanged, so later uses of the two can pick differently | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
 | `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
-| `c440-link-dropped` | C/Mem | SameObj.ambLink: the two ambiguities are not linked, so a later use of one can pick the other candidate for the other | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
-| `c440-link-choice-premise` | C/Mem | SameObj.ambLink: the first may already have a recorded choice, which the link would overwrite | C/SemTestsPtrBytes `sameObj_amb_committed_none` | not measured |
+| `c440-link-dropped` | C/Mem | SameObj.ambLink: the two ambiguities are not linked, so their later uses pick independently: one can pick x and the other y | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
+| `c440-link-choice-premise` | C/Mem | SameObj.ambLink: the first may already have a recorded choice; the link keeps it and the unresolved second inherits it, while the rule still reports the upper block even when that choice is the lower one | C/SemTestsPtrBytes `sameObj_amb_committed_none` | not measured |
+| `c440-uplow-choice-premise` | C/Mem | SameObj.ambUpLow: the first may already have a recorded choice, so a raw pair whose first is committed to its other candidate still compares in the shared block | C/SemTestsPtrBytesRed `sameObj_crossed_committed_none` | not measured |
 | `c440-uplow-one-commit` | C/Mem | SameObj.ambUpLow: only the first records the shared candidate, so the second can later pick its other one | C/SemTestsPtrBytes `sameObj_shared_amb` | not measured |
 | `c440-link-noop` | C/Mem | Mem.link: changes nothing, so linked ambiguities do not pick alike | C/SemTestsPtrBytes `link_picks_alike` | not measured |
 | `c440-commit-key-self` | C/Mem | Mem.commit: records the choice for the identifier itself, not its representative, so the others linked to it do not follow | C/SemTestsPtrBytes `link_picks_alike` | not measured |

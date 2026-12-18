@@ -542,8 +542,13 @@ two that share exactly one candidate `b`, the upper of one and the lower
 of the other, are both in `b`, and both record it (`ambUpLow`,
 `ambLowUp`). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
 `Red.ptrDiff`), so an ambiguity with a recorded choice is a block pointer
-there; the premises that neither has a choice keep the rules sound for
-any pointers. Any other pair is undefined. -/
+there, and its identifiers are ones a decode or conversion issued
+(below `ambNext`). The premises that neither has a choice keep a link or
+a commit from contradicting a choice already made; they do not make an
+identifier not yet issued safe to link (a fixture could link `ambNext`,
+which the next decode would then inherit), which no step does. The
+common block is at the model's block granularity, as for block
+pointers. Any other pair is undefined. -/
 inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat → Prop
   | blk {b o₁ o₂} : m.isLiveObject b → SameObj m (.blk b o₁) (.blk b o₂) m b o₁ o₂
   | ambFirst {b₁ b₂ i o} : m.isLiveObject b₁ →

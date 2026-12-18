@@ -70,9 +70,14 @@ need the byte lemmas of the address encoding, out of this file's scope).
   `*slot < *slot` is 0 and `p <= p` is 1 there, as under either
   interpretation of TS 6010 (#440). Two ambiguities that share exactly
   one candidate are both in it, in either order, and both record it
-  (`sameObj_shared_amb`); with either already committed, or committed to
-  its other candidate, none of these rules applies
-  (`sameObj_amb_committed_none`, `sameObj_shared_committed_other_none`).
+  (`sameObj_shared_amb`). With either raw operand of the same two
+  candidates already committed, no rule applies
+  (`sameObj_amb_committed_none`), and one past the other candidate (an
+  operand normalised by its choice) is in no common block with an
+  ambiguity sharing the other (`sameObj_shared_committed_other_none`);
+  the crossed rules with a committed operand, linked aliases, and the
+  steps of `Red.ptrRel` and `Red.ptrDiff` are in
+  VerifiedCC/C/SemTestsPtrBytesRed.lean.
   The controls: one past `y`, intact, against the ambiguity commits it to
   `y` (`sameObj_blk_amb_control`); and `p` holding an ambiguous
   pointer's fragments intact reloads as that same ambiguity
@@ -898,8 +903,8 @@ theorem sameObj_distinct_amb (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (hi
   | ambLowUp hac => exact absurd rfl hac
 
 /-- With one of the two already committed (a raw pointer, before
-normalisation), no rule relates them: the link would overwrite a choice
-made. -/
+normalisation), no rule relates them: a link would make the other inherit
+that choice while the rule reports the upper block. -/
 theorem sameObj_amb_committed_none (m : Mem) (b₁ b₂ i j : Nat) (hij : i ≠ j) (s : Bool)
     (hi : m.choiceOf i = some s) (m' : Mem) (b : BlockId) (o₁ o₂ : Nat) :
     ¬ Mem.SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m' b o₁ o₂ ∧
@@ -921,7 +926,7 @@ theorem sameObj_shared_amb (m : Mem) (a b c i j : Nat) (hac : a ≠ c) (hrep : �
   have hi' : m.choiceOf i = none := by simp [Mem.choiceOf, hrep, hi]
   have hj' : m.choiceOf j = none := by simp [Mem.choiceOf, hrep, hj]
   have hr : m.ambRep i ≠ m.ambRep j := by simp [hrep, hij]
-  refine ⟨⟨_, .ambUpLow hac hi' hj' hr hl, ?_⟩, ⟨_, .ambLowUp hac hi' hj' hr hl, ?_⟩⟩ <;>
+  refine ⟨⟨_, .ambUpLow hac (by simp [Mem.choiceOf, hrep, hi]) hj' hr hl, ?_⟩, ⟨_, .ambLowUp hac hi' hj' hr hl, ?_⟩⟩ <;>
     simp [Mem.commit, Mem.choiceOf, hrep, hi, hj, hij, Ne.symm hij]
 
 /-- With the first committed to its other candidate `a` (so normalised to
@@ -960,10 +965,13 @@ theorem boundary_two_loads (c : Nat → AByte)
     sameObj_distinct_amb _ 2 0 0 1 (by decide) rfl rfl ⟨_, rfl, rfl, rfl⟩⟩
 
 /-- **The link makes later uses pick alike.** After `p <= q` links the
-two boundary ambiguities, a use of the second that picks `x` (a load,
-`boundary_deref`) picks `x` for the first too, so `r - 1`, one past `y`
-under the other interpretation, is no longer available, and the same in
-the other direction; without the link the first would stay ambiguous. -/
+two boundary ambiguities `r` (identifier 0) and `s` (1), a use of `s`
+that picks `x` (as a load does, `boundary_deref`) picks `x` for `r` too,
+so `r - 1`, the last element of `y` under `r`'s lower interpretation
+(6.5.6p8), is no longer available, and the same in the other direction;
+without the link `r` would stay ambiguous. The load and arithmetic
+themselves are in VerifiedCC/C/SemTestsPtrBytesRed.lean
+(`link_load_then_sub`, `link_sub_then_load`). -/
 theorem link_picks_alike (c : Nat → AByte) :
     (((qm true 2 c).link 0 1).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .blk 0 0 ∧
       (((qm true 2 c).link 0 1).commit (.amb 2 0 0) true).norm (.amb 2 0 1) = .blk 0 0 ∧

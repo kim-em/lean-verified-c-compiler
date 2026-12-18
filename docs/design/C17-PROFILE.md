@@ -1239,13 +1239,15 @@ short of refusing common programs keeps out, each waiting for a ruling
 or its agreed fix;
 docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 *The profile and its costs*' less-defined table): among them
-`__builtin_expect`'s erased sequencing (#358). Relational comparisons of
-distinct unresolved ambiguous pointers that share a candidate, which a
-`__builtin_memcpy` aimed past a member through a reloaded pointer and the
-byte, member and union views through converted pointers could reach,
-are defined as TS 6010 does since #440 PR 2 (`Mem.SameObj.ambLink`,
+`__builtin_expect`'s erased sequencing (#358).
+
+**Resolved by #440 PR 2**: relational comparisons of distinct unresolved
+ambiguous pointers that share a candidate, which a `__builtin_memcpy`
+aimed past a member through a reloaded pointer and the byte, member and
+union views through converted pointers could reach, are defined as TS
+6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`); the direct forms stay refused by
-`slice.ptr-bytes` until #440 PR 3.
+`slice.ptr-bytes`, a retained intake restriction, until #440 PR 3.
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in

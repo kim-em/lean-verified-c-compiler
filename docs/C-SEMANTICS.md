@@ -289,7 +289,9 @@ environment). Pointer values are the spike's: `blk b off` (provenance `b`,
 and `amb b₁ b₂ i` (TS 6010 user disambiguation: an integer-to-pointer
 conversion of an address one past the end of exposed `b₁` and the start of
 exposed `b₂`; the first use that tells them apart picks one, and memory
-records the pick under `i`).
+records the pick for `i`'s class: under its representative `Mem.ambRep i`,
+read by `Mem.choiceOf`, so identifiers that `Mem.link` joined pick
+alike).
 
 Generalisations of the spike, each needed by C:
 
@@ -564,9 +566,12 @@ modification (`const_local_init_ok`).
   that later uses pick alike (`ambLink`, `Mem.link`: a recorded choice is
   read through `Mem.ambRep`, `Mem.choiceOf`); two sharing exactly one
   candidate are both committed to it (`ambUpLow`, `ambLowUp`); neither
-  applies once either has a recorded choice (restriction 3). A difference must be a multiple of the
-  element size and representable in `ptrdiff_t` (6.5.6p9), else
-  undefined.
+  applies once either has a recorded choice (restriction 3). All of these
+  find a common storage block, at the model's block granularity: like
+  two block pointers, they do not check C17's typed same-object or
+  same-array condition (6.5.8p4–5, *Structures and unions*). For a
+  difference, the byte delta must be a multiple of the element size and
+  the quotient representable in `ptrdiff_t` (6.5.6p9), else undefined.
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
 
@@ -1762,7 +1767,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the entry for converted-pointer views (*Kept in since #440 PR 2*), where a later relational comparison of distinct unresolved ambiguous pointers that share a candidate is defined as under TS 6010.
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is admitted, and here, being a store to padding, it reconstructs no pointer; a store through such a pointer that rewrites pointer storage is in the entry for converted-pointer views (*Kept in since #440 PR 2*), where a later relational comparison of distinct unresolved ambiguous pointers that share a candidate is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5) as under TS 6010.
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -10488,7 +10493,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Kept in since #440 PR 2*, the former gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Kept in since #440 PR 2*, the former gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined; since #440 PR 2 the refusal is a retained intake restriction, which PR 3 lifts, not the prevention of a semantic gap |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
@@ -10529,18 +10534,24 @@ justified*):
    it is undefined under every disambiguation (TS 6010's user
    disambiguation resolves an ambiguous value by its use, and no
    interpretation puts the two in one object), and so is a pair sharing a
-   candidate in the same position (`(a, b)` against `(a, c)`), which
-   needs a zero-size block no program reaches. Since #440 PR 2, two that
-   share a candidate are compared as TS 6010 does: with the same two
+   candidate in the same position (`(a, b)` against `(a, c)`, or `(a, c)`
+   against `(b, c)`), which needs a zero-size block that no program the
+   intake accepts reaches (it refuses zero-length arrays, and
+   `EnvOps.alloc` needs a positive size). Since #440 PR 2, two that
+   share a candidate are compared as TS 6010 does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5): with the same two
    candidates, at equal offsets, linked so that later uses pick alike
    (`Mem.SameObj.ambLink`, `Mem.link`), and with exactly one shared,
-   committed to it (`ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean).
+   committed to it (`ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean,
+   and the steps of `Red.ptrRel`, `Red.ptrDiff` and their IR forms in
+   VerifiedCC/C/SemTestsPtrBytesRed.lean and VerifiedCC/IR/Lc/SemTests.lean
+   `lc_amb_link`).
    *Not less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6
    leaves the mapping implementation-defined)*; subtraction is refused
    anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
    refuses every pointer subtraction; `slice.vla` for variably modified
-   pointees), and the integer-to-pointer refusals (`slice.conv`,
-   `slice.ptr-bytes`) stay until #440 PR 3.
+   pointees); the conversion check `slice.conv` (integer to pointer) and
+   the union-member and byte-copy check `slice.ptr-bytes` stay until #440
+   PR 3.
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
@@ -10902,13 +10913,13 @@ over-approximation, and refuses more than the programs it is for:
   `&*p`, and so `&s.a[k]` and `&(&s.tag)[1]`, are measured on through
   `p` (`&*` cancels, 6.5.3.2p3); an offset that is not a constant is
   refused, conservatively (issue #369); a pointer read from an object,
-  or returned by a call, aimed at the subobject is not seen (*Not yet
-  kept out*), nor is the conversion behind a pointer held in a variable
+  or returned by a call, aimed at the subobject is not seen (*Kept in
+  since #440 PR 2*, *A copy past a subobject*), nor is the conversion behind a pointer held in a variable
   or returned by a call: the checks of this guard (`Slice.memcpyChainOk`,
   `Slice.memcpyRangeOk`) follow each operand's pointer value only as far
   as a load or a call result, and still apply to what they see
   (*Kept in since #440 PR 2*: a later relational comparison of distinct
-  unresolved ambiguous pointers that share a candidate is defined as
+  unresolved ambiguous pointers that share a candidate is defined (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5) as
   under TS 6010). The type
   rule is checked at every type the operand is computed through, down
   to a pointer read from an object or returned by a call (`Slice.memcpyChainOk`:
@@ -10992,7 +11003,7 @@ scripts/mutation_check.py (docs/design/MUTATIONS.md).
 **Kept in since #440 PR 2.** These three entries were *not yet kept
 out*: the gap of each was a relational comparison of distinct unresolved
 ambiguous pointers that share a candidate, which the semantics now
-defines as TS 6010's user disambiguation does (`Mem.SameObj.ambLink`,
+defines as TS 6010's user disambiguation does (at the model's block granularity, as for block pointers: a common storage block, not C17's typed same-object or same-array condition, 6.5.8p4–5) (`Mem.SameObj.ambLink`,
 `ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean). The intake
 refuses the direct forms by `slice.ptr-bytes` until #440 PR 3 lifts
 those refusals; the first, from the environment, has no such refusal.
@@ -11004,14 +11015,17 @@ those refusals; the first, from the environment, has no such refusal.
   returns (`OfAbi.ptr` resolves it from its address, with a fresh
   ambiguity each time: with adjacent exported arrays `a` and `b`, two
   calls of a foreign `start()` returning `&b[0]` give pointers whose
-  `p < q` is false, as in C17, by `Mem.SameObj.ambLink`). And a
+  `p < q` is false, as in C17, by `Mem.SameObj.ambLink`;
+  VerifiedCC/C/SemTestsPtrBytesRed.lean `abi_returns`, and with the upper
+  object dead, `dead_upper`). And a
   character pointer the environment hands over into a pointer object of the units (a
   foreign `view(&p)`) lets the units' own character stores replace a
   fragment of `p` by an integer byte, after which two loads of `p` can
   be differently ambiguous, and compared as TS 6010 does (restriction 3).
   *Not less defined than C17 (TS 6010 baseline)* since #440 PR 2.
   (Subtraction of two pointers, the restriction's other operation, is
-  refused already, whatever the pointers: `slice.expr`, 6.5.6p9.)
+  refused already, whatever the pointers: `slice.expr`, and `slice.vla`
+  for variably modified pointees, 6.5.6p9.)
 * *A copy past a subobject through a pointer read from an object or
   returned by a call*: `unsigned long *t = &s.tag; __builtin_memcpy(t,
   words, sizeof s)` (or `tagp()` returning `&s.tag`) with `struct S {
@@ -11030,8 +11044,8 @@ those refusals; the first, from the environment, has no such refusal.
   would instead reload whole, `Mem.wholePtr`, `Mem.Decode.ptrWhole`),
   and a later relational comparison of reloads of `s.p` that are
   distinct unresolved ambiguous pointers sharing a candidate is defined
-  as under TS 6010 (*Byte, member and union views through converted
-  pointers*, below). *Not less defined than C17 (TS 6010 baseline)*
+  as under TS 6010, at the model's block granularity (*Byte, member and
+  union views through converted pointers*, below). *Not less defined than C17 (TS 6010 baseline)*
   since #440 PR 2.
 * *Byte, member and union views through converted pointers*
   ([#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440);
@@ -11115,18 +11129,20 @@ those refusals; the first, from the environment, has no such refusal.
   `secondAmb`), the reloads are ambiguities between `A` and `B` and between
   `B` and `C`; only `B` makes `<` on them defined, and
   `Mem.SameObj.ambUpLow` and `ambLowUp` compare them in it, at its start
-  and one past its end, and record `B` for both (`sameObj_shared_amb`);
-  with either already committed to its other candidate the pair is
-  undefined (`sameObj_shared_committed_other_none`), and none of the
-  three rules applies to an ambiguity with a recorded choice
-  (`sameObj_amb_committed_none`). The rules supply the common block and
+  and one past its end, and record `B` for both (`sameObj_shared_amb`;
+  every result, through linked aliases too, `shared_sameObj_every`); with
+  one normalised to its other candidate the pair is undefined
+  (`sameObj_shared_committed_other_none`, `alias_other_choice`), and none
+  of the three rules applies to a raw ambiguity with a recorded choice
+  (`sameObj_amb_committed_none` for the same candidates,
+  `sameObj_crossed_committed_none` for the crossed rules). The rules supply the common block and
   the two offsets at the model's block granularity, which `Red.ptrRel`
   compares; C17's own condition for subobjects (6.5.8p4–5: two scalar
   members of one structure `B` share its block, but only member order
   applies) is `Mem.SameObj`'s existing approximation for block pointers
   too. Pairs that share a candidate in the same position, `(a, b)`
-  against `(a, c)`, need a zero-size block, which no program reaches,
-  and stay undefined. *Not less defined than TS 6010's user
+  against `(a, c)` or `(a, c)` against `(b, c)`, need a zero-size block,
+  which no program the intake accepts reaches, and stay undefined. *Not less defined than TS 6010's user
   disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined)* since #440 PR 2; the intake still refuses the
   direct forms by `slice.ptr-bytes` until #440 PR 3. The
@@ -11182,7 +11198,8 @@ those refusals; the first, from the environment, has no such refusal.
     below `a`), the reload is an
     ambiguity, and `*p` accesses its upper candidate, `x`, and records
     that choice (`boundary_deref`, `boundary_deref_every`). In a
-    manually constructed `Mem` state, not one a program reaches (the
+    manually constructed `Mem` state, not one a program the intake
+    accepts reaches (the
     intake refuses zero-length arrays and `EnvOps.alloc` needs a positive
     size), a zero-size exposed block `z` at the boundary would be a
     third candidate, and
@@ -11263,10 +11280,10 @@ profile refusal):
   `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
   converted pointer held in a variable or returned by a call are the
   entry *Byte, member and union views through converted
-  pointers* below: member-aware accesses through them are #455, and
+  pointers* (*Kept in since #440 PR 2*, above): member-aware accesses through them are #455, and
   where they rewrite pointer storage a later relational comparison of
   distinct unresolved ambiguous pointers that share a candidate is
-  defined as under TS 6010 (*Kept in since #440 PR 2*).
+  defined as under TS 6010, at the model's block granularity.
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
@@ -12257,7 +12274,11 @@ checked for compatibility (*Type compatibility*).
   return p < q;` keeps the two fresh ambiguities `OfAbi.ptr` gives (each
   decay resolves its array to `b` but commits neither), and the
   comparison was undefined; `Mem.SameObj.ambLink` now gives false, as C17
-  does, the decays designating `b` (6.3.2.1p3, 6.5.8p5). The slice keeps
+  does, the decays designating `b` (6.3.2.1p3, 6.5.8p5). The agreement is
+  in the comparison's result only: the link leaves the lower choice
+  available after both decays (the decay commits nothing, above), so a
+  later `q[-1]` can still reach `a`, where C17's decay designated `b[0]`
+  and the negative index is outside its array (6.5.6p8). The slice keeps
   it out anyway (`slice.type`, tests/intake/reject/ptr-to-array.c and
   matrix.c: no pointers to arrays or arrays of arrays).
 * The initialisation of a structure, union or array of them by an

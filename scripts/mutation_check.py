@@ -17860,6 +17860,7 @@ MUTATIONS += [
 
 # --- Issue #440: a pointer's bytes rewritten through a character view.
 C_TESTS_PB = "VerifiedCC/C/SemTestsPtrBytes.lean"
+C_TESTS_PBR = "VerifiedCC/C/SemTestsPtrBytesRed.lean"
 MUTATIONS += [
     dict(id="c440-char-read-exposes",
          what="Decode.int: an integer read of a pointer's fragment reveals its object without exposing it, so, for an object not yet exposed, v[7] = v[7] loses *p",
@@ -17892,7 +17893,7 @@ MUTATIONS += [
                  "      v.toNat = a₁ + blk₁.size → v.toNat = a₂ → IntToPtr m v (.blk b₂ 0)")],
          test=(C_TESTS_PB, "boundary_load")),
     dict(id="c440-amb-same-any",
-         what="SameObj.ambSame: two distinct ambiguities with the same candidates are in one object",
+         what="SameObj.ambSame: two distinct identifiers with the same candidates also compare without a link, returning the memory unchanged, so later uses of the two can pick differently",
          file=C_MEM,
          hunks=[("  | ambSame {b₁ b₂ i} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ i) m b₂ 0 0",
                  "  | ambSame {b₁ b₂ i j} : m.isLiveObject b₂ → SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
@@ -17966,17 +17967,23 @@ MUTATIONS += [
 # `Mem.choiceOf`, `Mem.link`).
 MUTATIONS += [
     dict(id="c440-link-dropped",
-         what="SameObj.ambLink: the two ambiguities are not linked, so a later use of one can pick the other candidate for the other",
+         what="SameObj.ambLink: the two ambiguities are not linked, so their later uses pick independently: one can pick x and the other y",
          file=C_MEM,
          hunks=[("      SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) (m.link i j) b₂ 0 0",
                  "      SameObj m (.amb b₁ b₂ i) (.amb b₁ b₂ j) m b₂ 0 0")],
          test=(C_TESTS_PB, "sameObj_distinct_amb")),
     dict(id="c440-link-choice-premise",
-         what="SameObj.ambLink: the first may already have a recorded choice, which the link would overwrite",
+         what="SameObj.ambLink: the first may already have a recorded choice; the link keeps it and the unresolved second inherits it, while the rule still reports the upper block even when that choice is the lower one",
          file=C_MEM,
          hunks=[("  | ambLink {b₁ b₂ i j} : i ≠ j → m.choiceOf i = none → m.choiceOf j = none → m.isLiveObject b₂ →",
                  "  | ambLink {b₁ b₂ i j} : i ≠ j → True → m.choiceOf j = none → m.isLiveObject b₂ →")],
          test=(C_TESTS_PB, "sameObj_amb_committed_none")),
+    dict(id="c440-uplow-choice-premise",
+         what="SameObj.ambUpLow: the first may already have a recorded choice, so a raw pair whose first is committed to its other candidate still compares in the shared block",
+         file=C_MEM,
+         hunks=[("  | ambUpLow {a b c i j} : a ≠ c → m.choiceOf i = none → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →",
+                 "  | ambUpLow {a b c i j} : a ≠ c → True → m.choiceOf j = none → m.ambRep i ≠ m.ambRep j →")],
+         test=(C_TESTS_PBR, "sameObj_crossed_committed_none")),
     dict(id="c440-uplow-one-commit",
          what="SameObj.ambUpLow: only the first records the shared candidate, so the second can later pick its other one",
          file=C_MEM,

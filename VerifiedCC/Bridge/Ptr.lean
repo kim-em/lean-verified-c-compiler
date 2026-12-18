@@ -205,7 +205,7 @@ theorem sameObj_tgt (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat} {m' : Mem
     rw [hta₂] at hta₁; cases hta₁
     exact ⟨_, hta₂, by simp [Mem.blockSize, hb₁], rfl, l₁, l₂⟩
 
-/-- `SameObj` only records the pick of an ambiguous pointer, or links two. -/
+/-- `SameObj` only records choices (one ambiguous pointer's, or both of two that share one candidate) or links two identifiers, and keeps the blocks. -/
 theorem sameObj_mem (hI : MemInv ta m f) {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat}
     (h : Mem.SameObj m p q m' b o₁ o₂) : MemInv ta m' f ∧ m'.blocks = m.blocks := by
   cases h <;> first

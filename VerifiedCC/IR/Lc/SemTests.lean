@@ -343,6 +343,37 @@ theorem lc_ptrAdd_member_commits :
   · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := none) hp hk (fun _ h => by cases h) hz
     simpa [ptrAddCommit, Mem.commitAdd] using h
 
+/-- Temporaries 1 and 2 holding two distinct ambiguities between the two
+blocks of `memAmb2`, identifiers 0 and 1 (two reconstructions of one
+boundary address, #440). -/
+abbrev ρAmbs : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 1))
+
+theorem ρAmbs_eval :
+    (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmbs = some (.ptr (.amb 0 1 0)) ∧
+      (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρAmbs = some (.ptr (.amb 0 1 1)) := by decide
+
+/-- **`ptrCmp` and `ptrDiff` on two distinct ambiguities with the same
+candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
+`<` is 0, `<=` is 1 and the difference 0, and each step's memory links
+the two identifiers, so a later choice through either is read through the
+other. -/
+theorem lc_amb_link :
+    InstrStep ctxArr ρAmbs (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩)) memAmb2
+      (ρAmbs.set ⟨.cint, ⟨3⟩⟩ (.int 0)) (memAmb2.link 0 1) ∧
+    InstrStep ctxArr ρAmbs (.ptrCmp ⟨3⟩ .le (.temp ⟨1⟩) (.temp ⟨2⟩)) memAmb2
+      (ρAmbs.set ⟨.cint, ⟨3⟩⟩ (.int 1)) (memAmb2.link 0 1) ∧
+    InstrStep ctxArr ρAmbs (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) memAmb2
+      (ρAmbs.set ⟨.offset, ⟨3⟩⟩ (.int 0)) (memAmb2.link 0 1) ∧
+    ((memAmb2.link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true := by
+  have hs : memAmb2.SameObj (memAmb2.norm (.amb 0 1 0)) (memAmb2.norm (.amb 0 1 1)) (memAmb2.link 0 1) 1 0 0 := by
+    have h0 : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
+    have h1 : memAmb2.norm (.amb 0 1 1) = .amb 0 1 1 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
+    rw [h0, h1]; exact .ambLink (by decide) rfl rfl ⟨arr, by simp [memAmb2], rfl, rfl⟩
+  refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρAmbs_eval.1 ρAmbs_eval.2 hs,
+    .ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρAmbs_eval.1 ρAmbs_eval.2 hs,
+    .ptrDiff (o₁ := 0) (o₂ := 0) ρAmbs_eval.1 ρAmbs_eval.2 hs (by decide) (by decide) (by decide),
+    by simp [Mem.link, Mem.commit, Mem.choiceOf, memAmb2]⟩
+
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the
 structure (`Red.member`). -/
