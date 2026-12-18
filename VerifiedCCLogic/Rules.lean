@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCLogic.Assign
+import VerifiedCCLogic.IncDec
 
 /-!
 # The rules of `c_exec`
@@ -10,7 +10,7 @@ import VerifiedCCLogic.Assign
 Each rule reduces `Exec Q` of a statement state to `Exec Q` of the
 states its execution reaches, with the side conditions that make that
 execution the only one: the value of a pure expression (`pureVal`), the
-cell an assignment writes (`Asg`), the objects a block allocates
+cell an assignment or an increment writes (`Asg`, `Inc`), the objects a block allocates
 (`AllocLocals`). A loop is cut at its `while` with an invariant and a
 variant (`exec_loop`), and a condition splits on its value
 (`exec_while`, `exec_ite`).
@@ -91,6 +91,13 @@ theorem exec_assignStmt {lhs rhs : Ast.Expr} {ty cat loc} {k a stk m} {b n s al 
     (ha : Asg ⟨L, a⟩ m lhs rhs b n s al v) (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n v))) :
     Exec L E log Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k a stk m) :=
   only_exprS.exec <| (exec_assign ha notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
+
+/-- **An increment or decrement statement** (`i++;`, `--i;`). -/
+theorem exec_incDecStmt {lhs : Ast.Expr} {pre inc fe : Bool} {kd : ArithKind} {ct ty cat loc} {k a stk m}
+    {b n s al x r kl} (ha : Inc ⟨L, a⟩ m lhs inc kd ct b n s al x r kl)
+    (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n (convInt L.target kl r)))) :
+    Exec L E log Q (.stmt (.expr (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) k a stk m) :=
+  only_exprS.exec <| (exec_incDec ha notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
 
 /-- **A `while` loop's test**, split on the condition's value. -/
 theorem exec_while {c : Ast.Expr} {body k a stk m} {x : Int} (hv : pureVal ⟨L, a⟩ m c = some x)
@@ -232,6 +239,15 @@ theorem exec_nullForAssign {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {ty cat lo
     (h : Exec L E log Q (.stmt (.for c (some (.mk (.assign lhs rhs) ty cat loc)) body i) k a stk (storeMem m b n v))) :
     Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.assign lhs rhs) ty cat loc)) body i k) a stk m) :=
   exec_nullForStep (exec_assign ha notAsm_forStep) fun _ ⟨fp, he⟩ => ⟨_, fp, _, he, h⟩
+
+/-- **A `for` step that is an increment or decrement** (`i++`). -/
+theorem exec_nullForIncDec {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc fe : Bool} {kd : ArithKind}
+    {ct ty cat loc} {body : Stmt} {i : ForInit} {k a stk m} {b n s al x r kl}
+    (ha : Inc ⟨L, a⟩ m lhs inc kd ct b n s al x r kl)
+    (h : Exec L E log Q (.stmt (.for c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i) k a stk
+      (storeMem m b n (convInt L.target kl r)))) :
+    Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i k) a stk m) :=
+  exec_nullForStep (exec_incDec ha notAsm_forStep) fun _ ⟨fp, he⟩ => ⟨_, fp, _, he, h⟩
 
 /-- **The end of a pass through a `for` body with no step.** -/
 theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
@@ -392,6 +408,48 @@ theorem exec_nullForAssign_auto {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {ty c
       (storeMem m b n (valOf L a m rhs)))) :
     Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.assign lhs rhs) ty cat loc)) body i k) a stk m) :=
   exec_nullForAssign ⟨⟨r, t, l, hl, hb, ht, hd, hacc⟩, hc, pureVal_valOf hv⟩ h
+
+/-- The value of a cell as `c_exec` writes it. -/
+abbrev cellOf (m : Mem) (b n : Nat) (s : Bool) (al : Nat) : Int := (cellVal m b n s al).getD 0
+
+/-- The result of `++`/`--` as `c_exec` writes it, before the conversion
+back to the operand's type. -/
+abbrev incOf (T : Target) (inc : Bool) (sg : Bool) (w : Nat) (kc : IntKind) (x : Int) : Int :=
+  (intArith (if inc then .add else .sub) sg w (convInt T kc x) 1).getD 0
+
+theorem inc_auto {X : Ctx} {m : Mem} {lhs : Ast.Expr} {inc : Bool} {kd : ArithKind} {ct : QualType} {r : VarRef}
+    {t : QualType} {l : SrcPos} {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
+    (hb : refBlock X r = some b) (ht : intTy t = true) (hd : declVol X r = false)
+    (hacc : accessOf X.L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome)
+    (hr : (intArith (if inc then .add else .sub) sg w (convInt X.L.target kc (cellOf m b n s al)) 1).isSome) :
+    Inc X m lhs inc kd ct b n s al (cellOf m b n s al) (incOf X.L.target inc sg w kc (cellOf m b n s al)) kl := by
+  refine ⟨⟨r, t, l, hl, hb, ht, hd, hacc, htk⟩, ?_, kc, sg, w, hct, hk, ?_⟩
+  · obtain ⟨v, hv⟩ := isSome_iff.mp hc; simp [cellOf, hv]
+  · obtain ⟨v, hv⟩ := isSome_iff.mp hr; simp [incOf, hv]
+
+theorem exec_incDecStmt_auto {lhs : Ast.Expr} {pre inc fe : Bool} {kd : ArithKind} {ct ty cat loc} {k a stk m}
+    {r : VarRef} {t : QualType} {l : SrcPos} {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
+    (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false)
+    (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome)
+    (hr : (intArith (if inc then .add else .sub) sg w (convInt L.target kc (cellOf m b n s al)) 1).isSome)
+    (h : Exec L E log Q (.stmt .null k a stk
+      (storeMem m b n (convInt L.target kl (incOf L.target inc sg w kc (cellOf m b n s al)))))) :
+    Exec L E log Q (.stmt (.expr (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) k a stk m) :=
+  exec_incDecStmt (inc_auto hl hb ht hd hacc htk hct hk hc hr) h
+
+theorem exec_nullForIncDec_auto {c : Option Ast.Expr} {lhs : Ast.Expr} {pre inc fe : Bool} {kd : ArithKind}
+    {ct ty cat loc} {body : Stmt} {i : ForInit} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos}
+    {b n s al kl kc sg w} (hl : lhs = .mk (.var r) t .lvalue l)
+    (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true) (hd : declVol ⟨L, a⟩ r = false)
+    (hacc : accessOf L.target t = some (.int n s, al)) (htk : t.ty = .int kl) (hct : ct.ty = .int kc)
+    (hk : arithIntOf kd = some (sg, w)) (hc : (cellVal m b n s al).isSome)
+    (hr : (intArith (if inc then .add else .sub) sg w (convInt L.target kc (cellOf m b n s al)) 1).isSome)
+    (h : Exec L E log Q (.stmt (.for c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i) k a stk
+      (storeMem m b n (convInt L.target kl (incOf L.target inc sg w kc (cellOf m b n s al)))))) :
+    Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.incDec pre inc lhs kd ct fe) ty cat loc)) body i k) a stk m) :=
+  exec_nullForIncDec (inc_auto hl hb ht hd hacc htk hct hk hc hr) h
 
 theorem exec_ite_auto {c : Ast.Expr} {t e : Stmt} {k a stk m} (hv : (pureVal ⟨L, a⟩ m c).isSome)
     (ht : valOf L a m c ≠ 0 → Exec L E log Q (.stmt t k a stk m))

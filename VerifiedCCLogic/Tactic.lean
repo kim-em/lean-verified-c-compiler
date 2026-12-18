@@ -13,8 +13,9 @@ of `s` by the rules of `VerifiedCCLogic.Rules`, one rule per step,
 until it reaches a state it has no rule for: a return (`.ret`), the
 test of a loop it has been given an invariant for, or a statement
 outside the rules. Each rule's side conditions (the value of a pure
-expression, the cell an assignment writes, the objects a block
-allocates) are tried with the discharger, `c_disch` by default; those
+expression, the cell an assignment or a `++`/`--` writes, the absence
+of signed overflow in a `++`/`--`, the objects a block allocates) are
+tried with the discharger, `c_disch` by default; those
 it does not prove are left as goals, after the main one.
 
 * `c_exec using loop "l" (inv := I) (variant := μ)` cuts the loop
@@ -122,6 +123,7 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
       if eh == ``LeanCFrontend.Ast.Expr.mk then
         let (nh, _) ← headOf eargs[0]!
         if nh == ``LeanCFrontend.Ast.ExprNode.assign then return some ``exec_nullForAssign_auto
+        if nh == ``LeanCFrontend.Ast.ExprNode.incDec then return some ``exec_nullForIncDec_auto
       return none
     | _ => return none
   | ``LeanCFrontend.Ast.Stmt.label => return some ``exec_label
@@ -137,6 +139,7 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
     if eh == ``LeanCFrontend.Ast.Expr.mk then
       let (nh, _) ← headOf eargs[0]!
       if nh == ``LeanCFrontend.Ast.ExprNode.assign then return some ``exec_assignStmt_auto
+      if nh == ``LeanCFrontend.Ast.ExprNode.incDec then return some ``exec_incDecStmt_auto
     return none
   | ``LeanCFrontend.Ast.Stmt.init => return some ``exec_init_auto
   | ``LeanCFrontend.Ast.Stmt.while => return some ``exec_while_auto
