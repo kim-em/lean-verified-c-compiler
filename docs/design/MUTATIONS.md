@@ -6235,6 +6235,20 @@ was run once and killed by its named test.
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
 
+## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `snap-retout-internal` | C/Step | Step.retOut: a return into an internal caller may be a return to the environment | C/SemTestsSnap `no_retOut_into_internal` | not measured |
+| `snap-retout-late-convert` | C/Step | Step.retOut: the result is converted after the activation's objects die | C/SemTestsSnap `return_local_addr` | not measured |
+| `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
+| `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |
+
 ## The edition (CHOICE-ORACLE.md section 10, PR 2)
 
 The library clauses take the calling unit's edition: the hunks of the
@@ -6371,23 +6385,28 @@ mutated with the proofs that the semantics keeps the baseline invariant
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
 test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
 callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
-fixtures (below). The 29
-identifiers of the table were run together (`python3
-scripts/mutation_check.py -j 4` followed by the 29 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`), each killed by the named test.
+fixtures (below). The 33
+identifiers of the table were run together in one batch (`python3
+scripts/mutation_check.py -j 4` followed by the 33 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 33/33 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
 a call whose `CImplements` holds, is tested with the callback fixtures
-(#519), with its own mutant.
+(#519), with its own mutant. So is `KeepsInv.yield`'s `InCall t` guard
+(a yield after the invocation has returned is not asked about), with
+its own fixture and mutant in #519.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
-| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so the safety fields say nothing | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and the progress premise of total say nothing (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
-| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so no call is safe from an arbitrary entry | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so from an entry whose operations cannot be placed no call is safe (h_runs' call with no operations still is) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-envplace-fail-drop` | C/CallSpec | EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused | C/SemTestsCallSpec `envPlace_needs_fail` | not measured |
+| `cs-envplace-ops-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the response's own | C/SemTestsCallSpec `envPlace_own_ops` | not measured |
+| `cs-envplace-outcome-drop` | C/CallSpec | EnvPlaceStep: operations with an outcome are excused where another way of taking them fails | C/SemTestsCallSpec `envPlace_needs_no_outcome` | not measured |
 | `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `q_stuck_rejected` | not measured |
 | `cs-ret-post` | C/CallSpec | CallInTotal.ret: a return need not meet post | C/SemTestsCallSpec `h_not_eight` | not measured |
 | `cs-halt-drop` | C/CallSpec | CallInTotal.halt: a process end need not meet ends | C/SemTestsCallSpec `x_halt_rejected` | not measured |
@@ -6411,6 +6430,7 @@ a call whose `CImplements` holds, is tested with the callback fixtures
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
 | `cs-cimpl-keepsinv-drop` | C/CallSpec | CImplementsFrom: the call need not re-establish the invariant | C/SemTestsCallSpec `h_cimpl_breaks_priv` | not measured |
 | `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
 
 The proofs that the semantics keeps `Mem.EnvClosed`

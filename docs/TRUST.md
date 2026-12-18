@@ -854,8 +854,18 @@ are written to be read.
     displaced by the word offset (`opAddrOff` `:622`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
     `rcx = 64` is not; Kraken has no other bit-test operation.
+- **The memory invariant `C.MInv`** (`VerifiedCCSpec/C/MInv.lean`;
+  moved unchanged from `VerifiedCC/Proof/CStep/Mem.lean`): every block
+  is below `next`, live blocks have not died, and some placement is
+  consistent (`Mem.Consistent`). It is trusted only as a premise of
+  `C.CImplementsFrom` (the entry memory of an admitted call), which a
+  return's snapshot needs; the proofs that the semantics keeps it
+  (`Proof/CStep`) are untrusted. A stronger `MInv` would narrow the
+  configurations the function specifications cover, so changing it is
+  a trusted change.
 - **Function specifications** (milestone 14, #239;
-  `VerifiedCCSpec/C/CallSpec.lean`, with the environment-progress
+  `VerifiedCCSpec/C/CallSpec.lean`, with the memory invariant `C.MInv`
+  in `VerifiedCCSpec/C/MInv.lean` and the environment-progress
   premise `Sem.InfExec.Progress` in `VerifiedCCSpec/Sem/Progress.lean`;
   docs/design/IMAGE-CHECK.md, section 3). The C-level statements a user
   proves about the units: `C.CallInTotal` (total correctness of one call
@@ -888,7 +898,12 @@ are written to be read.
     replaces it for both (the response checks, `Contract.allowed`, see
     no memory);
   - the configurations are any waiting ones whose top frame is no
-    internal one (`CallerStack`) and every outcome of whose call
+    internal one (`CallerStack`), whose memory is well formed (`MInv`:
+    blocks below `next`, live blocks not dead, a consistent placement;
+    a return's snapshot, `Mem.SnapOK`, needs it, since with two live
+    shared objects at one address holding different bytes none exists
+    and the return has no step; every memory reachable from startup has
+    it), and every outcome of whose call
     operations (every memory `EnvOps` permits after them) satisfies
     `Inv`, not only reachable ones. So a proof needs the memory facts
     the function relies on, from the precondition (which sees the
@@ -1170,7 +1185,19 @@ its boundary assumes of the other code in the process:
   units' exported state, or writing output, for ever after the last
   return) has those operations in no trace, so the theorems say nothing
   about them; the behaviour they relate ends at that return
-  (docs/C-SEMANTICS.md, *Restrictions*, 10).
+  (docs/C-SEMANTICS.md, *Restrictions*, 10). The memory those reads
+  start from is constrained, though: the return carries the data memory
+  at the return (`Open.Step.retOut`'s snapshot, `byte data.dmem`), and
+  a return the source witness actually matches (one before the source's
+  trace is cut off, by undefined behaviour or by an environment
+  violation) has a source return whose snapshot
+  satisfies `C.Mem.SnapOK`: every byte of a live shared object is
+  mapped, even one with no value in the source, and agrees with the
+  source's byte wherever `intByte` defines one (#36's snapshot part,
+  decision 61:a). That fixes
+  the bytes at the boundary; later environment activity is in a trace
+  only as the operations of a later event that carries them, and
+  top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`; the closed C semantics boots that form and `int

@@ -515,6 +515,11 @@ def checkSlice : IO PUnit := do
       -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
       -- so the elaborated program is in the slice).
       if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
+      -- Nor one the driver makes from the source tokens, of an attribute
+      -- that the frontend discards (`Driver/PlacementAttr.lean`): the
+      -- elaborated program no longer shows it, so lowering cannot check
+      -- the expected diagnostic, which the driver's harness does.
+      if !accept && (src.splitOn "expect: slice.placement-attribute").length > 1 then continue
       -- Nor one the driver's frontend profile refuses during elaboration,
       -- before the slice check, whose unprofiled tree is in the slice
       -- (`Driver/Frontend.lean`, `frontendProfile`: a folded

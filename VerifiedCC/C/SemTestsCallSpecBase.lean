@@ -146,4 +146,13 @@ theorem fnMem_block {n : String} {b : BlockId} {blk : Block} (h : (fnMem n).bloc
 theorem fnMem_closed (n : String) : Mem.EnvClosed (fnMem n) := fun _ _ _ hb => by
   obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
 
+/-- A one-function memory is well formed (`MInv`, which `CImplementsFrom`
+assumes of the waiting memory). -/
+theorem fnMem_minv (n : String) : MInv (fnMem n) :=
+  ⟨fun b hb => by
+    have : b ≠ 0 := by rintro rfl; simp [fnMem, mem1] at hb
+    simp [fnMem, mem1, this],
+   fun b blk hb _ => by obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl,
+   ⟨_, consistent_one _ 64 (by simp [blk0]) (by decide) (by simp [blk0, Mem.addrBound]) (by simp [blk0])⟩⟩
+
 end VerifiedCC.C.SemTestsCallSpec

@@ -215,10 +215,10 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
         · exact .inr ⟨none, _, .retInternal hrv hi⟩
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
-        by_cases hex : ∃ m₁ x m₃, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-        · obtain ⟨m₁, x, m₃, hT, hE⟩ := hex
-          exact .inr ⟨_, _, .retOut hn hrv hT hE⟩
+        by_cases hex : ∃ m₁ x m₃ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
+        · obtain ⟨m₁, x, m₃, sn, hT, hE, hsn⟩ := hex
+          exact .inr ⟨_, _, .retOut hn hrv hT hE hsn⟩
         · by_cases hT : ∃ m₁ x, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x
           · obtain ⟨m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
@@ -227,9 +227,9 @@ theorem run_progress {s k a stk stk' m env} {t : Tail} (lg : List Event) (hck : 
             cases h with
             | retInternal => exact notInternal hstk hn _ _ _ _ rfl
             | retIndetUB => exact notInternal hstk hn _ _ _ _ rfl
-            | retOut _ hT' hE' =>
+            | retOut _ hT' hE' hsn' =>
               obtain ⟨m₁', hT'', he⟩ := hB _ _ hT'
-              exact hex ⟨m₁', _, _, hT'', by rw [← he]; exact hE'⟩
+              exact hex ⟨m₁', _, _, _, hT'', by rw [← he]; exact hE', hsn'⟩
             | retOutUB _ hno =>
               obtain ⟨m₁', hT', -⟩ := hA _ _ hT
               exact hno ⟨_, _, hT'⟩
