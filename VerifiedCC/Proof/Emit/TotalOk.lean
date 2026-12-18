@@ -586,6 +586,10 @@ theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.
       | float64 b => exact hkb
       | float80 b => exact hkb
       | float128 b => exact hkb
+      | labelAddr f l =>
+        have := sum_le_of_mem (List.mem_map_of_mem (f := DataItem.size) hd)
+        simp only [DataItem.size] at this
+        exact Nat.lt_of_le_of_lt this hlen
       | addr s off =>
         obtain ⟨hk1, hk2⟩ := hrefs s off hd
         simp only [dataItem, EItem.toItem]

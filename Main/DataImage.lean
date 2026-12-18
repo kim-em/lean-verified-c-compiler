@@ -169,7 +169,7 @@ theorem item_rel {S : C.Linked} {u : Nat} {sym' : String → Option Nat} {o : Op
   | float64 b =>
     simp only [C.initItemBytes, Option.some.injEq] at hcb; subst hcb
     exact ⟨_, rfl, int_item_rel ta m 8 b.toNat⟩
-  | float80 _ | float128 _ => simp [C.initItemBytes] at hcb
+  | float80 _ | float128 _ | labelAddr _ _ => simp [C.initItemBytes] at hcb
   | addr sy off =>
     simp only [C.initItemBytes] at hcb
     split at hcb

@@ -243,7 +243,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
   | .continue, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _ => by simp [Typed.stmtScoped]
   | .vlaBound .., _, _, _, _, _, _, hc | .vlaAlloc .., _, _, _, _, _, _, hc | .vlaFree _, _, _, _, _, _, _, hc
   | .vmDecl _, _, _, _, _, _, _, hc | .vmStatic .., _, _, _, _, _, _, hc
-  | .asm .., _, _, _, _, _, _, hc | .pragma _, _, _, _, _, _, _, hc => by
+  | .asm .., _, _, _, _, _, _, hc | .pragma _, _, _, _, _, _, _, hc | .computedGoto _, _, _, _, _, _, _, hc => by
     simp [Slice.checkStmt, reject_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc => by
     simp only [Slice.checkStmt] at hc

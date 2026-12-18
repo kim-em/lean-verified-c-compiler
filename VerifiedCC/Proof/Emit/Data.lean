@@ -33,6 +33,9 @@ def itemBytes : LeanCFrontend.Ast.DataItem → Option (List UInt8)
   | .float64 b => some (VerifiedAsm.Item.leBytes 8 b.toNat).toList
   | .float80 b => some (VerifiedAsm.Item.leBytes 16 b.toNat).toList
   | .float128 b => some (VerifiedAsm.Item.leBytes 16 b.toNat).toList
+  -- Emitted as eight zero bytes (`dataItem`; not reached, as the intake
+  -- refuses a label's address).
+  | .labelAddr .. => some (List.replicate 8 0)
   | .addr _ _ => none
 
 /-- The model directive of a non-address item has the item's bytes,
@@ -51,6 +54,10 @@ theorem dirBytes_dataItem (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : M
     simp only [itemBytes, Option.some.injEq] at h; subst h
     refine ⟨_, by simp only [EItem.lower, dataItem]; exact List.mem_singleton_self _, ?_⟩
     simp [Link.Linked.dirBytes, dirSize]
+  | labelAddr =>
+    simp only [itemBytes, Option.some.injEq] at h; subst h
+    refine ⟨Link.blank 8, by simp [EItem.lower, dataItem], ?_⟩
+    simp [Link.Linked.dirBytes, Link.blank, ByteArray.size_empty]
   | addr => simp [itemBytes] at h
 
 end VerifiedCC.Proof.Emit

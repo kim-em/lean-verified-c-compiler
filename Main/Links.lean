@@ -289,6 +289,7 @@ theorem comp_dir (h : emit o m al = .ok obj) (hm : m.Ok) (hn : NamesOk o m) {p :
         cases it with
         | addr s off => exact .inr ⟨y, hy, s, off, hit, by rw [← he]⟩
         | zeros n => simp [dataItem] at he
+        | labelAddr _ _ => simp [dataItem] at he
         | _ => simp only [dataItem, EItem.dir.injEq] at he; subst he; exact .inl ⟨_, rfl⟩
   · exact .inl hd
 
