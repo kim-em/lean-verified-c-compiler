@@ -100,6 +100,7 @@ summarised here, not re-argued.
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
 | `SemTestsMInv.lean` | the memory invariant `MInv`, clause by clause: definitions-only tests |
+| `SemTestsCallSpecInv.lean` | function specifications from the invariant proofs: `CImplements` from `CallInTotal` alone, and startups establishing `Mem.EnvClosed` |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -7924,9 +7925,11 @@ keeps a file-scope `asm` in `Program.fileAsms`
 (`frontend_file_asm`). The compiler's intake still refuses every `asm`
 (`slice.asm`, `Frontend/Slice.lean`), together with explicit register
 variables and file-scope `asm`. This section is the semantics
-of that future feature (semantics first). No proof covers it yet: the
-invariants of the existing proofs exclude `asm` states, because the
-units they hold of are in the slice. For the same reason the
+of that future feature (semantics first). No compiler-correctness proof
+covers it yet: the invariants of those proofs exclude `asm` states,
+because the units they hold of are in the slice (the function
+specifications' `keepsInv_envClosed` does step through `asm` states).
+For the same reason the
 correctness statements' documentation (`VerifiedCCSpec/Correctness.lean`,
 *What the traces cover* and `SafeAt`) names only external calls where
 this document names a pending external call or `asm` block: compiled
@@ -10296,12 +10299,17 @@ are about the open semantics `openLTS` in an environment `E`.
   it holds of the memory the closure starts from, nothing is left to
   share for a result that is no pointer (the call itself may break it
   before, by exposing a private block). The
-  semantics keeps it (#496): at startup, and at every waiting state
+  semantics keeps it (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`): at
+  startup (`startupEstablishes_envClosed`), and at every waiting state
   reachable from startup where a callback is admissible. A step that
   makes a new waiting memory where a callback is admissible makes it by an `ExposeClosure` (an external
   call, a return to the environment, an `asm` block with `asmMemory`)
   or by the environment's operations at a waiting state, which keep it;
-  the idle steps keep the memory. An `asm` block without `asmMemory`
+  the idle steps keep the memory (`good_star`). So every call
+  re-establishes it at the yields and the return `KeepsInv` observes
+  (`keepsInv_envClosed`; a running function may break it in between),
+  and a proof of `CImplements` owes only `CallInTotal`, under the same
+  entry premises (`cImplements_of_total` supplies `KeepsInv`). An `asm` block without `asmMemory`
   shares nothing, so it waits in a memory that need not satisfy it, and
   no callback is admissible there.
 * **`StartupEstablishes L Inv`**: every startup memory whose static
@@ -10314,8 +10322,10 @@ what the environment reaches (`h_share_ub_rejected`, by `safe`: the
 units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
 `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
-`KeepsInv.ret`), a trap and a process end the specification rules out
-(`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
+`KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
+yields (`y_breaks_priv`, a negated `KeepsInv` for the call to `y`, with
+the memory at the `asm` handoff, by `KeepsInv.yield`), a trap and a process end the
+specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
 after the call's operations, which make it true; `h_pre_false` assumes
 the precondition; `hg_not_h_at_64` puts
@@ -10324,7 +10334,11 @@ another function's block at the address `SymAddr` is asked about;
 `p_admits_used` needs the admission condition, at a well-formed memory
 (`MInv`) where a recorded comparison puts the next block at 65, so
 `n`'s object (alignment 4) has no placement and the call is undefined
-at entry (`pU_callInUB`).
+at entry (`pU_callInUB`);
+`startup_needs_ok` assumes the startup checks (`StartupOK`).
+`SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
+`h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
+takes a real startup (`SemTestsTls.LV_boots`) to an `EnvClosed` memory.
 
 ## The program's arguments (`Args.lean`, `CStep.boot`)
 

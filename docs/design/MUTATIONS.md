@@ -6488,7 +6488,8 @@ obligation is satisfied or vacuous there and dropping the premise
 changes no conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
-mutations, `VerifiedCC/C/SemTestsMInv.lean`) that shows the bug: a rejection (a
+mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
+in `VerifiedCC/Proof/CallSpec/EnvClosed.lean`, a proof there) that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
 stuck at a pragma (`q_stuck_rejected`), a return breaking
 an invariant, a trap, a process end, a diverging loop, an invariant the
@@ -6537,10 +6538,12 @@ judges it: with an outcome of the whole operation list, the definition
 an uncovered target in that outcome; with a violation, an uncovered
 target in the memory before the operations.
 `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
-mutated in #496, with the proofs that the semantics keeps the baseline
-invariant and a user-invariant test of `KeepsInv.yield`
-(`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
-`invDepth` premise) with the callback fixtures stacked on it. `cs-minv-bounded` mutates `MInv` itself, its
+mutated with the proofs that the semantics keeps the baseline invariant
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
+test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
+callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
+fixtures stacked on it.
+`cs-minv-bounded` mutates `MInv` itself, its
 `bounded` clause, which no specification test needs on its own
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
 `died_not_minv` and `cons_not_minv`; `cs-minv-bounded-live` and
@@ -6590,7 +6593,7 @@ its own fixture and mutant in #519.
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
-| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant | C/SemTestsCallSpec `h_keeps_of` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: without the depth guard, every `retOut` that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (`h_keeps_of`, the kill site, excludes it by the depth guard; `h_keeps_flag`'s second call of `h` is that scenario); an `extRet` stays outside | C/SemTestsCallSpec `h_keeps_of` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |
@@ -6625,3 +6628,22 @@ its own fixture and mutant in #519.
 | `cs-minv-bounded-next` | C/MInv | MInv: only the slot next need be empty, so a block above next, whose identifier a later allocation would reuse, is allowed | C/SemTestsMInv `gap_not_minv` | not measured |
 | `cs-minv-cons-nocon` | C/MInv | MInv: the placement need not agree with the recorded comparisons | C/SemTestsMInv `con_not_minv` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
+
+The proofs that the semantics keeps `Mem.EnvClosed`
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add five mutants: three
+name general proofs there, and `cs-keepsinv-yield` and `cs-startup-nook`
+name the fixtures `y_breaks_priv` and `startup_needs_ok` (`int x; int *p
+= &x + 2;`, whose startup establishes `False` only through the startup
+checks) of `SemTestsCallSpec`, which does not import the proofs,
+so a mutant that breaks a proof still reaches it. All the identifiers
+of both tables were run together (`python3 scripts/mutation_check.py
+-j 4` followed by the identifiers, with `LAKE_ARTIFACT_CACHE=false`),
+each killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-yields-asm` | C/CallSpec | Yields: an asm event with asmMemory = false (an empty basic asm, an extended asm without a memory clobber) is classified as yielding | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
+| `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
+| `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
+| `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
+| `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |

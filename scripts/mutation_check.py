@@ -18851,6 +18851,7 @@ MUTATIONS += [
 C_CALLSPEC = "VerifiedCCSpec/C/CallSpec.lean"
 SEM_PROGRESS = "VerifiedCCSpec/Sem/Progress.lean"
 C_TESTS_CS = "VerifiedCC/C/SemTestsCallSpec.lean"
+PROOF_CS = "VerifiedCC/Proof/CallSpec/EnvClosed.lean"
 MUTATIONS += [
     dict(id="cs-invdepth-flat",
          what="invDepth: a callIn opens no invocation, so a callback's retOut closes the call",
@@ -18973,7 +18974,7 @@ MUTATIONS += [
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    invDepth 0 t = some 0 → c.1 = .wait stk' m' → True\n")],
          test=(C_TESTS_CS, "h_breaks_priv")),
     dict(id="cs-keepsinv-ret-depth",
-         what="KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant",
+         what="KeepsInv.ret: without the depth guard, every retOut that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (h_keeps_of, the kill site, excludes it by the depth guard; h_keeps_flag's second call of h is that scenario); an extRet stays outside",
          file=C_CALLSPEC,
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    c.1 = .wait stk' m' → Inv m'\n")],
          test=(C_TESTS_CS, "h_keeps_of")),
@@ -19160,6 +19161,32 @@ MUTATIONS += [
          file=C_CALLSPEC,
          hunks=[("spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →", "spec.pre ⟨log, args, ops, m.envView⟩ → True →")],
          test=(C_TESTS_CS, "p_admits_used")),
+    dict(id="cs-yields-asm",
+         what="Yields: an asm event with asmMemory = false is classified as yielding",
+         file=C_CALLSPEC,
+         hunks=[("  | .asm info _ => asmMemory info = true\n", "  | .asm _ _ => True\n")],
+         test=(PROOF_CS, "yields_admissible")),
+    dict(id="cs-keepsinv-yield",
+         what="KeepsInv.yield: the call need not keep the invariant where it yields",
+         file=C_CALLSPEC,
+         hunks=[("    Yields ev → c.1 = .wait stk' m' → Inv m'\n", "    Yields ev → c.1 = .wait stk' m' → True\n")],
+         test=(C_TESTS_CS, "y_breaks_priv")),
+    dict(id="cs-envclosed-exposed",
+         what="Mem.EnvClosed: what the environment reaches is exposed, not shared",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true\n",
+                 "  ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.exposed = true\n")],
+         test=(PROOF_CS, "envClosed_of_exposeClosure")),
+    dict(id="cs-startup-noinit",
+         what="StartupEstablishes: every memory with defined initialisers, not only startup memories",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, StartupOK L m → Inv m\n")],
+         test=(PROOF_CS, "startupEstablishes_envClosed")),
+    dict(id="cs-startup-nook",
+         what="StartupEstablishes: every startup memory, not only one passing the startup checks",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, InitMem L m → Inv m\n")],
+         test=(C_TESTS_CS, "startup_needs_ok")),
 ]
 
 if __name__ == "__main__":

@@ -39,8 +39,11 @@ holds either way).
 * a stuck call is rejected: `q_stuck_rejected` (a body reaching a pragma
   of the floating-point environment: `CallInTotal.noStuck`);
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
-  an exposed private block: `KeepsInv.ret`); only the invocation's own
-  return is asked about: `h_keeps_of`, `h_keeps_flag`;
+  an exposed private block: `KeepsInv.ret`), `y_breaks_priv` (so does
+  the entry to `int y() { asm ("nop"); }`'s block, which yields:
+  `KeepsInv.yield`); only the invocation's own return is asked about:
+  `h_keeps_of`, `h_keeps_flag`;
+* which events yield, checked directly: `yields_cases`;
 * the invariant is assumed after the call's operations:
   `h_flag_not_eight` (the operations make it true), and the
   precondition is assumed: `h_pre_false`;
@@ -76,10 +79,11 @@ holds either way).
 
 Callbacks, executions with environment turns, specifications that
 observe the prior trace, the memory after a return and the invocation's
-trace, and undefined behaviour in a nested callback are
-tested with the callback fixtures, which
-build on the proofs that the semantics keeps the baseline invariant
-(#496).
+trace, and undefined behaviour in a nested callback are tested with
+the callback fixtures (a follow-up PR stacked on this one), which build
+on the proofs that the semantics keeps the baseline invariant. This
+module does not import those proofs; their uses are in
+`SemTestsCallSpecInv`.
 -/
 
 namespace VerifiedCC.C.SemTestsCallSpec
@@ -2466,5 +2470,110 @@ def noAbortSpec : CallSpec where
 checked, `noAbortSpec` would be met. -/
 theorem x_abort_rejected : ¬ CallInTotal LX EnvSpec.any noAbortSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
   hT.halt [.asm xInfo [], .abort []] _ x_runs_abort (by simp [InCall, invDepth]) rfl rfl
+
+/-! ### A yield
+
+`int y() { asm ("nop"); }`: a non-empty basic `asm`, which may touch
+memory (`asmMemory`), so the handoff meets `asmRespOK`'s memory
+condition for a callback; `Eno`'s contract still refuses every
+`callIn` there (`ContractOK`). -/
+
+def memInfo : AsmInfo := { template := "", volatile := true, outputs := #[], inputs := #[], clobbers := #["memory"] }
+
+def nopInfo : AsmInfo := { template := "nop", basic := true, volatile := true, outputs := #[], inputs := #[], clobbers := #[] }
+
+/-- Which events yield (`Yields`), checked directly: an external call,
+an `asm` block with a `"memory"` clobber or a non-empty basic one; not
+an empty basic `asm`, a return, or a turn of a pending operation
+(`envStep`, `asmStep`). (`cs-yields-asm`'s test is the proof
+`yields_admissible`.) -/
+theorem yields_cases :
+    Yields (.extCall "g" []) ∧ Yields (.asm memInfo []) ∧ Yields (.asm nopInfo []) ∧ ¬ Yields (.asm xInfo []) ∧
+      (∀ r sn, ¬ Yields (.retOut r sn)) ∧ (∀ ops, ¬ Yields (.envStep ops)) ∧ ∀ ops, ¬ Yields (.asmStep ops) :=
+  ⟨trivial, (by decide +kernel : asmMemory memInfo = true), (by decide : asmMemory nopInfo = true),
+    by simp only [Yields]; decide, fun _ _ => id, fun _ => id, fun _ => id⟩
+
+def yBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .asm nopInfo #[] #[] }
+
+def yF : FunctionDecl := { fd "y" .external .external (some yBody) with type := .mk intTy [] false false }
+
+def LY : Linked := { LH with units := [{ unitH with functions := #[yF] }] }
+
+/-- `y`'s block at 64 and the exposed private block 1. -/
+def yMem : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "y") .unit (some 64) true)
+      else if b = 1 then some privBlk else none,
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- The memory `y`'s block shares: block 1, now shared. -/
+def yShared : Mem := yMem.update 1 { privBlk with exposed := true, shared := true }
+
+theorem yMem_block {b : BlockId} {blk : Block} (h : yMem.blocks b = some blk) :
+    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "y") .unit (some 64) true) ∨ (b = 1 ∧ blk = privBlk) := by
+  by_cases h0 : b = 0
+  · subst h0; simp [yMem] at h; exact .inl ⟨rfl, h.symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp [yMem] at h; exact .inr ⟨rfl, h.symm⟩
+    · simp [yMem, h0, h1] at h
+
+theorem expose_y : Mem.ExposeClosure [] yMem yShared := by
+  refine .step ⟨⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩, rfl, rfl, .mk (.known rfl rfl rfl) rfl⟩ (.done ?_)
+  intro b blk _ hb
+  by_cases h1 : b = 1
+  · subst h1; simp [Mem.update] at hb; rw [← hb]
+  · simp only [Mem.update, h1, ↓reduceIte] at hb
+    rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rfl
+    · exact absurd rfl h1
+
+/-- An environment whose contract for `y`'s block refuses every event
+`AsmContract.allowed` checks: the block's end (`asmRet`), so `y` never
+returns, its operations (`asmStep`), every callback (`callIn`) and the
+end of the process (`exit`, `abort`). A trap (`AsmContract.trap`, a
+field of its own) stays permitted. -/
+def Eno : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
+
+/-- The steps of a call of `y` at 64 to its `asm` block, which shares
+block 1 and passes control to the environment. -/
+
+theorem y_runs :
+    Star (openLTS LY Eno) (.wait [] yMem, []) [hCall, .asm nopInfo []]
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared, [hCall, .asm nopInfo []]) := by
+  have h1 : (openLTS LY Eno).step (.wait [] yMem, []) (some hCall)
+      (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) :=
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      (by decide) .nil .nil rfl .nil, rfl⟩
+  have h2 : (openLTS LY Eno).step
+      (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
+        [hCall, .asm nopInfo []]) := by
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    · rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+    · have : asmMemory nopInfo = true := by decide
+      exact this ▸ .memory expose_y
+  simpa using Star.step h1 (Star.step h2 (.refl _))
+
+/-- **A broken invariant at a yield is rejected** (`KeepsInv.yield`): `y`
+is called from `yMem`, where block 1 is private (`PrivOne`), and its
+`asm` block shares it before passing control to the environment, so the
+call does not keep `PrivOne` there. `Eno` refuses the block's end, so
+the call never returns, and `KeepsInv.yield` is what fails. -/
+theorem y_breaks_priv : ¬ KeepsInv LY Eno PrivOne [] yMem [] 64 [] [] := by
+  intro hK
+  obtain ⟨blk, hb, hs⟩ := hK.yield [] (.asm nopInfo []) _ _ _ y_runs (by simp [InCall, invDepth])
+    (by decide : asmMemory nopInfo = true) rfl
+  simp [yShared, Mem.update] at hb
+  rw [← hb] at hs
+  cases hs
+
+/-! ### Startup -/
+
+/-- **`StartupEstablishes` assumes the startup checks** (`StartupOK`):
+`int x; int *p = &x + 2;` (`SemTestsR1.LP`) fails the address check in
+every startup memory (`static_addr_out_of_bounds_ub`), so its startup
+establishes any invariant, `False` included; were the checks not
+assumed, this would say that it has no startup memory. -/
+theorem startup_needs_ok : StartupEstablishes SemTestsR1.LP (fun _ => False) :=
+  fun m hm hok => SemTestsR1.static_addr_out_of_bounds_ub m hm hok.1
 
 end VerifiedCC.C.SemTestsCallSpec
