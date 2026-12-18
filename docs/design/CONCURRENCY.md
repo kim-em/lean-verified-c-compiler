@@ -729,7 +729,7 @@ anyway; section 5.3 and 7.2 give the argument.
    (the key's last value set by a `tss_set` was non-null, and the pass
    cleared it) is outside the C17 corollary (6.2). A destructor's own
    `tss_set(key, NULL)` is an ordinary clear, as in C17. C-SEMANTICS anchor
-   `c17-129`.
+   `c17-141`.
 32. **A failed `tss_create` leaves `*key` unwritten (follows the pinned
    runtime).** 7.26.6.1p6 sets `*key` to an indeterminate value on
    failure, a write; the pinned glibc writes nothing (2.1). The access
@@ -1183,7 +1183,7 @@ environment, during the call, start a new thread whose first action, for a compi
      steps may interleave with, attempting to write out each stream's
      pending bytes, its output events what the host accepts, and the files that `tmpfile` created are removed (7.22.4.4p4); the runtime's stream walk
      is a premise in `docs/TRUST.md` (the 2026-12-17 scope
-     ruling). **Only after that cleanup** does the environment perform
+     ruling; its callbacks call no unit and return, *stdio at exit*). **Only after that cleanup** does the environment perform
      `Event.exit 0 ops` (an `exit` call or a return from `main` carries
      its own status, 5.2). The handler order is a **live list**
      (7.22.4.4p3): a handler registered while exit processing runs goes
@@ -2457,7 +2457,7 @@ gives:
   hands a unit no pointer to a stream function or into a stream's
   storage, a unit makes no stream call and touches no stream's state. A foreign component's stream use is its own (its
   channels are outside the C17 corollary, 3.1), and the exit-time flush
-  is 2.1's. `__assert_fail` (assert) is admitted: its stream access is the library's and ends the program (7.2.1.1p2). Neither the exit-time flush nor `__assert_fail`'s diagnostic calls a unit function, a premise of `docs/TRUST.md` (*stdio at exit*), since a foreign `fopencookie` stream's callback can be one. The planned next increment,
+  is 2.1's. `__assert_fail` (assert) is admitted: its stream access is the library's and ends the program (7.2.1.1p2). Neither the exit-time flush nor `__assert_fail`'s diagnostic calls a unit function or reaches a foreign callback that does not return, a premise of `docs/TRUST.md` (*stdio at exit*), since a foreign `fopencookie` stream's callback can do either. The planned next increment,
   docs/design/CONCURRENCY-STDIO.md (draft PR #430), lifts the refusal with a model of
   the stream locks. Tests: deferred to PR C6.
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
@@ -2649,7 +2649,7 @@ bytes**, successful or failing (the settled exclusion, with
 generic compare-exchange fails only because the comparison resolved
 undefined bytes of a representation copy independently (2.6: the
 over-approximation that lets the first such attempt fail, which
-7.17.7.4p3 does not; *less defined than C17 (7.17.7.4p3, 6.2.6.1p4–p5, 7.22.3.4p2), blocking* [#504](https://github.com/kim-em/lean-verified-c-compiler/issues/504): such a compare-exchange, inline or through a helper, goes `wrong` where C17 gives an unspecified result, as with an untouched `malloc` byte as `*expected`, until docs/design/C17-PROFILE.md 5.2's cas-padding comparison lifts it). They take 7.17.3p13 in its acyclicity reading
+7.17.7.4p3 does not; *less defined than C17 (7.17.7.4p3, 6.2.6.1p4–p5, 7.22.3.4p2), blocking* [#504](https://github.com/kim-em/lean-verified-c-compiler/issues/504): an inline or sequential compare-exchange whose comparison covers such bytes goes `wrong` where C17 gives an unspecified result, as with an untouched `malloc` byte as `*expected` (a `libatomic` helper's comparison instead resolves the bytes, Part B 2.6, and is not `wrong`; this exclusion still covers it, successful or failing), until docs/design/C17-PROFILE.md 5.2's cas-padding comparison lifts it). They take 7.17.3p13 in its acyclicity reading
 (1.2.2, D15), not its literal one. And they use **byte-level memory
 locations** (1.2.11): the transcription `C17Exec.Consistent` takes as
 memory locations the bytes, and the runs of adjacent bit-fields (3.14's
@@ -5682,7 +5682,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); a foreign-side registration obligation for a lent block a unit frees or reallocates (#482, 2.2); every `wrong` verdict reached only through a Part B runtime departure (1.2's end, items 29 to 36; #477) not reported `wrong`; a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); a foreign-side registration obligation for a lent block a unit frees or reallocates (#482, 2.2); the inline compare-exchange over padding or unspecified non-trapping bytes (#504, Part A 3.1), for every compare-exchange form C6 or a later PR admits; every `wrong` verdict reached only through a Part B runtime departure (1.2's end, items 29 to 36; #477) not reported `wrong`; a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion (the runtime-departure item lifts only the verdicts; the exclusions 6.2 makes for them stay); an intake refusal in its place would discharge the
@@ -5841,6 +5841,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 155: **the model may define some C17 races in exit processing** (a documented departure, `docs/C-SEMANTICS.md` c17-138): part 1's P1 (a release sequence continued across `threadEnd` by a handler's store, ordinary or after a release fence) is P3 under the round-154 freeze, the corollary missing a C17 race, not a C17-defined program made wrong; C6's exclusion checks add both witnesses to 3.1's removal test. Part 1's P3s (the direct `pthread_create` of an exported unit function, `calloc`'s early `ENOMEM` for products that fit, `readRep` for `mremap`'s moved prefix) and part 2's (the seeded `errno` example's `__errno_location` call, TRUST's termination premise for a peer's `abort`, 6.1's silent helper thread under item 16, 7.2's relaxed read before a boundary, the post-#228 generic-symbol gate wording, the `idiv` fault in the Kraken request, the frontend alias test, the once-reset fixture).
+- Round 166 (1.2.31's null-destructor departure now has `c17-141`, `c17-129` being main's alignment entry): part 1's P3s (2.1 cites 6.2.4p4 for TLS and p6-p7 for automatic objects; 2.2's `cnd_wait` first-step list puts the mutex `objAcc` update before `syncRel`; 2.2 calls the zero-size access rule *more defined than C17*, 7.22.3p1) and part 2's (the `c17-138` cost row; 6.2's initial-stack explanation credits `Tso.PageMapped` with the page-layout checks beyond `Open.LinkLoaded`'s `Boundary.guard`, with a fixture past the old width check; 8's `threads_tls.c` adaptation; 11's `atomic_init` node; SOURCES' XSH `strerror`, XSH 2.9.2 and XBD 4.12 rows; C17-PROFILE's milestone-10 blocking entries under the blocking heading).
 - Round 165: part 1's P3s (2.1's "only after that cleanup" scoped to a normal exit reaching the end of its handler list, a handler's `_Exit` ending it first, 7.22.4.5p2; 1.2.13's frontend path, `CFrontend/Elab/Expr.lean`) and repeats of earlier rounds' (part 1's relaxed-publication qualification, round 150, and `aligned_alloc` citation, rounds 146 and 157; part 2's nine, rounds 135 to 160).
 - Round 164: part 1's P3s repeat earlier rounds' (125 to 163); part 2 found no P3.
 - Round 163: the P3s repeat rounds 157 to 162's.
@@ -5864,7 +5865,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 141, part 1 #3: 2.1's `_Exit(s)` ends with the requested status `s`; the host status is 7.22.4.4p5's (5.2's term).
 - Round 141, part 1 #1: C6's corollary check for 1.2.35 uses the shrink-and-tail-reuse case.
 - Round 141, part 2 #8: 2.3's seeded-record example publishes `&errno` before any library call accesses the slot's value (`__errno_location` itself is one).
-- Round 141, part 2 #9: an admitted `__assert_fail` reaches 2.1's `abort` rule after its diagnostic (in a `quick_exit` handler, undefined by 7.22.4.7p2); C6's terminal-event test keeps that verdict.
+- Round 141, part 2 #9: an admitted `__assert_fail` reaches 2.1's `abort` rule after its diagnostic (in a `quick_exit` handler, undefined by 7.22.4.7p2); C6's terminal-event test keeps that verdict, and (round 166) asserts that the signal-raise step is reached before expecting `wrong`.
 - Round 141, part 2 #10: the `thrd_create` departure is status-only; the late path's ordinary `*thr` write (7.1.4p5, 7.26.5.1p2) stays under 6.2's race hypotheses, whose summary names the early and late paths.
 - Round 142, part 2 P3 #1: 2.3's foreign `strtol` regression orders the seeded `errno` initialisation before the peer (release/acquire), so only the `strtol` write record can supply the race.
 - Round 142, part 2 P3 #2: 2.3's private-read regression uses a model fixture with a private `tlsPriv` read and no later write before sharing, and asserts the read–write pair.
