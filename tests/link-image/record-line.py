@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # The line lean-cc's image check prints for a discarded unit (issue #244;
-# original work, Apache-2.0), built from the record in an object's
-# .note.vcc.unit: python3 -I record-line.py OBJ IMAGE SRC. The record's
-# path must be SRC, and its canonical path SRC resolved (os.path.realpath),
-# or this exits 1.
+# original work, Apache-2.0), built from the record of SRC in an ELF
+# file's .note.vcc.unit (an object, or the image, which carries every
+# unit's): python3 -I record-line.py FILE IMAGE SRC. The record is the
+# first whose path is SRC; its canonical path must be SRC resolved
+# (os.path.realpath), or this exits 1.
 import os, struct, sys
 
 obj, image, src = sys.argv[1:4]
@@ -15,20 +16,23 @@ def sh(i):
 stroff = sh(shstrndx)[4]
 def name(off):
     return b[stroff + off: b.index(b"\0", stroff + off)].decode()
+descs = []
 for i in range(shnum):
     s = sh(i)
     if name(s[0]) == ".note.vcc.unit":
-        off = s[4]
-        namesz, descsz, _ = struct.unpack_from("<III", b, off)
-        d = off + 12 + ((namesz + 3) & ~3)
-        desc = b[d: d + descsz].decode()
-        break
-else:
-    sys.exit(f"{obj}: no .note.vcc.unit")
-f = desc.split("\0")
+        off, end = s[4], s[4] + s[5]
+        while off < end:
+            namesz, descsz, _ = struct.unpack_from("<III", b, off)
+            d = off + 12 + ((namesz + 3) & ~3)
+            descs.append(b[d: d + descsz].decode())
+            off = d + ((descsz + 3) & ~3)
+fields = [d.split("\0") for d in descs]
+f = next((f for f in fields if f[1] == src), None)
+if f is None:
+    sys.exit(f"{obj}: no record of {src!r} in .note.vcc.unit")
 path, canonical, cwd, tag, hsh = f[1], f[2], f[3], f[4], f[5]
-if path != src or canonical != os.path.realpath(src):
-    sys.exit(f"{obj}: record path {path!r}, canonical {canonical!r}; expected {src!r}, {os.path.realpath(src)!r}")
+if canonical != os.path.realpath(src):
+    sys.exit(f"{obj}: record canonical {canonical!r}; expected {os.path.realpath(src)!r}")
 def one(s):
     return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
 print(f"lean-cc: {one(image)}: discarded unit {one(path)} (canonical {one(canonical)}, tag {tag}, "

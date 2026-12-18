@@ -622,7 +622,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
-        for r in extra.eraseDups do
+        for (r, _) in CheckImage.recordCounts extra do
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
             | .error e => die s!"lean-cc: {out}: {e}"
@@ -650,16 +650,20 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
         -- The units the link discarded whole (`--gc-sections`; issue
         -- #244) are no part of the checked program: each is named, by its
-        -- record, on standard output, once per note of it in the image
-        -- (two copies of one object), and the check runs over the others.
+        -- record, on standard output, once per occurrence of its record in
+        -- the image (two copies of one object), and the check runs over
+        -- the others; a unit kept must be kept in every copy
+        -- (`ImageCheck.copiesProblem`).
         -- A unit the link kept part of, or a link that seems to have
         -- discarded every unit, is refused, after the established
         -- discards are listed (`ImageCheck.discards`).
+        let copies : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, n) => m.insert r n) {}
         let (ds, ps) := CheckImage.discardFlags (← IO.FS.readBinFile path) (us.map fun u => CUnit.unitOfObj u.path u.obj)
+          (us.map fun u => copies.getD u.record 1)
         for (u, gone) in us.zip ds do
           if gone then
             match UnitRecord.decode u.record with
-            | .ok d => for _ in [0:max 1 (outRecs.count u.record)] do IO.println (CheckImage.discardedLine out d)
+            | .ok d => for _ in [0:copies.getD u.record 1] do IO.println (CheckImage.discardedLine out d)
             | .error e => die s!"lean-cc: {out}: {e}"
         unless ps.isEmpty do
           die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map fun p => s!"  {p}"))

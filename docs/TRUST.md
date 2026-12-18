@@ -1934,8 +1934,8 @@ from the units the image carries, `Driver/Main.lean`), so with it every
 executable `lean-cc` produces from C is checked, or the build fails.
 
 A recorded unit a `--gc-sections` link discarded whole is no unit of the
-checked program: once the discard is established (with a witness that
-the image's local symbols were not stripped), it is named on standard
+checked program: once the discard is established (with a retained local
+anchor as the witness that the image's local symbols were not stripped), it is named on standard
 output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
 docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
 of is refused, and so is a link whose recorded units all seem discarded,
@@ -1952,7 +1952,9 @@ PLAN.md (*Testing*, item 6) asks the linked-image check for every
 compiled program, with `lean-cc` failing if the image does not match.
 The driver (`Driver/Main.lean`, `Driver/Build.lean`) runs it, mandatory,
 after every link of C compiled in the same invocation (`CheckImage.postLink`,
-against the units compiled for the link, the foreign functions their
+against the units compiled for the link that it kept (a unit a
+`--gc-sections` link discarded whole is listed instead; docs/DRIVER.md,
+*Units the link discarded*), the foreign functions their
 prototyped declarations name, `CUnit.foreignOf`, and their source
 interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code

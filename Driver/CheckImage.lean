@@ -57,7 +57,8 @@ whose records the image carries (`UnitRecord`: every object lean-cc
 writes records its unit, and the linker keeps the records of what it
 links), each recompiled as it was compiled (`CUnit.compileRecorded`).
 A unit the link discarded whole (`--gc-sections`; `ImageCheck.discards`),
-established with a witness that the image's local symbols were not
+established with a retained local anchor as the witness that the
+image's local symbols were not
 stripped, is named by its record on standard output (`discardedLine`)
 and left out of the check, which runs over the units the link kept; a
 unit it kept part of is refused, and so is a link that seems to have
@@ -252,12 +253,24 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
 
 /-- **The units the link discarded** (`--gc-sections`;
 `ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
-with the problems found. A file that cannot be parsed discards nothing
+with the problems found; `copies`, how many identical records of each
+unit the image carries. A file that cannot be parsed discards nothing
 here: the check reports it. -/
-def discardFlags (b : ByteArray) (units : List CompiledUnit) : List Bool × List Problem :=
+def discardFlags (b : ByteArray) (units : List CompiledUnit) (copies : List Nat := []) : List Bool × List Problem :=
   match VerifiedCC.Target.Elf.parse b with
   | .error _ => (units.map fun _ => false, [])
-  | .ok f => discards f units
+  | .ok f => discards f units copies
+
+/-- The distinct records `notes`, in the order first seen, each with how
+many times it occurs: one pass (#467's fourth review). -/
+def recordCounts (notes : List String) : List (String × Nat) := Id.run do
+  let mut counts : Std.HashMap String Nat := {}
+  let mut order : Array String := #[]
+  for r in notes do
+    match counts[r]? with
+    | some n => counts := counts.insert r (n + 1)
+    | none => counts := counts.insert r 1; order := order.push r
+  return order.toList.map fun r => (r, counts.getD r 1)
 
 /-- A field of a listing line, kept on one line: a backslash and a line
 break are written `\\`, `\n` and `\r`. -/
@@ -468,10 +481,12 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
           | .ok ns => pure ns
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
         else pure []
-      -- Each distinct record is replayed once; the listing keeps how
-      -- many inputs carried it (two copies of one object).
+      -- Each distinct record is replayed once, with how many times the
+      -- image carries it (two copies of one object): a discarded unit is
+      -- listed once per occurrence, and a kept one must be kept in every
+      -- copy (`ImageCheck.copiesProblem`).
       let mut recs : Array (UnitRecord.Record × Nat) := #[]
-      for r in notes.eraseDups do
+      for (r, n) in recordCounts notes do
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
@@ -479,7 +494,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
-          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (d, notes.count r)
+          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (d, n)
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- One tag per unit (two units of one tag would have ambiguous
       -- anchors), over every record, before the discards are read: the
@@ -489,11 +504,12 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
       -- The units the link discarded whole (`--gc-sections`; issue #244)
       -- are no part of the checked program: each is named, by its record,
-      -- on standard output, once per input that carried it, and the check
+      -- on standard output, once per occurrence of its record in the
+      -- image, and the check
       -- runs over the others. A unit the link kept part of is refused,
       -- after the established discards are listed (`ImageCheck.discards`).
       if !units.isEmpty then
-        let (ds, ps) := discardFlags b units.toList
+        let (ds, ps) := discardFlags b units.toList (recs.toList.map (·.2))
         for ((d, n), gone) in recs.toList.zip ds do
           if gone then
             for _ in [0:n] do IO.println (discardedLine path d)

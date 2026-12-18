@@ -180,7 +180,7 @@ if corrupt sym3 symval main 4; then
   m3=$((0x$(nm "$out/sym3" | awk '$3 == "main" { print $1 }'))); a3=$((0x$(nm "$out/sym3" | awk '$3 == "aux" { print $1 }')))
   w3=$(printf "the piece at 0x%x is out of the model's layout: our .text piece [0x%x, 0x%x) (section .text) overlaps our .text piece [0x%x, 0x%x) (section .text)" \
     $a3 $a3 $((a3 + 1)) $m3 $((m3 + 0x12)))
-  if [ $r = 1 ] && grep -qF -- "$w3" "$out/err"; then
+  if [ $r = 1 ] && grep -qFx -- "  link: $w3" "$out/err"; then
     pass "wrong value of the anchor main: rejected, the layout's diagnostic naming both pieces"
   else fail "wrong value of the anchor main (status $r; want $w3): $(head -3 "$out/err")"; fi
 fi
@@ -1093,6 +1093,13 @@ env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie -DLIVE "$src/gc-variant.c" -o "
 weird="$gc/$(printf 'we\\ir\nd\rx').c"; cp "$src/gc-unused.c" "$weird"
 env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$weird" -o "$gc/weird.o" || fail "lean-cc -c (an escaped path)"
 gcc -c -O2 "$src/gc-fext.c" -o "$gc/fext.o" || fail "gcc -c gc-fext.c"
+# A unit whose source goes stale after the link, which the link discards.
+cp "$src/gc-unused.c" "$gc/gone.c"
+env -u CPATH -u C_INCLUDE_PATH "$cc" -c -fno-pie "$gc/gone.c" -o "$gc/gone.o" || fail "lean-cc -c gone.c"
+# A partial link (ld -r) of a copy of gc-static.o with a kept unit: one
+# .text, which the final link keeps, so the aggregate's copy is kept and
+# the separate copy discarded.
+ld -r "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-static.o" -o "$gc/agg.o" || fail "ld -r agg.o"
 gcc -c -O2 "$src/gc-foreign-main.c" -o "$gc/fmain.o" || fail "gcc -c gc-foreign-main.c"
 gcc -c -O2 "$src/gc-foreign-pmain.c" -o "$gc/fpmain.o" || fail "gcc -c gc-foreign-pmain.c"
 bfd() { gcc -fuse-ld=bfd -Wl,-z,now,--gc-sections "$@"; }
@@ -1109,6 +1116,8 @@ bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/np" \
   && bfd -no-pie -Wl,-x "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/stripx" \
   && bfd -no-pie -s "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/strips" \
   && bfd -no-pie "$gc/gc-main.o" "$gc/stale.o" "$gc/gc-unused.o" -o "$gc/stale" \
+  && bfd -no-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gone.o" -o "$gc/gone" \
+  && bfd -no-pie "$gc/agg.o" "$gc/gc-static.o" -o "$gc/copies" \
   || fail "link the --gc-sections images"
 # The listing: exactly the expected lines, each built from the record in
 # the unit's object (record-line.py, which also requires the record's
@@ -1148,6 +1157,16 @@ FAKE_OBJDUMP_SED='s/\tret *$/\tleave/' "$cc" --check-image="$gc/np" --objdump="$
 if [ $r = 1 ] && grep -qF "independent disassembler at" "$out/err" && listed "$gc/fk.out" "$gc/np" "" gc-unused; then
   pass "--gc-sections: the kept units are compared with the image (a wrong disassembler is refused)"
 else fail "--gc-sections: a wrong disassembler (status $r): $(head -3 "$out/err") $(head -3 "$gc/fk.out")"; fi
+# One snapshot of the image: a gcc that replaces the image while the
+# records are replayed (swap-gcc.sh) changes nothing the check sees, the
+# discards, the comparison or the disassembler's view (the replacement,
+# partial, is refused, and its listing differs).
+cp "$gc/np" "$gc/snap"; mkdir -p "$gc/swapbin"; ln -sf "$src/swap-gcc.sh" "$gc/swapbin/gcc"; rm -f "$gc/swapped"
+PATH="$gc/swapbin:$PATH" REAL_GCC=$(command -v gcc) SWAP_FROM="$gc/partial" SWAP_TO="$gc/snap" SWAP_FLAG="$gc/swapped" \
+  "$cc" --check-image="$gc/snap" > "$gc/snap.out" 2>"$out/err"; r=$?
+if [ $r = 0 ] && [ -e "$gc/swapped" ] && cmp -s "$gc/snap" "$gc/partial" && listed "$gc/snap.out" "$gc/snap" "" gc-unused; then
+  pass "--gc-sections: the image replaced during the replay: the check reads its first snapshot throughout"
+else fail "--gc-sections: the image replaced during the replay (status $r): $(head -3 "$out/err") $(head -3 "$gc/snap.out")"; fi
 # The kept units are replayed and checked: a source changed since its
 # compile is refused as stale.
 printf 'int bias = 5;\nint used(int x) { return x + bias; }\n' > "$gc/stale.c"
@@ -1155,6 +1174,19 @@ printf 'int bias = 5;\nint used(int x) { return x + bias; }\n' > "$gc/stale.c"
 if [ $r = 1 ] && grep -qF rebuild "$out/err" && [ ! -s "$gc/st.out" ]; then
   pass "--gc-sections: a kept unit is still replayed: refused as stale before the discards are read, nothing listed"
 else fail "--gc-sections: a stale kept unit (status $r): $(head -3 "$out/err") $(head -3 "$gc/st.out")"; fi
+# So is a discarded unit's, before the discards are read.
+printf 'int unused_counter = 8;\nint unused(int x) { return x; }\n' > "$gc/gone.c"
+"$cc" --check-image="$gc/gone" > "$gc/st.out" 2>"$out/err"; r=$?
+if [ $r = 1 ] && grep -qF rebuild "$out/err" && [ ! -s "$gc/st.out" ]; then
+  pass "--gc-sections: a discarded unit's stale source is refused before the discards are read, nothing listed"
+else fail "--gc-sections: a stale discarded unit (status $r): $(head -3 "$out/err") $(head -3 "$gc/st.out")"; fi
+# Two identical records, one copy kept (in the ld -r aggregate) and the
+# other discarded: which cannot be told from the symbols; refused.
+"$cc" --check-image="$gc/copies" > "$gc/cp.out" 2>"$out/err"; r=$?
+if [ $r = 1 ] && grep -qF "unit $src/gc-static.c: the image carries 2 identical records of it but fewer copies" "$out/err" \
+   && [ ! -s "$gc/cp.out" ]; then
+  pass "--gc-sections: two identical records, one copy kept and one discarded: refused, nothing listed"
+else fail "--gc-sections: one copy of two kept (status $r): $(head -3 "$out/err") $(head -3 "$gc/cp.out")"; fi
 # Two compiles of one source under one tag are refused before the
 # discards are read, though one of them was discarded whole.
 "$cc" --check-image="$gc/variants" > "$gc/v.out" 2>"$out/err"; r=$?
@@ -1162,14 +1194,17 @@ if [ $r = 1 ] && grep -qF "two lean-cc units with the tag" "$out/err" && [ ! -s 
   pass "--gc-sections: two compiles of one source (one discarded) refused for their one tag, nothing listed"
 else fail "--gc-sections: two compiles of one source (status $r): $(head -3 "$out/err") $(head -3 "$gc/v.out")"; fi
 # The exit status, diagnostic and standard output of a refused check.
+# A diagnostic with the checkout's path is @GONE@ in the rows (split at
+# |), substituted after the split.
+gone="no symbol of any lean-cc unit is in the image ($src/gc-partial.c, $src/gc-unused.c): the link discarded every unit (--gc-sections?) or its symbols were stripped"
 refused() { local img=$1 want=$2; shift 2
   "$cc" --check-image="$img" > "$gc/r.out" 2>"$out/err"; local r=$?
   [ $r = 1 ] && grep -qF -- "$want" "$out/err" && listed "$gc/r.out" "$img" "" "$@"; }
 for c in "partial|only a whole unit may be discarded" "partial2|only a whole unit may be discarded|gc-unused" \
          "fpartial|only a whole unit may be discarded|gc-unused" \
-         "allgone|no symbol of any lean-cc unit is in the image ($src/gc-partial.c, $src/gc-unused.c): the link discarded every unit (--gc-sections?) or its symbols were stripped" \
+         "allgone|@GONE@" \
          "stripx|whether the link discarded the unit cannot be told" "strips|no symbol table"; do
-  IFS='|' read -r img want lst <<< "$c"
+  IFS='|' read -r img want lst <<< "$c"; want=${want//@GONE@/$gone}
   if refused "$gc/$img" "$want" $lst; then pass "--gc-sections: $img refused ($want), listing ${lst:-nothing}"
   else fail "--gc-sections: $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 done
@@ -1188,6 +1223,13 @@ if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own" > "$gc/own
    && listed "$gc/own.out" "$gc/own" "" gc-unused && { "$gc/own"; [ $? = 6 ]; }; then
   pass "lean-cc's link with -Wl,--gc-sections: the discarded unit is listed, the kept ones checked"
 else fail "lean-cc's link with -Wl,--gc-sections: $(head -3 "$out/err") $(head -3 "$gc/own.out")"; fi
+# A unit compiled in the invocation, and discarded: listed from the
+# image's note of it.
+if own "$src/gc-unused.c" "$gc/gc-main.o" "$gc/gc-used.o" -o "$gc/own-here" > "$gc/r.out" 2>"$out/err" \
+   && python3 -I "$src/record-line.py" "$gc/own-here" "$gc/own-here" "$src/gc-unused.c" > "$gc/want" \
+   && cmp -s "$gc/want" "$gc/r.out" && { "$gc/own-here"; [ $? = 6 ]; }; then
+  pass "lean-cc's link of a C file it compiles, which the link discards: listed by its record, the rest checked"
+else fail "lean-cc's link, own-here: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 for c in "own|own-twice|6|gc-main gc-used gc-static gc-static|gc-static gc-static" \
          "own|own-ucall|6|gc-main gc-used gc-ucall fext|gc-ucall" \
          "free|own-free|6|gc-main gc-used gc-unused|gc-unused"; do
@@ -1204,18 +1246,19 @@ done
 # independent disassembler, after the discards are read).
 nreq() { "$cc" -fno-pie -fuse-ld=bfd "$@" -Wl,--gc-sections; }
 fk() { VCC_OBJDUMP="$src/fake-objdump.sh" FAKE_OBJDUMP_SED='s/\tret *$/\tleave/' own "$@"; }
-gone="no symbol of any lean-cc unit is in the image ($src/gc-partial.c, $src/gc-unused.c): the link discarded every unit (--gc-sections?) or its symbols were stripped"
 for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial gc-unused|gc-unused" \
-         "own|own-allgone|$gone|fmain gc-partial gc-unused|" \
-         "nreq|own-allgone2|$gone|fmain gc-partial gc-unused|" \
+         "own|own-allgone|@GONE@|fmain gc-partial gc-unused|" \
+         "nreq|own-allgone2|@GONE@|fmain gc-partial gc-unused|" \
          "fk|own-fake|independent disassembler at|gc-main gc-used gc-unused|gc-unused" \
          "own|own-variants|two lean-cc units with the tag|gc-vmain var-live var-dead|" \
-         "free|own-free-foreign|a freestanding link (-nostdlib) must define 'int main(void)'|fmain gc-unused|"; do
-  IFS='|' read -r how img want ins lst <<< "$c"
-  objs=(); for i in $ins; do [ "$i" = fmain ] && objs+=("$gc/fmain.o") || objs+=("$gc/$i.o"); done
-  printf 'old\n' > "$gc/$img"
+         "free|own-free-foreign|a freestanding link (-nostdlib) must define 'int main(void)'|fmain gc-unused|" \
+         "own|own-copies|the image carries 2 identical records of it but fewer copies|agg gc-static|" \
+         "own|own-gone|rebuild|gc-main gc-used gone|"; do
+  IFS='|' read -r how img want ins lst <<< "$c"; want=${want//@GONE@/$gone}
+  objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
+  printf 'old\n' > "$gc/$img"; cp "$gc/$img" "$gc/seed"
   $how "${objs[@]}" -o "$gc/$img" > "$gc/r.out" 2>"$out/err"; r=$?
-  if [ $r != 0 ] && grep -qF -- "$want" "$out/err" && listed "$gc/r.out" "$gc/$img" "" $lst && [ "$(cat "$gc/$img")" = old ]; then
+  if [ $r = 1 ] && grep -qF -- "$want" "$out/err" && listed "$gc/r.out" "$gc/$img" "" $lst && cmp -s "$gc/seed" "$gc/$img"; then
     pass "lean-cc's link, $img: refused ($want), listing ${lst:-nothing}, the old output kept"
   else fail "lean-cc's link, $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 done

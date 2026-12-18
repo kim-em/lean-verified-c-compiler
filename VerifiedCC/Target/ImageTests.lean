@@ -34,7 +34,8 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   local anchor at the local symbol); an anchor naming two symbols, or
   none, or a weak symbol of the unit, is refused;
 * `discard_kept`, `discard_whole`, `discard_partial`, `discard_defined`,
-  `discard_undefined_weak`, `discard_local_kept`, `discard_no_anchor`
+  `discard_undefined_weak`, `discard_undefined_anchor`, `discard_local_kept`,
+  `discard_no_anchor`
   (`--gc-sections`, issue #244):
   a unit whose anchors are all in the image is kept; one with none of
   its anchors and none of its symbols there is discarded whole (another
@@ -44,6 +45,7 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   is refused (an undefined weak symbol is no evidence); a piece without
   an anchor is left to `place`, and a unit with no pieces is kept;
 * `discards_some`, `discards_unwitnessed`, `discards_partial_witness`,
+  `discards_dynsym_file`, `discards_copies`,
   `discards_no_symtab`,
   `discards_all`, `discards_listed_on_refusal`: a discard is established
   only with a unit's local anchor in the image as a witness (a partly
@@ -381,6 +383,13 @@ theorem discard_undefined_weak : True := by
   run_tac expectEq (auxDiscarded [symAt "main" 0x401000] [{ symWeak "tally" 0 with shndx := 0 }]).toOption (some true)
   trivial
 
+/-- An undefined symbol of an anchor's name (a reference) is no anchor:
+`aux`, with its `.text` anchor's name undefined and its `.data` anchor
+gone, is discarded whole, not kept in part. -/
+theorem discard_undefined_anchor : True := by
+  run_tac expectEq (auxDiscarded [symAt "main" 0x401000, { symAt "aux" 0 with shndx := 0 }]).toOption (some true)
+  trivial
+
 /-- `aux` with a local object `aux.state` in its `.data` piece, besides
 its anchor. -/
 def auxState : CompiledUnit :=
@@ -454,6 +463,29 @@ which is flagged (and listed), and the link refused for `aux`. -/
 theorem discards_partial_witness : True := by
   run_tac expectEq (match discardsSay true [symLocal "aux_data" 0x403010] [ImageUnits.aux, bux] with
     | ([false, true], [.discardPartial "aux" "aux_data" "aux"]) => true | _ => false) true
+  trivial
+
+/-- Through `discards`, the file's own tables: a name `aux` defines, in
+the dynamic symbol table alone, refuses the discard. -/
+theorem discards_dynsym_file : True := by
+  run_tac expectEq (match discards { relocFile 1 with
+      symbols := [symLocal "bux_t" 0x401000], dynsyms := [symWeak "tally" 0x403100] } [ImageUnits.aux, bux] with
+    | ([false, false], [.discardDefined "aux" "tally"]) => true | _ => false) true
+  trivial
+
+/-- Two identical records of `aux`: both copies discarded is two
+discards (one flag, its records listed twice); one copy's anchors kept
+and the other's not, refused; both copies' anchors kept is left to
+`place` (which refuses the anchors' ambiguity). -/
+theorem discards_copies : True := by
+  run_tac expectEq (match discardsOf true [symLocal "bux_t" 0x401000] [] [ImageUnits.aux, bux] [2, 1] with
+    | ([true, false], []) => true | _ => false) true
+  run_tac expectEq (match discardsOf true [symLocal "bux_t" 0x401000, symAt "aux" 0x401020, symLocal "aux_data" 0x403010] []
+      [ImageUnits.aux, bux] [2, 1] with
+    | ([false, false], [.discardCopies "aux" 2]) => true | _ => false) true
+  run_tac expectEq (match discardsOf true [symLocal "bux_t" 0x401000, symAt "aux" 0x401020, symLocal "aux_data" 0x403010,
+      symAt "aux" 0x401030, symLocal "aux_data" 0x403020] [] [ImageUnits.aux, bux] [2, 1] with
+    | ([false, false], []) => true | _ => false) true
   trivial
 
 /-- Every unit gone: none flagged, the link refused. -/
