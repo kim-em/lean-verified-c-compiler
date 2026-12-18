@@ -2110,9 +2110,9 @@ None of them is used by `spike_correct`:
   of a static initialiser, the flattened items (`GlobalInit.flat`)
   supply the startup bytes (the lowering, emission and the C semantics'
   startup memory read them); its typed form (`GlobalInit.typed`) is
-  read by the slice check, by the frontend's checker, whose `WellTyped`
-  requires the two to agree (`InitAgrees`, checked), and by the
-  semantics' startup check (see `C.InitExprsOK`, in `C.StartupOK`);
+  read by the slice check and by the frontend's checker, whose `WellTyped`
+  requires the two to agree (`InitAgrees`, checked); for the semantics'
+  startup check see `C.InitExprsOK` (in `C.StartupOK`);
   that they are faithful to the source is the elaboration's
   obligation;
 - the asm library's printer;

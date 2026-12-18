@@ -1934,7 +1934,7 @@ for f in "$root"/tests/intake/accept/*.c; do
   # them all (status 0) and reach its dumps, or the comparison is vacuous.
   if [ "$n" = string-init ]; then
     if [ "$exp_rc" = 0 ]; then pass "accept string-init: gcc's program passes its checks (status 0)"
-    else fail "accept string-init: gcc's program exits $exp_rc, not 0"; fi
+    else fail "accept string-init: gcc's program exits $exp_rc, not 0 (no comparison run)"; continue; fi
   fi
   [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
@@ -2388,7 +2388,7 @@ done
 # statement before it (line 7): from the loop's run, rejected (status 1,
 # the driver's summary last), each [slice.init] at line 8.
 e="$out/reject-string-init-volatile.c.err"
-if [ -f "$e" ] && grep -F -- "[slice.init]" "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
         END { exit !(n > 0 && !bad) }' "$out/s2.err" \
@@ -2405,8 +2405,11 @@ for n in init-order-string string-init-order string-init-utf16-long string-init-
   else fail "intake: $n.c: status $(cat "$e.st" 2>/dev/null), $(tail -1 "$e" 2>/dev/null)"; fi
 done
 e="$out/reject-string-init-volatile-designator.c.err"
-if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ] \
-   && grep ': error: ' "$e" | has -E '\[slice\.volatile-designator\]$'; then
+# The located diagnostics: the fixture's path, then line:column: error:.
+PRE="$root/tests/intake/reject/string-init-volatile-designator.c:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+  index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+:[0-9]+: error: / { print }' "$e" > "$out/svd.err" 2>/dev/null
+if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(wc -l < "$out/svd.err")" = 1 ] \
+   && has -E '\[slice\.volatile-designator\]$' < "$out/svd.err"; then
   pass "intake: a designated volatile string initialiser is refused by the driver alone"
 else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)

@@ -2,9 +2,8 @@
    initialises s.b, whose value's comma writes s.s[0] = 'z', before s.s
    from "ab", which overwrites the 'z': f returns 'a'. lean-c-frontend
    gives the string step without a position, in layout order (s.s before
-   s.b), which would write "ab" first and leave the comma's 'z'. A value
-   that names the object being initialised, with a zero or string step,
-   is refused (Slice.checkInitOrder; lean-c-frontend#166). The string step itself is in the slice; only
+   s.b), which would write "ab" first and leave the comma's 'z'. For the
+   lists refused see Slice.checkInitOrder (lean-c-frontend#166). The string step itself is in the slice; only
    the order is refused.
    expect: slice.init-order */
 struct S { char s[4]; int b; };

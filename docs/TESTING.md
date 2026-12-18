@@ -292,8 +292,8 @@ token (`check_slice.strinit_ok`), and nothing it would have to parse:
   at file scope only, with `N` a positive decimal constant of at most
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
-  not), and a file-scope `NAME[]` only if it is `NAME`'s only
-  declarator (see `check_slice.declarators`);
+  not), and a file-scope `NAME[]` only as
+  `check_slice.declarators` allows;
 - `sizeof LIT` opening a call's arguments in a function body (whose
   outermost brace follows a header the generator writes, see
   `check_slice.fn_header`; braces nested inside the body, a compound
@@ -317,10 +317,9 @@ difftest's `classify` compiles with the compiler under test first, then
 checks membership, then compiles the reference with gcc, and agreement
 needs that reference compile to succeed. Gcc rejects such a sequence,
 so in a generated run whose lexical membership check succeeds it is
-classified `invalid` or `cut-compile-fail`,
-and the reducer keeps it only as a compiler failure of the class it
-preserves (see `difftest.classify` and `REFUSAL_EXIT`); it never counts
-as agreement. Corpus mode
+classified `invalid` or `cut-compile-fail` (see `difftest.classify` and
+`REFUSAL_EXIT`; for reduction see `difftest.Config.lexical_unreducible`);
+it never counts as agreement. Corpus mode
 (`difftest.py corpus`) passes no feature allowances, so its lexical
 fallback is the base check and excludes even `char a[] = "ok";`, which
 the real check admits. A program the active check refuses is excluded

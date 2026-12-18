@@ -2538,9 +2538,8 @@ def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (
 
 /-- An initialisation step of an object of type `ty`: for what each case
 asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
-`strArrOk`, and the `.store` case's exemption for objects of types
-outside the slice, refused for their type by `checkObjTy` and
-`checkCompObj`). `rowsOnPath` is a restriction of the intake that
+`strArrOk`, and the `.store` case's exemption, for which see that
+branch, `checkObjTy` and `checkCompObj`). `rowsOnPath` is a restriction of the intake that
 `Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
 zero case's volatility check, with `C.hasVolatile`). -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
@@ -2562,10 +2561,11 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
         reject "slice.init" loc "a zero initialisation of this subobject is outside the slice"
     | none => reject "slice.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
   | .string path units count, _ =>
-    if rowsOnPath cs ty path.toList then
-      reject "slice.init" loc "a string initialiser reaching its subobject through an array of arrays is outside the slice" else
     match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
-    | some (off, sty) => if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
+    | some (off, sty) =>
+        if rowsOnPath cs ty path.toList then
+          reject "slice.init" loc "a string initialiser reaching its subobject through an array of arrays is outside the slice"
+        else if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
         reject "slice.init" loc (strWhy cs ty path off sty units count)
     | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
 

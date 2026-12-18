@@ -231,20 +231,18 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       exact ⟨fits_of hT hf, hgs.1⟩
   | string path units count =>
     simp only [Slice.compInitStep] at hm
-    have hrow : Slice.rowsOnPath X.P.composites ty path.toList = false := by
-      cases h : Slice.rowsOnPath X.P.composites ty path.toList
-      · rfl
-      · rw [h] at hm; simp [reject_ne] at hm
-    rw [hrow] at hm; simp only [Bool.false_eq_true, ↓reduceIte] at hm
     cases hsub : C.subobject Target.x86_64_linux X.P.composites ty path.toList with
     | none => rw [hsub] at hm; simp [reject_ne] at hm
     | some os =>
       obtain ⟨off, sty⟩ := os
       rw [hsub] at hm
       simp only at hm
-      have hf := ite_ok hm
-      simp only [Bool.and_eq_true] at hf
-      simp only [Typed.initStep, hT, hsub, Bool.and_eq_true]
-      exact ⟨fits_of hT hf.1, hf.2⟩
+      cases h : Slice.rowsOnPath X.P.composites ty path.toList
+      · rw [h] at hm; simp only [Bool.false_eq_true, ↓reduceIte] at hm
+        have hf := ite_ok hm
+        simp only [Bool.and_eq_true] at hf
+        simp only [Typed.initStep, hT, hsub, Bool.and_eq_true]
+        exact ⟨fits_of hT hf.1, hf.2⟩
+      · rw [h] at hm; simp [reject_ne] at hm
 
 end VerifiedCC.Proof.WellTyped

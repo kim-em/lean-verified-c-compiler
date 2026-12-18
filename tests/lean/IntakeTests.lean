@@ -700,6 +700,15 @@ theorem string_init_rows :
       (["slice.init"], []) := by
   decide +kernel
 
+-- A path through the rows that names no subobject (row 2 of a
+-- `char[2][3]`) gets the missing-subobject reason, and a valid row the
+-- row reason.
+#guard ((compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+    (·.message)) =
+  (["an initialiser of this subobject is outside the slice"],
+   ["a string initialiser reaching its subobject through an array of arrays is outside the slice"])
+
 /-- A static array's typed string initialiser node (`StaticInit.string`)
 is accepted. -/
 theorem static_string_init_accepted :

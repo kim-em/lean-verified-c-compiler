@@ -31,8 +31,7 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,s
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope,
-  a file-scope `NAME[]` only if it is NAME's only declarator (see
-  `declarators`);
+  a file-scope `NAME[]` only as `declarators` allows;
   and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a header,
   one the generator writes, see `fn_header`): the token prefix
   `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`). Only a unit within
@@ -40,9 +39,9 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,s
   `headers_ok`, `nested_def`, `block_fn_decl` and `ALT_SPELLING`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
-  classified invalid or cut-compile-fail in a generated run, and the
-  reducer keeps it only as a compiler failure of the class it preserves
-  (see `difftest.classify`); it never counts as agreement. LIT is
+  classified invalid or cut-compile-fail in a generated run (see
+  `difftest.classify`; for reduction see
+  `difftest.Config.lexical_unreducible`); it never counts as agreement. LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
