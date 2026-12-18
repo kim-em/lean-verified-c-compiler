@@ -9,8 +9,10 @@ import VerifiedCC.Target.LinkTests
 
 `Target/LinkTests.lean`'s fixture with its `.rodata` piece moved below
 `.text`, to `0x400000`, as lld lays read-only data out (`.text` and
-`.rodata` share `SecKind.rank`): the image check passes it
-(`fixture_check`), and `fixture_loaded` proves `Link.LinkLoaded` of it for
+`.rodata` share `SecKind.rank`): the image comparison passes it
+(`fixture_check`: `LinkCheck.check` of a constructed `RawImage` against
+the model, not the ELF reader or its program-header checks, which
+`tests/link-image.sh`'s lld fixtures exercise), and `fixture_loaded` proves `Link.LinkLoaded` of it for
 a concrete initial state, so the loader premise is satisfiable for such a
 layout. The executable starts at the `.rodata` piece, below the code
 range, which `X64.Loaded.extent` allows since it is only the no-wrap
@@ -92,13 +94,15 @@ theorem fixture_addrs :
 
 def st : Linked.Stack := ⟨0x10000, 0x11000, 0x20000⟩
 
-/-- The executable starts at the `.rodata` piece, below the code range. -/
+/-- The image's code range `[0x401000, 0x401020)`, its read-only range
+(the `.rodata` piece, below the code range), and the external's arity. -/
 theorem fixture_image :
     (fixtureL.toImage st).codeLo = 0x401000 ∧ (fixtureL.toImage st).codeHi = 0x401020 ∧
       (fixtureL.toImage st).readOnly = [(0x400000, 0x400003)] ∧
       (fixtureL.toImage st).extArity "helper" = some 1 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
+/-- The executable starts at the `.rodata` piece, below the code range. -/
 theorem fixture_start : fixtureL.exe.startAddr = Int64.ofNat 0x400000 := by decide +kernel
 
 def ldSt : Linked.Stack := ⟨0x10000, 0x11000, 0x11010⟩

@@ -218,7 +218,7 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   half; a zero-sized label at its end may be at `2^47` itself). The executable may extend past
   the code range on either side: a linked program's executable is its
   pieces in address order, and the labels and data directives of its
-  data sections give the data labels their addresses, and only an instruction does work when fetched (`Fetch` asks for the code range and an instruction in the group of directives at `pc`; a zero-sized directive with it, a label or empty data, must be inert). The bound is on
+  data sections give the data labels their addresses, and only an instruction does work when fetched (`Fetch` asks, of the group of directives at `pc`, for an instruction of positive size, every instruction of positive size, every other directive inert, and every directive's extent inside the code range). The bound is on
   the end: the last byte is below `2^47` (`edge_extent_inclusive`,
   `edge_loaded`, `edge_not_loaded`), and a zero-sized label may sit at
   `2^47` itself. Until PR 10's first review
@@ -860,9 +860,12 @@ runs it after the links docs/TRUST.md, *Which links get the check*, lists
 (`Driver/CheckImage.lean`); its other final links of an executable,
 such as one with `-z lazy`, run with a note that the link was not
 checked, or are refused under `-fvcc-require-image-check`. A partial
-link (`-r`) makes an object, checked when it is linked into an
-executable; a link `lean-cc` does not run (Lake's own `clang`, say) gets
-neither, and `lean-cc --check-image=FILE` checks it afterwards.
+link (`-r`) makes an object, checked when `lean-cc` links it into an
+executable that meets those rules; a link `lean-cc` does not run (Lake's
+own `clang`, say) gets neither, and can be given to the standalone
+check, `lean-cc --check-image=FILE`, afterwards, which accepts the
+configurations docs/DRIVER.md lists (*Checking separate links*,
+*Lean's Lake*).
 
 ## The open semantics with the C events (milestone 3, `Target/X64/Open.lean`)
 

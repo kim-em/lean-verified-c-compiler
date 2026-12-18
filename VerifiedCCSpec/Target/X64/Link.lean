@@ -44,9 +44,10 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   address order, so it may extend past the code on either side: the
   labels and data directives of `.rodata`, `.data` and `.bss` give the
   data labels their addresses; only an instruction does work when
-  fetched (`X64.Fetch` asks for the code range and an instruction in the
-  group of directives at `pc`; a zero-sized directive with it, a label or
-  empty data, must be inert); their bytes are data memory (`InitMem`).
+  fetched (`X64.Fetch` asks, of the group of directives at `pc`, for an
+  instruction of positive size, every instruction of positive size, every
+  other directive inert, and every directive's extent inside the code
+  range); their bytes are data memory (`InitMem`).
   `X64.Loaded.extent` bounds the executable only by the canonical lower
   half, not by the code's range (issue #244; PR 10's first review:
   with `codeHi` no linked program with data was loaded, and
@@ -75,14 +76,15 @@ namespace VerifiedCC.Target.Link
 
 open VerifiedCC.Target.X64
 
-/-- The output sections of a link, in the order of their ranks
-(`SecKind.rank`; `.text` and `.rodata` share a rank). TLS
-(`.tdata`, `.tbss`), the GOT and the PLT come with later milestones. -/
+/-- The model's four kinds of piece, which `SecKind.rank` orders (`.text`
+and `.rodata` share a rank). They are kinds, not ELF output sections:
+the image check reads, say, a foreign `.init` or `.plt` as a `.text`
+piece and a `.got` as a `.data` piece (`LinkCheck`). -/
 inductive SecKind where
   | text | rodata | data | bss
   deriving DecidableEq, Repr, Inhabited
 
-/-- The place of each output section in the address space: `.text` and
+/-- The place of each kind of piece in the address space: `.text` and
 `.rodata` share the first rank, so their pieces may come in any order,
 interleaved too (by default lld places `.rodata` before `.text`, GNU ld
 after it; issue #244), then `.data`, then `.bss`. The image check still

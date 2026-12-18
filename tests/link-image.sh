@@ -1379,8 +1379,8 @@ else
   lldrun() {
     local name=$1 ty=$2 gc=$3 er=$4 st; shift 4
     if ! "$@" -o "$ld2/$name" > "$ld2/$name.log" 2>&1; then fail "lld: $name: the link failed: $(head -3 "$ld2/$name.log")"; return; fi
-    readelf -S -W "$ld2/$name" > "$ld2/$name.sec" 2>&1
-    readelf -l -W "$ld2/$name" > "$ld2/$name.seg" 2>&1
+    if ! readelf -S -W "$ld2/$name" > "$ld2/$name.sec" 2>&1 || ! readelf -l -W "$ld2/$name" > "$ld2/$name.seg" 2>&1; then
+      fail "lld: $name: readelf failed: $(head -3 "$ld2/$name.sec" "$ld2/$name.seg")"; return; fi
     local pad pa ps re ro tx
     pad=$(sed -n 's/^ *\[ *[0-9]*\] //p' "$ld2/$name.sec" | awk '$1 == ".relro_padding" && $2 == "NOBITS" { print $3, $5 }')
     pa=${pad% *}; ps=${pad#* }
@@ -1401,7 +1401,7 @@ else
     if [ "$er" = 1 ] && ! readelf -rW "$ld2/$name" | awk "/^Relocation section '\\.rela\\.text'/ { f = 1; next } /^Relocation section/ { f = 0 } f" \
          | has -E ' R_X86_64_(PLT32|PC32) +[0-9a-f]+ +sum [+-]'; then
       fail "lld: $name: --emit-relocs kept no R_X86_64_PLT32 or PC32 relocation of the call of sum in .rela.text"; return; fi
-    readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1
+    if ! readelf -p .note.vcc.unit "$ld2/$name" > "$ld2/$name.rec" 2>&1; then fail "lld: $name: readelf -p failed: $(head -3 "$ld2/$name.rec")"; return; fi
     if ! has '/lld-a\.c$' < "$ld2/$name.rec" || ! has '/lld-b\.c$' < "$ld2/$name.rec"; then fail "lld: $name: a unit record is missing"; return; fi
     if ! "$cc" --check-image="$ld2/$name" > "$ld2/$name.chk" 2>&1 || [ -s "$ld2/$name.chk" ]; then
       fail "lld: $name: $(head -3 "$ld2/$name.chk")"; return

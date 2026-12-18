@@ -370,17 +370,19 @@ externals of at most six arguments at distinct addresses
 other than `envRet`'s, no exported function at an intercepted address;
 every external has an address, so does `envRet` if a function is
 exported, and every exported function's label is at a fetchable
-instruction); and the executable's whole extent, its start address plus
-the sum of its directives' sizes, lies in the canonical lower half
-without wrapping (`extent`; twenty-fourth review: an oversized directive
+instruction); and the executable's end, its start address plus
+the sum of its directives' sizes, is at most `2 ^ 47`, so every byte it
+occupies has an address in the canonical lower half, no directive's
+address wraps, and only a zero-sized label at the end may be at `2 ^ 47`
+itself (`extent`; twenty-fourth review: an oversized directive
 could otherwise wrap a later instruction round onto an intercepted
 address, which Kraken's `directivesAtAddress` hides from `Boundary.stub`).
 The executable may extend past the code range on either side: a linked
 program's executable is its pieces in address order (`Link.Linked.exe`);
-only an instruction does work when fetched (`Fetch` asks for the code
-range and an instruction in the group of directives at `pc`; a zero-sized
-directive with it, a label or empty data, must be inert; data bytes are
-data memory). Until PR 10's first review `extent` bounded it by `codeHi`; until
+only an instruction does work when fetched (`Fetch` asks, of the group
+of directives at `pc`, for an instruction of positive size, every
+instruction of positive size, every other directive inert, and every
+directive's extent inside the code range; data bytes are data memory). Until PR 10's first review `extent` bounded it by `codeHi`; until
 issue #244 it also asked `codeLo ≤` its start, which no lld link with
 `.rodata` below `.text` satisfies. Every label the
 executable references resolves (`labels`, `LabelsResolve`; twenty-fifth
