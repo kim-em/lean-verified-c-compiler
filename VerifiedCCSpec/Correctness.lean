@@ -80,6 +80,30 @@ convention is the target lifting's (trusted), their behaviour is `E`.
 If some source execution reaches undefined behaviour with an empty trace,
 the guarantee is vacuous for that environment (PLAN.md).
 
+**Executables and shared objects** (PIC PR 5; docs/design/CODE-MODELS.md,
+section 10, D4). The link and the load are of a profile `prof`
+(`Link.Profile`), over which the statements quantify: an executable
+(`exe`), started on its own stack, or a shared object (`lib`), which
+`ld.so` maps at a bias (the placement `bases`, as for a PIE) and which
+the environment (the executable, the other libraries, `ld.so` and the
+initialisers it runs) calls on its stack, `st`. The statements are the
+same for both, and so are their premises, but for the environment's return
+label `envRet`: an executable's link asks for it in a foreign `.text`
+piece (`Link.link`, `ForeignFor.envRetLabel`) and its image pushes it on
+the milestone-2 machine's calls in, while a shared object has no single
+return address, and neither its link nor its load asks for one
+(`Link.Linked.toImageAs`); `Open.lts` takes each call in's own return
+address, for either profile. For a shared object the initial state is
+the one after `ld.so` has relocated it and applied its `PT_GNU_RELRO`
+protection, before any initialiser runs; the facts about the real load
+that this relies on (no call in before then, the checked state kept
+until then, one load, one caller stack, imports resolving outside our
+pieces, no tail-jump re-entry) are premises of the trusted base, not
+hypotheses of the theorems (docs/TRUST.md, *Shared objects*). This
+generalises the start only: the caller-owned stack buffers of section
+10, which change the transitions after the start, are not yet modelled
+(#645).
+
 **What the traces cover** (PR 21's seventh review). The environment's
 memory operations and I/O are events during an external call
 (`envStep`, `extRet`) or the operations of a call in, `exit` or `abort`.
@@ -165,20 +189,23 @@ only the sections that have a base), each a multiple of its section's
 alignment (`ObjSection.align`: the objects of a section are aligned
 relative to its start; the linker honours a section's `sh_addralign`, and
 the linked-image check compares it, `LinkCheck.alignErrors`), are linked, in order and
-before the foreign components `foreign`, into `L`; `envRet` is the label
-the link model requires in foreign code (`Link.link`; the open semantics
-does not use it). The compiler is a parameter so that its body is not
+before the foreign components `foreign`, into `L`, a link of profile
+`prof` (`Link.Profile`: an executable by default, or a shared object);
+`envRet` is the label the link model requires in foreign code of an
+executable (`Link.link`; a shared object's is a placeholder; the open
+semantics does not use it). The compiler is a parameter so that its body is not
 part of what the statements depend on (docs/design/HYGIENE.md): the
 statements hold of whatever it computes. -/
 def LinkedFrom (compile : Compiler) (units : List (Opts × Ast.Program))
-    (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) : Prop :=
+    (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
+    (prof : Link.Profile := .exe) : Prop :=
   ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
     (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       b.length = o.sections.length ∧
       ∀ (k : Nat) (s : Backend.X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
         base % s.align = 0) ∧
     (∀ c ∈ foreign, c.foreign = true) ∧
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L
+    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L
 
 /-- A unit tag the asm library accepts as the prefix of the labels
 `tag.name` of internal symbols: a plain name (`VerifiedAsm.Names.isPlain`)
@@ -381,8 +408,8 @@ check reads the link after resolution, so does the field: it reads the
 foreign components' own resolution (`Link.winner`, `Link.erase` and
 `keptLabels` on `foreign` alone), which the link's agrees with on every
 name the units do not define. -/
-structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
-    Prop where
+structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (envRet : Label)
+    (prof : Link.Profile := .exe) : Prop where
   /-- They are foreign components (the link model's flag). -/
   isForeign : ∀ c ∈ foreign, c.foreign = true
   /-- `undefinedRef`: every symbol the units refer to and do not define
@@ -408,10 +435,11 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   which the units' definition preempts, so the link erases the label
   (`Link.erase`). -/
   definedLabels : ∀ c ∈ foreign, ∀ l ∈ c.labels, l ∈ definedNames units → ∃ d ∈ c.defs, d.name = l
-  /-- `envRet`: the environment's return label is no name the units
-  define, and a label that survives resolution of a `.text` piece of a
-  foreign component. -/
-  envRetLabel : envRet ∉ definedNames units ∧ ∃ (j : Nat) (c : Link.Component), foreign[j]? = some c ∧
+  /-- `envRet`: in an executable's link (`Link.Profile.exe`), the
+  environment's return label is no name the units define, and a label
+  that survives resolution of a `.text` piece of a foreign component. A
+  shared object's link asks for no return label. -/
+  envRetLabel : prof = .exe → envRet ∉ definedNames units ∧ ∃ (j : Nat) (c : Link.Component), foreign[j]? = some c ∧
     ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign j p c).labels
   /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins
   resolution of a name the units do not define (an external of the link)
@@ -450,7 +478,9 @@ that link as C units (`C.Linked.WF`), compile to objects that link
 among others, defining the symbols the units refer to and do not
 define, `foreignSyms`), at any placement apart from them (`Placed`),
 and the link exports exactly the functions the units define
-(`definedFuns`); and the objects define, strongly and with its kind,
+(`definedFuns`), as an executable or as a shared object (`Link.Profile`;
+a shared object's link asks no return label of the foreign components,
+`ForeignFor.envRetLabel`); and the objects define, strongly and with its kind,
 every name the units define, so it wins resolution in every link of
 them, and no other name (so a symbol the units leave to foreign code
 resolves to foreign code). The statement takes the premise as a parameter: `TotalIntakeStatement`
@@ -470,9 +500,9 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
       (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
         (d.func = true ↔ n ∈ definedFuns units)) ∧
       (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
-      ∀ (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
-        Placed objs bases foreign → ForeignFor units foreign envRet →
-        ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+      ∀ (prof : Link.Profile) (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
+        Placed objs bases foreign → ForeignFor units foreign envRet prof →
+        ∃ L, Link.link (placedComps objs bases ++ foreign) envRet prof = .ok L ∧
           ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
@@ -509,7 +539,9 @@ def TotalWTStatement (compile : Compiler) : Prop :=
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
 components: the primary form), for a C-level target.** See the module
-documentation, and *What the traces cover* there: the environment's
+documentation, *Executables and shared objects* (the statement is of
+either profile `prof`: an executable, or a shared object) and *What the
+traces cover* there: the environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort`. The source units are read for the C-level
 target `T`, meant as one of the frontend's profiles (`srcOf`), for
@@ -520,9 +552,10 @@ given); the machine is the x86-64 instance (docs/TRUST.md,
 *Target genericity*), and the main theorem is about
 `Target.x86_64_linux` (`RefinesStatement`). -/
 def RefinesAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+  ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L prof → (srcOf T units).WF →
+    Open.LinkLoaded L st (ifaceOf T units) s₀ prof →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ImageStart T units L s₀ c₀ ∧
       Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) E) c₀
@@ -545,10 +578,10 @@ with `(srcOf T units).WF` at a target `T` of another name the statement
 would say nothing of any link with a unit of ours (only of the
 foreign-only links, `units = []`; docs/TRUST.md, *Target genericity*). -/
 def NoStuckStatement (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf Target.x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ →
+  ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L prof → (srcOf Target.x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ prof →
     (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
@@ -572,9 +605,10 @@ operations of its next call in, `exit` or `abort` (module documentation,
 *What the traces cover*). The C-level target `T` is a parameter, as in
 `RefinesAt`. -/
 def SafeAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+  ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+    (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L prof → (srcOf T units).WF →
+    Open.LinkLoaded L st (ifaceOf T units) s₀ prof →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ c₀, ImageStart T units L s₀ c₀ → Safe (C.openLTS (srcOf T units) E) c₀) →
     ∃ c₀, ImageStart T units L s₀ c₀ ∧

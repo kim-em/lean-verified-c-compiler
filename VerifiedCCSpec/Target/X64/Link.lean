@@ -286,6 +286,31 @@ inductive LinkError where
   | readOnlyObject (name : Label)
   deriving DecidableEq, Repr
 
+/-- **The profile of a link** (PIC PR 5; docs/design/CODE-MODELS.md,
+section 10, D4): what is loaded and how the environment enters it.
+* `exe`: an executable (a PIE or not), started by the kernel or by
+  `ld.so` on its own stack. The environment's return label `envRet`
+  is a label of a foreign `.text` piece (the startup code's), the return
+  address the milestone-2 machine pushes when it calls in
+  (`X64.Image.envRet`).
+* `lib`: a shared object, which `ld.so` maps at a bias of its choosing
+  (as a `DT_NEEDED` dependency or through `dlopen`) and which the
+  environment calls on its own stack. It has no single return address:
+  `Open.lts` takes each call in's own (`Open.ForeignRet`), so no return
+  label is asked of the link (`link`), and the milestone-2 machine's
+  call-in protocol, the only reader of `envRet` and of `exported`, does
+  not apply (`Linked.toImageAs`). The `envRet` a `lib` link takes is a
+  placeholder that nothing in its guarantee reads.
+
+The other premises of a load are the same for both: the bias is the
+placement (`bases`), as for a PIE, and the stack `Stack` the one every
+call in runs on (for a library, the caller's; docs/TRUST.md, *Shared
+objects*). -/
+inductive Profile where
+  | exe
+  | lib
+  deriving DecidableEq, Repr
+
 /-- The linked program the target semantics runs: the placed pieces, in
 address order, after symbol resolution (losing definitions erased), and
 its interface with the environment. -/
@@ -645,6 +670,15 @@ def toImage (st : Stack) : Image where
   top := st.top
   readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro
 
+/-- **The process image of a linked program of profile `prof`**
+(`Profile`): `toImage`, with no exported function for a shared object.
+The image's exported functions are the milestone-2 machine's call-in
+protocol (`X64.Boundary.envAddr`, `entry`, `entryFetch`), whose return
+label a library does not have; `Open.lts` reads neither them nor
+`envRet`, and takes its entries from the interface (`Open.Image.entries`). -/
+def toImageAs (prof : Profile) (st : Stack) : Image :=
+  { L.toImage st with exported := fun f => prof = .exe ∧ f ∈ L.exported }
+
 end Linked
 
 /-- The first address of every label among the directives `ds` laid out
@@ -765,7 +799,9 @@ theorem Linked.relroKept_eq (cs : List Component) (L : Linked) :
 symbols (`winner`), erase preempted definitions, place the pieces in
 address order, and take as the boundary the foreign functions with an
 arity (the externals) and our units' functions (the exported ones) that
-won resolution; `envRet` is a label of a foreign `.text` piece; every
+won resolution; for an executable (`Profile.exe`, the default) `envRet`
+is a label of a foreign `.text` piece, and a shared object
+(`Profile.lib`) has no such requirement; every
 name our units mention whose winner is a foreign function has an arity
 (`LinkError.noArity`: otherwise it is no external, and a call of it gets
 stuck). The names are all those mentioned (`Component.mentions`), not
@@ -775,7 +811,7 @@ definition loses (PR 18's third review). No object our units may modify
 overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
 succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
 every error found, including those of `Linked.wfErrors`. -/
-def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
+def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let multi := names.filterMap fun l =>
     if ((defsOf cs l).filter (!·.2.weak)).length ≤ 1 then none else some (LinkError.multiplyDefined l)
@@ -793,7 +829,7 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       symbols := wins.map (·.2)
       vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
       relro := [] }
-  let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
+  let env := if prof == .lib || pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
     match winner cs l with
@@ -826,17 +862,18 @@ structure InitMem (L : Linked) (mem : Nat → Option (BitVec 8)) : Prop where
       ∀ i (h : i < bs.length), mem (x.1 + i) = some bs[i].toBitVec
   zero : ∀ p ∈ L.pieces, p.foreign = false → p.kind = .bss → ∀ a, p.base ≤ a → a < p.hi → mem a = some 0
 
-/-- **The loader assumption for a linked program**: it is well formed, the
-loader assumption of its image holds (`X64.Loaded`: code unmapped as data,
+/-- **The loader assumption for a linked program** of profile `prof`
+(`Profile`, an executable by default): it is well formed, the
+loader assumption of its image holds (`X64.Loaded` of `Linked.toImageAs`: code unmapped as data,
 guard unmapped, stack mapped, read-only data outside the stack, the
 boundary's addresses), and the initial data memory is the linked
 program's (`InitMem`), and its pieces lie above address 0 and apart
 from the stack (`pieces`). `LinkCheck.check` establishes `InitMem` for the
 bytes of a produced image (`check_initMem`); mapping those bytes is the
 loader's part (docs/TRUST.md). -/
-structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) : Prop where
+structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) (prof : Profile := .exe) : Prop where
   wf : L.wfErrors = []
-  loaded : Loaded (L.toImage st) s₀
+  loaded : Loaded (L.toImageAs prof st) s₀
   init : InitMem L (byte s₀.data.dmem)
   /-- **The program's pieces lie above address 0 and apart from the
   stack** (integration round 3): the loader maps the program's segments
