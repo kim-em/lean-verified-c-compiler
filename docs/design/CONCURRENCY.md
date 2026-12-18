@@ -5677,7 +5677,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); the accesses of a TSS destructor invocation past C17's budget (1.2.30) and of a `call_once` initialiser run after a reset (1.2.29) left out of race determination; a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); the accesses of a TSS destructor invocation past C17's budget (1.2.30) and of a `call_once` initialiser run after a reset (1.2.29) left out of race determination (#477); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion (the 1.2.29 and 1.2.30 item lifts only the race verdict; the departures' 6.2 exclusions stay); an intake refusal in its place would discharge the
