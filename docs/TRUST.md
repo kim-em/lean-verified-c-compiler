@@ -2878,7 +2878,10 @@ relocations against `.text`. These unwind tables are
   rules (a read-only one counts in the `.rodata` hull), whoever
   contributed them, our own objects included (whose `.eh_frame` the
   assembler wrote with input relocations against `.text`, which the link
-  applies, and may retain), in non-PIE, PIE and Lake links alike. It does not
+  applies, and may retain), in non-PIE, PIE and Lake links alike. Those
+  relocations are 32-bit PC-relative, so a link that places `.eh_frame`
+  2 GiB or more from `.text` (a custom linker script) fails in `ld` with
+  a relocation overflow, as it does for gcc's objects. It does not
   interpret the FDEs, and no compiled code reads them; their consumers
   are unwinders (and tools that inspect the ELF).
 - **Not every function gets CFI.** A function whose frame's CFA offset

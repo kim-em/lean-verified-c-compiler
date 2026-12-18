@@ -807,15 +807,10 @@ class Program:
             self.defs = list(w.get("defs", []))
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
-            # A classic that is also a workload (fib, hanoi) is still run
-            # and checked as a classic; its build is the workload's.
-            self.link, self.run = True, bool(spec.get("run", False))
-            self.args = list(spec.get("args", []))
-            self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
-            self.unset_env = list(spec.get("unset_env", []))
+            self.link, self.run, self.args, self.stdin = True, False, [], None
+            self.unset_env = []
             self.gen, self.gen_srcs = [], []
-            self.roots = ([(REPO, "")] if self.record == "repo" else
-                          [(os.path.join(cache, self.record), self.record), (REPO, "")])
+            self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
         else:
             self.record = spec["record"]
             base = REPO if self.record == "repo" else cache

@@ -4032,7 +4032,8 @@ if area unwind; then
 #     linked by lean-cc with the linked-image check required (non-PIE and
 #     PIE), and bt (gcc) prints the backtrace; it must be the all-gcc
 #     build's. Controls: the same assembly without its CFI stops at h's frame, and
-#     without its remember/restore pairs it does not reach main.
+#     without its remember/restore pairs it reaches h and then names a
+#     wrong or incomplete chain (or crashes).
 uw="$root/tests/unwind"; uo="$out/unwind"; mkdir -p "$uo"
 want="h g f top main "
 if gcc -O0 -fno-inline "$uw/chain.c" "$uw/bt.c" -o "$uo/ref" 2>"$uo/ref.err" && timeout 20 "$uo/ref" > "$uo/ref.txt" \
@@ -4095,7 +4096,7 @@ PY
   else fail "unwind: the backtrace without CFI: exit $crc, $(tr '\n' ' ' < "$uo/nocfi.txt" 2>/dev/null)"; fi
   if ctl norr '^\t\.cfi_(remember|restore)_state' && { [ "$crc" -lt 124 ] || [ "$crc" -gt 127 ]; } \
      && [ "$(head -1 "$uo/norr.txt")" = h ] && [ "$(tr '\n' ' ' < "$uo/norr.txt")" != "$want" ]; then
-    pass "unwind: without its remember/restore pairs the walk passes h, then goes wrong (exit $crc: the test sees them)"
+    pass "unwind: without its remember/restore pairs the walk reaches h, then goes wrong (exit $crc: the test sees them)"
   else fail "unwind: the backtrace without remember/restore pairs: exit $crc, $(tr '\n' ' ' < "$uo/norr.txt" 2>/dev/null)"; fi
 else fail "unwind: the all-gcc reference: $(head -2 "$uo/ref.err") $(tr '\n' ' ' < "$uo/ref.txt" 2>/dev/null)"; fi
 # The unwind and exception flags, either way and mixed, give the default
@@ -4106,6 +4107,7 @@ if "$cc" -S "$uw/chain.c" -o "$uo/fl0.s" 2>"$uo/fl.err" && [ "$(grep -cP '^\t\.c
             "-fasynchronous-unwind-tables -fno-unwind-tables" "-fexceptions -fno-unwind-tables -fno-asynchronous-unwind-tables" \
             -fno-exceptions "-fexceptions -fno-exceptions"; do
     # shellcheck disable=SC2086
+    rm -f "$uo/fl.s"
     if "$cc" $fl -S "$uw/chain.c" -o "$uo/fl.s" 2>"$uo/fl.err" && cmp -s "$uo/fl.s" "$uo/fl0.s"; then
       pass "unwind: $fl: the default assembly, CFI included"
     else fail "unwind: $fl: $(head -1 "$uo/fl.err") $(cmp "$uo/fl.s" "$uo/fl0.s" 2>&1 | head -1)"; fi

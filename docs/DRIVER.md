@@ -399,7 +399,8 @@ pointer (frames are addressed from `%rsp`); it gives every definition
 default visibility in `.text`, `.rodata`, `.data` or `.bss`; it emits no debug
 information, no `.ident` and no path; and it gives no library
 function its library semantics. It always emits CFI (every function
-within the CFI limits below), from which the
+whose frame is below `2 ^ 31` bytes and whose code is below `2 ^ 31 / 15`
+directives; docs/TRUST.md, *Call frame information*), from which the
 assembler writes an `.eh_frame` FDE for each such function, precise at every
 instruction (asynchronous unwind tables), so that unwinders
 (`_Unwind_Backtrace`, a debugger's backtrace, C++ exceptions thrown
