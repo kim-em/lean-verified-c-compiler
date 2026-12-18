@@ -1456,16 +1456,16 @@ if [ -e "$so/plain.so" ]; then
   # where 2.41's (the pin's) keeps one (#658).
   printf '\t.text\n\t.globl vcc_fx_plt\n\t.type vcc_fx_plt, @function\nvcc_fx_plt:\n\tjmp abort@PLT\n\t.section .note.GNU-stack,"",@progbits\n' > "$so/fx-plt.s"
   if solink lib norelro $B -Wl,-z,norelro "$so/fx-plt.s" && relocs norelro \
-    && premise "norelro.so: a JUMP_SLOT for abort" grep -qE 'R_X86_64_JUMP_SLOT +0+ abort' "$so/norelro.rel" \
+    && premise "norelro.so: a JUMP_SLOT for abort" grep -qE 'R_X86_64_JUMP_SLOT +0+ abort(@|[[:space:]]|$)' "$so/norelro.rel" \
     && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
-    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
+    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "(of abort) is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
       checkso norelro lib
     # The loader's view alone (`--loader-only`) refuses the slot and the
     # writable metadata too.
     if "$cc" --check-image="$so/norelro.so" --loader-only 2>"$so/err" >/dev/null; then
       fail "shared object: --loader-only on norelro.so: accepted"
     else
-      for want in "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
+      for want in "(of abort) is not wholly on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
         if grep -qF -- "$want" "$so/err"; then pass "shared object: --loader-only on norelro.so: rejected ($want)"
         else fail "shared object: --loader-only on norelro.so: missing \"$want\": $(head -3 "$so/err")"; fi
       done
