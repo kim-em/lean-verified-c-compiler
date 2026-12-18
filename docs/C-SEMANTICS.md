@@ -2895,8 +2895,8 @@ so that its `stdc-predef.h` does not define it either
 own preprocessing read (issue #540). A user's `-D` or `-U` of these
 macros is refused when compiling (`Driver.Frontend.profileMacroNames`),
 not by `lean-cc -E`, `-M` or `-MM`, where `-D__GCC_IEC_559=2` restores
-the macro when the host reads glibc's `stdc-predef.h` (not under
-`-nostdinc` or `-ffreestanding`, which skip it).
+the macro when the host reads glibc's `stdc-predef.h` (`-nostdinc` and
+`-ffreestanding` skip its implicit include, not an explicit `-include`).
 
 ## Complex types (`Complex.lean`, milestone 4)
 

@@ -448,9 +448,11 @@ directory (ending in `/`, or with a last component `.` or `..`): `out.o/`
 is not `out.o`, as a file cannot be opened there (#634; GCC refuses
 `-MF out.o/`). -/
 def samePath (a b : String) : Bool :=
-  let dirLike (p : String) := p.endsWith "/" || p == "." || p == ".." ||
-    p.endsWith "/." || p.endsWith "/.."
   !dirLike a && !dirLike b && normPath a == normPath b
+where
+  /-- A name of a directory: ending in `/`, or a last component `.` or `..`. -/
+  dirLike (p : String) : Bool := p.endsWith "/" || p == "." || p == ".." ||
+    p.endsWith "/." || p.endsWith "/.."
 
 /-- The linker options that are pure queries (issue #39): the linker
 prints its answer and exits with status 0 before it reads an input or
@@ -937,23 +939,41 @@ structure CompileOut where
   asm : String
   reads : Option (Array String)
 
-/-- Whether the existing file `dst` is one of the files `keep` (device and
-inode, symbolic links followed, as `stat -L` reports them): one `stat` of
-`dst`, and, if it exists, one of all of `keep` (those that do not exist
-give no line). A `dst` that is a dangling symbolic link is one of `keep`
-if it resolves to the path one of them does (`realpath -m`): a staged
-link's output not yet made (#654's first review). -/
+/-- The canonical name of `p` as GNU `readlink -f` gives it (every
+component but the last must exist), if a file could be created there:
+no name of a directory (`samePath.dirLike`) in `p` or in the text of a
+symbolic link it goes through last (`app.d -> app/` cannot be opened),
+followed for at most 40 links, as the kernel does. -/
+def creatablePath (p : String) : IO (Option String) := do
+  let mut q := p
+  for _ in [0:40] do
+    if samePath.dirLike q then return none
+    let r ← IO.Process.output { cmd := "readlink", args := #["--", q] }
+    if r.exitCode != 0 then break
+    let t := (r.stdout.dropEndWhile (· == '\n')).toString
+    q := if t.startsWith "/" then t else
+      match (System.FilePath.mk q).parent with
+      | some d => (d / t).toString
+      | none => t
+  let r ← IO.Process.output { cmd := "readlink", args := #["-f", "-z", "--", p] }
+  if r.exitCode != 0 then return none
+  return some (r.stdout.dropEndWhile (· == '\x00')).toString
+
+/-- Whether `dst` is one of the files `keep`. If `dst` exists: by device
+and inode, symbolic links followed, as `stat -L` reports them (one `stat`
+of `dst`, and one of all of `keep`; those that do not exist give no
+line). If not (a dangling symbolic link to a staged link's output not yet
+made, or a name that a missing output's symbolic link points to; #654's
+reviews): if the file that writing `dst` would create
+(`creatablePath`) is the one a member of `keep` names. -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   if keep.isEmpty then return false
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
   if d.exitCode != 0 then
-    let isLink ← IO.Process.output { cmd := "test", args := #["-L", dst] }
-    if isLink.exitCode != 0 then return false
-    let r ← IO.Process.output { cmd := "realpath", args := #["-m", "--", dst] ++ keep }
-    if r.exitCode != 0 then return false
-    return match (r.stdout.splitOn "\n").filter (· != "") with
-      | t :: ks => ks.contains t
-      | [] => false
+    let some t ← creatablePath dst | return false
+    for k in keep do
+      if (← creatablePath k) == some t then return true
+    return false
   let id := d.stdout.trimAscii.toString
   let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep }
   return (ks.stdout.splitOn "\n").any (· == id)

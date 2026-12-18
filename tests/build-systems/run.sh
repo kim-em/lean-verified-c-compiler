@@ -20,7 +20,7 @@
 #        expected text;
 #      - the dependency information the build tool keeps (Automake's
 #        .deps, Ninja's deps log) is gcc's, less gcc's implicit
-#        <stdc-predef.h> (`without_predef`), and touching the header
+#        <stdc-predef.h> (`without_predef`, `ninja_records`), and touching the header
 #        rebuilds the objects that include it;
 #      - both linked programs pass the linked-image check: the driver
 #        runs it on the build system's link from the unit records of
@@ -202,15 +202,17 @@ without_predef() {
 
 # ninja_records FILE: the log of `ninja -t deps` as one line per record,
 # sorted (the order of the log is the order of the build): the record's
-# header without its counts (`#deps N`, `deps mtime N`), then each path
-# byte for byte after a tab (Ninja indents each by four spaces), but
-# GCC's implicit <stdc-predef.h> (`without_predef`).
+# header (`TARGET: #deps N, deps mtime M (VALID)`) without its counts,
+# taken from the right, then each path byte for byte after a tab (Ninja
+# indents each by four spaces), but GCC's implicit <stdc-predef.h>
+# (`without_predef`).
 ninja_records() {
   [ -r "$1" ] || return 1
-  sed 's/, deps mtime [0-9]*//; s/ #deps [0-9]*//' "$1" \
-    | awk '/^[^ ]/ { if (l != "") print l; l = $0; next }
-           /^    / { q = substr($0, 5); if (q !~ /(^|\/)stdc-predef\.h$/) l = l "\t" q }
-           END { if (l != "") print l }' | LC_ALL=C sort
+  awk '/: #deps [0-9]+, deps mtime -?[0-9]+ \([A-Z]+\)$/ {
+         if (l != "") print l
+         l = $0; sub(/ #deps [0-9]+, deps mtime -?[0-9]+ \(/, " (", l); next }
+       /^    / { q = substr($0, 5); if (q !~ /(^|\/)stdc-predef\.h$/) l = l "\t" q }
+       END { if (l != "") print l }' "$1" | LC_ALL=C sort
 }
 
 # The normalisers themselves: a <stdc-predef.h> under a directory with a
@@ -219,9 +221,9 @@ ninja_records() {
 wp_t=$out/wp-selftest
 if mkdir "$wp_t" \
    && printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk" \
-   && printf 'x.o: #deps 4, deps mtime 1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n\n' > "$wp_t/nj"; then
+   && printf 'x #deps 9.o: #deps 5, deps mtime -1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n    i #deps 2/h.h\n\n' > "$wp_t/nj"; then
   mk=$(without_predef "$wp_t/mk"); nj=$(ninja_records "$wp_t/nj")
-  if [ "$mk" = 'x.o: x.c a\ b.h mini.h' ] && [ "$nj" = "$(printf 'x.o: (VALID)\tx.c\ta  b.h\tstdc-predef.h ')" ]; then
+  if [ "$mk" = 'x.o: x.c a\ b.h mini.h' ] && [ "$nj" = "$(printf 'x #deps 9.o: (VALID)\tx.c\ta  b.h\tstdc-predef.h \ti #deps 2/h.h')" ]; then
     pass "without_predef, ninja_records: an implicit header under a directory with a space is dropped whole, other names kept"
   else fail "without_predef, ninja_records: $mk / $(printf '%s' "$nj" | tr '\t' '|')"; fi
 else fail "without_predef, ninja_records: the fixtures could not be written in $wp_t"; fi
