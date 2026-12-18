@@ -4,7 +4,7 @@ Status: **draft from the milestone-2 spike; waits for human review.**
 The definitions described here are in `VerifiedCCSpec/Target/X64/Lift.lean`,
 `VerifiedCCSpec/Target/X64/Machine.lean`, (milestone 3, *Linked programs* below)
 `VerifiedCCSpec/Target/X64/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
-(milestone 3, *The open semantics with the C events* below)
+(milestone 3, *The open semantics, labelled by machine events* below)
 `VerifiedCCSpec/Target/X64/Open.lean`. Changes to this file, or to those
 definitions, go through a `needs-human-review` PR (PLAN.md, *Ground rules*).
 
@@ -842,115 +842,135 @@ the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
 facts, for exactly the `model` of the units (`checkFile_nil`). The driver
 runs it after each link (`Driver/CheckImage.lean`).
 
-## The open semantics with the C events (milestone 3, `Target/X64/Open.lean`)
+## The open semantics, labelled by machine events (milestone 3, decision 50, `Target/X64/Open.lean`)
 
 The milestone-3 theorems are about `Open.lts (Open.image L st F)`, not
 `X64.lts`. It runs the same machine as `X64.Step`: the rules **exec**,
-**guard**, **hwFault** and **unimpl** are those above word for word
-(`Fetch`, `Image.perms`, `GuardFault`, `StackFaultAt` of the linked
-image `L.toImage st`), and the states `fault`, `failHw` and
-`unsupported` mean what they mean there, with one exception (milestone
-4, `__builtin_trap()`): the invalid-opcode exception (`#UD`, Kraken's
+**guard**, **hwFault** and **unimpl** are those above (`Fetch`,
+`Image.perms`, `GuardFault`, `StackFaultAt` of the linked image
+`L.toImage st`), at an address of our code that is not the innermost
+call in's return address, and labelled with their data accesses
+(*Labels*, below); the states `fault`, `failHw` and `unsupported` mean
+what they mean there, with one exception (milestone 4,
+`__builtin_trap()`): the invalid-opcode exception (`#UD`, Kraken's
 `invalid_opcode`, which only `ud2` raises) is the rule **trap**, to the
 state `trap`, rather than `hwFault` (whose fault is now any other). Linux
 then ends the process by `SIGILL`; `trap` is the LTS's `trap`, so the
 execution's behaviour is `Beh.trap tr`. Refinement permits it only if the
-source traps after the same trace, or reaches UB or `envBad` after a
-prefix of it (`Beh.Improves`). The converse is not required: a source
-trap may be matched by an earlier permitted fault, such as stack
-exhaustion (docs/C-SEMANTICS.md, *Builtins*). What changes is the boundary,
-whose events are now the C semantics' (`C.Event`, docs/C-SEMANTICS.md,
-*The environment*), so that source and target traces are compared event
-for event (docs/design/COMPILER-ARCH.md, decision D7). The milestone-2
-lifting and its theorems are unchanged, as the spike's evidence.
+source traps after a trace the relation matches, or reaches UB or
+`envBad` after a prefix of it (`Beh.ImprovesBy`). The converse is not
+required: a source trap may be matched by an earlier permitted fault,
+such as stack exhaustion (docs/C-SEMANTICS.md, *Builtins*). What changes
+is the boundary. Since PR C2c (decision 50, docs/design/ABI-MATCH.md)
+every label is a **machine event** (`Abi.X64Event`,
+`Target/X64/Event.lean`): a fact about the machine alone, which no
+source signature, no list of entries and no table the compiler emits
+decides. The statements compare the target's traces with the C
+semantics' (`C.Event`, docs/C-SEMANTICS.md, *The environment*) through
+one trusted relation, `Abi.EvMatch` (`Sem.RefinesBy`; *The boundary
+relation* below; docs/design/COMPILER-ARCH.md, decision D7). The
+milestone-2 lifting and its theorems are unchanged, as the spike's
+evidence.
 
-**The interface** (`Iface`, `Image`). `ext`: the foreign functions our
-units call, by label, each with a signature (`AbiSig`: the slot of each
-argument and of the result, `none` for `void`; a slot is a register
-class and a width in bits, *Register classes* below); `entries`: the
-functions of our units the environment may call, each with the label of
-its entry, its C name (which relates it to its source function; the
-`callIn` event carries the entry's address), and its signature; `objs`:
-the objects our units declare and no unit defines, with their declared
-sizes. For
-linked C units with unit tags `tags` the interface is `ifaceOf S tags`:
-the foreign functions are those declared with external linkage that no
-unit defines, declared in a unit that uses them (`C.usedSyms`), not
-variadic (the arguments past the fixed ones and the `%al` count of SSE
-registers are not modelled), whose signature fits the argument registers (`AbiSig.fitsRegs`: at most six
-INTEGER and eight SSE parameters; an unused header declaration, or one the slice cannot
-call, is not intercepted, so the loader assumption `Boundary.arity` asks
-nothing of it; function pointers are outside the slice, so a used
-declaration is called, and `Bounds` bounds the call), with the signature of their
-prototyped declarations (an old-style `int f();` gives no widths; for
-well-formed units every prototype gives the same signature,
-`Open.extOf_lookup` in `Target/OpenIface.lean`); the objects are those
-declared with external linkage that no unit defines (as
-`C.InitBlock.objEnv`), with the size of each complete declaration; the entries are every function a unit defines that is not variadic and
-whose signature fits the argument registers (`Step.callIn` calls no
-other, and `Boundary.entryArity` asks every entry to fit), at its name
-for external linkage and at `localLabel tag name` (`tag.name`; a C
-identifier has no `.`) for internal linkage, with the widths of
-`Param.incoming` (as `C.Step.callIn` reads the arguments) and of the
-result. Slots are `abiSlot`: an integer or a pointer is INTEGER at
-`C.abiWidth` (8 times the type's size); a `float` or a `double` is SSE at
-its format's width (32 or 64 bits). The open
-process `image L st F` adds the foreign code (the foreign `.text`
-pieces) and the bytes the units' objects may occupy (`visible`: our
-units' pieces, `ourRanges`, and the extent `[addr, addr + size)` of every
-object symbol of the symbol table that the interface declares,
-`objRanges L F.declares`: the foreign objects our units declare,
-`F.objs` and `F.objAligns`). A foreign object no unit declares is not
-visible, so its bytes are the environment's private memory, which it
-changes unlisted (PR 21's sixth review; test
-`Target/ForeignPrivateTests.lean`).
+**The interface** (`Iface`, `Image`). `extNames`: the foreign functions
+our units call, by label: for linked C units with unit tags `tags`
+(`ifaceOf S tags`), the functions declared with external linkage that
+no unit defines, in a unit that uses them (`C.usedSyms`), whatever their
+type. They carry no signature, so the interface asks nothing of an
+unused header declaration, and nothing of a used one's arity: how a call
+appears on the machine is `AbiMatch`'s. `objs`: the objects our units
+declare, no unit defines and some unit uses (as `C.InitBlock.objEnv`),
+with the size of each complete declaration and its alignment;
+`objAligns`: the alignments and element sizes of their declarations of
+no size; `vols`: the objects with a volatile part (*Volatile accesses*
+below). The open process `image L st F` records our code (`ourText`:
+our `.text` pieces), the foreign code (the foreign `.text` pieces), every
+piece's range, the foreign function symbols' addresses (`foreignFuns`),
+the targets of our pieces' relocations (`ourRefs`), `extNames`, and the
+bytes the units' objects may occupy (`visible`: our units' pieces,
+`ourRanges`, and the extent `[addr, addr + size)` of every object symbol
+of the symbol table that the interface declares, `objRanges L
+F.declares`: the foreign objects our units declare, `F.objs` and
+`F.objAligns`). A foreign object no unit declares is not visible, so its
+bytes are the environment's private memory, which it changes unlisted
+(PR 21's sixth review; test `Target/ForeignPrivateTests.lean`).
 
-**ABI values.** An argument or result of width `w` is the low `w` bits
-of its register (`abiOf`, `sseOf`, `argVals`, `retVal`); the upper bits
-are not part of it, as the psABI leaves them unspecified (§3.2.3), and
-the machine leaves them arbitrary.
+**Labels** (`Abi.X64Event`). An instruction of ours that makes no data
+access is silent. One that makes data accesses is labelled `.mem xchg
+accs`: its accesses in order (`Open.memLabel`, from the spans
+`Target.OutA` lists), each with its address, its width and, when they
+are determined, the bytes it read or wrote, taken when the access was
+made (`Abi.liftAccesses`; a forward `rep movsb` of two bytes or more
+from `a` to `a + 1` reads at `a + 1` the byte its first iteration
+wrote), and `xchg` set for an `xchg` with a memory operand
+(`Open.xchgAt`). The fault rules carry the accesses made before the
+fault the same way. The boundary steps' labels carry the machine data
+(`MachineData`: every register, the direction flag and the data
+memory): `callOut pc d top`, `extRet d ops`, `callIn pc d top ops` and
+`retOut d`; the environment's own steps carry its operations as before
+(`envStep ops`, `exit status ops`, `abort ops`); and the closed model's
+return from `main` is `mainExit status` (*The closed program*).
 
-**Register classes** (the floats slice, the ABI; psABI §3.2.1, §3.2.3).
-A slot (`AbiSlot`) is `int w` or `sse w`. The two classes are counted
-separately: the k-th INTEGER argument is the low bits of the k-th of
-`%rdi, %rsi, %rdx, %rcx, %r8, %r9`, an `AbiVal.mk w`; the k-th SSE
-argument is the low bits of `%xmmk` (Kraken's `zmmk`), an `AbiVal.sse w`,
-whatever their order in the parameter list (`argValsIn`). So
-`double f(int a, double b, long c)` reads `a` from `%edi`, `b` from
-`%xmm0` and `c` from `%rsi`. A result is the low bits of `%rax`, or of
-`%xmm0` for an SSE result. The event records the class (`AbiVal.sse`), so
-a target that passes a `float` where the source passes an `int` of the
-same width has a different trace. The rules that make a crossing,
-`Step.extCall` and `Step.callIn`, ask the signature to fit the registers
-(`AbiSig.fitsRegs`: at most six INTEGER and eight
-SSE arguments, each argument and the result an INTEGER slot of at most
-64 bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`); `Step.extRet` and
-`Step.retOut` read the result slot of the crossing those made and do not
-check it again. Stack
-arguments, aggregates, `_Complex`, `__int128` and `long double` (class
-X87) are outside the slice, and so are variadic and unprototyped calls,
-which would need `%al`. Every `%xmm` register is caller-saved
+**The boundary relation** (`Abi.EvMatch`, `Target/X64/Abi.lean`;
+docs/design/ABI-MATCH.md, section 4; docs/TRUST.md). A memory event is
+matched to the volatile events its accesses perform, in order
+(`AccsMatch`, *Volatile accesses* below); every other machine event to
+one C event (`AbiMatch`):
+
+- `callOut pc d top` is `extCall f vs` when `pc` is the address the link
+  gives `f`, the arguments `vs` are where the System V psABI puts them
+  as lean-verified-asm's shared classifier (`X86Asm.Call.classify`)
+  places them (`ArgsAt`: counted per class, the k-th INTEGER argument in
+  the k-th of `%rdi, %rsi, %rdx, %rcx, %r8, %r9` and the k-th SSE one in
+  `%xmmk`, Kraken's `zmmk`, whatever their order in the parameter list,
+  then stack slots above the return address, inside `[rsp + 8, top)`),
+  `%al` bounds the vector registers used, at most 8 (`AlOk`, psABI
+  §3.5.7, on every call out: decision 50, Q2), the direction flag is
+  clear, and `rsp + 8` is a multiple of 16. So `double f(int a, double
+  b, long c)` reads `a` from `%edi`, `b` from `%xmm0` and `c` from
+  `%rsi`;
+- `extRet d ops` and `retOut d` are `extRet v ops` and `retOut v mem`
+  with the result in the registers the classifier's `retLocOf` names
+  (`RetAt`: `%rax`, then `%rdx` for an `__int128`, or `%xmm0`), at the
+  value's width (the other bits are not part of it, as the psABI leaves
+  them unspecified, §3.2.3), and for `retOut` the snapshot `mem` the
+  data memory at the return (`X64.byte d.dmem`; #36's snapshot part);
+- `callIn pc d top ops` is `callIn pc vs ops` with the arguments where
+  the psABI puts them, read from the free stack below `top`
+  (`ArgsInAt`; an argument in a slot the environment could not pass is
+  `AbiVal.unread`), or `callInUncovered pc ops`;
+- `envStep`, `exit` and `abort` carry the same operations and status;
+  `mainExit s` is `extCall "exit" [s]`.
+
+The event records each value's class (`AbiVal.sse` for SSE), so a target
+that passes a `float` where the source passes an `int` of the same width
+has a different trace. Aggregates, `_Complex`, `long double` (class X87)
+and a result of class MEMORY have no case, so no event with one matches:
+such calls are outside the domain (`C.SigCovered`, `C.DefCovered`).
+Every `%xmm` register is caller-saved
 (§3.2.1): `Saved` has none, so after `extRet`, and at a call in, every
-`%xmm` register holds any value. The lifting states this rule itself, so the classifier is not trusted.
-`VerifiedCC/Target/ClassifyAgree.lean` proves that the rule agrees with
-`lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`) on the
-slice's signatures (`classify_scalar_agrees`, `argVals_agree`). The
+`%xmm` register holds any value. The classifier is trusted with the
+relation (docs/TRUST.md, *The boundary relation*); before PR C2c the
+open semantics placed arguments by its own register rule, whose
+agreement with the classifier was proved outside the trusted base. The
 compiler's emitter does not use the shared classifier yet: it places
-arguments with its own register list (`Backend/X64/Frame.lean`), and
-moves to the classifier with the compiler's floating calls
-(docs/design/FLOATS.md, section 8).
+arguments with its own register list (`Backend/X64/Frame.lean`), and the
+emission proof relates it to the classifier for INTEGER arguments
+(`Target/AbiClassify.lean`); it moves to the classifier with the
+compiler's floating calls (docs/design/FLOATS.md, section 8).
 
 The C semantics produces an `AbiVal.sse` for a `float` or `double`
 argument, result or callback argument (`C.ToAbi`, `C.OfAbi`;
-docs/C-SEMANTICS.md, *Floating point*), the bit pattern the lifting
-reads from the low bits of the `%xmm` register. The intake refuses floating point, so no compiled
-program reaches such a step. Two checks outside the open semantics still
-count arguments rather than slots, until the compiler passes floating
-values (docs/design/FLOATS.md, section 8): the linked-image check's
-foreign functions (`ImageCheck.ForeignFn`, `--foreign=NAME:ARITY`,
-`LinkError.arity` above six) and emission's argument caps
-(`Emit.callArgsOk`, `unitChecks`). Both are about INTEGER-only units
-today, for which the count and the slots agree.
+docs/C-SEMANTICS.md, *Floating point*), the bit pattern `AbiMatch` reads
+where the classifier places a value of class SSE. The intake refuses
+floating point, so no compiled program reaches such a step. Two checks
+outside the open semantics still count arguments rather than slots,
+until the compiler passes floating values (docs/design/FLOATS.md,
+section 8): the linked-image check's foreign functions
+(`ImageCheck.ForeignFn`, `--foreign=NAME:ARITY`, `LinkError.arity` above
+six) and emission's argument caps (`Emit.callArgsOk`, `unitChecks`).
+Both are about INTEGER-only units today, for which the count and the
+slots agree.
 
 **The floating-point environment at the boundary** (docs/TRUST.md,
 *The floating-point environment*). Kraken has no MXCSR: its SSE
@@ -973,61 +993,63 @@ its own computation).
 
 **States.** `run s ctl heap`, `wait s ctl heap`, `fault`, `failHw`,
 `unsupported`, `trap` (a `ud2` ended the process), and `halted` (the environment ended the process). `ctl`
-holds the pending crossings: `ext sv ra w` (our call out: the registers
-to preserve and `rsp` at the call, the saved return address, the result
-width) and `env sv ra w` (a call in: the registers and `rsp` to restore,
-the return address the environment pushed, the result width). `heap` is
+holds the pending crossings: `ext sv ra dest` (our call out: the
+registers to preserve and `rsp` at the call, the saved return address,
+and where the call went, `.at pc`, or `.noReturn` for the closed model's
+exit processing) and `env sv ra` (a call in: the registers and `rsp` to
+restore, the return address the environment pushed). `heap` is
 the environment's live allocations, as ranges. The initial state is
 `wait s₀ [] []`; the final states are `wait _ [] _` and `halted`. The
 target checks no contract, so its states carry no trace (the C open
 semantics' states do, `State × List Event`, for its contracts to see):
 the environment's responses are unrestricted at the target, and the
-theorems compare the traces (`Sem.Refines`).
+theorems compare the traces (`Sem.RefinesBy`).
 
 **Steps at the boundary.**
 
-- **extCall.** At the label of `g` with `ext g = some sig`, under exactly
-  the conditions of `X64.Step.extCall` (a signature that fits the
-  argument registers, `AbiSig.fitsRegs`; `rsp + 8`
-  a multiple of 16, the direction flag clear, the return slot mapped and
-  inside the stack), emit `extCall g (argVals sig.args data)` and wait,
-  saving the return address and `sig.ret`.
+- **callOut.** In a running state, at an address `pc` outside our code
+  that is not the innermost call in's return address, with the return
+  slot at `rsp` mapped (`load64 rsp = some ra`) and inside the stack:
+  emit `callOut pc data top`, `top` the end of the stack, and wait,
+  saving the callee-saved registers, `rsp`, the return address `ra` and
+  the destination `.at pc`. Whether it is a call of the source's, with
+  its arguments in place, the stack aligned and the direction flag
+  clear, is `AbiMatch`'s (above): a misaligned call out is an unmatched
+  machine event.
 - **extRet.** As `X64.Step.extRet` (resume at the saved return address,
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
-  flag clear, every other register, every `%xmm` one included, any value), with the memory of
-  `EnvMem` below, and the event `extRet (retVal w data) ops` (`rax` or
-  `%xmm0` by the result's class): `none` for a `void` function, whatever
-  the registers hold.
-- **callIn, by address.** For an entry `e` (`e ∈ entries`, its label at
-  `pc`): memory as `EnvMem` with the free stack below `bound ctl` (the
-  end of the pending call's return slot, or `top`); an `rsp` of the
-  environment's choice with `rsp + 8 ≡ 0 (mod 16)` and `[rsp, rsp + 8)`
-  inside the free stack; the return slot holding an address `ra` **in
-  foreign code that is no foreign function's address** (`ForeignRet`;
-  foreign code is the image's foreign `.text` or, in a dynamically
-  linked program, the environment's code outside the image, `EnvCode`:
-  canonical, outside the code range, the guard, the stack and the units'
-  objects, where the shared libraries are; lane D);
-  a signature that fits the argument registers (`AbiSig.fitsRegs`), the
-  arguments in the argument registers of their classes;
-  the direction flag clear; every other register any value. Emit
-  `callIn pc (argVals e.sig.args data) ops` (the entry's address, as
-  `C.Event.callIn`: the ABI calls an address, so two units' static
-  functions of one name are two callees), run from `pc`, and
-  record `env sv ra e.sig.ret`. The return address is the environment's
-  choice for each call in, so a callback from inside an external call
-  returns into the caller's code (this resolves the open point of
-  COMPILER-ARCH.md: the milestone-2 lifting had one `envRet` label for
-  every call in).
+  flag clear, every other register, every `%xmm` one included, any
+  value), with the memory of `EnvMem` below, and the event `extRet d'
+  ops`, the machine data at the return.
+- **callIn, by address.** At any address `pc` of our code: memory as
+  `EnvMem` with the free stack below `bound ctl` (the end of the pending
+  call's return slot, or `top`); an `rsp` of the environment's choice
+  with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤ bound
+  ctl`; the return slot holding an address `ra` **in foreign code that
+  is no foreign function's address** (`ForeignRet`; foreign code is the
+  image's foreign `.text`, outside the foreign function symbols and the
+  targets of our relocations, or, in a dynamically linked program, the
+  environment's code outside the image, `EnvCode`: canonical, outside
+  the code range, the guard, the stack and the units' objects, where
+  the shared libraries are; lane D); the direction flag clear; every
+  other register any value. These are the environment's contract on how
+  it calls us. Emit `callIn pc data' (bound ctl) ops`, run from `pc`,
+  and record `env sv ra`. Which addresses are functions the environment
+  may call, and with which arguments, is the C semantics'
+  (`C.CallInTarget`, `C.CallInShape`): a call in where no function may
+  be called is the environment's violation there, whatever it passes
+  (docs/TRUST.md). The return address is the environment's choice for
+  each call in, so a callback from inside an external call returns into
+  the caller's code (this resolves the open point of COMPILER-ARCH.md:
+  the milestone-2 lifting had one `envRet` label for every call in).
 - **retOut.** When `pc` is the `ra` of the innermost call in, with the
   callee-saved registers and `rsp` as the environment left them and the
-  direction flag clear: emit `retOut (retVal w data) (byte data.dmem)`,
-  with the data memory at the return as its snapshot (#36's snapshot
-  part; a matching source return's snapshot satisfies `Mem.SnapOK`,
-  which relates it to the shared objects), and
-  wait. At that
-  address no instruction of ours executes (`Intercepted` covers the
-  externals' addresses and the innermost `ra`).
+  direction flag clear: emit `retOut data`, the data memory at the
+  return included, the snapshot `AbiMatch` compares with the source's
+  (#36's snapshot part; a matching source return's snapshot satisfies
+  `Mem.SnapOK`, which relates it to the shared objects), and wait. At
+  that address no instruction of ours executes, and no call out is
+  made.
 - **exit, abort.** While it has control, the environment may end the
   process, after its operations `ops` (as `EnvMem` with the free stack
   below `bound ctl`: the output of flushing the streams, the reads of the
@@ -1081,17 +1103,16 @@ listed operations in order, then unlisted changes again:
   announcement of storage there is refused, `alloc` above).
 
 **The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
-program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
-function in `ext` has an address, holding no instruction, in foreign
-code, and no other such function's; every signature fits the argument
-registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
-arguments, each argument and the result an INTEGER slot of at most 64
-bits or an SSE slot of 32 or 64 bits, `AbiSlot.ok`); every entry's
-label is at an address whose directives may be fetched; the foreign
-code lies inside the code range; and the guard below the stack is at
+program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: no foreign
+function symbol lies in our code (`extOutside`); two functions our units
+call (`extNames`) are at different addresses (`extInj`; foreign aliases
+at one address that no unit names are allowed); the foreign code lies
+inside the code range (`foreignInCode`); and the guard below the stack is at
 least `guardMin` (4096) bytes, a page, the stride of the compiled code's
 stack probes (the spike's `hguard`; a Linux loader's stack guard gap is
-larger). Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
+larger, `guard`). Since PR C2c it asks no arity and no entry of the
+source's: the signatures and the entry list are gone with the source's
+signatures from the target. Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
 object in `objs` whose name the symbol table defines as an object is
 defined at least as large as its declarations (the C semantics gives an
 environment object a block of the declared size, `C.InitBlock.objEnv`;
@@ -1148,17 +1169,19 @@ covers it: the environment keeps its allocations out of our image.
 `start s₀` steps silently to the state after the open semantics'
 `callIn` at `main`'s address from `wait s₀ [] []` (the startup code calls
 `main`, with no listed memory operation), starting at the address of
-the label `main` with the entry `mainEntry` (`main`, no arguments, an
-`int` result) among the entries, and recording an `int` result width:
-the target boots only `int main(void)`, one of the two forms the closed
-C semantics boots (`C.MainDef`; the other, `int main(int argc, char
+the label `main`. Which `main` that is, is no premise of the step since
+PR C2c: the closed theorem's applicability condition asks `int
+main(void)` (`C.MainDef` with no parameters), one of the two forms the
+closed C semantics boots (the other, `int main(int argc, char
 *argv[])`, needs the System V entry stack, not modelled yet:
-docs/C-SEMANTICS.md, *The program's arguments*); a `main` of another
-type, or a static function named `main`, is not booted; then every open step except a
-call in with nothing pending, a return to the top level, and a return
-from a pending call of `exit`. The return of `main` with its value `r` is
-the event `extCall "exit" [r]` (as in `C.closedLTS`, where the C runtime
-passes `main`'s result to `exit`), leaving an `exit` frame (`exitCtl`)
+docs/C-SEMANTICS.md, *The program's arguments*). Then every open step
+except a call in with nothing pending, a return to the top level, and a
+return from a pending call that never returns (`NoReturn`: a call out
+to the address of `exit`, or the exit processing after `main`). The
+return of `main` is the machine event `mainExit s`, `s` the low 32 bits
+of `%rax`, which `AbiMatch` matches to `extCall "exit" [s]` (as in
+`C.closedLTS`, where the C runtime passes `main`'s result to `exit`),
+leaving an `exit` frame (`exitCtl`, whose destination is `.noReturn`)
 pending; the environment then ends the process (`exit`/`abort`, to
 `halted`) or computes idly, but never returns from it. The frame records
 the stack pointer at the synthetic call's entry, `rsp - 8` (`rsp` after
@@ -1171,13 +1194,16 @@ Final: `halted`; the permitted fault is `fault`.
 Tests: `Target/OpenTests.lean` (definitions only), with mutations in
 docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
-## Volatile accesses (milestone 4, `Target/X64/Open.lean`, `Lift.lean`, `Link.lean`)
+## Volatile accesses (milestone 4; decision 50, `Target/X64/Open.lean`, `Event.lean`, `Abi.lean`)
 
 Every access to a volatile object is an event of the C semantics,
 `C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*).
 An ordinary and a volatile access can use the same instruction, so the
-target cannot tell them apart from the bytes: the compiled program says
-which instructions make volatile accesses, and the semantics checks it.
+target cannot tell them apart from the bytes. Since PR C2c the target
+does not try: every data access of ours is in a machine event (*Labels*
+above), and the trusted relation decides which accesses are the source's
+volatile ones (*Matching*, below), against the static volatile ranges,
+which are taken from the source and the link, not from the compiler.
 
 **The accesses of a step** (`Target.OutA`). Kraken's step asks for every
 data access before making it (`require_read_access`,
@@ -1190,7 +1216,7 @@ A granted check is listed as the access it asks for: Kraken checks
 both spans of an access that wraps around the address space before
 making it, so for a wrapping access whose first span is granted and
 whose second is refused `OutA` lists a read or write that was never
-made (and `Open.FaultOk` treats the fault as one after an access). A
+made (and the fault's label lists it). A
 loaded image maps no byte at or above `2 ^ 47` (`X64.Canonical`; no step
 maps one, `Loaded.canonical_star`, and the environment maps only private
 bytes below `2 ^ 47`, `Open.Private`), so the first span of a wrapping
@@ -1199,8 +1225,12 @@ theorems are about every listed access is one that was made (Codex's
 eighth review of PR #142).
 
 **The table** (`Link.VolAcc`, `Link.Component.vols`,
-`Link.Component.ownVols`, `Link.Linked.vols`, `Object.vols`,
-`Open.Image.vol`). A compiled unit lists, for each instruction that makes
+`Link.Component.ownVols`, `Link.Linked.vols`, `Object.vols`). Since PR
+C2c the open semantics does not read it (`Open.Image.vol` is gone), and
+decision 50's PR E moves it out of the spec, into the compiler, as a
+proof aid the linked-image check verifies (docs/design/ABI-MATCH.md,
+section 7). What follows is the link's handling of it, which is
+unchanged until then. A compiled unit lists, for each instruction that makes
 a volatile access, a label of the unit at the instruction (a zero-size
 label just before it) with the access's kind (write or read) and width
 in bytes. The link keeps our components' entries, in link order, and
@@ -1213,23 +1243,16 @@ after it) that is no
 symbol the component defines (`ownVols`): a symbol's label is erased when
 its definition is preempted, and the name then resolves to the winner, so
 an entry there would mark another instruction; every other label of the
-link is distinct. A dropped
-entry's instruction is no volatile access, and one of its accesses to a
-volatile range has no step (below). The open process's table maps an
-address to the entry whose label the layout puts there (`image`: the
-first such entry). Labels are resolved like every other, so the table
+link is distinct. Labels are resolved like every other, so the table
 follows the code through relocation. The table is carried by the model
 link only: the linked-image check (`Target.ImageCheck`, the driver's
 `CompiledUnit`) does not carry or check it, so a passing check says
 nothing about a table; until volatile part (c) every compiled unit's
-table is empty (`emit_vols`). An entry that is not at an instruction of
-ours making exactly the access it describes gives the program no step to
-a running state there (below); a fault before any data access, a `ud2`
-say, is still a step.
+table is empty (`emit_vols`).
 
 **The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
-`Open.Image.volRanges`). The interface lists the objects with static
-storage duration whose type has a volatile part (`C.hasVolatile`: a
+`Abi.Ctx.volRanges`). The interface lists the globals whose type has a
+volatile part (`C.hasVolatile`: a
 volatile-qualified type or an array of volatile elements; members of a
 structure or union are not looked at, unlike the C semantics' byte
 masks, `C.volRanges`, and the slice has no volatile member) that a unit defines, or declares and uses,
@@ -1239,13 +1262,16 @@ the size `C.objSize` gives (an array of unknown length takes the size a
 complete declaration of the same object in any unit gives it,
 `completeSize`), or, for an array of unknown length that no declaration
 completes, `elems k`, its element size (`C.scalarSize`, as
-`C.InitBlock.objEnv` reads it; `1` for another element). The open
-process's volatile ranges are their extents at their labels' addresses;
+`C.InitBlock.objEnv` reads it; `1` for another element). The selection
+does not look at storage duration; these are objects of static storage
+duration because the slice refuses `_Thread_local`. The boundary
+relation's volatile ranges (`Ctx.volRanges`, `volRangesOf` of the
+units' interface) are their extents at their labels' addresses;
 an `elems` object takes its symbol's size in the symbol table, of which
 the loader assumption (`LinkLoaded.volsFit`) asks: a positive multiple
 of `k` (the C semantics gives such an object a positive whole number of
 elements the environment chooses, so a symbol of size zero would leave
-its bytes to untagged accesses, and an oversized or misshapen one would
+its bytes to unmatched accesses, and an oversized or misshapen one would
 not be the object), an object symbol, and, at an address, an extent
 inside one foreign piece that is not `.text` (so neither our units'
 storage nor the stack) disjoint from every other object our units declare
@@ -1260,108 +1286,98 @@ object. A `size n` object, ours or foreign, at an address `a` has
 declarations of no size included (`LinkLoaded.declsFit` compares only
 the extents of `Iface.objs`, so an overlapping foreign definition of an
 array of unknown length would otherwise leave ordinary accesses to it
-stuck in the volatile range; Codex's sixth review of PR #142). A symbol
+inside the volatile range, unmatched; Codex's sixth review of PR #142). A symbol
 the loader rejects for this need not be undefined C (an ELF symbol
 without a size, say): the image is rejected because the loader cannot
 establish the object's extent from it. It holds when the units have no
 volatile object, and the linked-image check does not check it. These are
 taken from the source and the link, not from the compiler.
 
-**The steps.**
+**Matching** (`Abi.AccsMatch`, through `Abi.EvMatch.mem`; since PR C2c,
+which removed the target's `vol` step, `Ordinary`, `NoVolTouch`,
+`FaultOk`, `VolMatch` and `Image.vol`). An instruction's `.mem xchg
+accs` event is matched to a block of the source's events, in order:
 
-- **vol.** At an address the boundary does not intercept, whose
-  directives may be fetched, and which the table lists with entry `k`:
-  when Kraken's step reaches a successor state making exactly one data
-  access, and that access is the one `k` describes (a write if `k` is,
-  else a read, of `k.bytes` bytes, `VolMatch`), the step's event is
-  `vol k.write lo v`, `lo` the access's first address and `v` the
-  little-endian value of its `k.bytes` bytes (`loadLE`) as an ABI value
-  of `8 * k.bytes` bits: the bytes before the step for a read, after it
-  for a write. An instruction of the table that makes no access, or more
-  than one (a read-modify-write; an access that wraps around the address
-  space, which Kraken splits in two), has no such step.
-- **exec** now asks `Ordinary`: the address is not in the table, and no
-  outcome of the instruction (`OutA`, every choice) accesses a byte of a
-  volatile range (`NoVolTouch`; an access and a range touch when they
-  share a byte, so an empty range touches nothing).
-- **guard, trap, hwFault, unimpl** ask `FaultOk`: `NoVolTouch`, in the
-  table or not, and for an instruction of the table no access at all. A
-  fault after a granted access is still after the access, so an
-  instruction whose outcome is a fault after an access to a volatile
-  range (a `push` from volatile storage that then hits the stack guard,
-  say), or one of the table whose outcome is a fault after any access
-  (its volatile access to an automatic object, which has no range), has
-  no step. An instruction of the table whose access is refused faults
-  silently (a refused access is not made, and `OutA` does not list it).
+- an access is the next source volatile event `vol write addr v` when it
+  is of the same kind, at `addr`, of the value's width, with its bytes
+  determined and equal to the value's little-endian bytes (`vol`); a
+  read-modify-write instruction (`add [m], 1`) makes a read and a write,
+  and so matches the two events of `v += 1`;
+- an `xchg`'s read and then write of one span match one volatile write
+  of the bytes written, only with the tag set (`xchg`): a volatile atomic
+  store GCC lowers to `xchg`;
+- an access that performs no event matches when it touches no range of
+  `Ctx.volRanges` (`skip`);
+- an access that performs no event and touches a range ends the block
+  with `C.Event.forbidden` (`forbidden`), which no C step on a trace
+  from startup makes, so the instruction matches only a source that went
+  wrong before that access (`Sem.Beh.HasPrefixBy`), with the accesses
+  before it matched.
 
-So every access a unit's instruction makes to the bytes of the volatile
-ranges (`Image.volRanges`: the objects with a volatile part and static
-storage duration) is made by an instruction of the table, and is its
-event; an instruction of ours outside the table that would access them,
-on any of its outcomes, and one of the table whose access is followed by
-a fault, has no step. (While the environment has control, its reads and
-writes of those bytes, `Open.Ops.read` and `Open.Ops.write`, are its own
-operations, `EnvOp`s, not volatile events.)
-so a compiled program making an unlisted access to volatile storage is
-stuck there. This is the guarantee the target semantics gives: an
-untagged instruction that touches a tracked volatile range has no step.
-It is not yet a refinement result about programs with volatile objects:
-the theorems' open process has no volatile range (`NoVol`, below). At
-the source, an access through a non-volatile lvalue that touches an
-object defined `volatile` is undefined (C17 6.7.3p6, `C.RedUB.volObj`,
-`C.VolTouch`), so a stuck target there is allowed for the storage both
-models track: the objects of our units with static storage whose type has
-a volatile part (here) and whose blocks record those bytes
-(`Block.volatile`). Storage the C semantics records no range for (a
-foreign unit's private static, or an object with no linked symbol of
-ours, docs/C-SEMANTICS.md, *Volatile accesses*) is not covered by this
+So, on the matched part of a trace, every access a unit's instruction
+makes to the bytes of the volatile ranges performs a source volatile
+access, in order, and none is missing; an unmatched one ends the matched
+part. The ranges are addresses: until #29 pins each symbol's block to its
+link address, the source may place an unshared static volatile object at
+another's linked address, so the guarantee is per address, not per
+object (docs/TRUST.md, *Volatile accesses*). For an automatic volatile
+object, and a volatile access to an object outside the ranges, every
+source access is matched in order, and the target may make others.
+(While the environment has control, its reads and writes of those
+bytes, `Open.Ops.read` and `Open.Ops.write`, are its own operations,
+`EnvOp`s, not volatile events.) At the source, an access through a
+non-volatile lvalue that touches an object defined `volatile` is
+undefined (C17 6.7.3p6, `C.RedUB.volObj`, `C.VolTouch`), so an
+unmatched target access there, which ends the matched part, is allowed
+for the storage both models track: the objects of our units with static
+storage whose type has a volatile part (here) and whose blocks record
+those bytes (`Block.volatile`). Storage the C semantics records no range
+for (a foreign unit's private static, or an object with no linked symbol
+of ours, docs/C-SEMANTICS.md, *Volatile accesses*) is not covered by this
 correspondence; a volatile bit-field, whose bytes the C semantics
 records, is outside it because the intake refuses every volatile member
-(`Slice.memberOk`), whether or not the program names it. A defined program's C code makes the accesses the volatility check
-covers (`RedUB.volObj` and its siblings) to the tracked bytes only
-through volatile lvalues (an `asm` register output through a
-non-volatile lvalue of them is undefined, `Step.asmVolUB`, `Step.asmRetVolUB`; what an
-`asm` block itself does to memory while it has control, through a
-memory operand or a `"memory"` clobber, is the environment's, not a C
-access). Atomic accesses are the exception: by a model choice, an atomic
-access through a non-volatile `_Atomic` lvalue of a volatile object
+(`Slice.memberOk`), whether or not the program names it. A defined
+program's C code makes the accesses the volatility check covers
+(`RedUB.volObj` and its siblings) to the tracked bytes only through
+volatile lvalues (an `asm` register output through a non-volatile lvalue
+of them is undefined, `Step.asmVolUB`, `Step.asmRetVolUB`; what an `asm`
+block itself does to memory while it has control, through a memory
+operand or a `"memory"` clobber, is the environment's, not a C access).
+Atomic accesses are the exception: by a model choice, an atomic access
+through a non-volatile `_Atomic` lvalue of a volatile object
 (`*(_Atomic int *)(void *)&v`) steps without a volatile event
 (docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
-types and operations, so no accepted program makes one. The compiler's
-obligation to make each of those volatile accesses by an instruction of
-the table comes with part (c). An instruction of the table never steps silently to a running
-state; it faults silently only when it made no data access (its access
-was refused, before it is made, or it faulted before asking for any, a
-`ud2` say). The table's kind and width are checked of a volatile step
-(`VolMatch`), not of such a fault.
+types and operations, so no accepted program makes one.
 
 Until volatile part (c) the compiler lists no access (`emit_vols`) and
 lowers no object with a volatile part (`Lower.global`; the intake's
 `Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
-open process has an empty table and no volatile range (`NoVol`).
+boundary relation has no volatile range (`NoVol`), and every access is
+`skip`ped.
 
 Tests: `Target/OpenVolTests.lean`, with mutations in
 docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 
 ## Known gaps
 
-- Volatile accesses (*Volatile accesses*): only objects with static
-  storage duration and a type with a volatile part have volatile ranges.
-  An automatic volatile object's bytes are on the stack, which is reused,
-  so an unlisted access to one is not refused (its own accesses are the
-  table's events). The same holds for a volatile access to an object
-  whose declared type is not volatile, `*(volatile int *)&x` for a plain
-  global `int x` say (C17 6.3.2.3p2 allows adding the qualifier; under
-  this project's profile the access is volatile): `x` has no range, so
-  such an access relies on the table alone, and an unmarked one steps
-  silently. A volatile
-  member of a structure or union, and an access that is not one data
-  access of the declared width (a read-modify-write, a split access), are
-  outside the model.
+- Volatile accesses (*Volatile accesses*): only the globals with a
+  volatile type have volatile ranges. An automatic volatile object's
+  bytes are on the stack, which is reused, so an extra access to one is
+  not refused (its source accesses are still matched in order). The same
+  holds for a volatile access to an object whose declared type is not
+  volatile, `*(volatile int *)&x` for a plain global `int x` say (C17
+  6.3.2.3p2 allows adding the qualifier; under this project's profile
+  the access is volatile): `x` has no range, so its accesses are matched
+  in order, and an extra one is not excluded. The ranges are addresses
+  until #29 (*Matching*). A volatile member of a structure or union is
+  outside the model, and so is a volatile access the target makes as
+  several accesses (GCC splits a `volatile __int128` into two 8-byte
+  moves): `AccsMatch.vol` takes one access of the value's width.
 - No scalar SSE in Kraken, so no floating point at the target yet
   (decision 4 in the ledger; `lean-verified-asm` milestone 3).
-- At most six integer arguments; no stack-passed arguments, no struct
-  returns.
+- The compiler passes at most six INTEGER arguments, all in registers
+  (`Bounds`); `AbiMatch` covers stack arguments, but no aggregate
+  arguments or results.
 - Linked programs: the model has no GOT, TLS, common symbols, undefined
   weak references or shared objects of ours, and no PLT or RELRO as
   section kinds (milestones 6 and 9; hooks in `Linked.model` and
@@ -1376,14 +1392,15 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   review; D5). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
-- The open semantics (`Target/X64/Open.lean`): the environment calls our
-  units only at the entries of their functions, and our units call
-  foreign code only at the labels of the foreign functions in `ext` (the
-  slice has no function pointers; a call through a pointer to a foreign
-  function the environment gave us is stuck until a later slice). The
+- The open semantics (`Target/X64/Open.lean`): the environment may call
+  in at any address of our code, and a call in where the C semantics has
+  no function it may call (`C.CallInTarget`) is the environment's
+  violation there, whatever it passes, so the guarantee ends at it (by
+  design: docs/TRUST.md, *The shape of a call in or a return*). The
   environment's return address of a call in is assumed to be no foreign
-  function's address (`ForeignRet`): there `retOut` and `extCall` would
-  both apply, and neither priority is right for both directions (a
+  function's address, nor the target of a relocation in our pieces
+  (`ForeignRet`): there `retOut` and `callOut` would both apply, and
+  neither priority is right for both directions (a
   return address equal to a function's entry needs the environment's call
   to be the last instruction before that function, which compilers emit
   only for calls that do not return). The environment's changes to
