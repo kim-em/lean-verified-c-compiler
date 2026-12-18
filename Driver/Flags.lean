@@ -45,8 +45,8 @@ message:
   dated exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
   (`-fsanitize=`, `-fprofile-arcs`, `-pg`, …);
-* it asks for a link the model does not cover and no milestone plans
-  (`-static-pie`, `-symbolic`);
+* it is a link mode or option spelling the model does not cover and no
+  milestone plans (`-static-pie`, `-symbolic`);
 * it is unknown. Unknown flags are rejected because they may change
   semantics.
 -/

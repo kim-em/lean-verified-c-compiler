@@ -443,8 +443,8 @@ assert sum(l.count(",") + 1 for l in body) == int(m.group(1))' "$app.e.s" "$app.
   done
 done
 # The last code-model flag wins in --c-unit and --emit-c-unit, as in a
-# compile, on a unit whose result tells PIE levels 1 and 2, PIC and none
-# apart: -fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE and -fPIE -fpie is
+# compile, on a unit whose result tells PIE levels 1 and 2, PIC levels 1
+# and 2, and none apart: -fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE and -fPIE -fpie is
 # -fpie, under a non-PIE compile default (so that losing both flags gives
 # neither expected answer); and a cancellation after a PIC flag
 # (-fPIC -fno-PIC, -fPIC -fno-pic, -fPIC -fno-PIE, -fpic -fno-pie) is
@@ -452,10 +452,10 @@ done
 # Each agrees with the image of the ordinary compile with its last flag
 # and fails the image check against another's, and --emit-c-unit's text
 # is that compile's -S output before its note.
-printf 'int helper(int v) { return v + 1; }\nint main(void) {\n#if __PIE__ == 2\n  return 20;\n#elif __PIE__ == 1\n  return 21;\n#elif __PIC__ == 2\n  return helper(4);\n#else\n  return 2;\n#endif\n}\n' > "$out/fakepie/lw.c"
+printf 'int helper(int v) { return v + 1; }\nint main(void) {\n#if __PIE__ == 2\n  return 20;\n#elif __PIE__ == 1\n  return 21;\n#elif __PIC__ == 2\n  return helper(4);\n#elif __PIC__ == 1\n  return helper(30);\n#else\n  return 2;\n#endif\n}\n' > "$out/fakepie/lw.c"
 rm -f "$out/fakepie/lw"*.s "$out/fakepie/lw-"* "$out/fakepie/lw"-f*
 lw_err=
-for f in -fPIC -fPIE -fpie -fno-pie; do
+for f in -fPIC -fpic -fPIE -fpie -fno-pie; do
   fp -no-pie "$cc" $f -fvcc-require-image-check "$out/fakepie/lw.c" -o "$out/fakepie/lw$f" 2>"$out/fakepie/err" \
     && fp -no-pie "$cc" $f -S "$out/fakepie/lw.c" -o "$out/fakepie/lw$f.S.s" 2>>"$out/fakepie/err" \
     && python3 -I -c '
@@ -466,7 +466,7 @@ open(sys.argv[2], "wb").write(s[:s.index(b"\n\t.section .note.vcc.unit,")])' "$o
 done
 for c in "-no-pie:-fPIE -fPIC:-fPIC:-fPIE" "-no-pie:-fPIC -fPIE:-fPIE:-fPIC" "-no-pie:-fPIE -fpie:-fpie:-fPIE" \
          "-pie:-fPIC -fno-PIC:-fno-pie:-fPIC" "-pie:-fPIC -fno-pic:-fno-pie:-fPIC" "-pie:-fPIC -fno-PIE:-fno-pie:-fPIC" \
-         "-pie:-fpic -fno-pie:-fno-pie:-fPIE"; do
+         "-pie:-fpic -fno-pie:-fno-pie:-fpic"; do
   IFS=: read -r def fl last wrong <<< "$c"
   # shellcheck disable=SC2086
   if ! fp $def "$cc" --check-image="$out/fakepie/lw$last" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/err"; then
@@ -538,10 +538,12 @@ for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2";
   fl=${c%%:*} hd=${c#*:}; hd=${hd%%:*} rc=${c##*:}
   rm -f "$out/fakepie/pm/pm.o" "$out/fakepie/pm/pm.d" "$out/fakepie/pm/pm"
   # shellcheck disable=SC2086
-  if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err" \
-     || [ "$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')" != "$hd " ] \
-     || { "$out/fakepie/pm/pm"; [ $? != "$rc" ]; }; then
-    pm_ok=0; pm_err="$pm_err [$fl: want $hd and exit $rc; the dependency file names '$(tr ' \\' '\n\n' 2>/dev/null < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')', the program exits $("$out/fakepie/pm/pm" 2>/dev/null; echo $?); $(head -1 "$out/fakepie/err")]"; fi
+  if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err"; then
+    pm_ok=0; pm_err="$pm_err [$fl: the compile or link failed: $(head -1 "$out/fakepie/err")]"; continue; fi
+  pm_hd=$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')
+  "$out/fakepie/pm/pm"; pm_rc=$?
+  if [ "$pm_hd" != "$hd " ] || [ "$pm_rc" != "$rc" ]; then
+    pm_ok=0; pm_err="$pm_err [$fl: want $hd and exit $rc; the dependency file names '$pm_hd', the program exits $pm_rc]"; fi
 done
 [ $pm_ok = 1 ] && pass "code model: -MD follows the last code-model flag and -U (-fPIE -fpic, -fPIC -U__PIC__, -fpic -fPIC): the dependency file and the program take one branch" \
   || fail "code model: -MD with mixed code-model flags:$pm_err"
