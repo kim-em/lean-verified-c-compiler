@@ -60,8 +60,9 @@ they reuse), of `__builtin_memcpy(d, s, n)` (`Red.memcpy`; C17 7.24.2.1);
   `memcpy_volatile_dst_ub`, `memcpy_volatile_src_ub` (an object defined
   `volatile`, passed through a cast to `void *`: a copy of its bytes is
   undefined, C17 6.7.3p6, `RedUB.volCopy`), `memcpy_volatile_zero_ok`
-  and `memcpy_volatile_zero_amb` (an empty copy picks a volatile
-  candidate with no volatile access).
+  (an empty copy to a volatile object is not `RedUB.volCopy`) and
+  `memcpy_volatile_zero_amb` (an empty copy picks a volatile candidate
+  with no volatile access).
 -/
 
 namespace VerifiedCC.C.SemTestsMemcpy
@@ -198,7 +199,8 @@ theorem memcpy_zero_beyond_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 17) (.blk 0 0
         simp [obj16] at hs
 
 /-- The same for the source: copying 0 bytes from just past an object is
-defined, from a pointer further on undefined (7.24.1p2). -/
+defined under the model's reading (C17 7.24.1p2 asks a valid pointer,
+6.5.6p8 lets this one be formed), from a pointer further on undefined. -/
 theorem memcpy_zero_src_beyond_ub :
     (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 16) 0) mcMem r m') ∧
       ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 17) 0) mcMem r m' := by

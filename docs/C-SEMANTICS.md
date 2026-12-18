@@ -804,42 +804,44 @@ to a one-past argument of a copy that accesses nothing). Valid
 under both, it keeps both, so later uses still have both
 interpretations: a `p - 1` defined without the copy stays defined
 (`memcpy_zero_keeps_amb`: one byte back into the 16-byte block 1, memory
-unchanged), and a source with a read-only candidate keeps it
-(`memcpy_zero_src_keeps_amb`, the source needing no writability).
+unchanged). The source needs no writability: a source still ambiguous
+after the destination's check keeps both interpretations when one or
+both of its candidates are read-only (`memcpy_zero_src_keeps_amb`,
+`memcpy_zero_src_two_ro`; IR `lc_copyZero_src_keeps`,
+`lc_copyZero_src_readonly`).
 Valid under only one, the use tells the candidates apart (TS 6010 user
 disambiguation), and that pick is recorded, as an access records the
 block it reads (`Mem.ZeroPick`, `Mem.commit`): a destination just past a
 writable object whose next object is read-only commits to the lower one
 (`memcpy_zero_amb_lo_ok`), one at the start of a writable object after a
 read-only one to the upper, after which `p - 1` has no step
-(`memcpy_zero_amb_hi_commits`), the pick reaches an alias linked to it
-(`memcpy_zero_linked_alias`, by the representative, *Pointer operations*),
-an already committed pointer is taken as the block it normalises to and
-is not picked again (`memcpy_zero_committed`), and a recorded pick
-outlives the picked block: after it dies the pointer is dangling, not the
-surviving candidate (`memcpy_zero_commit_then_free` for the upper pick,
-`memcpy_zero_lo_then_free` for the lower, where an unpicked destination
-whose upper block died is just past the live lower one), with both candidates
-read-only the copy has no step (`memcpy_zero_amb_none_writable`), an
-unpicked pointer whose lower block died is the upper one and one whose
-blocks both died is invalid in either position
-(`memcpy_zero_dead_candidates`; with the writable upper one dead the
-destination is just past the read-only lower one and invalid,
-`memcpy_zero_dst_upper_died`), a recorded upper choice is not revisited
-when it is read-only (`memcpy_zero_committed_upper_ro`), a pick through
-one identifier leaves an unlinked one at the same address ambiguous
-(`memcpy_zero_unlinked_kept`), a function pointer is no valid source
-(`memcpy_zero_fn_src_ub`), a source whose candidates are both read-only
-is kept in every step (`memcpy_zero_src_two_ro`), the recorded pick reaches the next
-state (`memcpy_zero_pick_step`), and in
-`memcpy(p, p, 0)` the destination's pick comes first and the source,
-normalised after it, is then the picked block
-(`memcpy_zero_same_amb`; picking the lower block, the source is then
-just past it, `memcpy_zero_same_amb_lo`; IR `InstrStep.copyZero` takes the same picks in
-the same order, by its premises, and records the same choice,
-`lc_copyZero_pick`; a source with one read-only candidate keeps both
-interpretations, `lc_copyZero_src_keeps`, and so does one whose two
-candidates are read-only, `lc_copyZero_src_readonly`). A volatile candidate is picked the same
+(`memcpy_zero_amb_hi_commits`); with both candidates read-only the copy
+has no step (`memcpy_zero_amb_none_writable`). The pick reaches an alias
+linked to it (`memcpy_zero_linked_alias`, by the representative,
+*Pointer operations*) and no unlinked identifier at the same address
+(`memcpy_zero_unlinked_kept`), and it reaches the next state
+(`memcpy_zero_pick_step`). An already committed pointer is taken as the
+block it normalises to and is not picked again, whichever side was
+recorded (`memcpy_zero_committed`, `memcpy_zero_committed_upper_ro`).
+Lifetimes follow `Mem.norm`. A recorded pick outlives the picked block:
+after it dies the pointer is dangling, not the surviving candidate
+(`memcpy_zero_commit_then_free`, `memcpy_zero_lo_then_free`). An
+unpicked pointer with one dead candidate is the live one: just past the
+live lower block when the upper died (`memcpy_zero_lo_then_free`; a
+read-only lower block is then an invalid destination,
+`memcpy_zero_dst_upper_died`), the start of the live upper block when
+the lower died (`memcpy_zero_dead_candidates`). With both dead it is one
+past the dead lower block, invalid in either position
+(`memcpy_zero_dead_candidates`). A function block is no valid source
+(`memcpy_zero_fn_src_ub`). In `memcpy(p, p, 0)` the destination's check
+comes first and the source is normalised after it: when the destination
+records a pick, the source is the picked block, the start of the upper
+one (`memcpy_zero_same_amb`) or just past the lower one
+(`memcpy_zero_same_amb_lo`); when both destination candidates pass,
+nothing is recorded and the source stays ambiguous too. IR
+`InstrStep.copyZero` takes the same picks in the same order, by its
+premises, and records the same choice (`lc_copyZero_pick`,
+`lc_copyZero_pick_lo`). A volatile candidate is picked the same
 way, with no volatile access (`memcpy_volatile_zero_amb`). The value is
 `d` with the operands settled (`memcpy_zero_result`; on a step that
 records a pick, `memcpy_zero_pick_result`), and conflicting operands

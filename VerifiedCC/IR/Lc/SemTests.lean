@@ -526,6 +526,41 @@ theorem lc_copyZero_pick :
     | lo h₁ => exact absurd h₁ bad
     | hi => rw [h1] at hZs; cases hZs; rfl
 
+/-- `irM` with block 1 read-only: `.amb 0 1 0` is a valid destination of
+an empty copy only just past block 0. -/
+abbrev irZlo : Mem :=
+  { irM (fun _ => none) with
+    blocks := (fun b => if b = 1 then some { blkAt 0x110 with kind := .object false } else (irM fun _ => none).blocks b) }
+
+/-- **`copyZero` takes the lower pick too**, in every step: `*p := *p`
+for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the writable
+block 0 and the read-only block 1 records the lower choice for the
+destination (`Mem.ZeroPick.lo`), and the source, normalised after it, is
+just past block 0, a valid source under the model's one-past reading
+(`memcpy_zero_same_amb_lo`). -/
+theorem lc_copyZero_pick_lo :
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρ' m' →
+        m' = irZlo.commit (.amb 0 1 0) false := by
+  have hn : irZlo.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have h1 : (irZlo.commit (.amb 0 1 0) false).norm (.amb 0 1 0) = .blk 0 16 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
+  have bad : ¬ Mem.ZeroDst irZlo (.amb 0 1 0) 1 := fun ⟨_, _, hb, hw⟩ => by
+    simp at hb; subst hb; simp [Block.isWritable] at hw
+  have ok : Mem.ZeroDst irZlo (.amb 0 1 0) 0 := ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩
+  refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .lo ok bad)
+    (by rw [h1]; exact .blk (.blk (blk := blkAt 0x100) rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.1] at hd hs; cases hd; cases hs
+    rw [hn] at hZd
+    cases hZd with
+    | both _ h₂ => exact absurd h₂ bad
+    | lo => rw [h1] at hZs; cases hZs; rfl
+    | hi h _ => exact absurd ok h
+
 /-- **`copyZero`'s source needs no writability**, in every step: `*q :=
 *p` for 0 bytes with the destination `q` the ambiguity `.amb 1 2 2`
 between the writable blocks 1 and 2 and the source `p` the ambiguity

@@ -477,8 +477,9 @@ other than the one last stored) waits for a further rule (section 8):
   bytes' `ConstAt` (main already records the pick when a pointer still
   ambiguous after `Mem.norm` has only one interpretation that is a
   valid destination, `Mem.ZeroPick`; the profile's per-candidate check
-  is to be the predicate `ZeroPick` is given, so a candidate it rules
-  out is recorded against, not left for a later use to pick). That is more
+  is to be the predicate `ZeroPick` is given: if it rules out one
+  candidate alone, the other is recorded, and if it rules out both the
+  copy has no step and records nothing). That is more
   defined than C17 for a pointer to a `const` member, named under the
   convention (c17-7), until decision 52.
   `objKind` and `localKind` go: the block's type says it. `constObj`
