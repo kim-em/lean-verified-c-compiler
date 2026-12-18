@@ -403,15 +403,14 @@ theorem static_init_ub_at_boot (E : EnvSpec) : CStep SemTestsR2.LPA E (.start mP
 alignment 0 (see `Block.Fits`). -/
 def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := default }, intTy, false, none⟩
 
-/-- An object of alignment 0 cannot be placed (see `Block.Fits`). -/
+/-- See `Block.Fits`. -/
 theorem align_zero_unplaceable (m : Mem) (n : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
     ¬ ∃ pl, Mem.Consistent (m.alloc n 0 vr k).1 pl := by
   rintro ⟨pl, hc⟩
   have := (hc.1 m.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
   exact absurd this (by simp)
 
-/-- `CStep.bootParamsUB` with `pArgc0`, a synthetic parameter of
-alignment 0 (for its restriction-1 entry, see `SemTestsRestriction1.pending`). -/
+/-- See `CStep.bootParamsUB` and `SemTestsRestriction1.pending`. -/
 theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m₀ args2) none (.run .wrong []) := by
   have hd : MainDef (LAV #[pArgc0, pArgv]) m₀ 0 (avMain #[pArgc0, pArgv]) (avBody #[pArgc0, pArgv]) :=
     ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩

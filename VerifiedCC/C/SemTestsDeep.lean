@@ -16,7 +16,7 @@ For where a block may be placed, see `Block.Fits` and `Mem.Consistent`
   `AllocLocals`: issue #350) and `params_place_beyond` (not a full boot,
   #350);
 * revealed addresses: `reveal_below_bound`, `ptrToInt_below_bound`;
-* restriction 1 (b): the sections below; each theorem names its rule.
+* restriction 1 (b): the sections below.
 
 The mutants are listed in docs/design/MUTATIONS.md.
 -/
@@ -516,19 +516,15 @@ abbrev FragPlaced (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
       ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) → pl b + blk.size ≤ Mem.addrBound) ∧
     (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
 
-/-- The bytes `read_frag_classified` allows: one an exposure of the
-fragment gives, or, with no exposure, one a placement `FragPlaced` states
-gives. -/
+/-- See `read_frag_classified`. -/
 abbrev FragReadable (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
   (∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧ (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)) ∨
     ((¬ ∃ m₁, m.ExposeFrags [.frag p i] m₁) ∧ FragPlaced m p i v)
 
-/-- **Every read of a fragment byte is classified**: where every shared
-byte at `a` holds `.frag p i` inside its block, an environment read of
-`v` at `a` has `Mem.EnvOps` or `Mem.EnvPlaceFail` exactly when
-`FragReadable` holds (for the bounded placements, see
-`byteMayRead_of_bounded`). Another byte is no response the environment
-can make (docs/C-SEMANTICS.md, *The environment*). -/
+/-- **Every read of a fragment byte is classified** (see `FragReadable`;
+for the bounded placements, `byteMayRead_of_bounded`). Another byte is
+no response the environment can make (docs/C-SEMANTICS.md, *The
+environment*). -/
 theorem read_frag_classified {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
     {p : Ptr} {i : Nat} (v : BitVec 8)
     (hsa : m.SharedAt a b blk base) (hc : blk.contents (a - base) = .frag p i)

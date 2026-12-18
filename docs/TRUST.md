@@ -1190,10 +1190,9 @@ its boundary assumes of the other code in the process:
   capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
   `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
   the rules of restriction 1, see `SemTestsRestriction1.table` (issue
-  #313; the legacy per-placement rules, #375). The main theorems' statements need no change
-  (for the target's addresses, see `Bridge.MemInv.placement` and
-  `MemInv.keepsBound`): the statement
-  text of `Correctness.lean` is unchanged (its dependency fingerprints
+  #313; the legacy per-placement rules, #375). For the target's
+  addresses, see `Bridge.MemInv.placement` and `MemInv.keepsBound`. The
+  statement text of `Correctness.lean` is unchanged (its dependency fingerprints
   change). Proof-level interfaces, such as the bridge's placement
   witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);

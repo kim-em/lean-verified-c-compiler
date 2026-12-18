@@ -199,8 +199,8 @@ def excluded : List Name := [
 
 /-- Whether a constructor's target, reduced, names `State.wrong`; the
 binders in it whose type mentions `State` or `CState` (states it passes
-on); and, for each premise of an inductive relation, the relation and the
-state it gives (its last argument). -/
+on); and, for each premise of an inductive relation, the relation and its
+last argument. -/
 def targetInfo (c : Name) : MetaM (Bool × Array Expr × Array (Expr × Name)) := do
   let some ci := (← getEnv).find? c | throwError "no constructor {c}"
   forallTelescope ci.type fun xs concl => do
@@ -247,48 +247,67 @@ partial def usedLemmasAux (todo : List Name) (seen : NameSet) : MetaM NameSet :=
 (breadth first, so the result does not depend on the order of visits). -/
 def usedLemmas (e : Expr) : MetaM NameSet := usedLemmasAux e.getUsedConstants.toList {}
 
-/-- Open the existential binders of `e` and pass on the body and their
-number. -/
-partial def openExists (e : Expr) (n : Nat) (k : Expr → Nat → MetaM Bool) : MetaM Bool := do
+/-- Open the existential binders of `e` and pass on the body and the
+opened variables. -/
+partial def openExists (e : Expr) (xs : Array Expr) (k : Expr → Array Expr → MetaM Bool) : MetaM Bool := do
   if e.isAppOfArity ``Exists 2 then
     let .lam nm ty b bi := e.appArg!.consumeMData | return false
-    withLocalDecl nm bi ty fun x => openExists (b.instantiate1 x) (n + 1) k
-  else k e n
+    withLocalDecl nm bi ty fun x => openExists (b.instantiate1 x) (xs.push x) k
+  else k e xs
 
-/-- Whether `cert`'s statement is exactly the cause `cl`: for `alloc`,
-`¬ ∃ pl, Mem.Consistent M pl` with `M` an allocation's memory; for
-`reveal`, `¬ ∃ m₁ base, Mem.Reveal M b m₁ base` or
-`¬ ∃ m₀, Mem.RevealMore M m₀ ∧ m₀.AllPlaced`. -/
+/-- Whether `cert`'s statement is exactly the cause `cl`, its quantified
+variables the relation's own arguments: for `alloc`,
+`¬ ∃ pl, Mem.Consistent (Mem.alloc …).1 pl`; for `reveal`,
+`¬ ∃ m₁ base, Mem.Reveal M b m₁ base` or
+`¬ ∃ m₀, Mem.RevealMore M m₀ ∧ m₀.AllPlaced`, with no allocation. -/
 def certFor (cl : Class) (cert : Name) : MetaM Bool := do
   let some ci := (← getEnv).find? cert | return false
   forallTelescope ci.type fun _ concl => do
     let concl ← instantiateMVars concl
     unless concl.isAppOfArity ``Not 1 do return false
-    openExists concl.appArg! 0 fun p n => do
+    openExists concl.appArg! #[] fun p xs => do
       let has (e : Expr) (k : Name) := (e.find? (·.isConstOf k)).isSome
+      let free (e : Expr) := !xs.any fun x => (e.find? (· == x)).isSome
       match cl with
       | .alloc =>
-        pure (n == 1 && p.isAppOfArity ``Mem.Consistent 2 && has p.appFn!.appArg! ``Mem.alloc &&
+        let mm := if p.isAppOfArity ``Mem.Consistent 2 then p.appFn!.appArg! else default
+        pure (xs.size == 1 && p.isAppOfArity ``Mem.Consistent 2 && p.appArg! == xs[0]! && free mm &&
+          mm.isAppOfArity ``Prod.fst 3 && mm.appArg!.isAppOf ``Mem.alloc &&
           !has p ``Mem.Reveal && !has p ``Mem.RevealMore)
       | .reveal =>
-        if n == 2 && p.isAppOfArity ``Mem.Reveal 4 then pure !(has p ``Mem.alloc)
-        else if n == 1 && p.isAppOfArity ``And 2 && p.appFn!.appArg!.isAppOfArity ``Mem.RevealMore 2 &&
-            p.appArg!.isAppOfArity ``Mem.AllPlaced 1 then pure !(has p ``Mem.alloc)
+        if xs.size == 2 && p.isAppOfArity ``Mem.Reveal 4 then
+          let as := p.getAppArgs
+          pure (as[2]! == xs[0]! && as[3]! == xs[1]! && free as[0]! && free as[1]! && !has p ``Mem.alloc)
+        else if xs.size == 1 && p.isAppOfArity ``And 2 && p.appFn!.appArg!.isAppOfArity ``Mem.RevealMore 2 &&
+            p.appArg!.isAppOfArity ``Mem.AllPlaced 1 then
+          let rm := p.appFn!.appArg!
+          pure (rm.appArg! == xs[0]! && p.appArg!.appArg! == xs[0]! && free rm.appFn!.appArg! && !has p ``Mem.alloc)
         else pure false
       | _ => pure false
+
+/-- Unfold the local definitions (`have`, `let`) a proof starts with. -/
+partial def openLets (e : Expr) : Expr :=
+  let e := e.consumeMData.headBeta
+  match e with
+  | .letE _ _ v b _ => openLets (b.instantiate1 v)
+  | _ => e
 
 /-- The proof of a witness, its binders opened: the application it ends in. -/
 def witnessApp (wn : Name) : MetaM Expr := do
   let some ci := (← getEnv).find? wn | throwError "the witness {wn} does not exist"
   let some v := (match ci with | .thmInfo t => some t.value | .defnInfo dd => some dd.value | _ => none)
     | throwError "the witness {wn} has no proof"
-  lambdaTelescope v fun _ b => pure (b.consumeMData.headBeta)
+  lambdaTelescope v fun _ b => pure (openLets b)
 
 /-- Whether the witness `wn` of `c` fires for `cause` through `cert`: its
 proof is an application of `c` with a negated premise whose proof uses
 `cert`, or (a lifted rule) with an argument that is an application of
 another witness for the same cause and `cert`. -/
 def witnessOK (c : Name) (cause : Class) (wn cert : Name) : MetaM Bool := do
+  -- A concrete witness: no hypothesis to assume the failure from.
+  let some wi := (← getEnv).find? wn | return false
+  let hyp ← forallTelescope wi.type fun xs _ => xs.anyM fun x => do isProp (← inferType x)
+  if hyp then return false
   let app ← witnessApp wn
   unless app.getAppFn.isConstOf c do return false
   let some ci := (← getEnv).find? c | return false
@@ -317,7 +336,7 @@ run_meta do
   for n in names do
     unless ctors.contains n do throwError "{n} is not a constructor of the four relations"
   -- Each `alloc`, `reveal` or `both` entry has a witness or is pending, not both;
-  -- a `both` entry has two witnesses, another one; a `neither` entry has neither.
+  -- a `both` entry has two witnesses; a `neither` entry has neither.
   for (c, cl) in table do
     let w := witnesses.lookup c
     let pd := pending.lookup c
@@ -331,7 +350,7 @@ run_meta do
         for (cause, wn, cert) in ws do
           unless ← certFor cause cert do throwError "{cert} does not state the cause {repr cause} of {c}"
           unless ← witnessOK c cause wn cert do
-            throwError "the witness {wn} is no application of {c} whose failing premise {cert} proves"
+            throwError "the witness {wn} is no hypothesis-free application of {c} whose failing premise {cert} proves"
       | none, some n => unless n > 0 do throwError "{c} is pending without an issue"
       | _, _ => throwError "{c} needs exactly one of a witness or a pending issue"
   for c in witnesses.map (·.1) ++ pending.map (·.1) do

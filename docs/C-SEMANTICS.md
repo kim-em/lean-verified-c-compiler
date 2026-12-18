@@ -313,8 +313,8 @@ Generalisations of the spike, each needed by C:
 
 ### Lazy addresses, exposure, placements
 
-Unchanged from the spike (MEMORY-SPIKE.md, *Addresses are revealed
-lazily*, *Pointer equality never reveals*): for when an address is chosen, see
+See MEMORY-SPIKE.md, *Addresses are revealed lazily* and *Pointer
+equality never reveals*. For when an address is chosen, see
 `Mem.Reveal` and its users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
 and for the conditions, `Mem.ValidAddr` (the bound `Mem.addrBound` is the lower
 canonical half,
@@ -338,9 +338,7 @@ theorems allow it, `Beh.Improves`. For what is undefined, see
 *Restrictions*, 1.
 
 **Bounded placements:** see `Mem.Placement` and `placement_of_consistent`. The
-reason is decision 72: in a memory with a bounded placement the
-observations mean what they meant before issue #309
-(`SemTestsPlacement.two_holes_reveal`, `cmp_high_false`,
+reason is decision 72 (`SemTestsPlacement.two_holes_reveal`, `cmp_high_false`,
 `cmp_high_then_reveal`, `forced_aligned`).
 
 **Environment allocation, arguments and startup:** see `EnvOps.alloc`,
