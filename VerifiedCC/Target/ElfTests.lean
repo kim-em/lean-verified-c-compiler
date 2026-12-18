@@ -1516,6 +1516,74 @@ theorem pie_reader : True := by
   run_tac expectEq (dynErr (dynF (dynRel := rel8))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
   trivial
 
+/-! ### Shared objects (milestone 6, PIC PR 4a)
+
+docs/design/CODE-MODELS.md, section 10: `pieF` without its program
+interpreter and its `PT_PHDR`, and without `DF_1_PIE`. -/
+
+/-- `DT_FLAGS_1` with `DF_1_NOW` alone. -/
+def sharedTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 1)]
+
+def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) : Elf.File :=
+  let f := pieF (tags := tags) (phdr := false) (type := type)
+  { f with segments := f.segments.filter (·.type != Elf.PT_INTERP) }
+
+/-- The reader: an `ET_DYN` without a program interpreter and without
+`DF_1_PIE` is a shared object, read with no `PT_PHDR` first; with
+`DF_1_PIE` it is a static PIE; `DT_SONAME` once, naming a string, only in
+a shared object; an `ET_EXEC` without an interpreter is refused. -/
+theorem shared_reader : True := by
+  run_tac expectEq ((sharedF).isShared, (sharedF).isPie, (pieF).isShared, (dynF).isShared) (true, true, false, false)
+  run_tac expectEq (dynErr (sharedF)) none
+  run_tac expectEq (dynErr (sharedF (tags := pieTags))) (some (.dynamic "DF_1_PIE in an ET_DYN file without a program interpreter (a static PIE) is not supported"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 1)]))) none
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(14, 1)]))) (some (.dynamic "unsupported dynamic tag 0xe"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 1), (14, 1)]))) (some (.dynamic "dynamic tag 0xe more than once"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(14, 100)]))) (some (.dynamic "dynamic tag 0xe: an offset that names no string of the dynamic string table"))
+  run_tac expectEq (dynErr (sharedF (type := 2))) (some (.dynamic "a program interpreter, a dynamic segment, a dynamic section and a dynamic symbol table are needed"))
+  trivial
+
+def sharedLayoutErr (f : Elf.File) : Option Elf.Error :=
+  match f.sharedLayoutErrors with | .ok () => none | .error e => some e
+
+/-- A shared object's loadable segments have a `p_align` that is a
+positive multiple of the page: not 1, not 0 (a PIE's may be 1). -/
+def withLoadAlign (f : Elf.File) (a : Nat) : Elf.File :=
+  { f with segments := f.segments.map fun g => if g.type == Elf.PT_LOAD then { g with align := a } else g }
+
+theorem shared_layout : True := by
+  run_tac expectEq (sharedLayoutErr (sharedF)) none
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (sharedF) 1)) (some (.unsupported "a shared object whose loadable segment 2 has p_align 1, not a positive multiple of the page size (4096)"))
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (sharedF) 0)) (some (.unsupported "a shared object whose loadable segment 2 has p_align 0, not a positive multiple of the page size (4096)"))
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (sharedF) 0x2000)) none
+  run_tac expectEq (sharedLayoutErr (withLoadAlign (pieF) 1)) none
+  trivial
+
+/-- A file with the symbol table `syms` (entry 0 first), a shared object
+unless `shared` is false. -/
+def localsF (syms : List Elf.Symbol) (shared : Bool := true) : Elf.File :=
+  let header : Elf.Header :=
+    { type := if shared then 3 else 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 0, shstrndx := 0 }
+  { bytes := ByteArray.empty, header := header, segments := [], sections := [ImageTests.sec0], symbols := syms,
+    hasSymtab := true, relocs := [] }
+
+def locSym (index : Nat) (name : String) (bind size : Nat) (type : Nat := 2) : Elf.Symbol :=
+  { index, name, value := 0x1000 + index, size, bind, type, shndx := 0xfff1 }
+
+def localsSyms : List Elf.Symbol :=
+  [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+   locSym 1 "g" 1 4, locSym 2 "hid" 0 4, locSym 3 "dup" 0 4, locSym 4 "dup" 0 4, locSym 5 "zero" 0 0,
+   locSym 6 "obj" 0 8 (type := 1), locSym 7 "g" 0 4, locSym 8 "label" 0 4 (type := 0)]
+
+/-- **A shared object's local definitions** (GNU ld's hidden ones): its
+loader view's symbols are the global ones and each local function or
+object of nonzero size whose name no global and no other local has; an
+executable's are the global ones alone. -/
+theorem shared_locals : True := by
+  run_tac expectEq (((localsF localsSyms).rawSymbols).toOption.map (·.map (·.name))) (some ["g", "hid", "obj"])
+  run_tac expectEq (((localsF localsSyms (shared := false)).rawSymbols).toOption.map (·.map (·.name))) (some ["g"])
+  trivial
+
 /-- An `R_X86_64_64` naming a global object the executable defines in a
 section (`environ`, made global, at `.dynbss`: a copied object) is a bias
 relocation of a PIE, with its symbol's value plus its addend; not one
@@ -1736,14 +1804,15 @@ theorem pie_relacount : True := by
   run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
   trivial
 
-/-- An `ET_DYN` file without a program interpreter (a static PIE, which
-relocates itself) is refused. -/
+/-- An `ET_DYN` file without a program interpreter is refused as a static
+PIE (which relocates itself) when it has `DF_1_PIE`, and when it has no
+dynamic linking information at all (a shared object has some). -/
 theorem pie_static : True := by
-  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
+  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter or dynamic linking information"))
   run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
   -- With `PT_DYNAMIC` and `.dynamic` but no `PT_INTERP`, as `-static-pie`
   -- links (#169's twenty-third review).
-  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
+  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter, with DF_1_PIE (a static PIE)"))
   trivial
 
 /-- `pieF` laid out from 0, with a further loadable segment of `0x1000`

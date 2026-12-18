@@ -85,6 +85,15 @@ def defaultEnvRet : String := "__vcc_env_ret"
 unless `--start` names another. -/
 def defaultStart : String := "_start"
 
+/-- The environment's return label of a shared object, a placeholder:
+`crti.o`'s `_fini`, foreign code GCC links into every shared object.
+The check of an executable needs some foreign code label
+(`ImageCheck.model`, `Link.link`); nothing a shared object's guarantee
+says reads it, since each call in has its own return address
+(docs/design/CODE-MODELS.md, section 10, *The environment's return
+label*). -/
+def sharedEnvRet : String := "_fini"
+
 /-- The independent disassembler: `$VCC_OBJDUMP`, else `objdump`. -/
 def defaultObjdump : IO String := do
   return (← IO.getEnv "VCC_OBJDUMP").getD "objdump"
@@ -133,10 +142,19 @@ def envRetFor (b : ByteArray) (envRet : Option String) (start : Option String) :
   match envRet with
   | some l => l
   | none =>
-    let defined := match VerifiedCC.Target.Elf.parse b with
-      | .ok f => f.definedSymbols.any (·.name == defaultEnvRet)
-      | .error _ => true
-    if defined then defaultEnvRet else start.getD defaultStart
+    let (defined, shared) := match VerifiedCC.Target.Elf.parse b with
+      | .ok f => (f.definedSymbols.any (·.name == defaultEnvRet), f.isShared)
+      | .error _ => (true, false)
+    if defined then defaultEnvRet else if shared then sharedEnvRet else start.getD defaultStart
+
+/-- A shared object has no startup symbol and no single return address
+(docs/design/CODE-MODELS.md, section 10): `start` is none unless one is
+asked for other than the default (`--start=`, which the check then
+refuses, `ImageCheck.sharedStartProblems`). -/
+def startFor (b : ByteArray) (start : Option String) : Option String :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => if f.isShared && start == some defaultStart then none else start
+  | .error _ => start
 
 /-- Check the linked file `path`; the problems, as lines. Without a
 listing the independent comparison cannot run, and that is a problem.
@@ -145,6 +163,7 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
     (start : Option String) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
     IO (List String) := do
   let b ← IO.FS.readBinFile path
+  let start := startFor b start
   let envRet := envRetFor b envRet start
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])

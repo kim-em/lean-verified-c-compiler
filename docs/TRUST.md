@@ -1846,8 +1846,10 @@ at its link addresses, together with the reader's PIE rules
   `VerifiedCCSpec/Correctness.lean` are unchanged: they quantify over
   the placement.
 - **Restrictions** (refused, not assumed): a static PIE (no
-  interpreter), an `ET_DYN` without `DF_1_PIE` (a shared library, or an
-  executable without the PIE marker GNU ld gives), text
+  interpreter, with `DF_1_PIE`), an `ET_DYN` with an interpreter and
+  without `DF_1_PIE` (an executable without the PIE marker GNU ld
+  gives; one without an interpreter is a shared object, *Shared
+  objects* below), text
   relocations (`DT_TEXTREL`), `DT_RELR`, a first loadable segment at a
   nonzero address, and any dynamic relocation of our pieces that is not
   a bias relocation at one of our 8-byte address words with its
@@ -1858,6 +1860,96 @@ at its link addresses, together with the reader's PIE rules
   finds, so one naming a
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
+
+### Shared objects (milestone 6, PIC PR 4a)
+
+The reader and the check of a shared object (`gcc -shared
+-Wl,-z,now`: an `ET_DYN` file without `PT_INTERP` and without
+`DF_1_PIE`, `Elf.File.isShared`; docs/design/CODE-MODELS.md, section
+10). No correctness statement covers a shared object yet: the library
+statement is PR 5's (D4), and the driver does not link one with
+`-shared` before PR 6. What the check establishes of one, and the
+facts it trusts, are recorded here for that statement.
+
+- **What is read.** The file is read as a PIE is, at bias 0, with the
+  same bias relocations (`Elf.File.isPie` holds of it), and with these
+  differences: no program interpreter, no `PT_PHDR` first (`ld.so`
+  takes a shared object's bias from its own mapping), `e_entry` not
+  read (`toRawImage`, `ImageCheck.entryProblemsOf`: `ld.so` does not
+  start a shared object, and a library with an `e_entry` outside every
+  loadable segment passes), no startup symbol
+  (`ImageCheck.sharedStartProblems`), `DT_SONAME` accepted (once, a
+  string of `DT_STRTAB`), and each loadable segment's `p_align` a
+  positive multiple of the page (`Elf.File.sharedLayoutErrors`, as glibc
+  2.34's `_dl_map_object_from_fd` requires of a shared object; 0 is the
+  checker's own refusal). The bias rule asks every alignment of our
+  pieces and of the objects our units declare to divide the page
+  (`Elf.File.biasAlign`), not `loadAlign`.
+- **Exports** (`ImageCheck.sharedExportProblems`). Every lookup-visible
+  `SHN_ABS` dynamic symbol is refused, whatever its value and type (glibc
+  does not add the load bias to one; GNU ld's version node of a named
+  version script is one). A dynamic symbol inside our pieces is an
+  export only as an external function definition of our units (with C
+  units, an entry of `Open.Iface.entries`), under its own name, at the
+  address the model checked for it, `STT_FUNC` in a section inside our
+  `.text`, `STB_GLOBAL`, with default visibility and no named version,
+  and found by glibc's lookup through the hash table
+  (`Elf.File.lookupFinds`); anything else there is refused, a dynamic
+  alias included. Our objects in `.dynsym` are refused as before
+  (`dynExport`, D2). Other defined names, the CRT's and those GNU ld
+  adds, carry no promise: they are the environment's.
+- **Trusted, beyond the PIE case:**
+  - **`ld.so` maps a shared object** at one bias of its choosing, a
+    multiple of the page, every `PT_LOAD` at `p_vaddr` plus the bias
+    (the relative layout kept), below `2 ^ 47`; upstream glibc 2.34
+    guarantees no larger alignment for a shared object, so the check
+    does not rely on `p_align` beyond the page. It writes the bias
+    relocations as for a PIE.
+  - **GNU ld 2.41 localises a hidden definition**: an external
+    definition made hidden by its visibility or a version script is an
+    `STB_LOCAL` symbol of `.symtab` at its address and is left out of
+    `.dynsym`. The check reads such a local definition (a function or
+    object of nonzero size whose name no global and no other local has,
+    `Elf.File.rawSymbols`), so a model symbol of ours that is not
+    exported is still checked at its address; a stripped library is
+    refused (`noSymtab`).
+  - **glibc's named lookup** (`dlsym` on the library's handle, its
+    default version) finds an export where the hash walk the check
+    models finds it, `STB_GLOBAL` and of a type glibc looks up, as for
+    a PIE's own objects (*The dynamic loader*).
+  - **The environment's return label** of the check (`_fini`, when the
+    image defines no `__vcc_env_ret`; `CheckImage.sharedEnvRet`) is a
+    placeholder: the check's model needs a foreign code label, and no
+    guarantee about a shared object reads it.
+- **Premises, not yet stated; PR 5's D4 statement takes them**
+  (docs/design/CODE-MODELS.md, section 10):
+  - the library profile's return label: each call in returns to its own
+    return address, in the environment's code outside the image or in
+    the authenticated CRT code inside it, in place of Theorem 1's
+    `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) and
+    `Link.link`'s return label;
+  - the loader environment: `LD_PROFILE` unset, and no active auditing
+    however the auditor was loaded (`LD_AUDIT`, the host's `DT_AUDIT`, a
+    `DT_DEPAUDIT`);
+  - the ongoing premise: from the modelled post-relocation state, each
+    range the check relies on (the checked `JUMP_SLOT` slots, the lookup
+    metadata, `.dynamic` and the initialiser and finaliser tables and
+    tags, the PLT entries a modelled call goes through) keeps its bytes,
+    its mapping and the access the loader's use needs through the
+    loader's last use of it; those ranges join what `Open.Private` and
+    `Open.Scribble` preserve, and are reserved against announcements
+    (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
+    modelled stack keep their mappings and permissions throughout the
+    run.
+- **Not yet checked** (PR 4b): the relocation rules of a shared object
+  (`R_X86_64_JUMP_SLOT` only for names it does not define,
+  `R_X86_64_GLOB_DAT` only outside our pieces), the `JUMP_SLOT` slots a
+  modelled call uses and the lookup metadata on protected pages, the
+  targets of the initialiser and finaliser tables, and a loaded run; the
+  library's bias transfer (a `PieTransfer.checkFile_nil_at` that reads
+  no entry point; today's needs `isShared = false`). The refusal of a
+  foreign object other than GCC's authenticated CRT objects
+  (`link.shared.foreign`) is the driver's, with the link map (PR 6).
 
 ### Foreign thread-local storage (issue #290, item 2)
 

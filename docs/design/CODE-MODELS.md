@@ -1780,6 +1780,23 @@ Each PR is reported before it starts.
    pointer in a checked unit's data, so that a loaded run exercises the
    transfer of a relocated `R_X86_64_RELATIVE` word of our own pieces.
    The CRT's relative relocations lie outside them.
+
+   Status: split in two (the coordinator). PR 4a, implemented: the
+   reader (`Elf.File.isShared`, `sharedLayoutErrors`, `DT_SONAME`,
+   `e_entry` not read, a static PIE told by `DF_1_PIE`), the bias
+   alignment of the page (`Elf.File.biasAlign`), the exports and the
+   `SHN_ABS` refusal (`ImageCheck.sharedExportProblems`), the localised
+   definitions (`Elf.File.rawSymbols`), no startup symbol
+   (`ImageCheck.sharedStartProblems`), and the placeholder return label
+   (`CheckImage.sharedEnvRet`), with `tests/link-image.sh` fixtures (the
+   units compiled at the PIE level, which emits the PIC code for units
+   with no alias call) and mutants; docs/TRUST.md, *Shared objects*,
+   lists the premises PR 5's statement takes. PR 4b: the relocation
+   rules, the slots and lookup metadata on protected pages, the
+   initialiser and finaliser targets, the library's bias transfer
+   without an entry point, and the loaded-run fixtures. The refusal of
+   other foreign objects (`link.shared.foreign`) needs the link map and
+   goes with the driver (PR 6).
 5. The library statement (D4), through Kim's review.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`

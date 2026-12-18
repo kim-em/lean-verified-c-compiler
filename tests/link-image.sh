@@ -988,7 +988,7 @@ corrupt_from adpie adpie-nophdr phdrnull \
   && reject "PIE: no PT_PHDR" "first program header is not its PT_PHDR" checka "$out/adpie-nophdr"
 corrupt_from adpie adpie-phdr2 phdrswap \
   && reject "PIE: PT_PHDR after another program header" "first program header is not its PT_PHDR" checka "$out/adpie-phdr2"
-reject "PIE: a static PIE (no program interpreter)" "without a program interpreter (a static PIE or a shared library)" \
+reject "PIE: a static PIE (no program interpreter)" "without a program interpreter, with DF_1_PIE (a static PIE)" \
   "$cc" --check-image="$out/staticpie" --c-unit="$out/sp.c"
 reject "PIE: a text relocation (movabs in code)" "unsupported dynamic tag 0x16" "$cc" --check-image="$out/textrel" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
@@ -1038,6 +1038,78 @@ rm -f "$out/--emit-unit=demo"
 if (cd "$out" && "$cc" -c empty.s -o --emit-unit=demo 2>"$out/err") && [ -f "$out/--emit-unit=demo" ]; then
   pass "-o --emit-unit=demo names an output file, not a mode"
 else fail "-c empty.s -o --emit-unit=demo must compile: $(head -3 "$out/err")"; fi
+
+# Shared objects (milestone 6, PIC PR 4a; docs/design/CODE-MODELS.md,
+# section 10): the reader and the check of an ET_DYN file without a
+# program interpreter, read at bias 0 as a PIE is, its e_entry not read,
+# its exports checked (ImageCheck.sharedExportProblems). Until the
+# driver compiles at a PIC level (PR 6), the units are compiled at the
+# PIE level: these make no call through PR 3's local aliases, so the
+# PIC code would be the same. Loading and running a library is PR 4b's.
+so="$out/so"; mkdir -p "$so"
+printf 'int add(int a, int b) { return a + b; }\nint twice(int a) { return a * 2; }\n' > "$so/lib.c"
+printf 'int twice(int a) { return a * 2; }\nint quad(int a) { return twice(twice(a)); }\n' > "$so/call.c"
+printf 'long labs(long);\nlong mag(long a) { return labs(a) + 1; }\n' > "$so/imp.c"
+printf 'static int c;\nstatic int *p = &c;\nint bump(void) { *p = *p + 1; return *p; }\n' > "$so/ptr.c"
+printf '{ global: add; local: *; };\n' > "$so/hide.map"
+printf 'V1 { global: add; twice; local: *; };\n' > "$so/v1.map"
+for u in lib call imp ptr; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
+solink() { local s=$1 o=$2; shift 2; gcc -shared -Wl,-z,now,-z,relro,--emit-relocs "$so/$s.s" "$@" -o "$so/$o.so" 2>"$so/link-err" \
+  || { fail "shared object: link $o.so: $(head -3 "$so/link-err")"; return 1; }; }
+checkso() { "$cc" --check-image="$so/$1.so" --c-unit="$so/$2.c" -fPIE "${@:3}"; }
+acceptso() {
+  if checkso "$2" "$3" "${@:4}" 2>"$so/err"; then pass "shared object: $1"
+  else fail "shared object: $1 must pass: $(head -3 "$so/err")"; fi
+}
+B=-Wl,-Bsymbolic-functions
+solink lib plain $B && acceptso "two exports (gcc -shared -z now -Bsymbolic-functions)" plain lib
+solink lib soname $B -Wl,-soname,libfoo.so.1 && acceptso "with a DT_SONAME" soname lib
+solink lib entry $B -Wl,-e,0x12345678 && acceptso "e_entry outside every loadable segment is not read" entry lib
+solink lib hide $B -Wl,--version-script="$so/hide.map" \
+  && ! readelf --dyn-syms "$so/hide.so" | has -w twice && readelf -s "$so/hide.so" | has -E 'LOCAL +DEFAULT +[0-9]+ twice$' \
+  && acceptso "an export hidden by a version script is checked as a local .symtab definition" hide lib
+solink lib defsym $B -Wl,--defsym,extra=_fini && acceptso "a linker-defined name at CRT code carries no promise" defsym lib
+solink call callsym $B && acceptso "calls between exports, bound locally by -Bsymbolic-functions" callsym call
+solink imp imp $B && acceptso "an import through the PLT (labs)" imp imp
+solink ptr ptr $B && acceptso "a static pointer to a static object (our R_X86_64_RELATIVE word)" ptr ptr
+if [ -e "$so/plain.so" ]; then
+  reject "shared object: a startup symbol asked for" "a shared object has no startup symbol" checkso plain lib --start=init
+  gcc -shared -Wl,-z,relro,-Bsymbolic-functions,--emit-relocs "$so/lib.s" -o "$so/lazy.so" \
+    && reject "shared object: lazy binding (no -z now)" "lazy binding: link with -z now" checkso lazy lib
+  strip -s "$so/plain.so" -o "$so/stripped.so" && reject "shared object: stripped" "no symbol table" checkso stripped lib
+  solink lib seg $B -Wl,-Ttext-segment=0x10000 \
+    && reject "shared object: the first loadable segment above 0" "a shared object whose first loadable segment's p_vaddr 0x10000 is not 0" checkso seg lib
+  for a in 1 0; do
+    python3 -I "$src/corrupt.py" "$so/plain.so" "$so/align$a.so" segalign .text $a 2>"$so/corrupt-err" \
+      && reject "shared object: p_align $a" "has p_align $a, not a positive multiple of the page size" checkso align$a lib \
+      || fail "shared object: fixture align$a: $(head -3 "$so/corrupt-err")"
+  done
+  solink lib abs $B -Wl,--defsym,add2=0x1234 \
+    && reject "shared object: an absolute dynamic symbol" "add2: an absolute (SHN_ABS) symbol glibc's lookup finds" checkso abs lib
+  solink lib alias $B -Wl,--defsym,twin=twice && readelf --dyn-syms "$so/alias.so" | has -E 'FUNC +GLOBAL +DEFAULT +[0-9]+ twin$' \
+    && reject "shared object: a dynamic alias of an export" "twin: not an external function definition of our units" checkso alias lib
+  tw=$(readelf -sW "$so/plain.so" | awk '$8 == "twice" { print $2; exit }')
+  solink lib absentry $B -Wl,--defsym,twin=0x$tw && readelf --dyn-syms "$so/absentry.so" | has -E "^ +[0-9]+: 0*$tw .* ABS twin\$" \
+    && reject "shared object: an absolute dynamic symbol at an export's link-time address" "twin: an absolute (SHN_ABS) symbol glibc's lookup finds" checkso absentry lib
+  solink lib v1 $B -Wl,--version-script="$so/v1.map" \
+    && reject "shared object: a named version script (its version node V1 is absolute)" "V1: an absolute (SHN_ABS) symbol glibc's lookup finds" checkso v1 lib
+  reject "shared object: an export with a named version" "add: a named symbol version" checkso v1 lib
+  for t in "dynbind twice 0:local:not STB_GLOBAL" "dynbind twice 2:weak:not STB_GLOBAL" "dynother twice 3:protected:not of default visibility" \
+           "gnuhashmiss twice:miss:glibc's lookup through the hash table does not find it"; do
+    IFS=: read -r op name want <<< "$t"
+    python3 -I "$src/corrupt.py" "$so/plain.so" "$so/$name.so" $op 2>"$so/corrupt-err" \
+      && reject "shared object: an export that is $name" "twice: $want" checkso $name lib \
+      || fail "shared object: fixture $name: $(head -3 "$so/corrupt-err")"
+  done
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/symshift.so" symval twice 1 2>"$so/corrupt-err" \
+    && reject "shared object: our .symtab symbol moved from its .dynsym one" "two global or weak symbols named twice" checkso symshift lib \
+    || fail "shared object: fixture symshift: $(head -3 "$so/corrupt-err")"
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/code.so" code add 2 2>"$so/corrupt-err" \
+    && reject "shared object: a flipped byte of an export" "ImageError.code" checkso code lib \
+    || fail "shared object: fixture code: $(head -3 "$so/corrupt-err")"
+fi
+solink call callplt && reject "shared object: a call to our own export through the PLT (no -Bsymbolic-functions)" \
+  "its function is defined in the shared object" checkso callplt call
 
 # The independent disassembler must agree with the model: a wrong listing
 # (one instruction's mnemonic, an operand, a branch target, an instruction

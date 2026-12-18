@@ -4260,6 +4260,50 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
 | `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
 
+## Milestone 6, PIC PR 4a (shared objects)
+
+The rules that let the check read a shared object
+(`docs/design/CODE-MODELS.md`, section 10): the reader's shared-object
+rules (no interpreter and no `PT_PHDR` first, `DF_1_PIE` telling a static
+PIE, `DT_SONAME`, `p_align`, the local definitions) in `Target/Elf`, and
+the exports, the entry point, the startup symbol, the bias alignment of
+the page and the `dynExport` exemption in `Target/ImageCheck`.
+tests/link-image.sh links shared objects with GCC's toolchain and checks
+their corruptions too; that `toRawImage` reads no shared object's entry
+point is covered there only.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `so-interp` | Target/Elf | dynamicErrors: a file without a program interpreter needs none, whatever its type | Target/ElfTests `shared_reader` | |
+| `so-df1-pie` | Target/Elf | dynamicErrors: a shared object needs DF_1_PIE, as a PIE does | Target/ElfTests `shared_reader` | |
+| `so-soname-exec` | Target/Elf | dynamicErrors: DT_SONAME is accepted in an executable too | Target/ElfTests `shared_reader` | |
+| `so-soname-once` | Target/Elf | dynamicErrors: DT_SONAME may occur twice | Target/ElfTests `shared_reader` | |
+| `so-soname-string` | Target/Elf | dynamicErrors: DT_SONAME's offset need name no string | Target/ElfTests `shared_reader` | |
+| `so-phdr` | Target/Elf | dynamicErrors: a shared object needs a PT_PHDR first, as a PIE does | Target/ElfTests `shared_reader` | |
+| `so-not-dynamic` | Target/Elf | toRawImage: an ET_DYN without a program interpreter needs no dynamic linking information | Target/ElfTests `pie_static` | |
+| `so-align-zero` | Target/Elf | sharedLayoutErrors: p_align 0 passes | Target/ElfTests `shared_layout` | |
+| `so-align` | Target/Elf | sharedLayoutErrors: a shared object's p_align is not checked | Target/ElfTests `shared_layout` | |
+| `so-locals-size` | Target/Elf | rawSymbols: a shared object's local symbols of size 0 are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-type` | Target/Elf | rawSymbols: a shared object's local labels of no type are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-unique` | Target/Elf | rawSymbols: a local name two local symbols have is in a shared object's loader view | Target/ElfTests `shared_locals` | |
+| `so-locals-exec` | Target/Elf | rawSymbols: an executable's local symbols are in its loader view | Target/ElfTests `shared_locals` | |
+| `so-bias-align` | Target/Elf | biasAlign: a shared object's bias is a multiple of its loadable segments' largest p_align | Target/ImageTests `shared_bias_align` | |
+| `so-start` | Target/ImageCheck | sharedStartProblems: a startup symbol asked of a shared object is not refused | Target/ImageTests `shared_entry` | |
+| `so-entry` | Target/ImageCheck | entryProblemsOf: a shared object's entry point is checked as an executable's | Target/ImageTests `shared_entry` | |
+| `so-dynexport` | Target/ImageCheck | dynamicProblemsWith: a shared object's function of ours in .dynsym is refused as a dynExport | Target/ImageTests `shared_dyn_export` | |
+| `so-dynexport-obj` | Target/ImageCheck | dynamicProblemsWith: a shared object's object of ours in .dynsym is not refused | Target/ImageTests `shared_dyn_export` | |
+| `so-exports-gate` | Target/ImageCheck | sharedExportProblems: an executable's dynamic symbols are checked as exports | Target/ImageTests `shared_exports` | |
+| `so-abs` | Target/ImageCheck | sharedExportProblems: an absolute dynamic symbol glibc finds is not refused | Target/ImageTests `shared_exports` | |
+| `so-abs-local` | Target/ImageCheck | sharedExportProblems: a local absolute dynamic symbol is refused too | Target/ImageTests `shared_exports` | |
+| `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | |
+| `so-entry-iface` | Target/ImageCheck | sharedExportProblems: with C units, an export need not be an entry of the interface | Target/ImageTests `shared_exports` | |
+| `so-addr` | Target/ImageCheck | sharedExportProblems: an export need not be at its definition's checked address | Target/ImageTests `shared_exports` | |
+| `so-text` | Target/ImageCheck | sharedExportProblems: an export need not be in our code | Target/ImageTests `shared_exports` | |
+| `so-bind` | Target/ImageCheck | sharedExportProblems: a weak or local export passes | Target/ImageTests `shared_exports` | |
+| `so-vis` | Target/ImageCheck | sharedExportProblems: an export of another visibility passes | Target/ImageTests `shared_exports` | |
+| `so-version` | Target/ImageCheck | sharedExportProblems: an export with a named version passes | Target/ImageTests `shared_exports` | |
+| `so-lookup` | Target/ImageCheck | sharedExportProblems: an export glibc's lookup does not find passes | Target/ImageTests `shared_exports` | |
+
 ## Milestone 9, atomics: the C semantics
 
 

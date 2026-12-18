@@ -520,7 +520,7 @@ theorem checkFile_model {b : ByteArray} {listing : String} {units : List Compile
     p ∈ checkFile b listing units foreign envRet start iface := by
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
   exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-    (List.mem_append_left _ (List.mem_append_left _ hp)))))
+    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hp))))))
 
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
@@ -1337,6 +1337,121 @@ theorem image_fast_sort : True := by
     let up : List (String × Nat) := (List.range 20000).map fun i => (s!"f{i}", i)
     expectEq ((sortByFast (·.2) up).map (·.2)) (List.range 20000)
     expectEq ((sortByFast (·.2) up.reverse).map (·.2)) (List.range 20000)
+  trivial
+
+/-! ### Shared objects (milestone 6, PIC PR 4a)
+
+docs/design/CODE-MODELS.md, section 10. `sharedExportProblems` on the
+linking fixture (`fixtureL`: `main`, a function of ours at `0x401000` in
+`.text`, `counter` an object of ours at `0x403000`, `helper` foreign at
+`0x401010`) with a hand-made shared object `soF` whose dynamic symbol
+table is entry 0 and `d`. It has no lookup table, so an export that
+passes every other rule is refused last, by glibc's lookup. -/
+
+def soF (dyn : List Elf.Symbol) (shared : Bool := true) (sections : List Elf.Section := [])
+    (bytes : ByteArray := ByteArray.empty) (segments : List Elf.Segment := []) : Elf.File :=
+  let header : Elf.Header :=
+    { type := if shared then 3 else 2, entry := 0, phoff := 0, shoff := 0, phnum := 0, shnum := 0, shstrndx := 0 }
+  { bytes := bytes, header := header, segments := segments, sections := sections, symbols := [], hasSymtab := true,
+    relocs := [], dynsyms := dyn }
+
+def soSym0 : Elf.Symbol := { index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 }
+
+def soSym (name : String) (value : Nat) (bind : Nat := 1) (type : Nat := 2) (shndx : Nat := 1) (other : Nat := 0) :
+    Elf.Symbol :=
+  { index := 1, name, value, size := 0, bind, type, shndx, other }
+
+def soUnits : List CompiledUnit := [{ name := "a", pieces := [], defs := unitA.defs }]
+
+/-- `counter` taken for a function of ours (an export that is not in our code). -/
+def soUnitsCounterFn : List CompiledUnit :=
+  [{ name := "a", pieces := [], defs := unitA.defs.map fun d => if d.name == "counter" then { d with func := true } else d }]
+
+/-- A `.gnu.version` table giving entry 1 the version index `v`. -/
+def soVersym (v : Nat) : Elf.Section :=
+  { index := 1, name := ".gnu.version", type := Elf.SHT_GNU_VERSYM, flags := 2, addr := 0, offset := 0, size := 4,
+    link := 0, info := 0, entsize := 2 }
+
+def soWhy (d : Elf.Symbol) (units : List CompiledUnit := soUnits) (iface : Option Open.Iface := none)
+    (shared : Bool := true) (sections : List Elf.Section := []) (bytes : ByteArray := ByteArray.empty) : List String :=
+  (sharedExportProblems (soF [soSym0, d] shared sections bytes) fixtureL units iface).map toString
+
+/-- Each export rule, one symbol breaking it: an absolute symbol glibc
+finds (anywhere, at an export's address too; not a local one), a dynamic
+alias, an export off its checked address, one outside our code, a local
+or weak one, a hidden one, a named version, one the interface does not
+list as an entry; one that passes them all is refused by the lookup (no
+table here). Nothing outside our pieces, no object of ours (that is
+`dynExport`'s), and nothing in an executable. -/
+theorem shared_exports : True := by
+  run_tac (expectEq (soWhy (soSym "main" 0x401000))
+    ["the shared object's dynamic symbol main: glibc's lookup through the hash table does not find it"])
+  run_tac (expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (type := 1)))
+    ["the shared object's dynamic symbol abs: an absolute (SHN_ABS) symbol glibc's lookup finds, which the load bias does not move"])
+  run_tac (expectEq (soWhy (soSym "twin" 0x401000 (shndx := Elf.SHN_ABS)))
+    ["the shared object's dynamic symbol twin: an absolute (SHN_ABS) symbol glibc's lookup finds, which the load bias does not move"])
+  run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS) (bind := 0))) []
+  run_tac (expectEq (soWhy (soSym "twin" 0x401000))
+    ["the shared object's dynamic symbol twin: not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401001))
+    ["the shared object's dynamic symbol main: not at the address the check gave its definition"])
+  run_tac (expectEq (soWhy (soSym "counter" 0x403000) (units := soUnitsCounterFn))
+    ["the shared object's dynamic symbol counter: not in our code"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401000 (bind := 0)))
+    ["the shared object's dynamic symbol main: not STB_GLOBAL (glibc's lookup passes over a local one, and a weak export is not promised)"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401000 (bind := 2)))
+    ["the shared object's dynamic symbol main: not STB_GLOBAL (glibc's lookup passes over a local one, and a weak export is not promised)"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401000 (other := 2)))
+    ["the shared object's dynamic symbol main: not of default visibility"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401000) (sections := [soVersym 2]) (bytes := ⟨#[0, 0, 2, 0]⟩))
+    ["the shared object's dynamic symbol main: a named symbol version (outside the first slice)"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401000) (sections := [soVersym 1]) (bytes := ⟨#[0, 0, 1, 0]⟩))
+    ["the shared object's dynamic symbol main: glibc's lookup through the hash table does not find it"])
+  run_tac (expectEq (soWhy (soSym "main" 0x401000) (iface := some { ext := [], entries := [] }))
+    ["the shared object's dynamic symbol main: not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"])
+  run_tac expectEq (soWhy (soSym "helper" 0x401010)) []
+  run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1))) []
+  run_tac expectEq (soWhy (soSym "main" 0x401000 (bind := 0)) (shared := false)) []
+  run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS)) (shared := false)) []
+  trivial
+
+/-- A shared object's function of ours in `.dynsym` is an export, checked
+by `sharedExportProblems`, not refused as a `dynExport`; an object of ours
+there still is, and in an executable a function too. -/
+theorem shared_dyn_export : True := by
+  run_tac expectEq ((dynamicProblems (soF [soSym0, soSym "main" 0x401000]) fixtureL).map toString) []
+  run_tac (expectEq ((dynamicProblems (soF [soSym0, soSym "counter" 0x403000 (type := 1)]) fixtureL).map toString)
+    ["the dynamic symbol table defines counter in our pieces: a shared library may bind to it"])
+  run_tac (expectEq ((dynamicProblems (soF [soSym0, soSym "main" 0x401000] (shared := false)) fixtureL).map toString)
+    ["the dynamic symbol table defines main in our pieces: a shared library may bind to it"])
+  trivial
+
+/-- A shared object reads no entry point and has no startup symbol
+(`entryProblemsOf`); an executable's entry point is checked. -/
+theorem shared_entry : True := by
+  run_tac expectEq ((entryProblemsOf (soF []) { sections := [], symbols := [] } fixtureL none).map toString) []
+  run_tac (expectEq ((entryProblemsOf (soF []) { sections := [], symbols := [] } fixtureL (some "init")).map toString)
+    ["entry point: a shared object has no startup symbol (given init)"])
+  run_tac (expectEq ((entryProblemsOf (soF [] (shared := false)) { sections := [], symbols := [] } fixtureL none).map toString)
+    ["entry point: 0x0 is not in an executable section"])
+  trivial
+
+/-- A shared object's bias is a multiple of the page only
+(`Elf.File.biasAlign`): a piece aligned to 8192 is refused there, and in
+a PIE whose loadable segments ask for 2 MiB it is not. -/
+def soAligned : List CompiledUnit :=
+  [{ name := "big", pieces := [{ kind := .data, dirs := [], align := 8192 }], defs := [] }]
+
+def soPieLoads : List Elf.Segment :=
+  [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 },
+   { index := 1, type := Elf.PT_LOAD, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0x1000, align := 0x200000 }]
+
+theorem shared_bias_align : True := by
+  run_tac expectEq (soF []).biasAlign 4096
+  run_tac (expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) soAligned none).map toString)
+    ["PIE or shared object: a piece of unit big needs alignment 8192, which does not divide the alignment of every load bias (a PIE's largest p_align, a shared object's page)"])
+  run_tac expectEq ((soF [] (segments := soPieLoads)).biasAlign) 0x200000
+  run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) soAligned none).map toString) []
   trivial
 
 end VerifiedCC.Target.ImageTests
