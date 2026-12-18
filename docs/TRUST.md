@@ -1517,7 +1517,7 @@ concurrency PRs land.
   sees no such store, so it has no verdict to give. The unmapping call
   also drains the unmapping thread's whole store buffer, not only its
   stores to the page (CONCURRENCY.md 5.2).
-- **A mapped page has the image's permissions while it stays mapped**, one present at startup included, which no foreign component reprotects (`mprotect` to `PROT_READ` or `PROT_NONE`)
+- **A mapped page has the image's permissions while it stays mapped**, on every byte a modelled access reaches (a page's other bytes, alignment padding or `.eh_frame` past a `.rodata` hull, may differ), one present at startup included, which no foreign component reprotects (`mprotect` to `PROT_READ` or `PROT_NONE`)
   (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
   a page a foreign component maps later and exposes to compiled code
   (a `PROT_READ` buffer passed to a callback) is writable exactly where
