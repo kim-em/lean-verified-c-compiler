@@ -4158,6 +4158,16 @@ check("packages: each of the five new tool records is of kind tool, with a licen
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
       and all(re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", open(
           os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()) for r_ in PACKAGE_RECORDS))
+# Codex #653 round 2: a string literal's label (Monocypher's
+# chacha20_constant initialiser) is strings, not names; a program's own
+# name is still names (the message lean-cc gives, Names.lean).
+SYM_ = ("the symbol '{}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a "
+        "digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3)")
+check("classify: a string literal's label is strings; another symbol the slice does not take is names",
+      gen.classify("names.symbol", SYM_.format(".str.0"), rules) == "strings"
+      and gen.classify("names.symbol", SYM_.format(".str.12"), rules) == "strings"
+      and gen.classify("names.symbol", SYM_.format("f.counter"), rules) == "names"
+      and gen.classify("names.symbol", SYM_.format(".str.x"), rules) == "names")
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
 # programs*): each record a tool record with its licence and evidence,
 # used by a row and named in the docs; the rows with a driver are linked
