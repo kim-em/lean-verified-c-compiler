@@ -112,7 +112,7 @@ runs on `ubuntu-latest` in a container of the official Docker Hub
 `sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
 (the build of 2026-12-14, read from the registry on 2026-12-17), with
 everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
-(symbolic links: `gcc`, its tools and `cpp` in `/usr/bin`, so that the default `PATH` finds GCC 11 too, and `cc` in `/usr/local/bin`, since the image's `/usr/bin/cc` is clang; the image has no other gcc),
+(symbolic links: `gcc`, its tools and `cpp` in `/usr/bin`, so that with `PATH` unset lean-cc's launcher (libuv's `/usr/bin:/bin`) finds GCC 11 too, and `cc` in `/usr/local/bin`, since the image's `/usr/bin/cc` is clang; the image has no other gcc),
 binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
 (`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
 link and run; the harness runs without MSan there, through
