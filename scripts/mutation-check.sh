@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mutation checks of the trusted code's regression tests (PLAN.md,
-# *Validation*): the specification (VerifiedCCSpec/) and the linked-image
+# *Testing*, item 10): the specification (VerifiedCCSpec/) and the linked-image
 # check. For each mutation, copies the repository to a scratch directory
 # (reflinked where the filesystem allows), applies the mutation there,
 # builds the named regression test's module and expects it to fail in

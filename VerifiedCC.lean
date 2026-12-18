@@ -189,8 +189,6 @@ import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
-import VerifiedCC.Target.OpenIface
-import VerifiedCC.Target.ClassifyAgree
 import VerifiedCC.Target.OpenFloatTests
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
@@ -440,6 +438,7 @@ import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs
 import VerifiedCC.C.SemTestsLinkAttrsFrontend
+import VerifiedCC.C.VisErase
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup

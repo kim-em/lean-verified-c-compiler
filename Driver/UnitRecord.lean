@@ -17,10 +17,11 @@ of exactly the inputs it links (archive members and partial links
 included), so a linked executable lists its lean-cc units, and the driver
 checks a separate link by recompiling each recorded source unit
 (`Driver/Main.lean`, `CheckImage`); a frozen unit's note is recognised
-there and refused. A frozen object and its record are checked today by
-`lean-cc --check-ast-record` (docs/LVCC-COMPILE.md, *Frozen units*); the
-AST-only image check of a link with frozen units is IMAGE-CHECK.md's
-PR 6 (section 6).
+there: refused by a checked link, and replayed from its AST record by
+`CheckImage` (`--ast-record=`, docs/LVCC-COMPILE.md, *Checking an image
+of frozen units*; IMAGE-CHECK.md section 6). A frozen object and its
+record alone are checked by `lean-cc --check-ast-record`
+(docs/LVCC-COMPILE.md, *Frozen units*).
 
 A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
 `FrozenNote`, carries its tag's logical inputs instead, and no source
@@ -53,7 +54,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-3"
+def version : String := "vcc-unit-4"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -82,6 +83,10 @@ structure Record where
   the macros), replayed with it: the code-model kind beside the
   level (docs/design/CODE-MODELS.md, section 10, PR 6). -/
   pic : Nat := 0
+  /-- The compile was under `-fvisibility=hidden` (`Codegen.hidden`),
+  which the replay compiles under again: it changes the unit's symbol
+  table (`Compile.Opts.hiddenDefault`). -/
+  hidden : Bool := false
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -120,19 +125,22 @@ def codeModelOfWord : String → Option (Nat × Nat)
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    codeModelWord r.pie r.pic, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    codeModelWord r.pie r.pic, if r.hidden then "hidden" else "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++
+    r.cppArgs).map (· ++ "\x00"))
 
 /-- The first field of the record of a frozen unit (`lean-cc
 --compile-frozen`, docs/LVCC-COMPILE.md, *Frozen units*), compiled from an
 AST without its source. -/
 def frozenVersion : String := "vcc-unit-frozen-1"
 
-/-- Why a frozen unit's record is not a source unit's: the driver's link
-and `--check-image` replay a unit from its source (`CUnit.compileRecorded`),
-which a frozen unit does not have; the replay of frozen units in images is
-not implemented yet (docs/design/IMAGE-CHECK.md, section 9, PR 6). -/
+/-- Why a frozen unit's record is not a source unit's (`decode`'s
+refusal of one): the driver's checked link replays a unit from its
+source (`CUnit.compileRecorded`), which a frozen unit does not have, and
+does not replay frozen units yet (docs/design/IMAGE-CHECK.md, section 9,
+PR 6's second part); `--check-image` tells a frozen note apart before
+`decode` and replays it from its AST record (`CheckImage`). -/
 def frozenRefusal : String :=
-  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: the automatic replay of this note (by a checked link, or --check-image from the image's notes) is not supported yet; lean-cc --check-ast-record checks a frozen unit's object against its AST record"
+  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source: a checked link's replay of this note is not supported yet; lean-cc --check-image replays it from its AST record (--ast-record=), and lean-cc --check-ast-record checks a frozen unit's object against its AST record"
 
 /-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
 of the printed assembly (as `Record`'s), the PIE level, and what the tag
@@ -186,10 +194,11 @@ def decode (s : String) : Except String Record := do
     if v != version then
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: n :: args =>
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: vis :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
+    if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
     let some (pie, pic) := codeModelOfWord pie
       | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
@@ -199,7 +208,8 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, cppArgs := args, cpath, cIncludePath }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, hidden := vis == "hidden", cppArgs := args,
+           cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/

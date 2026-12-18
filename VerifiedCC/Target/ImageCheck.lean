@@ -7,6 +7,7 @@ import VerifiedCC.Target.ImageFast
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedAsm.Program.Print
 import VerifiedAsm.Program.Check
+import LeanCFrontend.Ast.LibcBuiltins
 
 /-!
 # The linked-image check of a linked file (PLAN.md, *Testing*, item 6)
@@ -141,6 +142,11 @@ structure CompiledUnit where
   their sizes (`Component.writable`, as `Obj.writable`); see `Link.link`
   and `modelWith`. -/
   writable : List (Label × Nat) := []
+  /-- The external symbols it gives hidden visibility, defined or not (its
+  asm program's global symbols of visibility `hidden`,
+  `Compile.Opts.hiddenDefault` and the `visibility` attributes;
+  `visProblems` compares them with the image). -/
+  hidden : List Label := []
 
 /-- A declared foreign function: its name and its number of integer
 arguments (its contract). -/
@@ -234,6 +240,77 @@ inductive Problem where
   /-- One of our symbols has another ELF type in the image than the unit
   declares (`STT_FUNC` for a function, `STT_OBJECT` for an object). -/
   | symType (name : Label) (type : Nat)
+  /-- One of our external symbols has another visibility in the image's
+  symbol table than our units give it (`STV_HIDDEN` if one of them makes
+  it hidden, else `STV_DEFAULT`; `visProblems`). -/
+  | visibility (name : Label) (want got : Nat)
+  /-- A name one of our units makes hidden has no strong global
+  (`STB_GLOBAL`) definition in the image: a hidden reference binds only
+  within the static link, never to a shared library's definition. This
+  problem alone asks for a strong definition within the static link,
+  whatever supplies it (a C unit, an assembly object, `--defsym`); the
+  image is admitted only when besides a unit of ours defines the name
+  hidden itself (`hiddenByReference`). That a checked C unit defines it
+  is also `C.Linked.WF.visDef`'s, on the paths that run `CLinkCheck`
+  (the driver's link, `--check-image` with C units only; a mix with
+  registry units does not, `CheckImage`). A weak definition is outside
+  `SymbolAttrs.visOnly` (`visProblems`). -/
+  | hiddenUndefined (name : Label)
+  /-- A name our units make hidden only by a hidden declaration's
+  undefined reference: no unit of ours defines it hidden (its definition
+  is a default one of ours, or foreign, hidden or not: the admitted image
+  needs a unit of ours to supply the strong hidden definition), yet the
+  reference makes the
+  linked definition hidden (the linker merges a symbol's visibilities to
+  the most constraining). Whether a compiler emits the reference is not
+  fixed by the source: GCC drops one in code it discards (`(void)x`,
+  `0 && f()`, an unused `static inline` body), leaving the definition
+  default, so the linked visibility would depend on the compiler;
+  refused (a restriction: round 8 of PR #469). -/
+  | hiddenByReference (name : Label)
+  /-- A name one of our units makes hidden is a library or reserved name
+  (`libraryName`), one GCC may call on its own: GCC can lower a loop to a call of `memset` or
+  `memcpy` in a unit whose source calls neither, and in a
+  position-independent executable GNU ld makes a hidden definition local
+  when such a call (`R_X86_64_PLT32`) refers to it; an undefined
+  reference GCC makes itself is default whatever the declaration's
+  visibility (GCC 11, measured). The linked visibility would depend on
+  what GCC emits for the other units; refused, in every image, for every
+  such name, the refusal broadened from GCC's calls to the library and
+  reserved names (a restriction: round 9 of PR #469, and the ruling
+  before its round 11). -/
+  | hiddenCallTarget (name : Label)
+  /-- In a position-independent image (`ET_DYN`), a name one of our units
+  makes hidden is a function that unit defines with a local alias
+  (`aliasedNames`: a `-fpic` or `-fPIC` compile, docs/design/CODE-MODELS.md,
+  D1), through which the unit's own calls bind: where the unit calls
+  it and GCC emits the call (an optimised compile may inline it away),
+  GCC calls it through an `R_X86_64_PLT32` relocation instead,
+  which makes GNU ld localise the hidden definition in a PIE, so the
+  linked visibility would differ from GCC's (round 10 of PR #469).
+  Refused conservatively for every such function, called or not (the
+  alias is placed before every external function definition of a PIC
+  unit, `main` included; an uncalled one is `GLOBAL HIDDEN` in GCC's PIE
+  too, unless something else localises it, `--export-dynamic` say,
+  `hiddenLocalized`): a restriction, link with `-no-pie`. -/
+  | hiddenAliased (name : Label)
+  /-- A name one of our units makes hidden is defined in the image by a
+  local symbol only: the linker made the hidden definition local in the
+  output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
+  with a dynamic symbol table, for a hidden symbol it would otherwise
+  consider exporting: under `--export-dynamic`, every hidden definition;
+  in a position-independent executable, one an `R_X86_64_PLT32`
+  relocation refers to (a call's or a tail call's branch); lld does so
+  always (measured with the executables of tests/visibility). These are
+  examples: in a dynamically linked executable, an export selection or a
+  localisation rule naming the symbol (`--export-dynamic-symbol`,
+  `--dynamic-list`, a version script's `local:`) makes it local too (a
+  static non-PIE link keeps it global under them). Not supported yet: the
+  check reads our definitions from the image's global symbols (issue
+  #245's second part). Whatever the link kind, an image whose hidden
+  definitions stay global passes this check (the image is checked when
+  it is otherwise supported: a static PIE, say, is refused at intake). -/
+  | hiddenLocalized (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
   | reloc (addr type : Nat)
@@ -254,17 +331,20 @@ inductive Problem where
   | objsFit (names : List Label)
   /-- The foreign definitions of what our units declare are not where the
   declarations say (`Open.declsFit`: aligned, inside one foreign data
-  piece, disjoint, functions in foreign code; `Open.LinkLoaded.declsFit`);
-  `names` are the objects that fail its first part (none: another part
-  fails). -/
-  | declsFit (names : List Label)
+  piece, disjoint, functions at an address in foreign code that labels
+  them, with a function symbol, every label our pieces mention with an
+  address; `Open.LinkLoaded.declsFit`). Each list is filled from its
+  own clauses, independently of the others: `objs` are the objects that
+  fail (a), (b) or (d), `funs` the functions that fail (c),
+  `unaddressed` the labels our pieces mention that have no address, (e).
+  -/
+  | declsFit (objs funs unaddressed : List Label)
   /-- A piece of the program starts at address 0 (`Link.LinkLoaded.pieces`:
   the loader maps nothing there); `foreign` says whose, `hi` is its end. -/
   | pieceAtZero (foreign : Bool) (hi : Nat)
   /-- A foreign function our units call is declared (`ForeignFn`, its
   contract) with `declared` integer arguments, but the units' prototype
-  (`Open.Iface.ext`, the signature the boundary intercepts it with) has
-  `proto`. -/
+  (`protosOf`, compared by `arityProblems`) has `proto`. -/
   | arity (name : Label) (declared proto : Nat)
   /-- The dynamic loader writes the field `[lo, hi)` of a dynamic
   relocation, which meets our pieces (lane D: our bytes would not be the
@@ -364,6 +444,18 @@ instance : ToString Problem where
     | .segmentInReadOnly i => s!"loadable segment {i} is writable or executable but maps memory in the .rodata hull (the read-only data range of the sections)"
     | .entry w => s!"entry point: {w}"
     | .symType n t => s!"our symbol {n} has ELF type {t} in the image, not the unit's"
+    | .visibility n w g =>
+      s!"our symbol {n} has visibility {g} in the image, not {w} (STV_DEFAULT 0, STV_HIDDEN 2) as our units give it"
+    | .hiddenUndefined n =>
+      s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link)"
+    | .hiddenByReference n =>
+      s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
+    | .hiddenCallTarget n =>
+      s!"our units make {n} hidden, a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (replace an explicit visibility(\"hidden\") with visibility(\"default\"); under -fvisibility=hidden, give a definition without an attribute visibility(\"default\"))"
+    | .hiddenAliased n =>
+      s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to; where a unit calls it, GCC calls it through an R_X86_64_PLT32 relocation instead, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility could differ from GCC's; the check refuses every such function in a position-independent image, called or not, conservatively (issue #245): link with -no-pie"
+    | .hiddenLocalized n =>
+      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab), as when the linker made the hidden definition local ( GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -388,9 +480,11 @@ instance : ToString Problem where
     | .sharedExport n w => s!"the shared object's dynamic symbol {n}: {w}"
     | .relro lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
-    | .declsFit ns =>
-      s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
-        "misaligned, outside one foreign data piece, not an object, overlapping, or a function outside foreign code)"
+    | .declsFit os fs us =>
+      s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
+        "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
+        s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
+        s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
         "the loader maps nothing there"
@@ -743,6 +837,237 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
+/-- **The library names** (issue #245, the checkpoint ruling before round
+11 of PR #469), the names a hidden symbol may not have
+(`libraryName`): the functions of the C17 library (Annex B, its
+clauses 7.2 to 7.30, and Annex K's bounds-checking interfaces), the math
+functions apart (`mathNames`), and the POSIX and glibc functions GCC 11
+may call on its own (GCC's manual, *C Language Standards*: a freestanding
+environment must provide `memcpy`, `memmove`, `memset` and `memcmp`; the
+`_unlocked` output functions its builtins lower `fputs_unlocked` and
+`printf_unlocked` to; `bcopy`, `posix_memalign`, `sincos`, `exp10`,
+`pow10`). GCC can emit calls of these in code whose source calls none
+of them, and GCC 11 gives such a call's undefined symbol the default
+visibility whatever the declaration's attribute. A list kept
+conservatively broad. -/
+def libraryNames : List String :=
+  -- <assert.h>, <ctype.h>, <locale.h>, <setjmp.h>, <signal.h>
+  ["isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint",
+   "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper",
+   "setlocale", "localeconv", "setjmp", "longjmp", "signal", "raise",
+   -- <fenv.h>, <inttypes.h>
+   "feclearexcept", "fegetexceptflag", "feraiseexcept", "fesetexceptflag", "fetestexcept",
+   "fegetround", "fesetround", "fegetenv", "feholdexcept", "fesetenv", "feupdateenv",
+   "imaxabs", "imaxdiv", "strtoimax", "strtoumax", "wcstoimax", "wcstoumax",
+   -- <stdatomic.h>
+   "atomic_thread_fence", "atomic_signal_fence", "atomic_flag_test_and_set",
+   "atomic_flag_test_and_set_explicit", "atomic_flag_clear", "atomic_flag_clear_explicit",
+   "atomic_init", "kill_dependency", "atomic_is_lock_free", "atomic_store", "atomic_store_explicit",
+   "atomic_load", "atomic_load_explicit", "atomic_exchange", "atomic_exchange_explicit",
+   "atomic_compare_exchange_strong", "atomic_compare_exchange_strong_explicit",
+   "atomic_compare_exchange_weak", "atomic_compare_exchange_weak_explicit",
+   "atomic_fetch_add", "atomic_fetch_add_explicit", "atomic_fetch_sub", "atomic_fetch_sub_explicit",
+   "atomic_fetch_or", "atomic_fetch_or_explicit", "atomic_fetch_xor", "atomic_fetch_xor_explicit",
+   "atomic_fetch_and", "atomic_fetch_and_explicit",
+   -- <stdio.h>
+   "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf",
+   "setvbuf", "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf",
+   "vfprintf", "vfscanf", "vprintf", "vscanf", "vsnprintf", "vsprintf", "vsscanf", "fgetc",
+   "fgets", "fputc", "fputs", "getc", "getchar", "putc", "putchar", "puts", "ungetc", "fread",
+   "fwrite", "fgetpos", "fseek", "fsetpos", "ftell", "rewind", "clearerr", "feof", "ferror",
+   "perror",
+   -- C99's `gets` (removed in C11; glibc declares it in older language or feature modes, as -std=gnu99)
+   "gets",
+   -- <stdlib.h>
+   "atof", "atoi", "atol", "atoll", "strtod", "strtof", "strtold", "strtol", "strtoll",
+   "strtoul", "strtoull", "rand", "srand", "aligned_alloc", "calloc", "free", "malloc",
+   "realloc", "abort", "atexit", "at_quick_exit", "exit", "getenv", "quick_exit",
+   "system", "bsearch", "qsort", "abs", "labs", "llabs", "div", "ldiv", "lldiv", "mblen",
+   "mbtowc", "wctomb", "mbstowcs", "wcstombs",
+   -- <string.h>
+   "memcpy", "memmove", "strcpy", "strncpy", "strcat", "strncat", "memcmp", "strcmp",
+   "strcoll", "strncmp", "strxfrm", "memchr", "strchr", "strcspn", "strpbrk", "strrchr",
+   "strspn", "strstr", "strtok", "memset", "strerror", "strlen",
+   -- <threads.h>
+   "call_once", "cnd_broadcast", "cnd_destroy", "cnd_init", "cnd_signal", "cnd_timedwait",
+   "cnd_wait", "mtx_destroy", "mtx_init", "mtx_lock", "mtx_timedlock", "mtx_trylock",
+   "mtx_unlock", "thrd_create", "thrd_current", "thrd_detach", "thrd_equal", "thrd_exit",
+   "thrd_join", "thrd_sleep", "thrd_yield", "tss_create", "tss_delete", "tss_get", "tss_set",
+   -- <time.h>, <uchar.h>
+   "clock", "difftime", "mktime", "time", "timespec_get", "asctime", "ctime", "gmtime",
+   "localtime", "strftime", "mbrtoc16", "c16rtomb", "mbrtoc32", "c32rtomb",
+   -- <wchar.h>, <wctype.h>
+   "fwprintf", "fwscanf", "swprintf", "swscanf", "vfwprintf", "vfwscanf", "vswprintf",
+   "vswscanf", "vwprintf", "vwscanf", "wprintf", "wscanf", "fgetwc", "fgetws", "fputwc",
+   "fputws", "fwide", "getwc", "getwchar", "putwc", "putwchar", "ungetwc", "wcstod",
+   "wcstof", "wcstold", "wcstol", "wcstoll", "wcstoul", "wcstoull", "wcscpy", "wcsncpy",
+   "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm",
+   "wmemcmp", "wcschr", "wcscspn", "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok",
+   "wmemchr", "wcslen", "wmemset", "wcsftime", "btowc", "wctob", "mbsinit", "mbrlen",
+   "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs", "iswalnum", "iswalpha", "iswblank",
+   "iswcntrl", "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace",
+   "iswupper", "iswxdigit", "iswctype", "wctype", "towlower", "towupper", "towctrans",
+   "wctrans",
+   -- Annex K (bounds-checking interfaces)
+   "set_constraint_handler_s", "abort_handler_s", "ignore_handler_s", "getenv_s",
+   "bsearch_s", "qsort_s", "wctomb_s", "mbstowcs_s", "wcstombs_s", "memcpy_s", "memmove_s",
+   "strcpy_s", "strncpy_s", "strcat_s", "strncat_s", "strtok_s", "memset_s", "strerror_s",
+   "strerrorlen_s", "strnlen_s", "tmpfile_s", "tmpnam_s", "fopen_s", "freopen_s",
+   "fprintf_s", "fscanf_s", "printf_s", "scanf_s", "snprintf_s", "sprintf_s", "sscanf_s",
+   "vfprintf_s", "vfscanf_s", "vprintf_s", "vscanf_s", "vsnprintf_s", "vsprintf_s",
+   "vsscanf_s", "gets_s", "asctime_s", "ctime_s", "gmtime_s", "localtime_s",
+   "fwprintf_s", "fwscanf_s", "snwprintf_s", "swprintf_s", "swscanf_s", "vfwprintf_s",
+   "vfwscanf_s", "vsnwprintf_s", "vswprintf_s", "vswscanf_s", "vwprintf_s", "vwscanf_s",
+   "wprintf_s", "wscanf_s", "wcscpy_s", "wcsncpy_s", "wmemcpy_s", "wmemmove_s", "wcscat_s",
+   "wcsncat_s", "wcstok_s", "wcsnlen_s", "wcrtomb_s", "mbsrtowcs_s", "wcsrtombs_s",
+   -- Names of `_` and a lowercase letter that GCC, glibc or its startup
+   -- files can bind for a C program (`reservedName` allows the others):
+   -- POSIX's `_exit`, glibc's `_setjmp` (the target of `<setjmp.h>`'s
+   -- `setjmp` macro) and `_longjmp` (a glibc entry point `<setjmp.h>`
+   -- declares), `-pg`'s `_mcount` and `mcount` (lean-cc
+   -- refuses -pg; listed conservatively), the startup's `_start`, `_init`
+   -- and `_fini`, the linker's `_end`, `_edata` and `_etext`, and glibc's
+   -- `_tolower` and `_toupper`
+   "_exit", "_setjmp", "_longjmp", "_mcount", "mcount", "_start", "_init", "_fini", "_end",
+   "_edata", "_etext", "_tolower", "_toupper",
+   -- POSIX and glibc functions GCC may call on its own, and the names
+   -- only GCC's builtins call (`puts_unlocked`, `printf_unlocked` and
+   -- `fprintf_unlocked`, which glibc does not define)
+   "bcopy", "puts_unlocked", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
+   "fwrite_unlocked", "printf_unlocked", "fprintf_unlocked", "posix_memalign"]
+
+/-- The math functions of C17's `<math.h>` and `<complex.h>`, and those
+C17 7.31.1 reserves for `<complex.h>`, with GCC's `sincos`, `cexpi`,
+`exp10` and `pow10` (GCC may call one in another's place: `pow (2, x)` as
+`exp2 (x)`, a `sin` and `cos` pair as `sincos`), each with its `float`
+(`f`) and `long double` (`l`) variants (`libraryName`). -/
+def mathNames : List String :=
+  ["acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign",
+   "cos", "cosh", "erf", "erfc", "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma",
+   "fmax", "fmin", "fmod", "frexp", "hypot", "ilogb", "ldexp", "lgamma", "llrint",
+   "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround", "modf", "nan",
+   "nearbyint", "nextafter", "nexttoward", "pow", "remainder", "remquo", "rint", "round",
+   "scalbln", "scalbn", "sin", "sinh", "sqrt", "tan", "tanh", "tgamma", "trunc",
+   "cacos", "cacosh", "casin", "casinh", "catan", "catanh", "ccos", "ccosh", "cexp", "clog",
+   "cimag", "conj", "cpow", "cproj", "creal", "csin", "csinh", "csqrt", "ctan", "ctanh",
+   "cabs", "carg", "cerf", "cerfc", "cexp2", "cexpm1", "clog10", "clog1p", "clog2",
+   "clgamma", "ctgamma",
+   "sincos", "cexpi", "exp10", "pow10"]
+
+/-- **The names C17 7.1.3p1 reserves for every use**, as an ELF name
+spells them: a leading `__`, or `_` followed by an uppercase letter
+(`__stack_chk_fail`, libgcc's helpers such as `__udivti3`, `__cxa_*`,
+`_GLOBAL_OFFSET_TABLE_`, glibc's internal names; an assembler label can
+spell one too). A name of `_` and a lowercase letter, reserved only at
+file scope, is allowed (`_lean_main`, #243): the library's such names
+that GCC or glibc can bind are `libraryNames`'. -/
+def reservedName (n : String) : Bool :=
+  n.startsWith "__" || match n.toList with
+    | '_' :: c :: _ => 'A' ≤ c && c ≤ 'Z'
+    | _ => false
+
+/-- Is `n` a name no symbol of ours may make hidden (`hiddenCallTarget`):
+reserved (`reservedName`), a library function of `libraryNames`, a math
+function of `mathNames` or its `f` or `l` variant, or a string or memory
+function the frontend lowers its builtin to (`Ast.libcBuiltinNames`:
+`memchr`, `strdup`, `index`, ...)? GCC may emit calls of such names on
+its own. Kept conservatively broad; a later GCC builtin outside these
+names is not covered (docs/COMPLETENESS.md). -/
+def libraryName (n : String) : Bool :=
+  reservedName n || libraryNames.contains n || LeanCFrontend.Ast.libcBuiltinNames.contains n ||
+    mathNames.any fun b => n == b || n == b ++ "f" || n == b ++ "l"
+
+/-- The names whose definition label follows a local alias in one of the
+unit's pieces (a `.Lv…_a` label, `Seq.aliasLabel`, directly before the
+symbol's label, as `Emit.entryLabels` places it): the functions a PIC
+compile gives a local alias. -/
+def aliasedNames (u : CompiledUnit) : List Label :=
+  u.pieces.flatMap fun p => (p.dirs.zip p.dirs.tail).filterMap fun (a, b) =>
+    match a.directive, b.directive with
+    | .label la, .label lb => if la.startsWith ".Lv" && la.endsWith "_a" then some lb else none
+    | _, _ => none
+
+/-- **The visibility of our external symbols** (issue #245): for every
+name one of our units defines (a strong definition, which wins:
+`symTypeProblems`) or makes hidden (`CompiledUnit.hidden`), the image's
+first global definition of that name has the visibility our units give
+it, `STV_HIDDEN` if one of them makes it hidden (the linker merges to the
+most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
+name has such a definition, and a strong one (`STB_GLOBAL`, not
+`STB_WEAK`: `hiddenUndefined`). A foreign object that makes one of our
+default definitions hidden is refused, conservatively, when the image
+keeps a global entry for it: in a shared object, a default definition
+the image has only as a local symbol (a version script's `local:`, or a
+foreign object's hidden reference, merged and localised by the linker)
+is not compared here (round 12 of PR #469). The visibility
+wanted comes from the symbol lists of the compiled (or replayed) units'
+assembly (`CUnit.unitOfObj`), not from an object file.
+A name our units make hidden must also be defined hidden by one of our
+units (`hiddenByReference`): otherwise only a hidden declaration's
+reference makes it hidden, and whether a compiler keeps that reference
+is not fixed by the source.
+Nor may it be a name GCC calls on its own (`hiddenCallTarget`), nor, in
+a position-independent image (`pic`, `ET_DYN`), a function its unit
+defines with a local alias (`hiddenAliased`).
+Not compared: our weak definitions, and the foreign symbols our units
+refer to with the default visibility (an ordinary import such as a
+library function); a default definition of ours missing from the image
+is `LinkCheck.symErrors`'s, not this check's. A hidden definition
+must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so, in the links measured, in a
+static non-PIE executable (a static PIE under `--export-dynamic` makes
+it local), in a dynamically linked non-PIE one without
+`--export-dynamic` and without an export selection or localisation rule (in such a link)
+naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
+refers to it; otherwise it, and lld, make it local, which
+`hiddenLocalized` refuses); in an executable, a hidden one is never in
+`.dynsym`, which `dynamicProblemsWith` checks of every definition in our
+pieces (`dynExport`; a shared object's exports are
+`sharedExportProblems`'). So the link model's rule that hidden symbols are
+not preemptible (nothing of ours is, in the executables checked: the
+model's `pre` is constant false) holds of the image, and a hidden
+reference binds within the static link. The target link model has no
+ELF visibility; the source's attributes reach the theorems only through
+intake (`Slice.checkAttrs`) and link admission (`C.Linked.WF`'s
+`visOnly` and `visDef`), and `srcOf` does not read `hiddenDefault`
+(docs/design/LINKING.md, *Symbol visibility*). -/
+def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component)
+    (pic : Bool := false) : List Problem :=
+  -- In hash maps: a list scan per name would make the check quadratic in
+  -- the number of our definitions.
+  let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
+  -- The names a unit of ours defines strongly and makes hidden itself
+  -- (each unit's hidden names in a set: a list scan per definition would
+  -- be quadratic).
+  let hiddenDefs : Std.HashSet String := units.foldl (fun h u =>
+    let uh : Std.HashSet String := u.hidden.foldl (·.insert ·) {}
+    (u.defs.filter fun d => !d.weak && uh.contains d.name).foldl (fun h d => h.insert d.name) h) {}
+  -- Our hidden functions with a local alias (only read in a
+  -- position-independent image).
+  let aliased : Std.HashSet String := if pic then
+    units.foldl (fun h u => (aliasedNames u).foldl (·.insert ·) h) {} else {}
+  let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
+    if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
+  let localDef : Std.HashSet String := syms.foldl (fun h s =>
+    if s.bind == Elf.STB_LOCAL && s.defined then h.insert s.name else h) {}
+  let all := ((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++
+    units.flatMap (·.hidden)
+  -- Each name once, in order of first occurrence.
+  let names := (all.foldl (fun (seen, acc) l => if seen.contains l then (seen, acc) else (seen.insert l, l :: acc))
+    ((∅ : Std.HashSet String), ([] : List Label))).2.reverse
+  names.filterMap fun l =>
+    let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
+    if hidden.contains l && libraryName l then some (.hiddenCallTarget l) else
+    if pic && hidden.contains l && aliased.contains l then some (.hiddenAliased l) else
+    match globalDef[l]? with
+    | some s =>
+      if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)
+      else if hidden.contains l && !hiddenDefs.contains l then some (.hiddenByReference l)
+      else if s.vis == want then none else some (.visibility l want s.vis)
+    | none =>
+      if !hidden.contains l then none
+      else if localDef.contains l then some (.hiddenLocalized l)
+      else some (.hiddenUndefined l)
+
 /-- Our units' pieces with the bases `place` gave them: each piece's
 alignment with its base (`LinkCheck.alignErrors` checks them; the
 statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
@@ -782,11 +1107,15 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- no foreign byte and are left out.
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
   let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value
-  -- A declared foreign function is a function with its contract's arity,
-  -- whatever its ELF type (an assembly label may be `STT_NOTYPE`).
+  -- A declared foreign function is a function with its contract's arity
+  -- when the ELF type of the symbol the reader selected is a function's
+  -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`
+  -- stays an object, whatever section it is in, a shared object's
+  -- localised definition included (C17 6.2.7p2: a function's
+  -- declaration does not fit an object's definition).
   let fdefs : List SymDef := fsyms.map fun s =>
     let decl := (foreign.find? (·.name == s.name)).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || decl.isSome, size := s.size, arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
   let envLabel ← match syms.filter (·.name == envRet) with
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]
@@ -803,6 +1132,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
+    visProblems syms units (ours ++ [fc]) (f.header.type == Elf.ET_DYN) ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with
@@ -2003,21 +2333,34 @@ theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start :
   simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get,
     callTargetProblemsFast_eq]
 
-/-- **The declared arities agree with the units' prototypes** (PR 21's
-third review): every foreign function of the interface (`Open.Iface.ext`,
-the signature the open semantics intercepts a call with: the C
-prototype's) that is declared (`ForeignFn`, the arity of its contract,
-which the link model's externals carry) is declared with as many
-arguments as the prototype has. `--foreign=get:1` against the units'
-`int get(void);` is refused: the contract describes another calling
-convention than the one the units' calls follow. -/
-def arityProblems (F : Open.Iface) (foreign : List ForeignFn) : List Problem :=
-  F.ext.flatMap fun (g, sig) => (foreign.filter (·.name == g)).filterMap fun d =>
-    if d.arity = sig.args.length then none else some (.arity g d.arity sig.args.length)
+/-- The foreign functions linked C units declare with a prototype and
+not variadic, with external linkage, no unit defining them and some unit
+using them (as `Open.extNamesOf`), with their numbers of parameters: the
+prototypes `arityProblems` compares the contracts with. C3: kept until
+PR C3 removes the arity-dependent checks. -/
+def protosOf (S : C.Linked) : List (Label × Nat) :=
+  S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+        (C.usedSyms P).contains f.symbol then
+      some (f.symbol, f.type.params.length)
+    else none
 
-theorem arityProblems_nil {F : Open.Iface} {foreign : List ForeignFn} (h : arityProblems F foreign = []) :
-    ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by
-  intro g sig hg d hd hn
+/-- **The declared arities agree with the units' prototypes** (PR 21's
+third review): every foreign function of the units' prototypes (`protos`,
+`protosOf`, by label with its number of parameters) that is declared
+(`ForeignFn`, the arity of its contract, which the link model's externals
+carry) is declared with as many arguments as the prototype has.
+`--foreign=get:1` against the units' `int get(void);` is refused: the
+contract describes another calling convention than the one the units'
+calls follow. C3: kept until PR C3 removes the arity-dependent checks. -/
+def arityProblems (protos : List (Label × Nat)) (foreign : List ForeignFn) : List Problem :=
+  protos.flatMap fun (g, n) => (foreign.filter (·.name == g)).filterMap fun d =>
+    if d.arity = n then none else some (.arity g d.arity n)
+
+theorem arityProblems_nil {protos : List (Label × Nat)} {foreign : List ForeignFn}
+    (h : arityProblems protos foreign = []) :
+    ∀ g n, (g, n) ∈ protos → ∀ d ∈ foreign, d.name = g → d.arity = n := by
+  intro g n hg d hd hn
   unfold arityProblems at h
   rw [List.flatMap_eq_nil_iff] at h
   have h1 := h _ hg
@@ -2025,31 +2368,182 @@ theorem arityProblems_nil {F : Open.Iface} {foreign : List ForeignFn} (h : arity
   have h2 := h1 d (List.mem_filter.2 ⟨hd, by simp [hn]⟩)
   split at h2 <;> simp_all
 
+/-- `Open.declsFit` with the labels' addresses `addr` (`Open.addrNat L`,
+or a one-pass map of them, `labelMap`): the same conjuncts, in the same
+order (`declsFitWith_addrNat`). -/
+def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : Bool :=
+  (F.objs.all fun (l, n, al) => decide (0 < al) &&
+    match addr l with
+    | some a => decide (a % al = 0) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
+        L.symbols.any (fun d => d.name == l && !d.func)
+    | none => false) &&
+  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+    match addr l, addr l' with
+    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+    | _, _ => true) &&
+  ((F.extNames ++ L.externs.map (·.1)).all fun g =>
+    match addr g with
+    | some a =>
+      L.pieces.any (fun p => p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a) &&
+        decide (a < p.hi)) &&
+      L.symbols.any fun d => d.name == g && d.func
+    | none => false) &&
+  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+    match addr l with
+    | some a => decide (a % al = 0)
+    | none => false) &&
+  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+
+theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F :=
+  rfl
+
+/-- The labels of foreign `.text` pieces whose address (`addr`) lies in
+the piece that labels them: the labels clause (c) of `declsFit` admits a
+function at, computed with one pass over the pieces. -/
+def textFunLabels (addr : Label → Option Nat) (L : Linked) : List Label :=
+  L.pieces.flatMap fun p => if p.foreign && p.kind == .text then
+    -- The piece's end once per piece (`Piece.hi` sums its directives).
+    let hi := p.hi
+    p.labels.filter fun g => match addr g with
+      | some a => decide (p.base ≤ a) && decide (a < hi)
+      | none => false
+  else []
+
+/-- Clause (c) of `declsFit` for one name, with the labels of foreign code
+(`textFunLabels`) and the names of the function symbols as sets, so that
+the check scans the pieces and the symbol table once, not once per name
+(#558's second review). -/
+def funFits (addr : Label → Option Nat) (tl fs : Std.HashSet Label) (g : Label) : Bool :=
+  (addr g).isSome && tl.contains g && fs.contains g
+
+theorem funFits_eq (addr : Label → Option Nat) (L : Linked) (g : Label) :
+    funFits addr (Std.HashSet.ofList (textFunLabels addr L)) (Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))) g =
+      match addr g with
+      | some a =>
+        L.pieces.any (fun p => p.foreign && p.kind == .text && p.labels.contains g && decide (p.base ≤ a) &&
+          decide (a < p.hi)) &&
+        L.symbols.any fun d => d.name == g && d.func
+      | none => false := by
+  unfold funFits textFunLabels
+  rw [Std.HashSet.contains_ofList, Std.HashSet.contains_ofList]
+  cases ha : addr g with
+  | none => simp
+  | some a =>
+    simp only [Option.isSome_some, Bool.true_and]
+    congr 1
+    · apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_flatMap, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq,
+        beq_iff_eq]
+      constructor
+      · rintro ⟨p, hp, hg⟩
+        split at hg
+        · rename_i hc
+          try simp only [Bool.and_eq_true, beq_iff_eq] at hc
+          rw [List.mem_filter, ha] at hg
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+          exact ⟨p, hp, ⟨⟨⟨hc.1, hc.2⟩, by simpa using hg.1⟩, hg.2.1⟩, hg.2.2⟩
+        · simp at hg
+      · rintro ⟨p, hp, ⟨⟨⟨hf, hk⟩, hl⟩, h1⟩, h2⟩
+        refine ⟨p, hp, ?_⟩
+        simp only [hf, hk, and_self, ↓reduceIte, List.mem_filter, ha, Bool.and_eq_true, decide_eq_true_eq]
+        exact ⟨by simpa using hl, h1, h2⟩
+    · apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_map, List.mem_filter, List.any_eq_true, Bool.and_eq_true,
+        beq_iff_eq]
+      constructor
+      · rintro ⟨d, ⟨hd, hf⟩, rfl⟩; exact ⟨d, hd, rfl, hf⟩
+      · rintro ⟨d, hd, rfl, hf⟩; exact ⟨d, ⟨hd, hf⟩, rfl⟩
+
+/-- `declsFitWith` with clause (c) through `funFits` (`declsFitFast_eq`). -/
+def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : Bool :=
+  let tl := Std.HashSet.ofList (textFunLabels addr L)
+  let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
+  (F.objs.all fun (l, n, al) => decide (0 < al) &&
+    match addr l with
+    | some a => decide (a % al = 0) &&
+        L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + n ≤ p.hi)) &&
+        L.symbols.any (fun d => d.name == l && !d.func)
+    | none => false) &&
+  (F.objs.all fun (l, n, _) => F.objs.all fun (l', n', _) => l == l' ||
+    match addr l, addr l' with
+    | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
+    | _, _ => true) &&
+  ((F.extNames ++ L.externs.map (·.1)).all (funFits addr tl fs)) &&
+  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+    match addr l with
+    | some a => decide (a % al = 0)
+    | none => false) &&
+  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+
+theorem declsFitFast_eq (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) :
+    declsFitFast addr L F = declsFitWith addr L F := by
+  unfold declsFitFast declsFitWith
+  simp only
+  congr 3
+  exact congrArg (List.all _) (funext (funFits_eq addr L))
+
+/-- The labels' addresses from the one-pass map (`labelMap`), as numbers. -/
+def addrOfMap (m : Std.HashMap Label Int64) (l : Label) : Option Nat := (m[l]?).map (·.toBitVec.toNat)
+
+theorem addrOfMap_labelMap (L : Linked) : addrOfMap (labelMap L) = Open.addrNat L := by
+  funext l
+  have h : (labelMap L)[l]? = L.addr l := congrFun (labelMap_get L) l
+  unfold addrOfMap Open.addrNat
+  rw [h]
+
 /-- **The loader assumption's fit of the foreign definitions** (PR 21's
-second review), with the source interface `F` of our units: the problems
-unless `Open.objsFit L F` and `Open.declsFit L F` hold (the decisions are
-those functions; the names only say which objects fail). -/
-def ifaceProblems (L : Linked) (F : Open.Iface) (foreign : List ForeignFn := []) : List Problem :=
-  arityProblems F foreign ++
+second review), with the source interface `F` of our units and the
+labels' addresses `addr` (`addrOfMap (labelMap L)` on the driver's path,
+#558's first review: `Linked.addr` lays the link out for each label):
+the problems unless `Open.objsFit L F` and `Open.declsFit L F` hold (the
+decisions are `Open.objsFit` and `declsFitFast`, equal to `declsFitWith`
+by `declsFitFast_eq`; the names only say which
+objects, functions and labels fail, each clause on its own). -/
+def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := Open.addrNat L) : List Problem :=
   (if Open.objsFit L F then [] else
     [.objsFit ((F.objs.filter fun (l, n, _) =>
       !(L.symbols.all fun d => d.name != l || d.func || decide (n ≤ d.size))).map (·.1))]) ++
-  (if Open.declsFit L F then [] else
-    let one (x : Label × Nat × Nat) : Open.Iface := { F with objs := [x], ext := [], objAligns := [] }
-    [.declsFit ((F.objs.filter fun x => !(Open.declsFit L (one x))).map (·.1))])
+  (if declsFitFast addr L F then [] else
+    let tl := Std.HashSet.ofList (textFunLabels addr L)
+    let fs := Std.HashSet.ofList ((L.symbols.filter (·.func)).map (·.name))
+    -- Filtered before the (quadratic) duplicates' removal, which then
+    -- sees only the failing names (#558's third review).
+    let funs := ((F.extNames ++ L.externs.map (·.1)).filter fun g => !funFits addr tl fs g).eraseDups
+    let unaddressed := ((Open.ourMentionsOf L).filter fun l => (addr l).isNone).eraseDups
+    -- (a): placed, aligned, in foreign data, an object symbol.
+    let placedBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.2) &&
+      match addr x.1 with
+      | some a => decide (a % x.2.2 = 0) &&
+          L.pieces.any (fun p => p.foreign && p.kind != .text && decide (p.base ≤ a) && decide (a + x.2.1 ≤ p.hi)) &&
+          L.symbols.any (fun d => d.name == x.1 && !d.func)
+      | none => false)
+    -- (b): apart from every other declared object.
+    let overlaps (x : Label × Nat × Nat) : Bool := F.objs.any fun y => x.1 != y.1 &&
+      match addr x.1, addr y.1 with
+      | some a, some a' => !(decide (a + x.2.1 ≤ a') || decide (a' + y.2.1 ≤ a))
+      | _, _ => false
+    -- (d): an incomplete declaration's alignment.
+    let alignBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.1) &&
+      match addr x.1 with
+      | some a => decide (a % x.2.1 = 0)
+      | none => false)
+    let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
+      (F.objAligns.filter alignBad).map (·.1)).eraseDups
+    [.declsFit objs funs unaddressed])
 
-theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {foreign : List ForeignFn}
-    (h : ifaceProblems L F foreign = []) :
-    Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
-      ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length := by
+theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option Nat} (ha : addr = Open.addrNat L)
+    (h : ifaceProblems L F addr = []) : Open.objsFit L F = true ∧ Open.declsFit L F = true := by
+  subst ha
   unfold ifaceProblems at h
   simp only [List.append_eq_nil_iff] at h
-  obtain ⟨⟨h0, h1⟩, h2⟩ := h
-  refine ⟨?_, ?_, arityProblems_nil h0⟩
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨?_, ?_⟩
   · cases h' : Open.objsFit L F
     · rw [h'] at h1; simp at h1
     · rfl
-  · cases h' : Open.declsFit L F
+  · rw [← declsFitWith_addrNat, ← declsFitFast_eq]
+    cases h' : declsFitFast (Open.addrNat L) L F
     · rw [h'] at h2; simp at h2
     · rfl
 
@@ -2110,9 +2604,7 @@ def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
   rule above's alone: glibc does not take a local one, and the others are
   refused): an `STT_FUNC` (an object of ours, or any other
   symbol there, is refused), an external function definition of our
-  units (when an interface is supplied, `iface`, an entry the call-in
-  boundary admits, `Open.Iface.entries`; the driver supplies it for C
-  units alone, and a mix of `--unit` and `--c-unit` has none), under its own name, at the address the model
+  units, under its own name, at the address the model
   checked for it (`addr`, `Linked.addr` in `checkFile_nil`), inside one
   of our `.text` pieces (the address is tested; its section index is an
   ordinary one, as the reader requires, but which section it names is
@@ -2127,10 +2619,10 @@ def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
 
 A model symbol of ours that is not in `.dynsym` is checked at its
 address in `.symtab` (`Elf.File.rawSymbols`, a local one included). The
-names, interface entries and piece ranges are indexed once, so the
+names and piece ranges are indexed once, so the
 check is linear in the dynamic symbols but for a bisection. -/
-def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
-    (iface : Option Open.Iface) : List Problem :=
+def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit) :
+    List Problem :=
   if !f.isShared then [] else
   let ours := L.pieces.filter (!·.foreign)
   let inOurs := inRanges (rangesOf ours)
@@ -2143,8 +2635,6 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
   let defs : Std.HashSet Label := Std.HashSet.ofList
     ((units.flatMap (·.defs)).filterMap fun d => if d.func && !d.weak then some d.name else none)
   let names : Std.HashSet Label := Std.HashSet.ofList ((units.flatMap (·.defs)).map (·.name))
-  let admitted : Option (Std.HashSet Label) := iface.map fun F => Std.HashSet.ofList (F.entries.map (·.label))
-  let isEntry (n : Label) : Bool := defs.contains n && (admitted.map (·.contains n)).getD true
   let t := f.lookupTable
   -- The walk from each bucket an export's name hashes to, made once.
   let walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat) := Id.run do
@@ -2181,7 +2671,7 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
     else
       let why : Option String :=
         if d.type != Elf.STT_FUNC then some "in our pieces but not a function (only our external function definitions are exported)"
-        else if !isEntry d.name then some "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"
+        else if !defs.contains d.name then some "not an external function definition of our units (a dynamic alias, or no definition)"
         else if (addr d.name).map (·.toBitVec.toNat) != some d.value then some "not at the address the check gave its definition"
         else if !inText d.value then some "not in our code"
         else if d.bind != Elf.STB_GLOBAL then some "not STB_GLOBAL (glibc's lookup passes over a local one, and a weak or unique export is not promised)"
@@ -2207,7 +2697,8 @@ equal to `LinkCheck.check`, `relocProblems`, `readBackProblems`, `model`
 and `imageProblems`, in whose terms `checkFile_nil` states what a passing
 check establishes. -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) : List Problem :=
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List (Label × Nat) := []) :
+    List Problem :=
   match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
@@ -2216,8 +2707,9 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     | .ok (ps, L) =>
       let m := labelMap L
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
-        imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => []) ++
-        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units iface
+        imageProblemsFast m f R L start ++ arityProblems protos foreign ++
+        (match iface with | some F => ifaceProblems L F (addrOfMap m) | none => []) ++
+        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
@@ -2481,7 +2973,7 @@ at the startup symbol. A shared object's exports pass
 `L.wfErrors = []` is the `wf` part of `Link.LinkLoaded`. -/
 theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    (h : checkFile b listing units foreign envRet start iface = []) :
+    {protos : List (Label × Nat)} (h : checkFile b listing units foreign envRet start iface protos = []) :
     ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
@@ -2500,9 +2992,9 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (f.isShared = false → ∀ l, start = some l →
         ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry) ∧
       (∀ p ∈ L.pieces, 0 < p.base) ∧
-      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true ∧
-        ∀ g sig, (g, sig) ∈ F.ext → ∀ d ∈ foreign, d.name = g → d.arity = sig.args.length) ∧
-      sharedExportProblems L.addr f L units iface = [] := by
+      (∀ g n, (g, n) ∈ protos → ∀ d ∈ foreign, d.name = g → d.arity = n) ∧
+      (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true) ∧
+      sharedExportProblems L.addr f L units = [] := by
   unfold checkFile at h
   simp only [modelFast_eq, imageProblemsFast_eq] at h
   cases hp : Elf.parse b with
@@ -2517,7 +3009,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩, hpie⟩, hsh⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, hif⟩, hpie⟩, hsh⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
@@ -2534,7 +3026,8 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
           boundaryProblems_nil hb, exportProblems_nil hx, fun hsf => (hent hsf).1, fun hsf => (hent hsf).2.1,
           fun hsf => (hent hsf).2.2, zeroPieceProblems_nil hz,
-          fun F hF => ifaceProblems_nil (by subst hF; exact hif), by rwa [labelMap_get] at hsh⟩
+          arityProblems_nil har, fun F hF => ifaceProblems_nil (addrOfMap_labelMap L) (by subst hF; exact hif),
+          by rwa [labelMap_get] at hsh⟩
 
 /-! ## The unit as assembly source -/
 

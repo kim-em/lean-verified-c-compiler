@@ -1549,25 +1549,29 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
 backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
-frame pointer (frames are addressed from `%rsp`), gives every definition
-default visibility in `.text`, `.rodata`, `.data` or `.bss`, contains no debug
+frame pointer (frames are addressed from `%rsp`), places every definition
+in `.text`, `.rodata`, `.data` or `.bss` with the default visibility or,
+under a `visibility("hidden")` attribute or, without a `visibility`
+attribute, `-fvisibility=hidden` (`Compile.Opts.hiddenDefault`), hidden (an external definition: an internal one stays local and default),
+contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path, `UnitRecord.noteAsm`, which no
-code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, keeping the frame
-pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
-Two settings are exceptions to "refused unless carried out", accepted
-though nothing is done for them: per-function and per-object sections
-(`-ffunction-sections`, `-fdata-sections`), object-layout requests for
-which, by this project's choice (#243; the split is #244's), the output
-keeps its layout, at most one section of each kind per unit
-(`Codegen.functionSections`); and `-fstack-clash-protection`, under its
-dated exception (`Codegen.stackClashProtection`). -/
+non-allocated note with its source path, `UnitRecord.noteAsm`, which
+records the effective code model and visibility the unit was compiled
+under). So it honours every setting except: debug
+information, the visibilities `protected` and `internal`, keeping the
+frame pointer, either kind of unwind tables, `-fexceptions` and
+`-fno-plt`. Two settings are exceptions to "refused unless carried out",
+accepted though nothing is done for them: per-function and per-object
+sections (`-ffunction-sections`, `-fdata-sections`), object-layout
+requests for which, by this project's choice (#243; the split is
+#244's), the output keeps its layout, at most one section of each kind
+per unit (`Codegen.functionSections`); and `-fstack-clash-protection`,
+under its dated exception (`Codegen.stackClashProtection`). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
-    | .default => #[] | .hidden => #["-fvisibility=hidden"]
+    | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++

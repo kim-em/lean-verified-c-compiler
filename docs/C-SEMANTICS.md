@@ -5456,8 +5456,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   whose value is the comma's (6.5.17p2: `(0, ({ ; }))` is a `void`
   expression), and the arms of a conditional when both are `void`
   (6.5.15p3). An example is a comma `(({ s; }), rest)` with a `void`
-  statement expression on the left: `stmt_expr_void_comma` runs that
-  comma for any statements. (The frontend before lean-c-frontend 2ea5ed2
+  statement expression on the left: `stmt_expr_void_comma` starts where
+  its statements have completed (`.stmt .null`, with no local blocks to
+  free), fills the comma's left operand with `void`, and steps to its
+  right operand (`.src b`); a body that returns, or one with local
+  objects to free, is outside what it exercises. (The frontend before lean-c-frontend 2ea5ed2
   gave a VLA type name in an expression that shape, `(({ __vla_bound.0
   = n; }), rest)`; it now gives the node `vlaBoundExpr`,
   kim-em/lean-c-frontend#161, `frontend_vla_bound_expr`, whose rules are
@@ -6051,7 +6054,12 @@ value (`AbiVal`, whose width is the access's). What constitutes an access
 is implementation-defined (6.7.3p7); the profile's choice
 (docs/PROFILE.md, *Volatile*) is one access of the object's full width
 per lvalue conversion of a volatile-qualified lvalue and per simple
-assignment to one, as GCC does for scalars. The frontend gives a
+assignment to one. That granularity is the model's choice, which C17
+6.7.3p7 permits, not a description of GCC: GCC makes one access for an
+integer or pointer of up to 8 bytes, but splits a `volatile __int128` into two
+8-byte moves (GCC 11 at `-O2`), which the boundary relation does not
+match to the model's one 16-byte access (docs/TARGET-SEMANTICS.md,
+*Known gaps*). The frontend gives a
 discarded volatile lvalue (`v;`, `(void)v;`, the first operand of a
 comma) an lvalue conversion, so it is read
 (`SemTestsVolatileFrontend.frontend_discarded_volatile_read`).
@@ -6518,9 +6526,10 @@ read-modify-write* below). Accesses to volatile bit-fields have no
 rules yet: they are stuck, outside the semantics, as constructs outside
 the slice are (*Bit-fields*, with GCC's access widths for the change
 that adds them). The target's events for
-these accesses are volatile part (b) (docs/TARGET-SEMANTICS.md,
-*Volatile accesses*: `Open.Step.vol` for an instruction of the link's
-table of volatile accesses). The intake does not accept volatile yet,
+these accesses are the instruction's data accesses, matched to them in
+order by the boundary relation (docs/TARGET-SEMANTICS.md, *Volatile
+accesses*: `Abi.AccsMatch`, since decision 50's PR C2c; a
+read-modify-write instruction may make both events). The intake does not accept volatile yet,
 and the compiler lists no access: the intake and the lowering come with
 part (c).
 
@@ -7899,14 +7908,30 @@ counted against safety (`Sem.Safe`), as in the spike.
 
 ### The ABI relation's C side (decision 50, `CallInShape`, `RetShape`, `callInUncovered`)
 
-From PR C2 of decision 50, the theorems compare the source's events with
-the machine's through one relation, `Abi.AbiMatch`
-(docs/design/ABI-MATCH.md); until then `RefinesAt` compares them by
-equality, and the target reads a call's arguments with its signature.
-`AbiMatch` reads the shapes of a call's values (their count, class and
-width) from the C event, and the machine state will have no signatures. So the C side must make the event
-unique given the machine event, and give a matchable event for every
-machine call. Four rules do it (ABI-MATCH.md, section 4).
+Since PR C2c of decision 50, the theorems compare the source's events
+with the machine's through one relation, `Abi.EvMatch`, whose boundary
+cases are `Abi.AbiMatch` (docs/design/ABI-MATCH.md); before it,
+`RefinesAt` compared them by equality, and the target read a call's
+arguments with its signature. `AbiMatch` reads the shapes of a call's
+values (their count, class and width) from the C event, and the machine
+state has no signatures. So the C side must say which event a machine
+event matches. For a fixed covered callee and incoming shape (or a
+fixed outcome of the call's operations, which determines them), the
+event's shapes fix which locations the relation reads, so two events
+that match one machine event do not differ in what they claim about it;
+and a covered call whose operations are admissible has a matching
+event. The source state before the operations alone need not fix the
+callee: when the environment's operations read the representation of a
+function pointer a byte at a time (C17 6.2.6.1p4, 6.5p7; the #487
+fragmented-pointer fixture, `SemTestsCallInVis`), the same bytes can
+admit two placements of unrevealed static functions, `f(int)` at one
+address and `g(long)` at it in the other placement, so one machine call
+there has a covered 32-bit response and a covered 64-bit one from the
+same state. Four rules do it
+(ABI-MATCH.md, section 4), with exceptions: a no-target call in matches
+several argument lists, and a machine call the compiler never makes may
+match no event (a call out with `%al` above 8 matches no `extCall`,
+`Abi.AlOk`).
 
 * **The shape rule** (`CallInShape`, `RetShape`, with `AbiShape`,
   `AbiVal.shape` and `tyShape` in `C/AbiDomain.lean`). A response whose
@@ -7927,8 +7952,19 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
-  the environment's violation (a call in at a non-exported entry,
-  removed by C2 via `AbiMatch`). A value of the right shape that is no value of its
+  the environment's violation. That is by design (the coordinator's
+  ruling Q3:a during PR C2's planning; docs/TRUST.md): the environment
+  cannot have obtained such an address from our units by name (C17
+  6.2.2p2–3), and a static function whose address escaped is a
+  `CallInTarget` if it is not variadic (the model's restriction, not
+  C17's: a variadic definition is no call target). Every argument list
+  fits there, so a machine call in there whose operations are admissible
+  (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
+  by a violation, by `callIn fa [] ops` for one (the matching event is
+  not unique there; follow-up #518). One whose operations include a read
+  that disagrees with memory before any violation has no matching event:
+  such a response is impossible, whatever its arguments, and no violation
+  (*The environment* above, `impossible_read_not_envbad`). A value of the right shape that is no value of its
   type, a `_Bool` of 2, is still the environment's violation
   (`callIn_no_target`, `callIn_arity_impossible`, `callIn_dbl_readable`,
   `extRet_missing_impossible`, `extRet_void_violation`,
@@ -7959,10 +7995,12 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   has an argument of the slot's class and width and no value, so its
   shape is the parameter's (`callIn_ptr_unread`, `callIn_float_unread`).
   `OfAbi` reads no value from it, so the call is the environment's
-  violation, never undefined behaviour. No C step makes one: no
-  conversion to an ABI value does (`ToAbi`, `VolAbi`), and
-  `Proof/CStep/AbiEvents.lean` proves that no event carries one but in a
-  call in's arguments (`Step.abiEvents`, `openLTS_abiEvents`). The
+  violation, never undefined behaviour. No conversion to an ABI value
+  produces one (`ToAbi`, `VolAbi`), so the units never pass, return or
+  access one, and `Proof/CStep/AbiEvents.lean` proves that no event on a
+  trace from startup carries one but in a call in's arguments, which the
+  environment chooses (`Step.abiEvents`, `openLTS_abiEvents`): a call in
+  carrying one is a violation's label (`Step.envBad`). The
   results `AbiMatch` covers come in registers, which are always readable;
   the C semantics also models results it does not cover (an aggregate
   `extRet`, which SysV may return through memory the caller provides),
@@ -7971,10 +8009,12 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   impossible (`RetShape`, `AsmViolation`; `extRet_unread_impossible`,
   `asmRet_unread_impossible`).
 * **A forbidden access** (`Event.forbidden`). A machine access matched by
-  no source event that touches a static volatile object must chop into a
+  no source event that touches a static volatile range must chop into a
   block of source events that ends there, keeping the prefix of matched
-  accesses before it. No C step makes this event, so no execution of the
-  source has it (`openLTS_abiEvents`). It only ends a block.
+  accesses before it. No C step on a trace from startup makes this event
+  (`openLTS_abiEvents`; for one step, from a state whose pending events
+  are the units', `State.EmitsOK`, `Step.abiEvents`), so no execution of
+  the source from its initial states has it. It only ends a block.
 
 `openLTS_abiEvents` states the last three for every finite execution from
 an initial state: no event is `forbidden`, no value in an event but a
@@ -8143,8 +8183,11 @@ E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
 enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
 WIDE = 4294967296UL };`). It also keeps a
 declaration of a function with an enumerated signature that the program
-never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The target's foreign-function
-signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.
+never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
+relation takes an enumerated value as its compatible integer type's ABI
+value (`tyShape`, `abiScalar`, `C/AbiDomain.lean`); a definition with a
+parameter of enumerated type is not covered for a call in (`DefCovered`:
+no rule binds one).
 
 ## External contracts (`Env.lean`, `Contract`)
 
@@ -9491,9 +9534,75 @@ link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
 too), so they have no semantics.
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
-(weak, alias, section, visibility, used) and inline-only definitions:
-units with them have their semantics through symbol resolution
-(*Linkage attributes and inline definitions*), whose result has none.
+(weak, alias, section, used, and the visibilities `protected` and
+`internal`) on the entries of the link's symbols (`Linked.syms`) and
+inline-only definitions: units with them have their semantics through
+symbol resolution (*Linkage attributes and inline definitions*), whose
+result's primary entries (`globals`, `functions`) have none but on
+inert entries (`ownAttrs` and the shared-name entries are kept). Two
+things are distinct here. `Linked.WF` does not read an attribute on a
+declaration of no symbol of the link (`Linked.syms`: an unused external
+declaration, which 6.9p5 lets go undefined). Resolution keeps the units
+as they are (`Linked.plain`) only when every attributed entry is inert
+(`Linked.inertObj`, `inertFun`: outside `Linked.syms` and named by no
+typed initialiser) and no alias: a declaration outside `Linked.syms`
+that a typed initialiser names (`_Bool b = &t;`,
+tests/visibility/typed-only.c, C17 6.3.1.2p1) makes the link not plain,
+and resolution's `ResolveOK.visDef` can refuse it. The driver refuses
+`protected` and `internal` wherever they are written
+(`Driver.VisAttr`). It admits a `visibility` of
+`visibility("default")` or `visibility("hidden")`
+(`SymbolAttrs.visOnly`; Lean's `LEAN_EXPORT` is the first;
+`-fvisibility=hidden` is an emission option, not an attribute: an
+unannotated definition compiled with it has no attribute). Visibility decides whether a link is admitted,
+and nothing after: an external symbol a unit declares hidden and refers
+to must be defined by a unit (`Linked.WF.visDef`, so `openInit`, which
+takes `Linked.WF`, has no start state for a link that breaks it; a
+hidden declaration its unit does not refer to does not count), and
+resolution states the same (`ResolveOK.visDef`). The two read a unit's
+references differently: `WF.visDef` reads those the elaborated AST
+retains (`usedSyms`: the global references of function bodies, a call,
+a load or an address, and the addresses of flattened initialisers; an
+operand the frontend drops, as `_Generic`'s controlling expression,
+C17 6.5.1.1p3, is none of them), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
+for an external definition somewhere in the program of an identifier
+with external linkage used in an expression, other than as part of the
+operand of a `sizeof` or `_Alignof` operator whose result is an integer
+constant), which GCC and the compiler emit no
+relocation for, still needs a definition in a C unit, a restriction; `ResolveOK.visDef` also reads typed initialisers
+(`liveTypedRefs`), so a reference only there (`_Bool b = s;`, whose
+flattened form is the byte 1) needs a definition for resolution and
+not for `Linked.WF`, and such a link, admitted by `Linked.WF`, has no
+resolution. The driver refuses every initialiser of an integer,
+structure or union object that could convert a pointer to `_Bool` and
+so retain a typed-only reference (`Driver.BoolInit`), the only source
+of one among the forms the slice admits (a GNU builtin in a constant
+expression, as `__builtin_add_overflow_p`'s third operand, can retain
+one too, and the slice refuses it, `slice.builtin`); a pointer object's initialiser whose `_Bool`
+conversion the frontend folds away (`(_Bool)&a[0] ? a : a + 1`)
+retains none. Once a link is admitted, its steps and `ExportReach` do not
+read visibility. Resolving units whose only attributes are
+visibilities, on their primary entries (`globals`, `functions`), with
+no inline-only definition, merged zero runs, not `Linked.plain`, in an
+environment where `Linked.nullSym` is false of every name (one that
+marks no name undefined, referenced or not, unless a unit defines it or
+the environment overrides it, as `LinkEnv.plain`), gives, for every
+choice, those units with those attributes erased
+(`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`; the shared-name
+entries' attributes, `sharedGlobals`, `sharedFunctions`, are not
+erased). They are resolutions exactly when `ResolveOK` holds, whose own
+obligations (`symSpell`, `ldAssign`, `ldRefs`) `Linked.WF` does not
+state (`resolves_visOnly_iff`). That is a statement about resolution:
+the closed start states have premises of their own (`closedInitA`:
+`noInlineMain`, `mainDefined`, an environment that does not override
+`main`). A plain link resolves to itself in `LinkEnv.plain` (`resolves_plain`; in another environment `resolveWith` still returns it, but a resolution also needs `ResolveOK`, which reads the environment). The environment may reach a
+hidden definition by name (`ExportReach`), as an object file linked
+into the executable can, which over-approximates a shared library
+(*`section`, `visibility`, `used`* below). The compiler's
+`-fvisibility=hidden` (`Compile.Opts.hiddenDefault`) is not an input of
+the source semantics (`Main.srcOf`): it changes the visibility of
+unannotated external definitions only, which changes neither the
+admission of a link (`visDef` reads attributes) nor its steps.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
 (`Slice.checkGlobal`). The link is an executable, PIE or not, and its

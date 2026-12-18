@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.SemTestsVarargsTactics
 
 /-!
 # Semantics tests of variadic functions
@@ -896,9 +897,6 @@ theorem get_ap {M : Mem} (gp o : Nat) {blk : Block} (hb : M.blocks 0 = some blk)
     VaListGet M ap 0 0 M gp (.blk 2 o) (.blk 1 0) :=
   get_of _ _ _ _ hb hk hs hal hl hg ho hr
 
-macro "ap_get" gp:term:max o:term:max : tactic =>
-  `(tactic| exact get_ap $gp $o rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
-
 /-- The memory after `va_arg` from the register save area. -/
 def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .int)
 
@@ -908,12 +906,6 @@ change of the rules' premises fails here first. -/
 theorem va_arg_sysv {X : Ctx} {t : QualType} {p : Ptr} {m r' m'} (h : Red X (argR t p) m r' m') :
     X.L.target.vaList = .sysvX86_64 := by
   cases h <;> first | assumption | (exfalso; simp_all; done) | contradiction
-
-/-- The `VaShape` premise of `Red.vaArgReg` and `Red.vaArgOvf` for a
-`va_arg` type with no variable length: it holds whatever the recorded
-type. -/
-macro "va_shape" : tactic =>
-  `(tactic| (intro _ t _ _ _ _; cases t <;> (try (rename_i q; cases q)) <;> trivial))
 
 /-- **`va_arg(ap, int)` reads the first argument, 5, from the register
 save area, and advances `gp_offset` by 8.** -/
@@ -1141,8 +1133,6 @@ theorem notEnv_of {M : Mem} {b : BlockId} (h : (M.blocks b).map (·.owner) = som
   rw [hb] at h
   exact ho (Option.some.inj h)
 
-macro "not_env" : term => `(⟨notEnv_of (by decide), notEnv_of (by decide)⟩)
-
 /-- In a block whose address, if any, is a multiple of 16, `vaOvfOff`
 rounds the offset. -/
 theorem vaOvfOff_al {blo : Block} {w o : Nat} (h : ∀ a, blo.addr = some a → 16 ∣ a) :
@@ -1239,15 +1229,10 @@ theorem apAt_inv {gp o : Nat} {m : Mem} (hl : bytesAt (apAt gp o m) 0 0 4 = (byt
     b = 0 ∧ off = 0 ∧ m₁ = apAt gp o m ∧ g = gp ∧ ovf = .blk 2 o ∧ reg = .blk 1 0 :=
   get_inv hl hg ho hr h
 
-/-- The overflow area (2) of these memories is at 512, aligned to 16. -/
-macro "ovf_al" : term =>
-  `(fun _ hb _ ha => by injection hb with hb; subst hb; injection ha with ha; subst ha; decide)
-
-macro "ap_inv" : term =>
-  `(fun h => apAt_inv (by decide) (by decide) (by decide) (by decide) h)
-
-/-- **`va_arg` with an incompatible type is undefined** (C11 7.16.1.1p2):
-`va_arg(ap, long)` of the `int` 5 has no step. -/
+/-- **`va_arg` of an `int` as a `long` is undefined** (C11 7.16.1.1p2:
+the types are not compatible, and the paragraph's exceptions, a signed
+type and its corresponding unsigned type with a value both represent,
+and `void *` with a character pointer, do not apply): `va_arg(ap, long)` of the `int` 5 has no step. -/
 theorem va_arg_int_as_long_no_step (r' : RExpr) (m' : Mem) : ¬ Red X (argR longTy ap) (apAt 8 0) r' m' := by
   intro h
   obtain ⟨w, c, bq, oq, m₂, v, u, t', hw, hc, hl | hl, hs, hok⟩ := va_arg_reads_slot 8 0 (ap_inv) not_env ovf_al h
@@ -2001,9 +1986,6 @@ def XN : Ctx := ⟨L, actN⟩
 def mRow (k : ArrayLen) (g : Nat) : Mem :=
   (base.vaInstall 1 2 (match vaLayout T g 0 [⟨0, (rowPtr k).ty, .ptr sPtr⟩] with
     | some (l, _) => l | none => [])).setAt 3 0 ((bytesOfInt 8 2).map .int)
-
-/-- The bound as `VaShape` reads it. -/
-macro "actN_bound" : term => `(by decide)
 
 theorem va_arg_vla_reg_ok :
     Red XN (argR (rowPtr (.variable "n")) ap) (apAt 8 0 (mRow (.fixed 2) 8)) (.val (.ptr sPtr) [])

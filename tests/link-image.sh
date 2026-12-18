@@ -64,6 +64,9 @@ ld -static --emit-relocs --section-start=.debug_info=0x10000000 "$out/start.o" "
 ld -static "$out/min.o" -o "$out/min" || fail "ld (minimal)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data.o" -o "$out/wcall-data" \
   || fail "ld (weakCall, wfn-data.s)"
+as "$src/wfn-data-notype.s" -o "$out/wfn-data-notype.o" \
+  && ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-data-notype.o" -o "$out/wcall-data-notype" \
+  || fail "ld (weakCall, wfn-data-notype.s)"
 ld -static --emit-relocs "${base[@]}" "$out/wfn-weak.o" "$out/weakCall.o" -o "$out/wcall-weakfirst" \
   || fail "ld (wfn-weak.s before weakCall)"
 ld -static --emit-relocs "${base[@]}" "$out/weakCall.o" "$out/wfn-weak.o" -o "$out/wcall-weaklast" \
@@ -317,6 +320,37 @@ reject "compiled get-main.c with get:1, against the prototype get(void)" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
+# #558's first review: the foreign get defined in .text as an explicit
+# object (STT_OBJECT, get-obj.s) is no function, whatever its section
+# (ImageCheck.modelWith keeps an STT_OBJECT an object, RawSym.obj; C17 6.2.7p2).
+as "$src/get-obj.s" -o "$out/get-obj.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/get-main.o" "$out/get-obj.o" -o "$out/get-objc" \
+  || fail "assemble and link get-main.c with get-obj.s"
+reject "compiled get-main.c against a get defined as an object in .text" \
+  "declared foreign function get is not a function defined outside our units" \
+  "$cc" --check-image="$out/get-objc" --c-unit="$src/get-main.c" --foreign=get:0
+# Decision 50, C2c: a function declared and never used has no address in
+# the image, and the check passes (Open.declsFit (c) asks an address only
+# of the declared functions some unit uses, Open.Iface.extNames).
+"$cc" --emit-c-unit="$src/unused-decl.c" -o "$out/unused-decl.s" && as "$out/unused-decl.s" -o "$out/unused-decl.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/unused-decl.o" -o "$out/unused-decl" \
+  || fail "compile unused-decl.c through the pipeline, assemble and link"
+if ! nm "$out/unused-decl" > "$out/unused-decl.nm" 2>"$out/err"; then
+  fail "nm cannot read the compiled unused-decl image: $(head -3 "$out/err")"
+elif ! awk '$NF == "unused"' "$out/unused-decl.nm" | has .; then
+  if "$cc" --check-image="$out/unused-decl" --c-unit="$src/unused-decl.c" 2>"$out/err" \
+      && { "$out/unused-decl"; [ $? -eq 4 ]; }; then
+    pass "compiled unused-decl.c: unused has no address, the image passes (and returns 4)"
+  else fail "compiled unused-decl.c must pass and exit 4: $(head -3 "$out/err")"; fi
+else fail "unused-decl: the image has a symbol unused"; fi
+# A used function only unreachable code names has no address either; the
+# driver refuses its link (the contract rule, before C2c as after; and
+# Open.declsFit (c) asks an address of every used declared function).
+reject "lean-cc -nostdlib dead-call.c (unused only in unreachable code)" \
+  "declared foreign function unused is not a function defined outside our units" \
+  env TMPDIR="$out/stage-root" "$cc" -nostdlib "$src/dead-call.c" -o "$out/dead-call"
+if [ -e "$out/dead-call" ]; then fail "lean-cc published the rejected image dead-call"
+else pass "the rejected image dead-call is not published"; fi
 # PR 21's fourth review: a static -nostdlib link with -z relro and an
 # unrelated gcc PIC object holding a const pointer in .data.rel.ro has a
 # PT_GNU_RELRO header that nothing applies (no program interpreter): the
@@ -1031,8 +1065,12 @@ reject "a call of our weak wfn won by a foreign data object" "foreign code label
   checkw "$out/wcall-data"
 reject "a call of our weak wfn won by a foreign data object (the branch)" "our code branches to wfn" \
   checkw "$out/wcall-data"
+# With a contract, the foreign STT_OBJECT stays an object (#558's first
+# review), so it is no function defined outside our units.
 reject "a call of our weak wfn won by a foreign data object, with a contract" \
-  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data" --foreign=wfn:0
+  "declared foreign function wfn is not a function defined outside our units" checkw "$out/wcall-data" --foreign=wfn:0
+reject "a call of our weak wfn won by an untyped foreign data label, with a contract" \
+  "declared foreign function wfn: its address is not in an executable section" checkw "$out/wcall-data-notype" --foreign=wfn:0
 reject "our weak wfn losing to a weak foreign one linked first" "lost to a weak foreign one" \
   checkw "$out/wcall-weakfirst" --foreign=wfn:0
 corrupt xnum xnum && reject "e_phnum PN_XNUM, the count in section 0" "e_phnum is PN_XNUM" check "$out/xnum"
@@ -1078,7 +1116,10 @@ printf 'int counter = 5;\nint get(void) { return 7; }\n' > "$so/obj.c"
 printf '{ global: add; local: *; };\n' > "$so/hide.map"
 printf '{ global: bump; local: *; };\n' > "$so/ctr.map"
 printf 'V1 { global: add; twice; local: *; };\n' > "$so/v1.map"
-for u in lib call imp ptr ctr obj; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
+printf 'int get(void);\nint use(void) { return get() + 1; }\n' > "$so/useget.c"
+printf '{ global: use; local: *; };\n' > "$so/useget.map"
+sed 's/@object/@function/' "$src/get-obj.s" > "$so/get-fn.s" || fail "shared object: write get-fn.s"
+for u in lib call imp ptr ctr obj useget; do "$cc" --emit-c-unit="$so/$u.c" -fPIE -o "$so/$u.s" || fail "shared object: --emit-c-unit $u.c"; done
 solink() { local s=$1 o=$2; shift 2; gcc -shared -Wl,-z,now,-z,relro,--emit-relocs "$so/$s.s" "$@" -o "$so/$o.so" 2>"$so/link-err" \
   || { fail "shared object: link $o.so: $(head -3 "$so/link-err")"; return 1; }; }
 checkso() { "$cc" --check-image="$so/$1.so" --c-unit="$so/$2.c" -fPIE "${@:3}"; }
@@ -1194,6 +1235,19 @@ fi
 if solink obj objexp $B && sosyms objexp --dyn-syms "$so/objexp.dyn" \
   && premise "objexp.so: counter a global object of .dynsym" grep -qE 'OBJECT +GLOBAL +DEFAULT +[0-9]+ counter$' "$so/objexp.dyn"; then
   reject "shared object: an exported object of ours" "counter: in our pieces but not a function" checkso objexp obj
+fi
+# #558's second review: a foreign get defined as an object (get-obj.s)
+# and made local by a version script stays an object: the reader keeps
+# the localised definition with its ELF type (RawSym.obj), and the
+# contract does not make it a function (C17 6.2.7p2). The same
+# definition typed as a function passes.
+if solink useget getobjhide $B "$src/get-obj.s" -Wl,--version-script="$so/useget.map" \
+  && solink useget getfnhide $B "$so/get-fn.s" -Wl,--version-script="$so/useget.map" \
+  && premise "getobjhide.so: get a local object of .symtab in .text" test "$(sokind getobjhide get .symtab)" = "LOCAL OBJECT .text" \
+  && premise "getfnhide.so: get a local function of .symtab in .text" test "$(sokind getfnhide get .symtab)" = "LOCAL FUNC .text"; then
+  acceptso "a foreign function made local by a version script" getfnhide useget --foreign=get:0
+  reject "shared object: a foreign get defined as an object and made local" \
+    "declared foreign function get is not a function defined outside our units" checkso getobjhide useget --foreign=get:0
 fi
 if solink lib defsym $B '-Wl,--defsym,extra=ADDR(.fini)' && sosyms defsym --dyn-syms "$so/defsym.dyn" \
   && premise "defsym.so: extra a section-backed global of .dynsym" grep -qE 'NOTYPE +GLOBAL +DEFAULT +[0-9]+ extra$' "$so/defsym.dyn" \
@@ -1395,18 +1449,23 @@ if [ -e "$so/plain.so" ]; then
   # `segs SO` writes `readelf -lW` of SO.so to SO.seg, or fails.
   segs() { readelf -lW "$so/$1.so" > "$so/$1.seg" 2>"$so/readelf-err" || { fail "shared object: readelf -l $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
   # Every R_X86_64_JUMP_SLOT on the PT_GNU_RELRO pages: -z norelro leaves
-  # the CRT's __cxa_finalize slot writable (a recorded restriction).
-  if solink lib norelro $B -Wl,-z,norelro && relocs norelro \
-    && premise "norelro.so: a JUMP_SLOT" grep -qE 'R_X86_64_JUMP_SLOT' "$so/norelro.rel" \
+  # a JUMP_SLOT writable (a recorded restriction). The slot is a foreign
+  # object's call through the PLT alone (jmp abort@PLT, no GOT reference):
+  # the CRT's __cxa_finalize call also has a GOT entry, through which
+  # binutils 2.42's ld (the CI image's) routes it, leaving no JUMP_SLOT,
+  # where 2.41's (the pin's) keeps one (#658).
+  printf '\t.text\n\t.globl vcc_fx_plt\n\t.type vcc_fx_plt, @function\nvcc_fx_plt:\n\tjmp abort@PLT\n\t.section .note.GNU-stack,"",@progbits\n' > "$so/fx-plt.s"
+  if solink lib norelro $B -Wl,-z,norelro "$so/fx-plt.s" && relocs norelro \
+    && premise "norelro.so: a JUMP_SLOT for abort" grep -qE 'R_X86_64_JUMP_SLOT +0+ abort(@|[[:space:]]|$)' "$so/norelro.rel" \
     && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
-    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
+    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "(of abort) is not wholly on the pages the shared object's PT_GNU_RELRO range protects" \
       checkso norelro lib
     # The loader's view alone (`--loader-only`) refuses the slot and the
     # writable metadata too.
     if "$cc" --check-image="$so/norelro.so" --loader-only 2>"$so/err" >/dev/null; then
       fail "shared object: --loader-only on norelro.so: accepted"
     else
-      for want in "is not wholly on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
+      for want in "(of abort) is not wholly on the pages the shared object's PT_GNU_RELRO range protects" "the dynamic loader's metadata .dynamic at"; do
         if grep -qF -- "$want" "$so/err"; then pass "shared object: --loader-only on norelro.so: rejected ($want)"
         else fail "shared object: --loader-only on norelro.so: missing \"$want\": $(head -3 "$so/err")"; fi
       done
@@ -1965,7 +2024,9 @@ done
 if readelf -S -W "$gc/np-er" | has -E '\] \.rela\.text +RELA '; then pass "--gc-sections (np-er): .rela.text kept"
 else fail "--gc-sections (np-er): no .rela.text"; fi
 # Two copies of one object, both discarded: a line for each; a discarded
-# unit's call of a foreign function needs no contract of the kept link.
+# unit's call of a foreign function needs no contract of the kept link,
+# and the label it mentions, which the link collects, needs no address
+# (Open.declsFit (e) is over the pieces the link placed; decision 50, C2c).
 for c in "twice|gc-static gc-static" "agg3|gc-static gc-static" "ucall|gc-ucall"; do
   IFS='|' read -r k lst <<< "$c"
   if "$cc" --check-image="$gc/$k" > "$gc/$k.out" 2>"$out/err" && listed "$gc/$k.out" "$gc/$k" "" $lst; then
