@@ -3,12 +3,17 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.MemRep
+import VerifiedCCSpec.C.MInv
 
 /-!
 # Memory invariants of the C semantics
 
 Shared C-step helper lemmas (lanes A2 and A3): a memory invariant of
-`C.Mem` that every operation of the C semantics keeps (`MInv`: blocks are
+`C.Mem` that the operations of the C semantics keep, from states meeting
+the semantics' state invariants (`freeAll_pres` needs `LiveDistinct`)
+(`MInv`, stated
+in `VerifiedCCSpec/C/MInv.lean`: blocks are
 below `next`, live blocks have not died, and some placement is
 consistent). The sharing closure need not exist: a block it reaches may
 have no address left below the bound (`Step.retOutShareUB`, issue #309).
@@ -79,14 +84,8 @@ theorem commitAdd_next (m : Mem) (p : Ptr) (k : Int) : (m.commitAdd p k).next = 
 
 /-! ### The invariant -/
 
-/-- A well-formed memory: every block is below `next`, live blocks have
-not died, and some placement is consistent. -/
-structure MInv (m : Mem) : Prop where
-  bounded : ∀ b, m.next ≤ b → m.blocks b = none
-  died : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.died = none
-  consistent : ∃ pl, Consistent m pl
-
-theorem MInv.lt_next {m : Mem} (hw : MInv m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
+/-- `MInv` (`VerifiedCCSpec/C/MInv.lean`): blocks are below `next`. -/
+theorem _root_.VerifiedCC.C.MInv.lt_next {m : Mem} (hw : MInv m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) :
     b < m.next :=
   Nat.lt_of_not_le fun h => by rw [hw.bounded b h] at hb; cases hb
 
@@ -290,6 +289,11 @@ theorem commit_pres (m : Mem) (p : Ptr) (s : Bool) : Pres m (m.commit p s) := by
   unfold Mem.commit; split
   · split <;> rfl
   · rfl
+
+theorem zeroPick_pres {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : Pres m m' := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact Pres.refl _
+  · exact commit_pres _ _ _
 
 theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) := by
   unfold Mem.commitAdd

@@ -298,17 +298,40 @@ side.
 `StartupEstablishes` and every admitted entry's preservation of the
 common `Inv` (top-level and nested entries alike). It also needs #236's
 yield condition on `CImplementsFrom`: each proof establishes `Inv` at
-every external call and every memory-touching assembly block it makes
-(#236, *the first exit*). This holds whether or not a callback is
-admissible at once, so a callback that the contract admits only later
-in the same foreign turn also starts from `Inv`, even while an outer
-call has it broken. And it needs either a
+every external call and every assembly block it makes that may read
+and write memory other than its operands' (`asmMemory`: a `"memory"`
+clobber, or a basic `asm` with a non-empty template, whether or not the
+code accesses memory; #236, *the first exit*). This holds whether or not a callback is
+admissible at once. It alone does not make a callback that the
+contract admits only later, while the same foreign operation is pending, start from `Inv`
+(the environment's steps in between may break it, and an earlier
+callback during the same pending operation may return in between); with the next
+premise, which covers the environment's steps, and the earlier
+callback's return guarantee (`KeepsInv`), such a callback also starts
+from `Inv` in every outcome of its own operations, even while an outer invocation is suspended (an invocation may
+break `Inv` during its own computation, but restores it at each yield).
+And it needs either a
 proof that `Inv` is determined by a private-state projection that
 environment transitions leave unchanged (an unescaped address alone is
 not enough: a permitted `EnvOp.alloc` can rule out a placement of an
 unrevealed static without touching its block) or a proof that every
 environment transition between entries preserves or re-establishes
-`Inv`, it derives the call-safety premise and the image guarantee.
+`Inv`. Either way, the proof must establish `Inv` in every `EnvOps`
+outcome of each entry's operations, before decoding and binding (a whole
+`Step` preserving it is not enough: an allocation can take `next` from
+1 to 2 and the binding from 2 to 3, so `next ≠ 2` holds at both ends but
+not after the operations). With these, it supplies `CImplementsFrom`'s `Inv` premise (the handoff
+must establish its `SymAddr` premise for the attempt separately: in
+`fuMem` a read puts `p` at 64 in one outcome and at 320 in another, so
+even `Inv := True` gives no `SymAddr` at 64), and so derives the
+call-safety premise and the image guarantee,
+except where a permitted environment response takes the placement
+fallback (`Step.envPlaceUB`, which `CallInTotal.safe` excuses and
+`Sem.Safe` does not): `SafeAt` needs a further premise, for #240, that
+no reachable source response from a matching start takes it, at an
+entry, between invocations, or during one (an `envStep` of an external
+call the invocation made) (an invariant can hold throughout while a permitted read
+cannot place an unrevealed block, `mFr_read_fails`).
 A function whose safety depends on a private divisor set by an earlier
 call keeps its proof at the image. With only #36's snapshot part, there
 is no separate top-level environment turn: with no pending call,
@@ -375,11 +398,12 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   primary file (`Pinned.Record.main`) enters as a user file with no
   search lookup, so it is seeded as a user occurrence and that role
   propagates through the identity mapping (a primary file also
-  included through a system entry has conflicting roles). The record
-  stores only the primary file's read, not its canonical identity, so a
-  definition whose role depends on that identity (a primary file that
-  is a symbolic link to a file also found through a system root) is
-  kept. So is a
+  included through a system entry has conflicting roles). A pinned run
+  records the primary file's canonical identity too (it asks for it,
+  `realKey`), so a primary file that is a symbolic link to a file also
+  found through a system root shares that file's identity, which is
+  vetoed and its definitions kept; equal bytes stand in only for a
+  record that lacks either identity. Kept too is a
   file whose role the record cannot recover: a quoted include found
   beside its includer inherits the includer's role, which the recorded
   query (directory and found path) does not keep, so a file reached
@@ -391,14 +415,31 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   as provenance (it is not part of the proof identity, section 6). A
   location's path is the lookup path, which can differ from the file's
   canonical identity (a system include `<./h.h>` gives `sys/./h.h`
-  where the identity is `sys/h.h`), so the classification maps each
-  location through the record's lookup-to-identity observations, not
-  by comparing the path with identities directly. The classification is then a function of the
+  where the identity is `sys/h.h`), so the classification decides
+  which recorded lookup paths are system, using the record's
+  lookup-to-identity observations for its vetoes (a lookup path of an
+  inclusion is system only if every other path of its identity that an
+  inclusion directive found, or that is the primary file, is, a resource
+  or existence query's path, `__has_include("../sys/h.h")` say, being no
+  evidence, and its identity
+  is not the primary file's, nor, where the record lacks either
+  identity, its bytes the primary file's), and a location is system only if its path is one of
+  those lookup paths, spelled exactly: a `#line` location named
+  `sys/h.h` is user when only `<./h.h>` was found, though `sys/./h.h`
+  resolves to `sys/h.h`. The classification is then a function of the
   frozen literal and that manifest, so it replays exactly. Its
-  limitation is `#line`: a user file can give a definition a system
-  header's presumed name, and it is then classified as system: pruned if
-  unused (it is then in neither the proved units nor the image, so a
-  caller that expects it fails to link). That is the classification's
+  limitation is `#line`: a user file can give a definition a presumed
+  name spelled exactly as a recorded system lookup path (`#line 10
+  "sys/h.h"` where a system lookup found `sys/h.h`), and it is then
+  classified as system: pruned if
+  eligible for `Slice.prune` and unreachable from a kept definition,
+  that is, removed from the proved unit and from the emitted object (an
+  unused `static` helper, say, which the reference scan finds no use of
+  in its unit, and which, of internal linkage, no other unit could have
+  resolved, C17 6.2.2p2-3; a representative entry with external
+  linkage, or one with a retained symbol attribute, stays, though a
+  name it shares with a pruned representative goes with that entry:
+  docs/LVCC-COMPILE.md, *The classification*, on shared names). That is the classification's
   only effect: it selects `Slice.prune`'s removals (see
   `Frontend.Slice.prune` for its candidates), and grants no other
   system-header leniency: frontend leniency is applied before the
@@ -446,12 +487,20 @@ semantic profile and the PIE level, whose code model
 `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
-#466). So the frozen API and its replay accept what the driver accepts,
-with the same meaning (default visibility; the section flags, the
+#466). So the frozen API and its replay accept, of these settings,
+what the driver accepts, with the same meaning (default visibility,
+which the source driver checks as the effective value, the last
+`-fvisibility=`, and the frozen command line as its one accepted
+spelling, `-fvisibility=default`, refusing any other even when a later
+one restores the default; the section flags, the
 optimisation levels and the PIE levels as the driver takes them, the
-section flags as provenance). They refuse other settings until
-visibility (#245) gives them a meaning, and until the per-symbol split
-(#244) gives the section flags one.
+section flags as provenance). They refuse other visibilities until
+visibility (#245) gives them a meaning, and treat the section flags as
+provenance until the per-symbol split (#244) gives them one. Apart from
+these, `--compile-frozen` takes only the flags docs/DRIVER.md, *Frozen
+units*, lists, and so refuses some the source driver accepts
+(`-fomit-frame-pointer`, and `-fpic` and `-fPIC`: a frozen unit is
+compiled at PIC level 0), which neither issue changes.
 
 **The unit record.** One format serves both producers. This note
 describes the reviewed baseline, version 1. PRs 5–6 use the shared
@@ -634,10 +683,11 @@ so a consumer's proof is about the compared program only if its
 `Ast.Program` encodes to the certificate's text. Replay's check that
 `encode (decode doc) = doc` gives canonicality only. Linking the
 document to the proof's program also needs `decode (encode p) = p`,
-and that is false for the pinned codec: it writes an enum's compatible
-integer kind by name, so a `.bits` width is lost (`wEnumInfo`), and two
-programs that differ there, which `C.Linked.WF` can tell apart, share
-one document. So it is not trusted. It is checked instead, by a
+and that was false for an earlier pin, which wrote an enum's compatible
+integer kind by name, so that a `.bits` width was lost (`wEnumInfo`)
+and two programs that differ there, which `C.Linked.WF` can tell apart,
+shared one document; the current pin keeps the width
+(lean-c-frontend#276), but the codec is still not trusted for it. It is checked instead, by a
 structural comparison with `Ast.Program`'s derived `BEq` (the pinned
 `Program` derives no `DecidableEq`). That comparison runs in the
 executed, trusted checker unless a `LawfulBEq` proof is supplied, and
@@ -782,7 +832,8 @@ the soundness boundary or the trusted base, and are not paraphrased:
 each line links the round and names its finding numbers.
 
 **Design items.**
-- PR 5: the encoding of the intake inputs, the record format's versioning, and the `vcc-ast-record` fields shared with #290's CLI producer (one version for both).
+- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
+- Moved from PR 5 to PR 6: section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name.
 - PR 6: the certificate format the consumer's reader supplies.
 - PR 4: the proof that `srcOf` does not depend on unit tags, or the checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract.

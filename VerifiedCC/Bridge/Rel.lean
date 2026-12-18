@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.Basic
+import VerifiedCC.C.MemRep
 
 /-!
 # The memory bridge: relating block memory to flat memory
@@ -236,6 +237,12 @@ theorem MemInv.congr {ta : TA} {m m' : Mem} {f : FMem} (hI : MemInv ta m f)
 
 theorem MemInv.commit {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (p : Ptr) (c : Bool) :
     MemInv ta (m.commit p c) f := hI.congr (by simp) (by simp) (by simp) (by simp)
+
+theorem MemInv.zeroPick {ta : TA} {m m' : Mem} {f : FMem} (hI : MemInv ta m f) {ok p b}
+    (h : Mem.ZeroPick m ok p b m') : MemInv ta m' f := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact hI
+  · exact hI.commit q c
 
 theorem MemInv.commitAdd {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (p : Ptr) (k : Int) :
     MemInv ta (m.commitAdd p k) f := hI.congr (by simp) (by simp) (by simp) (by simp)
