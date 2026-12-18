@@ -833,7 +833,7 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   conservative; subobject provenance (ledger decision 52) widens it.
 * `Slice.checkCompCast` (issue #418; decision 72): a conversion to a
   pointer to a structure or union, or to an array (of arrays) of them,
-  from a pointer other than `void *` is refused (`slice.conv`) when the
+  from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) is refused (`slice.conv`) when the
   structure's or union's alignment, from the unit's composite table, is
   stricter than the source pointee's (`objAlign` and its `Quals.align`):
   `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
@@ -848,12 +848,15 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   the refusal is conservative (issue #361); the case of a misaligned
   original is discussed with the scalar check above. Going through `void *` removes this refusal (as a bridge for a
   type-changing cast it is sound only for an address known to be suitably
-  aligned; a genuine round trip of a pointer to the type through `void *`
-  compares equal to it, 6.3.2.3p1), though the conversion
+  aligned: C17 6.3.2.3p7 makes a misaligned result undefined whatever
+  its history, a genuine round trip of a misaligned pointer to the type
+  included, where the model gives the equal pointer of 6.3.2.3p1 and is
+  more defined, C-SEMANTICS `c17-4`), though the conversion
   must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
   `int x` is refused there). An incomplete destination counts as alignment 1
-  (its natural alignment in `C.ptrAlign`: it passes this check, and the conversion is
-  admitted if `checkBackCast` admits it too), an incomplete source pointee as 1
+  (its natural alignment in `C.ptrAlign`: it passes this check, and
+  `checkBackCast` judges it too, subject to the remaining intake gates:
+  a `volatile struct O *` destination is `slice.type`), an incomplete source pointee as 1
   (conservative: refused when the destination's alignment exceeds 1;
   `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
   in); `(struct base *)dp` for a `struct derived *dp`

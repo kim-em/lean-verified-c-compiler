@@ -68,6 +68,19 @@ def reasons (src : String) : List String :=
     | .error (.internal ..) => ["internal"]
     | .ok _ => if Typed.check p then [] else ["untyped"]
 
+/-- The parenthesised detail of each `Slice.checkCompCast` refusal of
+`src` (the two alignments and the tags), in order. -/
+def alignDetails (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) =>
+      (rs.toList.filterMap fun r =>
+        match r.message.splitOn "of a stricter alignment (" with
+        | [_, rest] => (rest.splitOn "), is outside").head?
+        | _ => none)
+    | _ => []
+
 /-- The lowered body of `f`, printed, or why there is none (the source
 does not parse, elaborate or lower, or has no function `f`). -/
 def bodyOps (src : String) (f : String) : Except String String :=
@@ -354,13 +367,19 @@ theorem voidptr_outside : True := by
   -- `Slice.checkCompCast`, which judges only the types (convert through
   -- `void *`).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(void) { return (struct s *)(char *)(void *)0; }") ["slice.conv/align"]
-  -- `Slice.checkCompCast`: a conversion to a structure or union pointer
-  -- from a pointer other than `void *` is refused exactly when the
-  -- destination's alignment (from the unit's composite table) is stricter
-  -- than the source pointee's; an incomplete destination counts as
-  -- alignment 1 (as in `C.ptrAlign`), an incomplete source pointee as 1.
+  -- `Slice.checkCompCast`: a conversion to a pointer to a structure or
+  -- union, or to an array (of arrays) of them, from a pointer to an object
+  -- type other than (possibly qualified) `void` is refused exactly when
+  -- the destination's alignment (from the unit's composite table) is
+  -- stricter than the source pointee's; an incomplete destination counts
+  -- as alignment 1 (as in `C.ptrAlign`), an incomplete source pointee as
+  -- 1. A function pointer is refused by other checks, not this one.
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(char *c) { return (struct s *)c; }") ["slice.conv/align"]
   run_tac expectEq (reasons "struct lo { char c; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["slice.conv/align"]
+  -- The message gives the alignments, source first, and the tags.
+  run_tac expectEq (alignDetails "struct lo { char c; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["1 below 4; struct lo to struct hi"]
+  run_tac expectEq (alignDetails "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["1 below 4; struct lo to struct hi"]
+  run_tac expectEq (alignDetails "struct __attribute__((aligned(16))) s { int a; }; struct s *f(long *p) { return (struct s *)p; }") ["8 below 16; to struct s"]
   run_tac expectEq (reasons "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["slice.conv/align"]
   run_tac expectEq (rejections "struct s { int a, b; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") ["slice.type", "slice.type", "slice.conv/align"]
@@ -376,7 +395,10 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "struct t; struct t *f(char *c) { return (struct t *)c; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void *v) { return (struct s *)v; }") []
   -- The unit's table is the whole unit's: a tag completed after the cast
-  -- counts as complete (C17 6.7.2.3p4), as destination and as source.
+  -- counts as complete, as destination and as source. In C17 the type is
+  -- incomplete before the closing brace (6.7.2.3p4), and the two
+  -- declarations name the same type (6.7.2.3p4, p7); taking the
+  -- completed entry at the cast is the model's whole-unit lookup.
   run_tac expectEq (reasons "struct S; struct S *f(char *c) { return (struct S *)c; } struct S { int x; };") ["slice.conv/align"]
   run_tac expectEq (reasons "union U; union U *f(char *c) { return (union U *)c; } union U { int x; };") ["slice.conv/align"]
   run_tac expectEq (rejections "struct L; struct S { int x; }; struct S *f(struct L *p) { return (struct S *)p; } struct L { int y; };") []

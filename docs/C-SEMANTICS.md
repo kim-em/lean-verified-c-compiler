@@ -1281,9 +1281,11 @@ block, which `Mem.IntToPtr` resolves to it, so that only the missing
 aggregate-alignment check is at issue; a conversion by the checked
 branch of `Conv.ptrToPtr` that yields a misaligned one is p7's case,
 checked above (6.3.2.3p7); a conversion from `void *` is not checked
-(*Alignment*, `c17-4`: for a genuine round trip, a pointer of the type
-converted to `void *` and back, 6.3.2.3p1 gives the equal pointer as C17
-does; for any other value the model is more defined at the conversion);
+(*Alignment*, `c17-4`: a suitably aligned result is defined in C17 too,
+6.3.2.3p7, whatever the value's history; a misaligned one, a genuine
+round trip of a misaligned pointer to the type included, is undefined
+in C17 by 6.3.2.3p7, and the model, which gives the equal pointer of
+6.3.2.3p1, is more defined there);
 for every route, `Red.member` checks the designator and its extent, not
 the structure's alignment, and only a later access through the member
 checks the member's alignment (`&p->x` makes none), so the missing
@@ -1295,8 +1297,9 @@ table is incomplete: the unit never completes the tag, C17 6.7.2.3p4; a
 tag completed later in the same unit has a complete entry, as the table
 is the whole unit's) has natural alignment 1 (the unit has no layout of
 the type, C17 6.2.5p1), so `ptrAlign` asks only the alignment the
-frontend keeps on the pointee type (`Quals.align`: a GNU `typedef struct
-O A __attribute__((aligned(16)));` still asks 16), and for a plain
+frontend keeps on the pointee type (`Quals.align`, at least 16 when it
+is 16: an AST case only, as the pinned frontend refuses an `aligned`
+typedef of an incomplete type, `unsupported.attribute`), and for a plain
 `struct opaque *` nothing: `(struct opaque *)((char *)&x + 1)`
 converts here (SemTestsConvAlign `incomplete_conv_ok`). C17 6.3.2.3p7
 judges the conversion by the referenced type's alignment, which the
@@ -11753,8 +11756,8 @@ checked for compatibility (*Type compatibility*).
   alignment falls back to 1 where neither gives one (an incomplete
   structure or union, an `_Atomic` of one, a GNU incomplete `enum E;`:
   *Alignment*). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks only its kept `Quals.align`, its natural alignment being 1 (*Structures and unions*, *Incomplete pointees*). The
-  intake refuses a conversion to a structure or union pointer from a
-  pointer other than `void *` whose pointee type is less aligned
+  intake refuses a conversion to a structure or union pointer (or to an
+  array of them) from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose pointee type is less aligned
   (`Slice.checkCompCast` compares the destination's `compAlign`, from the
   table, with the source's `srcAlign`, from its own layout; `checkBackCast`
   applies independently; `(struct S *)(char *)sp`,
@@ -12486,8 +12489,9 @@ checked for compatibility (*Type compatibility*).
   (`long double`), or a structure, union or enumeration from the unit's
   tables, as for a pointer to one of fixed size (*Structures and
   unions*, *Alignment checks*; SemTestsConvAlign `vla_struct_conv_ub`,
-  `vla_union_conv_ub`, `vla_enum_conv_ub`: `(struct S (*)[n])((char
-  *)&a + 1)` is undefined at the conversion, as C17 6.3.2.3p7 makes it).
+  `vla_union_conv_ub`, `vla_enum_conv_ub`: for a `struct S { int x; }
+  a[2]` and an `n > 0`, 6.7.6.2p5, `(struct S (*)[n])((char *)&a + 1)` is
+  undefined at the conversion, as C17 6.3.2.3p7 makes it).
   A conversion from `void *` is never checked (the value may be a pointer
   of the destination type converted to `void *`, 6.3.2.3p1; an access
   through the result is still checked). An `aligned` attribute on a typedef (a
@@ -12501,7 +12505,7 @@ checked for compatibility (*Type compatibility*).
   (`typedef int A __attribute__((aligned(16)));`: the checked `(A *)p` for
   a `char *p` asks 16, so neither 4 nor 8 does; from a `void *p` it asks
   nothing; issue #418, SemTestsConvAlign
-  `aligned_typedef_conv_ub`).
+  `aligned_typedef_conv_ub`, `aligned_typedef_void_ok`).
   Packed and under-aligned members are refused (*Intake refusals for
   VLAs*). A VLA designator's decay asks its
   exact size from the saved bounds (`decayExtent`, `vlaExact`;
@@ -12689,8 +12693,9 @@ divergence, and contracts and observable I/O.
 `VerifiedCC/C/SemTestsConvAlign.lean` covers the alignment a checked
 pointer conversion asks (issue #418; *Issue #418* in
 `docs/design/MUTATIONS.md`): structures (one GNU-aligned), unions,
-arrays of structures at fixed, unknown and run-time lengths, enumerated
-types of two compatible types, an atomic structure and `_Complex long
+arrays of structures at fixed, unknown and run-time lengths, two
+enumerations with different compatible integer types (6.7.2.2p4), an
+`unsigned int` one and an `unsigned long` one, an atomic structure and `_Complex long
 double`, the GNU alignment of a typedef and of an array row, VLAs of
 structures, unions and enumerated types, an incomplete structure, a
 `char *` holding address 0, the exemptions of a conversion from `void *`
@@ -12698,7 +12703,9 @@ and of one adding `const` (the identity cast and the implicit
 qualifier-only conversion are covered by SemTestsSmallGaps and
 SemTestsQualCmp; here only a cast removing `const` is checked and the
 implicit one is not), a pointer into an object, and the redex rule's use
-of the acting unit's table.
+of the acting unit's table (at run time and in a static initialiser's
+`staticCtx`; an incomplete tag judged by its own unit's table when
+another unit completes it; an aligned revealed cast not undefined).
 `VerifiedCC/C/SemTestsCompoundCall.lean` covers compound assignment
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external

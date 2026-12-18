@@ -3862,7 +3862,7 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
-| `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a pointer conversion and at an array decay | C/SemTestsMultidim `cast_mat_ptr_align` | |
+| `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
 
@@ -5949,8 +5949,8 @@ from its composite table, an enumerated type's from its compatible type
 the natural alignment falls back to 1 where neither gives one (an
 incomplete structure, union or GNU enumerated type, an `_Atomic` of one).
 `Slice.checkCompCast` refuses a conversion to a pointer to a structure or
-union, or to an array (of arrays) of them, from a pointer other than
-`void *` whose pointee type is less aligned (PR #441).
+union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
+pointee type is less aligned (PR #441).
 
 The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
 hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules

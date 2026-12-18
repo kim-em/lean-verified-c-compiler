@@ -23,12 +23,15 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   (`struct_arr_conv_ub`), an enumerated type (`enum_conv_ok`,
   `enum_conv_ub`);
 * an `aligned(16)` typedef of `int` (#418): `aligned_typedef_conv_ub`
-  at address 4, `aligned_typedef_conv_ok` at 16;
+  at address 4, `aligned_typedef_conv_ok` at 16, and from `void *`
+  unchecked, `aligned_typedef_void_ok`;
 * variable length arrays of structures, unions and enumerated types
   (#157 round 12): `vla_struct_conv_ub`, `vla_union_conv_ub`,
   `vla_enum_conv_ub`;
 * a structure incomplete in its unit asks nothing (more defined than
-  C17; docs/C-SEMANTICS.md, *Alignment*): `incomplete_conv_ok`;
+  C17; docs/C-SEMANTICS.md, *Alignment*): `incomplete_conv_ok`, and in
+  a unit linked with one completing the tag, by its own table
+  (`incomplete_linked_conv`);
 * a structure whose size is not its alignment (`struct_size_conv_ok`), a
   null pointer (`null_conv_ok`), arrays of rows (`struct_rows_conv_ub`,
   `aligned_rows_conv`), an enumerated type of another compatible type
@@ -44,7 +47,11 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   (`qual_cast_no_step`), the implicit conversion of a comparison is not
   (`qual_implicit_step`);
 * a revealed address decides, not the block's declared alignment
-  (`red_revealed_conv_step`, `red_revealed_conv_no_step`);
+  (`red_revealed_conv_step`, `red_revealed_conv_no_step`), and the
+  aligned cast is not undefined, also after more revelations
+  (`red_revealed_conv_defined`);
+* a static initialiser's redex, in `staticCtx`, asks its unit's table
+  (`static_struct_conv`);
 * positives that pin no more than the alignment: `struct_arr_conv_ok`,
   `vla_conv_ok`; a GNU-aligned structure (`aligned_struct_conv`).
 -/
@@ -229,6 +236,13 @@ theorem aligned_typedef_conv_ub (m' : Mem) (v : Val) : ¬ CharTo a16QT 4 m' v �
 theorem aligned_typedef_conv_ok : CharTo a16QT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 
+/-- From `void *` the `aligned(16)` typedef's alignment is not checked
+either (`fromVoidPtr` comes first): `(A *)v` at address 4 converts. -/
+theorem aligned_typedef_void_ok :
+    Conv T unitCA Mem.empty.bumpAmb .pointerToPointer (.pointer (.mk .void {} none)) (.pointer a16QT)
+      (.ptr (.addr 4)) Mem.empty.bumpAmb (.ptr (.addr 4)) :=
+  .ptrToPtr rfl (.inl rfl)
+
 /-! ### Variable length arrays of structures, unions and enumerated types -/
 
 theorem vla_struct_conv_ub (m' : Mem) (v : Val) : ¬ CharTo (vla sQT) 2 m' v := by no_conv
@@ -339,6 +353,42 @@ theorem red_revealed_conv_step :
     simp only [Mem.locOf, h]
     decide))))
 
+/-- Revealing more addresses keeps block 0 of `revMem a` at `a`. -/
+theorem revMem_keep {a : Nat} {m₁ : Mem} (h : Mem.RevealMore (revMem a) m₁) :
+    m₁.blocks 0 = some (blk0 8 1 (.object true) .unit (some a) true) := by
+  suffices ∀ {m m₁ : Mem}, Mem.RevealMore m m₁ → ∀ {b blk}, m.blocks b = some blk → blk.addr.isSome = true →
+      m₁.blocks b = some blk from this h rfl rfl
+  intro m m₁ h
+  induction h with
+  | refl => exact fun hb _ => hb
+  | step hr _ ih =>
+    intro b blk hb ha
+    apply ih _ ha
+    cases hr with
+    | known => exact hb
+    | fresh hb' _ hn _ =>
+      simp only [Mem.update]
+      split
+      · subst_vars; rw [hb] at hb'; cases hb'; simp [hn] at ha
+      · exact hb
+
+/-- At 4096 the aligned cast is not undefined either: it steps, and it
+steps in every memory that reveals more addresses (`RedUB.placed`), as
+block 0 stays at 4096. -/
+theorem red_revealed_conv_defined : ¬ RedWrong ctxCA (castB 0) (revMem 4096) := by
+  have hstep : ∀ m₁, Mem.RevealMore (revMem 4096) m₁ → ∃ r' m', Red ctxCA (castB 0) m₁ r' m' := fun m₁ hm =>
+    ⟨_, _, .conv (.ptrToPtr rfl (.inr (.inr (by
+      simp only [Mem.norm]
+      intro pl hc
+      have h := (hc.1 0 _ (revMem_keep hm)).2.2.2 4096 rfl
+      simp only [Mem.locOf, h]
+      decide))))⟩
+  rintro (⟨_, hno⟩ | hub)
+  · exact hno (hstep _ .refl)
+  · cases hub with
+    | placed hm _ hno => exact hno (hstep _ hm)
+    | _ => first | contradiction | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, castB]
+
 theorem red_revealed_conv_no_step : ¬ ∃ r' m', Red ctxCA (castB 0) (revMem 4097) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
@@ -391,5 +441,40 @@ theorem qual_implicit_step : Red ctxCA (castCS false) Mem.empty.bumpAmb (.val (.
 
 theorem red_struct_conv_step : Red ctxCA (castS 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb :=
   .conv struct_conv_ok
+
+/-! ### Static initialisers and another unit's completion -/
+
+/-- A static initialiser of unit 1 is evaluated by the same rule in
+`staticCtx` (`StaticExprUB`), so it asks unit 1's table: the cast at
+address 2 is undefined there (`_Alignas(4) static unsigned char raw[8];
+static struct S *p = (struct S *)(raw + 2);`), at 4 it steps. -/
+theorem static_struct_conv :
+    RedWrong (staticCtx LCA 1) (castS 2) Mem.empty.bumpAmb ∧
+      Red (staticCtx LCA 1) (castS 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb := by
+  refine ⟨.inl ⟨⟨by simp [RExpr.done], by simp only [NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩,
+    .conv struct_conv_ok⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc => exact struct_conv_ub _ _ hc
+  | convEnumFlt _ hs => cases hs
+
+/-- A unit 0 in which entry 0 is `struct I`, incomplete, linked with
+`unitCA`, whose entry 0 is `struct S` (alignment 4, the completion): the
+cast in unit 0 asks alignment 1 and steps at address 2; in unit 1 it has
+none. Each unit is judged by its own table (C-SEMANTICS *Incomplete
+pointees*), not by a completion elsewhere. -/
+def unitInc : Program := { unitCA with composites := #[compI] }
+def LInc : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitInc, unitCA] }
+
+theorem incomplete_linked_conv :
+    Red ⟨LInc, Act.start 0 default default⟩ (castS 2) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb ∧
+      ¬ ∃ r' m', Red ⟨LInc, Act.start 1 default default⟩ (castS 2) Mem.empty.bumpAmb r' m' := by
+  refine ⟨.conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))), ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc => exact struct_conv_ub _ _ hc
+  | convEnumFlt _ hs => cases hs
 
 end VerifiedCC.C.SemTestsConvAlign

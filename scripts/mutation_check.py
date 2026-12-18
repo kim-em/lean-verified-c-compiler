@@ -9813,7 +9813,7 @@ MUTATIONS += [
          hunks=[("  | .mk (.array (.mk (.array ..) _ _) _) _ _, _ => true\n", "")],
          test=(STRUCTS_TESTS, "comp_init_rows")),
     dict(id="md-ptralign-depth",
-         what="rowAlign: an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a pointer conversion and at an array decay (arrayExtent)",
+         what="rowAlign: an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (int (*)[2][3]) and at the decay of an array whose element is one (int[2][2][3]; arrayExtent of int[2][3] asks rowAlign of int[3], unchanged)",
          file=C_VAL,
          hunks=[("  | .array (.mk t q _) _ => max q.align (rowAlign T P t)\n",
                  "  | .array (.mk (.array ..) _ _) _ => 1\n"
@@ -17148,9 +17148,10 @@ MUTATIONS += [
 # --- Conversions to pointers to structures, unions and enumerated types
 # (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
 # enumeration tables and the pointee's own alignment, and
-# `Slice.checkCompCast` refuses a conversion whose source pointee type is
-# less aligned than the destination's structure or union type (a comparison
-# of type alignments, not of the value's).
+# `Slice.checkCompCast` refuses a conversion, from a pointer to an object
+# type other than (possibly qualified) `void`, whose source pointee type is
+# less aligned than the destination's structure or union type (or array
+# element's; a comparison of type alignments, not of the value's).
 C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
 MUTATIONS += [
     dict(id="ca-rowalign-comp",
