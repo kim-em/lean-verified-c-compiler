@@ -60,7 +60,11 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   `store_heap_ok`; not `store_padding_wrong`, `store_foreign_wrong`,
   `store_heap_over_rodata_wrong`;
 * pointer subtraction is the distance from the second operand to the
-  first (`ptrDiff_dist`).
+  first (`ptrDiff_dist`);
+* the snapshot at a return to the environment (`SnapAt`) agrees with
+  the memory outside the free stack `[stackLo, sp)` and the reserved
+  bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
+  it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
 -/
 
 namespace VerifiedCC.Bridge.FlatTests
@@ -211,7 +215,7 @@ theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => 
 /-- The environment calls `f`, which stores 42 into its slot (at frame
 base `0x20000`, slot offset 12), loads it back and returns it. -/
 theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
-    [.callIn 0x1000 [] [], .retOut (some (.mk 32 42))] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [] [], .retOut (some (.mk 32 42)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl (envResp_nil _ _ _ _)
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
@@ -219,7 +223,7 @@ theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
   refine Star.silent (.instr rfl) ?_
   refine Star.silent (.instr rfl) ?_
   refine Star.silent .free ?_
-  exact Star.event (.retOut (r := some ⟨.cint, 42⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
+  exact Star.event (.retOut (r := some ⟨.cint, 42⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
 /-- A signalling `float` NaN with a payload: not the canonical NaN. -/
 def sNaN32 : BitVec 32 := 0x7FA00001
@@ -253,13 +257,13 @@ def FLK : FlatLayout where
 binds it to its parameter slot, loads it back and returns it: the same
 SSE bits come out (`ofAbi`, `bindParams`, the load, `FVal.abi`). -/
 theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1)
-    [.callIn 0x1000 [.sse 32 sNaN32] [], .retOut (some (.sse 32 sNaN32))] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [.sse 32 sNaN32] [], .retOut (some (.sse 32 sNaN32)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
     ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
   refine Star.silent (.instr rfl) ?_
-  exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _)) (.refl _)
+  exact Star.event (.retOut (r := some ⟨.flt .f32, sNaN32⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
 /-- `double e2(long, double);` -/
 def e2Sig : Sig := ⟨[.int .b64 true, .flt .f64], some (.flt .f64)⟩
@@ -300,7 +304,7 @@ the environment's `.sse 64` bits come back out unchanged (`FVal.abi`,
 `ofAbiRet`, `setDst`). -/
 theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
     [.callIn 0x1000 [] [], .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001],
-      .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042))]
+      .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042)) m]
     (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
@@ -311,7 +315,7 @@ theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC
     (by intro ds hds d hd _; simp [unitC] at hds; subst hds; simp at hd; subst hd; rfl) rfl)) ?_
   refine Star.event (.extRet ⟨m1, m1, scribble_refl _ _ _ _, .nil, scribble_refl _ _ _ _⟩ rfl rfl) ?_
   exact Star.event (.retOut (r := some ⟨.flt .f64, 0x7FF8000000000042⟩) notInternal_nil rfl rfl
-    (frameMem_refl _ _ _)) (.refl _)
+    (frameMem_refl _ _ _) (fun _ _ _ => rfl)) (.refl _)
 
 /-- The activation of `g` at frame base `0x20000`. -/
 def gAct : FAct := ⟨0, gFun, frame16, 0x20000, 0x20000, FTemps.zero, []⟩
@@ -656,12 +660,54 @@ theorem heap_records : heapAfter [] [.alloc 0x8000 16, .alloc 0x9000 8, .free 0x
   decide
 
 /-- A `return;` in `h`, which returns `int`, gives the environment any
-bits (C11 6.9.1p12; the source's `Cfg.ToAbiRet.missing`), and is not
-undefined. -/
+bits (as reaching the end of the body, C11 6.9.1p12; in C such a
+`return;` violates the constraint of 6.8.6.4p1; the source's
+`Cfg.ToAbiRet.missing`), and is not undefined. -/
 theorem ret_missing_any :
-    (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7))))
+    (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) m1))
       (.wait [] m1 0x20000 []) :=
-  FStep.retOutMissing (a := hAct) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _)
+  FStep.retOutMissing (a := hAct) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)
+
+/-- `h` called in at `0x18000` under the environment's free-stack bound
+`0x20000`. -/
+def hAct18 : FAct := { hAct with base := 0x18000 }
+
+/-- `m1` with another byte at `0x19000`: free stack under the bound,
+though above the call in's frame. -/
+def snap19 : C.Snapshot := fun x => if x = 0x19000 then some 9 else m1 x
+
+/-- `m1` with a byte at `0x8000`, below the stack and unmapped. -/
+def snap8 : C.Snapshot := fun x => if x = 0x8000 then some 1 else m1 x
+
+/-- **The snapshot is checked against the environment's free-stack
+bound** (`callerSp`), not the call in's frame: the return admits a
+disagreement at `0x19000`. -/
+theorem snapAt_19 : SnapAt FL1 [] 0x20000 m1 snap19 := by
+  intro x _ hfs
+  by_cases hx : x = 0x19000
+  · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
+  · simp [snap19, hx]
+
+theorem ret_bound_free :
+    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) snap19))
+        (.wait [] m1 0x20000 []) ∧
+      (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret (some ⟨.cint, .temp (ti 0)⟩)) [] m1)
+        (some (.retOut (some (.mk 32 0)) snap19)) (.wait [] m1 0x20000 []) :=
+  ⟨FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _) snapAt_19,
+    FStep.retOut (r := some ⟨.cint, 0⟩) notInternal_nil rfl rfl (frameMem_refl _ _ _) snapAt_19⟩
+
+/-- ... and no return admits a byte where the memory has none, outside
+the stack. -/
+theorem ret_outside_kept {v r' s} :
+    ¬ (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret v) [] m1) (some (.retOut r' snap8)) s := by
+  intro h
+  cases h with
+  | retOut _ _ _ hf hs =>
+    have := hs 0x8000 rfl (by decide)
+    rw [(hf 0x8000).2 (by decide)] at this; simp [snap8, m1] at this
+  | retOutMissing _ _ hf hs =>
+    have := hs 0x8000 rfl (by decide)
+    rw [(hf 0x8000).2 (by decide)] at this; simp [snap8, m1] at this
 
 theorem ret_missing_not_wrong : ¬ (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) none .wrong := by
   intro h
@@ -676,5 +722,36 @@ theorem flat_trap {gs : List Cfg.Unit} {FL : FlatLayout} {a : FAct} {stk : List 
     (flatLTS gs FL).step (.run a [] .trap stk m) none .trapped ∧ (flatLTS gs FL).trap .trapped ∧
       ¬ (flatLTS gs FL).final .trapped :=
   ⟨.trap, trivial, fun h => h⟩
+
+
+/-! ### The snapshot at a return (`SnapAt`, #36's snapshot part) -/
+
+/-- A disagreement exactly at `sp`, outside the reserved bytes, is no
+snapshot: the free stack is `[stackLo, sp)`. -/
+theorem snapAt_rejects_sp (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (s : C.Snapshot)
+    (hr : stackReserved stk sp = false) (hne : s sp ≠ m sp) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h sp hr (by omega))
+
+/-- Nor is one at a byte below the stack's low end (not free stack,
+though below `sp`). -/
+theorem snapAt_rejects_below_lo (FL : FlatLayout) (stk : List FFrame) (sp x : Nat) (m : FMem) (s : C.Snapshot)
+    (hx : x < FL.stackLo) (hr : stackReserved stk x = false) (hne : s x ≠ m x) : ¬ SnapAt FL stk sp m s :=
+  fun h => hne (h x hr (by omega))
+
+/-- A disagreement just below `sp`, in the free stack, is allowed. -/
+theorem snapAt_free_any (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hlo : FL.stackLo < sp) : SnapAt FL stk sp m (fun y => if y = sp - 1 then v else m y) := by
+  intro x _ hfs
+  by_cases hx : x = sp - 1
+  · exact absurd ⟨by omega, by omega⟩ hfs
+  · simp [hx]
+
+/-- So is one at a reserved byte of a suspended frame. -/
+theorem snapAt_reserved_any (FL : FlatLayout) (stk : List FFrame) (sp x₀ : Nat) (m : FMem) (v : Option (BitVec 8))
+    (hx : stackReserved stk x₀ = true) : SnapAt FL stk sp m (fun y => if y = x₀ then v else m y) := by
+  intro x hr _
+  by_cases h : x = x₀
+  · subst h; rw [hx] at hr; cases hr
+  · simp [h]
 
 end VerifiedCC.Bridge.FlatTests

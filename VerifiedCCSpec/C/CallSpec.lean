@@ -122,8 +122,8 @@ opens one, each `retOut` closes the innermost open one. `none` once a
 def invDepth : Nat → List Event → Option Nat
   | d, [] => some d
   | d, .callIn .. :: t => invDepth (d + 1) t
-  | 0, .retOut _ :: _ => none
-  | d + 1, .retOut _ :: t => invDepth d t
+  | 0, .retOut .. :: _ => none
+  | d + 1, .retOut .. :: t => invDepth d t
   | d, _ :: t => invDepth d t
 
 /-- The trace `t`, after an entry `callIn`, is still inside that
@@ -267,8 +267,8 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
     ¬ (openLTS L E).Stuck c
   /-- A return of the call meets `post`, with the memory of the waiting
   state it reaches. -/
-  ret : ∀ t r c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [.retOut r]) c →
-    invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post ⟨log, args, ops, m.envView⟩ r m'.envView (t ++ [.retOut r])
+  ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [.retOut r sn]) c →
+    invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post ⟨log, args, ops, m.envView⟩ r m'.envView (t ++ [.retOut r sn])
   /-- A process end during the call meets `ends`. -/
   halt : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t) c → InCall t → c.1 = .halted →
     spec.ends ⟨log, args, ops, m.envView⟩ t
@@ -322,7 +322,7 @@ structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List F
     (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop where
   yield : ∀ t ev c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [ev]) c → InCall t →
     Yields ev → c.1 = .wait stk' m' → Inv m'
-  ret : ∀ t r c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [.retOut r]) c →
+  ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'
 
 /-- **The units implement `spec` for `sym` in `E`, relative to the
