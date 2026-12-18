@@ -2072,17 +2072,20 @@ no empty section is (its header and name are still decoded). A nonempty one it
 leaves out of the
 section view (`RawImage.sections`), as it leaves out the read-only notes
 and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
-(`Target/Elf.lean`): its name, `SHT_NOBITS` and writable, no symbol of
-the symbol table or the dynamic symbol table in it (by section index, or
-by address but for a thread-local symbol, whose value is an offset in
-the TLS block), and its end where a `PT_GNU_RELRO` segment ends. A
+(`Target/Elf.lean`): its name, `SHT_NOBITS` and `SHF_WRITE` in its own
+header, no symbol of the symbol table or the dynamic symbol table in it
+(by an ordinary section index naming it, or by a raw `st_value` in its
+half-open range, whatever the symbol's section, absolute constants
+included, but for a thread-local symbol, whose value is an offset in the
+TLS block), and its end where a `PT_GNU_RELRO` segment ends. A
 nonempty one is first read as any section: its segment must load it and grant its flags
 (`rawSection`), it may not overlap another nonempty allocated section in
 image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
-is kept when its segment is executable, so that the image is still
-refused (by the writable-and-executable check, which `--loader-only`
-reports; the full check may refuse it first by the model's layout, where
-it is a `.text` piece).
+is kept when its segment is executable, so that an image the rest of
+the reader accepts is refused by the writable-and-executable check
+(which `--loader-only` reports; the full check may refuse it earlier,
+while building the model: by its layout, where it is a `.text` piece,
+or for a missing environment return label).
 
 Left out, it is no piece of the model: nothing of ours is placed there.
 Its bytes are still mapped writable memory until something makes the

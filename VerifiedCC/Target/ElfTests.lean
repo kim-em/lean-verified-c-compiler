@@ -91,8 +91,9 @@ section-name table, a symbol table with a local and two global symbols.
   section is left out of the section view, `.got` and `.data` stay, and
   a thread-local symbol's offset is no address in it),
   `relro_padding_kept` (it stays in the view when any one condition of
-  `Elf.File.relroPadding` fails: the name, `SHT_NOBITS`, writable, no
-  symbol of either table in it by address or section index, ending where
+  `Elf.File.relroPadding` fails: the name, `SHT_NOBITS`, `SHF_WRITE` in
+  its header, no symbol of either table in it by raw `st_value` (whatever
+  its section, absolute ones included) or by section index, ending where
   `PT_GNU_RELRO` ends; and when its segment is executable) and
   `relro_padding_read_first` (a nonempty section meeting them is still refused
   for an overlap, a missing permission, no loading segment, or a range in
@@ -2707,8 +2708,8 @@ theorem relro_padding_kept : True := by
   run_tac expectEq (rpNames (rpF { rpSec with type := 1 } (padFilesz := 0xfe0))) rpKept
   run_tac expectEq ((rpF).relroPadding { rpSec with flags := 2 }) false
   run_tac expectEq (rpNames (rpF { rpSec with flags := 2 })) rpKept
-  -- A symbol in it, by address (in `.symtab` or `.dynsym`), or by
-  -- section index (in either table).
+  -- A symbol in it, by raw `st_value` in its range (in `.symtab` or
+  -- `.dynsym`), or by section index (in either table).
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "a" 0x402100 1]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "b" 0x402020 1]))) rpKept
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "c" 0x402fff 1]))) rpKept
@@ -2719,8 +2720,9 @@ theorem relro_padding_kept : True := by
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1]) (dsyms := [rpSym 1 "c" 0x402100 1]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "c" 0x402100 1]) (dsyms := [rpSym 1 "g" 0x402000 1]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "g" 0x402000 1]) (dsyms := [rpSym 1 "g" 0x402000 1]))) (some [".got", ".data"])
-  -- An absolute symbol (`SHN_ABS`) at an address in it, in either table:
-  -- the address alone keeps it (#488's third review).
+  -- An absolute symbol (`SHN_ABS`) whose value lies in its range, in
+  -- either table, a constant such as lld's `--defsym=abi=0x402020` too:
+  -- the value alone keeps it (#488's third and eighth reviews).
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
   -- Local symbols too: a section symbol naming it, and an ordinary
@@ -2765,6 +2767,12 @@ theorem relro_padding_read_first : True := by
   -- symbol naming it (lld's `ADDR(.relro_padding)` with `--defsym`;
   -- #488's sixth review).
   run_tac expectEq (rpNames (rpF { rpSec with addr := 0x403000, size := 0 } (syms := [rpSym 1 "pad_end" 0x403000 2]))) (some [".got", ".data"])
+  -- Its name still counts: beside a nonempty `.relro_padding` the view
+  -- keeps (a symbol names it), an empty one is a second section of that
+  -- name (#488's eighth review).
+  run_tac (expectEq (rpErr (let f := rpF (syms := [rpSym 1 "e" 0x403000 2])
+    { f with sections := f.sections ++ [{ rpSec with index := f.sections.length, addr := 0x403000, size := 0 }] }))
+    (some (.duplicateSection ".relro_padding")))
   trivial
 
 /-- `toRawImage` on a modified parsed record (#488's third review):
@@ -2842,6 +2850,8 @@ theorem relro_padding_whole : True := by
     (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),
       (".data", 0x402240, 8, true, false, false)], okSyms)))
   run_tac (expectEq ((rpLld.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList))
+    (some [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], [0, 0x2e, 0x74, 0x65, 0x78, 0x74, 0, 0x2e]]))
+  run_tac (expectEq (((rpLld (tls := true)).toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList))
     (some [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], [0, 0x2e, 0x74, 0x65, 0x78, 0x74, 0, 0x2e]]))
   -- A `.tbss` at the padding's address (the overlap check leaves it
   -- out) does not stop the omission (#488's fifth review).
