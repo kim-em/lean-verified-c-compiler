@@ -861,8 +861,9 @@ are written to be read.
     (`CallInTarget`), and that it be the only definition eligible there
     (in an arbitrary memory another function's callable block may be at
     the address too); it is a premise of `CImplementsFrom`, not a
-    step's check (`Step.callIn` may start any `CallInTarget`, and its
-    entry checks and their precedence are `Step.callIn`'s and
+    step's check (`CallInTarget` selects the candidates, and
+    `Step.callIn` starts one when its entry premises hold; its entry
+    checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
   - the specification sees memory as a contract's precondition does
     (`Mem.envView`): the whole source memory but the definitions
@@ -937,8 +938,8 @@ are written to be read.
   operations, and the precondition and the admission condition
   assumed; a call that binds a parameter is admitted; another
   function's block at the address is not the symbol's; a call whose
-  `asm` block breaks an invariant before yielding does not keep it; the
-  startup checks are assumed),
+  entry to an `asm` block breaks an invariant as it yields does not
+  keep it; the startup checks are assumed),
   `VerifiedCC/C/SemTestsCallSpecCb.lean` (a call with a callback is
   totally correct: a nested callback's return is not the invocation's,
   a process end and a trap are checked with the entry and trace, and a

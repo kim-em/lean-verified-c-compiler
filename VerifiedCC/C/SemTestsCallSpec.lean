@@ -31,7 +31,8 @@ holds either way).
   cannot share it: `CallInTotal.noStuck`);
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
   an exposed private block: `KeepsInv.ret`), `y_breaks_priv` (so does
-  `int y() { asm ("nop"); }`'s block, before it yields: `KeepsInv.yield`);
+  the entry to `int y() { asm ("nop"); }`'s block, which yields:
+  `KeepsInv.yield`);
 * which events yield, checked directly: `yields_cases`;
 * the invariant is assumed after the call's operations:
   `h_flag_not_eight` (the operations make it true), and the
@@ -111,8 +112,9 @@ theorem depth_cases (stk : List Frame) (m : Mem) :
       (State.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
       (State.ret (.int 7) (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
       (State.wait stk m).depth = stk.length ∧ (State.emit [hCall] (.wait stk m)).depth = stk.length ∧
-      (State.wait stk m).IsWait ∧ ¬ (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).IsWait :=
-  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id⟩
+      (State.wait stk m).IsWait ∧ ¬ (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).IsWait ∧
+      ¬ (State.emit [hCall] (.wait stk m)).IsWait :=
+  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id, id⟩
 
 /-! ### One-function fixtures -/
 
@@ -681,6 +683,18 @@ theorem h_breaks_priv : ¬ KeepsInv LH EnvSpec.any PrivOne [] (hMem2 privBlk) []
   rw [← hb] at hs
   cases hs
 
+/-- **Dropping `KeepsInv` from `CImplementsFrom` is rejected**: with the
+invariant that memory is `hMem2 privBlk`, the call of `h` at 64 with no
+operations starts there and returns 7, but its return shares block 1,
+which the invariant does not allow afterwards (`h_breaks_priv`). -/
+theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 privBlk) hSym (retSpec seven) := by
+  intro hI
+  obtain ⟨-, hK⟩ := hI [] (hMem2 privBlk) [] 64 [] [] trivial (fun _ h => by cases h; rfl)
+    (h_symAddr_of (hMem2_target _)) trivial trivial (h_admits_any _ _ _ _)
+  have hp : PrivOne (hMem2 privBlk) := ⟨privBlk, by simp [hMem2], rfl⟩
+  exact h_breaks_priv ⟨fun t ev c stk' m' h hi hy hc => hK.yield t ev c stk' m' h hi hy hc ▸ hp,
+    fun t r c stk' m' h hi hc => hK.ret t r c stk' m' h hi hc ▸ hp⟩
+
 /-- A shared byte at 128, holding 0. -/
 def flagBlk : Block := blk0 1 1 (.object true) .unit (some 128) true
 
@@ -753,8 +767,8 @@ theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
 parameter of enumerated type is outside the ABI relation's domain
 (`DefCovered`), so a call in to it is `callInUncovered`: the
 environment's violation where its operations have an outcome or a
-violation of their own (as with no operations), and no step where one
-has neither (a read that disagrees with memory). `CallAdmits` checks no
+violation (`EnvOps` or `EnvBadOps` of the whole list, as with no
+operations), and no step where the list has neither. `CallAdmits` checks no
 binding for it. -/
 
 open SemTestsEnumAbi in

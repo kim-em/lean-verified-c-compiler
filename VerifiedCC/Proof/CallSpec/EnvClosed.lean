@@ -21,8 +21,9 @@ so that it costs a user nothing:
   basic `asm`), from a state
   satisfying `Good`. A step that makes a new waiting memory where a
   callback is admissible makes it by an
-  `ExposeClosure` (an external call, followed on its first call by
-  `bindExt`'s record of the definition, `envClosed_bindExt`; a return to
+  `ExposeClosure` (an external call, followed on every call by
+  `bindExt`'s record of the definition, which the first call to the
+  symbol fixes and later ones repeat, `envClosed_bindExt`; a return to
   the environment; an `asm` block with `asmMemory`), or by the
   environment's operations at
   a waiting state, which keep it (`envClosed_envOps`, `envClosed_asmOps`);
@@ -496,8 +497,11 @@ theorem after_event {stk : List Frame} {m : Mem} {log : List Event} {fa : Nat} {
 
 /-- **Every call re-establishes `EnvClosed`** where `KeepsInv` observes
 it (its yields and its own return), whatever the function. A running
-function may break it in between (converting a private block's address
-to an integer exposes the block, which is shared at a later boundary). -/
+function may break it in between: converting a private block's address
+to an integer exposes the block, and a later boundary's closure shares
+it if it is still live (a return frees the callee's own blocks before
+its closure, and the closure skips a block once its lifetime has
+ended). -/
 theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal)
     (ops : List EnvOp) : KeepsInv L E Mem.EnvClosed stk m log fa args ops :=
   ⟨fun t ev c stk' m' h _ hy hc => by
@@ -507,8 +511,9 @@ theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa :
     obtain ⟨_, _, hs⟩ := after_event h hc
     exact retOut_envClosed hs⟩
 
-/-- `CImplements` asks only `CallInTotal`: the baseline invariant is the
-semantics' own (`keepsInv_envClosed`). -/
+/-- A proof of `CImplements` owes only `CallInTotal`, under the same
+entry premises: this supplies `KeepsInv`, since the baseline invariant
+is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops, CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
       SymAddr L m sym fa → ContractOK E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ →

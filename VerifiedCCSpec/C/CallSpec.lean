@@ -79,11 +79,14 @@ outcome `EnvOps` permits), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
-precondition (which sees the memory before the call's operations, with
-no operations: all of it), from `Inv` (which may describe shared blocks
-as well as private ones), or from both; even a function that touches no
-memory needs the baseline `Mem.EnvClosed` (`CImplements`), since its
-return shares what the environment reaches, its result included
+precondition (which sees `Mem.envView` of the memory before the call's
+operations: all of it but the definitions external calls bound,
+`extDefs`; with no operations, `EnvOps` leaves it unchanged, and the
+call's entry then decodes the arguments and binds the parameters in
+it), from `Inv` (which may
+describe shared blocks as well as private ones), or from both; even a
+function that touches no memory, if it returns (`h` returning 7), needs
+the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the environment reaches, its result included
 (`Step.retOut`: the live blocks reachable from them, transitively, that
 are still private, in the memory the return step closes over; a result
 that is no pointer to a block, a null pointer for one, exposes
@@ -140,7 +143,8 @@ def State.IsWait : State → Prop
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations (`mem`). The memory after the
 operations is not part of it: the operations constrain it (`EnvOps`
-relates the entry memory to every permitted outcome) but do not fix it
+relates the entry memory to every permitted outcome) but need not
+determine it uniquely
 (which addresses a read reveals, which of two live shared blocks at an
 address a write changes). The entry is one per attempt, before that
 choice; the outcome the execution made is constrained by `Inv`, which
@@ -171,8 +175,9 @@ structure CallSpec where
 in the units, which is a target at `fa` (`CallInTarget`: at least one
 live, shared block of its kind is at `fa`), and it is the only
 definition `CallInTarget` makes eligible there. It is a premise of
-`CImplementsFrom`, not a step's check: `Step.callIn` may start any
-`CallInTarget`, and its entry checks (coverage, the operations, decoding,
+`CImplementsFrom`, not a step's check: `CallInTarget` selects the
+candidates, and `Step.callIn` starts one when its entry premises hold;
+its entry checks (coverage, the operations, decoding,
 the contract) and their precedence are `Step.callIn`'s and
 `EnvViolation`'s. In an arbitrary memory another function's
 callable block may be at `fa` too; then `fa` is not `sym`'s address.
@@ -184,10 +189,12 @@ def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
 
 /-- **The scalar admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
-in to one that is not is `callInUncovered`, which carries no arguments:
-the environment's violation where its operations have an outcome or a
-violation of their own, `Mem.EnvBadOps`, and no step where an operation
-has neither, such as a read that disagrees with memory), every
+in at an eligible `CallInTarget` that is not covered is
+`callInUncovered`, which carries no arguments: the environment's
+violation where its whole operation list has an outcome, `Mem.EnvOps`,
+or a violation, `Mem.EnvBadOps`, and no step where it has neither, such
+as a list whose first disagreement is a read that does not match
+memory), every
 successful decoding of the arguments after the
 operations binds the whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the

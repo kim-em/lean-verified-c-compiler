@@ -10000,8 +10000,8 @@ are about the open semantics `openLTS` in an environment `E`.
   (`State.depth`), its turns the waiting states (`State.IsWait`).
 * **`CImplementsFrom L E Inv sym spec`**: every call in at an address
   where `sym`'s one definition is the only eligible target (`SymAddr`, a
-  premise, not a step's check: `Step.callIn` may start any target, and
-  its entry checks and their precedence are its own and
+  premise, not a step's check: `CallInTarget` selects the candidates,
+  and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
   internal one (`CallerStack`), every outcome of whose call operations
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
@@ -10039,8 +10039,8 @@ are about the open semantics `openLTS` in an environment `E`.
   the idle steps keep the memory (`good_star`). So every call
   re-establishes it at the yields and the return `KeepsInv` observes
   (`keepsInv_envClosed`; a running function may break it in between),
-  and `CImplements` asks only `CallInTotal`
-  (`cImplements_of_total`). An `asm` block without `asmMemory`
+  and a proof of `CImplements` owes only `CallInTotal`, under the same
+  entry premises (`cImplements_of_total` supplies `KeepsInv`). An `asm` block without `asmMemory`
   shares nothing, so it waits in a memory that need not satisfy it, and
   no callback is admissible there.
 * **`StartupEstablishes L Inv`**: every startup memory whose static
@@ -10051,9 +10051,9 @@ are about the open semantics `openLTS` in an environment `E`.
 `_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
 what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
-`KeepsInv.ret`), a call whose `asm` block, which runs, breaks it before
-yielding (`y_breaks_priv`, a negated `KeepsInv` at that entry, by
-`KeepsInv.yield`), a trap and a process end the
+`KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
+yields (`y_breaks_priv`, a negated `KeepsInv` for the call to `y`, with
+the memory at the `asm` handoff, by `KeepsInv.yield`), a trap and a process end the
 specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
 after the call's operations, which make it true; `h_pre_false` assumes
