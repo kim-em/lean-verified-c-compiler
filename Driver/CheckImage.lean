@@ -183,8 +183,8 @@ def startFor (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (opt : Opt
 listing the independent comparison cannot run, and that is a problem.
 Without an environment return label, `envRetFor` chooses one. -/
 def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
-    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none) :
-    IO (List String) := do
+    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (protos : List (String × Nat) := []) : IO (List String) := do
   let b ← IO.FS.readBinFile path
   -- One parse for both choices (the check parses the image itself).
   let p := VerifiedCC.Target.Elf.parse b
@@ -193,7 +193,7 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
   let (lst, err) := match ← listing objdump path with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
-  return err ++ (checkFile b lst units foreign envRet start iface).map toString
+  return err ++ (checkFile b lst units foreign envRet start iface protos).map toString
 
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
@@ -262,10 +262,10 @@ no verified units there is no model to check, and nothing is done (the
 driver calls it only with units). `display` names the output in the
 diagnostic (the driver checks its staged file, `Driver.build`). -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List (String × Nat) := [])
     (envRet : Option String := none) (start : String := defaultStart) (display : String := out) : IO Unit := do
   if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface
+  let ps ← checkPath out units foreign envRet (some (some start)) (← defaultObjdump) iface protos
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
@@ -498,7 +498,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         let wf := if registryUnits then [] else
           ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
         pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
-          envRet start objdump ifc))
+          envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"

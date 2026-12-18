@@ -421,7 +421,7 @@ theorem lookup_of_mem {α β : Type} [BEq α] [LawfulBEq α] {x : α} :
 theorem fun_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {g : _root_.Label}
     (hg : g ∈ F.ext.map (·.1)) {a : Nat} (ha : Open.addrNat L g = some a) :
     ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind = .text ∧ p.base ≤ a ∧ a + 1 ≤ p.hi := by
-  obtain ⟨p, hp, h1, h2, h3, h4⟩ := declFun_placed h (List.mem_append_left _ hg) ha
+  obtain ⟨⟨p, hp, h1, h2, -, h3, h4⟩, -⟩ := declFun_placed h (List.mem_append_left _ hg) ha
   exact ⟨p, hp, h1, h2, h3, h4⟩
 
 theorem obj_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {l : _root_.Label} {n al : Nat}
