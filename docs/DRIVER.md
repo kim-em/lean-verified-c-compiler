@@ -927,8 +927,8 @@ keeps in part is refused: *Units the link discarded*).
 units are all kept: host links (PIE and non-PIE, `-z now`), and links
 with the toolchain's `clang`, its sysroot and its `ld.lld` and
 `--gc-sections`, as Lake links, with `-z now` added: once with the
-toolchain's default, a PIE (as Lake links), and once with `-no-pie`. Lake's link of a Lean
-executable is not yet checked, even with `moreLinkArgs :=
+toolchain's default, a PIE (as Lake links), and once with `-no-pie`.
+Lake's link of a Lean executable is not yet checked, even with `moreLinkArgs :=
 #["-Wl,-z,now"]`. The Lean runtime it links has objects in
 `PT_GNU_RELRO` (lld puts `.data.rel.ro` there), and the check
 (`ImageCheck.dynamicProblemsWith`) refuses a `PT_GNU_RELRO` range that

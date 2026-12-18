@@ -22,6 +22,9 @@ word holding it).
 namespace VerifiedCC.Target.LinkLowTests
 
 open VerifiedCC.Target.X64 VerifiedCC.Target.Link VerifiedCC.Target.LinkCheck
+-- The generic helpers are `LinkTests`'s (#490's second review).
+open VerifiedCC.Target.LinkTests (ite_t' ite_f' byte_ins fill byte_fill initMem_mono sized_eta withAddrs
+  withAddrs_eq dirsAt dirsAt_eq)
 
 /-! ### The fixture -/
 
@@ -100,45 +103,6 @@ theorem fixture_start : fixtureL.exe.startAddr = Int64.ofNat 0x400000 := by deci
 
 def ldSt : Linked.Stack := ⟨0x10000, 0x11000, 0x11010⟩
 
-theorem ite_t' {α : Sort _} {c : Prop} [Decidable c] (h : c) (a b : α) : (if c then a else b) = a := by
-  simp [h]
-
-theorem ite_f' {α : Sort _} {c : Prop} [Decidable c] (h : ¬ c) (a b : α) : (if c then a else b) = b := by
-  simp [h]
-
-theorem byte_ins (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) (b : Nat) :
-    byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) b = if b = a then some v else byte m b := by
-  unfold byte
-  by_cases hb : b < 2 ^ 64
-  · rw [ite_t' hb, ite_t' hb, Std.ExtHashMap.get?_eq_getElem?, Std.ExtHashMap.getElem?_insert]
-    by_cases hab : b = a
-    · subst hab; simp
-    · have : (BitVec.ofNat 64 a == BitVec.ofNat 64 b) = false := by
-        simp only [beq_eq_false_iff_ne, ne_eq]
-        intro h; apply hab
-        have := congrArg BitVec.toNat h
-        simp only [BitVec.toNat_ofNat] at this
-        rw [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this; omega
-      simp [this, hab]
-  · rw [ite_f' hb, ite_f' hb, ite_f' (by omega)]
-
-/-- `m` with `[lo, lo + n)` mapped to the bytes `f`. -/
-def fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) : Nat → DataMem
-  | 0 => m
-  | n + 1 => (fill f m lo n).insert (BitVec.ofNat 64 (lo + n)) (UInt8.ofBitVec (f (lo + n)))
-
-theorem byte_fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) :
-    ∀ n, lo + n ≤ 2 ^ 64 → ∀ b, byte (fill f m lo n) b = if lo ≤ b ∧ b < lo + n then some (f b) else byte m b
-  | 0, _, b => by rw [ite_f' (by omega)]; rfl
-  | n + 1, h, b => by
-    rw [fill, byte_ins _ (by omega), byte_fill f m lo n (by omega)]
-    by_cases e : b = lo + n
-    · subst e; rw [ite_t' rfl, ite_t' (by omega)]
-    · rw [ite_f' e]
-      by_cases h1 : lo ≤ b ∧ b < lo + n
-      · rw [ite_t' h1, ite_t' (by omega)]
-      · rw [ite_f' h1, ite_f' (by omega)]
-
 /-- The image's data bytes. -/
 def imgByte (a : Nat) : BitVec 8 := (image.dataByte a).getD 0
 
@@ -203,53 +167,12 @@ theorem dataByte_eq (a : Nat) (h : InData a) : image.dataByte a = some (imgByte 
   · have := hd (a - 0x403000) (by omega); rwa [Nat.add_sub_cancel' h1] at this
   · have := hb (a - 0x404000) (by omega); rwa [Nat.add_sub_cancel' h1] at this
 
-/-- `InitMem` is about mapped bytes only, so memory that agrees with `f`
-wherever `f` maps a byte inherits it. -/
-theorem initMem_mono {L : Linked} {f g : Nat → Option (BitVec 8)} (h : InitMem L f)
-    (hfg : ∀ a v, f a = some v → g a = some v) : InitMem L g where
-  mapped p hp hk a h1 h2 := by
-    have := h.mapped p hp hk a h1 h2
-    cases e : f a with
-    | none => rw [e] at this; cases this
-    | some v => rw [hfg a v e]; rfl
-  bytes p hp hf hk x hx := by
-    obtain ⟨bs, hbs, hb⟩ := h.bytes p hp hf hk x hx
-    exact ⟨bs, hbs, fun i hi => hfg _ _ (hb i hi)⟩
-  zero p hp hf hk a h1 h2 := hfg _ _ (h.zero p hp hf hk a h1 h2)
-
 /-- The fixture's initial memory is its image's data (`check_initMem`). -/
 theorem fixture_initMem : InitMem fixtureL (byte ldState.data.dmem) :=
   initMem_mono (check_initMem fixtureL image fixture_check) fun a v hv => by
     have hin := dataByte_inData a (by rw [hv]; simp)
     show byte ldMem a = some v
     rw [byte_ldMem, ite_t' hin, ← dataByte_eq a hin, hv]
-
-/-- `Sized` directives are their directives and sizes. -/
-theorem sized_eta : ∀ ds : List SDir, ds = (ds.map (·.directive)).zipWith (fun d n => ⟨d, n⟩) (ds.map (·.size))
-  | [] => rfl
-  | ⟨d, n⟩ :: ds => by simp only [List.map_cons, List.zipWith_cons_cons]; rw [← sized_eta ds]
-
-/-- `withAddresses` by structural recursion, so that the kernel evaluates
-it (Kraken's is by well-founded recursion). -/
-def withAddrs : Int64 → List SDir → List (Kraken.Addressable Directive)
-  | _, [] => []
-  | a, d :: ds => { d with addr := a } :: withAddrs (a + Int64.ofNat d.size) ds
-
-theorem withAddrs_eq : ∀ (ds : List SDir) (a : Int64) (r : ConstExpr → Option Int64),
-    Kraken.Executable.withAddresses ⟨a, ds, r⟩ = withAddrs a ds
-  | [], a, r => by rw [Kraken.Executable.withAddresses]; rfl
-  | d :: ds, a, r => by
-    rw [Kraken.Executable.withAddresses]
-    simp only [withAddrs]
-    rw [withAddrs_eq ds]
-
-/-- `directivesAtAddress`, through `withAddrs`. -/
-def dirsAt (e : Executable) (pc : Int64) : List SDir :=
-  (((withAddrs e.startAddr e.program).dropWhile (·.addr ≠ pc)).takeWhile (·.addr = pc)).map (·.toSized)
-
-theorem dirsAt_eq (e : Executable) (pc : Int64) : e.directivesAtAddress pc = dirsAt e pc := by
-  unfold Kraken.Executable.directivesAtAddress dirsAt
-  rw [← withAddrs_eq e.program e.startAddr e.resolve?]
 
 abbrev ldI : Image := fixtureL.toImage ldSt
 
