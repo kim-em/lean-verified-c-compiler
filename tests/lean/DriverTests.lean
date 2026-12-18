@@ -3228,6 +3228,11 @@ def identityAt (l : String) : Option String :=
   | some (.error e) => e == "the unit record's optimisation level is not the compile's" | _ => false)
 #guard (match (recSource .pie 1 .O1).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with optLevel := .O0 } }) with
   | some (.error e) => e == "the code-generation settings' optimisation level is not the compile's" | _ => false)
+-- Between two nonzero levels too.
+#guard (match (recSource .pie 1 .O1).map (fun s => Driver.AstRecord.encode { s with note := { s.note with level := .O2 } }) with
+  | some (.error e) => e == "the unit record's optimisation level is not the compile's" | _ => false)
+#guard (match (recSource .pie 1 .O1).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with optLevel := .O2 } }) with
+  | some (.error e) => e == "the code-generation settings' optimisation level is not the compile's" | _ => false)
 -- `Sha256.word` past the end of its bytes reads zeros (no panic).
 #guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
 #guard Driver.Sha256.word ByteArray.empty 0 == 0

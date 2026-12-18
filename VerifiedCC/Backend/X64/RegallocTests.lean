@@ -758,12 +758,13 @@ tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
 lowered and put through the middle end, whose output must pass
-`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected and
-allocated; the allocated unit must pass
+`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected (by
+every nonzero level's selector and by `-O0`'s) and allocated; the
+allocated unit must pass
 `Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
 which `compileUnit` emits), which must emit; no function may use more
 registers than before, and the allocator must save some. Returns the sources checked
-and each function's counts (`FuncCounts`).
+and each function's counts (`FuncCounts`, of the nonzero levels' selection).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
 def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.Program))
@@ -786,32 +787,37 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           let g := Compile.middle lc
           -- The middle end's output is in SSA form (SSA.md section 2).
           unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
-          -- The selector of every nonzero level (`select`, with
-          -- `Rules.opt`); `-O0`'s, `selectWith []`, is not checked here.
-          let m := select g
-          let m' := Regalloc.unit m
-          unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
-          -- What `compileUnit` emits at a nonzero level: the allocated
-          -- unit, destructed (`prepare m`, by `prepare_eq`, without
-          -- allocating again).
-          let m'' := Destruct.unit m'
-          unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m'' place).isOk do
-            throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
-          for (fn, fn') in m.funcs.zip m'.funcs do
-            let n := regCount fn
-            let n' := regCount fn'
-            if n' > n then throw (IO.userError s!"{f.path}: {fn.name.name} uses {n'} registers, {n} before")
-            let k := spillCount fn (spillAll fn)
-            let k' := spillCount fn' (spillAll fn')
-            -- Colours are dense from 0, so they are the allocated frame's slots.
-            unless k' == n' do
-              throw (IO.userError s!"{f.path}: {fn.name.name} has {n'} colours in {k'} slots")
-            unless n ≤ k do
-              throw (IO.userError s!"{f.path}: {fn.name.name} has {n} registers in {k} slots")
-            before := before + n
-            after := after + n'
-            counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
+          -- Both selectors the levels use: every nonzero level's
+          -- (`select`, with `Rules.opt`), whose counts are recorded, and
+          -- the default `-O0`'s (`selectFor` at `.O0`, no optional rule),
+          -- checked alike but not counted.
+          let o0 : Compile.Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+          for (m, opt) in [(select g, true), (selectFor o0 g, false)] do
+            let lvl := if opt then "a nonzero level" else "-O0"
+            let m' := Regalloc.unit m
+            unless m'.check do throw (IO.userError s!"{f.path} ({lvl}): the allocated unit fails Mx.Unit.check")
+            -- What `compileUnit` emits at that level: the allocated unit,
+            -- destructed (`prepare m`, by `prepare_eq`, without allocating
+            -- again).
+            let m'' := Destruct.unit m'
+            unless m''.check do throw (IO.userError s!"{f.path} ({lvl}): the destructed unit fails Mx.Unit.check")
+            unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m'' place).isOk do
+              throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
+            for (fn, fn') in m.funcs.zip m'.funcs do
+              let n := regCount fn
+              let n' := regCount fn'
+              if n' > n then throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} uses {n'} registers, {n} before")
+              let k := spillCount fn (spillAll fn)
+              let k' := spillCount fn' (spillAll fn')
+              -- Colours are dense from 0, so they are the allocated frame's slots.
+              unless k' == n' do
+                throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} has {n'} colours in {k'} slots")
+              unless n ≤ k do
+                throw (IO.userError s!"{f.path} ({lvl}): {fn.name.name} has {n} registers in {k} slots")
+              if opt then
+                before := before + n
+                after := after + n'
+                counts := counts ++ [{ file := f.path.toString, name := fn.name.name, maxId := k, distinct := n, colours := n' }]
           checked := checked ++ [f.path.toString]
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return (checked, counts)

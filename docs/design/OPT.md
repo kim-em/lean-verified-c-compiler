@@ -443,8 +443,8 @@ Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and
 every unit of the link with one list of optional rules. With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
-therefore generalises it to a rule list (and terminator mode) chosen
-per unit, with `correct_with`'s three premises:
+therefore generalises it to a rule list chosen per unit (B3 adds the
+terminator mode), with `correct_with`'s three premises:
 
 ```lean
 theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
@@ -1250,9 +1250,10 @@ enablement rule's principle: each enablement declares its deciding
 metric before it is measured, a discretionary optimisation is enabled
 only on a positive result on it within the compile-time caps of
 section 5 (the local enablement gate; the milestone targets are the
-exit gate, section 4.2, not a condition of each enablement), and the
-mechanics are PR 1's
-measurement script's (section 3.3). A negative
+exit gate, section 4.2, not a condition of each enablement). The micro
+suite's instruction verdict is PR 1's measurement script's (section
+3.3); the caps are computed per set as section 5 describes, not from the
+corpus script's exit status. A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
 stage mode (B3, B6, B7) off at the levels it was measured for, and a baseline sequence

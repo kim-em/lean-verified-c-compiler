@@ -1093,7 +1093,9 @@ mstub bad 'printf "int main(void) { return 0; }\n" > "$out.c"; exec gcc -x c "$o
 # `flood` prints without end, `closesleep` prints the exact output,
 # closes its output and exits 4 s later, `swap` prints output of the reference's
 # length with other digits (exit 0), `sig` prints the exact output and
-# kills itself by SIGTERM. MPHASE_SLEEP (`K:SECONDS ...`) delays
+# kills itself by SIGTERM. MPHASE_SLEEPB (`GLOB:K:SECONDS ...`) delays
+# execution K of the builds whose executable's name matches GLOB.
+# MPHASE_SLEEP (`K:SECONDS ...`) delays
 # execution K. Each execution appends its number to $mm/exec.log.
 mstub phase "$(cat <<'BODY'
 gcc -O0 -w "${args[@]}" -o "$out.real" || exit 1
@@ -1104,6 +1106,7 @@ gcc -O0 -w "${args[@]}" -o "$out.real" || exit 1
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = swap ]; then %q | tr 0123456789 1234567890; exit 0; fi\n' "$out.real"
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = sig ]; then %q; kill -TERM $$; fi\n' "$out.real"
   printf 'for e in ${MPHASE_SLEEP:-}; do [ "${e%%%%:*}" = $c ] && sleep "${e#*:}"; done\n'
+  printf '%s\n' 'for e in ${MPHASE_SLEEPB:-}; do p=${e%%:*}; r=${e#*:}; case "${0##*/}" in $p) [ "${r%%:*}" = $c ] && sleep "${r#*:}" ;; esac; done'
   printf '%q; rc=$?\n' "$out.real"
   printf 'if [ $c -eq "${MPHASE_K:-0}" ]; then case "$MPHASE_MODE" in out) echo extra ;; rc) exit "${MPHASE_RC:-3}" ;; esac; fi\nexit $rc\n'; } > "$out"
 chmod +x "$out"; exit 0
@@ -1121,6 +1124,7 @@ BODY
 # workload did, as perf does for a workload killed by a signal.
 # MPERF_RCX exits with that status whatever the workload did.
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
+# MPERF_NOSTATUS runs the workload without the wrapper (no status file).
 # MPERF_PMU=NAME names the events by that PMU (a hybrid host's
 # `cpu_core/instructions:uD/`) at 100.00 % (rounded), with cpu_atom's
 # rows not counted; MPERF_PMU=split gives cpu_core's counts at 100.00 %
@@ -1131,7 +1135,7 @@ cat > "$mm/bin/perf" <<'PERF'
 o=$5; shift 7
 [ -n "${MPERF_FAIL:-}" ] && { echo "Error: access to performance monitoring and observability operations is limited." >&2; exit 255; }
 [ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
-"$@"; rc=$?
+if [ -n "${MPERF_NOSTATUS:-}" ]; then "$3"; rc=$?; else "$@"; rc=$?; fi
 n=1000; b=${3##*/}
 if [ -f "$MM/counts" ]; then while read -r g v; do case "$b" in $g) n=$v; break ;; esac; done < "$MM/counts"; fi
 line() {  # EVENT VALUE
@@ -1574,6 +1578,13 @@ MICRO_TEST_INSTR_FLOOR=1000000 MPHASE_K=2 MPHASE_MODE=rc mrun rcf --cc "$mm/cc-p
 s3=$mrc; grep -q "fib lean-cc-O1: mismatch (profiled run: exit 3)" "$mm/rcf.err"; g3=$?
 [ "$s1 $g1 $s2 $g2 $s3 $g3" = "1 0 1 0 1 0" ] \
   && pass "micro measure: below the instruction floor, a signal, an exec failure and an exit 3 keep their own statuses" || fail "micro measure: failures below the floor ($s1 $g1 $s2 $g2 $s3 $g3)"
+# A profiled run that leaves no wait status (the workload run without
+# the wrapper), with exact output, full counts and perf's exit 0: not
+# 'ok', 'mismatch', its fields empty.
+MPERF_NOSTATUS=1 mrun nost --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: no wait status recorded (perf exit 0))" "$mm/nost.err" \
+  && grep -q $'^fib\tlean-cc-O1\tmismatch\t\t\t\t$' "$mm/nost.tsv" \
+  && pass "micro measure: a profiled run with no recorded wait status is 'mismatch', with empty fields" || fail "micro measure: no wait status (rc=$mrc): $(tail -n 2 "$mm/nost.err")"
 # Under an inherited SIGCHLD of SIG_IGN (the kernel would reap children
 # unasked, and their statuses read as 0), a timed run's exit 3 is still
 # seen.
@@ -1620,6 +1631,31 @@ MSIZE_REAL=1 MPHASE_SLEEP="4:6 5:0.6 6:0.05 7:4 8:0.1" mrun reps --cc "$mm/cc-ph
 w=$(awk -F'\t' '$2 == "lean-cc-O1" { print $6 }' "$mm/reps.tsv")
 [ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps.tsv")" -eq 1 ] && [ "$(tail -n 1 "$mm/exec.log")" = 8 ] && [ "${w:-0}" -ge 550000000 ] && [ "$w" -lt 2000000000 ] \
   && pass "micro measure: the wall time is the median of the --reps timed runs" || fail "micro measure: median of 5 (wall $w ns, log $(tr '\n' ' ' < "$mm/exec.log"))"
+# An even number of timed runs: the mean of the middle two (0.1 s and
+# 0.5 s give 0.3 s, neither the lower nor the upper one), rounded down to
+# a whole nanosecond.
+rm -f "$mm/exec.log"
+MSIZE_REAL=1 MPHASE_SLEEP="4:0.1 5:0.5" mrun reps2 --cc "$mm/cc-phase" --levels O1 --reps 2 fib
+w=$(awk -F'\t' '$2 == "lean-cc-O1" { print $6 }' "$mm/reps2.tsv")
+[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps2.tsv")" -eq 1 ] && [ "${w:-0}" -ge 300000000 ] && [ "$w" -lt 450000000 ] && [[ $w =~ ^[0-9]+$ ]] \
+  && pass "micro measure: the median of two timed runs is their mean, a whole number of nanoseconds" || fail "micro measure: median of 2 (wall $w ns)"
+# The wall-time headline is the geometric mean of the per-program median
+# ratios: candidate 0.4 s and 1.6 s against base 0.2 s and 0.4 s give
+# ratios near 2 and 4. The headline must equal the geometric mean of the
+# ratios of the report's own medians (to its 3 decimals), and differ from
+# their ratio of sums (near 3.33 against 2.83).
+rm -f "$mm/exec.log"
+MSIZE_REAL=1 MPHASE_SLEEPB="fib-lean-cc-O1:4:0.4 sieve-lean-cc-O1:4:1.6 fib-base-O1:4:0.2 sieve-base-O1:4:0.4" \
+  mrun wallg --cc "$mm/cc-phase" --base-cc "$mm/cc-phase" --levels O1 fib sieve
+wg=$(sed -n 's/.*O1: candidate \/ base instructions.*wall time, geometric mean of the per-program median ratios, \([0-9.]*\) (indicative.*/\1/p' "$mm/wallg.err")
+[ $mrc -eq 0 ] && [ -n "$wg" ] && python3 -I -c '
+import math, sys
+w = {(r[0], r[1]): int(r[5]) for r in (l.rstrip("\n").split("\t") for l in open(sys.argv[2]).readlines()[1:]) if r[2] == "ok"}
+rs = [w[(p, "lean-cc-O1")] / w[(p, "base-O1")] for p in ("fib", "sieve")]
+g = math.exp(sum(map(math.log, rs)) / 2)
+s = sum(w[(p, "lean-cc-O1")] for p in ("fib", "sieve")) / sum(w[(p, "base-O1")] for p in ("fib", "sieve"))
+sys.exit(0 if sys.argv[1] == f"{g:.3f}" and abs(s - g) > 0.1 else 1)' "$wg" "$mm/wallg.tsv" \
+  && pass "micro measure: the wall-time headline is the geometric mean of the per-program median ratios ($wg)" || fail "micro measure: wall headline (rc=$mrc, $wg)"
 rm -f "$mm/exec.log"
 MPHASE_K=5 MPHASE_MODE=rc mrun reps5 --cc "$mm/cc-phase" --levels O1 --reps 3 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (exit 3)" "$mm/reps5.err" && [ "$(tail -n 1 "$mm/exec.log")" = 5 ] \

@@ -924,6 +924,13 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   "$cc" --check-image="$lv/app01" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
     || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
       || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
+  #   A level spelling lean-cc does not take (-O4, -Ofast, -O01) is refused
+  #   as an option, not read as -O0, on an image that the right levels check.
+  for l in -O4 -Ofast -O01; do
+    "$cc" --check-image="$lv/app01-n" "$l" --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c" 2>"$out/stage.err" && fail "level: --check-image $l must be refused" \
+      || { grep -q "'$l' is not an option of --check-image" "$out/stage.err" && pass "level: --check-image refuses the level spelling $l" \
+        || fail "level: --check-image $l: $(head -3 "$out/stage.err")"; }
+  done
 else fail "level: the compiles at -O0 and -O1: $(head -3 "$out/stage.err")"; fi
 #     The level and the PIE level together: a at -O1 -fPIE (PIE level 2)
 #     and b at -O0 -fpie (level 1), each branching on __PIE__ (so a replay

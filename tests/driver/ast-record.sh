@@ -246,6 +246,14 @@ expect_refused "a level-dependent unit's record at another level" "compiles to o
   --check-ast-record=lvs0.rec lvs.o
 expect_refused "a level-independent unit's record at another level" "names another tag, optimisation level or assembly" \
   --check-ast-record=lvf0.rec lvf.o
+# Between two nonzero levels too (O1 edited to O2, whose assembly is the
+# same): the note's exact level is compared.
+py '
+import json
+r = json.load(open("lvf.rec")); r["config"]["codegen"]["optLevel"] = "O2"
+open("lvf2.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a level-independent unit's O1 record edited to O2" "names another tag, optimisation level or assembly" \
+  --check-ast-record=lvf2.rec lvf.o
 # A level missing, of another type, or not one lean-cc knows (O4, o1).
 for m in 'del:has no member '"'"'config.codegen.optLevel'"'"'' 'num:'"'"'config.codegen.optLevel'"'"' is not a string' \
          'null:'"'"'config.codegen.optLevel'"'"' is not a string' 'O4:optimisation level is not one this lean-cc compiles at' \

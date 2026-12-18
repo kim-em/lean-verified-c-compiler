@@ -103,7 +103,7 @@ Instruction counts are the primary local metric: they barely depend on
 the host's load. The suite is not part of the benchmark protocol
 (docs/BENCHMARKS.md).
 
-The cost of a measurement (docs/design/OPT.md, section 5: the
+The cost of a measurement (docs/design/OPT.md, section 3.3: the
 measurement script's runtime checks). Each (program, build) runs one
 build, one output check, one profiled run, one warm-up and `--reps`
 timed runs (N + 3 executions of the program), then `size`; each
