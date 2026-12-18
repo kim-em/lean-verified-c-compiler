@@ -2559,7 +2559,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `ma-mainargs-argv` | C/Closed | mainArgs: argv points to argv[1], not argv[0] | C/SemTestsMainArgv `boot_argv` | not measured |
 | `ma-maindef-argv` | C/Closed | MainDef: int main(int argc, char *argv[]) is not booted | C/SemTestsMainArgv `argv_main_booted` | not measured |
 | `ma-boot-params-ub` | C/Closed | CStep.bootParamsUB: startup is undefined even when the parameters of main can be placed | C/SemTestsMainArgv `void_main_boot_defined` | not measured |
-| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unplaceable_ub` | not measured |
+| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unfit_ub` (designated) | not measured |
 | `ma-boot-ub` | C/Closed | CStep.bootUB: undefined static initialisers never make the startup undefined | C/SemTestsMainArgv `static_init_ub_at_boot` | not measured |
 | `ma-init-ok` | C/Closed | closedInit: the arguments need not be strings a host can supply | C/SemTestsMainArgv `nul_arg_not_initial` | not measured |
 | `ma-init-fit` | C/Closed | closedInit: the arguments need not fit in memory | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
@@ -3734,7 +3734,7 @@ floating values at the boundary now concern `long double` only
 `flt-retoutub-indet` above mutate the narrowed rules and their tests use
 `long double`; the four `flt-callinflt-*` mutations went with
 `Step.callInFltUB`, and the test `callIn_unreadable_no_ub` with them
-(`callIn_flt_no_ub` now covers every unreadable callback). Each new mutation is killed by a definitions-only
+(see `callIn_flt_no_ub`). Each new mutation is killed by a definitions-only
 test in `VerifiedCC/C/SemTestsFloat.lean`; run once (`-j 8`, with the
 ten older ones whose hunks or tests changed, and `flt-callin-bad`,
 `flt-readable-len`, `flt-callub-out`): all killed in their named tests
@@ -4677,7 +4677,7 @@ that its named test fails on the meaning (Codex round 14).
 | `m4t-exit-which` | C/Tls | TlsExit: the end of a thread kills the units' blocks after startup whatever their birth time, not exactly its instances | C/SemTestsTls `tls_exit_dead` | not measured |
 | `m4t-alloc-clock` | C/Tls | Mem.threadStart: the clock does not advance, so a later allocation is born with the thread's instances | C/SemTestsTls `threadStart_LV` | not measured |
 | `m4t-start-all` | C/Tls | Linked.tlsSyms: a thread's start allocates no instances | C/SemTestsTls `threadStart_LV` | not measured |
-| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_no_room` | not measured |
+| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_huge_none` (designated) | not measured |
 | `m4t-start-fresh` | C/Tls | ThreadStart: a thread may start in a tick in which a block was already born | C/SemTestsTls `threadStart_tick_used` | not measured |
 | `m4t-start-next` | C/Tls | ThreadStart: a thread's instances may be allocated among the startup blocks | C/SemTestsTls `threadStart_below_startup` | not measured |
 | `m4t-start-zero` | C/Tls | ThreadStart: a thread may start at time zero, the main thread's start | C/SemTestsTls `threadStart_not_at_zero` | not measured |
@@ -6106,6 +6106,42 @@ was run once and killed by its named test.
 | `m4vc1-early-volobj-expose` | C/Expr | RedUB.earlyVolObj: the early read is judged where the load would expose an object, an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_expose_not_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
 
+## Objects that cannot be placed below the bound (issue #309)
+
+| Mutation | File | Change | Designated test | Also rejected by |
+|---|---|---|---|---|
+| `rf-validaddr-placement` | C/Mem | ValidAddr: the witness is any consistent placement, not a Placement | C/SemTestsPlacement `two_holes_reveal` | not measured |
+| `rf-validaddr-placement-env` | C/Mem | ValidAddr: the witness is any consistent placement, not a Placement (an environment allocation's provisional check) | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
+| `rf-placewith-placement` | C/Mem | PlaceWith: any consistent placement decides a comparison, an unbounded one too | C/SemTestsPlacement `cmp_high_false` | not measured |
+| `rf-aligned-placement` | C/Mem | Aligned: every consistent placement must align the pointer, the unbounded ones too | C/SemTestsPlacement `forced_aligned` | not measured |
+| `rf-initzerovol-ub` | C/Step | Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined | C/SemTestsDeep `init_zero_vol_full_ub` | not measured |
+| `rf-envalloc-keepsbound` | C/Env | EnvOps.alloc: an environment allocation may take the only bounded room a local needs | C/SemTestsPlacement `env_alloc_keeps_bound` | not measured |
+| `rf-envalloc-bounded` | C/Env | EnvOps.alloc: an environment allocation must leave a bounded placement, even in a memory that had none | C/SemTestsPlacement `env_alloc_unbounded_ok` | not measured |
+| `rf-argsmem-keepsbound` | C/Args | ArgsMem: the program's arguments may take the only bounded room an object needs | C/SemTestsPlacement `argv_keeps_bound` | not measured |
+| `rf-asms0place-ub` | C/Step | Step.asmS0PlaceUB: an asm statement without operands whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_s0_place_ub` | not measured |
+| `rf-asmplace-ub` | C/Step | Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_place_ub` | not measured |
+| `rf-asmplace-itemsok` | C/Step | Step.asmPlaceUB without AsmItemsOK: an asm block with an operand AsmItemsOK refuses is undefined when its objects cannot all be placed | C/SemTestsDeep `asm_place_refused_not_ub` | not measured |
+| `rf-asmplace-apart` | C/Asm | AsmOutsApart with the outputs' alignments for 1 in its two Mem.Resolve premises | C/SemTestsVolCases `asm_place_overlap_not_ub` | not measured |
+| `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
+| `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
+| `rf-envplace-ub` | C/Step | Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
+| `rf-fits-align` | C/Mem | Block.Fits: the fresh-block bound drops the alignment term (size ≤ bound, not align + size ≤ bound); the positive-alignment and revealed-address checks stay | C/SemTestsPlacement `fits_exact` | not measured |
+| `rf-initzerobf-ub` | C/Step | Step.initZeroBFUB: a bit-field zero step whose write cannot reveal a kept fragment's block is never undefined | C/SemTestsBitfields `bf_zero_place_ub` | not measured |
+| `rf-litzerobf-ub` | C/Expr | RedUB.litZeroBFUB: a literal's bit-field zero step whose write cannot reveal a kept fragment's block is never undefined | C/SemTestsCompLitBF `lit_bf_zero_place_ub` | not measured |
+| `rf-initzerobf-inblock` | C/Step | Step.initZeroBFUB without FragsInBlock: a bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsBitfields `bf_zero_oob_not_ub` | not measured |
+| `rf-litzerobf-inblock` | C/Expr | RedUB.litZeroBFUB without FragsInBlock: a literal's bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsCompLitBF `lit_bf_zero_oob_not_ub` | not measured |
+| `rf-envplace-inblock` | C/Env | EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined | C/SemTestsDeep `env_read_oob_not_ub` | not measured |
+| `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without its ByteMayRead premise | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
+| `rf-bytemayread-bound` | C/Mem | ByteMayRead without the bound on the fragment's block | C/SemTestsDeep `mFr_no_read_high` | not measured |
+| `rf-bytemayread-own` | C/Mem | ByteMayRead with the bound on every block, not only the fragment's | C/SemTestsDeep `mFrU_may_read` | not measured |
+| `rf-bytemayread-observed` | C/Mem | ByteMayRead without the recorded comparisons | C/SemTestsDeep `mFrC_no_read` | not measured |
+| `rf-envplace-expose` | C/Env | EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
+| `rf-envplace-closure` | C/Env | EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined | C/SemTestsDeep `env_read_closure_ub` | not measured |
+| `rf-envplace-closure-byte` | C/Env | EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives | C/SemTestsDeep `env_read_closure_wrong_byte` | not measured |
+| `rf-envresp-pending` | C/Step | EnvRespOK: a step of a call (envStep) need not have a pending call to be undefined | C/SemTestsDeep `env_read_no_pending` | not measured |
+| `rf-envresp-decode` | C/Step | EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined | C/SemTestsDeep `env_ret_bad_bool_not_ub` | not measured |
+| `rf-envresp-decode-callin` | C/Step | EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined | C/SemTestsAbiShape `callIn_unread_not_respOK` | not measured |
+
 ## Issue #359: qualification conversions (C17 6.3.2.3p2)
 
 `c-r1-conv-align` and `c-r4-void-round-trip` follow the new premise of
@@ -6237,7 +6273,7 @@ executable segment.
 | `elf-relro-pad-name` | Elf | File.relroPadding: a section of any name is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-nobits` | Elf | File.relroPadding: a section with file contents (not SHT_NOBITS) is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-write` | Elf | File.relroPadding: a section whose header lacks SHF_WRITE is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
-| `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a symbol whose raw st_value is in the section's range (absolute ones included) does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a matching raw st_value alone (absolute ones included) no longer keeps the section; the index check remains | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table's parsed entries are not consulted, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
 | `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends (any PT_GNU_RELRO header suffices) | ElfTests `relro_padding_kept` | not measured |

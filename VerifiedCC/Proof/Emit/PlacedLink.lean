@@ -744,9 +744,10 @@ theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c
 theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
   cases i with
   | call f args ret =>
-    exact ((allI_argMoves _ _).append (AllI.one _)).append (allI_callRet _ _)
+    exact ((allI_argMoves _ _).append ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
   | callInd g args ret =>
-    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append (AllI.one _)).append (allI_callRet _ _)
+    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append ((AllI.one _).append (AllI.one _))).append
+      (allI_callRet _ _)
   | div sg w q r x y =>
     rw [div_code]
     exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append

@@ -2673,8 +2673,9 @@ def rpErr (f : Elf.File) : Option Elf.Error :=
   match f.rawSections with | .error e => some e | .ok _ => none
 
 /-- The symbol `name`, entry `index` of its table, with the raw fields
-`st_value` (`value`: an address, or for a thread-local symbol an offset
-in the TLS block) and `st_shndx` (`shndx`: a section index, or a
+`st_value` (`value`, a raw number: an address, an absolute constant
+for `SHN_ABS`, or for a thread-local symbol an offset in the TLS block)
+and `st_shndx` (`shndx`: a section index, or a
 reserved one such as `SHN_ABS`), of type `type` (an object by
 default). -/
 def rpSym (index : Nat) (name : String) (value shndx : Nat) (type : Nat := 1) (bind : Nat := 1) : Elf.Symbol :=
@@ -2757,6 +2758,11 @@ fourth review) execute permission, in no loadable segment, or in its
 segment's file part, it is refused. -/
 theorem relro_padding_read_first : True := by
   run_tac expectEq (rpErr (rpF (gotSize := 0x40))) (some (.sectionsOverlap ".got" ".relro_padding"))
+  -- Two `SHT_NOBITS` sections that each pass `rawSection` in the
+  -- padding's zero-filled tail still overlap (#488's ninth review).
+  run_tac (expectEq (rpErr (let f := rpF
+    { f with sections := f.sections ++ [{ rpSec with index := 4, name := ".x", addr := 0x402800, size := 0x10 }] }))
+    (some (.sectionsOverlap ".relro_padding" ".x")))
   run_tac expectEq (rpErr (rpF (padFlags := 4))) (some (.permission ".relro_padding" "SHF_WRITE, but its segment 3 is not writable (PF_W)"))
   run_tac expectEq (rpErr (rpF (padFlags := 2))) (some (.permission ".relro_padding" "its segment 3 is not readable (PF_R)"))
   run_tac expectEq (rpErr (rpF { rpSec with flags := 7 })) (some (.permission ".relro_padding" "SHF_EXECINSTR, but its segment 3 is not executable (PF_X)"))
@@ -2829,6 +2835,17 @@ def rpLld (tls : Bool := false) (exec : Bool := false) : Elf.File :=
   | .error _ => rpF
 
 
+/-- `rpLld` with a `.tbss`, and the `.tbss`'s local section symbol, as
+`--emit-relocs` keeps it: its raw `st_value` is the padding's start. -/
+def rpTbssSym : Elf.File :=
+  let f := rpLld (tls := true)
+  { f with symbols := f.symbols ++ [rpSym f.symbols.length "" 0x401208 8 (type := 3) (bind := 0)] }
+
+/-- `rpWhole` with a dynamic symbol table whose one symbol is in the
+padding. -/
+def rpWholeDyn : Elf.File :=
+  { rpWhole with dynsyms := [{ rpSym 0 "" 0 0 with type := 0, bind := 0 }, rpSym 1 "c" 0x401300 1] }
+
 /-- Through `toRawImage`: the padding is omitted and the rest is `elf`'s
 view, sections (with their bytes) and symbols, also when its segment
 runs past it; with a symbol in it, it is kept, writable and `@nobits`,
@@ -2856,6 +2873,12 @@ theorem relro_padding_whole : True := by
   -- A `.tbss` at the padding's address (the overlap check leaves it
   -- out) does not stop the omission (#488's fifth review).
   run_tac expectEq ((tlsView (rpLld (tls := true))).toOption) ((tlsView rpLld).toOption)
+  -- With `--emit-relocs`, the `.tbss`'s local section symbol, whose raw
+  -- `st_value` is the padding's start, keeps the padding (the numeric
+  -- check; #488's ninth review); so does a dynamic symbol in it, through
+  -- `toRawImage` too.
+  run_tac expectEq (rpTbssSym.toRawImage.toOption.map fun R => R.sections.any (·.name == ".relro_padding")) (some true)
+  run_tac expectEq (rpWholeDyn.toRawImage.toOption.map fun R => R.sections.any (·.name == ".relro_padding")) (some true)
   run_tac expectEq ((rpLld (exec := true)).toRawImage.toOption.map fun R =>
     (R.sections.filter (·.name == ".relro_padding")).map (fun s => (s.write, s.exec))) (some [(true, true)])
   run_tac expectEq ((rpLld (exec := true)).toRawImage.toOption.map fun R =>
