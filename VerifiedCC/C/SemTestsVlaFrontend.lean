@@ -543,7 +543,7 @@ theorem frontend_vm_param : True := by
     let gs : Array Stmt ← blockOf gb.body
     let some (Stmt.vlaExit _ (.ret (some r))) := gs.back? >>= fun _ => gs[gs.size - 2]?
       | .error "no vlaExit around the return in g"
-    let .call _ args fty := r.node | .error "not a call"
+    let .call _ args fty _ := r.node | .error "not a call"
     check (funCompat f.type fty) "the definition's type is not compatible with the call's"
     check (args.size == 2 && (fty.params.zip args.toList).all fun (q, x) => tyCompat x.ty.ty q.ty)
       "an argument's type is not compatible with its parameter's in the call's type"

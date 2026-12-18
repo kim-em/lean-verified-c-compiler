@@ -108,7 +108,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `521a0a90` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `f8a2f9da` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -863,11 +863,28 @@ too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
 operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
-(`__builtin_va_arg_pack` and the embedder's) are outside the slice
-(`slice.builtin`), and outside the semantics
-too: `kidsOf` does not unfold them, so their operands are not evaluated
-and an execution that reaches one is stuck, not undefined in an operand
-(`unsupported_builtin_stuck`). The same holds for a byte swap or bit
+(`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`, the
+embedder's other than a `__builtin_alloca` that the embedder declares
+exactly as `allocaDecl` (`IsAlloca`), which has rules of its own,
+`Red.allocaUnfold` and `Step.alloca`, and `__builtin_copysign`, the
+roundings to an integral value and Clang's elementwise minimum and maximum,
+lean-c-frontend#230, #195; the elementwise ones are nodes only with the
+frontend's `Options.elementwiseBuiltins`, which the driver does not set,
+so from the driver a direct call of the undeclared name is the frontend's
+`unsupported.builtin`, another use of the undeclared name, such as
+`sizeof __builtin_elementwise_minimum`, is `expr.undeclared`, and a call
+of one the program declares as a function is an ordinary call) are
+outside the slice (`slice.builtin`), and outside the semantics
+too: `kidsOf` does not unfold them, so their operands are not evaluated.
+At the builtin's own position the execution is stuck, not undefined in an
+operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
+elementwise builtins, `nodes_without_rule_stuck`). An operand of the
+enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
+still be evaluated, and can be undefined: in
+`__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
+indirection is (6.5.3.2p4). One sequenced after it is never reached: in
+`(__builtin_copysign(1.0, 1.0), *(double *)0)` the comma's right operand
+(6.5.17p2) is not, as `kidsOf` exposes only its left operand first. The same holds for a byte swap or bit
 count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
@@ -924,7 +941,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, and the embedder's builtins
+`__builtin_va_arg_pack_len`, and the embedder's builtins other than a
+`__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
+`Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
@@ -2842,11 +2861,12 @@ values (`frontend_refused`).
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
-`Builtin.sqrt`) are the frontend's only floating builtins with a node.
-The frontend converts the operand to `double`, and the result is a
+`Builtin.sqrt`) are the real floating builtins with a node and a rule,
+`Red.fltBuiltin` (`__builtin_complex` has its own, *Complex types*). For
+them the frontend converts the operand to `double`, and the result is a
 `double`. GCC's manual (*Other Builtins*) gives them the meaning of the
 library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
-`double` operand, `Red.fltBuiltin` gives a result the C view permits
+`double` operand, and with the node at type `double`, `Red.fltBuiltin` gives a result the C view permits
 (`X86Float.C.Double.UnPermitted`, with `fltBuiltinOp`). The NaN and
 signed-zero rules are docs/PROFILE.md's (*NaN results*):
 
@@ -2898,14 +2918,64 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   positive. They are `floatConst` nodes, which `Red.floatConst`
   evaluates. A `__builtin_nan` with a non-empty payload string is
   refused by the frontend.
-- **Refused by the frontend** (`unsupported.builtin`), so they have no
-  rule: `__builtin_sqrtf`, `__builtin_fmin`, `__builtin_fmax` and
-  `__builtin_copysign`. The C view already has their operations
-  (`IEEEFloat.C.BinOp.fmin`, `fmax`, and `copysign`, which is exact), for
-  when the frontend gives them nodes.
-- The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
+- **No node of their own**: `__builtin_sqrtf`, `__builtin_fmin` and
+  `__builtin_fmax`. The frontend refuses a direct call of one of them with
+  no visible declaration (`unsupported.builtin`), and with a visible
+  function prototype elaborates an ordinary call. So they have no rule as
+  builtins. The C view already has their operations
+  (`IEEEFloat.C.UnOp.sqrt`, `IEEEFloat.C.BinOp.fmin`, `fmax`), for when the frontend gives them
+  nodes.
+- **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
+  and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
+  `__builtin_copysign`, `__builtin_copysignf` and `__builtin_copysignl`
+  (`Builtin.copysign`; the library's `copysign`, `copysignf` and
+  `copysignl`, C17 7.12.11.1, called through a declaration, are ordinary
+  calls); the roundings to an integral value, `__builtin_floor`,
+  `__builtin_ceil`, `__builtin_trunc`, `__builtin_round` and
+  `__builtin_rint` with their `f` and `l` forms (`__builtin_floorf`,
+  `__builtin_floorl`, ...; `Builtin.toIntegral`; the library's are C17
+  7.12.9); and Clang's elementwise minimum and maximum,
+  `__builtin_elementwise_minimum`, `__builtin_elementwise_maximum`,
+  `__builtin_elementwise_minimumnum` and `__builtin_elementwise_maximumnum`
+  (`Builtin.elementwise`), which
+  are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
+  only with the frontend's `Options.elementwiseBuiltins`, which the driver
+  does not set (from the driver a direct call of the undeclared name is
+  `unsupported.builtin`, another use of it, such as
+  `(void)&__builtin_elementwise_maximum`, is `expr.undeclared`, and a call
+  of one the program declares as a function is an ordinary call). Where each one
+  gets stuck (outside the semantics, not undefined) differs:
+  - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
+    (`nodes_without_rule_kids`), so the operand is evaluated first, and
+    that evaluation can itself be undefined or stuck, as
+    `__builtin_fabsf(*(float *)0)` is undefined in its operand (C17
+    6.5.3.2p4; `nodes_without_rule_operand_boundary` shows it for any
+    operand redex in the slice with no step, which the null load
+    illustrates). Once the operand is a value, the node is stuck.
+    `Red.fltBuiltin` asks for the node's type to be `double`, so
+    `fabsf` and `fabsl` have no step on any operand value, a `.f64`
+    included. Such a value is a `long double` of `double`'s format
+    (`Target.x86_64_linux_ldbl64`), where `fabsl` of a `.f64` would
+    compute the right value. So the rule is more conservative, not more
+    correct: it is restricted to `double` until a `long double` `fabs` is
+    admitted. They also have no `RedUB` rule of their own, and
+    `NodeInSlice` has `fabs` only at `double` (`fabs_off_double_stuck`,
+    `fabsf_fabsl_stuck`).
+  - The others are stuck as source expressions, at their own position,
+    before any of their operands is evaluated: `kidsOf` does not unfold
+    them, `Plug` reaches nothing inside them, no rule steps them, there
+    is no `RedUB`, and they are not in `NodeInSlice` at any type
+    (`nodes_without_rule_kids`, `nodes_without_rule_stuck`,
+    `nodes_without_rule_operand_boundary`).
+- **The intake** (`Frontend/Slice`, `ExprNode.forbidden?`) refuses
+  `__builtin_fabs`, at every type (`fabsf` and `fabsl` included), and
+  `__builtin_sqrt` under `slice.expr`, and the other nodes without a rule
+  under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
+  builtin-rounding.c, builtin-copysign.c).
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
+  `fabs_off_double_stuck`, `fabsf_fabsl_stuck`, `nodes_without_rule_kids`,
+  `nodes_without_rule_stuck`, `nodes_without_rule_operand_boundary`,
   `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
@@ -11836,9 +11906,7 @@ the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
 them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each),
-`return e;` with a `void` `e` (`[slice.return-void]`; a constraint
-violation in a `void` function, C17 6.8.6.4p1, which the frontend
-refuses), a `__builtin_memcpy` size that converts an integer constant
+a `__builtin_memcpy` size that converts an integer constant
 whose type is not an integer type of the slice, `const` or not (an
 enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
@@ -11864,6 +11932,13 @@ without a layout in the semantics or of size 0, or two register outputs
 whose objects overlap (*Inline assembly*: stuck, not undefined), and
 `asm goto` (refused by the frontend);
 constructs outside the slice.
+
+The slice also refuses `return e;` with a `void` `e` as a raw node
+(`[slice.return-void]`). This one is not in the list above: the
+judgement refuses it too (`StmtWT.retSome` asks a non-`void` return
+type), so the check is defensive. From source the frontend lowers the GNU
+form to `e; return;` and diagnoses the strict form, a constraint
+violation in a `void` function (C17 6.8.6.4p1, `stmt.return-value`).
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are

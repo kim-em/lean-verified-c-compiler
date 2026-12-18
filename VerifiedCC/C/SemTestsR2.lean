@@ -407,7 +407,7 @@ theorem extern_array_size : ¬ InitBlock LAI ⟨none, "a"⟩ (blk0 1 4 (.object 
 
 def sF : FunctionDecl := { fd "f" .internal .none none with type := .mk intTy [] false true }
 
-def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true)
+def callSF : ExprNode := .call (ex (.var (.global "f"))) #[] (.mk intTy [] false true) false
 
 def unitSF : Program where
   target := "x86_64-linux"

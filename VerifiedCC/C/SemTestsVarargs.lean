@@ -1716,7 +1716,7 @@ def unitV : Program where
 def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 def exI (n : ExprNode) : Ast.Expr := .mk n intTy .rvalue default
-def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV
+def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV false
 
 /-- `f`'s function block, 0, unplaced. -/
 def fBlk : Block :=
@@ -1813,8 +1813,8 @@ theorem call_va_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont
 
 /-- **`Step.callUB` makes a call undefined only when it is not outside the
 domain** (`VaCallOut`, as `FltCallOut`). -/
-theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
-    (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
+theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty gen ty kids r' e' c k a stk m}
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hrw : e.rmwOpen = false) :

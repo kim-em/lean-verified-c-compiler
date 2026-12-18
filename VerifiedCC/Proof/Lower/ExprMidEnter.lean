@@ -355,7 +355,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
-    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
     rotate_left
     · unfold C.FltCompoundInSlice at hflt
@@ -380,7 +380,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
   | incDec hl h₁ h₂ hal hk =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
-    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
     rotate_left
     · unfold C.FltIncDecInSlice at hflt
@@ -405,7 +405,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
-    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
@@ -427,7 +427,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
   | ptrIncDec hl hal =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
-    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
@@ -447,7 +447,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have br := MRAt.bounds hr
-    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨fk, hfk, -⟩ := styOf_flt_inv h₂
     obtain ⟨hv, -, ⟨-, -, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
     · rw [hfk] at hkc; cases hkc
@@ -466,7 +466,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
   | fincDec hl h₁ h₂ hal hk =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
-    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    have hns := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨fk, hfk, -⟩ := styOf_flt_inv h₁
     obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, -⟩ | hflt⟩ := id hns
     · rw [hfk] at hkl; cases hkl

@@ -370,10 +370,18 @@ frontend reads: where it writes its own headers
 caller's, not the compile's, which the record does not keep: the
 directory holds only the frontend's bundled headers, none of which
 spells `__FILE__` or another name of its own path, so where they are
-does not reach the output through the headers' text; the frontend
-rewrites a bundled header whose text differs on every run,
-`Headers.materialiseIn`, and that no other file is there is a trust
-point, docs/TRUST.md. The location can still change the include search:
+does not reach the output through the headers' text. In both
+preprocessor modes the frontend's probe writes the directory, rewriting a
+bundled header whose text differs, and refuses the run if any other entry
+is there (`Headers.materialiseIn`; with neither variable set the probe
+fails, `cpp.probe`). The built-in preprocessor then answers a lookup by
+the directory's own name from its bundled headers in memory, and reads
+no header or resource in the directory from the disk under any spelling
+(`Env.frontendPath?`, `Env.onDiskIO`,
+`intakeCppHost`; the primary file is read as given, `readMain`). The external one also checks the
+directory again before the host compiler runs and, when the run returns
+a captured result, again before that result is used (`Headers.validate`;
+an I/O error of the run is `cpp.failed` at once). What remains trusted is in docs/TRUST.md. The location can still change the include search:
 an `-I` naming the compile's cache directory is dropped there as a
 duplicate of a system directory, and kept with another cache, so such a
 unit's replay may find other headers, and is refused as stale if the

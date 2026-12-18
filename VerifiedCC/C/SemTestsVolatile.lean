@@ -1220,9 +1220,9 @@ theorem knr_float_callIn_sse32_impossible (E : EnvSpec) (log : List Event) (x : 
 enters its body** (`CallStep.internal`), `x` holding `16777216.0f`:
 through `g`'s own type, a call without a prototype (C17 6.5.2.2p6), and
 through the compatible prototype `int (double)` (6.5.2.2p7). -/
-theorem knr_float_internal_linked (E : EnvSpec) (log : List Event) {e c k a stk fn args fty ty kids e' fps}
+theorem knr_float_internal_linked (E : EnvSpec) (log : List Event) {e c k a stk fn args fty gen ty kids e' fps}
     (hu : a.unit = 0) (hfty : fty = knrTy ∨ fty = protoTy)
-    (hp : Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e')
+    (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some ([.ptr (.blk 0 0), .f64 d2p24p1], fps)) (hnc : NoConflict fps)
     (hargs : args.toList.map (·.ty.ty) = [.float .double]) :
     ∃ a₁ m₁, CallStep LK E log e c k a stk mK none

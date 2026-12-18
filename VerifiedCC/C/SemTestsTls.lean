@@ -323,9 +323,9 @@ def tRefE : StaticInit :=
 /-- `struct { _Bool a, b; }` (composite 0) and `union { _Bool c; }`
 (composite 1). -/
 def aggComps : Array Composite :=
-  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1⟩, ⟨some "b", boolTy, 1, none, 1⟩],
+  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1, none, none⟩, ⟨some "b", boolTy, 1, none, 1, none, none⟩],
       size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false },
-    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1⟩],
+    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1, none, none⟩],
       size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }]
 
 /-- `b` of type `ty`, with the typed initialiser `typed` and the
@@ -1184,7 +1184,7 @@ def fnPtr (n : String) (ft : FunType) : Ast.Expr :=
     (.mk (.pointer (.mk (.function ft) {} none)) {} none) .rvalue default
 
 def atexitCall : Ast.Expr :=
-  ex (.call (fnPtr "atexit" atexitFd.type) #[fnPtr "h" voidFnTy] atexitFd.type)
+  ex (.call (fnPtr "atexit" atexitFd.type) #[fnPtr "h" voidFnTy] atexitFd.type false)
 
 def mainHBody : FunctionBody :=
   { params := #[], locals := #[], body := .block #[] #[.expr assign7, .expr atexitCall, .ret (some (ex (.intConst 0)))] }
