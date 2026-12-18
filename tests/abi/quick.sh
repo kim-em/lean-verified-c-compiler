@@ -253,9 +253,8 @@ fi
 # Varargs calls (issue #687, ABI-MATCH.md 9): caller.c, compiled by the
 # compiler under test, calls the GCC-compiled variadic vmix, which reads its
 # trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).
-# Each call's value is checked against vmix's fold, so an argument in the
-# wrong register, or not extended to its promoted type's width, fails it,
-# and each call's %al must be at most 8 (psABI 3.5.7). The same caller
+# Each call's value is checked against vmix's fold, so a change to a value
+# vmix reads fails it, and each call's %al must be at most 8 (psABI 3.5.7). The same caller
 # built by gcc -O0 is the reference.
 vo="$out/varargs"; mkdir -p "$vo"
 abi varargs --cc "gcc -O0" > "$vo/gcc.out" 2>&1; rc=$?

@@ -394,7 +394,8 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
   `Lc`, the contract's precondition is not checked, and the environment's
   definition of `sym` (`C.ExtCallOK`, `Mem.extDefs`) is neither checked
   nor recorded; the call's signature agrees with every declaration of
-  `sym` (`Lc.ExtSigOK`: equal, or a variadic declaration's prefix). -/
+  `sym` (`Lc.ExtSigOK`: equal, or, for a variadic declaration, it starts
+  with the declaration's parameters and has its result). -/
   | external {p vs b blk sym m₁ abis m₂} : calleeVal R (a.ctx gs) a.temps f = some (.ptr p) →
       evalList R (a.ctx gs) a.temps args = some vs →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →

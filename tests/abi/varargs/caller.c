@@ -7,8 +7,9 @@
    (through vmix_al, al.S) with none to five trailing arguments of the
    integer types and pointers (plain, signed and unsigned char, short and
    _Bool among them, which C17 6.5.2.2p7 promotes to int), each checked
-   against the value vmix's fold gives, so that an argument in the wrong
-   register, or with wrong bits in the width va_arg reads, fails it. That
+   against the value vmix's fold gives, so that a change to a value vmix
+   reads (an argument in another register, or wrong bits in the width
+   va_arg reads) fails it. That
    the frontend promotes a narrow argument is not observable here (the
    emitter extends narrow arguments to 32 bits whatever their type); it is
    the intake's (Slice.checkConv, defaultArgPromotion) and the frontend's.
@@ -37,6 +38,7 @@ int main(void) {
   char ipii[] = "ipii";
   char five[] = "iiiil";
   char c = 65;
+  char c2 = 90;
   signed char sc = -7;
   int *np = 0;
   unsigned char uc = 200;
@@ -60,7 +62,7 @@ int main(void) {
   if ((r = check(vmix_al(ipii, sh, &x, b, us), fold(fold(fold(fold(17, -30000), 123456), 1), 60000), 5)))
     return r;
   vmix_al_seen = 0xff;
-  if ((r = check(vmix_al(ini, c, np, c), fold(fold(fold(17, 65), 1), 65), 7))) return r;
+  if ((r = check(vmix_al(ini, c, np, c2), fold(fold(fold(17, 65), 1), 90), 7))) return r;
   vmix_al_seen = 0xff;
   if ((r = check(vmix_al(five, 1, 2, 3, 4, l), fold(fold(fold(fold(fold(17, 1), 2), 3), 4), -5000000000L), 6)))
     return r;

@@ -1332,11 +1332,11 @@ through a non-variadic type passes exactly its parameters. -/
 theorem typed_callArity :
     let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
     let va : Ast.FunType := .mk intTy [intTy] true true
-    (Frontend.Typed.callArity va #[i0], Frontend.Typed.callArity va #[i0, i0, i0, i0, i0, i0],
+    (Frontend.Typed.callArity va #[], Frontend.Typed.callArity va #[i0], Frontend.Typed.callArity va #[i0, i0, i0, i0, i0, i0],
       Frontend.Typed.callArity va #[i0, i0, i0, i0, i0, i0, i0],
       Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0],
       Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0, i0]) =
-    (true, true, false, true, false) := by
+    (false, true, true, false, true, false) := by
   decide +kernel
 
 theorem typed_funType_proto :

@@ -462,6 +462,7 @@ theorem variadic_declSigOK :
     VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.cint, .cint], ret := some .cint } ∧
       ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [], ret := some .cint } ∧
       ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.cint, .cint], ret := none } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl true) { params := [.int .b32 false, .cint], ret := some .cint } ∧
       ¬ VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint, .cint], ret := some .cint } ∧
       VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint], ret := some .cint } := by
   unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel

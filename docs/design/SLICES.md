@@ -1134,7 +1134,8 @@ block-scope `static` array (refused as every block-scope static is,
 
 The intake accepts calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of other units), not variadic
-definitions, `va_list` or `va_arg`. The design is ABI-MATCH.md 9: a
+definitions, `va_list` objects, definitions with a `va_list` parameter,
+or the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`). The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
 `Slice.callType fty args`, the fixed parameters followed by the
 trailing arguments' types (the frontend has already promoted them,

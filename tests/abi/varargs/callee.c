@@ -6,8 +6,7 @@
    arguments with va_arg at the types its kinds string names (i int, u
    unsigned, l long, m unsigned long, p pointer to int, read through, n
    pointer to int, 1 if null and 0 otherwise), and folds them into one
-   value, so that a caller placing an argument wrongly gets another
-   result; vmix_al (al.S) records the %al vmix is entered with first. */
+   value, so that a change to a value it reads changes the result; vmix_al (al.S) records the %al vmix is entered with first. */
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;

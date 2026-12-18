@@ -30,13 +30,6 @@ open LeanCFrontend LeanCFrontend.Ast
 theorem Slice.callType_of_not_variadic {fty : FunType} (h : fty.variadic = false) (args : Array Expr) :
     Slice.callType fty args = fty := by
   simp [Slice.callType, h]
-
-/-- The named parameters come first. -/
-theorem Slice.callType_params (fty : FunType) (args : Array Expr) :
-    fty.params <+: (Slice.callType fty args).params := by
-  unfold Slice.callType; split
-  · exact List.prefix_append _ _
-  · exact List.prefix_refl _
 end
 
 

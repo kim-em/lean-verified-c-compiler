@@ -253,14 +253,6 @@ theorem funCompat_variadic {f g : FunType} (h : C.funCompat f g = true)
   simp only [C.funCompat, Bool.and_eq_true, ite_true, Bool.true_and, beq_iff_eq] at h
   exact h.2.1
 
-/-- Compatible function types across units: both variadic or neither. -/
-theorem compatTy_fun_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
-    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.prototyped = true) (hg : g.prototyped = true) :
-    f.variadic = g.variadic := by
-  obtain ⟨R, -, -, h⟩ := h
-  simp only [C.tyCompatIn] at h
-  exact funCompatIn_variadic h hf hg
-
 /-- A prototyped function type compatible with one that is not variadic
 is not variadic (C17 6.7.6.3p15). -/
 theorem compatTy_fun_not_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}

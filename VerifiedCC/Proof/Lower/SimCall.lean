@@ -153,9 +153,6 @@ theorem params_not_bool {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
     exact ht.1.1.1.1.1.1.1.1.1.1.1
 
-theorem hft_proto {f : FunType} (h : Typed.funTypeOk f = true) : f.prototyped = true := by
-  simp only [Typed.funTypeOk, Bool.and_eq_true] at h; exact h.1.1.2
-
 theorem funTypeOk_proto {fl : Bool} {f : FunType} (h : Typed.funTypeOk f fl = true) : f.prototyped = true := by
   cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at h <;> exact h.1.1.2
 

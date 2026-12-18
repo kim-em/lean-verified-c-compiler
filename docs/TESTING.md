@@ -851,11 +851,17 @@ compiled by the compiler under test, calls `callee.c`'s variadic `vmix`
 (gcc), which reads its trailing arguments with `va_arg` at the types its
 first argument names and folds them into one value, with none to five
 trailing arguments of the integer types and pointers (`char`, `short`
-and `_Bool` among them, promoted to `int`); each call goes through
-`al.S`'s `vmix_al`, which records `%al`. The caller checks each value
-and that `%al` was 0, exiting with the failing check's number. The quick
-mode runs it built by gcc -O0 (the reference) and with the caller from
-the compiler under test.
+and `_Bool` among them, promoted to `int`, and a null pointer); each
+call goes through `al.S`'s `vmix_al`, which records `%al`. The caller
+checks each value (a change to a value the callee reads changes the
+fold) and that `%al` is at most 8 (psABI 3.5.7; `vmix_al_seen` starts
+at `0xff`, so a call that misses `vmix_al` fails), exiting with the
+failing call's number. That the frontend promotes a narrow argument is
+not observable there (the emitter extends narrow arguments anyway).
+`abi.py varargs` builds and runs it with the harness's compiler command
+line and code model, and tells a build failure or a crash (exit 2) from
+a mismatch (exit 1). The quick mode runs it with gcc -O0 (the reference)
+and with the compiler under test.
 
 Floats, aggregates, unions, packed types, varargs definitions and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.

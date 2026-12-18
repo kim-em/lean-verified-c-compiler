@@ -6,3 +6,4 @@ A -5 250 -1234 65000
 stdout 2 word
 snprintf wrote [1-22-333], 8
 snprintf wrote [1-2], 8
+snprintf would write 8

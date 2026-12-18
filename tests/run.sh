@@ -2453,7 +2453,7 @@ void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); 
 void *__wrap_memcpy(void *d, const void *s, size_t n) { trace("memcpy %zu\n", n); return __real_memcpy(d, s, n); }
 /* The variadic ones forward their arguments through the v* functions. */
 int __wrap_printf(const char *f, ...) {
-  va_list ap; va_start(ap, f); trace("printf\n"); int r = vprintf(f, ap); va_end(ap); return r; }
+  va_list ap; va_start(ap, f); trace("printf %zu\n", strlen(f)); int r = vprintf(f, ap); va_end(ap); return r; }
 int __wrap_fprintf(FILE *s, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("fprintf %s\n", s == stdout ? "stdout" : s == stderr ? "stderr" : "file");
   int r = vfprintf(s, f, ap); va_end(ap); return r; }
@@ -2486,8 +2486,9 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset,
   # memcpy, printf, fprintf and snprintf, one line per call in order with
-  # its byte count (and free's null arguments, fprintf's stream and
-  # snprintf's size), and forward them to the C library (the variadic ones
+  # its byte count (and free's null arguments, printf's format length,
+  # fprintf's stream and snprintf's size; each line is the name, a space
+  # and its details), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
@@ -2517,6 +2518,22 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
+# A variadic prototype's arity is its fixed parameters' count (issue #687;
+# ImageCheck.protosOf): the replay of printf.c's checked link derives
+# printf:1 whatever its calls pass, accepts it explicitly, and refuses
+# printf:2.
+o="$out/accept-libc-printf"; f="$root/tests/intake/accept-libc/printf.c"
+if [ -x "$o/dyn" ]; then
+  "$cc" --check-image="$o/dyn" --c-unit="$f" 2>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:1 2>>"$o/replay.err" \
+    && pass "accept-libc printf: the replay derives and accepts printf:1, its fixed parameters' count" \
+    || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
+  "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
+    && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
+    || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay2.err" \
+         && pass "accept-libc printf: the replay refuses printf:2" \
+         || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
+else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake
 
