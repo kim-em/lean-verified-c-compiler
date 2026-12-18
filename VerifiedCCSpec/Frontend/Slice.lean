@@ -844,15 +844,12 @@ def vlaExitRetStmtExpr : Stmt → Bool
   | _ => false
 
 /-- The expression forms outside the slice whatever their operands, with
-the identifier and the reason. A string literal is reported as such also
-under its decay. -/
+the identifier and the reason. -/
 def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .floatConst _ => some ("slice.expr", "floating constants are outside the slice")
   | .complexConst .. => some ("slice.complex", "complex constants are outside the slice")
   | .complexPart .. => some ("slice.complex", "__real__ and __imag__ are outside the slice")
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
-  | .stringLit _ | .conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _ =>
-    some ("slice.expr", "string literals are outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
     else some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
@@ -1246,7 +1243,9 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | some (id, msg) => reject id loc msg
     | none =>
       match node with
-      | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      -- A string literal designates its array object (`C.Red.stringLit`;
+      -- the unit's literals are checked by `checkStrings`).
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
@@ -1267,7 +1266,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | some (id, msg) => reject id loc msg
     | none =>
       match node with
-      | .var _ | .deref .. | .member _ _ _ =>
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
         checkObjTy loc (ExprNode.what node) ty true ++ checkNode loc ty node true
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node true else
@@ -1286,6 +1285,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- variable length array are integer constants too (C17 6.5.3.4p2, p3),
   -- whose operand is not evaluated, so its type is not checked.
   | .intConst _, _ | .sizeofType .., _ | .alignofType .., _ => ok
+  -- A string literal's object is the unit's, no symbol (`checkStrings`).
+  | .stringLit _, _ => ok
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
   | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
@@ -1388,7 +1389,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs args fl
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
-  | .floatConst _, _ | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
+  | .floatConst _, _ | .complexConst .., _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
   | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
@@ -2074,6 +2075,64 @@ def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
   if a == {} || a == { visibility := some .default } || a == { visibility := some .hidden } then ok else
     reject "slice.attribute" loc
       s!"{what} has symbol attributes (section, alias, weak, used, or a visibility other than default or hidden), outside the slice"
+
+/-- A string literal of the unit, at index `i` of its `strings`, as the
+compiler emits it (the read-only global `Compile.Lower.strGlobal`, of
+`C.StrBlock`'s size and contents): its symbol names nothing the unit
+declares (`C.Linked.resolve` would denote that symbol, not the literal)
+and no earlier literal of the unit (`C.Linked.strBlock` takes the first),
+it has a code unit (the terminating null; a block of the slice has a
+positive size), its element type is 1, 2 or 4 bytes wide, and each code
+unit fits that width. The frontend gives every literal a fresh `.str.N`,
+which no C identifier spells, with its code units in range, so this
+refuses no unit it elaborates. -/
+def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
+  let w := (Target.x86_64_linux.intLayout d.elem).size
+  (C.declLinkage p d.symbol).isNone && !((p.strings.toList.take i).any (·.symbol == d.symbol)) &&
+    d.units.size != 0 && (w == 1 || w == 2 || w == 4) && d.units.all (· < 2 ^ (8 * w))
+
+/-- The frontend's name of a string literal's object, `.str.N` with `N`
+decimal (`freshName ".str"`). It is no C identifier, and its label in
+the emitted assembly, `tag..str.N`, is no other symbol's: the part after
+its last `.` starts with a digit, as no identifier does. -/
+def litName (s : String) : Bool :=
+  match s.toList with
+  | '.' :: 's' :: 't' :: 'r' :: '.' :: ds => !ds.isEmpty && ds.all Char.isDigit
+  | _ => false
+
+/-- A literal has the frontend's name (`litName`) and fewer than `2 ^ 32`
+code units (so its object's size is far below `2 ^ 63`). -/
+def litOk (d : StringData) : Bool := litName d.symbol && d.units.size < 2 ^ 32
+
+/-- The unit's string literals are as the compiler emits them (`strOk`,
+`litOk`). -/
+def stringsOk (p : Program) : Bool :=
+  (p.strings.toList.zipIdx.all fun (d, i) => strOk p i d) && p.strings.toList.all litOk
+
+theorem strOk_of_stringsOk {p : Program} (h : stringsOk p = true) {i : Nat} {d : StringData}
+    (hd : p.strings.toList[i]? = some d) : strOk p i d = true := by
+  unfold stringsOk at h
+  rw [Bool.and_eq_true, List.all_eq_true] at h
+  exact h.1 (d, i) (List.mk_mem_zipIdx_iff_getElem?.2 hd)
+
+theorem litOk_of_stringsOk {p : Program} (h : stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) : litName d.symbol = true ∧ d.units.size < 2 ^ 32 := by
+  unfold stringsOk at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  have := h.2 d hd
+  simp only [litOk, Bool.and_eq_true, decide_eq_true_eq] at this
+  exact this
+
+theorem litName_of_stringsOk {p : Program} (h : stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) : litName d.symbol = true :=
+  (litOk_of_stringsOk h hd).1
+
+/-- The unit's string literals are as the compiler emits them
+(`stringsOk`). -/
+def checkStrings (p : Program) : Array Rejection :=
+  if stringsOk p then #[] else
+    #[{ id := "slice.string", message :=
+      "a string literal object clashes with a name or another literal of the unit, is empty, has code units the compiler does not emit, is not named `.str.N`, or has `2 ^ 32` code units or more" }]
 
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
@@ -3750,13 +3809,14 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
-  -- which the compiler does not emit yet, so a unit with any is refused,
-  -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
-  -- literal the frontend records though it folds the `sizeof`; `prune`
-  -- keeps only the literal objects its kept definitions designate, so it
-  -- also removes those the frontend recorded unreferenced, of a folded
-  -- `sizeof` or of brace elision). For a literal as an expression see
-  -- `checkExpr`, `prune` and `InSlice.strings`. An array
+  -- which the compiler emits as a read-only global of the unit
+  -- (`Compile.Lower.strGlobal`), so each must be as it emits them
+  -- (`checkStrings`). `prune` keeps only the literal objects its kept
+  -- definitions designate, so it removes those the frontend recorded
+  -- unreferenced, of a folded `sizeof "abc"` or of brace elision. For a
+  -- literal as an expression see `checkExpr` and `InSlice.strings`; one
+  -- whose address a static initialiser takes is refused by
+  -- `Names.check` (`names.symbol`). An array
   -- initialised from one references no literal object (`prune` removes
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
@@ -3764,8 +3824,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- element (`{ .a = "ab", .a[2] = 'x' }`), see
   -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
-  let strs : Array Rejection := if p.strings.isEmpty then #[] else
-    #[{ id := "slice.string", message := "string literals are outside the slice" }]
+  let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
 
@@ -3788,17 +3847,19 @@ def InSlice (p : Program) : Prop := (check p).isEmpty = true
 
 instance (p : Program) : Decidable (InSlice p) := inferInstanceAs (Decidable (_ = true))
 
-/-- A unit of the first slice has no string literals (`check`'s
-`slice.string`), so its startup memory has no blocks of them
-(`C.InitMem.strs`). -/
-theorem InSlice.strings {p : Program} (h : InSlice p) : p.strings = #[] := by
-  cases hp : p.strings.isEmpty
-  · unfold InSlice check checkAt at h
+/-- The string literals of a unit of the slice, with or without floats,
+are as the compiler emits them (`checkAt`'s `slice.string`, `strOk`). -/
+theorem InSliceAt.strings {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) : stringsOk p = true := by
+  cases hp : stringsOk p
+  · unfold checkAt checkStrings at h
     simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
     have := congrArg Array.size (Array.isEmpty_iff.1 h)
     simp only [Array.size_append, List.size_toArray, List.length_singleton, List.length_nil] at this
     omega
-  · exact Array.isEmpty_iff.1 hp
+  · rfl
+
+/-- `InSliceAt.strings` for the first slice. -/
+theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings (fl := false) h
 
 /-! ## Unused header definitions
 
@@ -3998,9 +4059,8 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   let sfs := p.sharedFunctions.filter fun f => fs.any (·.symbol == f.symbol)
   let sgs := p.sharedGlobals.filter fun g => gs.any (·.symbol == g.symbol)
   -- The literals a kept definition designates (not computed for a unit
-  -- with none), a kept other name's inline body included. A list: the
-  -- unit is refused anyway if any is left (`slice.string`), so the
-  -- lookup's cost is that of a rejected unit.
+  -- with none), a kept other name's inline body included; the others
+  -- would be objects no code reaches.
   let strs := if p.strings.isEmpty then [] else
     fs.toList.flatMap funStrs ++ sfs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
   { p with

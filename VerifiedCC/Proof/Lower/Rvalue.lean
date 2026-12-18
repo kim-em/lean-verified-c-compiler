@@ -681,6 +681,12 @@ theorem lvalue_var_global (hc : Compat X Y) {g t c l} (h : Typed.lvalue Y (.mk (
   rw [lvalue, lvalueNode]
   exact Succ.bind (succ_symRef hc h) fun _ _ => Succ.pure trivial
 
+theorem lvalue_str (hc : Compat X Y) {s t c l} (h : Typed.lvalue Y (.mk (.stringLit s) t c l) = true) :
+    Succ (lvalue X (.mk (.stringLit s) t c l)) (fun _ => True) := by
+  simp only [Typed.lvalue] at h
+  rw [lvalue, lvalueNode, hc.P, if_pos h]
+  exact Succ.pure trivial
+
 theorem lvalue_deref {sb : Bool} {e t c l} (ih : IH X Y e) (h : Typed.lvalue Y (.mk (.deref e sb) t c l) = true) :
     Succ (lvalue X (.mk (.deref e sb) t c l)) (fun _ => True) := by
   simp only [Typed.lvalue, Bool.and_eq_true] at h
@@ -802,7 +808,7 @@ theorem lvalue_succ (hc : Compat X Y) : ∀ e : Ast.Expr, IHL X Y e
   | .mk (.deref e _) _ _ _, h => lvalue_deref (rvalue_succ hc e) h
   | .mk (.intConst _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.floatConst _) _ _ _, h => by simp [Typed.lvalue] at h
-  | .mk (.stringLit _) _ _ _, h => by simp [Typed.lvalue] at h
+  | .mk (.stringLit _) _ _ _, h => lvalue_str hc h
   | .mk (.conv _ _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.unary _ _ _) _ _ _, h => by simp [Typed.lvalue] at h
   | .mk (.logNot _) _ _ _, h => by simp [Typed.lvalue] at h

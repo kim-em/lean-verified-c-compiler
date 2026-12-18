@@ -237,11 +237,12 @@ private def intake? (src : String) : Option (List String × List String) :=
 -- Brace elision through a nested structure: the frontend records an
 -- unreferenced literal while probing the enclosing structure, which
 -- `prune` removes (docs/design/SLICES.md), automatic and static: the
--- raw unit is refused (`slice.string`), the pruned one accepted.
+-- raw unit's literal is as the compiler emits it (`Slice.strOk`), so
+-- neither is refused, and the pruned one has no literal left.
 #guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
-#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some true
+#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some false
 #guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
-#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
+#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some false
 
 /-- A header with a helper outside the slice (a `double` parameter), one
 calling it, and a static object outside the slice. -/
@@ -328,7 +329,7 @@ frontend's `checkWellTyped`, which the driver runs on it). -/
 theorem prune_shared_names : True := by
   run_tac do
     let r := [intakeWT? sharedObjSrc, intakeWT? sharedStrSrc, intakeWT? sharedCallSrc]
-    unless r == [some ([], true), some (["slice.string"], true), some ([], true)] do
+    unless r == [some ([], true), some ([], true), some ([], true)] do
       throwError m!"got {repr r}"
     -- The other names themselves: removed with an unused object, kept
     -- with a used one and with a kept function.
@@ -559,30 +560,56 @@ private def ids23? (src : String) : Option (List String) :=
   some ["slice.expr"]
 #guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
 
-/-! String literals (the strings slice) are outside the slice: a unit
-with any is refused (`slice.string`), since the semantics gives each its
-startup block (`C.InitMem.strs`) and the compiler emits none yet. `check`
-refuses a literal no definition evaluates too (the literal of `sizeof
-"abc"` is still an object of the elaborated unit, `Program.strings`);
-`prune` removes the literals no kept definition designates, so the
-intake accepts that unit, and one whose only literal is in an unused
-header helper. -/
+/-! String literals (the strings slice) are in the slice as expressions: a
+literal designates its array object, which the compiler emits as a
+read-only global of the unit (`Compile.Lower.strGlobal`), so `check`
+asks only that each literal be as it emits them (`slice.string`,
+`Slice.strOk`: a code unit, of a width of 1, 2 or 4 bytes, in range, its
+symbol no name of the unit nor an earlier literal's). `prune` still
+removes the literals no kept definition designates (the literal of
+`sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
+literal whose address a static initialiser takes is refused by
+`Names.check`: its relocation names `.str.N`, no identifier. -/
 
-theorem string_unit_rejected :
+theorem string_unit_checked :
     (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
-      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[256] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] },
+        { symbol := ".str.0", elem := .char, units := #[0] }] })) =
+      ([], ["slice.string"], ["slice.string"], ["slice.string"]) := by
   decide +kernel
 
-#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
-#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+/-- The literals' names and element types: `.str.N` with `N` decimal
+(`Slice.litName`), and 1, 2 or 4 bytes wide with every code unit in
+range. -/
+theorem string_unit_names :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.17", elem := .ushort, units := #[65535, 0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.x", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := "s", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .long, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .ushort, units := #[65536] }] })) =
+      ([], ["slice.string"], ["slice.string"], ["slice.string"], ["slice.string"], ["slice.string"]) := by
+  decide +kernel
+
+/-- A literal's symbol is no name the unit declares (here a function
+`.str.0`, as an `__asm__` label could name one). -/
+theorem string_unit_decl :
+    idsOf (check { unit #[mkFn ".str.0" "t.c" .external [] #[] (.block #[] #[.ret (some i0)])] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }) = ["slice.string"] := by
+  decide +kernel
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
+#guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false
+#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
+  some ["names.symbol"]
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
-#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
-#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
-  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
-  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
+  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some false
 
 /-! Arrays initialised from string literals (the strings slice, C17
 6.7.9p14, p15) are in: a string step of an automatic array
@@ -674,8 +701,8 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
 #guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
--- A retained pointer initialiser from a literal stays outside.
-#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
+-- A pointer initialised from a literal designates the literal's object.
+#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some []
 
 private def chQ : QualType := .mk (.int .char) {} none
 private def arrOf (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
@@ -1179,7 +1206,7 @@ theorem unused_helper_string_pruned :
 theorem used_helper_string_kept :
     ((intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).1.strings.size,
       (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).2).contains
-        "slice.string") = (1, true) := by
+        "slice.string") = (1, false) := by
   decide +kernel
 
 theorem used_helper_kept :

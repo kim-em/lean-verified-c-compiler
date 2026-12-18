@@ -1010,7 +1010,7 @@ include hA
 
 -- The match on `LowRAt` at either flag (its floating constructors at `true`)
 -- takes a little over the default heartbeats.
-set_option maxHeartbeats 300000 in
+set_option maxHeartbeats 400000 in
 mutual
 theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcTAt Y fl e →
     DecompAt L a X G Y ρ m fl (.src e) n code (MRPAt X G fl n r n')
@@ -1138,6 +1138,7 @@ theorem LowLAt.decomp : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → co
     DecompAt L a X G Y ρ m fl (.src e) n code (MLPAt X G fl n p n')
   | _, _, _, _, _, _, .local _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .global _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, .str _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .deref h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
       (fun h1 => LowRAt.decomp h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))

@@ -117,7 +117,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .var (.local _), ty, c, loc, _ => RC.nil _
   | .intConst _, _, _, _, _ => rc_mk (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
-  | .stringLit _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .stringLit _, _, _, _, _ => RC.nil _
   | .conv k e _ _, _, _, _, _ => rc_mk (by simp) fun _ => by
     cases k <;> simp only [checkNode] <;> exact RC.skip (expr_rc e)
   | .unary _ k e, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)

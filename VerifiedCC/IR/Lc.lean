@@ -298,6 +298,11 @@ structure Unit where
   same order, and block `i` of the startup memory is the same symbol for
   both (`C.InitMem`). -/
   syms : List SymRef := []
+  /-- The symbols of the unit's string literals (`.str.N`, the C unit's
+  `strings`, in order), each also a read-only global of the unit with
+  internal linkage. Their blocks follow every unit's symbols' (`Lc.syms`,
+  as `C.Linked.statics`). -/
+  strs : List String := []
   globals : List Global
   decls : List FuncDecl
   funcs : List Func

@@ -159,13 +159,21 @@ def termSyms : Mx.Term → List SymRef
 def unitRefs (_o : Opts) (m : Mx.Unit) : List SymRef :=
   m.funcs.map (·.name) ++ m.globals.map (·.name) ++ m.decls.map (·.name)
 
+/-- The name of a string literal's object, `.str.N` with `N` decimal
+(`Frontend.Slice.litName`): no symbol of another kind ends its label
+with `.` and a digit. -/
+def LitName (s : String) : Prop :=
+  ∃ c cs, s.toList = '.' :: 's' :: 't' :: 'r' :: '.' :: c :: cs ∧ ∀ x ∈ c :: cs, x.isDigit = true
+
 /-- **Names and sizes within the asm library's rules**, beyond `Mx.Ok`:
 
 * `tag`: the unit tag is a plain name, starting with a letter or `_`,
   that does not start with `__vcc_` (so the labels `tag.name` of
   internal symbols are plain and never section start labels);
 * `plain`: every symbol name of the unit is plain, not reserved, does
-  not start with `.L` or `__vcc_`, and has no `.` (C identifiers);
+  not start with `.L` or `__vcc_`, and has no `.` (C identifiers), or
+  is an internal symbol's `.str.N` with `N` decimal (`LitName`, a
+  string literal's object, labelled `tag..str.N`);
 * `distinct`: the unit's symbols (functions, objects, declarations) have
   distinct labels, except that a declaration may repeat a definition;
 * `align`: every object the unit defines (with an initialiser) has an alignment that is a power of two of at most
@@ -182,9 +190,9 @@ emit printable code. -/
 structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
   tag : VerifiedAsm.Names.isPlain o.unitTag = true ∧ (o.unitTag.front.isAlpha ∨ o.unitTag.front = '_') ∧
     ¬ o.unitTag.startsWith "__vcc_"
-  plain : ∀ g ∈ unitRefs o m, VerifiedAsm.Names.isPlain g.name = true ∧
+  plain : ∀ g ∈ unitRefs o m, (VerifiedAsm.Names.isPlain g.name = true ∧
     g.name ∉ VerifiedAsm.Check.reservedNames ∧ ¬ g.name.startsWith ".L" ∧ ¬ g.name.startsWith "__vcc_" ∧
-    '.' ∉ g.name.toList
+    '.' ∉ g.name.toList) ∨ (g.internal = true ∧ LitName g.name)
   distinct : ((m.funcs.map (·.name) ++ m.globals.map (·.name)).map (symLabel o)).Nodup
   align : ∀ g ∈ m.globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧ g.size < 2 ^ 63 ∧
     (items.toList.map DataItem.size).sum < 2 ^ 63

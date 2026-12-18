@@ -44,6 +44,9 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
     (Slice.checkFunction d).rejections.isEmpty = true
   globalChecked : ∀ g ∈ X.P.globals.toList, g.symbol ∈ C.usedSyms X.P →
     (Slice.checkGlobal g).rejections.isEmpty = true
+  /-- The unit's string literals are as the compiler emits them
+  (`Slice.checkStrings`). -/
+  strs : Slice.stringsOk X.P = true
 
 /-- The slice's checks of an expression find nothing; `d` says that its
 value is discarded (`Slice.checkExpr`). -/
@@ -169,7 +172,7 @@ theorem ite_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
 /-- A designator: the forms that `checkExpr` checks against the object
 types. -/
 def Desig : ExprNode → Prop
-  | .var _ | .deref .. | .member .. => True
+  | .var _ | .deref .. | .member .. | .stringLit _ => True
   | _ => False
 
 /-- `__builtin_memcpy`, the one node `Slice.checkExpr` admits only where

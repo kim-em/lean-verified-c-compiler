@@ -637,21 +637,52 @@ theorem symLabel_toList' (o : Opts) (g : SymRef) (hi : g.internal = true) :
     (symLabel o g).toList = o.unitTag.toList ++ '.' :: g.name.toList := by
   rw [symLabel_toList]; simp [hi]
 
-theorem sym_cross {o o' : Opts} (hne : o.unitTag ≠ o'.unitTag) {g g' : SymRef} (hg : NameOk g.name)
-    (hg' : NameOk g'.name) (h : symLabel o g = symLabel o' g') : g.internal = false ∧ g'.internal = false := by
-  have hd := hg.2.2.2.2
-  have hd' := hg'.2.2.2.2
+/-- An internal symbol's label is a prefix, `.`, and a tail without `.`:
+the tag and a plain name, or the tag with `.str` and a literal's
+number (`LitName`). -/
+theorem int_split (o : Opts) {g : SymRef} (hi : g.internal = true) (hg : RefOk g) :
+    ∃ T tl, (symLabel o g).toList = T ++ '.' :: tl ∧ '.' ∉ tl ∧
+      ((T = o.unitTag.toList ∧ NameOk g.name ∧ tl = g.name.toList) ∨
+        (T = o.unitTag.toList ++ ['.', '.', 's', 't', 'r'] ∧ ∃ c cs, tl = c :: cs ∧ c.isDigit = true)) := by
+  rcases hg with hg | ⟨-, c, cs, hs, hd⟩
+  · exact ⟨_, _, symLabel_toList' o g hi, hg.2.2.2.2, .inl ⟨rfl, hg, rfl⟩⟩
+  · refine ⟨o.unitTag.toList ++ ['.', '.', 's', 't', 'r'], c :: cs, ?_, fun hm => ?_, .inr ⟨rfl, c, cs, rfl, hd c List.mem_cons_self⟩⟩
+    · rw [symLabel_toList' o g hi, hs]; simp
+    · have := hd _ hm; revert this; decide
+
+theorem sym_cross {o o' : Opts} (hne : o.unitTag ≠ o'.unitTag) {g g' : SymRef} (hg : RefOk g)
+    (hg' : RefOk g') (h : symLabel o g = symLabel o' g') : g.internal = false ∧ g'.internal = false := by
   have h' := congrArg String.toList h
+  have ext : ∀ {x : SymRef}, RefOk x → x.internal = false → '.' ∉ x.name.toList := by
+    rintro x (hx | ⟨hx, -⟩) hxi
+    · exact hx.2.2.2.2
+    · rw [hx] at hxi; cases hxi
   cases hi : g.internal <;> cases hi' : g'.internal
   · exact ⟨rfl, rfl⟩
   · rw [symLabel_toList' o' g' hi'] at h'
     simp only [symLabel, hi, Bool.false_eq_true, ite_false] at h'
-    exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) hd
+    exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) (ext hg hi)
   · rw [symLabel_toList' o g hi] at h'
     simp only [symLabel, hi', Bool.false_eq_true, ite_false] at h'
-    exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) hd'
-  · rw [symLabel_toList' o g hi, symLabel_toList' o' g' hi'] at h'
-    exact absurd (String.toList_inj.mp (split_ch_rev '.' hd hd' h').1) hne
+    exact absurd (h' ▸ List.mem_append_right _ List.mem_cons_self) (ext hg' hi')
+  · exfalso
+    obtain ⟨T, tl, he, hd, hc⟩ := int_split o hi hg
+    obtain ⟨T', tl', he', hd', hc'⟩ := int_split o' hi' hg'
+    rw [he, he'] at h'
+    obtain ⟨hT, htl⟩ := split_ch_rev '.' hd hd' h'
+    have nstart : ∀ {n : String} {c : Char} {cs : List Char}, NameOk n → n.toList = c :: cs → c.isDigit = true →
+        False := by
+      intro n c cs hn hs hc
+      obtain ⟨c0, cs0, hs0, hc0, -⟩ := isPlain_iff.mp hn.1
+      rw [hs] at hs0
+      obtain ⟨rfl, rfl⟩ := List.cons.inj hs0
+      rw [digit_not_start hc] at hc0; cases hc0
+    rcases hc with ⟨rfl, hn, rfl⟩ | ⟨rfl, c, cs, rfl, hcd⟩ <;>
+      rcases hc' with ⟨rfl, hn', rfl⟩ | ⟨rfl, c', cs', rfl, hcd'⟩
+    · exact hne (String.toList_inj.mp hT)
+    · exact nstart hn htl hcd'
+    · exact nstart hn' htl.symm hcd
+    · exact hne (String.toList_inj.mp (List.append_cancel_right hT))
 
 end tags
 
@@ -862,7 +893,9 @@ theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     rw [← hsym]
     exact List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩
   · obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
-    obtain ⟨g, hg, hk, hgy⟩ := global_of_mem hA.lowU hy1
+    rcases global_of_mem hA.lowU hy1 with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
+    rotate_left
+    · rw [hd] at hi; cases hi
     obtain ⟨hn, -, -, hst⟩ := global_ok hgy
     have hst' : g.status ≠ .declaration := hst.mp (by rw [hyi]; rfl)
     have hi' : (Lower.refOf g.symbol g.linkage).internal = false := by rw [← hn]; exact hi
@@ -954,7 +987,9 @@ theorem Setting.ref_label (hS : Setting units lcs objs bases) {i o P U obj b}
   rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
   · exact .inl (symLabel_func_uLabels hf)
   · cases hint : y.name.internal
-    · obtain ⟨g0, hg0, hk, hgy⟩ := global_of_mem hA.lowU hy
+    · rcases global_of_mem hA.lowU hy with ⟨g0, hg0, hk, hgy⟩ | ⟨d, -, hd⟩
+      rotate_left
+      · rw [hd] at hint; cases hint
       have hn := (global_ok hgy).1
       have hext := refOf_internal.mp (hn ▸ hint)
       refine .inr ⟨rfl, ?_⟩
@@ -997,7 +1032,11 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     refLabel o (mOf U) s ∈ uLabels o (mOf U) place ∨ (⟨none, refLabel o (mOf U) s⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms := by
   have hP := hS.ps_get hA.unit
   obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
-  obtain ⟨g0, hg0, hk, hgy, hst, hit⟩ := mglobal_src hA.lowU hy1 hyi
+  rcases mglobal_src hA.lowU hy1 hyi with ⟨g0, hg0, hk, hgy, hst, hit⟩ | ⟨d, -, -, hit⟩
+  rotate_left
+  · rw [hit, Array.toList_map] at hs
+    obtain ⟨v, -, hv⟩ := List.mem_map.1 hs
+    cases hv
   obtain ⟨ini, hini, hm⟩ : ∃ ini, g0.init = some ini ∧ LeanCFrontend.Ast.DataItem.addr s off ∈ ini.flat.toList := by
     rw [hit] at hs
     cases hgi : g0.init with
@@ -1018,13 +1057,13 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     cases hr : (srcL (units.map (·.2))).resolve i s with
     | none => rw [hr] at hz; cases hz
     | some blk => exact ⟨blk, rfl⟩
-  have hstr : (srcL (units.map (·.2))).strs = [] := Proof.Lower.strs_nil_of_lower hS.lower
+  have hnl := DataImageProof.lit_ne_of_addr hA.low (y := y.1) hy1 hyi hs
   unfold C.Linked.resolve at hblk
   have hPu : (srcL (units.map (·.2))).units[i]? = some P := hP
   rw [hPu] at hblk
   obtain ⟨l, hl, hsl⟩ : ∃ l, C.declLinkage P s = some l ∧ C.symOf i s l ∈ (srcL (units.map (fun u : Opts × Ast.Program => u.2))).syms := by
     cases hdl : C.declLinkage P s with
-    | none => simp [hdl, C.Linked.strBlock, hstr] at hblk
+    | none => simp [hdl, DataImageProof.strBlock_none hP hnl] at hblk
     | some l =>
       simp only [hdl] at hblk
       unfold C.Linked.blockOf at hblk
@@ -1166,7 +1205,9 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
   | none =>
     have hP := hS.ps_get hA.unit
     cases hint : g.name.internal
-    · obtain ⟨g0, hg0, hk, hgy⟩ := global_of_mem hA.lowU hg
+    · rcases global_of_mem hA.lowU hg with ⟨g0, hg0, hk, hgy⟩ | ⟨d, -, hd⟩
+      rotate_left
+      · rw [hd] at hgi; cases hgi
       obtain ⟨hn, -, -, hst⟩ := global_ok hgy
       have hdecl : g0.status = .declaration := by
         rcases Decidable.em (g0.status = .declaration) with h | h

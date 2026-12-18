@@ -804,6 +804,14 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
   | .var (.global s none), _ => do pure (.sym (← symRef X s))
+  -- A string literal designates its array object (`Red.stringLit`,
+  -- `C.Linked.strBlock`), the unit's read-only global of the literal's
+  -- symbol (`strGlobal`), of internal linkage; a name the unit declares
+  -- would denote its symbol instead (`C.Linked.resolve`), which the intake
+  -- rules out (`Slice.checkStrings`).
+  | .stringLit s, _ =>
+    if (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
+    else fail s!"the string literal '{s}' is not one of the unit's"
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
     -- The member at its offset in the unit's composite table
@@ -1268,6 +1276,16 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
   pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
 
+/-- The read-only global of a string literal (C11 6.4.5p6: an array of
+static storage duration; p7: modifying it is undefined): of the literal's
+symbol `.str.N`, internal to its unit, as large and as aligned as its
+startup block (`C.StrBlock`), holding its code units, each an integer of
+the element type's width (`C.unitBytes`). -/
+def strGlobal (T : Target) (d : StringData) : Lc.Global :=
+  let w := C.unitSize T d.elem
+  { name := ⟨d.symbol, true⟩, size := d.units.size * w, align := (T.intLayout d.elem).align,
+    readOnly := true, init := some (d.units.map (DataItem.int w ·)) }
+
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses
 (`C.usedSyms`), then the functions likewise. An unused declaration is no
@@ -1310,7 +1328,12 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats
     | none => pure none
-  pure { target := P.target, syms, globals, decls, funcs, visAttrs := visAttrs P }
+  -- The string literals' objects: their symbols (`Lc.Unit.strs`, whose
+  -- blocks follow every unit's symbols', `C.Linked.statics`) and their
+  -- read-only globals (`strGlobal`).
+  let strs := P.strings.toList.map (·.symbol)
+  let globals := globals ++ P.strings.toList.map (strGlobal T)
+  pure { target := P.target, syms, strs, globals, decls, funcs, visAttrs := visAttrs P }
 
 end Lower
 

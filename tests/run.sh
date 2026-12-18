@@ -2442,10 +2442,12 @@ void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
+int __real_puts(const char *s);
 void *__wrap_malloc(size_t n) { fprintf(stderr, "malloc %zu\n", n); return __real_malloc(n); }
 void __wrap_free(void *p) { fprintf(stderr, "free %s\n", p ? "ptr" : "null"); __real_free(p); }
 void *__wrap_memset(void *d, int c, size_t n) { fprintf(stderr, "memset %zu %d\n", n, c); return __real_memset(d, c, n); }
 void *__wrap_memcpy(void *d, const void *s, size_t n) { fprintf(stderr, "memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+int __wrap_puts(const char *s) { fprintf(stderr, "puts %zu\n", strlen(s)); return __real_puts(s); }
 WRAP
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
@@ -2471,15 +2473,15 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
-  # wrappers (ld --wrap) that count the calls of malloc, free, memset and
-  # memcpy, one line per call in order with its byte count (and free's
-  # null arguments), and forward them to the C library, must both exit 0
+  # wrappers (ld --wrap) that count the calls of malloc, free, memset,
+  # memcpy and puts, one line per call in order with its byte count (and
+  # free's null arguments; puts's string length), and forward them to the C library, must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=puts"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then

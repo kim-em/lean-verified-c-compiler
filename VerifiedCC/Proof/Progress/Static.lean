@@ -388,6 +388,8 @@ structure SCtx (L : Linked) (a : Act) (P : Program) (B : List String) : Prop whe
   target : L.target = Target.x86_64_linux
   bound : ∀ x ∈ B, (a.locals x).isSome
   resolve : ∀ s, (declLinkage P s).isSome → s ∈ usedSyms P → (L.resolve a.unit s).isSome
+  /-- A string literal of the unit has its block. -/
+  str : ∀ s, P.strings.any (·.symbol == s) = true → (L.strBlock a.unit s).isSome
 
 abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr (ctxOf P a) e fl = true → scE B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
@@ -887,7 +889,9 @@ theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl : Bool) (e : Ast.Expr), IHL L a 
       (ge_lvalue hc fl e h₁.1.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
   | fl, .mk (.intConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.floatConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, .mk (.stringLit _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
+  | fl, .mk (.stringLit s) _ _ _, h₁, _, _ => by
+    simp only [Typed.lvalue, Bool.and_eq_true, ctxOf] at h₁
+    exact .stringLit (hc.str s h₁.2)
   | fl, .mk (.conv _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.unary _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
   | fl, .mk (.logNot _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h

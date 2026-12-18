@@ -274,7 +274,8 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   let X : Typed.Ctx := { T := Target.x86_64_linux, P := p, vars }
   have hS : Setting (Env.ofFunction Target.x86_64_linux p f b) X :=
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked hs hd hu,
-      fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1⟩
+      fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
+      Slice.InSlice.strings hs⟩
   have hO : Objs X f.type.ret :=
     { target := rfl
       nodup := hFW.namesUnique

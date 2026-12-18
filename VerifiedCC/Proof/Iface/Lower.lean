@@ -93,12 +93,13 @@ declares and uses. -/
 def kept (P : Ast.Program) (g : GlobalVar) : Bool := g.status != .declaration || (C.usedSyms P).contains g.symbol
 
 theorem unit_globals {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) :
-    Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) U.globals := by
+    ∃ gs, Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) gs ∧
+      U.globals = gs ++ P.strings.toList.map (Lower.strGlobal T) := by
   unfold Lower.unit at h
   obtain ⟨gs, hgs, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
-  exact forall₂_of_mapM hgs
+  exact ⟨gs, forall₂_of_mapM hgs, rfl⟩
 
 theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
     (h : Lower.global T cs g = .ok y) :
@@ -122,17 +123,26 @@ theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc
   · rfl
   · rw [hc] at this; cases this
 
-/-- A global of a lowered unit is the lowering of a kept object. -/
+/-- A global of a lowered unit is the lowering of a kept object, or a
+string literal's read-only global (`Lower.strGlobal`). -/
 theorem global_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {y : Lc.Global}
-    (hy : y ∈ U.globals) : ∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y := by
-  obtain ⟨g, hg, hgy⟩ := pw_mem_right (unit_globals h) y hy
-  obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
-  exact ⟨g, hg, hk, hgy⟩
+    (hy : y ∈ U.globals) : (∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y) ∨
+      ∃ d ∈ P.strings.toList, y = Lower.strGlobal T d := by
+  obtain ⟨gs, hpw, he⟩ := unit_globals h
+  rw [he] at hy
+  rcases List.mem_append.1 hy with hy | hy
+  · obtain ⟨g, hg, hgy⟩ := pw_mem_right hpw y hy
+    obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
+    exact .inl ⟨g, hg, hk, hgy⟩
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hy
+    exact .inr ⟨d, hd, rfl⟩
 
 /-- A kept object of a unit is lowered to one of its globals. -/
 theorem mem_of_global {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {g : GlobalVar}
-    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y :=
-  pw_mem_left (unit_globals h) g (List.mem_filter.2 ⟨hg, hk⟩)
+    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y := by
+  obtain ⟨gs, hpw, he⟩ := unit_globals h
+  obtain ⟨y, hy, hgy⟩ := pw_mem_left hpw g (List.mem_filter.2 ⟨hg, hk⟩)
+  exact ⟨y, he ▸ List.mem_append_left _ hy, hgy⟩
 
 /-! ### The lowering's functions -/
 

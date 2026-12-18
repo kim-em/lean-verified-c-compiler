@@ -1044,14 +1044,28 @@ a nested structure (`struct S { struct { char a[2]; } inner; } s = {
 "a" };`) it records one while probing whether the literal initialises
 the enclosing structure, then uses only the code units for the member.
 `prune`, not the elaboration, removes such an entry, as it removes the
-literal of `sizeof "abc"`. `InSlice.strings` (see there, and `prune`) is unchanged: `slice.string` refuses the
-entries that survive `prune`. For a literal as an
-expression see `Slice.checkExpr`, `Slice.prune` and `InSlice.strings`
-(`char *p = "hi";` is refused, `slice.string` and `slice.expr`): the main
-statements' initial memory places the literal's block at its label
-`tag..str.N` (`ImageStart`'s `pin`; `ImageMem` checks the address of a
-block revealed at startup; ledger decision 49:d), and the compiler does not emit the
-literals there yet (the next PRs).
+literal of `sizeof "abc"`.
+
+A literal as an expression in a function body (`puts("hi")`, `const
+char *p = "hi";`, `"xyz"[2]`) is in the slice: `Slice.checkExpr` admits
+`stringLit` as an lvalue (converted to a pointer to its first element,
+or the operand of `sizeof`), and the compiler emits each entry of the
+unit's `strings` that survives `prune` as a read-only object of the unit
+(`Lower.strGlobal`: its code units as `.int` items, of the element
+type's size and alignment), in `.rodata` at the label `tag..str.N`,
+where the main statements' initial memory places the literal's block
+(`ImageStart`'s `pin`; `ImageMem` checks the address of a block
+revealed at startup; ledger decision 49:d); `stringLit` lowers to the object's address.
+`InSlice.strings` (`slice.string`, `Slice.stringsOk`) checks that the
+entries are as the compiler emits them (no symbol a declaration of the
+unit or an earlier literal has, nonempty, fewer than `2 ^ 32` code
+units, 1, 2 or 4 bytes wide with every code unit in range, named
+`.str.N` with `N` decimal); the frontend gives every literal such an
+entry. tests/intake/accept/string-expr.c and
+tests/intake/accept-libc/strings.c are in the slice. A literal's address
+in a static initialiser (`const char *s = "hi";` at file scope) stays
+refused, `names.symbol` (tests/intake/reject/string-static-init.c),
+until the compiler emits such relocations (the next PR).
 
 * The intake: for a static array's typed `StaticInit.string` see
   `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic
