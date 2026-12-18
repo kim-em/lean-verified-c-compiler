@@ -66,6 +66,7 @@ import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.AbiTests
+import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
 import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
@@ -349,6 +350,9 @@ import VerifiedCC.Proof.CStep.SimPlug
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
+import VerifiedCC.Proof.CStep.CallInMono
+import VerifiedCC.C.SemTestsCallInMem
+import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.Progress.Inv
@@ -407,6 +411,8 @@ import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
+import VerifiedCC.C.SemTestsPtrBytesRed
+import VerifiedCC.C.MemRep
 import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
@@ -419,6 +425,7 @@ import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
+import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs

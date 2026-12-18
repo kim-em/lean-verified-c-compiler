@@ -1051,7 +1051,11 @@ theorems compare the traces (`Sem.Refines`).
   every call in).
 - **retOut.** When `pc` is the `ra` of the innermost call in, with the
   callee-saved registers and `rsp` as the environment left them and the
-  direction flag clear: emit `retOut (retVal w data)` and wait. At that
+  direction flag clear: emit `retOut (retVal w data) (byte data.dmem)`,
+  with the data memory at the return as its snapshot (#36's snapshot
+  part; a matching source return's snapshot satisfies `Mem.SnapOK`,
+  which relates it to the shared objects), and
+  wait. At that
   address no instruction of ours executes (`Intercepted` covers the
   externals' addresses and the innermost `ra`).
 - **exit, abort.** While it has control, the environment may end the

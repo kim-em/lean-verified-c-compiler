@@ -3867,6 +3867,29 @@ Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
 the mutation renames the rejection instead.
 
+### Arrays initialised from string literals in the intake (decision 46, first part)
+
+The mutations of the intake's rules for an array initialised from a
+literal (docs/design/SLICES.md, *Arrays initialised from string
+literals*), each killed by a test of tests/lean/IntakeTests
+(Frontend/Slice) or `IR/Lc/LowerTests` (Frontend/Typed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `stri-slice-step` | Frontend/Slice | checkInitStep: an automatic string initialiser is refused | `string_init_accepted` | |
+| `stri-slice-static` | Frontend/Slice | checkStaticInit: a static string initialiser is refused | `static_string_init_accepted` | |
+| `stri-slice-arrok` | Frontend/Slice | compInitStep: `strArrOk` not asked | `string_init_counts` | |
+| `stri-slice-rows` | Frontend/Slice | compInitStep: a string step into a row of an array of arrays is admitted | `string_init_rows` | |
+| `stri-arrok-count` | Frontend/Slice | strArrOk: `count ≤ n` for `count = min n units.size` | `string_init_counts` | |
+| `stri-arrok-room` | Frontend/Slice | strArrOk: `units.size ≤ n + 1` not asked | `string_init_counts` | |
+| `stri-arrok-volatile` | Frontend/Slice | strArrOk: an array with a volatile part is admitted | `string_arr_volatile` | |
+| `stri-arrok-vol-above` | Frontend/Slice | strArrOk: an array inside a volatile object is admitted | `string_arr_volatile` | |
+| `stri-arrok-kind` | Frontend/Slice | strArrOk: any integer kind (`__int128`) is admitted | `string_arr_kind` | |
+| `stri-typed-arrok` | Frontend/Typed | initStep: a string step without `strArrOk` | IR/Lc/LowerTests `typed_string_step` | `Typed.strStep_facts` (Frontend/TypedFacts), then the Lower and Progress proofs |
+
+`str-slice-refusal` above still applies: the step of an array initialised
+from a literal has no `StringData`, so `InSlice.strings` is unchanged.
+
 ## Member access commits an ambiguous pointer
 
 `Red.member` (`C/Expr.lean`) commits an ambiguous base pointer by the
@@ -5923,6 +5946,56 @@ match.
 | `c1-slice-abi` | Frontend/Slice | checkCovered: a definition outside DefCovered is in the slice | IntakeTests `valist_param_rejected` | not measured |
 | `c1-slice-abi-unchecked` | Frontend/Slice | checkAt: definitions are not checked against DefCovered | IntakeTests `valist_param_check` | not measured |
 
+
+## The ABI relation completed for the switch (decision 50, PR C2a)
+
+The cases of `Target/X64/Abi.lean` added for the switch to machine events
+(`Readable`, `ArgsInAt`, `abiTy` of an `unread` value, `AbiMatch`'s
+`callInUncovered` case, `AccsMatch`'s `xchg` and `forbidden` cases) and
+the access bytes of `Target/X64/Event.lean` (`accByte`, `liftAccess`,
+`liftFrom`; docs/design/ABI-MATCH.md, sections 2 and 4), tested directly
+by `VerifiedCC/Target/AbiTests.lean`. Thirteen PR B and C1 mutants were
+re-anchored on the changed text (`Touches` and `AccsMatch.vol` now read
+the access's width, `AccsMatch` takes the `xchg` tag, a call in reads
+`ArgsInAt`): `m50-callin-addr`, `m50-callin-args`, `m50-callin-ops`,
+`m50-callin-top`, `m50-touches-hi`, `m50-touches-lo`, `m50-touches-empty`,
+`m50-accs-skip`, `m50-accs-bytes`, `m50-accs-width`, `m50-accs-rest`,
+`m50-accs-missing` and `c1-accs-unread`; `m50-inwindow` and
+`m50-inwindow-start` are unchanged: they mutate `InWindow`, which
+`Readable` calls, but their named tests exercise `ArgsAt`; the call-in
+window is tested directly by `c2a-readable-window` (`argsInAt_unread_top`)
+and `m50-callin-top` (`not_abiMatch_callIn_stack_top`). The 38 entries were
+run once each (`scripts/mutation_check.py -j 4`, without the artifact
+cache), each killed by the named test: the other 37 in one batch, and
+`c2a-evmatch-tag`, added after Codex's first review of PR #485, in a
+separate run then.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `c2a-abity-unread-class` | Target/X64/Abi | abiTy: an unread argument is classified by the other class | Target/AbiTests `not_argsInAt_unread_sse` | not measured |
+| `c2a-readable-window` | Target/X64/Abi | Readable: a stack slot reaching past the free stack is readable | Target/AbiTests `argsInAt_unread_top` | not measured |
+| `c2a-readable-mapped` | Target/X64/Abi | Readable: a stack slot with an unmapped byte is readable | Target/AbiTests `argsInAt_unread_hole` | not measured |
+| `c2a-argsin-unread` | Target/X64/Abi | ArgsInAt: an unread argument may be in a readable slot | Target/AbiTests `not_argsInAt_unread_readable` | not measured |
+| `c2a-argsin-readable` | Target/X64/Abi | ArgsInAt: a passed argument may be in an unreadable slot | Target/AbiTests `not_argsInAt_unread_top_value` | not measured |
+| `c2a-argsin-bytes` | Target/X64/Abi | ArgsInAt: a passed argument's slot need not hold its bytes | Target/AbiTests `not_abiMatch_callIn_args` | not measured |
+| `c2a-callin-argsin` | Target/X64/Abi | AbiMatch: a call in's arguments are read as a call out's | Target/AbiTests `abiMatch_callIn_unread` | not measured |
+| `c2a-uncovered-addr` | Target/X64/Abi | AbiMatch: an uncovered call in may be at any address | Target/AbiTests `not_abiMatch_callInUncovered_addr` | not measured |
+| `c2a-uncovered-ops` | Target/X64/Abi | AbiMatch: an uncovered call in may have other operations | Target/AbiTests `not_abiMatch_callInUncovered_ops` | not measured |
+| `c2a-uncovered-none` | Target/X64/Abi | AbiMatch: an uncovered call in matches no machine call in | Target/AbiTests `abiMatch_callInUncovered` | not measured |
+| `c2a-xchg-tag` | Target/X64/Abi | AccsMatch: any instruction's read and write may be one volatile write | Target/AbiTests `not_accsMatch_xchg_plain` | not measured |
+| `c2a-xchg-width` | Target/X64/Abi | AccsMatch: an xchg may write fewer bytes than the value's width | Target/AbiTests `not_accsMatch_xchg_width` | not measured |
+| `c2a-xchg-unread` | Target/X64/Abi | AccsMatch: an xchg may write an unread value | Target/AbiTests `not_accsMatch_xchg_unread` | not measured |
+| `c2a-xchg-bytes` | Target/X64/Abi | AccsMatch: an xchg may write other bytes than the value's | Target/AbiTests `not_accsMatch_xchg_value` | not measured |
+| `c2a-forbidden-touch` | Target/X64/Abi | AccsMatch: an access touching no volatile range may be forbidden | Target/AbiTests `not_accsMatch_forbidden_other` | not measured |
+| `c2a-forbidden-end` | Target/X64/Abi | AccsMatch: events may follow a forbidden access | Target/AbiTests `not_accsMatch_forbidden_more` | not measured |
+| `c2a-forbidden-none` | Target/X64/Abi | AccsMatch: an unmatched access to a volatile range never ends a block | Target/AbiTests `accsMatch_forbidden_after` | not measured |
+| `c2a-evmatch-tag` | Target/X64/Abi | EvMatch: an instruction's accesses are matched as if it were never an xchg | Target/AbiTests `evMatch_xchg` | not measured |
+| `c2a-lift-before` | Target/X64/Event | liftAccesses: a read sees the memory before the step even after a write of the step | Target/AbiTests `lift_write_read` | not measured |
+| `c2a-lift-once` | Target/X64/Event | liftAccesses: a byte written twice is taken from the memory after the step | Target/AbiTests `lift_twice` | not measured |
+| `c2a-lift-after` | Target/X64/Event | liftAccesses: a byte written once is taken from the memory before the step, for the write and for a later read of it | Target/AbiTests `lift_read_write` | not measured |
+| `c2a-lift-prefix` | Target/X64/Event | liftAccesses: the accesses before an access are not counted | Target/AbiTests `lift_write_read` | not measured |
+| `c2a-lift-width` | Target/X64/Event | liftAccess: an access is one byte narrower than its span | Target/AbiTests `lift_read_write` | not measured |
+
 ## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
 
 Each block records the byte ranges of its volatile-qualified subobjects
@@ -6142,6 +6215,17 @@ was run once and killed by its named test.
 | `rf-envresp-decode` | C/Step | EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined | C/SemTestsDeep `env_ret_bad_bool_not_ub` | not measured |
 | `rf-envresp-decode-callin` | C/Step | EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined | C/SemTestsAbiShape `callIn_unread_not_respOK` | not measured |
 
+## A call in's target, judged after its operations (issue #487)
+
+| Mutation | File | Change | Designated test | Also rejected by |
+|---|---|---|---|---|
+| `cv-callin-before` | C/Step | Step.callIn: the target is judged before the operations, so a callback the reads make callable does not start | C/SemTestsCallInVis `callIn_after_reads` | not measured |
+| `cv-callinvol-before` | C/Step | Step.callInVol: the target is judged before the operations, so a callback with volatile parameters the reads make callable does not start | C/SemTestsCallInVis `callInVol_after_ops` | not measured |
+| `cv-callinub-before` | C/Step | Step.callInUB: the target is judged before the operations, so a callback the reads make callable whose parameters cannot be placed is not undefined | C/SemTestsCallInVis `callInUB_after_ops` | not measured |
+| `cv-envviol-target-before` | C/Step | EnvViolation (callIn): the no-target check uses the memory before the operations, so a callback the reads make callable is a violation | C/SemTestsCallInVis `callIn_after_reads_ok` | not measured |
+| `cv-envviol-shape-before` | C/Step | EnvViolation (callIn): in the EnvOps arm, uses the CallInShape before the operations, admitting an ill-shaped call in as a violation | C/SemTestsCallInVis `callIn_after_reads_arity` | not measured |
+| `cv-uncov-target-before` | C/Step | EnvViolation (callInUncovered): in the EnvOps arm, the target is judged before the operations, so an uncovered callee the reads make callable is no violation | C/SemTestsCallInVis `uncovered_after_reads` | not measured |
+
 ## Issue #359: qualification conversions (C17 6.3.2.3p2)
 
 `c-r1-conv-align` and `c-r4-void-round-trip` follow the new premise of
@@ -6161,6 +6245,45 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## Issue #244: units the link discarded
+
+A `--gc-sections` link can discard a recorded unit whole
+(`ImageCheck.unitDiscarded`, `discardsOf`; docs/DRIVER.md, *Units the
+link discarded*). `tests/link-image.sh` also checks these on GNU ld's
+links and lean-cc's own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-discard-partial` | ImageCheck | unitDiscarded: a unit the link kept part of is taken as discarded whole | ImageTests `discard_partial` | not measured |
+| `img-discard-defined` | ImageCheck | unitDiscarded: a unit with no anchor in the image but one of its external names there is taken as discarded | ImageTests `discard_defined` | not measured |
+| `img-discard-dynsym` | ImageCheck | SymIndex.of: the dynamic symbol table is not read, so a name of the unit only in .dynsym is no evidence | ImageTests `discard_defined` | not measured |
+| `img-discard-binding` | ImageCheck | SymIndex.globalDef: a symbol of any binding counts as one of the unit's external names, so another file's static of that name refuses the discard | ImageTests `discard_whole` | not measured |
+| `img-discard-local` | ImageCheck | unitDiscarded: a local symbol of one of the unit's labels is no evidence that the unit was kept | ImageTests `discard_local_kept` | not measured |
+| `img-discard-no-anchor` | ImageCheck | unitDiscarded: a piece without an anchor no longer keeps its unit, so a unit whose other anchors are gone is taken as discarded | ImageTests `discard_no_anchor` | not measured |
+| `img-discard-symtab` | ImageCheck | discardsOf: an image without a symbol table is classified like one with an empty table (every unit seems discarded) | ImageTests `discards_no_symtab` | not measured |
+| `img-discard-all` | ImageCheck | discardsOf: a link whose units all seem discarded is refused only through the fallback, as unwitnessed (discardUnwitnessed), not as allDiscarded | ImageTests `discards_all` | not measured |
+| `img-discard-witness` | ImageCheck | discardsOf: a discard needs no unit's retained local anchor to witness that the local symbols were not stripped | ImageTests `discards_unwitnessed` | not measured |
+| `img-discard-listed` | ImageCheck | discardsOf: a link with a unit's classification problem (a partial discard, say) flags no discard, so the units it discarded whole are not listed | ImageTests `discards_listed_on_refusal` | not measured |
+| `img-discard-defined-only` | ImageCheck | SymIndex.globalDef: an undefined symbol of one of the unit's names counts as evidence that the unit was kept | ImageTests `discard_undefined_weak` | not measured |
+| `img-discard-undefined-anchor` | ImageCheck | SymIndex.of: an undefined symbol of an anchor's name counts as the anchor | ImageTests `discard_undefined_anchor` | not measured |
+| `img-discard-dynsym-file` | ImageCheck | discards: the file's dynamic symbol table is not passed on, so a name of the unit only in .dynsym is no evidence | ImageTests `discards_dynsym_file` | not measured |
+| `img-discard-copies` | ImageCheck | copiesProblem: a unit the image carries two identical records of, with one copy's anchors, passes as kept | ImageTests `discards_copies` | not measured |
+| `img-discard-copies-anchorless` | ImageCheck | copiesProblem: a unit carried twice with a piece that has no anchor is refused as kept in part, not left to place | ImageTests `discards_copies` | not measured |
+
+## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `snap-retout-internal` | C/Step | Step.retOut: a return into an internal caller may be a return to the environment | C/SemTestsSnap `no_retOut_into_internal` | not measured |
+| `snap-retout-late-convert` | C/Step | Step.retOut: the result is converted after the activation's objects die | C/SemTestsSnap `return_local_addr` | not measured |
+| `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
+| `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |
 
 ## The edition (CHOICE-ORACLE.md section 10, PR 2)
 
@@ -6203,9 +6326,26 @@ reload is shown, and every pointer result has empty provenance. In `qm`, at the 
 `x`, the only candidates at `0x1000`, every load of `p`
 holding reconstructed bytes spelling `0x1000`, their shared boundary
 (`pInts`, `pStored`), is the ambiguity with the next identifier,
-so two loads are distinct ambiguities that `Mem.SameObj` does not
-relate; intact fragments of an ambiguous pointer reload as that one
-ambiguity.
+so two loads are distinct ambiguities, which `Mem.SameObj` relates since
+#440 PR 2 by linking them (`ambLink`, `Mem.link`: later uses pick
+alike); intact fragments of an ambiguous pointer reload as that one
+ambiguity. Two ambiguities sharing exactly one candidate, the upper of one and the
+lower of the other, a live object block, in distinct classes with no
+recorded choice, are related by committing both to it (`ambUpLow`, `ambLowUp`); a pair whose
+only common candidate is in the same position has no rule. `ambLink` does not apply
+once either side has a recorded choice (`sameObj_amb_committed_none`),
+nor do the crossed rules (VerifiedCC/C/SemTestsPtrBytesRed.lean
+`sameObj_crossed_committed_none`; one side
+normalised to its other candidate, VerifiedCC/C/SemTestsPtrBytes.lean
+`sameObj_shared_committed_other_none` and SemTestsPtrBytesRed.lean
+`alias_other_choice`). That file also checks the steps that consume the
+rules (`Red.ptrRel`, `Red.ptrDiff`), the uses after a link, linked aliases,
+unsequenced operands, the environment's returns and frees;
+VerifiedCC/IR/Lc/SemTests.lean `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel` and
+`lc_amb_alias` the IR forms. `Mem.choiceOf` reads a choice
+through the representative `Mem.ambRep`, and `Mem.commit` records it
+there (`link_picks_alike`); VerifiedCC/C/MemRep.lean proves that `link`
+keeps the representative idempotent.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6214,8 +6354,15 @@ ambiguity.
 | `c440-cand-unexposed` | C/Mem | Cand: an unexposed object is a candidate, so v[7] = 0 with no read, of an object not yet exposed, keeps *p | C/SemTestsPtrBytes `no_cand` | not measured |
 | `c440-inttoptr-none-any` | C/Mem | IntToPtr.none: an address with a candidate may still convert to empty provenance, so a reload after v[7] = v[7] may lose *p | C/SemTestsPtrBytes `charcopy_reload_every` | not measured |
 | `c440-inttoptr-two-upper` | C/Mem | IntToPtr.two: an address at the boundary of two exposed objects converts to the upper one, not an ambiguity | C/SemTestsPtrBytes `boundary_load` | not measured |
-| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct ambiguities with the same candidates are in one object | C/SemTestsPtrBytes `sameObj_distinct_amb_none` | not measured |
+| `c440-amb-same-any` | C/Mem | SameObj.ambSame: two distinct identifiers with the same candidates also compare without a link, returning the memory unchanged, so later uses of the two can pick differently | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
 | `c440-ptrints-no-bump` | C/Mem | Decode.ptrInts: the ambiguity counter does not move, so consecutive decodes of one boundary address share an ambiguity | C/SemTestsPtrBytes `ptrInts_amb_fresh` | not measured |
+| `c440-link-dropped` | C/Mem | SameObj.ambLink: two ambiguities in previously separate classes are not linked, so their later uses pick independently: one can pick x and the other y | C/SemTestsPtrBytes `sameObj_distinct_amb` | not measured |
+| `c440-link-choice-premise` | C/Mem | SameObj.ambLink: the first may already have a recorded choice; the link keeps it and the unresolved second inherits it, while the rule still reports the upper block even when that choice is the lower one | C/SemTestsPtrBytes `sameObj_amb_committed_none` | not measured |
+| `c440-uplow-choice-premise` | C/Mem | SameObj.ambUpLow: the first may already have a recorded choice, so a raw pair whose first is committed to its other candidate still compares in the shared block | C/SemTestsPtrBytesRed `sameObj_crossed_committed_none` | not measured |
+| `c440-uplow-one-commit` | C/Mem | SameObj.ambUpLow: only the first records the shared candidate, so the second can later pick its other one | C/SemTestsPtrBytes `sameObj_shared_amb` | not measured |
+| `c440-link-noop` | C/Mem | Mem.link: changes nothing, so ambiguities in previously separate classes stay separate after a link and do not pick alike | C/SemTestsPtrBytes `link_picks_alike` | not measured |
+| `c440-commit-key-self` | C/Mem | Mem.commit: records the choice for the identifier itself, not its representative, so a commit through a nonrepresentative is read by no member of the class, itself included | C/SemTestsPtrBytes `link_picks_alike` | not measured |
+| `c440-choiceof-self` | C/Mem | Mem.choiceOf: reads the identifier's own choice, not its representative's, so a link has no effect on reading | C/SemTestsPtrBytes `link_picks_alike` | not measured |
 
 ## Issue #418: conversions to pointers to structures, unions and enumerated types
 
