@@ -205,8 +205,10 @@ def c23Std : List String := ["c2x", "c23", "gnu2x", "gnu23"]
 /-- The edition of C (`VerifiedCC.C.Std`) that the dialect of `-std=`
 selects for C input, or `none` for one that has none (a C23 mode,
 `c23Std`). The C99 modes are C99; the C11, C17 and C18 modes are C17
-(C17 is C11 with its defect reports applied, and is what GCC's C11 and
-C17 modes implement); no `-std=` is the frontend's default, GNU17 (GCC
+(C17 is C11 with its defect reports applied, which is why the semantics
+gives them one edition; the dialect itself is kept for preprocessing,
+where `__STDC_VERSION__` is `201112L` under `-std=c11` and `201710L`
+under `-std=c17`); no `-std=` is the frontend's default, GNU17 (GCC
 11's too; from GCC 15 the host's default is GNU23, so the host's
 preprocessing of C is given GNU17, `Build.defaultCStd`). The GNU forms
 select the edition of their ISO one: the extensions they add are the

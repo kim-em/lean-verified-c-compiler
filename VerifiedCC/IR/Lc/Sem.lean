@@ -29,10 +29,15 @@ frontend's, so that the lowering's simulation relates equal memories:
   (`Cfg.ToAbiList`, the C semantics' `C.ToAbiList` at the IR types), sharing what is reachable (`Mem.ExposeClosure`);
 * returns, the environment's responses (`extRet`, `callIn`, `exit`,
   `abort`, the silent step, `envStep`) and its memory operations
-  (`Mem.EnvOps`) are the C semantics', and so is what counts as a
-  contract violation (`EnvViolation`), except that `Lc` does not check
-  the library clauses of the external functions' contracts, which the C
-  semantics reads at the calling unit's edition (`ContractOK`).
+  (`Mem.EnvOps`) correspond to the C semantics' through the ABI
+  lowering, and so does what counts as a contract violation
+  (`EnvViolation`), which is not C's: `Lc` does not check the library
+  clauses of the external functions' contracts, which the C semantics
+  reads at the calling unit's edition, nor that a value is one of its C
+  type (a `_Bool` result of 2). An `Lc` violation is a C violation; an
+  `Lc` response that is no violation may be one of C's, when a check
+  only C makes fails, and `Lower.correct` maps it so
+  (`Proof/Lower/SimEnv.lean`).
 
 Symbols are resolved as in the C semantics (`C.Linked.syms`,
 `C.symOf`): block `i` of the startup memory is symbol `i` of `syms`, the
@@ -433,7 +438,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.wait (.pending f args hist rt dst k a :: stk) m) none (.wait (.pending f args hist rt dst k a :: stk) m)
   /-- During an external call, the environment makes operations and keeps
   control; the call stays pending (`C.Step.envStep`, which also checks
-  the call's contract, `ContractOK`). -/
+  the call's contract, its `allowed` clause at the call's edition). -/
   | envStep {f args hist rt dst k a stk m ops m₁} : m.EnvOps E.imageArea ops m₁ →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst k a :: stk) m₁)

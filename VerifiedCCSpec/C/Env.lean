@@ -290,11 +290,13 @@ The library clauses are edition-indexed (decision 70(b)): `pre`,
 and a C11/17 unit calling the same function are held to the contract of
 their own edition, as the environment supplies them (N1256 clause 7 for
 `.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`, such
-as 7.22.3.5p3's for `realloc` with a size of zero and no new object
-allocated, where C17 makes it implementation-defined whether the old
-object is freed; when `realloc` of a nonzero size fails, the old object
-stays allocated in both editions, N1256 7.20.3.4p3 and N2176
-7.22.3.5p3, and a null pointer is `malloc` of the size).
+as 7.22.3.5p3's for `realloc`. Its branches, in both editions (N1256
+7.20.3.4p3, N2176 7.22.3.5p3): a null pointer is `malloc` of the size;
+a pointer that no allocation returned, or one already freed, is
+undefined (`int x; realloc(&x, 0);`); for a live allocation, when no new
+object is allocated the old one stays allocated with its value
+unchanged, except that C17 makes it implementation-defined whether the
+old object is freed when the size is zero.
 A response, and the obligation not to diverge, are judged at the edition
 of the pending call they answer, the one its call was judged at. The
 definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is

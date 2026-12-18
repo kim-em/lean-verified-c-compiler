@@ -200,7 +200,7 @@ the target of its simulation).
   `ExposeClosure`, `extCall`), its returns (`retInternal`, `retOut`), and
   environment rules of its own that correspond to C's (`Lc.Step.extRet`
   and the rest), over C's relations on the environment's operations
-  (`Mem.EnvOps`, `Mem.EnvBadOps`), with its own `Lc.EnvViolation`, C's but for the library clauses; of the contract checks it
+  (`Mem.EnvOps`, `Mem.EnvBadOps`), with its own `Lc.EnvViolation`: an `Lc` violation is a C violation, and an `Lc` response that is none may still be one of C's when a check only C makes fails (a library clause, or a value of the C type, such as a `_Bool` result of 2), which the proof maps to C's `envBad`; of the contract checks it
   keeps only the top-level caller's, since a response or call that a
   library clause forbids is C's undefined behaviour or environment
   violation, which every `Lc` behaviour extending C's trace to that
