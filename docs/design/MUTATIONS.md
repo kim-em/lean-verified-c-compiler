@@ -6477,8 +6477,9 @@ every named test be reached. Its tests are:
   `pq_nested` proves its `CallInTotal` for a specification whose `post`
   holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
   of the block's `exit` and traps with that entry (trace before the
-  call, operations, memory) and the invocation's trace, and under which
-  the block may idle for ever, which `total` must excuse;
+  call, operations, memory) and the invocation's trace; the block may
+  idle for ever (`Step.asmIdle`), which the progress premise of `total`
+  excuses;
 * an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
   (`pq_keeps`), while in a later top-level call of `p` the environment
   writes the byte with the call's entry and `p` then yields

@@ -211,7 +211,8 @@ theorem toAbiRet_int {L : Linked} {cs es m m₁ r} {n : Int} (hT : L.target = T)
 
 /-- A return of an `int` to the environment (no internal frame on top:
 `Step.retInternal` resumes a C caller instead), from a function declared
-to return `int` and not `_Noreturn`, for the x86-64 target, given that
+to return `int` and not `_Noreturn`, for the x86-64 target: an inversion
+of a given step (its event, waiting state and snapshot), given that
 the sharing closure has an outcome once the callee's scopes are freed
 (`hx`; without one the return is `Step.retOutShareUB`). -/
 theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT : L.target = T)
@@ -258,7 +259,8 @@ theorem expose_ints_done {m} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v 
     Mem.ExposeClosure roots m m :=
   .done fun b blk h hb => hi b blk (reach_ints hr h) hb
 
-/-- In a complete placement, revealing more changes nothing. -/
+/-- Once every live block has a recorded address (`AllPlaced`),
+revealing more changes nothing. -/
 theorem revealMore_placed {m m₀} (hp : m.AllPlaced) (h : Mem.RevealMore m m₀) : m₀ = m := by
   induction h with
   | refl => rfl
@@ -349,8 +351,10 @@ theorem pq_target {fa u d body} (h : CallInTarget LPQ pqMem fa u d body) :
 
 /-- The contract of the block. The labelled responses it admits: a
 callback of `q` or an `exit` with status 0 first, and the block's end
-once `q` has returned 8; any other well-formed response is a violation
-(`Step.asmBad`, `Step.envBad`, to `.envWrong`). Its silent ones, which `allowed` does not check, stay
+once `q` has returned 8. Another response is not admitted: where its
+operations have an outcome or are themselves a violation it is a
+violation (`Step.asmBad`, `Step.envBad`, to `.envWrong`), and a read
+that disagrees with memory has no step. Its silent ones, which `allowed` does not check, stay
 possible: idling (`Step.asmIdle`) and a trap (`Step.asmTrap`, which the
 default `trap` allows). -/
 def cbAsm : AsmContract where
@@ -1304,8 +1308,11 @@ excused** (`CallInTotal.safe`'s `EnvPlaceStep`): the invocation is a
 callback during `g` (the stack `[gPend]`), whose call in takes
 `ep_step`, undefined behaviour of the environment's. A later excused
 step, inside the invoked call, is not exercised (a known limit): at an
-`asm` turn every live block is already placed (`Step.asmS0`), so it
-would need the callee's own external call. -/
+`asm` turn every live block is already placed (`Step.asmS0`), and the
+response checks allow no read there (`asmRespOK` limits a callback's
+and a process end's operations to I/O, `envRespOps` covers no `asmRet`
+or `asmStep`, and `EnvRespOK` asks an external call for `extRet` and
+`envStep`), so it would need the callee's own external call. -/
 theorem ep_nested : CallInTotal LPQ EnvSpec.any anySpec [gPend] epMem [] 64 [] epOps :=
   ⟨ep_safe, ep_noStuck, fun _ _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial,
     ep_no_div⟩
@@ -1368,9 +1375,9 @@ def wLog : Nat → List Event
   | k + 1 => wLog k ++ (wL (k % 6)).toList
 
 /-- An environment whose `asm` blocks admit one labelled response, their
-end with no outputs or operations (any other well-formed response is a
-violation, to `.envWrong`), so no callback can add a divergence of its
-own; the silent ones stay possible (idling, `Step.asmIdle`, which
+end with no outputs or operations (another response is a violation
+where its operations have an outcome or are one, and otherwise has no
+step), so no callback can add a divergence of its own; the silent ones stay possible (idling, `Step.asmIdle`, which
 the progress premise excuses, and a trap, `Step.asmTrap`). -/
 def wE : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ev = .asmRet [] [] none } }
 
