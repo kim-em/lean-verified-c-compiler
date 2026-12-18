@@ -951,7 +951,8 @@ followed for at most 40 links, as the kernel does (none past them). -/
 def creatablePath (p : String) : IO (Option String) := do
   let mut q := p
   let mut ended := false
-  for _ in [0:40] do
+  -- 41 reads: 40 links followed, and the last name read is no link.
+  for _ in [0:41] do
     if samePath.dirLike q then return none
     let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", q] }
     if r.exitCode != 0 then ended := true; break
@@ -969,16 +970,22 @@ def creatablePath (p : String) : IO (Option String) := do
 /-- Whether `dst` is one of the files `keep`. If `dst` exists: by device
 and inode, symbolic links followed, as `stat -L` reports them (one `stat`
 of `dst`, and one of all of `keep`; those that do not exist give no
-line). If not (a dangling symbolic link to a staged link's output not yet
-made, or a name that a missing output's symbolic link points to; #654's
-reviews): if the file that writing `dst` would create
-(`creatablePath`) is the one a member of `keep` that does not exist
-either names (an existing one is another file; so a clean build, whose
-objects exist when their dependency files are copied, runs no more). -/
+line; a name that is just a dash gets a leading `./`, as GNU `stat`
+takes a lone dash for its standard input). If not, and `dst` is a symbolic link (a dangling one
+to a staged link's output not yet made; #654's reviews): if the file
+that writing `dst` would create (`creatablePath`) is the one a member of
+`keep` that does not exist either names (an existing one is another
+file). The extra lookups run only when `dst` is a dangling link and a
+kept path is missing. A `dst` that is no link is written (an output
+`app -> app.d` is replaced by the link, as by GCC's, which writes
+`app.d`). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   if keep.isEmpty then return false
-  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
+  let lit (p : String) := if p == "-" then "./-" else p
+  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst] }
   if d.exitCode != 0 then
+    let isLink ← try pure ((← System.FilePath.symlinkMetadata dst).type == .symlink) catch _ => pure false
+    if !isLink then return false
     let missing ← keep.filterM fun (k : String) => return !(← System.FilePath.pathExists k)
     if missing.isEmpty then return false
     let some t ← creatablePath dst | return false
@@ -986,7 +993,7 @@ def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
       if (← creatablePath k) == some t then return true
     return false
   let id := d.stdout.trimAscii.toString
-  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep }
+  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep.map lit }
   return (ks.stdout.splitOn "\n").any (· == id)
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed

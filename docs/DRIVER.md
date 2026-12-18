@@ -171,8 +171,9 @@ whether or not the check takes the link (staged, or in place outside its
 scope, `-Wl,-z,lazy` say), with one exception in place: when a
 dependency file is the output (by its name, the user's `-MF` or the
 default one, `-MD x.S -o app.d`, or as another name of it, a symbolic
-link; not `/dev/null`), it is written (its rule as *Dependency files*
-says), and that write's changed stamp is taken for the link's output,
+link; not `/dev/null`) and is written there (not when it is also a kept
+object, *Dependency files*), its rule as *Dependency files* says, that
+write's changed stamp is taken for the link's output,
 which is then read for records as a written output is (*Checking
 separate links*; so is any other write there before the link, an
 assembler listing `-Wa,-al=app` say); a partial link
@@ -328,7 +329,12 @@ leaves `app` as it was (GCC's preprocessor writes it), and one that
 succeeds ends as GCC's, `app` the new executable (but for a hard link
 made before the build, which keeps the old executable, where GCC's holds
 the rule: a departure). A dangling symbolic link to the output not yet
-made is taken for it too, by the path it resolves to. Assembly with
+made is taken for it too, by the path it resolves to. The other
+direction is not (an output `app` that is a symbolic link to `app.d`):
+`app.d` is written, as GCC's preprocessor writes it, and a link that
+succeeds replaces the link `app`, as GCC's does (one that fails leaves
+the link `app` as it was, now resolving to the rule, where GCC's ld
+removes it, as for any staged link that fails). Assembly with
 preprocessing is covered when a forwarded option only sets the mode
 (`-Wp,-M`, `-Wp,-MM`), with `-MD` or with a direct `-MF` (which gcc's
 preprocessor then writes); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
@@ -353,7 +359,9 @@ a lone `.S` unit's dependency file when that file is published by a copy
 (guarded: `-c`, which has objects to keep, a link that saves its objects,
 or a staged link; `-MD -Wa,--MD=app.d solo.S rec.o -o app` ends with the
 preprocessor's rule, where GCC's ends with the assembler's, a departure,
-#654). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+#654): the copy replaces what assembler steps before it wrote there,
+while a later step (another input's assembly, `tail.s` with
+`-Wa,-al=app.d`) can still write over it (the order is #663's). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
