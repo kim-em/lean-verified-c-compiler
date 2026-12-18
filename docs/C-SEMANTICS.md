@@ -405,6 +405,31 @@ read rule*):
   (indeterminate initial values), 6.2.6.1p5, 6.3.2.1p2, J.2; this is a
   concrete choice within the latitude DR 451 leaves.
 
+<a id="c17-147"></a>*Less defined than C17 (6.2.6.1p5, 3.19.2, 3.19.3): not yet kept out* (*The decision-72
+refusals*, *Not yet kept out*, *Using an indeterminate value*;
+[#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574)).
+A non-volatile read at an integer type wider than a byte (not a
+character type or `_Bool`) of an object any of whose bytes is
+indeterminate gives `mixed` (`Mem.Decode.indet`), and a use of the
+value of the kinds listed above is then undefined, though copying it
+is not. These types have no padding bits and no trap representation on
+this target, so where 6.3.2.1p2 does not apply C17 gives the value read
+an unspecified value, and such a use is defined. No refusal keeps it
+out (`slice.init`, `Slice.checkCompInit`, covers automatic structure and
+union objects, not scalars): with `int main(void) { return (int)f(); }`,
+lean-cc accepts `unsigned f(void) { unsigned x, saved; unsigned char *p
+= (unsigned char *)&x; p[1] = 0; p[2] = 0; p[3] = 0; p[0] += (saved =
+x, 0); return saved; }`, where the read of `x` gives `mixed`, the copy
+into `saved` is defined, and `return saved`, which C17 defines in either
+evaluation order of the compound assignment, goes `wrong`
+(`SemTestsIndetScalar.x_read_mixed`, `saved_copy`,
+`return_saved_wrong`, and `add_saved_no_step` for an arithmetic use). In
+this semantics the compound assignment's character read of the
+never-written `p[0]` gives `undef` too, and `+` on it has no step, a
+loss of its own (*Using an indeterminate value*); the tests pin the
+scalar read alone. The lift is #574: #267's C3 widened to scalars, or a
+dedicated follow-up.
+
 Passing an indeterminate value to a function, or returning one, is
 undefined in this semantics where C would pass it on: this is an explicit
 restriction (*Restrictions*), kept from the spike so that internal calls
@@ -1312,8 +1337,11 @@ intake refuses a jump past an initialiser (`slice.jump-init`, which C17
 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
 6.8.6.1 constrain only jumps into a variably modified object's scope; a
 block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c). An uninitialised scalar
-(an `unsigned char` buffer, say) is still indeterminate and its read
-undefined, the semantics' general choice (*Bytes and the uninitialised-read rule*).
+(an `unsigned char` buffer, say) is still indeterminate, and a use of
+its value undefined, the semantics' general choice (*Bytes and the
+uninitialised-read rule*), less defined than C17 where C17 gives an
+unspecified value and not yet kept out (*Not yet kept out*, *Using an
+indeterminate value*; for a non-character read, `c17-147`).
 
 **Pointer arithmetic within a structure.** As for arrays (*Pointer
 operations*), pointer arithmetic and comparisons are bounded by the
@@ -10947,6 +10975,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
+| [Bytes and the uninitialised-read rule](#c17-147) (a non-volatile read at an integer type wider than a byte, not a character type or `_Bool`, of an object with an indeterminate byte gives `mixed`; a use that needs its value is then undefined, where C17 gives an unspecified value, though copying it is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `return_saved_wrong` and `add_saved_no_step` pin today's `mixed` and the later `wrong` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*;
 tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c,
@@ -11849,7 +11878,8 @@ profile refusal):
   for a type with no trap representation (every integer type here other than `_Bool`, whose bytes other than 0 and 1 the model treats as traps, and
   `unsigned char` always) C17 gives an unspecified value unless 6.3.2.1p2
   applies. Keeping it out means refusing every read of an object that
-  may be uninitialised.
+  may be uninitialised. Its non-character case, a read at an integer type
+  wider than a byte, is `c17-147` (#574).
 * *The placement of unrevealed internal blocks* (restriction 9, issue
   #29; baseline: the loaded image's placement, a claim distinct from
   C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
