@@ -72,10 +72,10 @@ premises hold of the result. `LinkedFrom compileObj`'s clauses (every
 unit compiles, one base per section, each aligned, the foreign component
 foreign, `Link.link` succeeds), `Link.LinkLoaded.wf` (`wfErrors = []`),
 `Open.LinkLoaded`'s `objsFit` and `declsFit` for the units' interface
-`Open.ifaceOf`, whose one entry is `f` with one 32-bit argument and a
-32-bit result at the address `0x401000` its label `imageLabel` names (so
-a call in at it, and the return, are the events of a call/return trace),
-and the label that `Main.ImageMem` places `f`'s revealed block at.
+`Open.ifaceOf`, which calls no function, and `f` at the address
+`0x401000` its label `imageLabel` names, in our code (so a call in at
+it, and the return, are the events of a call/return trace), and the
+label that `Main.ImageMem` places `f`'s revealed block at.
 
 What is not here, and why: the kernel cannot evaluate `compileUnit` (the
 asm library's checker, `Program.check`, which emission runs, does not
@@ -89,8 +89,7 @@ program (`Target.LinkTests.fixture_loaded`), and an initial state of the
 statements (`Main.ImageStart`) with a defined start and a call/return
 trace for a hand-written source in `tests/lean/ImageStartTests.lean`.
 The whole of `Open.LinkLoaded`, the boundary's `Open.Boundary`
-included, is inhabited for a hand-built linked program with an entry,
-from which the open process takes a call/return trace
+included, is inhabited for a hand-built linked program, from which the open process takes a call/return trace
 (`Compile.OpenLoadedTests.id_loaded`, `id_call_return`; PR 21's fifth
 review). -/
 
@@ -103,7 +102,7 @@ def startC : Component where
   defs := [{ name := envRetL }]
 
 /-- The premises' computable parts for the compiled `f`. -/
-def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Open.Entry × Option Nat) := do
+def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Label × Option Nat × Bool) := do
   let p ← match IR.Lc.LowerTests.parse "int f(int x) { return x; }" with
     | .ok p => pure p
     | .error e => throw (IO.userError s!"f: {e}")
@@ -115,22 +114,24 @@ def idPremises : IO (Bool × Bool × List LinkError × Bool × Bool × List Open
   let shape := bases.length == objs.length && (objs.zip bases).all fun (o, b) =>
     b.length == o.sections.length && (o.sections.zip b).all fun (s, base) => base % s.align == 0
   match link ((objs.zip bases).map (fun (o, b) => o.component b) ++ [startC]) envRetL with
-  | .error es => return (shape, startC.foreign, es, false, false, [], none)
+  | .error es => return (shape, startC.foreign, es, false, false, [], none, false)
   | .ok L =>
     let F := Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } ["u"]
-    return (shape, startC.foreign, L.wfErrors, Open.objsFit L F, Open.declsFit L F, F.entries,
-      Open.addrNat L "f")
+    let a := Open.addrNat L "f"
+    return (shape, startC.foreign, L.wfErrors, Open.objsFit L F, Open.declsFit L F, F.extNames, a,
+      (Open.ourTextOf L).any fun r => a.any fun a => r.1 ≤ a && a < r.2)
 
 theorem id_unit_premises : True := by
   run_tac do
-    let (shape, fgn, wf, fit, decls, entries, addr) ← idPremises
+    let (shape, fgn, wf, fit, decls, extNames, addr, ours) ← idPremises
     expectEq shape true
     expectEq fgn true
     expectEq wf []
     expectEq fit true
     expectEq decls true
-    expectEq entries [{ label := "f", name := "f", sig := { args := [.int 32], ret := some (.int 32) } }]
+    expectEq extNames []
     expectEq addr (some 0x401000)
+    expectEq ours true
   trivial
 
 end VerifiedCC.Compile.LinkPipelineTests
