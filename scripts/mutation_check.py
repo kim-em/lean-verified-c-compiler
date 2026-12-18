@@ -18069,7 +18069,7 @@ MUTATIONS += [
          hunks=[('  s.name == ".relro_padding" && s.nobits && s.write &&', '  s.name == ".relro_padding" && s.nobits && true &&')],
          test=(ELFTESTS, "relro_padding_kept")),
     dict(id="elf-relro-pad-sym-addr",
-         what="File.relroPadding: a symbol whose raw st_value is in the section's range (absolute ones included) does not keep it",
+         what="File.relroPadding: a matching raw st_value alone (absolute ones included) no longer keeps the section; the index check remains",
          file=ELF,
          hunks=[('        (y.type != STT_TLS && s.addr ≤ y.value && y.value < s.addr + s.size)) &&', '        (y.type != STT_TLS && false)) &&')],
          test=(ELFTESTS, "relro_padding_kept")),

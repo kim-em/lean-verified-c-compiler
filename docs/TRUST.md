@@ -2103,8 +2103,14 @@ addresses. A section failing any condition is left to the reader's
 ordinary rules; as lld writes it, a writable, non-executable
 `SHT_NOBITS` section (a `.bss` piece), the model's layout then refuses
 it when a nonempty writable file-backed section (`.data`) follows it (a
-writable and executable one is refused too, by the
-writable-and-executable check or first by the layout). `Target/ElfTests.lean` tests the section
+writable and executable one is refused too: by the
+writable-and-executable check, once the rest of the reader accepts the
+image, or earlier, while the full check builds the model, by the layout
+or for a missing environment return label). A symbol whose raw
+`st_value` lands in the padding keeps it whatever it names: with
+`--emit-relocs`, the local `STT_SECTION` symbol of a `.tbss` that starts
+where the padding starts keeps the padding, and the layout then refuses
+the image. `Target/ElfTests.lean` tests the section
 reader (`rawSections`) on constructed files: which keep the padding in
 the section view and which the reader refuses (`relro_padding_out`,
 `relro_padding_kept`, `relro_padding_read_first`). It also tests
