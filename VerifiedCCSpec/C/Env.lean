@@ -180,8 +180,11 @@ inductive Event where
   /-- **An access the compiled code must not make** (decision 50,
   docs/design/ABI-MATCH.md, section 4): the source side of a target
   access matched by no source event that touches a static volatile
-  object (`Abi.AccsMatch.forbidden`). No C step makes this event, so no
-  execution of the source has it in its trace: it only lets a target
+  range (`Abi.AccsMatch.forbidden`). No C step on a trace from startup
+  makes this event (`openLTS_abiEvents`; for one step, from a state
+  whose pending events are the units', `State.EmitsOK`,
+  `Step.abiEvents`), so no execution of the source from its initial
+  states has it in its trace: it only lets a target
   event with such an access chop into a block of source events that ends
   there, keeping the prefix of matched accesses before it. -/
   | forbidden

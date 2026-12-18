@@ -78,12 +78,15 @@ structure RawSection where
 
 /-- A global or weak symbol of the produced image's symbol table, or a
 shared object's local definition the reader keeps
-(`Elf.File.rawSymbols`, `weak` false). -/
+(`Elf.File.rawSymbols`, `weak` false). `func` is an ELF type of a
+function (`STT_FUNC`), `obj` of an object (`STT_OBJECT`); neither is a
+symbol of no type (`STT_NOTYPE`, an assembly label). -/
 structure RawSym where
   name : String
   value : Nat
   size : Nat
   func : Bool
+  obj : Bool
   weak : Bool := false
   deriving DecidableEq, Repr
 
