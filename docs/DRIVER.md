@@ -485,11 +485,11 @@ default, so that a unit compiled at another PIE level gives its
 assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
-with the prototype is refused; PR 21's eleventh review). The check
-needs at least one given unit with code or data
-(`CUnit.hasCheckedBytes`); given units with none (declarations
-alone, say) are refused, since nothing would be compared with the image (#447), and
-may accompany a unit with code or data. Like
+with the prototype is refused; PR 21's eleventh review). The given
+units are refused when none of them has code or data
+(`CUnit.hasCheckedBytes`; declarations alone, say), since nothing
+would be compared with the image (#447); units without any are
+accepted beside one that has some. Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
 write the file named there).
@@ -1166,8 +1166,10 @@ links under `LC_ALL=fr_BE.utf8` (when installed) and the link's
 `--check-image --c-unit` of declarations alone (one and two units
 refused, and with `--loader-only` the conflict reported), and beside a
 unit with code, or with only `.data`, `.bss` or `.rodata`, given
-first or second, the check run (a changed `-D` or initializer
-rejected). The build-system harness
+first or second, the check run: in both orders, a changed `-D` is
+rejected with a code mismatch, and a changed `.data` or `.rodata`
+initializer with a data mismatch (the `.bss` unit is checked only to
+be accepted). The build-system harness
 asserts that the build's own link of each program ran the check (a
 `check-image` pass in its `--time-report`). In
 `tests/lean/DriverTests.lean`, `unit_records` covers the record's

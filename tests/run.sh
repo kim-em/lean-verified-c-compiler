@@ -1481,15 +1481,16 @@ for order in "val.c decl.c" "decl.c val.c"; do
   "$cc" --check-image="$out/stage/val" "${args[@]}" -DVAL=2 2>"$out/stage.err" \
     && pass "--check-image --c-unit of declarations beside a unit with code checks ($order)" \
     || fail "--check-image declarations beside code ($order): $(head -3 "$out/stage.err")"
-  "$cc" --check-image="$out/stage/val" "${args[@]}" 2>"$out/stage.err" \
-    && fail "--check-image beside declarations must still compare the unit with code ($order, without -DVAL=2)" \
-    || { grep -q "ImageError.code" "$out/stage.err" && pass "--check-image beside declarations still compares the unit with code ($order; without its -DVAL=2 it is rejected)" \
+  "$cc" --check-image="$out/stage/val" "${args[@]}" 2>"$out/stage.err"; drc=$?
+  [ "$drc" = 0 ] && fail "--check-image beside declarations must still compare the unit with code ($order, without -DVAL=2)" \
+    || { [ "$drc" = 1 ] && grep -Eq '^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.code [0-9]+$' "$out/stage.err" && pass "--check-image beside declarations still compares the unit with code ($order; without its -DVAL=2 it is rejected)" \
       || fail "--check-image beside declarations, code mismatch ($order): $(head -3 "$out/stage.err")"; }
 done
 #     A unit with only data (.data, .bss or .rodata) has bytes to compare:
 #     NAME, its definition, its main's declaration, a changed definition
 #     whose image check must fail with ImageError.data (none for .bss,
-#     whose zeros have no other value with that section).
+#     whose zeros have no other value in that section: it is checked
+#     to be accepted only).
 while IFS='|' read -r dn ddef dext dbad; do
   dd="$out/stage/dat-$dn"; mkdir -p "$dd"
   printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v; }\n' "$dext" > "$dd/main.c"
@@ -1505,10 +1506,14 @@ while IFS='|' read -r dn ddef dext dbad; do
   [ -n "$dbad" ] || continue
   #   The same path, so the same tag: only the initializer differs.
   printf '%s\n' "$dbad" > "$dd/d.c"
-  "$cc" --check-image="$dd/app" --c-unit="$out/stage/decl.c" --c-unit="$dd/d.c" 2>"$dd/err" \
-    && fail "--check-image must compare a $dn-only unit's data beside declarations (a changed initializer)" \
-    || { grep -q "ImageError.data" "$dd/err" && pass "--check-image compares a $dn-only unit's data beside declarations (a changed initializer is rejected)" \
-      || fail "--check-image $dn mismatch: $(head -3 "$dd/err")"; }
+  for order in "d.c decl.c" "decl.c d.c"; do
+    args=(); for d in $order; do [ "$d" = d.c ] && args+=(--c-unit="$dd/d.c") || args+=(--c-unit="$out/stage/$d"); done
+    "$cc" --check-image="$dd/app" "${args[@]}" 2>"$dd/err"; drc=$?
+    [ "$drc" = 0 ] && fail "--check-image must compare a $dn-only unit's data beside declarations ($order, a changed initializer)" \
+      || { [ "$drc" = 1 ] && grep -Eq '^  image: VerifiedCC\.Target\.LinkCheck\.ImageError\.data [0-9]+$' "$dd/err" \
+        && pass "--check-image compares a $dn-only unit's data beside declarations ($order; a changed initializer is rejected)" \
+        || fail "--check-image $dn mismatch ($order): rc=$drc $(head -3 "$dd/err")"; }
+  done
 done <<'DATA'
 .data|int v = 7;|extern int v;|int v = 8;
 .bss|int v;|extern int v;|
