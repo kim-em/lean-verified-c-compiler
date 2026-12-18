@@ -8,9 +8,10 @@ section 2 as short paragraphs, each with the reason that decided it.
 The follow-up for R1b is #313. Phase 2, the TRUSTED semantics change and
 then the proofs, is section 6.
 
-Declarations are cited by name. Section 1 describes the semantics before
-#309 (`origin/main`); the definitions of option (iii) are those of
-`resource-fault-impl`.
+Declarations are cited by name. Section 1, and every comparison with the
+semantics before #309, is against `8a10ad341` (the merge base of
+`resource-fault-impl`, before #418); the definitions of option (iii) are
+those of `resource-fault-impl`.
 
 ## 1. The problem
 
@@ -431,9 +432,8 @@ not refute it). Its conclusion keeps the `envBad` release.
 * **Exhaustive case analyses of `C.Step` and `RedUB`.** These gain the
   new rules: `Proof/Progress/Pres.lean`, `Jumps.lean`,
   `Proof/Lower/TInvStep.lean`, `Proof/CStep/AbiEvents.lean` and the
-  existing tests that analyse a step to `.wrong`. Those about
-  environment responses take `envPlaceUB` apart through its contract,
-  shape and coverage premises (`EnvRespOK`).
+  existing tests that analyse a step to `.wrong`. For those about
+  environment responses, see `Step.callIn_covered` and `Step.abiEvents`.
 * **The startup's `InitMem.placed`** (`Main/StartMem.lean`).
 
   Startup keeps `∃ pl, Consistent` (see `InitMem.placed`), which an
@@ -567,7 +567,7 @@ address is part of that work, not all of it.
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
-| decision 72 | see section 2 | see section 2 | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
+| decision 72 | see section 2 | see section 2 | conservative: observations unchanged in bounded memories; for environment allocation and the arguments, see `EnvOps.alloc` and `ArgsMem.mk`; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | section 2.3, *Milestone 8* (for the observations a pass matches), and OPT.md |
 
 ## 4. Decision
