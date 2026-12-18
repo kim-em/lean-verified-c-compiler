@@ -832,11 +832,9 @@ elif has "error" < r.log && cmp -s keep.o keep.o.1 && cmp -s keep.rec keep.rec.1
 else fail "record: failing compile: $(tail -2 r.log)"; fi
 
 # --- The round trip (#480): a program the round trip refuses gets no
-# record; without -fvcc-ast-record= it compiles. Since C23 is refused with
-# C input, the lossy enumeration (an enumeration whose compatible type is
-# a bit-field's, C23's fixed underlying type) no longer reaches -c: its
-# refusal by the source writer is tests/lean/DriverTests.lean's, and the
-# frozen API's tests/lean/FrozenTests.lean's. Here the type-tree bound: a
+# record; without -fvcc-ast-record= it compiles. The pinned codec gives
+# no program its structural comparison refuses (tests/lean/FrozenTests.lean
+# reaches it with another decoder). Here the type-tree bound: a
 # pointer type of 4097 nodes (4096 pointer levels), synthetic (settled
 # ruling 9 of #483).
 py 'print("extern int " + "*" * 4096 + "p;\nint f(void) { return 7; }")' > deep.c

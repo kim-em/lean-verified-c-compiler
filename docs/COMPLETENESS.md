@@ -202,13 +202,11 @@ while keeping the unit well typed (#368).
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
-refuses a program its encoding does not decode to (an enumeration whose
-compatible type is a bit-field's, which the pinned frontend gives only
-for C23's fixed underlying type: since C23 is refused with C input, only
-the in-memory entries, given the elaborated program (`Frozen.compile`
-and the source writer, `AstRecord.toJson`), reach it; the frozen command line
-compiles the program its `--ast=` input decodes to, whose width is
-already lost), and, before its structural comparison
+refuses a program its encoding does not decode to (the pinned codec
+gives none: it keeps a `bits` width since lean-c-frontend#276, and
+`encodeChecked` refuses the floating constants and depths it cannot
+keep, so the comparison checks that claim; the frozen command line
+compiles the program its `--ast=` input decodes to), and, before its structural comparison
 (the derived `BEq`, which can take time exponential in the size of a
 type graph with shared parts, and linear in the tree of one without), a program
 with a type-table entry of more than 4096 nodes as a tree (the bound is

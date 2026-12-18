@@ -208,20 +208,15 @@ rm -f fpe.ast.json fpe.record.json
   || { has "absolute name" < fpe.fx.log && [ ! -e fpe.ast.json ] && [ ! -e fpe.record.json ] \
        && pass "fixture: an elaboration with a pinned path error is refused, no document written" \
        || fail "fixture: path error: $(tail -2 fpe.fx.log)"; }
-# ... and a program its encoding cannot represent (#480: a C23 fixed
-# underlying type of a bit-field's type), by the round trip.
-mkpkg lo; sed -i 's/"dialect":"c17"/"dialect":"gnu23"/' lo/m.json
-cat > lo/src/m.c <<'C'
-struct S { unsigned long b : 40; };
-typedef __typeof__((0, ((struct S *)0)->b)) W;
-enum E : W { A = 1 };
-int f(void) { return 7; }
-C
+# ... and a program the round trip refuses (#480; here over the
+# type-tree bound, 4096 pointer levels: synthetic, settled ruling 9).
+mkpkg lo
+py 'print("extern int " + "*" * 4096 + "p;\nint f(void) { return 7; }")' > lo/src/m.c
 rm -f flo.ast.json flo.record.json
-"$fx" lo/m.json m.c flo > flo.fx.log 2>&1 && fail "fixture: a program the encoding cannot represent accepted" \
-  || { has "not the program its encoding reads back as" < flo.fx.log && [ ! -e flo.ast.json ] && [ ! -e flo.record.json ] \
-       && pass "fixture: a program its encoding cannot represent is refused by the round trip, no document written" \
-       || fail "fixture: lossy: $(tail -2 flo.fx.log)"; }
+"$fx" lo/m.json m.c flo > flo.fx.log 2>&1 && fail "fixture: a program the round trip refuses accepted" \
+  || { has "more than 4096 nodes as a tree" < flo.fx.log && [ ! -e flo.ast.json ] && [ ! -e flo.record.json ] \
+       && pass "fixture: a program the round trip refuses (over the type-tree bound) gets no document" \
+       || fail "fixture: round trip: $(tail -2 flo.fx.log)"; }
 
 # Where the classification cannot tell, the definition is kept: a system
 # header also reached by a user path (beside the primary file) has

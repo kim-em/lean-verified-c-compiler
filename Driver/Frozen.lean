@@ -96,23 +96,31 @@ def typeTreeSizes (doc : Json) : Except String (Array Nat) := do
 /-- **The round trip**: the canonical encoding of `p`
 (`Ast.JsonCodec.encodeChecked`), when it decodes to `p` itself, compared
 structurally (the derived `BEq` of `Ast.Program`), not by its text; or why
-not. A program the encoding cannot represent (an enumeration whose
-compatible type is a bit-field's, `IntKind.bits`, whose width the
-encoding drops) is refused: the record names a program by its encoding, and two programs
-with one encoding would have one identity (`AstRecord.identity`). A
+not. A program the encoding cannot represent is refused: the record names a program by its encoding, and two programs
+with one encoding would have one identity (`AstRecord.identity`). The
+pinned codec claims to represent every program it encodes (it keeps a
+`bits` width since lean-c-frontend#276, and `encodeChecked` refuses the
+floating constants and the depths it cannot keep), so the comparison
+checks that claim rather than a known loss (`roundTripWith` takes the
+decoder, which the tests replace to reach it). A
 program with an entry of its encoding's type table of more than `maxTypeTree` nodes as a tree is refused
 too, before the comparison, which can take time exponential in the size of the shared type
 graph (a type with no shared parts takes time linear in its tree). -/
-def roundTrip (what : String) (p : Ast.Program) : Except String String := do
+def roundTripWith (decode : Json → Except Ast.JsonCodec.DecError Ast.Program)
+    (what : String) (p : Ast.Program) : Except String String := do
   let doc ← (Ast.JsonCodec.encodeChecked p).mapError (s!"{what} cannot be encoded: {·}")
   let j ← (Json.parse doc).mapError (s!"{what}: its encoding does not parse: {·}")
   let sizes ← (typeTreeSizes j).mapError (s!"{what}: {·}")
   if sizes.any (· > maxTypeTree) then
     throw s!"{what} has a type (an entry of its encoding's type table) of more than {maxTypeTree} nodes as a tree (a chain of typedefs of function types, say), which the comparison of the program with its encoding read back cannot afford; it is not recorded"
-  let q ← (Ast.JsonCodec.decode j).mapError fun e => s!"{what}: its encoding does not decode: {e}"
+  let q ← (decode j).mapError fun e => s!"{what}: its encoding does not decode: {e}"
   unless q == p do
-    throw s!"{what} is not the program its encoding reads back as (at {(Ast.JsonCodec.firstDifference p q).getD "?"}): the frontend's encoding cannot represent it (an enumeration whose compatible type is a bit-field's, say), so a record of it would not name it exactly; it is not recorded"
+    throw s!"{what} is not the program its encoding reads back as (at {(Ast.JsonCodec.firstDifference p q).getD "?"}): the frontend's encoding cannot represent it, so a record of it would not name it exactly; it is not recorded"
   return doc
+
+/-- `roundTripWith` with the frontend's decoder: what both writers use. -/
+def roundTrip (what : String) (p : Ast.Program) : Except String String :=
+  roundTripWith Ast.JsonCodec.decode what p
 
 /-- The settings a frozen unit is compiled with: exactly those the
 frozen interface takes (docs/design/IMAGE-CHECK.md section 5, *Accepted

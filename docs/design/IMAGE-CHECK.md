@@ -683,10 +683,11 @@ so a consumer's proof is about the compared program only if its
 `Ast.Program` encodes to the certificate's text. Replay's check that
 `encode (decode doc) = doc` gives canonicality only. Linking the
 document to the proof's program also needs `decode (encode p) = p`,
-and that is false for the pinned codec: it writes an enum's compatible
-integer kind by name, so a `.bits` width is lost (`wEnumInfo`), and two
-programs that differ there, which `C.Linked.WF` can tell apart, share
-one document. So it is not trusted. It is checked instead, by a
+and that was false for an earlier pin, which wrote an enum's compatible
+integer kind by name, so that a `.bits` width was lost (`wEnumInfo`)
+and two programs that differ there, which `C.Linked.WF` can tell apart,
+shared one document; the current pin keeps the width
+(lean-c-frontend#276), but the codec is still not trusted for it. It is checked instead, by a
 structural comparison with `Ast.Program`'s derived `BEq` (the pinned
 `Program` derives no `DecidableEq`). That comparison runs in the
 executed, trusted checker unless a `LawfulBEq` proof is supplied, and

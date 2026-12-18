@@ -294,9 +294,9 @@ def chain (n : Nat) : Json := .obj #[("types", .arr <| #[.obj #[("kind", .str "i
 
 -- The round trip (`Frozen.roundTrip`, #480), through the library entry
 -- `Frozen.compile`: a program whose encoding reads back as itself
--- compiles; one whose enumeration's compatible type is a bit-field's
--- (`IntKind.bits`, whose width the encoding drops) is refused, by the
--- round trip's diagnostic.
+-- compiles; its structural comparison, which the pinned codec gives no
+-- program to fail, is reached below with a decoder that loses a field
+-- (`Frozen.roundTripWith`).
 def plainManifest : Pinned.Manifest :=
   { roots := #[{ name := "frontend", system := true, kind := .frontend }, { name := "src", kind := .package "src" }],
     source := "src" }
@@ -353,9 +353,29 @@ int f(int x) { return x + g; }
     | .ok _ => false
   | .error _ => false
 #guard (compileSrc "c17" "enum E { A }; int f(int x) { return x + A; }\n").toOption.isSome
-#guard match compileSrc "gnu23" "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nint f(void) { return 7; }\n" with
-  | .error e => (e.splitOn "(frozen): the program is not the program its encoding reads back as").length == 2
-  | .ok _ => false
+-- The enumeration whose compatible type is a bit-field's (C23's fixed
+-- underlying type), lossy under the earlier pin, reads back as itself
+-- (lean-c-frontend#276 keeps the width), and two that differ only in that
+-- width, 40 and 48 bits, have different encodings, so `Pinned.sameProgram`
+-- tells them apart (#483's settled ruling 15).
+def bitsEnum (w : Nat) : Option Ast.Program :=
+  (LeanCFrontend.elaborate { dialect := (Dialect.parse? "gnu23").getD default }
+    s!"struct S \{ unsigned long b : {w}; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W \{ A = 1 };\nextern enum E x;\nint f(void) \{ return 7; }\n"
+    "src/m.c").toOption.map (·.program)
+#guard ((bitsEnum 40).map fun p => p.enums.toList.map (·.compatible)) == some [.bits false 40]
+#guard ((bitsEnum 40).map fun p => (Frozen.roundTrip "p" p).toOption.isSome) == some true
+#guard (do let a ← bitsEnum 40; let b ← bitsEnum 48
+           return (!Pinned.sameProgram a b, (Frozen.roundTrip "a" a).toOption != (Frozen.roundTrip "b" b).toOption)) == some (true, true)
+-- A decoder that loses a field (here every function) makes the comparison
+-- refuse, by the round trip's diagnostic, where the frontend's decoder
+-- accepts the same program.
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    (Frozen.roundTrip "p" e.program).toOption.isSome &&
+    match Frozen.roundTripWith (fun j => (Ast.JsonCodec.decode j).map ({ · with functions := #[] })) "p" e.program with
+    | .error m => (m.splitOn "p is not the program its encoding reads back as (at functions").length == 2
+    | .ok _ => false
+  | .error _ => false
 -- The frontend's checker runs before the pruning: a program it rejects
 -- (an unused internal function of a system header defined twice, which
 -- elaboration never gives, and which the pruning would remove) is

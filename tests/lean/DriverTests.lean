@@ -3438,27 +3438,25 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) : Option
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
   | _ => false)
--- The source writer refuses a program its encoding cannot represent
--- (#480: an enumeration whose compatible type is a bit-field's, C23's
--- fixed underlying type, which `-c` no longer reaches since C23 is
--- refused with C input) by the round trip's diagnostic.
-def recLossy : Option Driver.AstRecord.Source := do
+-- The source writer runs the round trip (`Frozen.roundTrip`, #480) on
+-- both programs, each by its own diagnostic: the elaborated program over
+-- the type-tree bound (4096 pointer levels, 4097 nodes) ...
+def deepProg : Option LeanCFrontend.Ast.Program :=
+  (LeanCFrontend.elaborate {} ("extern int " ++ String.ofList (List.replicate 4096 '*') ++ "p;\nint f(void) { return 7; }\n")
+    "deep.c").toOption.map (·.program)
+def recDeep : Option Driver.AstRecord.Source := do
   let s ← recSource .pie 2
-  let e ← (LeanCFrontend.elaborate { dialect := (LeanCFrontend.Dialect.parse? "gnu23").getD default }
-    "struct S { unsigned long b : 40; };\ntypedef __typeof__((0, ((struct S *)0)->b)) W;\nenum E : W { A = 1 };\nextern enum E x;\nint f(void) { return 7; }\n" "bits.c").toOption
-  let p := e.program
-  let d ← (LeanCFrontend.Ast.JsonCodec.encodeChecked p).toOption
-  return { s with intake := ⟨p, ∅, p, none⟩, unitDocument := d }
-#guard (match recLossy.map Driver.AstRecord.encode with
-  | some (.error e) => e.startsWith "the elaborated program is not the program its encoding reads back as" | _ => false)
--- ... and, the elaborated program representable, a lossy unit by the
--- unit's round trip.
-def recLossyUnit : Option Driver.AstRecord.Source := do
-  let s ← recLossy
-  let q ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  return { s with intake := { s.intake with elaborated := q } }
-#guard (match recLossyUnit.map Driver.AstRecord.encode with
-  | some (.error e) => e.startsWith "the unit is not the program its encoding reads back as" | _ => false)
+  let p ← deepProg
+  return { s with intake := { s.intake with elaborated := p } }
+#guard (match recDeep.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the elaborated program has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
+-- ... and, the elaborated program within it, the unit over it.
+def recDeepUnit : Option Driver.AstRecord.Source := do
+  let s ← recSource .pie 2
+  let p ← deepProg
+  return { s with intake := { s.intake with unit := p } }
+#guard (match recDeepUnit.map Driver.AstRecord.encode with
+  | some (.error e) => e.startsWith "the unit has a type (an entry of its encoding's type table) of more than 4096 nodes" | _ => false)
 -- The writer refuses a unit document other than the unit's canonical
 -- encoding (here another unit's).
 def recOtherDoc : Option Driver.AstRecord.Source := do
