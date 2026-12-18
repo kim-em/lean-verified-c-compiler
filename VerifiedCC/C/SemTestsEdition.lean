@@ -121,9 +121,10 @@ theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (
 /-- The return of `main`'s step to the environment, in either link. -/
 theorem main_ret_step (profile : Nat → Profile) (E : EnvSpec) :
     Step { target := T, profile, units := [unitA, unitB] } E log (.ret (.int 0) .stop actA [] Mem.empty)
-      (some (.retOut (some (.mk 32 0)))) (.wait [] Mem.empty) :=
+      (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] Mem.empty) :=
   .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+      (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb)
 
 /-- Returning from `main` in the C99 unit is a call of `exit` that its
 C99 clause forbids: undefined. -/
@@ -206,7 +207,8 @@ def actMain1 : Act := Act.start 1 (fd "main" .external .external none) addBody
 theorem main_return_unit1_c99_ub :
     CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) none (.run .wrong log) :=
   .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-      (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
+      (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+      (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
 
 theorem main_return_unit1_c99_no_exit (s' : CState) :
@@ -225,7 +227,8 @@ theorem main_return_unit1_c17_calls_exit :
     CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) :=
   .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-      (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
+      (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+      (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb))
     (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
 theorem main_return_unit1_c17_no_ub (s' : CState) :

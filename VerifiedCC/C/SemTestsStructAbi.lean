@@ -1793,12 +1793,13 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
 /-- A function of unit 1 returning a `union u` to the environment
 returns its bytes with unit 1's table (`Step.retOut`). -/
 theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {stk : List Frame} {m m₃ : Mem}
+    {sn : Snapshot}
     (ha : a.unit = 1) (hrt : a.fn.type.ret.ty = .composite 0)
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) :
-    Step L2u E log (.ret (.agg zeros4) k a stk m) (some (.retOut (some (.agg (List.replicate 4 0)))))
-      (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))))) m₃) :=
-  .retOut hn (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.agg zeros4] m₃) (hsn : m₃.SnapOK sn) :
+    Step L2u E log (.ret (.agg zeros4) k a stk m) (some (.retOut (some (.agg (List.replicate 4 0))) sn))
+      (.wait (recordEv stk (.retOut (some (.agg (List.replicate 4 0))) sn)) m₃) :=
+  .retOut hn (by rw [ha, hrt]; exact .val (toAbi_u1 m)) hcl hsn
 
 /-! ### Unknown layouts are outside the domain, not undefined -/
 

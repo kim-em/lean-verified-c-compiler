@@ -140,7 +140,7 @@ theorem cstep_alloc_witness (E : EnvSpec) (log : List Event) (fp : Footprint) (c
     CStep SemTestsVla.LV E (.run (.expr (SemTestsVla.allocE (2 ^ 47) fp) c k SemTestsVla.actA stk m) log) none
       (.run .wrong (log ++ [])) :=
   .step (SemTestsVla.alloca_huge_ub log E fp c k stk m) (fun h => by cases h) (fun _ _ _ _ h => by cases h)
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
 
 /-- `CStep.step`'s reveal witness: `asm_place_ub`, lifted. -/
 theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
@@ -148,7 +148,7 @@ theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info
     CStep L E (.run (.expr (.val (.int 0) []) (.asmOp info #[] #[SemTestsDeep.asmIntIn] [none] 0) k a stk
       SemTestsDeep.mFullR) log) none (.run .wrong (log ++ [])) :=
   .step (SemTestsDeep.asm_place_ub L E log info k a stk) (fun h => by cases h) (fun _ _ _ _ h => by cases h)
-    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
 
 /-- For each `alloc` or `reveal` entry, a test in which the rule fires for
 that cause, with a lemma its proof uses that states the cause (an object

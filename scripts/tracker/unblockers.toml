@@ -672,6 +672,10 @@ code = "slice.attribute"
 unblocker = "attributes"
 
 [[rule]]
+code = "slice.placement-attribute"
+unblocker = "attributes"
+
+[[rule]]
 code = "slice.align"
 unblocker = "attributes"
 
@@ -760,8 +764,9 @@ code = "driver.option"
 match = "^'-fcommon' "
 unblocker = "common"
 
-# -fpic and -fPIC: position-independent code arrives in milestone 6
-# (Driver/Flags.lean, whyPic), not refused by design.
+# -fpic and -fPIC: refused by binaries from before milestone 6's PIC
+# compile side (PIC PR 6a, #243), which accepts them; position-independent
+# code was planned work, not refused by design.
 [[rule]]
 code = "driver.option"
 match = "^'-f(pic|PIC)' is not supported: "

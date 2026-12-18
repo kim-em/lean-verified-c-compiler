@@ -366,6 +366,322 @@ if fp -no-pie "$cc" -fpie -c "$out/fakepie/p1.c" -o "$app.o" 2>"$out/fakepie/err
    && { "$app"; [ $? = 5 ]; }; then
   pass "code model: a unit compiled with -fpie is recorded at level 1 and replayed under either default (and --emit-c-unit -fpie)"
 else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; fi
+#     -fpic and -fPIC (milestone 6's PIC compile side, docs/design/
+#     CODE-MODELS.md section 10, PR 6a): PIC without PIE, so __pic__ and
+#     __PIC__ are the level and __pie__ and __PIE__ undefined, as in gcc;
+#     the unit compiles under the pic code model, with a local alias for
+#     each external function it defines, which its own calls target. The
+#     unit record and the AST record keep the levels, so their replays
+#     (compileRecorded, the AST record's check) compile under them, and
+#     --c-unit and --emit-c-unit under the invocation's flag ($flag): the
+#     unit calls its own function, so a replay under another model has
+#     other assembly, which the stale-unit gate and the AST record's digest
+#     refuse. An object for an executable links checked under either
+#     default; -shared stays refused.
+cat > "$out/fakepie/pc.c" <<'EOF'
+static int k = 3;
+int helper(int v) { return v + k; }
+int main(void) {
+#if defined(__PIE__) || defined(__pie__)
+  return 1;
+#elif __PIC__ == 2 && __pic__ == 2
+  return helper(4);
+#elif __PIC__ == 1 && __pic__ == 1
+  return helper(5);
+#else
+  return 2;
+#endif
+}
+EOF
+# cm_word OBJECT: the code-model field of its unit record (the ninth).
+cm_word() {
+  python3 -I - "$1" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+PY
+}
+for m in -pie -no-pie; do
+  if [ "$m" = -pie ]; then other=-no-pie kind=DYN; else other=-pie kind=EXEC; fi
+  for lv in -fPIC:7:2 -fpic:8:1; do
+    flag=${lv%%:*} want=${lv#*:}; want=${want%%:*}; word=pic${lv##*:}
+    app="$out/fakepie/pc$m$flag"; rm -f "$app" "$app.o" "$app.s" "$app.e.s" "$app.rec" "$app.1"
+    if fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.o" 2>"$out/fakepie/err" \
+       && [ "$(cm_word "$app.o")" = "$word" ] \
+       && fp $m "$cc" $flag -S "$out/fakepie/pc.c" -o "$app.s" 2>>"$out/fakepie/err" \
+       && has -E '^\.Lv[^ ]*_a:' < "$app.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" \
+       && fp $m "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" $flag 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --emit-c-unit="$out/fakepie/pc.c" $flag -o "$app.e.s" 2>>"$out/fakepie/err" \
+       && python3 -I -c '
+import re, sys
+e, s = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+i = s.index(b"\n\t.section .note.vcc.unit,")
+assert e and e == s[:i]
+# The suffix is one whole note and nothing after it (as the -S check of
+# issue #110 reads it): its header, descsz bytes of description, then
+# the final alignment.
+ls = s[i:].decode().split("\n")
+assert ls[:4] == ["", "\t.section .note.vcc.unit,\"\",@note", "\t.balign 4", "\t.long 4"], ls[:4]
+m = re.fullmatch(r"\t\.long (0|[1-9][0-9]*)", ls[4]); assert m, ls[4]
+assert ls[5:7] == ["\t.long 1", "\t.byte 86, 67, 67, 0"] and ls[-2:] == ["\t.balign 4", ""], ls
+body = ls[7:-2]
+assert body and all(re.fullmatch(r"\t\.byte [0-9]+(, [0-9]+)*", l) for l in body), body
+assert sum(l.count(",") + 1 for l in body) == int(m.group(1))' "$app.e.s" "$app.s" \
+       && has -E '^\.Lv[^ ]*_a:' < "$app.e.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.e.s" \
+       && fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.r.o" -fvcc-ast-record="$app.rec" 2>>"$out/fakepie/err" \
+       && fp $other "$cc" --check-ast-record="$app.rec" "$app.r.o" 2>>"$out/fakepie/err" | has "matches" \
+       && rm -f "$out/fakepie/time.jsonl" \
+       && fp $m "$cc" -fvcc-require-image-check $flag "$out/fakepie/pc.c" -o "$app.1" --time-report="$out/fakepie/time.jsonl" 2>>"$out/fakepie/err" \
+       && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' \
+            "$out/fakepie/time.jsonl" 2>>"$out/fakepie/err" \
+       && LC_ALL=C readelf -h "$app" | has "Type: *$kind" && LC_ALL=C readelf -h "$app.1" | has "Type: *$kind" \
+       && { "$app"; [ $? = "$want" ]; } && { "$app.1"; [ $? = "$want" ]; }; then
+      pass "code model: a unit compiled with $flag under a $m default is PIC without PIE, has its aliases, links checked (as $kind, -c and in one invocation, the check run), the record-only check and the AST record replay it under the pic model, --emit-c-unit prints its assembly, and --c-unit agrees with the image"
+    else fail "code model: the $flag unit under a $m default: $(head -3 "$out/fakepie/err")"; fi
+  done
+done
+# The last code-model flag wins in --c-unit and --emit-c-unit, as in a
+# compile, on a unit whose result tells PIE levels 1 and 2, PIC levels 1
+# and 2, and none apart: -fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE and -fPIE -fpie is
+# -fpie, under a non-PIE compile default (so that losing both flags gives
+# neither expected answer); and a cancellation after a PIC flag
+# (-fPIC -fno-PIC, -fPIC -fno-pic, -fPIC -fno-PIE, -fpic -fno-pie) is
+# -fno-pie, under a PIE default (so that it is not the default either).
+# Each agrees with the image of the ordinary compile with its last flag
+# and fails the image check against another's, and --emit-c-unit's text
+# is that compile's -S output before its note.
+printf 'int helper(int v) { return v + 1; }\nint main(void) {\n#if __PIE__ == 2\n  return 20;\n#elif __PIE__ == 1\n  return 21;\n#elif __PIC__ == 2\n  return helper(4);\n#elif __PIC__ == 1\n  return helper(30);\n#else\n  return 2;\n#endif\n}\n' > "$out/fakepie/lw.c"
+rm -f "$out/fakepie/lw"*.s "$out/fakepie/lw-"* "$out/fakepie/lw"-f*
+lw_err=
+for f in -fPIC -fpic -fPIE -fpie -fno-pie; do
+  fp -no-pie "$cc" $f -fvcc-require-image-check "$out/fakepie/lw.c" -o "$out/fakepie/lw$f" 2>"$out/fakepie/err" \
+    && fp -no-pie "$cc" $f -S "$out/fakepie/lw.c" -o "$out/fakepie/lw$f.S.s" 2>>"$out/fakepie/err" \
+    && python3 -I -c '
+import sys
+s = open(sys.argv[1], "rb").read()
+open(sys.argv[2], "wb").write(s[:s.index(b"\n\t.section .note.vcc.unit,")])' "$out/fakepie/lw$f.S.s" "$out/fakepie/lw$f.s" \
+    || lw_err="$lw_err [$f alone: $(head -1 "$out/fakepie/err")]"
+done
+for c in "-no-pie:-fPIE -fPIC:-fPIC:-fPIE" "-no-pie:-fPIC -fPIE:-fPIE:-fPIC" "-no-pie:-fPIE -fpie:-fpie:-fPIE" \
+         "-pie:-fPIC -fno-PIC:-fno-pie:-fPIC" "-pie:-fPIC -fno-pic:-fno-pie:-fPIC" "-pie:-fPIC -fno-PIE:-fno-pie:-fPIC" \
+         "-pie:-fpic -fno-pie:-fno-pie:-fpic"; do
+  IFS=: read -r def fl last wrong <<< "$c"
+  rm -f "$out/fakepie/lw-e.s"
+  # shellcheck disable=SC2086
+  if ! fp $def "$cc" --check-image="$out/fakepie/lw$last" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/err"; then
+    lw_err="$lw_err [$fl ($def default) against $last's image: $(head -1 "$out/fakepie/err")]"
+  elif fp $def "$cc" --check-image="$out/fakepie/lw$wrong" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/lw.err" \
+       || ! has -F "the linked image does not match" < "$out/fakepie/lw.err"; then
+    lw_err="$lw_err [$fl ($def default) against $wrong's image, not refused as a mismatch: $(head -1 "$out/fakepie/lw.err")]"
+  elif ! fp $def "$cc" --emit-c-unit="$out/fakepie/lw.c" $fl -o "$out/fakepie/lw-e.s" 2>"$out/fakepie/err" \
+       || ! cmp -s "$out/fakepie/lw-e.s" "$out/fakepie/lw$last.s"; then
+    lw_err="$lw_err [--emit-c-unit $fl ($def default) is not the $last compile's text: $(head -1 "$out/fakepie/err")]"
+  fi
+done
+[ -z "$lw_err" ] && pass "code model: in --c-unit and --emit-c-unit the last code-model flag wins (-fPIE -fPIC, -fPIC -fPIE, -fPIE -fpie under a non-PIE default; -fPIC or -fpic then a cancellation under a PIE default), as the ordinary compile's image and -S text show" \
+  || fail "code model: the last code-model flag in --c-unit or --emit-c-unit:$lw_err"
+# A -fPIC unit in a freestanding link (-nostdlib: static, the driver's
+# _start calling its main), checked; and in a hosted one, a -fPIC unit
+# making both an alias call of its own function and a call of a libc
+# function the link imports through the PLT, checked under either default.
+app="$out/fakepie/pcf"; rm -f "$app"
+if "$cc" -nostdlib -fPIC -fvcc-require-image-check "$out/fakepie/pc.c" -o "$app" 2>"$out/fakepie/err" \
+   && { "$app"; [ $? = 7 ]; }; then
+  pass "code model: a -fPIC unit links checked freestanding (-nostdlib), its main reached from the driver's _start"
+else fail "code model: the freestanding -fPIC link: $(head -3 "$out/fakepie/err")"; fi
+printf 'int abs(int);\nint helper(int v) { return v + 3; }\nint main(void) { return helper(abs(-4)); }\n' > "$out/fakepie/imp.c"
+for m in -pie -no-pie; do
+  app="$out/fakepie/imp$m"; rm -f "$app" "$app.s"
+  if fp $m "$cc" -fPIC -S "$out/fakepie/imp.c" -o "$app.s" 2>"$out/fakepie/err" \
+     && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" && has -E '^	call[ 	]+abs$' < "$app.s" \
+     && fp $m "$cc" -fPIC -fvcc-require-image-check "$out/fakepie/imp.c" -o "$app" 2>>"$out/fakepie/err" \
+     && LC_ALL=C objdump -d "$app" | has -E 'call +[0-9a-f]+ <abs@plt>' \
+     && { "$app"; [ $? = 7 ]; }; then
+    pass "code model: a -fPIC unit with an alias call and a libc import through the PLT links checked under a $m default and runs"
+  else fail "code model: the -fPIC unit importing abs under $m: $(head -3 "$out/fakepie/err")"; fi
+done
+# Either explicit -f[no-]semantic-interposition leaves the pic model's
+# aliases: the assembly is the plain -fPIC compile's.
+si_err=
+for si in -fsemantic-interposition -fno-semantic-interposition; do
+  rm -f "$out/fakepie/si.s"
+  fp -pie "$cc" -fPIC $si -S "$out/fakepie/pc.c" -o "$out/fakepie/si.s" 2>"$out/fakepie/err" \
+    && cmp -s "$out/fakepie/si.s" "$out/fakepie/pc-pie-fPIC.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$out/fakepie/si.s" \
+    || si_err="$si_err [$si: $(head -1 "$out/fakepie/err")]"
+done
+[ -z "$si_err" ] && pass "code model: -fPIC with -fsemantic-interposition or -fno-semantic-interposition gives the same aliases and assembly" \
+  || fail "code model: -fPIC with a semantic-interposition flag:$si_err"
+# An explicit code-model flag needs no compile-default probe: a -fPIC
+# compile, --c-unit and --emit-c-unit with -fPIC, and the record-only
+# check make none (the wrapper logs each probe), where a bare compile
+# makes one (the control).
+app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/probes.log" "$out/fakepie/np.o" "$out/fakepie/np.s"
+if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c" -o "$out/fakepie/np.o" 2>"$out/fakepie/err" \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" -fPIC 2>>"$out/fakepie/err" \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIC -o "$out/fakepie/np.s" 2>>"$out/fakepie/err" \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && [ ! -e "$out/fakepie/probes.log" ] \
+   && FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -c "$out/fakepie/pc.c" -o "$out/fakepie/np.o" 2>>"$out/fakepie/err" \
+   && [ "$(cat "$out/fakepie/probes.log")" = level ]; then
+  pass "code model: -fPIC (a compile, --c-unit, --emit-c-unit) and the record-only check probe no compile default; a bare compile probes once"
+else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' 2>/dev/null < "$out/fakepie/probes.log")"; fi
+# The host preprocessing pass (-MD) follows the last code-model flag
+# and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
+# and -fPIC -U__PIC__ leaves __PIC__ undefined and __pic__ 2 (still PIC,
+# no PIE macro: any other combination is an #error), in either order (the
+# macros are seeded before every -U, wherever it is); the dependency file
+# names the header of that branch, and the program its value; and the
+# explicit-source check (--c-unit, its own option collector) replays the
+# image with the same flags.
+mkdir -p "$out/fakepie/pm"
+printf '#if defined __PIE__ || defined __pie__\n#error PIE\n#elif __PIC__ == 1 && __pic__ == 1\n#include "one.h"\n#elif __PIC__ == 2 && __pic__ == 2\n#include "two.h"\n#elif !defined __PIC__ && __pic__ == 2\n#include "none.h"\n#else\n#error unexpected\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
+printf '#define V 1\n' > "$out/fakepie/pm/one.h"; printf '#define V 2\n' > "$out/fakepie/pm/two.h"; printf '#define V 5\n' > "$out/fakepie/pm/none.h"
+pm_ok=1; pm_err=
+for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-U__PIC__ -fPIC:none.h:5" "-fpic -fPIC:two.h:2"; do
+  fl=${c%%:*} hd=${c#*:}; hd=${hd%%:*} rc=${c##*:}
+  rm -f "$out/fakepie/pm/pm.o" "$out/fakepie/pm/pm.d" "$out/fakepie/pm/pm"
+  # shellcheck disable=SC2086
+  if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err"; then
+    pm_ok=0; pm_err="$pm_err [$fl: the compile or link failed: $(head -1 "$out/fakepie/err")]"; continue; fi
+  # shellcheck disable=SC2086
+  if ! (cd "$out/fakepie/pm" && fp -no-pie "$cc" --check-image=pm --c-unit=pm.c $fl) 2>"$out/fakepie/err"; then
+    pm_ok=0; pm_err="$pm_err [$fl: --check-image --c-unit refused: $(head -1 "$out/fakepie/err")]"; fi
+  pm_hd=$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')
+  "$out/fakepie/pm/pm"; pm_rc=$?
+  if [ "$pm_hd" != "$hd " ] || [ "$pm_rc" != "$rc" ]; then
+    pm_ok=0; pm_err="$pm_err [$fl: want $hd and exit $rc; the dependency file names '$pm_hd', the program exits $pm_rc]"; fi
+done
+[ $pm_ok = 1 ] && pass "code model: -MD follows the last code-model flag and -U (-fPIE -fpic, -fPIC -U__PIC__, -U__PIC__ -fPIC, -fpic -fPIC): the dependency file and the program take one branch, and --c-unit replays it" \
+  || fail "code model: -MD with mixed code-model flags:$pm_err"
+# Without -fpic or -fPIC, no aliases: the code model is the PIE level's.
+if fp -pie "$cc" -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-def.s" 2>"$out/fakepie/err" \
+   && fp -pie "$cc" -fPIC -fpie -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-last.s" 2>>"$out/fakepie/err" \
+   && has -E '^main:' < "$out/fakepie/pc-def.s" && has -E '^main:' < "$out/fakepie/pc-last.s" \
+   && { grep -qE '^\.Lv[^ ]*_a:' "$out/fakepie/pc-def.s"; [ $? = 1 ]; } \
+   && { grep -qE '^\.Lv[^ ]*_a:' "$out/fakepie/pc-last.s"; [ $? = 1 ]; }; then
+  pass "code model: without -fpic or -fPIC last, no local aliases (the PIE models)"
+else fail "code model: aliases outside the pic model: $(head -3 "$out/fakepie/err")"; fi
+# The edition and the PIC model together: a -std=c99 -fPIC unit that
+# elaborates only under C99 with __PIC__ 2 (#error otherwise) replays
+# under both (its record's profile and code model), in the checked link,
+# the record-only image check and the AST record; the same unit replayed
+# from its source without -std=c99 is refused (the control).
+cat > "$out/fakepie/c99pic.c" <<'EOF'
+#if !(__STDC_VERSION__ == 199901L && __PIC__ == 2 && __pic__ == 2) || defined(__PIE__) || defined(__pie__)
+#error "not C99 at PIC level 2"
+#endif
+int helper(int v) { return v + 1; }
+int main(void) { return helper(1) - 2; }
+EOF
+app="$out/fakepie/c99pic"; rm -f "$app" "$app.o" "$app.s" "$app.rec" "$out/fakepie/c99pic.err"; c99_rc=
+if fp -pie "$cc" -std=c99 -fPIC -c "$out/fakepie/c99pic.c" -o "$app.o" -fvcc-ast-record="$app.rec" 2>"$out/fakepie/err" \
+   && [ "$(cm_word "$app.o")" = pic2 ] \
+   && fp -pie "$cc" -std=c99 -fPIC -S "$out/fakepie/c99pic.c" -o "$app.s" 2>>"$out/fakepie/err" \
+   && has -E '^\.Lv[^ ]*_a:' < "$app.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" \
+   && fp -pie "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
+   && "$app" \
+   && fp -no-pie "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
+   && fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -std=c99 -fPIC 2>>"$out/fakepie/err" \
+   && "$cc" --check-ast-record="$app.rec" "$app.o" >/dev/null 2>>"$out/fakepie/err" \
+   && python3 -I -c '
+import json, sys
+j = json.load(open(sys.argv[1]))
+c = j["config"]
+assert c["profile"]["std"] == "c99" and c["codegen"]["pie"] == 0 and c["codegen"]["pic"] == 2
+assert j["source"]["std"] == "c99" and j["source"]["pie"] == 0 and j["source"]["pic"] == 2
+' "$app.rec" \
+   && { fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -fPIC 2>"$out/fakepie/c99pic.err"; c99_rc=$?; [ "$c99_rc" != 0 ]; } \
+   && has 'not C99 at PIC level 2' < "$out/fakepie/c99pic.err"; then
+  pass "code model: a -std=c99 -fPIC unit replays under its edition and the pic model (checked link, record-only image check, AST record); without -std=c99 its source replay is refused"
+else
+  case $c99_rc in
+    "") c99_ctl="not run (an earlier step failed)" ;;
+    0) c99_ctl="it succeeded, but should be refused" ;;
+    *) c99_ctl="refused (exit $c99_rc) without the #error: $(head -3 "$out/fakepie/c99pic.err")" ;;
+  esac
+  fail "code model: -std=c99 -fPIC replay: $(head -3 "$out/fakepie/err"); the control without -std=c99: $c99_ctl"
+fi
+# The AST record's replay is under the recorded model: the record of a
+# -fPIC compile with its PIC level changed to 0 names other assembly.
+app="$out/fakepie/pc-pie-fPIC"
+if [ -s "$app.rec" ] && python3 -I -c '
+import json, sys
+r = json.load(open(sys.argv[1])); r["config"]["codegen"]["pic"] = 0; r["source"]["pic"] = 0
+json.dump(r, open(sys.argv[2], "w"))' "$app.rec" "$app.bad.rec" \
+   && ! fp -pie "$cc" --check-ast-record="$app.bad.rec" "$app.r.o" > "$out/fakepie/err2" 2>&1 \
+   && has -Fx "lean-cc: $app.bad.rec: the record's unit compiles to other assembly than the record names" < "$out/fakepie/err2"; then
+  pass "code model: an AST record of a -fPIC compile with its PIC level removed replays under nonPic, and check 6 refuses its assembly"
+else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2" 2>/dev/null)"; fi
+# A shared library is still refused, with -fPIC as without.
+if ! fp -pie "$cc" -fPIC -shared "$out/fakepie/pc.c" -o "$out/fakepie/pc.so" 2>"$out/fakepie/err" \
+   && has -F "'-shared' is not supported: lean-cc's own shared-library link waits for milestone 6's checked -shared link" < "$out/fakepie/err" \
+   && [ ! -e "$out/fakepie/pc.so" ]; then
+  pass "code model: -fPIC -shared is refused (the checked shared link is PIC PR 6b, after PIC PRs 4b and 5)"
+else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi
+# A foreign strong helper first, under --allow-multiple-definition: the
+# public helper is the foreign body while the unit's alias calls its
+# own, and the image check refuses the link.
+printf 'int helper(int v) { return v; }\n' > "$out/fakepie/fh.c"
+app="$out/fakepie/pc-pie-fPIC"
+rm -f "$out/fakepie/pc-over" "$out/fakepie/pc-ctl"
+hsize() { LC_ALL=C readelf -sW "$1" | awk '$8 == "helper" {print $3}'; }
+if ! { gcc -fPIE -O1 -c "$out/fakepie/fh.c" -o "$out/fakepie/fh.o" \
+       && gcc -pie "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-ctl"; } 2>"$out/fakepie/err"; then
+  fail "code model: the override control (gcc's link) failed: $(head -3 "$out/fakepie/err")"
+elif ! { "$out/fakepie/pc-ctl"; [ $? = 7 ]; } || [ -z "$(hsize "$out/fakepie/fh.o")" ] || [ -z "$(hsize "$app.o")" ] \
+     || [ "$(hsize "$out/fakepie/fh.o")" = "$(hsize "$app.o")" ] || [ "$(hsize "$out/fakepie/pc-ctl")" != "$(hsize "$out/fakepie/fh.o")" ]; then
+  fail "code model: the override control: the foreign helper (size $(hsize "$out/fakepie/fh.o")) is not told apart from ours ($(hsize "$app.o")) as the public helper ($(hsize "$out/fakepie/pc-ctl")), or the program does not exit 7"
+elif ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-over" 2>"$out/fakepie/err" \
+   && has -F "the linked image does not match" < "$out/fakepie/err" && has -Fx '  image: VerifiedCC.Target.LinkCheck.ImageError.symbol "helper"' < "$out/fakepie/err" \
+   && [ ! -e "$out/fakepie/pc-over" ]; then
+  pass "code model: a foreign helper overriding the -fPIC unit's under --allow-multiple-definition (which GNU ld accepts: the public helper is the foreign body, the program still calling its own) fails the image check on the symbol helper, and nothing is written"
+else fail "code model: the overridden -fPIC helper's checked link: $(head -3 "$out/fakepie/err")"; fi
+# Two units of other code models in one executable: a -fPIC unit
+# (calling its own function through its alias, and the other unit's) and
+# a -fPIE or -fno-pie one (calling the first's), linked checked, and
+# checked again from the records alone.
+printf 'int pb(int);\nint pa2(int v) { return v + 1; }\nint pa(int v) { return pa2(v) + pb(v); }\n' > "$out/fakepie/ma.c"
+printf 'int pa(int);\nint pa2(int);\nint pb(int v) { return v * 2; }\nint main(void) {\n#if __PIE__ == 2\n  return pa(3) + pa2(0) + 20;\n#else\n  return pa(3) + pa2(0);\n#endif\n}\n' > "$out/fakepie/mb.c"
+for mm in "-pie -fPIE DYN 2 31" "-no-pie -fno-pie EXEC 0 11"; do
+  read -r mdef mflag mkind mword mrc <<< "$mm"
+  rm -f "$out/fakepie/mix$mdef" "$out/fakepie/ma.o" "$out/fakepie/mb.o"
+  if fp $mdef "$cc" -fPIC -c "$out/fakepie/ma.c" -o "$out/fakepie/ma.o" 2>"$out/fakepie/err" \
+     && fp $mdef "$cc" $mflag -c "$out/fakepie/mb.c" -o "$out/fakepie/mb.o" 2>>"$out/fakepie/err" \
+     && [ "$(cm_word "$out/fakepie/ma.o")" = pic2 ] && [ "$(cm_word "$out/fakepie/mb.o")" = "$mword" ] \
+     && fp $mdef "$cc" -fvcc-require-image-check "$out/fakepie/ma.o" "$out/fakepie/mb.o" -o "$out/fakepie/mix$mdef" 2>>"$out/fakepie/err" \
+     && fp $mdef "$cc" --check-image="$out/fakepie/mix$mdef" 2>>"$out/fakepie/err" \
+     && LC_ALL=C readelf -h "$out/fakepie/mix$mdef" | has "Type: *$mkind" \
+     && { "$out/fakepie/mix$mdef"; [ $? = "$mrc" ]; }; then
+    pass "code model: a -fPIC unit and a $mflag unit, calling each other, link checked into one $mkind executable, and the record-only check replays each under its own model"
+  else fail "code model: the -fPIC and $mflag units: $(head -3 "$out/fakepie/err")"; fi
+done
+# A stale note (its assembly hash changed in place) on a -fPIC object:
+# refused by the checked link and by --check-image of an image another
+# driver linked from it.
+app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$out/fakepie/st-ctl"
+if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+i = b.index(b"vcc-unit-3\x00")
+fs = bytes(b[i:]).split(b"\x00")
+j = i + sum(len(f) + 1 for f in fs[:5])
+assert len(fs[5]) == 16, fs[5]
+b[j] = ord("0") if b[j] != ord("0") else ord("1")
+open(sys.argv[2], "wb").write(b)
+PY
+then
+  if ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/st.o" -o "$out/fakepie/st" 2>"$out/fakepie/err" \
+     && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err" && [ ! -e "$out/fakepie/st" ] \
+     && { gcc -pie -Wl,-z,now -Wl,--emit-relocs "$app.o" -o "$out/fakepie/st-ctl" \
+          && fp -pie "$cc" --check-image="$out/fakepie/st-ctl" \
+          && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$out/fakepie/st.o" -o "$out/fakepie/st-gcc"; } 2>"$out/fakepie/err4" \
+     && ! fp -pie "$cc" --check-image="$out/fakepie/st-gcc" 2>"$out/fakepie/err3" \
+     && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err3"; then
+    pass "code model: a -fPIC object whose note's assembly hash is stale is refused by the checked link and by --check-image of an eagerly bound gcc link, whose control (the fresh object) passes"
+  else fail "code model: the stale -fPIC note: the checked link: $(head -2 "$out/fakepie/err"); the gcc control and link: $(head -2 "$out/fakepie/err4" 2>/dev/null); the standalone check: $(head -2 "$out/fakepie/err3" 2>/dev/null)"; fi
+else fail "code model: the stale -fPIC note could not be made"; fi
 #     A recorded -U__PIE__ still applies at replay: the level seeds the
 #     macros, then the recorded options undefine __PIE__ (__PIC__ stays 2).
 printf 'int main(void) {\n#if !defined(__PIE__) && __PIC__ == 2\n  return 8;\n#else\n  return 9;\n#endif\n}\n' > "$out/fakepie/pu.c"
@@ -2067,6 +2383,12 @@ for f in "$root"/tests/intake/accept/*.c; do
     else fail "accept $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  # string-init.c's checks return early: as gcc's program it must pass
+  # them all (status 0) and reach its dumps, or the comparison is vacuous.
+  if [ "$n" = string-init ]; then
+    if [ "$exp_rc" = 0 ]; then pass "accept string-init: gcc's program passes its checks (status 0)"
+    else fail "accept string-init: gcc's program exits $exp_rc, not 0 (no comparison run)"; continue; fi
+  fi
   [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
     && run_as_gcc "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
@@ -2464,6 +2786,30 @@ if "$cc" -c "$root/tests/intake/accept/const.c" -o "$out/const.o" 2>"$out/s1.err
     pass "intake: const globals from C source are placed in .rodata, an address-initialised one in .data"
   else fail "intake: const placement: k $(place k), tentative $(place tentative), pc $(place pc), counter $(place counter)"; fi
 else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
+# The placement and binding of string-initialised arrays (docs/design/SLICES.md,
+# *Arrays initialised from string literals*): the const `gc` and the
+# static const `gcw` in .rodata, the writable `g` and `gs` in .data; `g`
+# and `gc` global under their own names (external linkage, C17 6.2.2p5),
+# `gs` and `gcw` local and qualified by their unit (`UNIT.gs`, internal
+# linkage, 6.2.2p3). Checked on the object the accept loop compiled.
+so="$out/accept-string-init/lean.o"
+if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
+  # The section and binding of the symbol named exactly `s`, or with `q`
+  # of `TAG.s`, TAG the unit's tag (see `CUnit.tagOf`: here
+  # `string_init_` then a hexadecimal hash).
+  sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF ~ ("^string_init_[0-9a-f]+[.]" s "$")) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
+  # The tags of the two qualified symbols: one shared tag of the expected
+  # shape, which the unit's static function `sum` (a text label,
+  # `Open.localLabel`) carries too.
+  tags=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/ { sub(/[.][^.]*$/, "", $NF); print $NF }' "$out/strinit.syms" | sort -u | wc -l)
+  nsym=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/' "$out/strinit.syms" | wc -l)
+  [ "$nsym" = 3 ] || tags=0
+  if [ "$(sym gc)" == .rodata:g ] && [ "$(sym g)" == .data:g ] && [ "$(sym gcw q)" == .rodata:l ] \
+     && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ] && [ "$tags" = 1 ]; then
+    pass "intake: string-initialised arrays: const ones in .rodata, writable ones in .data, external ones global, internal ones local"
+  else fail "intake: string array placement: gc $(sym gc), g $(sym g), gcw $(sym gcw q) $(sym gcw), gs $(sym gs q) $(sym gs)"; fi
+elif [ ! -e "$so" ]; then fail "intake: string array placement: no object from the accept loop ($so)"
+else fail "intake: string array placement: objdump -t failed on $so"; fi
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
 # docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,
@@ -2513,7 +2859,9 @@ for f in "$root"/tests/intake/reject/*.c; do
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
   e="$out/reject-${n##*/}.err"; rm -f -- "$e"
-  if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
+  # Its status too, for the position check of string-init-volatile.c.
+  "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
+  if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
   elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
@@ -2532,6 +2880,34 @@ for t in "double:compare-double" "__int128:compare-int128" "double _Complex:comp
        END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
+# The string step's refusal is at the declaration (line 8), not at the
+# statement before it (line 7): from the loop's run, rejected (status 1,
+# the driver's summary last), each [slice.init] at line 8.
+e="$out/reject-string-init-volatile.c.err"
+if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+   && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+        { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
+        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+   && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
+  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# The string fixtures' refusals end normally: status 1 and the driver's
+# summary last. The designated volatile one is refused by the driver
+# alone, before the slice check (one reason, no slice.init).
+for n in init-order-string string-init-order string-init-utf16-long string-init-volatile string-init-volatile-designator string-init-wide-type; do
+  e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st")" = 1 ] && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
+    pass "intake: $n.c is refused with status 1 and the driver's summary"
+  else fail "intake: $n.c: status $(cat "$e.st" 2>/dev/null), $(tail -1 "$e" 2>/dev/null)"; fi
+done
+e="$out/reject-string-init-volatile-designator.c.err"
+# The located diagnostics: the fixture's path, then line:column: error:.
+PRE="$root/tests/intake/reject/string-init-volatile-designator.c:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+  index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+:[0-9]+: error: / { print }' "$e" > "$out/svd.err" 2>/dev/null
+if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(wc -l < "$out/svd.err")" = 1 ] \
+   && has -E '\[slice\.volatile-designator\]$' < "$out/svd.err"; then
+  pass "intake: a designated volatile string initialiser is refused by the driver alone"
+else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
 # 6.10.8.3): a program selects its fallbacks; the host preprocessing pass
@@ -2651,6 +3027,232 @@ printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (
 "$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err"
 grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.err" \
   && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
+# The placement attributes the frontend discards (noinit, persistent,
+# retain; Driver/PlacementAttr.lean) are refused (a C23 [[gnu::...]] unit
+# meets the dialect refusal first; DriverTests covers the C23 scan), in a system header (where the frontend gives no warning), on
+# a label (where it gives none either), across an ignored pragma inside
+# the group's opener, through a macro under -c (no object is written), and
+# together with the intake's own [slice.attribute] for a kept section.
+# The file:line:col prefix is matched literally, at the start of the
+# line, followed by "error: ", and the line must end in the code (pa_at);
+# pa_n counts the error lines that contain a text and end in a code.
+pa_at() { PA_P="$1: error: " PA_C="[$2]" awk 'index($0, ENVIRON["PA_P"]) == 1 && substr($0, length($0) - length(ENVIRON["PA_C"]) + 1) == ENVIRON["PA_C"] { f = 1 } END { exit !f }' "$out/s1.err"; }
+# pa_codes lists the codes of all error lines in order; pa_kinds the kind
+# (written attribute or preprocessor query) of each placement refusal.
+pa_codes() { awk 'index($0, "error: ") > 0 { if (match($0, /\[[^][]+\]$/)) printf "%s ", substr($0, RSTART); else printf "[uncoded] " }' "$out/s1.err"; }
+# pa_verdict: the driver's closing verdict for file $1.
+pa_verdict() { PA_F="lean-cc: $1: " awk 'index($0, ENVIRON["PA_F"]) == 1 { v = substr($0, length(ENVIRON["PA_F"]) + 1) } END { print v }' "$out/s1.err"; }
+pa_kinds() { grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | sed -E 's/.*error: the (attribute|preprocessor query) .*/\1/' | tr '\n' ',' ; }
+pa_n() { PA_T="$2" PA_C="[$1]" awk 'index($0, "error: ") > 0 && index($0, ENVIRON["PA_T"]) > 0 && substr($0, length($0) - length(ENVIRON["PA_C"]) + 1) == ENVIRON["PA_C"] { n++ } END { print n + 0 }' "$out/s1.err"; }
+printf '[[gnu::noinit]] int x;\nint main(void) { return x; }\n' > "$out/pa-c23.c"
+# C23 modes are refused at dialect selection, before the scan (its C23
+# handling is tested in DriverTests); in GNU C17 the frontend rejects '[['.
+if "$cc" -std=c2x -fsyntax-only "$out/pa-c23.c" 2>"$out/s1.err"; then fail "intake: pa-c23.c under -std=c2x must be refused"
+else grep -qF "'-std=c2x' is not supported with C input" "$out/s1.err" && [ "$(pa_codes)" = "" ] \
+  && pass "intake: [[gnu::noinit]] under -std=c2x meets the dialect refusal first" || fail "intake: pa-c23.c: $(head -3 "$out/s1.err")"; fi
+mkdir -p "$out/pa-sys"
+printf 'static int pa_kept __attribute__((retain)) = 7;\n' > "$out/pa-sys/pa.h"
+printf '#include <pa.h>\nint main(void) { return 0; }\n' > "$out/pa-sys.c"
+if C_INCLUDE_PATH="$out/pa-sys" "$cc" -fsyntax-only "$out/pa-sys.c" 2>"$out/s1.err"; then fail "intake: retain in a system header (pa-sys.c) must be refused"
+else pa_at "$out/pa-sys/pa.h:1:35" slice.placement-attribute && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: retain in a system header is refused, with no frontend warning" || fail "intake: pa-sys.c: $(head -3 "$out/s1.err")"; fi
+printf 'int f(void) { goto L; L: __attribute__((retain)) return 0; }\nint main(void) { return f(); }\n' > "$out/pa-label.c"
+if "$cc" -fsyntax-only "$out/pa-label.c" 2>"$out/s1.err"; then fail "intake: retain on a label (pa-label.c) must be refused"
+else pa_at "$out/pa-label.c:1:41" slice.placement-attribute && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: retain on a label is refused, with no frontend warning" || fail "intake: pa-label.c: $(head -3 "$out/s1.err")"; fi
+printf 'int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint main(void) { return x; }\n' > "$out/pa-pragma.c"
+if "$cc" -fsyntax-only "$out/pa-pragma.c" 2>"$out/s1.err"; then fail "intake: noinit after an ignored pragma (pa-pragma.c) must be refused"
+else pa_at "$out/pa-pragma.c:3:3" slice.placement-attribute \
+  && pass "intake: noinit is refused across an ignored pragma in its group's opener" || fail "intake: pa-pragma.c: $(head -3 "$out/s1.err")"; fi
+printf '#define KEEP __attribute__((retain))\nKEEP int x = 1;\nint main(void) { return x - 1; }\n' > "$out/pa-macro.c"
+rm -f "$out/pa-macro.o"
+if "$cc" -c "$out/pa-macro.c" -o "$out/pa-macro.o" 2>"$out/s1.err"; then fail "intake: retain through a macro (pa-macro.c) must be refused under -c"
+else pa_at "$out/pa-macro.c:2:1" slice.placement-attribute && [ ! -e "$out/pa-macro.o" ] \
+  && pass "intake: retain through a macro is refused under -c, and no object is written" || fail "intake: pa-macro.c: $(head -3 "$out/s1.err")"; fi
+# A macro that reverses two declarations: the refusals follow the expanded tokens (retain, then noinit), not the source.
+printf '#define SWAP(a, b) b a\nSWAP(int __attribute__((noinit)) p;, int __attribute__((retain)) q = 1;)\nint main(void) { return q - 1 + p; }\n' > "$out/pa-swap.c"
+if "$cc" -fsyntax-only "$out/pa-swap.c" 2>"$out/s1.err"; then fail "intake: pa-swap.c must be refused"
+elif [ "$(grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | sed -E "s/.*error: the attribute '([^']*)' is outside the slice.*/\\1/" | tr '\n' ' ')" = "retain noinit " ]; then pass "intake: refusals follow the order of the expanded tokens"
+else fail "intake: pa-swap.c: $(head -3 "$out/s1.err")"; fi
+printf '#if __has_attribute(noinit)\n#endif\n_Thread_local int t;\nint x __attribute__((retain, section(".bank"))) = 1;\nint main(void) { return x - 1 + t; }\n' > "$out/pa-sec.c"
+if "$cc" -fsyntax-only "$out/pa-sec.c" 2>"$out/s1.err"; then fail "intake: retain with section (pa-sec.c) must be refused"
+else pa_at "$out/pa-sec.c:4:5" slice.attribute && pa_at "$out/pa-sec.c:4:22" slice.placement-attribute \
+  && [ "$(pa_codes)" = "[slice.global] [slice.attribute] [slice.placement-attribute] [slice.placement-attribute] " ] \
+  && [ "$(pa_verdict "$out/pa-sec.c")" = "outside the slice (4 reasons above)" ] \
+  && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
+  && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
+  && pass "intake: retain with section is refused with both reasons, alongside a thread-local object, and the query's after the written attribute's" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
+# A byte column, not a character one: retain starts at byte 29, character 28.
+printf '/*\xc3\xa9*/ int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-utf8.c"
+if "$cc" -fsyntax-only "$out/pa-utf8.c" 2>"$out/s1.err"; then fail "intake: pa-utf8.c must be refused"
+else pa_at "$out/pa-utf8.c:1:29" slice.placement-attribute && pass "intake: the refusal's column is a byte column" || fail "intake: pa-utf8.c: $(head -3 "$out/s1.err")"; fi
+# A #line remapping gives the presumed file and line (C17 6.10.4).
+printf '#line 200 "generated.c"\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-line.c"
+if "$cc" -fsyntax-only "$out/pa-line.c" 2>"$out/s1.err"; then fail "intake: pa-line.c must be refused"
+else pa_at "generated.c:200:22" slice.placement-attribute && pass "intake: a #line remapping gives the refusal's presumed position" || fail "intake: pa-line.c: $(head -3 "$out/s1.err")"; fi
+# Presumed lines that descend: the refusals keep token order (retain at 200, then noinit at 10).
+printf '#line 200 "generated.c"\nint x __attribute__((retain));\n#line 10 "generated.c"\nint y __attribute__((noinit));\nint main(void) { return x + y; }\n' > "$out/pa-line2.c"
+if "$cc" -fsyntax-only "$out/pa-line2.c" 2>"$out/s1.err"; then fail "intake: pa-line2.c must be refused"
+elif [ "$(grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | cut -d: -f1-3 | tr '\n' ' ')" = "generated.c:200:22 generated.c:10:22 " ]; then pass "intake: refusals keep token order where presumed lines descend"
+else fail "intake: pa-line2.c: $(head -3 "$out/s1.err")"; fi
+# An attribute written after a macro expansion on the same line keeps its
+# own column.
+printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
+if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
+else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
+  && pass "intake: retain after a macro expansion is reported at its own column" || fail "intake: pa-col.c: $(head -3 "$out/s1.err")"; fi
+# A unit gets the driver's reasons (members' alignment specifiers, the
+# placement attribute, the query) when Compile.sourceCheck accepts it.
+printf '#if __has_attribute(noinit)\n#endif\nstruct S { _Alignas(4) int n; };\nstruct T { _Alignas(4) int m; };\nint get(struct S *s, struct T *u) { return s->n + u->m; }\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-mem.c"
+if "$cc" -fsyntax-only "$out/pa-mem.c" 2>"$out/s1.err"; then fail "intake: retain with a member alignment specifier (pa-mem.c) must be refused"
+else [ "$(pa_codes)" = "[slice.member-align] [slice.member-align] [slice.placement-attribute] [slice.placement-attribute] " ] && pa_at "$out/pa-mem.c:6:22" slice.placement-attribute \
+  && [ "$(pa_verdict "$out/pa-mem.c")" = "outside the slice (4 reasons above)" ] \
+  && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
+  && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
+  && pass "intake: retain and a query (in that order) are refused alongside two member alignment specifiers" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
+# Strict C17 under -w: the reserved spelling __persistent__ is still
+# refused, with no frontend warning shown.
+if "$cc" -std=c17 -w -fsyntax-only "$root/tests/intake/reject/placement-persistent.c" 2>"$out/s1.err"; then fail "intake: placement-persistent.c under -std=c17 -w must be refused"
+else [ "$(pa_n slice.placement-attribute "the attribute 'persistent'")" -ge 1 ] && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: persistent is refused under -std=c17 -w" || fail "intake: placement-persistent.c under -std=c17 -w: $(head -3 "$out/s1.err")"; fi
+# A backslash-newline splice in the group does not hide retain (its
+# position can be the logical line's start: the pinned frontend's
+# provenance has no line per token, #458).
+printf 'int x __attribute__((\\\nretain));\nint main(void) { return x; }\n' > "$out/pa-splice.c"
+if "$cc" -fsyntax-only "$out/pa-splice.c" 2>"$out/s1.err"; then fail "intake: retain after a line splice (pa-splice.c) must be refused"
+else [ "$(pa_n slice.placement-attribute "$out/pa-splice.c:")" = 1 ] \
+  && pass "intake: retain after a line splice is refused" || fail "intake: pa-splice.c: $(head -3 "$out/s1.err")"; fi
+# After a pointer declarator's '*', where the frontend keeps only
+# 'aligned': 'used' on an unreferenced static function of a system header
+# (which pruning would otherwise remove, though GCC emits it), and
+# 'common' under -w (the frontend's warning hidden) are refused. A
+# placement attribute in a unit that an earlier check refuses (a GNU case
+# range) reports only that check.
+mkdir -p "$out/pa-sys2"
+printf 'static int * __attribute__((used)) pa_helper(void) { return 0; }\n' > "$out/pa-sys2/pa2.h"
+printf '#include <pa2.h>\nint main(void) { return 0; }\n' > "$out/pa-used.c"
+if C_INCLUDE_PATH="$out/pa-sys2" "$cc" -fsyntax-only "$out/pa-used.c" 2>"$out/s1.err"; then fail "intake: used after '*' in a system header (pa-used.c) must be refused"
+else pa_at "$out/pa-sys2/pa2.h:1:29" slice.placement-attribute \
+  && pass "intake: used after a pointer's '*' in a system header is refused" || fail "intake: pa-used.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -w -fsyntax-only "$root/tests/intake/reject/placement-ptr-common.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-common.c under -w must be refused"
+else [ "$(pa_n slice.placement-attribute "the attribute 'common'")" -ge 1 ] && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: common after a pointer's '*' is refused under -w, with no frontend warning shown" || fail "intake: placement-ptr-common.c under -w: $(head -3 "$out/s1.err")"; fi
+printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ... 1: return 1; default: return x; } }\nint main(void) { return pick(0) - 1; }\n' > "$out/pa-first.c"
+if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
+else [ "$(pa_codes)" = "[slice.case-range] " ] && [ "$(pa_verdict "$out/pa-first.c")" = "outside the slice (1 reason above)" ] \
+  && pass "intake: an earlier refusal (a case range) is reported alone, without a recorded query's" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
+# The TLS fixture's two refusals, both reported.
+if "$cc" -fsyntax-only "$root/tests/intake/reject/placement-ptr-tls-model.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-tls-model.c must be refused"
+else [ "$(pa_n slice.placement-attribute "the attribute 'tls_model'")" = 1 ] && [ "$(pa_n slice.global "the global 'x' is thread-local")" = 1 ] \
+  && case "$(pa_codes)" in "[slice.global] [slice.placement-attribute] "|"[slice.placement-attribute] [slice.global] ") true;; *) false;; esac \
+  && pass "intake: placement-ptr-tls-model.c reports both the pointer attribute and the thread-local object" || fail "intake: placement-ptr-tls-model.c: $(head -3 "$out/s1.err")"; fi
+printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static void init(void) {}\n__attribute__((destructor)) static void fini(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
+if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
+else [ "$(pa_codes)" = "[unsupported.attribute] [unsupported.attribute] " ] && [ "$(pa_verdict "$out/pa-ctor.c")" = "rejected by lean-c-frontend" ] \
+  && pass "intake: the frontend's two errors (an unsupported constructor and destructor) are the only refusal reasons, without a recorded query's" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
+# A frontend error with no program (#error; a parse error): it alone is reported, not the recorded query.
+printf '#if __has_attribute(noinit)\n#endif\n#error stop\nint main(void) { return 0; }\n' > "$out/pa-err1.c"
+printf '#if __has_attribute(noinit)\n#endif\nint y = ;\nint main(void) { return 0; }\n' > "$out/pa-err2.c"
+for t in "pa-err1:[cpp.error] " "pa-err2:[parse.expected-expression] "; do
+  f=${t%%:*}
+  if "$cc" -fsyntax-only "$out/$f.c" 2>"$out/s1.err"; then fail "intake: $f.c must be refused"
+  else [ "$(pa_codes)" = "${t#*:}" ] && [ "$(pa_verdict "$out/$f.c")" = "rejected by lean-c-frontend" ] \
+    && pass "intake: $f.c: the frontend error alone, without a recorded query's" || fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
+done
+# Attribute feature queries on the refused attributes, unscoped or under
+# gnu:: or __gnu__:: (not another namespace), are refused (a
+# guard could otherwise select, under the built-in preprocessor, a branch
+# GCC does not), each with the query named; a plain __has_attribute the
+# frontend answers 1, as GCC does, is not (glibc asks __has_attribute
+# (__used__)). Accepted units: an identifier or an argument spelling a
+# refused name, 'aligned' and a function hint after '*'.
+pa_q() { # file, std, expected query text
+  if "$cc" -std="$2" -fsyntax-only "$out/$1.c" 2>"$out/s1.err"; then fail "intake: $1.c (the query $3) must be refused"
+  else [ "$(pa_n slice.placement-attribute "the preprocessor query $3 is outside the slice")" = 1 ] && [ "$(pa_codes)" = "[slice.placement-attribute] " ] \
+    && pass "intake: $1.c, the query $3, is refused" || fail "intake: $1.c: $(head -3 "$out/s1.err")"; fi
+}
+printf '#if __has_attribute(noinit)\n__attribute__((noinit))\n#endif\nint x;\nint main(void) { return x; }\n' > "$out/pa-q1.c"
+pa_q pa-q1 gnu17 "__has_attribute(noinit)"
+printf '#if __has_c_attribute(gnu::retain)\n#define KEEP __attribute__((retain))\n#else\n#define KEEP\n#endif\nKEEP int y = 1;\nint main(void) { return y - 1; }\n' > "$out/pa-q2.c"
+pa_q pa-q2 gnu17 "__has_c_attribute(gnu::retain)"
+for q in "__has_cpp_attribute(section)" "__has_attribute(gnu::section)" "!__has_c_attribute(gnu::section)"; do
+  n=pa-q-$(printf '%s' "$q" | tr -c 'a-z' '_')
+  printf '#if %s\n# define ATTR __attribute__((section(".bank")))\n#else\n# define ATTR\n#endif\nint *ATTR x;\nint main(void) { return x == 0; }\n' "$q" > "$out/$n.c"
+  pa_q "$n" c17 "${q#!}"
+done
+# A query-only unit whose answer GCC shares (0) is refused too: the rule covers the whole set.
+printf 'int main(void) { return __has_c_attribute(retain); }\n' > "$out/pa-q3.c"
+pa_q pa-q3 gnu17 "__has_c_attribute(retain)"
+# A plain __has_attribute the frontend answers 0 (common) is refused; GCC 11.5 and 14 answer 1 and emit .comm.
+printf '#if __has_attribute(common)\nint * __attribute__((common)) x;\n#endif\nint main(void) { return 0; }\n' > "$out/pa-q5.c"
+pa_q pa-q5 gnu17 "__has_attribute(common)"
+# A query and a written attribute in one unit: both are reported.
+printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-q6.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-q6.c" 2>"$out/s1.err"; then fail "intake: pa-q6.c must be refused"
+elif [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] && pa_at "$out/pa-q6.c:3:22" slice.placement-attribute && [ "$(pa_kinds)" = "attribute,preprocessor query," ]; then pass "intake: pa-q6.c reports the written attribute, then the query"
+else fail "intake: pa-q6.c: $(head -4 "$out/s1.err")"; fi
+# Each distinct full query once across the unit (two directives; two
+# queries share an operator, two an operand), a macro-supplied
+# __gnu__::__retain__ among them.
+printf '#define R __gnu__::__retain__\n#if __has_attribute(R) || __has_cpp_attribute(noinit) || __has_attribute(R)\n#endif\n#if __has_attribute(R) || __has_attribute(noinit) || __has_cpp_attribute(retain)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-q4.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-q4.c" 2>"$out/s1.err"; then fail "intake: pa-q4.c must be refused"
+elif ok=1; for q in "__has_attribute(__gnu__::__retain__)" "__has_cpp_attribute(noinit)" "__has_attribute(noinit)" "__has_cpp_attribute(retain)"; do
+    [ "$(pa_n slice.placement-attribute "the preprocessor query $q is outside the slice")" = 1 ] || ok=0; done
+  [ $ok = 1 ] && [ "$(pa_n slice.placement-attribute "")" = 4 ]; then pass "intake: pa-q4.c reports each distinct query once"
+else fail "intake: pa-q4.c: $(head -4 "$out/s1.err")"; fi
+# Every name of the refusal set, by a scoped query (always refused), and
+# the five the frontend answers 0 by a plain __has_attribute.
+for n in noinit persistent retain section used common nocommon weak alias visibility tls_model gnu_inline; do
+  printf '#if __has_c_attribute(gnu::%s)\n#endif\nint main(void) { return 0; }\n' "$n" > "$out/pa-qs-$n.c"
+  pa_q "pa-qs-$n" gnu17 "__has_c_attribute(gnu::$n)"
+done
+for n in noinit persistent retain common nocommon; do
+  printf '#if __has_attribute(%s)\n#endif\nint main(void) { return 0; }\n' "$n" > "$out/pa-qp-$n.c"
+  pa_q "pa-qp-$n" gnu17 "__has_attribute($n)"
+done
+# Unscoped __has_c_attribute(section) and scoped __has_cpp_attribute(gnu::retain).
+printf 'int main(void) { return __has_c_attribute(section); }\n' > "$out/pa-qc1.c"
+pa_q pa-qc1 gnu17 "__has_c_attribute(section)"
+printf 'int main(void) { return __has_cpp_attribute(gnu::retain); }\n' > "$out/pa-qc2.c"
+pa_q pa-qc2 gnu17 "__has_cpp_attribute(gnu::retain)"
+# A live #elif, a system header and a forced include: the query is in no main-file #if.
+printf '#if 0\n#elif __has_attribute(noinit)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qe.c"
+pa_q pa-qe gnu17 "__has_attribute(noinit)"
+mkdir -p "$out/pa-qinc"
+printf '#if __has_attribute(noinit)\n#endif\n' > "$out/pa-qinc/qh.h"
+printf '#include <qh.h>\nint main(void) { return 0; }\n' > "$out/pa-qh.c"
+printf 'int main(void) { return 0; }\n' > "$out/pa-qf.c"
+if C_INCLUDE_PATH="$out/pa-qinc" "$cc" -fsyntax-only "$out/pa-qh.c" 2>"$out/s1.err"; then fail "intake: a query in a system header (pa-qh.c) must be refused"
+else [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
+  && pass "intake: a query in a system header is refused" || fail "intake: pa-qh.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -include "$out/pa-qinc/qh.h" -fsyntax-only "$out/pa-qf.c" 2>"$out/s1.err"; then fail "intake: a query in a forced include (pa-qf.c) must be refused"
+else [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
+  && pass "intake: a query in a forced include is refused" || fail "intake: pa-qf.c: $(head -3 "$out/s1.err")"; fi
+# The plain and the reserved spelling are distinct queries, each reported once.
+printf '#if __has_attribute(noinit) || __has_attribute(__noinit__) || __has_attribute(noinit)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qsp.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qsp.c" 2>"$out/s1.err"; then fail "intake: pa-qsp.c must be refused"
+elif [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside")" = 1 ] \
+  && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(__noinit__) is outside")" = 1 ] \
+  && [ "$(pa_n slice.placement-attribute "")" = 2 ]; then pass "intake: noinit and __noinit__ queries are each refused once"
+else fail "intake: pa-qsp.c: $(head -3 "$out/s1.err")"; fi
+# A guard on GCC's version, which the built-in preprocessor (GNU C 4.2.1)
+# skips: the written retain and the query behind it are not seen, and the
+# unit is accepted (the documented boundary).
+printf '#if __GNUC__ >= 11\nint x __attribute__((retain));\n#if __has_attribute(noinit)\n#endif\n#else\nint x;\n#endif\nint main(void) { return x; }\n' > "$out/pa-gv.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-gv.c" 2>"$out/s1.err"; then pass "intake: retain and a query behind a GCC-version guard the frontend skips are not seen"
+else fail "intake: pa-gv.c must be accepted: $(head -3 "$out/s1.err")"; fi
+# The seven plain __has_attribute exceptions, together, are accepted.
+printf '#if __has_attribute(section) && __has_attribute(used) && __has_attribute(weak) && __has_attribute(alias) && __has_attribute(visibility) && __has_attribute(tls_model) && __has_attribute(gnu_inline)\n#else\n#error the frontend answers 1\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qx.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qx.c" 2>"$out/s1.err"; then pass "intake: the seven plain __has_attribute exceptions are accepted"
+else fail "intake: pa-qx.c must be accepted: $(head -3 "$out/s1.err")"; fi
+# An allowed query selecting a refused written attribute: the attribute is still refused, the query is not.
+printf '#if __has_attribute(section)\nint * __attribute__((section(".bank"))) x;\n#else\nint *x;\n#endif\nint main(void) { return x == 0; }\n' > "$out/pa-qa.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qa.c" 2>"$out/s1.err"; then fail "intake: pa-qa.c must be refused"
+elif pa_at "$out/pa-qa.c:2:22" slice.placement-attribute && [ "$(pa_n slice.placement-attribute "")" = 1 ] && ! grep -qF "the preprocessor query" "$out/s1.err"; then pass "intake: an allowed query selecting section after '*': the attribute alone is refused"
+else fail "intake: pa-qa.c: $(head -3 "$out/s1.err")"; fi
+printf '#if 0\n#if __has_attribute(noinit)\n#endif\nint __attribute__((noinit)) z;\n#elif 1\n#elif __has_attribute(retain)\n#endif\n#define UNUSED __attribute__((retain)) __has_attribute(noinit)\n#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\n#if __has_c_attribute(project::retain) || __has_c_attribute(gnu::aligned) || __has_attribute(xxretain__) || __has_attribute(__noinitxx)\n#endif\nint one_sided __attribute__((xxretain__, __noinitxx));\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*', a plain __has_attribute answered 1, queries under another namespace or on aligned, dormant queries and attributes (#if 0, a bypassed #elif, an unused macro), and one-sided underscores (xxretain__, __noinitxx) are accepted"
+else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6): every folded '%' is refused, also when its value
@@ -3623,15 +4225,13 @@ lake_area() { # LK: the scratch directory, made by the caller
   # to a buildO target: the fixture gives them itself, as a lakefile that
   # wants them does.
   local exact=("${rest[@]}" -O3 -DNDEBUG)
-  # Still refused, each until its dependency lands, with its complete
-  # diagnostic: -fPIC (milestone 6's PIC compile side) and
-  # -fvisibility=hidden (#245). The interim set takes -fPIE for -fPIC,
-  # which suits an executable only.
+  # -fPIC is accepted (milestone 6's PIC compile side, PIC PR 6a). Still
+  # refused until its dependency lands, with its complete diagnostic:
+  # -fvisibility=hidden (#245).
   local src="$lk/pkg/c/fx.c" fxo="$lk/pkg/.lake/build/c/fx.o"
-  local pic_why="lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
   local vis_why="lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles '$src' does not implement it (docs/DRIVER.md, Code-generation settings)"
   local interim=()
-  for f in "${exact[@]}"; do case $f in -fPIC) interim+=(-fPIE) ;; -fvisibility=hidden) ;; *) interim+=("$f") ;; esac; done
+  for f in "${exact[@]}"; do case $f in -fvisibility=hidden) ;; *) interim+=("$f") ;; esac; done
   cat > "$src" <<'EOF' || { fail "lake: cannot write the C file"; return; }
 /* The C side of the Lake fixture: scalar functions only (no lean.h). */
 static const unsigned weights[4] = {3, 5, 7, 11};
@@ -3653,8 +4253,8 @@ EOF
     rm -f "$lk/one.o"
     lake_bg "$cc" -c "${args[@]}" "$src" -o "$lk/one.o" 2> "$lk/one.err"; r=$?
     case $f in
-      -fPIC|-fvisibility=hidden)
-        why=$pic_why; [ "$f" = -fPIC ] || why=$vis_why
+      -fvisibility=hidden)
+        why=$vis_why
         if [ "$r" -eq 1 ] && has -Fx -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
         then pass "lake: $f still refused, with its diagnostic"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
       *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
@@ -3761,17 +4361,17 @@ EOF
     pass "lake: the traced compiler file with other bytes (same size and time) recompiles the C file"
   else fail "lake: a changed compiler ($before / $after, cmp $differ, build exit $b3): $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
   # With the exact set, Lake's build of the object stops at lean-cc's
-  # refusal of the first gated flag, with its diagnostic, and no object.
+  # refusal of the gated flag, with its diagnostic, and no object.
   # This flips when the gates land (#243's exit).
   rm -rf "$lk/pkg/.lake/build/c"; rm -f "$ccl.args" "$ccl.err" "$ccl.rc"
   write_lakefile "${exact[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
   lake_run lake build > "$lk/b4.log" 2>&1; r=$?
-  if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
+  if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fvisibility=hidden is refused"
   elif [ "$r" -ne 1 ]; then fail "lake: the exact leanc set: Lake exited $r, not 1 (its build failure; 124 is the watchdog's timeout, above 128 a signal): $(tail -2 "$lk/b4.log" | tr '\n' ' ')"
-  elif printf '%s\n' "$pic_why" > "$lk/pic.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/pic.err" "$ccl.err" \
+  elif printf '%s\n' "$vis_why" > "$lk/why.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/why.err" "$ccl.err" \
        && args_are "${inc[@]}" "${exact[@]}" \
        && has -F "lakefx/fx.o" < "$lk/b4.log" && [ ! -e "$fxo" ]; then
-    pass "lake: with the exact leanc set, lean-cc refuses the object's job (exit 1, the -fPIC diagnostic alone) and Lake stops"
+    pass "lake: with the exact leanc set, lean-cc refuses the object's job (exit 1, the gated flag's diagnostic alone) and Lake stops"
   else fail "lake: the exact leanc set (Lake exit $r, lean-cc exit $(cat "$ccl.rc" 2>&1)): $(head -1 "$ccl.err" 2>&1)"; fi
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"

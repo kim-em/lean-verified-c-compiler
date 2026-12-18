@@ -3867,6 +3867,29 @@ Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
 the mutation renames the rejection instead.
 
+### Arrays initialised from string literals in the intake (decision 46, first part)
+
+The mutations of the intake's rules for an array initialised from a
+literal (docs/design/SLICES.md, *Arrays initialised from string
+literals*), each killed by a test of tests/lean/IntakeTests
+(Frontend/Slice) or `IR/Lc/LowerTests` (Frontend/Typed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `stri-slice-step` | Frontend/Slice | checkInitStep: an automatic string initialiser is refused | `string_init_accepted` | |
+| `stri-slice-static` | Frontend/Slice | checkStaticInit: a static string initialiser is refused | `static_string_init_accepted` | |
+| `stri-slice-arrok` | Frontend/Slice | compInitStep: `strArrOk` not asked | `string_init_counts` | |
+| `stri-slice-rows` | Frontend/Slice | compInitStep: a string step into a row of an array of arrays is admitted | `string_init_rows` | |
+| `stri-arrok-count` | Frontend/Slice | strArrOk: `count ≤ n` for `count = min n units.size` | `string_init_counts` | |
+| `stri-arrok-room` | Frontend/Slice | strArrOk: `units.size ≤ n + 1` not asked | `string_init_counts` | |
+| `stri-arrok-volatile` | Frontend/Slice | strArrOk: an array with a volatile part is admitted | `string_arr_volatile` | |
+| `stri-arrok-vol-above` | Frontend/Slice | strArrOk: an array inside a volatile object is admitted | `string_arr_volatile` | |
+| `stri-arrok-kind` | Frontend/Slice | strArrOk: any integer kind (`__int128`) is admitted | `string_arr_kind` | |
+| `stri-typed-arrok` | Frontend/Typed | initStep: a string step without `strArrOk` | IR/Lc/LowerTests `typed_string_step` | `Typed.strStep_facts` (Frontend/TypedFacts), then the Lower and Progress proofs |
+
+`str-slice-refusal` above still applies: the step of an array initialised
+from a literal has no `StringData`, so `InSlice.strings` is unchanged.
+
 ## Member access commits an ambiguous pointer
 
 `Red.member` (`C/Expr.lean`) commits an ambiguous base pointer by the
@@ -6211,6 +6234,20 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `snap-retout-internal` | C/Step | Step.retOut: a return into an internal caller may be a return to the environment | C/SemTestsSnap `no_retOut_into_internal` | not measured |
+| `snap-retout-late-convert` | C/Step | Step.retOut: the result is converted after the activation's objects die | C/SemTestsSnap `return_local_addr` | not measured |
+| `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
+| `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |
 
 ## The edition (CHOICE-ORACLE.md section 10, PR 2)
 
