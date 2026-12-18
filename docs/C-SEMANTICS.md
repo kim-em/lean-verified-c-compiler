@@ -11212,7 +11212,8 @@ object (`tls_model`, under `-fPIC`; such an object is refused anyway,
 query). `lean-cc` refuses, as
 `[slice.placement-attribute]` (`Driver/PlacementAttr.lean`), the
 following; the two written-attribute cases are looked for in every
-`__attribute__((...))` or `__attribute((...))` group and C23 `[[gnu::...]]` one of the
+`__attribute__((...))` or `__attribute((...))` group and C23 `[[gnu::...]]`
+or `[[__gnu__::...]]` one of the
 preprocessed unit, system headers included, except inside the arguments
 of a C23 attribute that the frontend keeps as unparsed tokens (GCC
 ignores an unknown vendor attribute, such as `vendor::note(...)`, with

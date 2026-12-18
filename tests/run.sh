@@ -2414,6 +2414,11 @@ else pa_at "$out/pa-utf8.c:1:29" slice.placement-attribute && pass "intake: the 
 printf '#line 200 "generated.c"\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-line.c"
 if "$cc" -fsyntax-only "$out/pa-line.c" 2>"$out/s1.err"; then fail "intake: pa-line.c must be refused"
 else pa_at "generated.c:200:22" slice.placement-attribute && pass "intake: a #line remapping gives the refusal's presumed position" || fail "intake: pa-line.c: $(head -3 "$out/s1.err")"; fi
+# Presumed lines that descend: the refusals keep token order (retain at 200, then noinit at 10).
+printf '#line 200 "generated.c"\nint x __attribute__((retain));\n#line 10 "generated.c"\nint y __attribute__((noinit));\nint main(void) { return x + y; }\n' > "$out/pa-line2.c"
+if "$cc" -fsyntax-only "$out/pa-line2.c" 2>"$out/s1.err"; then fail "intake: pa-line2.c must be refused"
+elif [ "$(grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | cut -d: -f1-3 | tr '\n' ' ')" = "generated.c:200:22 generated.c:10:22 " ]; then pass "intake: refusals keep token order where presumed lines descend"
+else fail "intake: pa-line2.c: $(head -3 "$out/s1.err")"; fi
 printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
 if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
 else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \

@@ -14,7 +14,10 @@ lean-c-frontend records `section` and `used` on a symbol entry
 refuses them on the entries and references it walks (`[slice.attribute]`;
 docs/C-SEMANTICS.md, *Linking*, for GNU `__asm__` names, whose kept other
 bodies it does not walk); a position where the frontend drops `section`
-and GCC rejects it (a `typedef`) is outside this module. It applies `common` and
+and GCC rejects it (a `typedef`'s declarator, `typedef int *P
+__attribute__((section(".bank")));`) is outside this module; after a
+`*` (`typedef int * __attribute__((section(".bank"))) P;`, which GCC
+rejects too) it is refused conservatively. It applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
 symbol, which `[slice.global]` refuses). None of the four is kept when
 written in the pointer part of a declarator, after a `*`: there the frontend's
@@ -132,7 +135,7 @@ def pointerAttrs : List (String × String) :=
    ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
    ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so under lean-cc the alias could be left undefined"),
    ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),
-   ("tls_model", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and change the code that accesses the thread-local object; lean-cc discards it (a thread-local object is outside the slice on its own as well)"),
+   ("tls_model", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and change the code that accesses the thread-local object, an effect lean-c-frontend discards (a thread-local object that is defined or accessed is outside the slice on its own as well)"),
    ("gnu_inline", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make an inline definition emit no symbol, so lean-cc could emit a different set of symbols")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
