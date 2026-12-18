@@ -128,8 +128,10 @@ C source, one trusts:
   there, naming it (`strangers`; an extra `site-length.h` is an error,
   not an include). The built-in preprocessor, the default, then answers a
   lookup in the directory from its bundled headers in memory, never from
-  the disk (`Env.frontendPath?`, `onDisk`), so what it reads does not
-  depend on the directory. The external one searches the directory as a
+  the disk, under any spelling of the directory: its own, a symbolic
+  link, `./` or `..` (`Env.frontendPath?`, `Env.onDiskIO`; the intake's
+  host is `intakeCppHost`, tested by `intake_host_disk_guard`). So what
+  it reads does not depend on the directory. The external one searches the directory as a
   system directory and checks it again before and after each run of the
   host compiler (`Headers.validate`, `ExternalCpp.run`). What is trusted,
   for the external preprocessor, is that nothing changes the directory
