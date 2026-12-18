@@ -6426,4 +6426,5 @@ its own fixture and mutant in #519.
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
 | `cs-cimpl-keepsinv-drop` | C/CallSpec | CImplementsFrom: the call need not re-establish the invariant | C/SemTestsCallSpec `h_cimpl_breaks_priv` | not measured |
 | `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |

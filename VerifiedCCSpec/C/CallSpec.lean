@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.C.MInv
 import VerifiedCCSpec.Sem.Progress
 
 /-!
@@ -79,7 +80,8 @@ side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
 (docs/design/IMAGE-CHECK.md, the invariant-relative handoff). It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
-and every memory after whose call operations satisfies `Inv` (every
+and whose memory is well formed (`MInv`, which every memory reachable
+from startup has), and every memory after whose call operations satisfies `Inv` (every
 outcome `EnvOps` permits), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
@@ -327,16 +329,21 @@ structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List F
 
 /-- **The units implement `spec` for `sym` in `E`, relative to the
 invariant `Inv`**: every call in to `sym` (`SymAddr`) from a waiting
-configuration whose top frame is no internal one and every memory after
+configuration whose top frame is no internal one, whose memory is
+well formed (`MInv`), and every memory after
 whose call operations (every outcome `EnvOps` permits) satisfies `Inv`, whose response the environment's
 contract permits (`ContractOK`, the same check the `callIn` steps of
 `openLTS` make), and that satisfies `spec.pre` and the scalar admission
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The configurations are any such, not only reachable ones
-(module documentation). -/
+(module documentation). `MInv` is assumed because a return's snapshot
+needs it (`Step.retOut`'s `Mem.SnapOK`: in a memory with two live shared
+objects at one address holding different integer bytes, no snapshot
+exists and a return has no step); every memory reachable from startup
+has it. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
-  ∀ stk m log fa args ops, CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
+  ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
     ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops ∧ KeepsInv L E Inv stk m log fa args ops
 

@@ -855,7 +855,8 @@ are written to be read.
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
     `rcx = 64` is not; Kraken has no other bit-test operation.
 - **Function specifications** (milestone 14, #239;
-  `VerifiedCCSpec/C/CallSpec.lean`, with the environment-progress
+  `VerifiedCCSpec/C/CallSpec.lean`, with the memory invariant `C.MInv`
+  in `VerifiedCCSpec/C/MInv.lean` and the environment-progress
   premise `Sem.InfExec.Progress` in `VerifiedCCSpec/Sem/Progress.lean`;
   docs/design/IMAGE-CHECK.md, section 3). The C-level statements a user
   proves about the units: `C.CallInTotal` (total correctness of one call
@@ -888,7 +889,12 @@ are written to be read.
     replaces it for both (the response checks, `Contract.allowed`, see
     no memory);
   - the configurations are any waiting ones whose top frame is no
-    internal one (`CallerStack`) and every outcome of whose call
+    internal one (`CallerStack`), whose memory is well formed (`MInv`:
+    blocks below `next`, live blocks not dead, a consistent placement;
+    a return's snapshot, `Mem.SnapOK`, needs it, since with two live
+    shared objects at one address holding different bytes none exists
+    and the return has no step; every memory reachable from startup has
+    it), and every outcome of whose call
     operations (every memory `EnvOps` permits after them) satisfies
     `Inv`, not only reachable ones. So a proof needs the memory facts
     the function relies on, from the precondition (which sees the

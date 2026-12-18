@@ -30,7 +30,7 @@ first slice (`SInv`), from which `C.progress` follows:
 * **activations** (`ActOK`): every bound local's block exists, with the
   size of the local's type; the activation runs a definition of its unit
   (`defn`), and distinct locals have distinct blocks (`inj`);
-* **memory** (`CStep.MInv`) and **scopes** (`ScopesOK`): the blocks the
+* **memory** (`C.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
 
 The parts with typing facts take the flag `fl` of the units' typing

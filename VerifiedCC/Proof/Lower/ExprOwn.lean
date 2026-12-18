@@ -346,7 +346,7 @@ neither, C's load is undefined (C17 6.2.6.1p5): with the addresses the
 load revealed fixed in advance (`load_placed`), C's load has no step
 (`RedUB.placed`). -/
 theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr} {ρ' m'}
-    (hw : MInv m) (hpos : ObjPos m)
+    (hw : C.MInv m) (hpos : ObjPos m)
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.bool, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
     (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al) m ρ' m') :
@@ -395,7 +395,7 @@ variable (hA : AtomR X G L a)
 include hA
 
 theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al)) []

@@ -83,7 +83,7 @@ def waiting (b : BlockId) (fp : Footprint) : Frame := .internal (.hole fp) .ret 
 
 /-- What every activation's start keeps (see the fields). -/
 structure Inv (m : Mem) (b : BlockId) : Prop where
-  minv : Proof.CStep.MInv m
+  minv : MInv m
   cons : m.constraints = []
   fblk : m.blocks 0 = some fBlk
   pblk : ∃ pb v, m.blocks b = some pb ∧ pb.alive = true ∧ pb.kind = .object true ∧ pb.size = 4 ∧ pb.align = 4 ∧
@@ -183,7 +183,7 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
     case nc2 =>
       rintro (_ | _ | i) (_ | _ | j) f g hij hi hj ⟨y, hy, z, hz, -⟩ <;> simp_all
   case inv =>
-    have hw₁ : Proof.CStep.MInv m₁ := by
+    have hw₁ : MInv m₁ := by
       refine ⟨fun b' hb' => ?_, fun b' blk' hb' ha => ?_, ⟨pl₁, hc₁⟩⟩
       · have h1 : m.next + 1 ≤ b' := hb'
         have hne : b' ≠ m.next := Nat.ne_of_gt (Nat.lt_of_succ_le h1)

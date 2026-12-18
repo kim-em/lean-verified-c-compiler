@@ -10099,7 +10099,9 @@ are about the open semantics `openLTS` in an environment `E`.
   premise, not a step's check: `CallInTarget` selects the candidates,
   and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
-  internal one (`CallerStack`), every outcome of whose call operations
+  internal one (`CallerStack`) and whose memory is well formed (`MInv`,
+  which a return's snapshot needs and every reachable memory has), every
+  outcome of whose call operations
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition, every decoding of the
