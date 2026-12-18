@@ -18,6 +18,8 @@ the linked program (`linked_global_aligned`).
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -53,7 +55,7 @@ section placed at a multiple of the section's alignment (`hbase`) and its
 alignment a power of two (`hpow`, `unitChecks_globals`), its label, at
 `p.base + sizeOf pre` (`LabelPlacement`), is a multiple of `g.align`. -/
 theorem linked_global_aligned {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     (hbase : ∀ (k : Nat) (s : ObjSection) (base : Nat), obj.sections[k]? = some s → bases[k]? = some base →

@@ -39,6 +39,8 @@ The steps:
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Backend.X64 VerifiedCC.Target VerifiedCC.IR
 
 /-! ## Address words -/
@@ -493,7 +495,7 @@ theorem mem_sortBy {α : Type} (key : α → Nat) (y : α) :
     simp [this]
 
 theorem link_pieces {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet = .ok L) :
+    (h : Link.link cs envRet prof = .ok L) :
     L.pieces = Link.sortBy (·.base)
       (cs.zipIdx.flatMap fun (c, i) => c.pieces.map fun p => Link.erase cs i p c) := by
   have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
@@ -550,7 +552,7 @@ theorem sizeOf_map_erase (cs : List Link.Component) (i : Nat) (c : Link.Componen
 holds, after the global's label at offset `sizeOf pre`, its directives
 `globalSds`. -/
 theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)
@@ -799,7 +801,7 @@ theorem sizeOf_globalSds (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (g : Lc.Glo
     split <;> simp [sizeOf, Link.blank] <;> omega
 
 /-- **`Emit.data`** (COMPILER-ARCH.md, section 3.5; for lane C's
-`Bridge.init`). In a linked program `L` (`Link.link cs envRet = .ok L`)
+`Bridge.init`). In a linked program `L` (`Link.link cs envRet prof = .ok L`)
 whose initial data memory is `mem` (`Link.InitMem`, part of
 `Link.LinkLoaded`), for a component `cs[i]` that is an emitted unit
 (`emit o u alloc = .ok obj`, its sections placed at `bases`) and a
@@ -819,7 +821,7 @@ and `hkeep` (the linker does not erase `g`'s label) holds for a symbol of
 external linkage (`not_preempted`): `Emit.data` is this theorem under
 the loader assumption. -/
 theorem Emit.data_of {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Link.InitMem L mem)
+    (hl : Link.link cs envRet prof = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Link.InitMem L mem)
     (hplace : LabelPlacement L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
@@ -997,7 +999,7 @@ theorem labelPlacement {L : Link.Linked} (h : L.wfErrors = []) : LabelPlacement 
 /-! ## Resolution keeps our strong definitions -/
 
 theorem link_multi {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet = .ok L) (l : Kraken.Label) (hl : l ∈ (cs.flatMap (·.defs)).map (·.name)) :
+    (h : Link.link cs envRet prof = .ok L) (l : Kraken.Label) (hl : l ∈ (cs.flatMap (·.defs)).map (·.name)) :
     ((Link.defsOf cs l).filter (!·.2.weak)).length ≤ 1 := by
   have key : ∀ (b : Prop) [Decidable b] (x : Link.Linked) (e : List Link.LinkError),
       (if b then Except.ok x else Except.error e) = Except.ok L → b := by
@@ -1018,7 +1020,7 @@ theorem link_multi {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.
 /-- **No preemption of a strong definition**: in a successful link, a
 strong definition of `l` by component `i` is the one `l` binds to. -/
 theorem not_preempted {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (h : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (h : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {d : Link.SymDef} (hd : d ∈ c.defs) (hw : d.weak = false) : Link.preempted cs i d.name = false := by
   have hmem : (i, d) ∈ Link.defsOf cs d.name := by
     simp only [Link.defsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
@@ -1056,7 +1058,7 @@ theorem def_of_external {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.
 
 /-- **`Emit.data`** (COMPILER-ARCH.md, section 3.5; for lane C's
 `Bridge.init`): under the loader assumption of a linked program
-(`Link.LinkLoaded L st s₀`), for a component `cs[i]` that is an emitted
+(`Link.LinkLoaded L st s₀ prof`), for a component `cs[i]` that is an emitted
 unit (`emit o u alloc = .ok obj`, its sections all placed, at `bases`)
 and a defined global `g` of the unit with initialiser `items`, `g`'s
 symbol has an address `A` in the flat layout (`symNat L`, which is
@@ -1084,8 +1086,8 @@ linkage, no external symbol of the same unit is named as its label
 cannot erase it; C identifiers have no `.`, so this holds of every unit
 the frontend produces once lane D's names are keyed by `C.Sym`. -/
 theorem Emit.data {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet = .ok L) {st : Link.Linked.Stack} {s₀ : MachineState}
-    (hld : Link.LinkLoaded L st s₀) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hl : Link.link cs envRet prof = .ok L) {st : Link.Linked.Stack} {s₀ : MachineState}
+    (hld : Link.LinkLoaded L st s₀ prof) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : VerifiedCC.Compile.Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (hg : g ∈ u.globals) (hi : g.init = some items)

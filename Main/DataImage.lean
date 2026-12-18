@@ -44,6 +44,8 @@ is its restriction, not the startup semantics' or this proof's.
 
 namespace VerifiedCC.Main
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
 open VerifiedCC.Proof.Lower (Pw srcL Profiles lower_ok unit_funcs func_name)
 
@@ -268,7 +270,7 @@ theorem mem_addrsFrom {d : Target.Link.SDir} : ∀ {ds : List Target.Link.SDir} 
 /-- The names a defined global's address words refer to have addresses:
 the loaded words are its directives' bytes (`Link.InitMem.bytes`). -/
 theorem addr_items_sym {cs : List Target.Link.Component} {envRet : Kraken.Label} {L : Target.Link.Linked}
-    (hl : Target.Link.link cs envRet = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Target.Link.InitMem L mem)
+    (hl : Target.Link.link cs envRet prof = .ok L) {mem : Nat → Option (BitVec 8)} (hI : Target.Link.InitMem L mem)
     {i : Nat} {c : Target.Link.Component} (hc : cs[i]? = some c)
     {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
@@ -603,8 +605,8 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     {st : Target.Link.Linked.Stack} {s₀ : MachineState} {m₀ : C.Mem}
     (hp : Pipeline units lcs objs) (hblen : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hlink : Target.Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
-    (hld : VerifiedCC.Target.Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀)
+    (hlink : Target.Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hld : VerifiedCC.Target.Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hlow : (units.map (·.2)).mapM lower = .ok lcs) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀)
     {b : Nat} {s : C.Sym} {blk : C.Block} {a i : Nat}
     (hsy : (srcOf .x86_64_linux units).syms[b]? = none) (hs0 : (srcOf .x86_64_linux units).statics[b]? = some s)
@@ -719,7 +721,7 @@ open DataImageProof in
 /-- **Piece 3**: the loaded flat memory is the startup memory's data
 image. -/
 theorem dataImagePiece : DataImagePiece := by
-  intro units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok
+  intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh hok
   obtain ⟨hp, hblen, hbs, -, -, hlink, hwf, hld⟩ := hP
   intro b s blk a i hs hb hobj ha hi
   have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1

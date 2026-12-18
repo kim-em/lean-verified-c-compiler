@@ -395,6 +395,33 @@ theorem bss_before_data : errors (link [{ unitA with pieces := unitA.pieces ++
 theorem env_not_foreign : errors (link [unitA, libc] "main") = [.envRet "main"] := by
   decide +kernel
 
+/-- A shared object (`Profile.lib`, PIC PR 5) has no environment return
+label: the link `env_not_foreign` rejects is accepted. -/
+theorem lib_env_not_checked : (link [unitA, libc] "main" .lib).toBool = true := by
+  decide +kernel
+
+/-- A self-contained shared object, with no foreign component, links. -/
+theorem lib_alone : (link [unitB] "x" .lib).toBool = true ∧ errors (link [unitB] "x") = [.envRet "x"] := by
+  decide +kernel
+
+/-- The C library without the startup code's return label: a shared
+object's foreign code need not have one. -/
+def libcNoEnv : Component :=
+  { libc with
+    defs := [{ name := "helper", size := 8, arity := some 1 }]
+    pieces := [opaquePiece .text 0x401010 16 [("helper", 0)]] }
+
+/-- A shared object links with no foreign return label at all, where an
+executable's link is refused. -/
+theorem lib_no_env_label : (link [unitA, libcNoEnv] "main" .lib).toBool = true ∧
+    errors (link [unitA, libcNoEnv] envRetL) = [.envRet envRetL] := by
+  decide +kernel
+
+/-- A shared object's link keeps the undefined-reference check, with a
+return label the executable check would refuse too. -/
+theorem lib_undefined_ref : errors (link [unitA, libcNoHelper] "main" .lib) = [.undefinedRef 0 "helper"] := by
+  decide +kernel
+
 /-! ### Read-only data in the image -/
 
 /-- The data memory with the first byte of `.rodata` mapped. -/
@@ -660,7 +687,7 @@ theorem dirsAt_eq (e : Executable) (pc : Int64) : e.directivesAtAddress pc = dir
   unfold Kraken.Executable.directivesAtAddress dirsAt
   rw [← withAddrs_eq e.program e.startAddr e.resolve?]
 
-abbrev ldI : Image := fixtureL.toImage ldSt
+abbrev ldI : Image := fixtureL.toImageAs .exe ldSt
 
 theorem ld_addr (l : Label) : ldI.addr l = fixtureL.addr l := fixtureL.addr_eq l
 
@@ -677,9 +704,16 @@ theorem ld_ext_some {g : Label} {n : Nat} (h : ldI.extArity g = some n) : g = "h
     rw [this] at h; cases h
 
 theorem ld_exp {f : Label} (h : ldI.exported f) : f = "main" := by
-  have h : f ∈ fixtureL.exported := h
+  have h : f ∈ fixtureL.exported := h.2
   rw [fixture_boundary.2] at h
   simpa using h
+
+/-- A shared object's image exports no function (`Linked.toImageAs`):
+the milestone-2 call-in protocol is not its start. -/
+theorem lib_exports_none (f : Label) : ¬ (fixtureL.toImageAs .lib ldSt).exported f := nofun
+
+/-- An executable's image exports what the link exports. -/
+theorem exe_exports : (fixtureL.toImageAs .exe ldSt).exported "main" := ⟨rfl, by rw [fixture_boundary.2]; simp⟩
 
 theorem ld_addrs : fixtureL.addr "main" = some (Int64.ofNat 0x401000) ∧
     fixtureL.addr "helper" = some (Int64.ofNat 0x401010) ∧ fixtureL.addr envRetL = some (Int64.ofNat 0x401018) := by
@@ -797,6 +831,52 @@ theorem fixture_loaded : LinkLoaded fixtureL ldSt ldState := by
   · rw [hc.2.2] at hr
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     subst hr; decide
+
+/-! ### A shared object's load (PIC PR 5) -/
+
+/-- The fixture linked as a shared object, with `"main"`, a function of
+ours, passed as the return label (PIC PR 5, round 1): the link takes a
+fresh label instead (`link_lib_envRet`). -/
+def libL : Linked := match link [unitA, libc] "main" .lib with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+theorem libL_envRet : libL.envRet ≠ "main" ∧ fixtureL.addr libL.envRet = none := by decide +kernel
+
+theorem libL_eq : libL = { fixtureL with envRet := libL.envRet } := by
+  have h : ∀ L : Linked, L = { L with } := fun _ => rfl
+  rw [h libL]
+  congr 1 <;> decide +kernel
+
+/-- **A shared object's load asks nothing of the return label it was
+given**: the fixture's link with `"main"` as the return label, which
+`X64.Boundary.stub` would refuse at `main`'s first instruction were the
+label kept, is loaded as a library (`LinkLoaded … .lib`) by the
+fixture's state. -/
+theorem lib_loaded : LinkLoaded libL ldSt ldState .lib := by
+  have hn : ∀ I : Image, I.exe = fixtureL.exe → I.envRet = libL.envRet → I.addr I.envRet = none := by
+    intro I he hr
+    show I.exe.labels.label? _ = none
+    rw [he, hr, fixtureL.addr_eq]; exact libL_envRet.2
+  have hb : Boundary ({ fixtureL with envRet := libL.envRet }.toImageAs .lib ldSt) :=
+    { stub := by
+        rintro pc (h | ⟨g, n, hg, ha⟩)
+        · rw [hn _ rfl rfl] at h; cases h
+        · exact ld_boundary.stub pc (.inr ⟨g, n, hg, ha⟩)
+      inCode := by
+        rintro pc (h | ⟨g, n, hg, ha⟩)
+        · rw [hn _ rfl rfl] at h; cases h
+        · exact ld_boundary.inCode pc (.inr ⟨g, n, hg, ha⟩)
+      arity := ld_boundary.arity
+      extInj := ld_boundary.extInj
+      extRet := fun g n pc _ _ h => by rw [hn _ rfl rfl] at h; cases h
+      entry := fun _ _ hf => nomatch hf.1
+      extAddr := ld_boundary.extAddr
+      envAddr := fun _ hf => nomatch hf.1
+      entryFetch := fun _ hf => nomatch hf.1 }
+  rw [libL_eq]
+  have h := fixture_loaded
+  exact ⟨h.wf, { h.loaded with boundary := hb }, { h.init with }, h.pieces⟩
 
 /-! ### The pieces lie above 0 and apart from the stack (integration round 3) -/
 

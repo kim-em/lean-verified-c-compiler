@@ -22,6 +22,8 @@ placed there, `C.InitMem.placed`) and the emitted objects' alignment
 
 namespace VerifiedCC.Main
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL Profiles bind_ok)
 open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global global_of_mem global_ok
@@ -444,7 +446,7 @@ end
 shape `StartShape` is a `Bridge.StartMem` of the linearised units under the
 layout. -/
 theorem startBlocksPiece : StartBlocksPiece := by
-  intro units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh
+  intro prof units lcs objs bases foreign envRet L st s₀ m₀ hP hm₀ hsh
   obtain ⟨hp, hb, hbs, hal, -, hL, hwf, hld⟩ := hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have hT : ∀ P ∈ units.map (·.2), Frontend.Typed P ∧ Proof.Progress.Scoped P := by
