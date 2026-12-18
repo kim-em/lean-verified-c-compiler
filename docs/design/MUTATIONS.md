@@ -214,7 +214,7 @@ inline and registers itself (`Lean.Parser.registerAlias`, then named
 from a `syntax` declaration) has no such constant and is not seen; no
 module of the repository or its packages does this. The repository's test-only macros therefore live in
 helper modules the tests import (`VerifiedCC/C/SemTestsVolatileTactics.lean`
-and six others). A root that only quotes syntax
+and seven others). A root that only quotes syntax
 (`macro "vdecide" : tactic => ...`) reaches its own module, so a
 mutation of that module is refused, and a mutation of another module is
 not.
@@ -237,7 +237,7 @@ is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
-(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2940 registered at this revision; 46
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2997 registered at this revision; 46
 constants of the repository are roots, all the parser descriptors and
 macro handlers that its quoting macros generate.
 
@@ -451,9 +451,9 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list, about 2,930 mutations at
-about 40 s per mutant per core for its build, takes about 8.1 hours of
-four cores for the builds alone, and about 8.9 hours with each `KILLED`
+It is not part of `tests/run.sh`. The whole list, about 3,000 mutations at
+about 40 s per mutant per core for its build, takes about 8.3 hours of
+four cores for the builds alone, and about 9.1 hours with each `KILLED`
 mutant's `env_recheck` (about 4 s; nearly every mutant is `KILLED`), on
 top of the harness's own baseline build, so
 locally one runs the mutations of the definitions one changed (by
@@ -468,8 +468,8 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-about 367 of the about 2,930 mutations takes about 61 minutes of mutant
-builds on a hosted runner's four cores, about 67 with the rechecks, after
+about 375 of the about 3,000 mutations takes about 62 minutes of mutant
+builds on a hosted runner's four cores, about 68 with the rechecks, after
 a `lake build` of about 15 minutes with a warm cache and the harness's
 own baseline build: more than the timeout, so at that rate a shard does not
 finish (the shard count was sized for about 710 mutations; #476).

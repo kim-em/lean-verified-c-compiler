@@ -10,6 +10,7 @@ import VerifiedCCSpec.C.CallSpec
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsDeep
+import VerifiedCC.C.SemTestsCallSpecTactics
 
 /-!
 # Tests of the function specifications (milestone 14, #239)
@@ -255,65 +256,12 @@ theorem h_not_eight : ¬ CImplements LH EnvSpec.any hSym (retSpec (.mk 32 8)) :=
 /-! ### Inverting the steps of `h`
 
 `h`'s positive test needs every step of each of its states, which is
-a case analysis over `Step`; `cases_heads` runs the nested case analyses
-of the evaluation contexts and redexes. -/
-
-open Lean Meta Elab Tactic in
-/-- Case on every hypothesis whose type is an application of one of `names`, recursively (up to `fuel` rounds per goal);
-a hypothesis that cannot be split is left as it is. -/
-partial def casesHeadsCore (names : Array Name) (fuel : Nat) (g : MVarId) : MetaM (List MVarId) := do
-  if fuel = 0 then return [g]
-  let fvs ← g.withContext do
-      let lctx ← getLCtx
-      let mut found : Array FVarId := #[]
-      for d in lctx do
-        if d.isImplementationDetail then continue
-        let ty ← whnfR (← instantiateMVars d.type)
-        if let .const n _ := ty.getAppFn then
-          if names.contains n then
-            found := found.push d.fvarId
-      return found
-  -- the first matching hypothesis that can be split; a failed split is
-  -- undone (`observing?` restores the state, so `g` stays open)
-  for fv in fvs do
-    if let some subs ← observing? (g.cases fv) then
-      let mut out := []
-      for s in subs do
-        out := out ++ (← casesHeadsCore names (fuel - 1) s.mvarId)
-      return out
-  return [g]
-
-open Lean Meta Elab Tactic in
-elab "cases_heads" "[" ns:ident,* "]" : tactic => do
-  let names ← ns.getElems.mapM fun n => realizeGlobalConstNoOverloadWithInfo n
-  let gs ← getGoals
-  let mut out := []
-  for g in gs do
-    out := out ++ (← casesHeadsCore names 8 g)
-  setGoals out
-
-theorem plug_src {x r r' e'} : Plug (.src x) r r' e' ↔ r = .src x ∧ e' = r' := by
-  constructor
-  · intro h; cases h; exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩; exact .here
-
-theorem plugRet_src {x r r' e'} : PlugRet (.src x) r r' e' ↔ r = .src x ∧ e' = r' := by
-  constructor
-  · intro h; cases h; exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩; exact .here
-
-theorem plugRed_src {x r r' e'} : PlugRed (.src x) r r' e' ↔ r = .src x ∧ e' = r' := by
-  unfold PlugRed; split
-  · exact plugRet_src
-  · exact plug_src
+a case analysis over `Step`; `cases_heads` and `step_inv`
+(`VerifiedCC/C/SemTestsCallSpecTactics.lean`) run the nested case
+analyses of the evaluation contexts and redexes. -/
 
 theorem noRed {X m} (h : ¬∃ r' m', Red X (.src (ex (.intConst 7))) m r' m') : False := h ⟨_, _, .intConst⟩
 
-macro "step_inv" : tactic => `(tactic| (
-  all_goals try unfold ExprConflict at *
-  all_goals try simp only [plugRed_src, plugRet_src, plug_src] at *
-  all_goals cases_heads [Plug2, Exists, And, Eq]
-  all_goals cases_heads [Plug, Red, RedUB, VolStep, AtomicStep, AtomicVolStep, VolRMW, VolRMWRedex, AtomicRedex, VolRedex, AtomicUBSome, CallStep]))
 
 theorem stepRet {E log stk m l s'} (h : Step LH E log (.stmt (.ret (some (ex (.intConst 7)))) (.endBlock [] .stop) hAct stk m) l s') :
     l = none ∧ s' = .expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct stk m := by
