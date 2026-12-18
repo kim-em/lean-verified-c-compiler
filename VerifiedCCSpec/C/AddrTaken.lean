@@ -26,9 +26,9 @@ marks such an object's block (`Block.regLike`), at its allocation
   and compound assignment, `++`, `--`), before the read or not.
 An object declared with an alignment is not `register`-like either (C17
 6.7.5p2). The search reaches every expression of the body: compound
-literals' initialisers and statement expressions included. Whatever the
-frontend folds away or discards before the body is built is not seen,
-whatever the construct; examples reproduced are the operand of
+literals' initialisers and statement expressions included. What the
+frontend folds away or discards before the body is built the search does
+not see, whatever the construct; examples reproduced are the operand of
 `sizeof`, `__alignof__`, `__typeof__` and `__builtin_constant_p` (an
 enumerator's included); an array bound in a type name under `sizeof`,
 `_Alignof`, `_Alignas` or `__builtin_types_compatible_p`; a bound in a
@@ -40,15 +40,15 @@ a block-scope `_Static_assert`'s expression; a `case` label's constant
 expression; an
 overridden designated initialiser's expression (C17 6.7.9p19); a
 `_Generic` selection's controlling expression and unselected
-associations; and `_Alignas(0)`. An object whose only address use or alignment the
-frontend erases is taken as `register`-like, less defined than C17
-(docs/C-SEMANTICS.md, `c17-140`, blocked on lean-c-frontend#285, merged
-92db4912, in the pin, `LocalVar.notRegisterable` not yet used, which covers every use the frontend erases).
+associations; and `_Alignas(0)`. For those the frontend's own record
+decides: a local is not `register`-like either when the frontend marks it
+`LocalVar.notRegisterable` (lean-c-frontend#285: the source takes its
+address anywhere in its scope, evaluated or not, or declares it with an
+alignment specifier, `_Alignas(0)` included).
 
-Within what the AST keeps, it over-approximates the objects C17
-6.3.2.1p2 excludes, statically (an assignment anywhere excludes the
-object from the start), never under (the erased uses above, `c17-140`,
-are the exception, in the less defined direction): a name it lists is not `register`-like, so its indeterminate (currently `.undef`)
+It over-approximates the objects C17 6.3.2.1p2 excludes, statically (an
+assignment anywhere excludes the object from the start), never under: a
+name it lists is not `register`-like, so its indeterminate (currently `.undef`)
 character bytes read as unspecified bytes (`Mem.LoadChar.pick`), the
 more defined side (docs/design/CHOICE-ORACLE.md, section 9, the
 indeterminate-read fix). The names `addrTaken` keep the original reason.
@@ -175,12 +175,13 @@ taken as one that could have been declared `register` and is
 uninitialised (C17 6.3.2.1p2): a named object (not a compound literal or
 other unnamed object) that the function never takes the address of,
 declares with an initialiser or assigns to (`Stmt.addrTaken`), declared
-with no alignment (C17 6.7.5p2: a `register` declaration has none;
-`_Alignas(0)`, which the frontend does not record, aside), other than a
-parameter. A parameter is initialised on entry by its argument
+with no alignment (C17 6.7.5p2: a `register` declaration has none), that
+the frontend does not mark `notRegisterable` (an address use or an
+alignment specifier the body no longer shows, `_Alignas(0)` among them),
+other than a parameter. A parameter is initialised on entry by its argument
 (6.9.1p10, `BindParams`), even where the argument's representation
 carries indeterminate bytes, so it is not. -/
 def regLikeIn (fb : FunctionBody) (lv : LocalVar) : Bool :=
-  lv.source != "" && lv.explicitAlign.isNone && !fb.params.any (·.var.name == lv.name) && !(Stmt.addrTaken fb.body).contains lv.name
+  lv.source != "" && lv.explicitAlign.isNone && !lv.notRegisterable && !fb.params.any (·.var.name == lv.name) && !(Stmt.addrTaken fb.body).contains lv.name
 
 end VerifiedCC.C
