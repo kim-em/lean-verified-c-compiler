@@ -135,7 +135,7 @@ def nodeRefs : ExprNode → List String
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprRefs a ++ exprRefs b ++ exprRefs c
-  | .call f args _ => exprRefs f ++ exprArrRefs args
+  | .call f args _ _ => exprRefs f ++ exprArrRefs args
   | .builtin _ args _ _ => exprArrRefs args
   | .compoundLit _ steps => stepArrRefs steps
   | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v

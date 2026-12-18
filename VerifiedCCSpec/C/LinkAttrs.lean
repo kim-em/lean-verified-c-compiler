@@ -234,10 +234,10 @@ def mapNode (r : RefMap) (loc : SrcPos) : ExprNode → ExprNode
   | .intPtrAddAssign a b n k => .intPtrAddAssign (mapExpr r a) (mapExpr r b) n k
   | .incDec p i e k t f => .incDec p i (mapExpr r e) k t f
   | .ptrIncDec p i e n => .ptrIncDec p i (mapExpr r e) n
-  | .call fn args fty =>
+  | .call fn args fty gen =>
       .call (match (directCallee fn).bind (r.callee loc) with
         | some g => setCallee g fn
-        | none => mapExpr r fn) (mapExprs r args) fty
+        | none => mapExpr r fn) (mapExprs r args) fty gen
   | .builtin b args n f => .builtin b (mapExprs r args) n f
   | .vaArg e => .vaArg (mapExpr r e)
   | .compoundLit n st => .compoundLit n (mapSteps r st)
@@ -414,7 +414,7 @@ def nodePacks : ExprNode → Bool
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprPacks a || exprPacks b || exprPacks c
-  | .call f args _ => exprPacks f || exprArrPacks args
+  | .call f args _ _ => exprPacks f || exprArrPacks args
   | .builtin .vaArgPack _ _ _ | .builtin .vaArgPackLen _ _ _ => true
   | .builtin _ args _ _ => exprArrPacks args
   | .compoundLit _ steps => stepArrPacks steps
@@ -932,7 +932,7 @@ def nodeAsms : ExprNode → List String
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
   | .vmPtrCompoundAssign a b c _ =>
       exprAsms a ++ exprAsms b ++ exprAsms c
-  | .call f args _ => exprAsms f ++ exprArrAsms args
+  | .call f args _ _ => exprAsms f ++ exprArrAsms args
   | .builtin _ args _ _ => exprArrAsms args
   | .compoundLit _ steps => stepArrAsms steps
   | .stmtExpr _ body v => stmtArrAsms body ++ optAsms v

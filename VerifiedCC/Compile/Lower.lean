@@ -715,7 +715,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
-  | .call fn args fty, fl => do
+  | .call fn args fty _, fl => do
     let callee ← match fn with
       | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))

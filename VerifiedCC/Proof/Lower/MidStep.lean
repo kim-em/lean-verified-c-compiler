@@ -56,7 +56,7 @@ def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.M
 /-- **A lowered step of a combined redex between its load and store.** -/
 theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem}
     {hd : C.RExpr} {n₀ : Nat} {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr}
-    {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+    {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
     (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by

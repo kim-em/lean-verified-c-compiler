@@ -2777,6 +2777,19 @@ for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
+# Returning a void expression in a void function (lean-c-frontend#231):
+# accepted in a gnu* dialect (the accept loop above, under the default
+# gnu17), refused under -std=c17 at the return, where C17 6.8.6.4p1 makes
+# it a constraint violation (stmt.return-value, the tracker's
+# return-void-expr; docs/TRACKER.md).
+rvf="$root/tests/intake/accept/return-void-expr.c"
+if "$cc" -std=c17 -fsyntax-only "$rvf" 2>"$out/rv.err"; then
+  fail "intake: -std=c17 refuses returning a void expression (it was accepted)"
+elif rvl=$(grep -n 'return g();' "$rvf" | cut -d: -f1) && [ -n "$rvl" ] \
+     && grep -F -- "[stmt.return-value]" "$out/rv.err" | has -F -- "$rvf:$rvl:" \
+     && "$cc" -std=gnu17 -fsyntax-only "$rvf" 2>"$out/rv.err"; then
+  pass "intake: returning a void expression is refused under -std=c17 (stmt.return-value), accepted under -std=gnu17"
+else fail "intake: return of a void expression under c17/gnu17: $(head -3 "$out/rv.err")"; fi
 # The placement of const globals from C source (docs/design/SLICES.md,
 # *Qualifiers*): `k` and the tentative `tentative` in .rodata, the
 # address-initialised `pc` in .data, `counter` in .bss. objdump's table

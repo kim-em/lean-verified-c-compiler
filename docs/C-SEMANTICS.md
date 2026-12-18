@@ -85,6 +85,8 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
+| `CallSpec.lean` (in `VerifiedCCSpec/C/`) | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
+| `MInv.lean` (in `VerifiedCCSpec/C/`) | the memory invariant `MInv` that the function specifications assume of an entry memory |
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
@@ -96,6 +98,9 @@ summarised here, not re-argued.
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
+| `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
+| `SemTestsMInv.lean` | the memory invariant `MInv`, clause by clause: definitions-only tests |
+| `SemTestsCallSpecInv.lean` | function specifications from the invariant proofs: `CImplements` from `CallInTotal` alone, and startups establishing `Mem.EnvClosed` |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -108,7 +113,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `521a0a90` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `f8a2f9da` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -863,11 +868,28 @@ too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
 operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
-(`__builtin_va_arg_pack` and the embedder's) are outside the slice
-(`slice.builtin`), and outside the semantics
-too: `kidsOf` does not unfold them, so their operands are not evaluated
-and an execution that reaches one is stuck, not undefined in an operand
-(`unsupported_builtin_stuck`). The same holds for a byte swap or bit
+(`__builtin_va_arg_pack` and `__builtin_va_arg_pack_len`, the
+embedder's other than a `__builtin_alloca` that the embedder declares
+exactly as `allocaDecl` (`IsAlloca`), which has rules of its own,
+`Red.allocaUnfold` and `Step.alloca`, and `__builtin_copysign`, the
+roundings to an integral value and Clang's elementwise minimum and maximum,
+lean-c-frontend#230, #195; the elementwise ones are nodes only with the
+frontend's `Options.elementwiseBuiltins`, which the driver does not set,
+so from the driver a direct call of the undeclared name is the frontend's
+`unsupported.builtin`, another use of the undeclared name, such as
+`sizeof __builtin_elementwise_minimum`, is `expr.undeclared`, and a call
+of one the program declares as a function is an ordinary call) are
+outside the slice (`slice.builtin`), and outside the semantics
+too: `kidsOf` does not unfold them, so their operands are not evaluated.
+At the builtin's own position the execution is stuck, not undefined in an
+operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
+elementwise builtins, `nodes_without_rule_stuck`). An operand of the
+enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
+still be evaluated, and can be undefined: in
+`__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
+indirection is (6.5.3.2p4). One sequenced after it is never reached: in
+`(__builtin_copysign(1.0, 1.0), *(double *)0)` the comma's right operand
+(6.5.17p2) is not, as `kidsOf` exposes only its left operand first. The same holds for a byte swap or bit
 count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
@@ -924,7 +946,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, and the embedder's builtins
+`__builtin_va_arg_pack_len`, and the embedder's builtins other than a
+`__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
+`Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
@@ -2842,11 +2866,12 @@ values (`frontend_refused`).
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
-`Builtin.sqrt`) are the frontend's only floating builtins with a node.
-The frontend converts the operand to `double`, and the result is a
+`Builtin.sqrt`) are the real floating builtins with a node and a rule,
+`Red.fltBuiltin` (`__builtin_complex` has its own, *Complex types*). For
+them the frontend converts the operand to `double`, and the result is a
 `double`. GCC's manual (*Other Builtins*) gives them the meaning of the
 library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
-`double` operand, `Red.fltBuiltin` gives a result the C view permits
+`double` operand, and with the node at type `double`, `Red.fltBuiltin` gives a result the C view permits
 (`X86Float.C.Double.UnPermitted`, with `fltBuiltinOp`). The NaN and
 signed-zero rules are docs/PROFILE.md's (*NaN results*):
 
@@ -2898,14 +2923,64 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   positive. They are `floatConst` nodes, which `Red.floatConst`
   evaluates. A `__builtin_nan` with a non-empty payload string is
   refused by the frontend.
-- **Refused by the frontend** (`unsupported.builtin`), so they have no
-  rule: `__builtin_sqrtf`, `__builtin_fmin`, `__builtin_fmax` and
-  `__builtin_copysign`. The C view already has their operations
-  (`IEEEFloat.C.BinOp.fmin`, `fmax`, and `copysign`, which is exact), for
-  when the frontend gives them nodes.
-- The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
+- **No node of their own**: `__builtin_sqrtf`, `__builtin_fmin` and
+  `__builtin_fmax`. The frontend refuses a direct call of one of them with
+  no visible declaration (`unsupported.builtin`), and with a visible
+  function prototype elaborates an ordinary call. So they have no rule as
+  builtins. The C view already has their operations
+  (`IEEEFloat.C.UnOp.sqrt`, `IEEEFloat.C.BinOp.fmin`, `fmax`), for when the frontend gives them
+  nodes.
+- **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
+  and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
+  `__builtin_copysign`, `__builtin_copysignf` and `__builtin_copysignl`
+  (`Builtin.copysign`; the library's `copysign`, `copysignf` and
+  `copysignl`, C17 7.12.11.1, called through a declaration, are ordinary
+  calls); the roundings to an integral value, `__builtin_floor`,
+  `__builtin_ceil`, `__builtin_trunc`, `__builtin_round` and
+  `__builtin_rint` with their `f` and `l` forms (`__builtin_floorf`,
+  `__builtin_floorl`, ...; `Builtin.toIntegral`; the library's are C17
+  7.12.9); and Clang's elementwise minimum and maximum,
+  `__builtin_elementwise_minimum`, `__builtin_elementwise_maximum`,
+  `__builtin_elementwise_minimumnum` and `__builtin_elementwise_maximumnum`
+  (`Builtin.elementwise`), which
+  are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
+  only with the frontend's `Options.elementwiseBuiltins`, which the driver
+  does not set (from the driver a direct call of the undeclared name is
+  `unsupported.builtin`, another use of it, such as
+  `(void)&__builtin_elementwise_maximum`, is `expr.undeclared`, and a call
+  of one the program declares as a function is an ordinary call). Where each one
+  gets stuck (outside the semantics, not undefined) differs:
+  - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
+    (`nodes_without_rule_kids`), so the operand is evaluated first, and
+    that evaluation can itself be undefined or stuck, as
+    `__builtin_fabsf(*(float *)0)` is undefined in its operand (C17
+    6.5.3.2p4; `nodes_without_rule_operand_boundary` shows it for any
+    operand redex in the slice with no step, which the null load
+    illustrates). Once the operand is a value, the node is stuck.
+    `Red.fltBuiltin` asks for the node's type to be `double`, so
+    `fabsf` and `fabsl` have no step on any operand value, a `.f64`
+    included. Such a value is a `long double` of `double`'s format
+    (`Target.x86_64_linux_ldbl64`), where `fabsl` of a `.f64` would
+    compute the right value. So the rule is more conservative, not more
+    correct: it is restricted to `double` until a `long double` `fabs` is
+    admitted. They also have no `RedUB` rule of their own, and
+    `NodeInSlice` has `fabs` only at `double` (`fabs_off_double_stuck`,
+    `fabsf_fabsl_stuck`).
+  - The others are stuck as source expressions, at their own position,
+    before any of their operands is evaluated: `kidsOf` does not unfold
+    them, `Plug` reaches nothing inside them, no rule steps them, there
+    is no `RedUB`, and they are not in `NodeInSlice` at any type
+    (`nodes_without_rule_kids`, `nodes_without_rule_stuck`,
+    `nodes_without_rule_operand_boundary`).
+- **The intake** (`Frontend/Slice`, `ExprNode.forbidden?`) refuses
+  `__builtin_fabs`, at every type (`fabsf` and `fabsl` included), and
+  `__builtin_sqrt` under `slice.expr`, and the other nodes without a rule
+  under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
+  builtin-rounding.c, builtin-copysign.c).
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
+  `fabs_off_double_stuck`, `fabsf_fabsl_stuck`, `nodes_without_rule_kids`,
+  `nodes_without_rule_stuck`, `nodes_without_rule_operand_boundary`,
   `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
@@ -7850,9 +7925,11 @@ keeps a file-scope `asm` in `Program.fileAsms`
 (`frontend_file_asm`). The compiler's intake still refuses every `asm`
 (`slice.asm`, `Frontend/Slice.lean`), together with explicit register
 variables and file-scope `asm`. This section is the semantics
-of that future feature (semantics first). No proof covers it yet: the
-invariants of the existing proofs exclude `asm` states, because the
-units they hold of are in the slice. For the same reason the
+of that future feature (semantics first). No compiler-correctness proof
+covers it yet: the invariants of those proofs exclude `asm` states,
+because the units they hold of are in the slice (the function
+specifications' `keepsInv_envClosed` does step through `asm` states).
+For the same reason the
 correctness statements' documentation (`VerifiedCCSpec/Correctness.lean`,
 *What the traces cover* and `SafeAt`) names only external calls where
 this document names a pending external call or `asm` block: compiled
@@ -10185,6 +10262,150 @@ whole-program behaviours are quantified over the arguments.
 events; `abort`, `atexit` handlers and stdio flushing are specified by the
 contracts of the library functions involved (PLAN.md, *Behaviours*).
 
+## Function specifications (`CallSpec.lean`, milestone 14)
+
+The statements a user proves about the units, without an image (the
+first exit of milestone 14, #236; docs/design/IMAGE-CHECK.md, section 3,
+which fixes their shapes for the image-level statement of #240). They
+are about the open semantics `openLTS` in an environment `E`.
+
+* **The invocation.** A call in pushes no frame: the callee runs on
+  the waiting stack, and its `retOut` returns to it. So a call's extent
+  is read off the trace: `invDepth` counts the invocations open inside
+  the one the trace follows the entry of, not counting it (each `callIn`
+  opens one, each `retOut` closes the innermost), and
+  `InCall t` says that no `retOut` in `t` closes the entry. Callbacks
+  during the call, into the same function too, are inside it.
+* **A specification** (`CallSpec`) is a precondition on the entry
+  (`CallEntry`: the trace before the call, the ABI arguments, the
+  `callIn`'s operations and the memory before them), and, each given
+  the entry too, a postcondition on the result, the memory after the
+  matching `retOut` and the invocation's trace, and what a process end
+  (`ends`) and a trap (`trap`) during the call must satisfy, given the
+  invocation's trace up to them. Memory is seen as a contract's
+  precondition sees it (`Mem.envView`, private blocks included; the
+  response checks, `Contract.allowed`, receive no `Mem` argument,
+  though they may see a `retOut`'s snapshot in the trace).
+* **`CallInTotal`**, from a waiting configuration whose top frame is no
+  internal one (with one, the callee could return into it with no
+  `retOut`): no execution of the
+  call reaches undefined behaviour (the entry's `callInUB` included) or
+  a stuck state, its return meets `post`, an `exit` or `abort` meets
+  `ends`, a trap meets `trap`, all with no progress premise; and no
+  infinite execution that stays inside the call has environment progress
+  (`total`). A contract violation by the environment (`envWrong`) is
+  excused: that state has no step and is neither undefined nor stuck.
+  So is the environment's placement fallback (`EnvPlaceStep`,
+  `Step.envPlaceUB`: a response whose operations need a placement and
+  have no outcome, explicit restriction 1 (b): `safe` assigns the
+  placement failure of a response the contract admits to the
+  environment): `safe` is stated per step, with that one exception. The units' own fallbacks (`Step.retOutShareUB`,
+  `Step.asmS0PlaceUB`) are not excused.
+* **Environment progress** (`Sem.InfExec.Progress`): no depth that the
+  execution eventually never drops below has infinitely many
+  environment turns at exactly that depth. A pending operation that
+  takes turns for ever (`envIdle`, `envStep`, `asmIdle`, `asmStep`), or
+  calls back for ever with each callback returning to it, fails it, and
+  the divergence is excused; so does a callback that waits for ever in a
+  deeper foreign operation taking infinitely many turns. An unbounded
+  nesting (each foreign operation calling back once, into a callback
+  that starts a deeper one) has finitely many turns at each depth, meets
+  the premise, and is the units' divergence. A callback that computes for ever in the
+  units leaves its pending operation no further turn, so its divergence
+  is the units'. The depth of a state is the length of its stack
+  (`State.depth`; a state with pending events, `.emit`, has the depth of
+  the state after them and is no turn; a terminal state has depth 0), its turns the waiting states (`State.IsWait`).
+* **`CImplementsFrom L E Inv sym spec`**: every call in at an address
+  where `sym`'s one definition is the only eligible target in every
+  outcome of the call's operations (`SymAddr`: the `callIn` steps judge
+  the target after the operations, #487, so the reads can establish the
+  target premise, if every outcome leaves `sym` the only target; the call
+  is still admitted only under the other premises; a
+  premise, not a step's check: `CallInTarget` selects the candidates,
+  and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
+  `EnvViolation`'s), from a waiting configuration whose top frame is no
+  internal one (`CallerStack`) and whose memory is well formed (`MInv`,
+  a uniform premise under which a return's snapshot always exists: every
+  `MInv` memory has one, `snapOK_snapOf`; it holds of every state
+  reachable from startup in a program whose units meet `UnitsAt`,
+  `SInvAt.star`), every
+  outcome of whose call operations
+  satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
+  check it), satisfying `pre` and the scalar admission condition
+  `CallAdmits` (for a covered definition that is a target after the
+  call operations, as the `callIn` steps judge it, every decoding of the
+  arguments in the memory after the call operations, `m₁`, binds the
+  parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
+  `Step.callInUB` decode in: the operations' outcome, which is the
+  memory before them when they change nothing and can differ from it,
+  since the operations can change what binds (`p_admits_alloc`: before
+  the environment's allocation no placement fits the parameter block,
+  after it one does); the `OfAbiList` derivation may not exist (an
+  invalid `_Bool`, a missing argument); `pre`, `CallAdmits` and `Inv` are
+  hypotheses the contract need not enforce), is `CallInTotal`, and
+  re-establishes `Inv` (`KeepsInv`): at each event inside the call
+  (nested callbacks' included) where control passes to the environment
+  with a callback admissible
+  (`Yields`: an external call, or an `asm` block with `asmMemory`, a
+  `"memory"` clobber or a non-empty basic `asm`, the only kind under
+  which `asmRespOK` admits a call in), at the handoff, even where the
+  contract forbids callbacks, and after the invocation's own `retOut`
+  (a nested callback's return is its own specification's). The environment's operations after a handoff may
+  change memory; a callback's own `CImplementsFrom` assumes `Inv` after
+  them. The configurations are any such, not only reachable ones.
+* **`CImplements`** is `CImplementsFrom` with the baseline invariant
+  `Mem.EnvClosed`: every block the environment can reach
+  (`Mem.Reachable` with no roots) is shared. Without it a return could
+  be undefined (the units' resource fallback `Step.retOutShareUB`):
+  `retOut` converts the result (`ToAbiRet`, which exposes
+  the block a pointer result points to, if any: a null pointer has
+  none), frees the callee's scopes, then shares the live blocks the
+  environment and the result reach, transitively, that are still
+  private (`ExposeClosure`), and sharing a block needs a placement for it; where
+  it holds of the memory the closure starts from, nothing is left to
+  share for a result that is no pointer (the call itself may break it
+  before, by exposing a private block). The
+  semantics keeps it (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`): at
+  startup (`startupEstablishes_envClosed`), and at every waiting state
+  reachable from startup where a callback is admissible. A step that
+  makes a new waiting memory where a callback is admissible makes it by an `ExposeClosure` (an external
+  call, a return to the environment, an `asm` block with `asmMemory`)
+  or by the environment's operations at a waiting state, which keep it;
+  the idle steps keep the memory (`good_star`). So every call
+  re-establishes it at the yields and the return `KeepsInv` observes
+  (`keepsInv_envClosed`; a running function may break it in between),
+  and a proof of `CImplements` owes only `CallInTotal`, under the same
+  entry premises (`cImplements_of_total` supplies `KeepsInv`). An `asm` block without `asmMemory`
+  shares nothing, so it waits in a memory that need not satisfy it, and
+  no callback is admissible there.
+* **`StartupEstablishes L Inv`**: every startup memory whose static
+  initialisers are defined satisfies `Inv`.
+
+`SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
+(`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
+`_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
+what the environment reaches (`h_share_ub_rejected`, by `safe`: the
+units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
+`noStuck`), a
+return that breaks an invariant of the user's (`h_breaks_priv`, by
+`KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
+yields (`y_breaks_priv`, a negated `KeepsInv` for the call to `y`, with
+the memory at the `asm` handoff, by `KeepsInv.yield`), a trap and a process end the
+specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
+(`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
+after the call's operations, which make it true; `h_pre_false` assumes
+the precondition; `hg_not_h_at_64` puts
+another function's block at the address `SymAddr` is asked about;
+`p_admits` admits a call to `void p(int n)` that binds `n`, and
+`p_admits_used` needs the admission condition, at a well-formed memory
+(`MInv`) where a recorded comparison puts the next block at 65, so
+`n`'s object (alignment 4) has no placement and the call is undefined
+at entry (`pU_callInUB`);
+`startup_needs_ok` assumes the startup checks (`StartupOK`).
+`SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
+`h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
+takes a real startup (`SemTestsTls.LV_boots`) to an `EnvClosed` memory.
+
 ## The program's arguments (`Args.lean`, `CStep.boot`)
 
 C17 5.1.2.2.1 lets `main` take two parameters, `int argc` and
@@ -11899,9 +12120,7 @@ the usual arithmetic conversions otherwise, as C17 6.5.16.2p3 makes
 them, and the two lower alike),
 a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each),
-`return e;` with a `void` `e` (`[slice.return-void]`; a constraint
-violation in a `void` function, C17 6.8.6.4p1, which the frontend
-refuses), a `__builtin_memcpy` size that converts an integer constant
+a `__builtin_memcpy` size that converts an integer constant
 whose type is not an integer type of the slice, `const` or not (an
 enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
@@ -11927,6 +12146,13 @@ without a layout in the semantics or of size 0, or two register outputs
 whose objects overlap (*Inline assembly*: stuck, not undefined), and
 `asm goto` (refused by the frontend);
 constructs outside the slice.
+
+The slice also refuses `return e;` with a `void` `e` as a raw node
+(`[slice.return-void]`). This one is not in the list above: the
+judgement refuses it too (`StmtWT.retSome` asks a non-`void` return
+type), so the check is defensive. From source the frontend lowers the GNU
+form to `e; return;` and diagnoses the strict form, a constraint
+violation in a `void` function (C17 6.8.6.4p1, `stmt.return-value`).
 
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are

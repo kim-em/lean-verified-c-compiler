@@ -6,6 +6,9 @@ import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
+import VerifiedCC.C.SemTestsCallSpec
+import VerifiedCC.C.SemTestsCallSpecInv
+import VerifiedCC.C.SemTestsMInv
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.C.SemTestsBuiltins2
@@ -355,6 +358,7 @@ import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
+import VerifiedCC.Proof.CallSpec.EnvClosed
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.Static
