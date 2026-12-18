@@ -57,7 +57,9 @@
 # The scripts are the repository's own, trusted input: the lint guards
 # them against accidents, not against adversarial shell. Outside the
 # allowlist, among others: select, coproc, the function keyword, |&, ;&
-# and ;;&, <<- here-documents, >(...) and the time keyword.
+# and ;;&, <<- here-documents, >(...), the time keyword, and descriptor
+# prefixes other than 2> and the input 3< and 3<< (which leave stdin on
+# the pipe).
 #
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
@@ -461,7 +463,7 @@ function endfile(   i, l, ex) {
 }
 BEGIN {
   # THE SUBSET: the constructs the scripts of this repository use.
-  nal = split("$((...))\n$(...)\n$NAME\n${...}\n& (a background command)\n&&\n( ... ) (a subshell)\n;\n;;\n<(...)\n<<< (a here-string)\nNAME() (a function)\na \"...\" string\na $\047...\047 string\na \047...\047 string\na ((...)) command\na 2> redirection\na < redirection\na > redirection\na >& redirection\na >> redirection\na backslash escape\na comment\na continued line\na here-document\na pipe |\nan array assignment\ncase\nfor\nif\nwhile\n{ ...; } (a group)\n||", ALW, "\n"); for (oi = 1; oi <= nal; oi++) if (ALW[oi] != "") ALLOW[ALW[oi]] = 1
+  nal = split("$((...))\n$(...)\n$NAME\n${...}\n& (a background command)\n&&\n( ... ) (a subshell)\n;\n;;\n<(...)\n<<< (a here-string)\nNAME() (a function)\na \"...\" string\na $\047...\047 string\na \047...\047 string\na ((...)) command\na 2> redirection\na 3< redirection\na < redirection\na > redirection\na >& redirection\na >> redirection\na backslash escape\na comment\na continued line\na here-document\na pipe |\nan array assignment\ncase\nfor\nif\nwhile\n{ ...; } (a group)\n||", ALW, "\n"); for (oi = 1; oi <= nal; oi++) if (ALW[oi] != "") ALLOW[ALW[oi]] = 1
   # GNU grep 3 long options, for abbreviations (#104).
   ng = split("after-context basic-regexp before-context binary binary-files byte-offset color colour context count dereference-recursive devices directories exclude exclude-dir exclude-from extended-regexp file files-with-matches files-without-match fixed-strings group-separator help ignore-case include initial-tab invert-match label line-buffered line-number line-regexp max-count no-filename no-group-separator no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text version with-filename word-regexp", GLN, " ")
   for (i = 1; i <= ng; i++) { GLS[i] = "--" GLN[i]; GL["--" GLN[i]] = 1 }

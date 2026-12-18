@@ -2204,13 +2204,15 @@ if plt=$(mktemp -d); then
   printf 'case x in x) : ;;& y) : ;; esac\n' > "$plt/testnext.sh"
   printf 'cat <<-END\n\tEND\n' > "$plt/tabhd.sh"
   printf 'echo ok > >(cat)\n' > "$plt/outsub.sh"
-  printf 'grep -q pat 3<input\n' > "$plt/fd3.sh"
+  printf 'grep -q pat 4<input\n' > "$plt/fd4.sh"
+  printf 'grep -q pat 3>output\n' > "$plt/fd3out.sh"
   printf 'time -p true\n' > "$plt/time.sh"
   outside_cannot select.sh select; outside_cannot coproc.sh 'the coproc keyword'
   outside_cannot fnkw.sh 'the function keyword'; outside_cannot pipeamp.sh '|&'
   outside_cannot fallthru.sh ';&'; outside_cannot testnext.sh ';;&'
   outside_cannot tabhd.sh 'a <<- here-document'; outside_cannot outsub.sh '>(...)'
-  outside_cannot fd3.sh 'a 3< redirection'; outside_cannot time.sh time
+  outside_cannot fd4.sh 'a 4< redirection'; outside_cannot fd3out.sh 'a 3> redirection'
+  outside_cannot time.sh time
   printf 'cat <<A "$(cat <<B\nb\nB\n)"\na\nA\n' > "$plt/nesthd.sh"
   outside_cannot nesthd.sh 'a here-document in a substitution while an outer one is pending'
   printf '{ cat <<A; } | cat < <(cat <<B\nb\nB\n)\na\nA\n' > "$plt/nesthd2.sh"
