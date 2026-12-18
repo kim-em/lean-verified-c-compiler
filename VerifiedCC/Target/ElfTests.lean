@@ -2231,6 +2231,20 @@ def farLWord (n base sz : Nat) (w : ConstExpr) : Link.Linked :=
     pieces := (farL n base).pieces.map fun p =>
       if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word sz w, sz⟩] } else p }
 
+/-- `farL n base` with our `.rodata`, outside the range, holding an
+absolute word naming `far`, its sole mention (#550's fifth review). -/
+def farLRoWord (n base : Nat) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
+      if p.kind == .rodata && !p.foreign then { p with dirs := p.dirs ++ [⟨.word 8 (.label "far"), 8⟩] } else p }
+
+/-- `farL n` with `helper`, which our code calls, recorded with size 0
+(an assembly function without `.size`): functions are not objects
+(#550's fifth review). -/
+def farLHelper0 (n : Nat) : Link.Linked :=
+  { farL n with
+    symbols := (farL n).symbols.map fun d => if d.name == "helper" then { d with size := 0 } else d }
+
 /-- `LinkTests.loadI` reading `far` instead of `counter`, RIP-relative. -/
 def loadFarI : type_of% LinkTests.loadI := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem
     { base := some .rip, idx := none, disp := .sub (.label "far") .after_current_instruction, seg := none }))) false
@@ -2238,9 +2252,9 @@ def loadFarI : type_of% LinkTests.loadI := .regular .W64 .W64 (.mov (.reg (.low 
 /-- `farL n` with our code's load reading `far` (`loadFarI`) and no data
 word naming it: our units mention it by an instruction alone (#550's
 first review). -/
-def farLLoaded (n : Nat) : Link.Linked :=
-  { farL n with
-    pieces := (farL n).pieces.map fun p =>
+def farLLoaded (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
+  { farL n base with
+    pieces := (farL n base).pieces.map fun p =>
       if p.kind == .text && !p.foreign then
         { p with dirs := [⟨.label "main", 0⟩, ⟨.instr LinkTests.callI, 5⟩, ⟨.instr loadFarI, 7⟩, ⟨.instr LinkTests.retI, 1⟩] }
       else p }
@@ -2281,6 +2295,12 @@ theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 40)) [.relro 0x405000 0x406000]
   -- Mentioned by an instruction alone.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 8)) [.relro 0x405000 0x406000]
+  -- Of size 0 below the range, mentioned by an instruction alone.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLLoaded 0 0x404f00)) [.relro 0x405000 0x406000]
+  -- Mentioned only by a word in our `.rodata`.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLRoWord 8 0x405100)) [.relro 0x405000 0x406000]
+  -- A function of size 0 our code calls is no object.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLHelper0 8)) []
   -- By its extent, not its start: one straddling the range's start is
   -- refused; one ending at the start, or starting at the end, is not.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 9 0x404ff8)) [.relro 0x405000 0x406000]
@@ -2292,6 +2312,8 @@ theorem relro_foreign_objects : True := by
   -- Mentioned only by a label plus an addend, or by a 4-byte word.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 8 (.add (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.label "far"))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405108 8 (.sub (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLWord 8 0x405100 4 (.add (.label "far") (.int64 4)))) [.relro 0x405000 0x406000]
   trivial
 
 def biasSec : RawSection where

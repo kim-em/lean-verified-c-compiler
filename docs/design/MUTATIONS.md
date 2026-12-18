@@ -6461,16 +6461,19 @@ the range's end), and no longer one our units do not mention
 `m6-relro-dso-name`, `m6-relro-dso-used` and `m6-relro-dso-pie` (the
 `__dso_handle` exemption is subsumed). Two mutants change the mention
 filter: one widens the exemption to every object, one removes the
-filter. Three move a boundary by one (#550's fourth review): the last
-protected byte for each kind, and the size-0 cutoff. The latter is close to the rule before this PR but not the
-same: that rule also exempted a PIE's unmentioned 8-byte
+filter. The mention filter's removal is close to the rule before this
+PR but not the same: that rule also exempted a PIE's unmentioned 8-byte
 `__dso_handle`, and refused an unmentioned object of size 0 only when
-it started in the range.
+it started in the range. Three more move a boundary by one (#550's
+fourth review): the last protected byte for each kind of extent, and
+the size-0 cutoff (a mentioned one-byte object taken as of unknown
+extent); one drops the function exclusion (#550's fifth review).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `relro-foreign-mentioned` | Target/ImageCheck | dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned foreign one may | Target/ElfTests `relro_foreign_objects` | not measured |
 | `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused under PT_GNU_RELRO (and one of size 0 below the range) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |
+| `relro-foreign-funcs` | Target/ImageCheck | dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 refuses a range above it | Target/ElfTests `relro_foreign_objects` | not measured |
 | `relro-foreign-last-byte` | Target/ImageCheck | dynamicProblems: an object of positive size our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_foreign_objects` | not measured |
 | `relro-unknown-last-byte` | Target/ImageCheck | dynamicProblems: an object of size 0 our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_unknown_extent` | not measured |
 | `relro-unknown-size-one` | Target/ImageCheck | dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at the range's start is refused | Target/ElfTests `relro_foreign_objects` | not measured |

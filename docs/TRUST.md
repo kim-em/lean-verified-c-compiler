@@ -1834,33 +1834,32 @@ executables*) passes the linked-image check when the reader
     `dynamicProblems` refuses the range when it starts below the
     range's end, wherever it starts) (an object our units do not
     mention may lie there, as a foreign unit's local objects may (a
-    `static` table of relocated pointers, say, which gcc places in
-    `.data.rel.ro.local`), *What the open target semantics assumes of
+    `static const char *const tab[]` of relocated pointers, say, which
+    gcc places in `.data.rel.ro.local`), *What the open target semantics assumes of
     the environment*: foreign `.data.rel.ro`, the Lean runtime's C++
     typeinfo and vtables, a PIE's `__dso_handle`; no initial source
     block there is writable, and no announcement the target accepts
-    creates one, as follows. Our code names no such object, so a pointer to it that
-    our code uses comes from outside our units: from foreign memory (a
-    foreign initializer's pointer bytes, which the model holds as
-    integers with no pointer fragments; a typed load recovers provenance
-    from them, `Mem.IntToPtr`, only for an exposed block, and an object
-    with no block of its own has none to recover; docs/C-SEMANTICS.md,
-    *Restrictions*, 7), or from the environment (a foreign function's
-    result, a call-in's argument, `Open.Step.callIn`, or bytes it writes
-    to storage our code reads; 8 (d)). An object our units keep a
-    declaration of without naming it in code (`(void)&tab;` leaves no
-    instruction or word) has its own block, read-only if `const`,
-    below. If no unit keeps a declaration of it (an unused
-    declaration contributes no symbol, `C.unitSyms`), its nonempty
-    modeled extent is in the footprint (`Open.footprint`), so
-    announcing it is a contract violation and such a pointer has no
-    provenance for that object in the source (docs/C-SEMANTICS.md,
-    *Restrictions*, 8 (d)); whatever its size, and for an object the
-    model has no symbol for, `Open.Ops.alloc` refuses an announcement
-    of a kept range's byte (8 (a)), so no announcement the target
-    accepts creates a block there (a fact about the matched target
-    operations: the source's own `Mem.EnvOps.alloc` is not constrained
-    by it), and `Image.perms` refuses our write there. If a unit keeps a `const` declaration of it, its block is
+    creates one: no block that a pointer of ours can have writable
+    provenance for covers it. Our code names no such object, so
+    whatever route a pointer into the range takes (foreign memory, whose
+    initializer bytes `Main.ImageMem` makes integers with no pointer
+    fragments, docs/C-SEMANTICS.md, *Restrictions*, 7; the environment:
+    a foreign function's result, a call-in's argument,
+    `Open.Step.callIn`, or bytes it writes to storage our code reads,
+    8 (d); or our own code rebuilding it from bytes), a typed load
+    recovers provenance for it (`Mem.IntToPtr`) only from an exposed
+    block, and none there is writable. If no unit keeps a declaration
+    of it (an unused declaration contributes no symbol, `C.unitSyms`),
+    it has no block: its nonempty modeled extent is in the footprint
+    (`Open.footprint`), so announcing it is a contract violation
+    (docs/C-SEMANTICS.md, *Restrictions*, 8 (d)); whatever its size,
+    and for an object the model has no symbol for, `Open.Ops.alloc`
+    refuses an announcement of a kept range's byte (8 (a)), so no
+    announcement the target accepts creates a block there (a fact about
+    the matched target operations: the source's own `Mem.EnvOps.alloc`
+    is not constrained by it), and `Image.perms` refuses our write
+    there. A unit may keep a declaration of it without naming it in
+    code (`(void)&tab;` leaves no instruction or word). If a unit keeps a `const` declaration of it, its block is
     read-only (`C.InitBlock.objEnv`, C17 6.7.3p6); if a non-`const`
     one, its extent is writable (`Component.writable`), and a resolved
     writable extent meeting the range drops it (`Linked.relroKept`),

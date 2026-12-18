@@ -7751,6 +7751,12 @@ MUTATIONS += [
          file=IMGCHECK,
          hunks=[("if d.func || !used.contains d.name then none else", "if d.func then none else")],
          test=(ELFTESTS, "relro_foreign_objects")),
+    dict(id="relro-foreign-funcs",
+         what="dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 "
+              "(no .size) is of unknown extent and refuses a range above it",
+         file=IMGCHECK,
+         hunks=[("if d.func || !used.contains d.name then none else", "if !used.contains d.name then none else")],
+         test=(ELFTESTS, "relro_foreign_objects")),
     dict(id="relro-foreign-last-byte",
          what="dynamicProblems: an object of positive size our units mention is refused only when it starts before "
               "the range's last byte, so one at the last protected byte passes",
