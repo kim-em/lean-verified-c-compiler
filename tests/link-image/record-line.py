@@ -22,9 +22,10 @@ for i in range(shnum):
     if name(s[0]) == ".note.vcc.unit":
         off, end = s[4], s[4] + s[5]
         while off < end:
-            namesz, descsz, _ = struct.unpack_from("<III", b, off)
+            namesz, descsz, ty = struct.unpack_from("<III", b, off)
             d = off + 12 + ((namesz + 3) & ~3)
-            descs.append(b[d: d + descsz].decode())
+            if b[off + 12: off + 12 + namesz].rstrip(b"\0") == b"VCC" and ty == 1:
+                descs.append(b[d: d + descsz].decode())
             off = d + ((descsz + 3) & ~3)
 fields = [d.split("\0") for d in descs]
 f = next((f for f in fields if f[1] == src), None)

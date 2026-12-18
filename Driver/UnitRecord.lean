@@ -952,6 +952,22 @@ def mapOwners (text : String) : Except String (Array String) := do
     | .error _ => throw s!"its line '{l}' cannot be read with confidence"
   return seen
 
+/-- Whether GNU ld's map lists a unit record's section (`sectionName`)
+among its discarded input sections: a linker script's `/DISCARD/` that
+dropped a note (#467's eighth review: the map's owners name each object
+once, so the count of the records the included inputs carry cannot see
+the same object included twice, directly and from a thin archive, with
+one of its notes dropped). The block runs from its heading to the next
+one (`Memory Configuration`); a row starts with the section's name. -/
+def mapDiscardsNotes (text : String) : Bool := Id.run do
+  let ls := text.splitOn "\n"
+  let some start := ls.findIdx? (· == "Discarded input sections") | return false
+  for l in ls.drop (start + 1) do
+    if l == "Memory Configuration" || l == "Linker script and memory map" then return false
+    let t := l.trimAsciiStart.toString
+    if t == sectionName || t.startsWith (sectionName ++ " ") then return true
+  return false
+
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`
 brought in, as well as the inputs given; PR 61's fourth review). -/

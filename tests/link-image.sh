@@ -1185,7 +1185,8 @@ else fail "--gc-sections: a wrong disassembler (status $r): $(head -3 "$out/err"
 # discards, the comparison or the disassembler's view (the replacement,
 # partial, is refused, and its listing differs).
 cp "$gc/np" "$gc/snap"; mkdir -p "$gc/swapbin"; ln -sf "$src/swap-gcc.sh" "$gc/swapbin/gcc"; rm -f "$gc/swapped"
-PATH="$gc/swapbin:$PATH" REAL_GCC=$(command -v gcc) SWAP_FROM="$gc/partial" SWAP_TO="$gc/snap" SWAP_FLAG="$gc/swapped" \
+real_gcc=$(command -v gcc)
+PATH="$gc/swapbin:$PATH" REAL_GCC=$real_gcc SWAP_FROM="$gc/partial" SWAP_TO="$gc/snap" SWAP_FLAG="$gc/swapped" \
   "$cc" --check-image="$gc/snap" > "$gc/snap.out" 2>"$out/err"; r=$?
 if [ $r = 0 ] && [ -e "$gc/swapped" ] && cmp -s "$gc/snap" "$gc/partial" && listed "$gc/snap.out" "$gc/snap" "" gc-unused; then
   pass "--gc-sections: the image replaced during the replay: the check reads its first snapshot throughout"
@@ -1297,6 +1298,12 @@ dropcopyx() { dropcopy "$@" -Wl,--no-print-map-discarded; }
 cp "$src/gc-static.c" "$gc/gc-unused-static.c"
 "$cc" -c -fno-pie "$gc/gc-unused-static.c" -o "$gc/saved.o" || fail "lean-cc -c gc-unused-static.c"
 dropsaved() { own "$gc/gc-unused-static.c" "$@" "$src/gc-drop-note.ld"; }
+# The same object given directly and from a thin archive, one copy's
+# note dropped (the map names the object once).
+rm -f "$gc/libthin.a"; (cd "$gc" && ar crT libthin.a "$gc/gc-static.o") || fail "ar crT libthin.a"
+dropthin() { own "$@" -Wl,--whole-archive "$gc/libthin.a" -Wl,--no-whole-archive "$src/gc-drop-thin.ld"; }
+# The last of --print-map-discarded and --no-print-map-discarded wins.
+pmdlast() { own "$@" -Wl,--print-map-discarded,--no-print-map-discarded; }
 if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own" > "$gc/own.out" 2>"$out/err" \
    && listed "$gc/own.out" "$gc/own" "" gc-unused && { "$gc/own"; [ $? = 6 ]; }; then
   pass "lean-cc's link with -Wl,--gc-sections: the discarded unit is listed, the kept ones checked"
@@ -1306,6 +1313,10 @@ own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/own-full" > /dev/f
 if [ $r = 1 ] && grep -qF "no space left on device" "$out/err" && cmp -s "$gc/seed" "$gc/own-full"; then
   pass "lean-cc's link: a listing that cannot be written (/dev/full) fails the link, the old output kept"
 else fail "lean-cc's link, /dev/full (status $r): $(head -3 "$out/err")"; fi
+if own "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -Wl,--no-print-map-discarded,--print-map-discarded -o "$gc/own-pmd" \
+     > "$gc/r.out" 2>"$out/err" && listed "$gc/r.out" "$gc/own-pmd" "" gc-unused; then
+  pass "lean-cc's link: --no-print-map-discarded then --print-map-discarded: the map lists the discards; checked"
+else fail "lean-cc's link, own-pmd: $(head -3 "$out/err")"; fi
 # A unit compiled in the invocation, and discarded: listed from the
 # image's note of it.
 if own "$src/gc-unused.c" "$gc/gc-main.o" "$gc/gc-used.o" -o "$gc/own-here" > "$gc/r.out" 2>"$out/err" \
@@ -1321,6 +1332,8 @@ for c in "own|own-twice|6|gc-main gc-used gc-static gc-static|gc-static gc-stati
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done
   if $how "${objs[@]}" -o "$gc/$img" > "$gc/r.out" 2>"$out/err" && listed "$gc/r.out" "$gc/$img" "" $lst \
      && { "$gc/$img"; [ $? = "$st" ]; }; then
+    if [ "$img" = own-ucall ] && { ! nm "$gc/$img" > "$gc/nm3" || grep -qE ' [TtWw] ext_f$' "$gc/nm3"; }; then
+      fail "lean-cc's link, own-ucall: ext_f is not collected"; continue; fi
     pass "lean-cc's link, $img: listing $lst, the kept units checked, runs"
   else fail "lean-cc's link, $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 done
@@ -1346,10 +1359,12 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
          "free|own-free-witness|a freestanding link (-nostdlib) must define 'int main(void)'|gc-foreign-umain gc-used gc-unused|" \
          "freewrap|own-free-wrap|the startup code calls|gc-main gc-used gc-unused gc-wrap|gc-unused" \
          "freewrap|own-free-wrap2|the model has no main|gc-main gc-used gc-unused gc-wrap2|gc-main gc-unused" \
-         "dropnote|own-dropnote|its unit record is not in the image|gc-main gc-used|" \
-         "dropcopy|own-dropcopy|the inputs the link included carry the unit record of|gc-main gc-used gc-static gc-unused-copy|" \
+         "dropnote|own-dropnote|among its discarded input sections|gc-main gc-used|" \
+         "dropcopy|own-dropcopy|among its discarded input sections|gc-main gc-used gc-static gc-unused-copy|" \
          "dropcopyx|own-dropcopyx|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-static gc-unused-copy|" \
-         "dropsaved|own-dropsaved|the inputs the link included carry the unit record of|gc-main gc-used saved|" \
+         "dropsaved|own-dropsaved|among its discarded input sections|gc-main gc-used saved|" \
+         "dropthin|own-dropthin|among its discarded input sections|gc-main gc-used gc-static|" \
+         "pmdlast|own-pmd-last|--no-print-map-discarded, which leaves them out, is not supported|gc-main gc-used gc-unused|" \
          "own|own-copies-listed|the image carries 2 identical records of it but fewer copies|agg gc-static gc-unused|gc-unused"; do
   IFS='|' read -r how img want ins lst <<< "$c"; want=${want//@GONE@/"$gone"}
   objs=(); for i in $ins; do objs+=("$gc/$i.o"); done

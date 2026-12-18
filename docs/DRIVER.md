@@ -1183,9 +1183,11 @@ invocation is taken from memory and not replayed. Then the same
 checking runs as for C compiled in the invocation. For `-nostdlib`,
 first `CLinkCheck.mainProblem`, over every unit the link carries: one of
 them must define `main`, with external linkage, taking no arguments
-(`int main(void)`, or the
+(`int main(void)`; the check also takes the
 definition `int main()`, whose empty list also declares no parameters,
-C17 6.7.6.3p14). Then two units with one tag are refused, and the
+C17 6.7.6.3p14, but under `-std=c17` and earlier the intake refuses a
+function without a prototype first, so there it is `int main(void)`;
+C23's `int main()` is a prototype). Then two units with one tag are refused, and the
 discards are read (*Units the link discarded*). Then, over the units the
 link kept: `CLinkCheck.problem`, `ifaceProblems`, the image check, and
 for `-nostdlib` the startup's call of `main`. A unit replayed but
@@ -1280,8 +1282,9 @@ Its record stays: the notes are not allocated, and unless a linker script
 discards them (*The check after the link* refuses that for the driver's
 own links: from its map, the driver counts how many times the inputs
 the link included carry each record, those it discarded whole too, and
-the image must carry it as many times, so a script that drops one of
-two identical notes is refused; `--no-print-map-discarded`, which would
+the image must carry it as many times, and a unit record among the
+map's discarded input sections (a script's `/DISCARD/` of a note, from
+whatever input) is refused; `--no-print-map-discarded`, which would
 leave the discarded inputs out of the map, is refused with a checked
 link; the standalone check has only the image's notes and cannot tell),
 the linker copies them whatever it discards. Before the
@@ -1359,7 +1362,8 @@ counts, though it is refused). It shows the link did not strip every
 local anchor (`-x`); a link that strips some local symbols and not
 others (`-X` drops only temporary ones, which no anchor is) is not
 told apart from one that strips none. Without one (`ld
--x` strips every local anchor), units that seem discarded are not, and
+-x` strips every local anchor), the check cannot establish that the
+units that seem discarded were discarded, and
 the link is refused, as is one whose units all seem discarded (nothing
 would be compared with a model): by `--check-image=FILE`, and by the
 driver's own link, which then publishes nothing, with or without
@@ -1415,7 +1419,8 @@ is.
   established (*Units the link discarded*);
 * the link put a unit into the output that the pre-scan did not find,
   or included a recorded input whose record is not in the output, or
-  inputs that carry a record more times than the output does, or a
+  inputs that carry a record more times than the output does, or its map
+  lists a unit record among the discarded input sections, or a
   member of a name that two members of a recorded archive have, or a
   member the map names that several archives have, or no archive has,
   or one that is also an object file of that name; or loaded a shared

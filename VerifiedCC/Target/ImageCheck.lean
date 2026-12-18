@@ -574,9 +574,10 @@ def linkProblemsGo : List (Nat × String) → List LinkError → List Problem
 
 /-- The link errors of the model as problems: each layout error with the
 next failing pair at its address (`layoutPairs`: `wfErrors` lists them in
-that order), every other error as it is. -/
+that order), every other error as it is. The pairs are worked out only
+when there is a layout error (#467's eighth review). -/
 def linkProblems (R : RawImage) (ps : List Piece) (es : List LinkError) : List Problem :=
-  linkProblemsGo (layoutPairs R ps) es
+  linkProblemsGo (if es.any (· matches .layout _) then layoutPairs R ps else []) es
 
 theorem linkProblems_eq_nil {R : RawImage} {ps : List Piece} {es : List LinkError} :
     linkProblems R ps es = [] ↔ es = [] := by

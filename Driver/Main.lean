@@ -617,6 +617,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         unless ← System.FilePath.pathExists mf do
           die s!"lean-cc: {out}: the linker wrote no map ({mf}), so which inputs it included is not known; the linked-image check cannot run"
         let mapText ← IO.FS.readFile mf
+        -- A unit record a linker script discarded (`/DISCARD/`) is
+        -- refused, whatever input it came from (#467's eighth review).
+        if UnitRecord.mapDiscardsNotes mapText then
+          die s!"lean-cc: {out}: the linker's map lists a unit record ({UnitRecord.sectionName}) among its discarded input sections (a linker script discarded it?), so a lean-cc unit would not be checked; not supported"
         let owners ← match UnitRecord.mapOwners mapText with
           | .ok ns => pure ns
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"

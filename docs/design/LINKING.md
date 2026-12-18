@@ -497,8 +497,9 @@ is checked:
 ### In the driver (`Driver/CheckImage.lean`)
 
 `postLink` runs after a link `lean-cc` performs of C units it compiled in
-the same invocation, with those units (`CUnit.unitOfObj`) and the
-foreign functions their prototyped declarations name with their
+the same invocation (or replayed from their records), with those of them
+the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
+discarded*) and the foreign functions their prototyped declarations name with their
 arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
