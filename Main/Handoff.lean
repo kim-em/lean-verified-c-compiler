@@ -14,12 +14,15 @@ open VerifiedCC.Backend.X64 (Object ObjSection)
 
 /-- The checker's unit of a compiled object (`Driver.CUnit.unitOfObj` of
 its `Obj`): a piece per section, with its kind, directives and alignment,
-and the object's definitions and writable objects. -/
+the object's definitions and writable objects, and the external names
+its asm program makes hidden (#469). -/
 def unitOf (name : String) (o : Object) : CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
   defs := o.defs
   writable := o.writable
+  hidden := o.asm.symbols.filterMap fun s =>
+    if s.binding != .local && s.visibility == .hidden then some s.name else none
 
 /-- The piece of `Object.component` for the section `s` at `b`. -/
 def secPiece (s : ObjSection) (b : Nat) : Piece := { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
