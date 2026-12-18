@@ -1107,7 +1107,7 @@ environment, during the call, start a new thread whose first action, for a compi
      uses a pointer to one of the thread's former locals uses an object
      dead under 1.2.21's early-retirement restriction (6.2.4p2). **The keys are contract
      state**: `tss_create` adds a live key with its destructor, whose
-     value is null in every existing and future thread (7.26.6.1p3),
+     value is null in every existing and future thread (7.26.6.1p3; a foreign key deletion racing a thread's destructor pass, which the pinned glibc can let reach the reused slot's destructor, is `envBad`, `docs/TRUST.md`),
      and, on success, writes the key to `*key` (7.26.6.1p6), an ordinary
      write with origin `prog`; on failure C17 sets `*key` to an
      indeterminate value, a write, while the pinned glibc leaves the
@@ -1844,7 +1844,7 @@ naming a refused function or a `pthread_` symbol is refused with it):
   round-133 ruling: on the pinned glibc a deletion and a
   `tss_create` that reuses the slot during another thread's
   destructor pass can run the new destructor on the old value, which
-  7.26.6.2 does not allow);
+  7.26.6.2 does not allow; a foreign `pthread_key_delete` racing the same way is `envBad`, `docs/TRUST.md`);
 - **`call_once` on any flag but a static one**: a direct `call_once`
   call whose first argument is not the expression `&f` for a
   `once_flag` object `f` with static storage duration whose definition,
@@ -1921,10 +1921,10 @@ thread is started". So:
   allocation allowed inside a reserved TLS area, and only the owning
   thread's (2.4). **No other foreign thread-local object is
   program-visible**: a foreign component that hands a unit a pointer
-  into a thread-local object that no unit declares (a function returning
-  `&x` for its own `_Thread_local int x`) is outside the model, the
+  into or just past a thread-local object that no unit declares (a function returning
+  `&x` or `&x + 1` for its own `_Thread_local int x`) is outside the model, the
   environment's (`envBad`), an environment restriction (`errno` excepted,
-  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to a foreign private object is instead an integer of no provenance, as a foreign data pointer is, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to any pinned-libc function whose result can point into storage the pinned glibc frees when the calling thread ends: `strerror`, `strerror_l`, `strsignal` and `dlerror` (a foreign component that hands a unit a pointer to one, or into its thread-owned result, is `envBad`, `docs/TRUST.md`): for an unknown error number, a real-time or unknown signal number or a formatted `dlerror` message the pinned glibc returns such a buffer (POSIX.1-2017 allows this for all four; C17 7.24.6.2p4 does not for `strerror`), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
+  by `tlsShare`) (a foreign `.tdata` initialiser's pointer to or just past a foreign private object is instead an integer of no provenance, as a foreign data pointer is, and an execution in which a unit uses one where its provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it), is outside the theorem by `docs/TRUST.md`'s premise, 6.2). So intake refuses a reference to any pinned-libc function whose result points into libc's own TLS, `__errno_location` excepted: the `<ctype.h>` macros' table accessors `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc` (an `isdigit(c)` macro expansion), and `__h_errno_location`; the function forms (`(isdigit)(c)`) stay admitted where the call resolves, after preprocessing and elaboration, to the external libc function, their table access the library's (the checked unit never enables the header's extern inlines, `docs/DRIVER.md`; one that did, `(tolower)(c)` with `__USE_EXTERN_INLINES`, would reference the accessor and be refused). Intake also refuses a reference to any pinned-libc function whose result can point into storage the pinned glibc frees when the calling thread ends: `strerror`, `strerror_l`, `strsignal` and `dlerror` (a foreign component that hands a unit a pointer to one, or into its thread-owned result, is `envBad`, `docs/TRUST.md`): for an unknown error number, a real-time or unknown signal number or a formatted `dlerror` message the pinned glibc returns such a buffer (POSIX.1-2017 allows this for all four; C17 7.24.6.2p4 does not for `strerror`), so a use after a join would be `wrong`. The block is created with the bytes the slot holds at
   that point as the acting thread sees them, its own still-buffered
   writes included (sharing needs no drain), so a value the library wrote
   there before (an `ERANGE` from an earlier `strtol`) is what the
@@ -4418,7 +4418,7 @@ the source the abstract initial value `InitMem` gives it (pointer
 fragments included, 6.6p9), whose representation is the template's
 initial bytes on the target, in place of `ImageMem`'s
 `Open.addrNat` placement, which `Tso.MainTls` checks (6.2.4p4; a foreign
-thread-local's initial pointer to a foreign private object is an
+thread-local's initial pointer to or just past a foreign private object is an
 integer of no provenance, as `ImageStart` makes a foreign data pointer,
 here and at every `spawn`, and an execution in which a unit uses one where its
 provenance is needed (such as an access through it, arithmetic on it, a same-object comparison or a library contract's read through it) is outside the theorem, a premise of `docs/TRUST.md`), **the checked TLS template's
@@ -4937,7 +4937,7 @@ execution only under these hypotheses, each stated in 3.1:
   1.2.21: between the early retirement of a thread's automatic objects
   by any thread-ending call (`thrd_exit`, or a foreign call that ends
   the thread, 2.1) and the thread's termination, no thread
-  accesses such an object **or uses a pointer to one** (its truth
+  accesses such an object **or uses a pointer to or just past one** (its truth
   value, a comparison, a conversion, passing it), since the source
   makes that pointer indeterminate where C17 keeps it valid until the
   termination (6.2.4p2, p6, 7.26.5.5p2–4);
@@ -4953,7 +4953,7 @@ execution only under these hypotheses, each stated in 3.1:
   entry until `Event.exit`, no evaluation (a handler's, or that of a
   worker or callback it starts) depends on a thread-local object of a
   thread still between its count decrement and its `threadEnd` (an
-  access to it **or a use of a pointer to it**) (2.1): C17 runs those
+  access to it **or a use of a pointer to or just past it**) (2.1): C17 runs those
   handlers after every thread has terminated, and so after every
   thread-local lifetime has ended (7.26.5.5p5, 6.2.4p2, p4);
 - in it no `tss_get` from a TSS destructor observes a pass's clear of a
@@ -5841,6 +5841,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 155: **the model may define some C17 races in exit processing** (a documented departure, `docs/C-SEMANTICS.md` c17-142): part 1's P1 (a release sequence continued across `threadEnd` by a handler's store, ordinary or after a release fence) is P3 under the round-154 freeze, the corollary missing a C17 race, not a C17-defined program made wrong; C6's exclusion checks add both witnesses to 3.1's removal test. Part 1's P3s (the direct `pthread_create` of an exported unit function, `calloc`'s early `ENOMEM` for products that fit, `readRep` for `mremap`'s moved prefix) and part 2's (the seeded `errno` example's `__errno_location` call, TRUST's termination premise for a peer's `abort`, 6.1's silent helper thread under item 16, 7.2's relaxed read before a boundary, the post-#228 generic-symbol gate wording, the `idiv` fault in the Kraken request, the frontend alias test, the once-reset fixture).
+- Round 174: part 1's P3 (C6's `__libc_single_threaded` getter fixture keeps its pre-creation negative and, for the success and early-failure variants, asserts `thrd_create`'s status before the first handoff, then `envBad` at it); part 2's P3s on the one-past wording (6.2's early-unwind and last-thread summaries, C-SEMANTICS' and C17-PROFILE's early-retirement entries) and the c17-46 callback case are applied; its new ones: 2.4's trace summary says `spawn`'s base and reservation match on both sides and points to 6.2's trace relation; 2.5's lift restriction names exit entry (`exitEnter`: a foreign `main`'s return, a pending foreign call entering `exit`), not process entry; 2.6 says a failed helper comparison resolves the entry it selects (3.4) and unselected entries keep their undefined bytes; the rest repeat earlier rounds'.
 - Round 173: part 1's P3 (an exit handler after unjoined threads end: the pinned runtime's locked `__nptl_nthreads` decrement publishes each ending thread's writes, which the last thread's clock does not carry; a #477 row, with the two-writer regression) and part 2's P3s 1 (`inet_ntoa` and `__res_state` named in 2.3's TLS-result list), 2 (2.4: every environment write to a tracked slot is a checked operation; a unit's `errno = ERANGE` is a compiled store), 4 (2.6: a later access under retained authority is `prog`, on the accessing thread's clock), 8 (6.2's closing ABI sentence points to the snapshot-erased `retOut`, the call metadata and the live TLS ranges), 13 (`threads_tls.c` keeps both workers live by an atomic rendezvous), 23 and 24 (SOURCES indexes the POSIX pages and pinned-binary probes for `strerror_l`, `strsignal` and `dlerror`); the rest repeat earlier rounds'.
 - Round 172: part 2's P3s 5 (`__madvise`'s `EINVAL` `errno` write under 2.3's rule) and 16 (C-SEMANTICS' #504 row: the helper's comparison resolves those bytes); the rest repeat earlier rounds' (7 and 8, round 162; 18, round 161); C4c's `strerror` boundary test (rounds 162, 171) covers `strerror_l`, `strsignal` and `dlerror` too.
 - Round 171: part 1's P3s (1.2.13's `__atomic_test_and_set_N` byte access stated for an admitted symbol; 1.2's inventory points to the exit-processing departure, `c17-142`; 2.1's start-return and hosted-`main` rules spell `Event.retOut v mem`, whose snapshot contracts see) and part 2's (SOURCES' POSIX row indexes XSH `_exit`, `wait`/`waitpid` and 2.9.2, and XBD 4.12; TRUST's system-call named instances say a futex outcome adds no fatal path and completion follows the contracts' own conditions, so a valid join of a non-terminating worker may wait forever; the rest repeat earlier rounds'); C6 tests the `__libc_single_threaded` refusal (a reference refused, a unit without one admitted; a foreign getter returning `&__libc_single_threaded`, read before and after a `thrd_create` that succeeds and one that fails early, is `envBad`), and C4c's `strerror` boundary test (round 162) uses a foreign wrapper returning a copy that outlives the thread as the positive control.
