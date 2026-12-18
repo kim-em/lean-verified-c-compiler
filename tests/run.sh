@@ -2498,6 +2498,24 @@ for n in noinit persistent retain common nocommon; do
   printf '#if __has_attribute(%s)\n#endif\nint main(void) { return 0; }\n' "$n" > "$out/pa-qp-$n.c"
   pa_q "pa-qp-$n" gnu17 "__has_attribute($n)"
 done
+# Unscoped __has_c_attribute(section) and scoped __has_cpp_attribute(gnu::retain).
+printf 'int main(void) { return __has_c_attribute(section); }\n' > "$out/pa-qc1.c"
+pa_q pa-qc1 gnu17 "__has_c_attribute(section)"
+printf 'int main(void) { return __has_cpp_attribute(gnu::retain); }\n' > "$out/pa-qc2.c"
+pa_q pa-qc2 gnu17 "__has_cpp_attribute(gnu::retain)"
+# A live #elif, a system header and a forced include: the query is in no main-file #if.
+printf '#if 0\n#elif __has_attribute(noinit)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qe.c"
+pa_q pa-qe gnu17 "__has_attribute(noinit)"
+mkdir -p "$out/pa-qinc"
+printf '#if __has_attribute(noinit)\n#endif\n' > "$out/pa-qinc/qh.h"
+printf '#include <qh.h>\nint main(void) { return 0; }\n' > "$out/pa-qh.c"
+printf 'int main(void) { return 0; }\n' > "$out/pa-qf.c"
+if C_INCLUDE_PATH="$out/pa-qinc" "$cc" -fsyntax-only "$out/pa-qh.c" 2>"$out/s1.err"; then fail "intake: a query in a system header (pa-qh.c) must be refused"
+else [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
+  && pass "intake: a query in a system header is refused" || fail "intake: pa-qh.c: $(head -3 "$out/s1.err")"; fi
+if "$cc" -include "$out/pa-qinc/qh.h" -fsyntax-only "$out/pa-qf.c" 2>"$out/s1.err"; then fail "intake: a query in a forced include (pa-qf.c) must be refused"
+else [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
+  && pass "intake: a query in a forced include is refused" || fail "intake: pa-qf.c: $(head -3 "$out/s1.err")"; fi
 # The seven plain __has_attribute exceptions, together, are accepted.
 printf '#if __has_attribute(section) && __has_attribute(used) && __has_attribute(weak) && __has_attribute(alias) && __has_attribute(visibility) && __has_attribute(tls_model) && __has_attribute(gnu_inline)\n#else\n#error the frontend answers 1\n#endif\nint main(void) { return 0; }\n' > "$out/pa-qx.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-qx.c" 2>"$out/s1.err"; then pass "intake: the seven plain __has_attribute exceptions are accepted"

@@ -11200,8 +11200,8 @@ checked for compatibility (*Type compatibility*).
 
 ### Refusals kept for agreement with GCC
 
-These are not decision-72 refusals (the semantics gives the units no
-less defined behaviour): where the frontend drops an attribute that GCC can honour, or answers a feature query differently,
+These are not decision-72 refusals: they address agreement with GCC at
+translation time and introduce no semantic rule. Where the frontend drops an attribute that GCC can honour, or answers a feature query differently,
 GCC's object can differ from `lean-cc`'s in where an object or function
 is placed (`section`, `noinit`, `persistent`, `retain`), in how its
 symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
@@ -11233,13 +11233,22 @@ query). `lean-cc` refuses, as
   it ignores `section`), and, conservatively, `visibility`, which GCC
   11.5 and 14 ignore there with a warning;
 * conservatively, any `__has_attribute`, `__has_cpp_attribute` or
-  `__has_c_attribute` query on one of these attributes, a set in which
+  `__has_c_attribute` query on one of these attributes that the built-in
+  preprocessor evaluates, a set in which
   the built-in preprocessor answers some queries differently from GCC
   (by GCC's version and dialect: it answers `__has_attribute(noinit)`
   with 0, GCC 11.5 and 14 with 1), so that a guard could select a
   different branch, though it answers others as GCC does
   (`__has_c_attribute(retain)`, 0 in both), except a plain
   `__has_attribute` that the frontend answers 1, as GCC 11.5 and 14 do.
+
+Both the scan and the queries see the unit as the built-in preprocessor
+selects it. A branch it skips is not seen, and a guard on GCC's own
+version can skip one that GCC takes: the frontend advertises GNU C 4.2.1,
+so `#if __GNUC__ >= 11` around `__attribute__((retain))`, or around a
+query, hides it, and the unit is accepted though GCC honours the
+attribute. Modelling GCC's predefined macros is outside this refusal
+(#340).
 
 Elsewhere, where the frontend records `section` and `used` on a symbol
 entry (`Ast.SymbolAttrs`), the intake's existing check refuses them on

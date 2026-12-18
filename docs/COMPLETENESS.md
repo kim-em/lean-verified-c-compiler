@@ -166,7 +166,9 @@ while keeping the unit well typed (#368).
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
   a driver refusal outside `compileUnit`). A `__has_attribute`,
-  `__has_cpp_attribute` or `__has_c_attribute` query on a name the
+  `__has_cpp_attribute` or `__has_c_attribute` query that the built-in
+  preprocessor evaluates (not one in a skipped group or a bypassed
+  `#elif`) on a name the
   driver refuses (`noinit`, `persistent`, `retain`, and the symbol
   attributes refused after a pointer declarator's `*`), unscoped or under
   `gnu::` or `__gnu__::`, is refused even when no branch the unit selects uses the

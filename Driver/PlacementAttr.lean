@@ -69,8 +69,8 @@ their arguments, so an argument that happens to spell one
 arguments of another is found too, except inside the arguments of a
 C23 attribute that the parser keeps as unparsed tokens (one neither
 under `gnu` nor the standard `deprecated` or `nodiscard`), which GCC
-ignores with its arguments. The refusals are reported in the order of
-the preprocessed tokens (after macro replacement, which can reorder
+ignores with its arguments. The refusals of written attributes are reported in the order of
+the preprocessed tokens (the refusals of queries follow them) (after macro replacement, which can reorder
 them).
 
 Positions: with the built-in preprocessor's provenance each attribute
@@ -334,6 +334,11 @@ conservatively, a unit that makes any attribute query on a name of
 which the frontend answers 1, as GCC 11.5 and 14 do in every dialect
 (`section`, `used`, `weak`, `alias`, `visibility`, `tls_model`,
 `gnu_inline`): glibc's `<sys/cdefs.h>` asks `__has_attribute (__used__)`.
+
+Only the queries the built-in preprocessor evaluates are recorded: one in
+a group it skips is not, including one that GCC evaluates because of a
+guard on GCC's version (the frontend advertises GNU C 4.2.1); that
+boundary, shared with the scan, is documented in docs/C-SEMANTICS.md.
 
 Malformed input that GCC rejects can be refused here too, a refusal of
 a unit outside GCC's language as well: the recorded query is the
