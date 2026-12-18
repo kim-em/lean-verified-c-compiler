@@ -12,10 +12,10 @@ placed in the object file, or how its symbol is emitted. The pinned
 lean-c-frontend keeps `section` and `used` (`Ast.SymbolAttrs`), which
 the intake refuses on the elaborated symbol entries it checks
 (`[slice.attribute]`: every definition, and every declaration that a
-definition refers to; with GNU `__asm__` names, the entry the frontend
-keeps for the symbol, so the attribute on another declaration of it is
-not seen there, and a reference through that other name is refused
-instead, `[slice.asm-shared]`), and applies `common` and
+definition refers to; with GNU `__asm__` names, whatever the frontend
+merges into the symbol's entry, which can include the attributes of
+another referenced name of an undefined symbol, a reference through
+such another name being refused as `[slice.asm-shared]` as well), and applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
 symbol, which `[slice.global]` refuses), except when they are written in
 the pointer part of a declarator, after a `*`: there the frontend's
@@ -73,9 +73,12 @@ ignores with its arguments. The refusals are reported in the order of
 the preprocessed tokens (after macro replacement, which can reorder
 them).
 
-Positions: with the built-in preprocessor's provenance each token gets
-a 1-based byte column (`placementAttrsIn`): its own, or for a token of
-a macro expansion that of the outermost macro invocation; but its line is the presumed
+Positions: with the built-in preprocessor's provenance each attribute
+name the scan reports (a token that matches a provenance entry, as
+every token of the preprocessor's output does; a retained pragma line
+has none) gets a 1-based byte column (`placementAttrsIn`): its own, or
+for a token of a macro expansion that of the outermost macro
+invocation; but its line is the presumed
 line that the preprocessed text's line markers give it. After a backslash-newline splice (C17 5.1.1.2p1,
 phase 2) that can be the line where the logical line starts, so the
 refusal can point at the wrong line of the splice; the unit is refused
@@ -299,9 +302,11 @@ def scan (toks : Array Token) : List (SrcPos × String × String) :=
 /-- `scan` of the tokens of the preprocessed `text` of `file` as the
 frontend's parser sees them (`Syntax.parseTextFull`: lexed, then without
 the pragmas that `Syntax.liftPragmas` takes out). With the built-in
-preprocessor's provenance `prov?`, each token is at its exact column
-(`lexPreprocessed`: that of its spelling, or of the outermost macro name
-for a token of a macro's replacement), not its column in the text. -/
+preprocessor's provenance `prov?`, a token that matches a provenance
+entry by offset and length (`lexPreprocessed`) is at its original byte
+column (that of its spelling, or of the outermost macro name for a token
+of a macro's replacement); another, such as a retained pragma, keeps its
+column in the text. -/
 def placementAttrsIn (d : Dialect) (file text : String) (prov? : Option InternalCpp.Provenance := none) :
     List (SrcPos × String × String) :=
   scan (Syntax.liftPragmas (lexPreprocessed d file text prov?).1).1

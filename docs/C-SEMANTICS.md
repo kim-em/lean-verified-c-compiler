@@ -11028,9 +11028,13 @@ profile refusal):
   (#440 records the candidate fixes, visible-form refusals as a
   stopgap and the semantic fix).
 
-Refusals kept for agreement with GCC, rather than for undefined, stuck
-or unlinkable programs (dropping the attribute leaves a unit that
-compiles, placed differently from GCC's): `lean-cc` refuses a GNU
+Refusals kept for agreement with GCC: the frontend dropping the
+attribute, or answering a query differently, can change where GCC would
+place an object or function (`section`, `noinit`, `persistent`,
+`retain`), how its symbol is emitted or resolved (`weak`, `visibility`,
+`common`; without `alias`, a unit can fail to link, the alias having no
+definition, C17 6.9p5), or which branch of the unit is compiled (a
+feature query): `lean-cc` refuses a GNU
 placement attribute that the frontend discards (with at most a
 warning, and none in some positions, such as on a label):
 `noinit`, `persistent` and `retain`, with which GCC (11.5 and 14,
@@ -11045,12 +11049,15 @@ whether or not GCC would honour it there, except inside the arguments of
 a C23 attribute that the frontend keeps as unparsed tokens (which GCC
 ignores with its arguments), `[slice.placement-attribute]`
 (`Driver/PlacementAttr.lean`; reported with the intake's reasons, so a
-unit that an earlier check of the driver refuses reports only that;
+unit that an earlier check refuses (a preprocessing, parsing or
+elaboration error of the frontend, or an earlier check of the driver)
+reports only that;
 `section` and `used`, which the frontend keeps, are refused by the
 intake on the elaborated symbol entries it checks, `[slice.attribute]`
 (definitions, and declarations that a definition refers to; with GNU
-`__asm__` names, the entry the frontend keeps for the symbol, a
-reference through another name being refused as `[slice.asm-shared]`), and `common` and `nocommon` are applied by the
+`__asm__` names, whatever the frontend merges into the symbol's entry,
+which can include another referenced name's, a reference through
+another name of the symbol being refused as `[slice.asm-shared]` as well), and `common` and `nocommon` are applied by the
 frontend, the intake refusing a resulting common symbol,
 `[slice.global]`, except after a pointer declarator's `*`, where the frontend keeps only
 `aligned` while GCC can attach them to the declaration (and honour most

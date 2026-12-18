@@ -1161,8 +1161,9 @@ theorem placement_attrs_pragmas : True := by
 /-- After a pointer declarator's `*` (and its qualifiers and other
 groups; after any `*` of several), `section`, `used`, `common`, `nocommon`, `weak`, `alias`,
 `visibility`, `tls_model` and `gnu_inline` are refused too; elsewhere
-the placement scan leaves them to the existing checks on the elaborated
-symbol entries (`[slice.attribute]`, `[slice.global]`), and it refuses
+the placement scan leaves them to the existing checks on their
+elaborated effects (`[slice.attribute]`, `[slice.global]`,
+`[slice.function]`), and it refuses
 neither `aligned` nor the function hints after `*`. -/
 theorem placement_attrs_pointer : True := by
   run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]

@@ -2436,10 +2436,10 @@ printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
 else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
   && pass "intake: an earlier refusal (a case range) is reported alone, without a recorded query's" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
-printf '__attribute__((constructor)) static void init(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
+printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static void init(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
 if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
 else grep -qF "[unsupported.attribute]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
-  && pass "intake: a frontend error (an unsupported constructor) is reported alone" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: a frontend error (an unsupported constructor) is reported alone, without a recorded query's" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
 # Attribute feature queries on the refused attributes are refused (a
 # guard could otherwise select, under the built-in preprocessor, a branch
 # GCC does not), each with the query named; a plain __has_attribute the
