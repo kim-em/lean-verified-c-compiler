@@ -2689,7 +2689,8 @@ theorem vol_designators_pruned : True := by
 
 /-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR
 61): a staged link by its staged file, unless the linker was asked a
-query (the reserved file exists either way; #385, a4); one in place by its output's
+query (a link staged for publication reserves the file before ld runs, so
+it exists either way; #385, a4); one in place by its output's
 stamp, except at `/dev/null`, whose stamp does not change, where it is
 written unless the linker was asked a query (Codex round 1 on PR #128:
 `-pie -Wl,--version -o /dev/null`), or another option after which ld

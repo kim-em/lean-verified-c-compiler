@@ -1006,7 +1006,7 @@ done; done) 2>/dev/null
 d=$(PATH="$sl/rp/nogcc" TMPDIR="$sl/rp" mktemp -d) && rmdir "$d" || fail "separate link: no gcc on the caller's PATH: the fixture's mktemp does not run"
 if (cd "$sl/rp" && PATH="tools/bin:$sl/rp/nogcc" "$cc" --check-image=app 2>"$out/stage.err"); then
   fail "separate link: no gcc on the caller's PATH: --check-image must fail"
-elif grep -q "is not found on PATH" "$out/stage.err" && [ ! -e "$sl/rp/decoy" ]; then
+elif grep -q "the unit [^ ]* (compiled in [^)]*) cannot be recompiled: the host compiler .gcc. is not found on PATH" "$out/stage.err" && [ ! -e "$sl/rp/decoy" ]; then
   pass "separate link: no gcc on the caller's PATH: --check-image fails, the recorded directory's gcc not run"
 else fail "separate link: no gcc on the caller's PATH: $(head -3 "$out/stage.err"); decoy: $(cat "$sl/rp/decoy" 2>/dev/null)"; fi
 rm -rf "$sl/src/tools" "$sl/rp/nogcc"

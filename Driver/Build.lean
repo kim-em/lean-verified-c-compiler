@@ -1172,7 +1172,8 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
         | some g => g.publish (shown := final)
         | none => if let some s := staged then IO.FS.removeFile s
   finally
-    -- Each removed whether or not the other's removal fails (#385, a3).
+    -- The staging's cleanup is attempted whether or not the scratch
+    -- directory's removal fails (#385, a3).
     try IO.FS.removeDirAll tmp
     finally
       -- What the staging made, and nothing else (`Staging.cleanup`: the

@@ -506,9 +506,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- (`cPreflight` runs again in `build`).
   if free then cPreflight o fo
   -- The private scratch directories (the map's, the freestanding
-  -- startup's), each removed after the link however it ends, from the
-  -- moment it is made, and each whether or not another's removal fails
-  -- (#385, a3).
+  -- startup's): the removal of each is attempted after the link however
+  -- it ends, from the moment it is made, whether or not another's removal
+  -- fails, and the first failure is reported (#385, a3).
   let scratchDirs ← IO.mkRef (#[] : Array String)
   try
     -- ld (2.40 and later) reads a `%` in a map's name as the output's

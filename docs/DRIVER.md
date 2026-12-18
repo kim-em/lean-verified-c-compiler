@@ -1113,7 +1113,9 @@ bash's `~+`), an absolute path whose meaning depends on the current
 directory (`/proc/self/cwd`, or a link into it), a candidate that fails
 with an error other than not being there (a symbolic-link loop), which
 the launcher would stop at and the replay passes over (a file it may
-not execute, `EACCES`, both pass over), a wrapper that
+not execute, `EACCES`, both pass over), a script whose interpreter is
+missing, which the launcher passes over and the replay takes, and then
+fails, a wrapper that
 chooses its toolchain by the directory of its own `$0`, and a `PATH`
 that grows past the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
 its own headers) or `TZDIR` (the time zone database of `__DATE__` and

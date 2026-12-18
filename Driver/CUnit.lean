@@ -276,10 +276,10 @@ def callerPathAbs (dir : String) : IO (Option String) := do
   let relative := (p.splitOn ":").any fun d => !d.startsWith "/" && !d.startsWith "~"
   if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
   if dir.contains ':' then
-    throw (IO.userError s!"lean-cc: the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")
+    throw (IO.userError s!"the caller's directory {cwd} has a ':', which a PATH entry cannot hold, and so does the replay's scratch directory {dir}; set TMPDIR to a directory without one")
   let link := dir ++ "/caller"
   let r ← IO.Process.output { cmd := "/bin/ln", args := #["-s", "--", cwd, link] }
-  if r.exitCode != 0 then throw (IO.userError s!"lean-cc: {link}: {r.stderr.trimAscii}")
+  if r.exitCode != 0 then throw (IO.userError s!"{link}: {r.stderr.trimAscii}")
   return some (absPathEntries p link)
 
 /-- The files the Lean runtime's process launcher (libuv's, an
@@ -300,7 +300,9 @@ shell, whose functions, builtins and default `PATH` differ (#442's second
 review): a name with a `/` is not searched for (a relative one is
 anchored to the caller's directory); otherwise the first
 candidate that is a regular file the caller may execute, checked before
-the replay. A name not found fails here, before the recorded directory
+the replay. That is the launcher's choice but for a candidate it cannot
+run though it is one (a script whose interpreter is missing, which the
+launcher passes over): the replay takes it and then fails. A name not found fails here, before the recorded directory
 is entered, where the same search could find another compiler (#442's
 first review). -/
 def resolveHostCC (cc : String) : IO String := do
@@ -315,7 +317,7 @@ def resolveHostCC (cc : String) : IO String := do
   let script := "for f do if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf '%s' \"$f\"; exit 0; fi; done; exit 1"
   let r ← IO.Process.output { cmd := "/usr/bin/env", args := #["-i", "/bin/sh", "-c", script, "sh"] ++ cands.toArray }
   if r.exitCode != 0 || r.stdout.isEmpty then
-    throw (IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {cwd}, so the recorded unit cannot be recompiled")
+    throw (IO.userError s!"the host compiler '{cc}' is not found on PATH from {cwd}")
   -- Spelled as the search found it: an absolute candidate is kept as it
   -- is, so a wrapper that reads its own `$0` sees the launch's (an
   -- absolute path that depends on the current directory, such as
@@ -430,8 +432,14 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
-    -- Found from the caller's directory, before the replay leaves it.
-    writeFileChecked script (replayCppScript (← resolveHostCC fo.hostCC) (← callerPathAbs dir)).toUTF8
+    -- Found from the caller's directory, before the replay leaves it; a
+    -- failure is the replay's, which its caller names with the unit and
+    -- the image (#442's eleventh review).
+    let found : IO (String × Option String) := do return (← resolveHostCC fo.hostCC, ← callerPathAbs dir)
+    let (cc, path) ← match ← found.toBaseIO with
+      | .ok v => pure v
+      | .error e => return .error (toString e)
+    writeFileChecked script (replayCppScript cc path).toUTF8
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally
