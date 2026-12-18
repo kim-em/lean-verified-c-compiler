@@ -1092,7 +1092,16 @@ is a script in a private directory
 every scratch directory) that inherits that directory,
 clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay
 writes no dependency file, in a link and under `--check-image=FILE`), and
-runs gcc. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
+runs gcc as the caller's `PATH` finds it from the caller's directory
+(`CUnit.resolveHostCC`), with that `PATH`, its relative and empty entries
+made absolute against the caller's directory (named through a link in the
+private directory when it has a `:`; a private directory with a `:` too
+is refused, and `TMPDIR` should then name one without), so that a
+wrapper's companion on a relative entry is the caller's (#385, a1). Not
+covered: an absolute path whose meaning depends on the current directory
+(`/proc/self/cwd`, or a link into it), a wrapper that chooses its
+toolchain by the directory of its own `$0`, and a `PATH` that grows past
+the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
 its own headers) or `TZDIR` (the time zone database of `__DATE__` and
 `__TIME__`) is the caller's: it is read against the driver's directory
 meanwhile. A record's working directory must be absolute
@@ -1122,7 +1131,9 @@ is.
   never an unchecked image; #385). The standalone `--check-image` of a
   recorded image has the same limit: a changed assembly hash is this
   stale-record refusal, and a matching one lets the other checks
-  proceed. One valid `SOURCE_DATE_EPOCH` in effect at the unit's
+  proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
+  accepts: a sign, which GCC takes and the replay's built-in preprocessor
+  does not, can itself make the two disagree) in effect at the unit's
   compilation, the link and any `--check-image` makes those expansions
   reproducible (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example

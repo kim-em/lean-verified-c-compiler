@@ -251,16 +251,6 @@ entry can hold, is named through a symbolic link `dir/caller` to it
 (#442's fifth review); a `dir` with a `:` itself then fails. -/
 def callerPathAbs (dir : String) : IO (Option String) := do
   let some p ← IO.getEnv "PATH" | return none
-  -- An absolute entry that names a directory is resolved here too, as it
-  -- can depend on the current directory (`/proc/self/cwd/tools`); one
-  -- whose real path has a `:`, or that does not resolve, is kept as it is
-  -- (#442's sixth review).
-  let p := ":".intercalate (← (p.splitOn ":").mapM fun (d : String) => do
-    if !d.startsWith "/" then return d
-    try
-      let r := (← IO.FS.realPath d).toString
-      return (if r.contains ':' then d else r : String)
-    catch _ => return d)
   let cwd := (← IO.currentDir).toString
   let relative := (p.splitOn ":").any (!·.startsWith "/")
   if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
@@ -283,15 +273,14 @@ def hostCCCandidates (path : Option String) (cc : String) : List String :=
 /-- The host compiler `cc` as the driver's own launch of it finds it,
 made absolute: the replay runs it after entering the recorded directory
 (`withRecordedCwd`), where a relative `PATH` entry (`PATH=tools/bin:$PATH`)
-would name another directory (#385, a1). The search is `execvp`'s, done
-here rather than by a shell, whose functions, builtins and default `PATH`
-differ (#442's second review): a name with a `/` is taken as it is;
-otherwise each `PATH` entry in order (an empty one the current directory,
-an unset `PATH` `/usr/bin:/bin`, as the Lean runtime's process spawning,
-libuv's, takes it; #442's third review) is tried for a regular file the
-caller may execute. A name not found fails here, before the recorded
-directory is entered, where the same search could find another compiler
-(#442's first review). -/
+would name another directory (#385, a1). The search models the Lean
+runtime's launcher (libuv's) in `hostCCCandidates`, here rather than by a
+shell, whose functions, builtins and default `PATH` differ (#442's second
+review): a name with a `/` is taken as it is; otherwise the first
+candidate that is a regular file the caller may execute, checked before
+the replay. A name not found fails here, before the recorded directory
+is entered, where the same search could find another compiler (#442's
+first review). -/
 def resolveHostCC (cc : String) : IO String := do
   let cwd ← IO.currentDir
   let abs (p : String) : String := if p.startsWith "/" then p else (cwd / p).toString
@@ -305,14 +294,12 @@ def resolveHostCC (cc : String) : IO String := do
   let r ← IO.Process.output { cmd := "/usr/bin/env", args := #["-i", "/bin/sh", "-c", script, "sh"] ++ cands.toArray }
   if r.exitCode != 0 || r.stdout.isEmpty then
     throw (IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {cwd}, so the recorded unit cannot be recompiled")
-  -- Its directory resolved here, its own name kept (a link named `gcc`
-  -- stays one): an absolute entry can depend on the current directory too
-  -- (`/proc/self/cwd/tools`; #442's sixth review).
-  let f := System.FilePath.mk (abs r.stdout)
-  match f.parent, f.fileName with
-  | some d, some leaf =>
-    try return ((← IO.FS.realPath d) / leaf).toString catch _ => return f.toString
-  | _, _ => return f.toString
+  -- Spelled as the search found it: an absolute candidate is kept as it
+  -- is, so a wrapper that reads its own `$0` sees the launch's (an
+  -- absolute path that depends on the current directory, such as
+  -- `/proc/self/cwd/tools`, is outside the threat model; #442's seventh
+  -- review).
+  return abs r.stdout
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the

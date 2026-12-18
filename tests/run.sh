@@ -1000,7 +1000,7 @@ else fail "separate link: a relative PATH entry: $(head -3 "$out/stage.err")"; f
 printf '#!/bin/sh\necho decoy >> %s\nexec %s "$@"\n' "$(sq "$sl/rp/decoy")" "$(sq "$(abs_cmd gcc)")" > "$sl/src/tools/bin/gcc"
 rm -rf "$sl/rp/tools/bin/gcc" "$sl/rp/nogcc" "$sl/rp/decoy"; mkdir -p "$sl/rp/nogcc"
 (IFS=: read -r -d '' -a dirs < <(printf '%s' "$PATH"); for d in "${dirs[@]}"; do case $d in /*) ;; *) d="$PWD/$d" ;; esac; for f in "$d"/*; do
-  case ${f##*/} in *gcc*|cc|c89|c99) ;; *) [ -x "$f" ] && [ ! -e "$sl/rp/nogcc/${f##*/}" ] && ln -s "$f" "$sl/rp/nogcc/${f##*/}" ;; esac
+  case ${f##*/} in *gcc*|cc|c89|c99) ;; *) [ -f "$f" ] && [ -x "$f" ] && [ ! -e "$sl/rp/nogcc/${f##*/}" ] && ln -s "$f" "$sl/rp/nogcc/${f##*/}" ;; esac
 done; done) 2>/dev/null
 d=$(PATH="$sl/rp/nogcc" TMPDIR="$sl/rp" mktemp -d) && rmdir "$d" || fail "separate link: no gcc on the caller's PATH: the fixture's mktemp does not run"
 if (cd "$sl/rp" && PATH="tools/bin:$sl/rp/nogcc" "$cc" --check-image=app 2>"$out/stage.err"); then
@@ -1052,28 +1052,6 @@ if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$s
   check_run "separate link: a caller's directory with ':' and a relative PATH entry: the replay runs the caller's companion" "$cp/app"
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
 rm -rf "$cp" "$sl/src/x"
-#     An absolute PATH entry that depends on the current directory
-#     (/proc/self/cwd/tools): resolved from the caller's, both for the gcc
-#     and for what a stable gcc wrapper runs by name. The recorded
-#     directory's tools are working decoys that log (#442's sixth review).
-if [ -d /proc/self/cwd ]; then
-  pc="$sl/pc"; rm -rf "$pc" "$sl/src/tools"; mkdir -p "$pc/tools" "$pc/stable" "$sl/src/tools"
-  for w in gcc companion; do
-    printf '#!/bin/sh\necho %s >> %s\nexec %s "$@"\n' "$w" "$(sq "$pc/recorded")" "$(sq "$(abs_cmd gcc)")" > "$sl/src/tools/$w"
-    printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo %s >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$w" "$(sq "$pc/log")" "$(sq "$(abs_cmd gcc)")" > "$pc/tools/$w"
-  done
-  printf '#!/bin/sh\nexec companion "$@"\n' > "$pc/stable/gcc"; chmod +x "$pc"/tools/* "$pc/stable/gcc" "$sl/src/tools"/*
-  if (cd "$pc" && PATH="/proc/self/cwd/tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
-     && has -x gcc < "$pc/log" && [ ! -e "$pc/recorded" ]; then
-    pass "separate link: PATH=/proc/self/cwd/tools: the replay runs the caller's gcc"
-  else fail "separate link: PATH=/proc/self/cwd/tools: $(head -3 "$out/stage.err"); recorded: $(cat "$pc/recorded" 2>/dev/null)"; fi
-  rm -f "$pc/log" "$pc/recorded"
-  if (cd "$pc" && PATH="$pc/stable:/proc/self/cwd/tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app2 2>"$out/stage.err") \
-     && has -x companion < "$pc/log" && [ ! -e "$pc/recorded" ]; then
-    pass "separate link: a stable gcc wrapper's companion on /proc/self/cwd/tools: the replay runs the caller's"
-  else fail "separate link: a companion on /proc/self/cwd/tools: $(head -3 "$out/stage.err"); recorded: $(cat "$pc/recorded" 2>/dev/null)"; fi
-  rm -rf "$pc" "$sl/src/tools"
-else echo "SKIP separate link: /proc/self/cwd PATH entries (no /proc)"; fi
 #     PATH unset: the default (/usr/bin:/bin), where the host's gcc is.
 if [ "$(abs_cmd gcc)" = /usr/bin/gcc ]; then
   if (cd "$sl/rp" && env -u PATH "$cc" --check-image=app 2>"$out/stage.err"); then pass "separate link: PATH unset: --check-image replays with /usr/bin/gcc"
@@ -1730,7 +1708,7 @@ chmod 0700 "$r6/hid"; rm -f "$r6/app"
 for m in "$r6/maps" "$r6/m%.map"; do
   rm -f "$r6/app" "$r6/last.map" "$r6/ov.json"
   "$cc" -Wl,-Map="$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
-    && left=$(ls -A "$r6/maps") && [ -z "$left" ] && ! compgen -G "$r6/m*.map" > /dev/null \
+    && left=$(ls -A "$r6/maps") && [ -z "$left" ] && ! ls -A "$r6" | has '^m.*\.map$' \
     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
     && pass "delivery: a superseded map (${m##*/}) is not judged; the checked link writes the later map" || fail "delivery: superseded -Map=${m##*/}: $(head -3 "$r6/err")"
 done
@@ -1814,17 +1792,21 @@ full_case() {
 }
 if [ -c /dev/full ]; then
   rm -f "$r11/full.o"; printf 'old\n' > "$r11/full-app"; cp "$r11/full-app" "$r11/full-app.orig"
-  full_case "-S -o /dev/full" /dev/null -S "$fx/a.c" -o /dev/full
-  full_case "-S -o -" /dev/full -S "$fx/a.c" -o -
+  # A unit whose assembly fits in the stdio buffer, so that its write
+  # fails only at the flush (#442's seventh review).
+  printf 'int f(void) { return 0; }\n' > "$r11/tiny.c"
+  [ "$("$cc" -S "$r11/tiny.c" -o - | wc -c)" -lt 4096 ] || fail "output to /dev/full: tiny.c's assembly does not fit in the buffer"
+  full_case "-S -o /dev/full" /dev/null -S "$r11/tiny.c" -o /dev/full
+  full_case "-S -o -" /dev/full -S "$r11/tiny.c" -o -
   full_case "-c -MD -MF /dev/full" /dev/null -c -MD -MF /dev/full "$fx/a.c" -o "$r11/full.o"
   full_case "-MD -MF - link" /dev/full -MD -MF - "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
-  full_case "--emit-c-unit -o /dev/full" /dev/null --emit-c-unit="$fx/a.c" -o /dev/full
-  full_case "--emit-c-unit" /dev/full --emit-c-unit="$fx/a.c"
-  full_case "--emit-c-unit -o -" /dev/full --emit-c-unit="$fx/a.c" -o -
+  full_case "--emit-c-unit -o /dev/full" /dev/null --emit-c-unit="$r11/tiny.c" -o /dev/full
+  full_case "--emit-c-unit" /dev/full --emit-c-unit="$r11/tiny.c"
+  full_case "--emit-c-unit -o -" /dev/full --emit-c-unit="$r11/tiny.c" -o -
   full_case "--emit-unit -o /dev/full" /dev/null --emit-unit=demo -o /dev/full
   full_case "--emit-unit" /dev/full --emit-unit=demo
   full_case "-Wl,-Map=/dev/full" /dev/null -Wl,-Map=/dev/full "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
-  rm -f "$r11/full.o" "$r11/full-app" "$r11/full-app.orig"
+  rm -f "$r11/full.o" "$r11/full-app" "$r11/full-app.orig" "$r11/tiny.c"
 fi
 #     The emitters' standard output is what they write to a named file.
 if "$cc" --emit-unit=demo > "$r11/eu.stdout" && "$cc" --emit-unit=demo -o "$r11/eu.s" && [ -s "$r11/eu.s" ] && cmp -s "$r11/eu.stdout" "$r11/eu.s" \
