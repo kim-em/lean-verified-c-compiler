@@ -1842,7 +1842,7 @@ Each PR is reported before it starts.
    unit record's code-model word (`pic1`, `pic2`;
    `UnitRecord.codeModelWord`) and the AST record's `config.codegen.pic`
    and `source.pic`. Each replay takes the levels from its own input:
-   `compileRecorded` from the object's unit record note, `--c-unit` and
+   `compileRecorded` from the decoded unit record note the linked ELF carries (the executable link's pre-scan having found where each note came from), `--c-unit` and
    `--emit-c-unit` from the invocation's code-model flags or the host
    default (as for PIE), and `checkWith` from the AST record's
    `config.codegen`. `compileProgram` and `emitText` take

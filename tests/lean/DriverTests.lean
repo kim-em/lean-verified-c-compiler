@@ -2706,10 +2706,16 @@ def cSrcModel (args : List String) : IO String := do
     let some o := ok (args ++ [d ++ "/pc.c"]) | return "unparsed"
     match ← CUnit.compileCSrc (d ++ "/pc.c") o with
     | .ok (_, ob) =>
-      let ls := (ob.asm.print.splitOn "\n")
-      let def? := ls.any fun l => l.startsWith ".Lv" && l.endsWith "_a:"
-      let call? := ls.any fun l => l.startsWith "\tcall .Lv" && l.endsWith "_a"
-      return if def? && call? then "aliased" else if !def? && !call? then "plain" else "mixed"
+      let ls := (ob.asm.print.splitOn "\n").toArray
+      -- `helper`'s alias: the label just before `helper:`, which
+      -- `main`'s body (from `main:` on) calls.
+      let hi := (ls.findIdx? (· == "helper:"))
+      let alias? := hi.bind fun i => if i > 0 && ls[i-1]!.startsWith ".Lv" && ls[i-1]!.endsWith "_a:" then some (ls[i-1]!.dropEnd 1).toString else none
+      let mainBody := match ls.findIdx? (· == "main:") with | some j => ls.extract j ls.size | none => #[]
+      let anyAlias := ls.any fun l => l.startsWith ".Lv" && l.endsWith "_a:"
+      return match alias? with
+        | some a => if mainBody.any (· == s!"\tcall {a}") then "aliased" else "mixed"
+        | none => if anyAlias then "mixed" else "plain"
     | .error e => return s!"error: {e}"
   finally
     IO.FS.removeDirAll d
@@ -3147,7 +3153,8 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":2,\"pic\":0}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
 -- PIC level 2 (`-fPIC`, `pic`) is another identity than PIE level 2 and
--- than level 0, and PIC levels 1 and 2 are the same one; a PIC level with
+-- than level 0, and, for a fixed document, tag and profile, PIC levels 1
+-- and 2 are the same one; a PIC level with
 -- a PIE level, or a missing one, gives no identity.
 #guard (do
     let mk (cg : String) := LeanCFrontend.Json.parse ("{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":" ++ cg ++ "}}")

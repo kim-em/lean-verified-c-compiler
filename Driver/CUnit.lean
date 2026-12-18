@@ -464,8 +464,9 @@ working directory (`withReplayCpp`), and compiled with its recorded tag
 (not a fresh `uniqueTag`: the anchors in the image carry that one) and
 the code model of its recorded PIE and PIC levels (`codeModelOf`). The
 elaborated source, the compiled unit, and whether its printed assembly
-has the recorded hash. When not (the source, a header or an option
-changed since the compile), the callers refuse the unit as stale before
+has the recorded hash. When the regenerated assembly's hash and the
+recorded one differ (a source, header or option changed since the
+compile, say, or the note itself was altered), the callers refuse the unit as stale before
 comparing any image (`staleMessage`: the delivery link and
 `--check-image`). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :

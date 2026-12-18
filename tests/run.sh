@@ -527,10 +527,11 @@ if FAKE_LOG="$out/fakepie/probes.log" fp -pie "$cc" -fPIC -c "$out/fakepie/pc.c"
 else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/err") $(tr '\n' ' ' 2>/dev/null < "$out/fakepie/probes.log")"; fi
 # The host preprocessing pass (-MD) follows the last code-model flag
 # and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
-# and -fPIC -U__PIC__ leaves __PIC__ undefined; the dependency file
+# and -fPIC -U__PIC__ leaves __PIC__ undefined and __pic__ 2 (still PIC,
+# no PIE macro: any other combination is an #error); the dependency file
 # names the header of that branch, and the program its value.
 mkdir -p "$out/fakepie/pm"
-printf '#if __PIC__ == 1 && !defined __PIE__\n#include "one.h"\n#elif __PIC__ == 2 && !defined __PIE__ && !defined __pie__\n#include "two.h"\n#else\n#include "none.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
+printf '#if defined __PIE__ || defined __pie__\n#error PIE\n#elif __PIC__ == 1 && __pic__ == 1\n#include "one.h"\n#elif __PIC__ == 2 && __pic__ == 2\n#include "two.h"\n#elif !defined __PIC__ && __pic__ == 2\n#include "none.h"\n#else\n#error unexpected\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
 printf '#define V 1\n' > "$out/fakepie/pm/one.h"; printf '#define V 2\n' > "$out/fakepie/pm/two.h"; printf '#define V 5\n' > "$out/fakepie/pm/none.h"
 pm_ok=1; pm_err=
 for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2"; do

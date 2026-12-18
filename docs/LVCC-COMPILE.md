@@ -170,7 +170,7 @@ at PIE and PIC levels 0 whose document is `D` has the identity
 (with `D` escaped as a JSON string).
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
 check replays the pruning of (check 5), what the tag is derived from, the
-PIE and PIC levels beyond their code model (PIC levels 1 and 2 give one identity), the other `codegen` settings, how the record was produced (`producer`,
+PIE and PIC levels beyond their code model (PIC levels 1 and 2 contribute the same code model, `pic`), the other `codegen` settings, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. A link's
