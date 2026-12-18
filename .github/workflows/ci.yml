@@ -102,11 +102,14 @@ jobs:
       # without one; and tracker.yml restores .lake alone, with this key
       # and the same path list (the path list is part of a cache's
       # version).
+      # The key's last part names the Lean release tests/run.sh's area lake
+      # pins (tests/MANIFEST, [lean-toolchain-v4-37-0]), which elan installs
+      # into this cache: change both together.
       - name: Cache elan
         uses: actions/cache@v4
         with:
           path: ~/.elan
-          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}
+          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-lake-fixture-v4.37.0
 
       - name: Cache Lake
         uses: actions/cache@v4
