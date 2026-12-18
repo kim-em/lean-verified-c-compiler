@@ -848,13 +848,16 @@ class SSE (psABI §3.2.3). -/
 inductive AbiVal where
   | mk (w : Nat) (v : BitVec w)
   /-- **The floats slice, the ABI (PR 2).** A value of class SSE: the
-  bit pattern of a `float` (`w = 32`) or a `double` (`w = 64`), passed in
-  the low `w` bits of an `%xmm` register (psABI §3.2.3). The event
-  records the class, so an `int` and a `float` of one width, which
-  travel in different registers, are different values (a call through
-  a mismatched declaration cannot match a trace of the other class).
+  bit pattern of a `float` (`w = 32`) or a `double` (`w = 64`), of class
+  SSE (psABI §3.2.3), wherever the psABI places it. The event records
+  the class, so an `int` and a `float` of one width, which the psABI
+  places by different rules, are different values. The class comes from
+  the source's types, and the relation reads each value where a value of
+  its class goes; a machine label has no class, so it may match events of
+  either class when its registers hold both values.
   `ToAbi` and `OfAbi` convert a `float` or `double` to and from one; the
-  target reads them (`Target.Open.argVals`, `Target.Open.retVal`). -/
+  boundary relation finds it where the shared classifier places a value
+  of its class (`Target.Abi.ArgsAt`, `Target.Abi.RetAt`). -/
   | sse (w : Nat) (v : BitVec w)
   /-- A structure or union argument or result: its bytes, in memory
   order (the object representation, C11 6.2.6.1p4). Where the System V
@@ -869,10 +872,12 @@ inductive AbiVal where
   INTEGER (`sse` false) or SSE (`sse` true) of `w` bits belongs. It
   carries the class and the width, so its shape (`AbiVal.shape`) is that
   of the parameter, and the call's argument list still has the callee's
-  layout. No C step makes one: no conversion to an ABI value produces it
-  (`ToAbi`, `VolAbi`), and no conversion from one reads it (`OfAbi`), so
-  a call in that passes one is the environment's violation
-  (`EnvViolation`), never undefined behaviour. -/
+  layout. No conversion to an ABI value produces one (`ToAbi`,
+  `VolAbi`), so the units never pass, return or access one; only the
+  environment's call in carries one, as an argument, and that call's
+  label is then a violation's (`Step.envBad`). No conversion from one
+  reads it (`OfAbi`), so a call in that passes one is the environment's
+  violation (`EnvViolation`), never undefined behaviour. -/
   | unread (sse : Bool) (w : Nat)
   deriving DecidableEq, Repr
 

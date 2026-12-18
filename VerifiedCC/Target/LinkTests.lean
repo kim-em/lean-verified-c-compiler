@@ -130,11 +130,11 @@ def dataS : RawSection :=
 def bssS : RawSection := { name := ".bss", addr := 0x404000, size := 16, write := true, nobits := true }
 
 def syms : List RawSym := [
-  { name := "main", value := 0x401000, size := 13, func := true },
-  { name := "helper", value := 0x401010, size := 8, func := true },
-  { name := envRetL, value := 0x401018, size := 0, func := true },
-  { name := "counter", value := 0x403000, size := 8, func := false },
-  { name := "buf", value := 0x404000, size := 16, func := false }]
+  { name := "main", value := 0x401000, size := 13, func := true, obj := false },
+  { name := "helper", value := 0x401010, size := 8, func := true, obj := false },
+  { name := envRetL, value := 0x401018, size := 0, func := true, obj := false },
+  { name := "counter", value := 0x403000, size := 8, func := false, obj := true },
+  { name := "buf", value := 0x404000, size := 16, func := false, obj := true }]
 
 def image : RawImage := { sections := [textS, rodataS, dataS, bssS], symbols := syms }
 

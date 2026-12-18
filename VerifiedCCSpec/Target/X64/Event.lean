@@ -8,11 +8,11 @@ import VerifiedCCSpec.C.Env
 /-!
 # The machine events of the open target semantics (decision 50)
 
-The machine events the open process is to be labelled with from PR C2c
-on (docs/design/ABI-MATCH.md, sections 2 and 10): facts about the machine
+The machine events the open process (`Open.lts`) is labelled with
+(docs/design/ABI-MATCH.md, sections 2 and 3): facts about the machine
 alone, which no source signature and no table the compiler emits
-decides. Until then `Open.lts` is labelled with C events, and these are
-used only by the boundary relation (`Abi.EvMatch`) and its tests.
+decides. The statements relate them to the C semantics' events through
+the boundary relation (`Abi.EvMatch`, `Sem.RefinesBy`).
 
 * A transfer of control from our code to an address outside it
   (`callOut`), and one from the environment into our code (`callIn`),

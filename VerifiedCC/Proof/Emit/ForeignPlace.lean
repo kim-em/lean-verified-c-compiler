@@ -11,8 +11,9 @@ import VerifiedCCSpec.Target.X64.Open
 From the open loader assumption's `declsFit` (`Target/X64/Open.lean`): a
 foreign object the units declare lies, aligned, inside one foreign data
 piece (`declObj_placed`), the declared foreign objects are disjoint
-(`declObjs_disjoint`), and a foreign function lies inside a foreign
-`.text` piece (`declFun_placed`). With `Link.LinkLoaded.pieces` and the
+(`declObjs_disjoint`), a foreign function lies inside a foreign `.text`
+piece that labels it, with a function symbol (`declFun_placed`), and a
+label our pieces mention has an address (`mention_addr`). With `Link.LinkLoaded.pieces` and the
 order of the pieces (`wf_sorted`), ranges inside distinct pieces are
 disjoint (`pieces_disjoint`) and lie off the stack, above address 0 and
 in the canonical half (`inPiece_bounds`).
@@ -37,7 +38,7 @@ theorem declObj_placed {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F
       ∃ d ∈ L.symbols, d.name = l ∧ d.func = false := by
   unfold Open.declsFit at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  have h1 := h.1.1.1 _ hm
+  have h1 := h.1.1.1.1 _ hm
   cases ha : Open.addrNat L l with
   | none => rw [ha] at h1; simp at h1
   | some a =>
@@ -54,23 +55,43 @@ theorem declObjs_disjoint {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit 
     a + n ≤ a' ∨ a' + n' ≤ a := by
   unfold Open.declsFit at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  have h2 := h.1.1.2 _ hm _ hm'
+  have h2 := h.1.1.1.2 _ hm _ hm'
   simp only [Bool.or_eq_true, beq_iff_eq, hne, false_or, ha, ha', decide_eq_true_eq] at h2
   exact h2
 
 /-- A declared foreign function's placement (of the interface's foreign
 functions, or the link's externals). -/
 theorem declFun_placed {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
-    {g : _root_.Label} (hg : g ∈ F.ext.map (·.1) ++ L.externs.map (·.1)) {a : Nat}
+    {g : _root_.Label} (hg : g ∈ F.extNames ++ L.externs.map (·.1)) {a : Nat}
     (ha : Open.addrNat L g = some a) :
-    ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind = .text ∧ p.base ≤ a ∧ a < p.hi := by
+    (∃ p ∈ L.pieces, p.foreign = true ∧ p.kind = .text ∧ g ∈ p.labels ∧ p.base ≤ a ∧ a < p.hi) ∧
+      ∃ d ∈ L.symbols, d.name = g ∧ d.func = true := by
   unfold Open.declsFit at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
-  have h3 := h.1.2 g hg
+  have h3 := h.1.1.2 g hg
   rw [ha] at h3
-  simp only [List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h3
-  obtain ⟨p, hp, ⟨⟨hf, hk⟩, hb⟩, hh⟩ := h3
-  exact ⟨p, hp, hf, hk, hb, hh⟩
+  simp only [List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.contains_iff_mem] at h3
+  obtain ⟨⟨p, hp, ⟨⟨⟨hf, hk⟩, hl⟩, hb⟩, hh⟩, d, hd, hdn, hdf⟩ := h3
+  exact ⟨⟨p, hp, hf, hk, hl, hb, hh⟩, d, hd, hdn, hdf⟩
+
+/-- **A declared foreign function has an address** (`declsFit` (c)). -/
+theorem declFun_addr {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
+    {g : _root_.Label} (hg : g ∈ F.extNames) : ∃ a, Open.addrNat L g = some a := by
+  unfold Open.declsFit at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  have h3 := h.1.1.2 g (List.mem_append_left _ hg)
+  cases ha : Open.addrNat L g with
+  | none => rw [ha] at h3; cases h3
+  | some a => exact ⟨a, rfl⟩
+
+/-- **A label our pieces mention has an address** (`declsFit` (e)). -/
+theorem mention_addr {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
+    {p : Link.Piece} (hp : p ∈ L.pieces) (hpf : p.foreign = false) {l : _root_.Label} (hl : l ∈ p.mentions) :
+    ∃ a, Open.addrNat L l = some a := by
+  unfold Open.declsFit at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  have := h.2 l (List.mem_flatMap.mpr ⟨p, List.mem_filter.mpr ⟨hp, by simp [hpf]⟩, hl⟩)
+  exact Option.isSome_iff_exists.mp this
 
 /-- Ranges inside two distinct pieces of a well-formed link are disjoint. -/
 theorem pieces_disjoint {L : Link.Linked} (hwf : L.wfErrors = []) {p q : Link.Piece} (hp : p ∈ L.pieces)

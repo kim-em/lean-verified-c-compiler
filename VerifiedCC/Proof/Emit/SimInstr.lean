@@ -224,8 +224,8 @@ theorem Rest.frameOK {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVe
     {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) : FrameOK E a := by
   cases h <;> assumption
 
-theorem bound_ext (I : Open.Image) (g : _root_.Label) (sv : Saved) (ra : BitVec 64) (w : Option Open.AbiSlot)
-    (ctl : List Open.Ctl) : Open.bound I (.ext g sv ra w :: ctl) = sv.rsp.toNat + 8 := rfl
+theorem bound_ext (I : Open.Image) (sv : Saved) (ra : BitVec 64) (dest : Open.Dest)
+    (ctl : List Open.Ctl) : Open.bound I (.ext sv ra dest :: ctl) = sv.rsp.toNat + 8 := rfl
 
 /-- The saves of a caller `c` of `a` (`a.base = frameBase c.sp`) are at
 `a.base` or above. -/
@@ -248,8 +248,8 @@ theorem Rest.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {a : Mx.Act} {ρ
     · rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
     · refine Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
         (fun y hy => hM y (hy.above hr.frameOK hb)) (fun r hr' _ => hρ r hr'))
-  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
-    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hfr hbo
       (Pend.congr hV hp (fun y hy => hM y (by rw [← hout] at hy; omega)))
     rw [load64_congr (m' := M) (fun i _ => hM _ (by omega))]; exact hra
 
@@ -259,10 +259,10 @@ theorem Pend.congr {E : ECtx} (hV : AlValid E) {M M' : DataMem} {stk : List Mx.F
     (h : Pend E M stk ctl) (hM : ∀ y, Open.bound E.I ctl ≤ y → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
     have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
     rw [bound_ext] at hM
-    refine .pending hok hcs hra hsp hw (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
+    refine .pending hok hcs hra hsp (actHomes_congr (hV.of hok) (fun y hy => hM y (by omega)) (fun _ _ => rfl) hh) ?_
     exact Rest.congr hV hr (fun y hy => hM y (by omega)) (callerView_congr
       (fun y hy => hM y (by have := hy.range hok; omega)) (fun _ _ _ => rfl))
 end
@@ -311,7 +311,7 @@ theorem simAt_body_run {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List
       E.pl.body a.unit (fidx E a) l (k + 1) := by
     rw [hP.body _ _ _ _ _ _ _ hu hf hb, hP.body _ _ _ _ _ _ _ hu hf hb, instrOff_succ _ _ _ _ _ _ _ hk, sized_length]
     simp [ectxOf]; omega
-  refine Or.inr (ev_of_seqWp hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
+  refine Or.inr (ev_of_seqWp (fun h => ECtx.quiet h) hP.good hpl1 hrun1 hne hpc hw fun t ht hq => ?_)
   obtain ⟨s', hs', hm⟩ := hQ t.data hq
   refine ⟨s', hs', ?_⟩
   have ht' : t = ⟨t.data, E.addr (E.pl.body a.unit (fidx E a) l (k + 1))⟩ := by
@@ -380,14 +380,14 @@ theorem Rest.withRegs {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitV
     {ctl : List Open.Ctl} (r : Mx.Regs) (h : Rest E M a ρ stk ctl) : Rest E M { a with regs := r } ρ stk ctl := by
   cases h with
   | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
-  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+  | env hok hra hni hsv hsp hout hfr hbo hp => exact .env hok hra hni hsv hsp hout hfr hbo hp
 
 theorem Rest.withRegsHeap {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64} {stk : List Mx.Frame}
     {ctl : List Open.Ctl} (r : Mx.Regs) (hp : Bridge.Flat.Heap) (h : Rest E M a ρ stk ctl) :
     Rest E M { a with regs := r, heap := hp } ρ stk ctl := by
   cases h with
   | internal hok hra hcs hra' hb hh hr => exact .internal hok hra hcs hra' hb hh hr
-  | env hok hra hni hsv hsp hout hw hfr hbo hp => exact .env hok hra hni hsv hsp hout hw hfr hbo hp
+  | env hok hra hni hsv hsp hout hfr hbo hp => exact .env hok hra hni hsv hsp hout hfr hbo hp
 
 theorem not_mem_scratchRegs_of_allocatable {r : Reg64} (h : r ∈ allocatable) : r ∉ scratchRegs := by
   simp only [allocatable, List.mem_cons, List.not_mem_nil, or_false] at h
