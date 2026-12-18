@@ -25,8 +25,12 @@ Time in callbacks into the units is not the environment's: a callback
 that computes for ever in the units leaves its pending operation no
 further turn, so the premise holds and the divergence is the units'. A
 callback that never returns because it waits for ever in a deeper
-foreign operation fails the premise at that operation's depth, and is
-excused.
+foreign operation, that operation taking infinitely many turns,
+fails the premise at that operation's depth, and is excused.
+An unbounded nesting, in which each foreign operation calls back once
+and the callback starts a deeper foreign operation, takes finitely many
+turns at each depth: it satisfies the premise, and is the units'
+divergence.
 
 The premise is stated for any LTS, given a depth of each state (the
 number of frames: a pending operation is the frame at its depth) and

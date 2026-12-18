@@ -6196,12 +6196,15 @@ The C-level function specifications (#239; `C/CallSpec.lean`, and the
 environment-progress premise in `Sem/Progress.lean`): the invocation's
 extent (`invDepth`, `InCall`), the fields of `CallInTotal`,
 `KeepsInv.ret`, the premises of `CImplementsFrom` (`CallerStack`,
-`SymAddr` and its uniqueness clause, `CallAdmits`, the invariant after
-the call's operations), the turns and progress of `total`. Each is
+`SymAddr` and its uniqueness clause, `CallAdmits`, the precondition, the
+invariant after the call's operations; not `ContractOK`, which the
+`callIn` steps check anyway, so dropping it changes no execution), the
+turns and progress of `total`. Each is
 killed by a test of `VerifiedCC/C/SemTestsCallSpec.lean` that shows the
 bug: a rejection (a wrong result, a `_Noreturn` return, a stuck return,
 a return breaking an invariant, a trap, a process end, a diverging loop,
-an invariant the operations establish, another function at the address),
+an invariant the operations establish, another callable function at the
+address), a specification with a false precondition (`h_pre_false`),
 a positive fixture (`fn_symAddr`, `h_admits_any`), or, for the stack,
 the step inversion that needs it (`stepOut`). `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
@@ -6210,9 +6213,10 @@ target; where none does, `CallAdmits` holds either way
 `StartupEstablishes` are mutated with the proofs that the semantics
 keeps the baseline invariant (#496), which are their tests; the return
 of a nested callback (`CallInTotal.ret`'s `invDepth` premise) with the
-callback fixtures stacked on it. All 16 were run together
-(`scripts/mutation_check.py -j 4`, without the artifact cache), each
-killed by the named test.
+callback fixtures stacked on it. The 17 identifiers of the table were
+run together (`python3 scripts/mutation_check.py -j 4` followed by the
+17 identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the
+named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6231,4 +6235,5 @@ killed by the named test.
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-admits-none` | C/CallSpec | CallAdmits: no call whose arguments decode for a covered target is admitted, so CImplements says nothing of them | C/SemTestsCallSpec `h_admits_any` | not measured |
 | `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
+| `cs-cimpl-pre-drop` | C/CallSpec | CImplementsFrom: the precondition is not assumed | C/SemTestsCallSpec `h_pre_false` | not measured |
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
