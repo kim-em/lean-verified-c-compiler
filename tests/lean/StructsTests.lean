@@ -730,8 +730,7 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; const void *s = &p; __builtin_memcpy(&saved, s, 1); return 0; }" ==
   some ["slice.expr"]
 -- A whole copy between pointer objects of one type stays in.
-#guard ids? "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }" ==
-  some []
+#guard accepted "int f(void) { int a = 0; int *src = &a; int *dst; __builtin_memcpy(&dst, &src, sizeof src); return *dst; }"
 -- The other operand paths the entry names as admitted: a `void *` read
 -- from an object, and character and `void` pointers returned by calls.
 #guard accepted "int f(void) { unsigned char saved; int local = 0; int *p = &local; void *v = &p; __builtin_memcpy(&saved, v, 1); return saved; }"
