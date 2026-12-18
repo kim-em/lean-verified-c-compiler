@@ -143,7 +143,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   rule accepts for simplicity;
   Lifting the POSIX part needs the POSIX contracts (#371); the GNU
   `_np` names stay refused unless a later ruling admits them;
-* a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__ctype_b_loc`, `__ctype_tolower_loc`, `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted where the call resolves to the external libc function), which C17 defines for the macro forms;
+* a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__h_errno_location`, `__res_state`, `inet_ntoa`, `dlinfo` and `dl_iterate_phdr` (through an output or callback argument), and `__ctype_b_loc`, `__ctype_tolower_loc` and `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted where the call resolves to the external libc function), which C17 defines for the macro forms;
 * a reference to `__libc_single_threaded` (CONCURRENCY.md, 2.2: the pinned `pthread_create` clears it before allocating the stack, a write no contract models), a GNU extension C17 does not define;
 * a reference to `strerror` (which C17 defines), `strerror_l`, `strsignal` or `dlerror` (CONCURRENCY.md, 2.3: the pinned glibc can return a buffer it frees when the calling thread ends; a foreign-supplied pointer to one, or into such a buffer, is `envBad`, `docs/TRUST.md`);
 * every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
