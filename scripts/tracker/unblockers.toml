@@ -381,7 +381,7 @@ milestone = ""
 prs = []
 issues = [565]
 frontend_issues = [229]
-note = "since lean-c-frontend 92db4912 (#283) they elaborate, and where they survive elaboration (not as the operand of an ordinary sizeof) and its walk reaches them the intake refuses a label's address (slice.label-address: the node, an object whose initialiser takes one, and a label address in a flattened initialiser) and a computed goto (slice.computed-goto) until lvcc's semantics has them (#565); the frontend's unsupported.label-address still refuses a label in a statement expression and other operations on one in a static initialiser, and unsupported.computed-goto a computed goto in a function with a variably modified declaration or type name"
+note = "since lean-c-frontend 92db4912 (#283) they elaborate where GNU extensions are enabled (not under -std=c17: parse.gnu-extension), and where they survive elaboration (not as the operand of an ordinary sizeof) and its walk reaches them the intake refuses a label's address (slice.label-address: the node, an object whose initialiser takes one, and a label address in a flattened initialiser) and a computed goto (slice.computed-goto) until lvcc's semantics has them (#565); the frontend's unsupported.label-address still refuses a label in a statement expression and other operations on one in a static initialiser, and unsupported.computed-goto a computed goto in a function with a variably modified declaration or type name"
 
 [[unblocker]]
 id = "flexible-init"
