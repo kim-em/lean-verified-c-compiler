@@ -235,6 +235,36 @@ prs = []
 issues = [54]
 
 [[unblocker]]
+id = "d72-ptr-bytes"
+title = "Decision-72 refusals: pointer bytes (slice.ptr-bytes)"
+order = 33
+plan = "the-source-semantics"
+milestone = ""
+prs = [457]
+issues = [440]
+note = "what the guard refuses: docs/C-SEMANTICS.md, slice.ptr-bytes; #440 tracks relational comparisons of separately decoded ambiguous pointers, the gap behind it (#457 is its tests and docs)"
+
+[[unblocker]]
+id = "d72-unions"
+title = "Decision-72 refusals: union members (slice.union-addr, slice.union-unseq)"
+order = 34
+plan = "the-source-semantics"
+milestone = ""
+prs = []
+issues = [455, 435]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.union-addr and slice.union-unseq; #435 is exemptions for member addresses, #455 member-aware access tracking through converted bases"
+
+[[unblocker]]
+id = "d72-sequencing"
+title = "Decision-72 refusals: calls and builtins against the accesses around them (slice.call-order, slice.builtin-rmw)"
+order = 35
+plan = "the-source-semantics"
+milestone = ""
+prs = []
+issues = [319]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
+
+[[unblocker]]
 id = "bounds"
 title = "Size, alignment and parameter bounds of the intake"
 order = 31
@@ -454,6 +484,26 @@ unblocker = "enums-abi"
 [[rule]]
 code = "slice.type"
 unblocker = "aggregates"
+
+[[rule]]
+code = "slice.ptr-bytes"
+unblocker = "d72-ptr-bytes"
+
+[[rule]]
+code = "slice.union-addr"
+unblocker = "d72-unions"
+
+[[rule]]
+code = "slice.union-unseq"
+unblocker = "d72-unions"
+
+[[rule]]
+code = "slice.builtin-rmw"
+unblocker = "d72-sequencing"
+
+[[rule]]
+code = "slice.call-order"
+unblocker = "d72-sequencing"
 
 [[rule]]
 code = "slice.pun"
