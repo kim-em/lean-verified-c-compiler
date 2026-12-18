@@ -1684,6 +1684,13 @@ theorem image_fast_sort : True := by
     for n in [``imageProblemsFast, ``boundaryProblemsWith, ``exportProblemsWith, ``dynamicProblemsWith] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
       expectEq (n, constCount ``labelMap v) (n, 0)
+    -- The interface's fit uses the map's addresses (#558's first review:
+    -- `declsFit` (e) resolves every label our pieces mention).
+    expectEq ([``addrOfMap, ``ifaceProblems].map c.contains) [true, true]
+    for n in [``ifaceProblems, ``declsFitWith] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit].map v.getUsedConstants.contains)
+        (n, [false, false, false])
     -- The fast sort is the merge sort, not the insertion sort.
     let some v := (← Lean.getConstInfo ``sortByFast).value? | Lean.throwError "no value"
     expectEq ([``List.mergeSort, ``Link.sortBy].map v.getUsedConstants.contains) [true, false]

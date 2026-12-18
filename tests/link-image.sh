@@ -1669,7 +1669,9 @@ done
 if readelf -S -W "$gc/np-er" | has -E '\] \.rela\.text +RELA '; then pass "--gc-sections (np-er): .rela.text kept"
 else fail "--gc-sections (np-er): no .rela.text"; fi
 # Two copies of one object, both discarded: a line for each; a discarded
-# unit's call of a foreign function needs no contract of the kept link.
+# unit's call of a foreign function needs no contract of the kept link,
+# and the label it mentions, which the link collects, needs no address
+# (Open.declsFit (e) is over the pieces the link placed; decision 50, C2c).
 for c in "twice|gc-static gc-static" "agg3|gc-static gc-static" "ucall|gc-ucall"; do
   IFS='|' read -r k lst <<< "$c"
   if "$cc" --check-image="$gc/$k" > "$gc/$k.out" 2>"$out/err" && listed "$gc/$k.out" "$gc/$k" "" $lst; then
