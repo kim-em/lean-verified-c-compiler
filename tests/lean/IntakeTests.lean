@@ -1561,6 +1561,16 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int *f(short n) { return (int *)n; }" == some []
 #guard ids? "struct S { int x; }; struct S *f(unsigned long n) { return (struct S *)n; }" == some []
 #guard ids? "int *p = (int *)16;" == some []
+#guard ids? "int *f(void) { _Bool b = 1; return (int *)b; }" == some []
+-- A pointer-to-integer conversion in a static initializer (C17 6.6p10,
+-- an extension GCC takes) is refused: the semantics' startup memory does
+-- not keep the exposure it makes (`Slice.checkStaticInit`).
+#guard ids? "static int x = 7; static unsigned long t = (unsigned long)&x; int f(void) { return t != 0; }" == some ["slice.init"]
+#guard ids? "int f(void) { static int x = 7; static unsigned long t = (unsigned long)&x; return t != 0; }" == some ["slice.init"]
+#guard ids? "int f(void) { static int x = 7; unsigned long t = (unsigned long)&x; return t != 0; }" == some []
+-- A conversion to a structure pointer of a conversion from an integer
+-- stays `checkBackCast`'s refusal (`directBase` is not widened).
+#guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
 -- out, both ways.
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
@@ -1585,6 +1595,20 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
 #guard ids? "int f(unsigned long n) { return *(int *)n + ((unsigned char *)n)[1] + *((int *)n + 1); }" == some []
+-- Where the conditional's arms are classified differently and a
+-- qualifier conversion is above them, the refusal is `slice.expr`'s
+-- (`mixedConv`, checked first).
+#guard ids? "struct S { int a; } s; int f(int k, unsigned long n) { return ((const struct S *)(k ? &s : (struct S *)n))->a; }" == some ["slice.expr", "slice.expr"]
+-- An element access through the conversion to a declared member of
+-- another union member's structure, against an unsequenced store to an
+-- overlapping member reached through another structure pointer, is
+-- admitted, as the same access through a pointer held in a variable is:
+-- the recorded gap of a member reached through a converted pointer
+-- (#455; docs/C-SEMANTICS.md, *A byte member reached through a pointer*,
+-- *Union members of the same size at the same offset*).
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->c; return (*(unsigned char *)n = 1) + (q->i = 2); }" == some []
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned char *r = &p->c; return (*r = 1) + (q->i = 2); }" == some []
+#guard ids? "struct A { long x; }; struct B { long long y; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->x; return (*(long *)n = 1) + (q->y = 2); }" == some []
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.pun", "slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
 #guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
@@ -1678,12 +1702,31 @@ theorem identity_cast_rejected :
   decide +kernel
 
 /-- An integer-to-pointer conversion is a type-changing conversion for
-`slice.pun` (`tcIn`) and a direct base of an element access (`directBase`):
-`((struct s *)n)->a` is refused, `*(int *)n` is not (#440 PR 3b). -/
+`slice.pun` (`tcIn`) and a base of an element access it admits
+(`punBase`), but not one of `checkBackCast`'s recognised forms
+(`directBase`): `((struct s *)n)->a` and `(struct s *)(int *)n` are
+refused, `*(int *)n` is not (#440 PR 3b). -/
 theorem intToPtr_pun :
-    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), directBase (ex (.conv .intToPointer i0 false false) ipQ)) =
-      (true, true) := by
+    (tcIn (ex (.conv .intToPointer i0 false false) ipQ), punBase (ex (.conv .intToPointer i0 false false) ipQ),
+      directBase (ex (.conv .intToPointer i0 false false) ipQ)) = (true, true, false) := by
   decide
+
+private def longQ : QualType := .mk (.int .long) {} none
+
+/-- A pointer-to-integer conversion in a static initializer is refused
+(`slice.init`): startup memory does not keep its exposure. An
+integer-to-pointer one is admitted (#440 PR 3b). -/
+private def ptrToIntE : Expr :=
+  ex (.conv .pointerToInt (ex (.conv .nullToPointer i0 false false) ipQ) false false) longQ
+private def intToPtrE : Expr := ex (.conv .intToPointer i0 false false) ipQ
+
+theorem static_ptrToInt_rejected :
+    (idsOf (check (unitG #[{ mkGlob "t" longQ .definition
+        (some { typed := .scalar ptrToIntE, flat := #[.zeros 8] }) with align := 8 }] #[])),
+      idsOf (check (unitG #[{ mkGlob "t" ipQ .definition
+        (some { typed := .scalar intToPtrE, flat := #[.zeros 8] }) with align := 8 }] #[]))) =
+      (["slice.init"], []) := by
+  decide +kernel
 
 theorem common_rejected :
     (idsOf (check (unitG #[{ mkGlob "g" intQ with align := 4, common := true }] #[])),

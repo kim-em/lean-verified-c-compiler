@@ -4266,7 +4266,7 @@ undefined only two unsequenced accesses to the same scalar object, one
 a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
 `g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
 (a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
-undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455), and
+undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455), and
 `(g.c = 1) + g.c`, the same byte through the same member, stay undefined
 (`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
 `same_member_byte_ub`). This is a model choice where
@@ -4296,7 +4296,7 @@ may be made before that to `g.i`, so the byte they share ends up 0,
 (*Deferred stores and early reads*). A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
-see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455.
+see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -12171,7 +12171,7 @@ implementation-defined).*
 **Lifted by #440 PR 3b.** `slice.conv` refused the conversions between
 a pointer and an integer type the frontend tags `pointerToInt` and
 `intToPointer` (a null pointer constant, `nullToPointer`, 6.3.2.3p3, and
-a conversion to `_Bool`, `toBool`, 6.3.2.1p1, were already admitted). Since #440 PR 3b the intake admits a
+a conversion to `_Bool`, `toBool`, 6.3.1.2p1, were already admitted). Since #440 PR 3b the intake admits a
 pointer-to-integer conversion from a pointer to an object type of the
 slice (`void *` included) to an integer type of the slice other than
 `_Bool` (a conversion to `_Bool` is `toBool`'s), and an
@@ -12198,16 +12198,29 @@ or none (`Conv.intToPtr`, `Mem.IntToPtr`;
 6.3.2.3p5, restriction 3). The comparisons of such pointers are defined
 as for reconstructed ones since #440 PR 2, and their subtraction stays
 refused by `slice.expr`. A static initializer from an integer constant
-(`int *p = (int *)16;`, 6.6p9) is admitted too. The
+(`int *p = (int *)16;`, 6.6p9) is admitted too; a pointer-to-integer
+conversion in a static initializer (`unsigned long t = (unsigned
+long)&x;`, an extension 6.6p10 allows and GCC takes) is refused
+(`slice.init`, `Slice.checkStaticInit`): the semantics checks the
+initializer's evaluation (`InitExprsOK`) but starts from memory that
+does not keep the exposure it makes (`InitMem.exposedShared`), so a
+later integer-to-pointer conversion of the address could give a pointer
+without provenance where TS 6010 gives one. The
 integer-to-pointer conversion itself checks no alignment (6.3.2.3p5 has
-no alignment condition, unlike p7's); a later operation checks its own:
-an access, and a conversion to a pointer type the result is misaligned
-for (`(unsigned *)(int *)n` with `n` 17 is undefined at the outer
-conversion, `Conv.ptrToPtr`, as 6.3.2.3p7 has it). A member access
+no alignment condition, unlike p7's); a later operation with an
+alignment premise checks its own: an access, and a pointer conversion
+`Conv.ptrToPtr` checks at the value (`(unsigned *)(int *)n` with `n` 17
+is undefined at the outer conversion, as 6.3.2.3p7 has it), except one
+from `void *` or one adding qualifiers, which checks none
+(`(int *)(void *)17` is defined here, more defined than C17, `c17-4`). A member access
 through an inline integer-to-pointer conversion (`((struct S *)n)->a`,
 also through an arm of a conditional, `(k ? p : (struct S *)n)->a`) is
 refused by `slice.pun`, as one through a type-changing pointer
-conversion is (`Slice.tcIn`): the semantics classifies it as a possible
+conversion is (`Slice.tcIn`; where a qualifier conversion is above a
+conditional whose arms the semantics classifies differently,
+`((const struct S *)(k ? &s : (struct S *)n))->a`, the refusal is
+`slice.expr`'s, `Slice.mixedConv` being checked first; coordinator
+ruling, ledger ack 134): the semantics classifies it as a possible
 representation access (`C.ptrCast`), so a one-byte member access through
 it would conflict with an unsequenced store to overlapping bytes of a
 distinct object, such as a member of another structure of a union
@@ -12216,7 +12229,25 @@ reached through another pointer (`(((struct A *)n)->c = 1) + (q->i =
 `n` the integer of `p`), which 6.5p2 does not make undefined. An element
 access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
 classified as one through a pointer held in a variable is
-(`C.elemRepr`), and admitted (tests/lean/IntakeTests.lean, the #440 PR
+(`C.elemRepr`), and admitted (`Slice.punBase`; `Slice.checkBackCast`'s
+forms are unchanged, so `(struct S *)(int *)n` stays refused). It
+reaches, as that one does, the recorded gap of a member reached through
+a converted pointer (#455; *Known imprecisions*, *A byte member reached
+through a pointer* and *Union members of the same size at the same
+offset*): with `n` the integer of `&p->c`, `(*(unsigned char *)n = 1) +
+(q->i = 2)` is undefined here and defined in C17, as is `(*r = 1) +
+(q->i = 2)` with `r` holding `&p->c`, and so are the same-size `(*(long
+*)n = 1) + (q->y = 2)` for `long` and `long long` members. Through a
+round trip it also reaches the recorded byte-value gaps of `c17-143`
+(`__builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1)`),
+`c17-144` (`((unsigned char *)(unsigned long)&p)[0]` after the pointee
+dies) and `c17-147` (`*(unsigned *)(unsigned long)&x` of an
+uninitialised `x`), as the spellings through a pointer variable do. A
+GNU range designator (`int *v[2] = { [0 ... 1] = (int *)((unsigned
+long)a + sizeof a) };`) evaluates its value once per element here,
+where GCC evaluates it once, so each element's conversion resolves an
+ambiguity on its own: more defined than one evaluation (an element can
+commit to an object the other did not). Tests (tests/lean/IntakeTests.lean, the #440 PR
 3b guards). Tests:
 tests/intake/accept/ptr-int.c; `conv_ptr_int_edges` and the source
 guards in tests/lean/IntakeTests.lean; `voidptr_outside` in
@@ -13165,7 +13196,7 @@ refusal.
   rare. It now refuses the units' forms (`slice.union-addr`, *The decision-72 refusals*); the
   environment's remain open (*Not yet kept out*, the first entry). The fix needs
   pointer values to carry the declared object they designate, which the
-  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **A member array indexed out of its bounds.** `lvRepr` does not flag
   an element of a member array, whatever the index, and the semantics
   checks pointer arithmetic against the whole object, not the member
@@ -13230,7 +13261,7 @@ refusal.
   already undefined before byte accesses through a member were told
   apart, so this narrows a pre-existing imprecision. Telling them apart
   needs the pointer value to carry the designated object (as for *A
-  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **Overlapping members of a union.** Distinct declared members are
   distinct objects (6.5p2), so unsequenced accesses to two overlapping
   scalar members of a union do not conflict (except members of the same
@@ -13263,7 +13294,7 @@ refusal.
   and 6.5p2 does not clearly make such an expression undefined; the
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
-  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields

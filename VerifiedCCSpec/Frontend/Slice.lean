@@ -461,11 +461,14 @@ def ptrToPtrConv (src dst : QualType) : Bool :=
 an object type of the slice (`void *` included; the slice has no
 function pointers) to an integer type of the slice other than `_Bool`
 (a conversion to `_Bool` compares with 0, `toBoolConv`). Its value is
-the address; a pointer with block provenance (or ambiguous provenance)
-exposes that block (TS 6010; `C.Conv.ptrToInt`, `C.Mem.PtrToInt`), and a
-bare address, of empty provenance (`(long)(int *)0`), converts with
-memory unchanged. A result the type cannot represent is undefined
-(6.3.2.3p6, `C.RedUB.ptrToIntRange`). Admitted since #440 PR 3b. -/
+the address of a live pointer (`C.Mem.LivePtr`, after `C.Mem.norm`); one
+with block provenance (or ambiguous provenance) exposes that block (TS
+6010; `C.Conv.ptrToInt`, `C.Mem.PtrToInt`), and a bare address, of empty
+provenance (`(long)(int *)0`), converts with memory unchanged. A pointer
+to a dead object (6.2.4p2) and a result the type cannot represent
+(6.3.2.3p6, `C.RedUB.ptrToIntRange`) are undefined: there is no rule.
+Admitted since #440 PR 3b, outside a static initializer
+(`checkStaticInit`). -/
 def ptrToIntConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.ptr _), some (.int k) => k != .bool
@@ -478,8 +481,10 @@ function pointers). Its value has the provenance TS 6010's PNVI-ae-udi
 gives the integer's 64-bit pattern: a live, exposed object whose range,
 one past the end included, covers that address, possibly ambiguous
 between two, or none (`C.Conv.intToPtr`, `C.Mem.IntToPtr`). The
-conversion checks no alignment; a later conversion or access checks its
-own. Admitted since #440 PR 3b. -/
+conversion checks no alignment; a later access, or a pointer conversion
+with an alignment premise (`C.Conv.ptrToPtr` other than from `void *`
+or adding qualifiers, docs/C-SEMANTICS.md `c17-4`), checks its own.
+Admitted since #440 PR 3b. -/
 def intToPtrConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.int _), some (.ptr _) => true
@@ -1082,9 +1087,8 @@ termination_by structural _ _ e => e
 end
 
 /-- Whether the pointer `q` is a pointer value read from an object (an
-lvalue conversion: a variable, a member, an element, `*pp`), returned
-by a call or converted from an integer (`(int *)n`, since #440 PR 3b),
-possibly through a chain of pointer conversions and identity
+lvalue conversion: a variable, a member, an element, `*pp`) or returned
+by a call, possibly through a chain of pointer conversions and identity
 casts applied to it directly. `C.elemRepr` flags such a pointer whatever
 the conversions; `C.ptrCast` still judges its conversion chain. -/
 def directBase : Expr → Bool
@@ -1092,8 +1096,20 @@ def directBase : Expr → Bool
   | .mk (.conv .cast x _ _) .. => directBase x
   | .mk (.conv .lvalue _ _ _) .. => true
   | .mk (.call ..) .. => true
-  | .mk (.conv .intToPointer _ _ _) .. => true
   | _ => false
+termination_by structural q => q
+
+/-- `directBase`, or a conversion from an integer (`(int *)n`, since #440
+PR 3b), through a chain of pointer conversions and identity casts applied
+to it directly: the bases of an element access `slice.pun` admits
+(`goodPun`). `C.elemRepr` flags an access through a conversion from an
+integer as it does one through a pointer read from an object. Not used
+by `checkBackCast`, whose recognised forms stay `directBase`'s. -/
+def punBase : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => punBase x
+  | .mk (.conv .cast x _ _) .. => punBase x
+  | .mk (.conv .intToPointer _ _ _) .. => true
+  | q => directBase q
 termination_by structural q => q
 
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
@@ -1139,14 +1155,14 @@ termination_by structural e => e
 (`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
 member of `*q`) through a chain of conversions applied directly to a
 pointer read from an object, returned by a call or converted from an
-integer (`directBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
+integer (`punBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
 `*((int *)v + 1)`, `*(int *)n`), which the semantics classifies as it
 does `*p`, whatever the conversion. A member access through such a
 chain is refused (`((struct s *)n)->a`). -/
 def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
-  | _, .mk (.ptrAdd q _ _ _) .. => directBase q
-  | _, q => directBase q
+  | _, .mk (.ptrAdd q _ _ _) .. => punBase q
+  | _, q => punBase q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -1173,7 +1189,11 @@ Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
 access through `q` when `q` goes through a type-changing pointer
 conversion (`tcIn`: not a round trip), unless it has a recognised form
 (`goodPun`): `*q` or `q[i]` with `q` a chain of conversions applied
-directly to a pointer read from an object or returned by a call.
+directly to a pointer read from an object, returned by a call or (since
+#440 PR 3b) converted from an integer (`*(int *)n`); never a member
+access through such a chain. `mixedConv` is checked first, so where it
+applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
+refusal is `slice.expr`'s, not this one's.
 Everything else is refused, conservatively: a type-punned access written
 inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
@@ -2126,14 +2146,26 @@ mutual
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int a;
-int *p = (int *)&a;`, an identity cast, is the address of `a`). An array initialised from a string
+int *p = (int *)&a;`, an identity cast, is the address of `a`). A
+pointer-to-integer conversion is refused in a static initializer
+(`slice.init`; GCC accepts `unsigned long t = (unsigned long)&x;`, which
+C17 6.6p10 leaves to the implementation): the semantics checks the
+initializer's evaluation for undefined behaviour (`C.InitExprsOK`) but
+starts from memory that does not keep the exposure the conversion makes
+(`C.InitMem.exposedShared`), so a later integer-to-pointer conversion of
+the address could give a pointer without provenance. An
+integer-to-pointer one is admitted (`int *p = (int *)16;`). An array initialised from a string
 literal (`StaticInit.string`) is accepted here (for the object and its
 flattened data see `checkGlobal`); for a literal used as a pointer
 value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
-  | .scalar e, fl => checkExpr e (floats := fl)
+  | .scalar e, fl => checkExpr e (floats := fl) ++
+    (if Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
+      reject "slice.init" e.loc
+        "a pointer-to-integer conversion in a static initializer is outside the slice: the semantics' startup memory does not keep the exposure it makes (see Slice.checkStaticInit)"
+    else ok)
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl
   | .zero, _ => ok

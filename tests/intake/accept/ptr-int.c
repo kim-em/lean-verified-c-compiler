@@ -4,11 +4,13 @@
    pointer's object (C17 6.3.2.3p6; TS 6010), and an integer-to-pointer
    conversion of an address inside an exposed, live object gives a
    pointer to it (6.3.2.3p5, implementation-defined; TS 6010's
-   PNVI-ae-udi, which the model takes: here each address has that object
-   as its only candidate). */
+   PNVI-ae-udi, which the model takes: each interior address here has
+   that object as its only candidate). The array has internal linkage,
+   so it is not exposed at startup: the first conversion to an integer
+   exposes it. */
 int putchar(int c);
 
-int a[4] = {1, 2, 3, 4};
+static int a[4] = {1, 2, 3, 4};
 /* A static initializer from an integer constant (6.6p9). */
 int *fixed = (int *)16;
 
@@ -48,6 +50,8 @@ int main(void) {
   if ((int *)z != (int *)0) return 10;
   int *e = (int *)((unsigned long)a + 4 * sizeof(int));
   if (e != a + 4) return 11;
+  /* An in-bounds step back through it reaches a[3]. */
+  if (*(e - 1) != 4) return 12;
   putchar('e');
   putchar('\n');
   return 0;

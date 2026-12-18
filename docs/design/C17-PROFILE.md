@@ -1316,9 +1316,11 @@ at any depth, and copies to or from pointer-bearing objects, are
 admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 *Lifted by #440 PR 3*);
 #440 PR 3b lifts the `slice.conv` refusals of conversions between
-object pointers and integer types, both ways, `(int *)n` included
-(docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun` and the other
-`slice.conv` refusals stay).
+object pointers and integer types, both ways, `(int *)n` included,
+except a pointer-to-integer conversion in a static initializer
+(`slice.init`) (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
+which now also refuses a member access through an inline conversion from
+an integer, and the other `slice.conv` refusals stay).
 
 - planned (milestone 10, #149): the profile's other stated restrictions
   (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object
