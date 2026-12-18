@@ -373,11 +373,12 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   primary file (`Pinned.Record.main`) enters as a user file with no
   search lookup, so it is seeded as a user occurrence and that role
   propagates through the identity mapping (a primary file also
-  included through a system entry has conflicting roles). The record
-  stores only the primary file's read, not its canonical identity, so a
-  definition whose role depends on that identity (a primary file that
-  is a symbolic link to a file also found through a system root) is
-  kept. So is a
+  included through a system entry has conflicting roles). A pinned run
+  records the primary file's canonical identity too (it asks for it,
+  `realKey`), so a primary file that is a symbolic link to a file also
+  found through a system root shares that file's identity, which is
+  vetoed and its definitions kept; equal bytes stand in only for a
+  record that lacks either identity. Kept too is a
   file whose role the record cannot recover: a quoted include found
   beside its includer inherits the includer's role, which the recorded
   query (directory and found path) does not keep, so a file reached
@@ -402,8 +403,10 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   `sys/h.h` is user when only `<./h.h>` was found, though `sys/./h.h`
   resolves to `sys/h.h`. The classification is then a function of the
   frozen literal and that manifest, so it replays exactly. Its
-  limitation is `#line`: a user file can give a definition a system
-  header's presumed name, and it is then classified as system: pruned if
+  limitation is `#line`: a user file can give a definition a presumed
+  name spelled exactly as a recorded system lookup path (`#line 10
+  "sys/h.h"` where a system lookup found `sys/h.h`), and it is then
+  classified as system: pruned if
   eligible for `Slice.prune` and unreachable from a kept definition,
   that is, removed from the proved unit and from the emitted object (an
   unused `static` helper, say, which the reference scan finds no use of

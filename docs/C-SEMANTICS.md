@@ -662,7 +662,7 @@ their clauses:
 | left shift of a signed type (after promotion), by `0 ≤ E2 < N`: the two's-complement reading of `E1 × 2^E2` modulo `2^N`, GCC's, also for a negative `E1` or a result not representable (more defined than C17, *Integers*), at run time: where the frontend evaluates such a shift (a negative `E1`, or `E1 × 2^E2` not representable) in a constant expression and reports `const.overflow`, the driver's source path refuses the file (#450; `1 << 30` and an unevaluated `sizeof(1 << 31)` are accepted); of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
 | right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
 | signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
-| division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in the signed common type after the usual arithmetic conversions, C17 6.3.1.8, `int` for `short` operands: the quotient is not representable in it, 6.5.5p6): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver's source path (`Driver/FoldedRem.lean`, *Known restrictions*; a frozen AST no longer shows it) |
+| division and remainder by zero, and a quotient not representable in the common type after the usual arithmetic conversions (6.3.1.8, 6.5.5p6): on this target `INT_MIN / -1`, `LONG_MIN / -1L` and their remainders (`INT_MIN / -1L` is `long` division, defined; `(short)SHRT_MIN / (short)-1` is `int` division, 32768): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver's source path (`Driver/FoldedRem.lean`, *Known restrictions*; a frozen AST no longer shows it) |
 | `sizeof` of an integer type: its size, of type `size_t` (`unsigned long`) | 6.5.3.4p2, p5 | the frontend folds it to a constant |
 | pointer arithmetic with an index of any integer type, scaled by the element size; undefined outside the array object | 6.5.6p8 | `Mem.PtrAdd` |
 | compound assignment: the operation in the common type, converted back | 6.5.16.2p3 | `compoundAssign` (`convInt` twice) |
@@ -8674,11 +8674,12 @@ A member's recorded alignment (`Member.align`) is not compared
 effective alignment), and the driver's source path refuses them on
 members, scanning the retained syntax tree after elaboration and the
 intake's decision (*Structures and unions*). So in the units
-of the source path the field holds only GNU layout data (a frozen AST's
-can hold a specifier's effective alignment, `_Alignas(8) int x`'s 8,
-which the slice's natural-alignment checks still judge wherever they
-apply): what `packed` or
-`aligned` makes of the type's alignment, or an atomic type's recorded
+of the source path the field holds the effective alignment the target
+layout gives, never a written specifier (a frozen AST's can hold a
+specifier's effective alignment, `_Alignas(8) int x`'s 8, which the
+slice's natural-alignment checks still judge wherever they apply): the
+type's own (`struct S { int x; }` records 4), what `packed` or
+`aligned` makes of it, or an atomic type's recorded
 alignment, which the frontend can give differently for one type
 (https://github.com/kim-em/lean-c-frontend/issues/162). The
 layout is compared through the offsets, the bit-field data and the

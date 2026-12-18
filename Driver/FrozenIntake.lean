@@ -178,12 +178,16 @@ or not, is user. -/
 def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.run do
   let rs := roles m r
   let paths := rs.toArray.map (·.1)
-  -- The files of the directory `d` (with its final `/`) the record names:
-  -- the includers a beside-includer hit can have (itself included when
-  -- its lookup path is in `d`, for a header that includes itself inside
-  -- its include guard; a hit `"sub/b.h"` from `sys/` is not in `sys/`).
-  let siblings (d : String) : Array String :=
-    paths.filter fun p => InternalCpp.dirOf p == d
+  -- The files of the directory `d` (with its final `/`) the record names
+  -- are the includers a beside-includer hit can have (itself included
+  -- when its lookup path is in `d`, for a header that includes itself
+  -- inside its include guard; a hit `"sub/b.h"` from `sys/` is not in
+  -- `sys/`). The fixed points ask only whether some file of `d` is in a
+  -- set, so they compare directories (`dirsOf`), each pass linear in the
+  -- record, not files of `d` one by one.
+  let dirsOf (ps : Array String) : Std.HashSet String :=
+    ps.foldl (fun s p => s.insert (InternalCpp.dirOf p)) {}
+  let pathDirs := dirsOf paths
   let ids := identities r
   let idOf (p : String) : String := ids.getD p p
   let rd := reads r
@@ -192,7 +196,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
   -- The paths that may have been included as user ones, a least fixed
   -- point: a path not `allowed`, one with no role, a user role or a user
   -- entry, or found beside an includer that may be user (a file of its
-  -- directory, `siblings`) or that the record does not show (none). The
+  -- directory) or that the record does not show (none). The
   -- system paths are the rest that a chain of beside hits reaches from a
   -- system entry: every inclusion of one comes through a system entry, or
   -- from an includer beside it that is itself one (the record names each
@@ -207,12 +211,14 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
       let ps := rs.getD p #[]
       !allowed.contains p || ps.isEmpty || ps.any fun
         | .entry b => !b
-        | .beside d => (siblings d).isEmpty
+        | .beside d => !pathDirs.contains d
         | .user => true
     for _ in [0:paths.size + 1] do
+      let u := user
+      let userDirs := dirsOf (paths.filter u.contains)
       let next := paths.filter fun p =>
-        !user.contains p && (rs.getD p #[]).any fun
-          | .beside d => (siblings d).any user.contains
+        !u.contains p && (rs.getD p #[]).any fun
+          | .beside d => userDirs.contains d
           | _ => false
       if next.isEmpty then break
       user := next.foldl (·.insert ·) user
@@ -221,9 +227,10 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
       (rs.getD p #[]).any (· == .entry true)
     for _ in [0:paths.size + 1] do
       let r := reached
+      let reachedDirs := dirsOf (cand.filter r.contains)
       let next := cand.filter fun p =>
         !r.contains p && (rs.getD p #[]).any fun
-          | .beside d => (siblings d).any r.contains
+          | .beside d => reachedDirs.contains d
           | _ => false
       if next.isEmpty then break
       reached := next.foldl (·.insert ·) reached

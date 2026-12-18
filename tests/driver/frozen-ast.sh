@@ -99,6 +99,16 @@ else fail "check: --ast unit: the fixture's unit is not another document than it
   && case $(member a.o.vcc.json config.unitTag.namespace) in pkg@*) true ;; *) false ;; esac \
   && pass "record: a frozen-ast record, intake inputs pinned-record, tag from namespace, root and path" \
   || fail "record: members ($(member a.o.vcc.json config.unitTag))"
+# The writer's member order (docs/LVCC-COMPILE.md: a source record's, with
+# frozen in place of source) and its final newline, from the raw bytes.
+py '
+import json
+b = open("a.o.vcc.json","rb").read()
+assert b.endswith(b"}\n") and not b.endswith(b"\n\n"), "final newline"
+keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","frozen"]
+assert list(json.loads(b)) == keys, list(json.loads(b))' > fo.log 2>&1 \
+  && pass "record: a frozen record's members in the documented order, ending in one newline" \
+  || fail "record: frozen member order or newline: $(tail -1 fo.log)"
 # The aliased system include's unused helpers are pruned from the unit,
 # which the AST keeps.
 [ "$(fns a.o.vcc.json ast)" = "ghelp helper spare unused_ld f" ] && [ "$(fns a.o.vcc.json unit)" = "helper f" ] \
@@ -280,6 +290,15 @@ frozen a fa pkg r1.o > r1.log 2>&1 && fail "refuse: no PIE level accepted" \
   || { has "PIE level must be given" < r1.log && pass "refuse: a compile without a PIE level" || fail "refuse: no PIE: $(tail -1 r1.log)"; }
 frozen a fa pkg r2.o -fPIE -fvisibility=hidden > r2.log 2>&1 && fail "refuse: -fvisibility=hidden accepted" \
   || { has "not an option" < r2.log && pass "refuse: -fvisibility=hidden" || fail "refuse: visibility: $(tail -1 r2.log)"; }
+# ... also when a later -fvisibility=default would be the last one: any
+# other visibility is refused, not overridden (IMAGE-CHECK.md section 5),
+# and existing outputs are kept.
+cp a.o r2b.o && cp a.o.vcc.json r2b.o.vcc.json
+frozen a fa pkg r2b.o -fPIE -fvisibility=hidden -fvisibility=default > r2b.log 2>&1 \
+  && fail "refuse: -fvisibility=hidden -fvisibility=default accepted" \
+  || { has "'-fvisibility=hidden' is not an option" < r2b.log && cmp -s r2b.o a.o && cmp -s r2b.o.vcc.json a.o.vcc.json \
+       && pass "refuse: -fvisibility=hidden before -fvisibility=default, both outputs kept" \
+       || fail "refuse: visibility hidden then default: $(tail -1 r2b.log)"; }
 # No PIC setting: -fpic and -fPIC are refused, after a valid -fPIE too.
 for p in -fpic -fPIC; do
   rm -f rp.o rp.o.vcc.json
@@ -336,14 +355,22 @@ cp a/m.json mf.json; ln -f mf.json mf.link; rm -f mf.rec
   || { has "names one of the inputs" < r15.log && cmp -s mf.json a/m.json && [ ! -e mf.rec ] \
        && pass "refuse: an output that is a hard link of the manifest, which is kept, no record written" \
        || fail "refuse: manifest alias: $(tail -1 r15.log)"; }
-# A fresh compile (both destinations absent) needs no `stat`: with a
-# `stat` that fails every call it writes both outputs, which replay.
-mkdir -p fk-stat0f; printf '%s\n' '#!/bin/sh' 'exit 1' > fk-stat0f/stat; chmod +x fk-stat0f/stat
+# A fresh compile (both destinations absent) needs no `stat`: with a PATH
+# that has every other command of this one (a directory of links, the
+# first of each name on PATH) and no `stat`, it writes both outputs,
+# which replay.
+mkdir -p fk-stat0f
+( IFS=:; for d in $PATH; do [ -d "$d" ] || continue
+    for t in "$d"/*; do n=${t##*/}
+      [ "$n" = stat ] || [ -e "fk-stat0f/$n" ] || [ -L "fk-stat0f/$n" ] || [ ! -x "$t" ] || [ -d "$t" ] || ln -s "$t" "fk-stat0f/$n"
+    done
+  done )
 rm -f fr.o fr.o.vcc.json
-PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+[ ! -e fk-stat0f/stat ] && [ -e fk-stat0f/gcc ] \
+  && PATH="$PWD/fk-stat0f" "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o fr.o -fvcc-ast-record=fr.o.vcc.json -fPIE > r14f.log 2>&1 && [ -s fr.o ] && [ -s fr.o.vcc.json ] \
   && "$cc" --check-ast-record=fr.o.vcc.json fr.o > k14f.log 2>&1 && has "matches" < k14f.log \
-  && pass "compile: a fresh compile, with a stat that always fails, writes both outputs, which replay" \
+  && pass "compile: a fresh compile, with no stat on PATH, writes both outputs, which replay" \
   || fail "compile: fresh without stat: $(cat r14f.log k14f.log 2>/dev/null | tail -1)"
 # Each input's own format version is checked at the compile: the AST,
 # the pinned record and the manifest, each at version 2 in an otherwise
@@ -443,13 +470,14 @@ cp s0.o p.o && cp s0.o.vcc.json p.o.vcc.json && [ -s p.o ] && [ -s p.o.vcc.json 
 # standard input's descriptor (and answers for every other path), the
 # same rebuild succeeds.
 mkdir -p fk-stat0
-printf '%s\n' '#!/bin/sh' 'case "$*" in */fd/0*|*/dev/stdin*) exit 1 ;; esac' 'exec "$REALSTAT" "$@"' > fk-stat0/stat; chmod +x fk-stat0/stat
+printf '%s\n' '#!/bin/sh' 'case "$*" in */fd/0*|*/dev/stdin*) touch "$STATMARK"; exit 1 ;; esac' 'exec "$REALSTAT" "$@"' > fk-stat0/stat; chmod +x fk-stat0/stat
+STATMARK=$PWD/stat0-ran; export STATMARK; rm -f "$STATMARK"
 cp s0.o p0.o && cp s0.o.vcc.json p0.o.vcc.json && [ -s p0.o ] && [ -s p0.o.vcc.json ] \
   && differ p0.o a.o && differ p0.o.vcc.json a.o.vcc.json \
   && cat fa.ast.json | PATH="$PWD/fk-stat0:$PATH" "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
-  -o p0.o -fvcc-ast-record=p0.o.vcc.json -fPIE > r9b.log 2>&1 && cmp -s p0.o a.o && cmp -s p0.o.vcc.json a.o.vcc.json \
+  -o p0.o -fvcc-ast-record=p0.o.vcc.json -fPIE > r9b.log 2>&1 && cmp -s p0.o a.o && cmp -s p0.o.vcc.json a.o.vcc.json && [ ! -e "$STATMARK" ] \
   && "$cc" --check-ast-record=p0.o.vcc.json p0.o >> r9b.log 2>&1 \
-  && pass "compile: a piped AST is not looked up by inode (stat failing for the descriptor), and the pair replays" || fail "compile: piped AST, stat shim: $(tail -1 r9b.log)"
+  && pass "compile: a piped AST is not looked up by inode (stat never asked about the descriptor), and the pair replays" || fail "compile: piped AST, stat shim: $(tail -1 r9b.log)"
 cp a.o.vcc.json old.rec; ln -f old.rec old.link
 "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o old.link -fvcc-ast-record=old.rec -fPIE > r7.log 2>&1 && fail "refuse: hard-linked outputs accepted" \
@@ -562,6 +590,14 @@ frozen a fa pkg fl.o -fPIE -fvisibility=default -ffunction-sections -fdata-secti
   && [ "$(member fl.o.vcc.json config.codegen.functionSections)" = False ] && [ "$(member fl.o.vcc.json config.codegen.dataSections)" = False ] \
   && pass "settings: -fvisibility=default, and -fno-function-sections, -fno-data-sections after the enabling flags" \
   || fail "settings: visibility and sections: $(tail -1 fl.log)"
+# Each disabling flag clears only its own field: with both enabled, one
+# disabled leaves the other set.
+for c in "-fno-function-sections False True" "-fno-data-sections True False"; do
+  set -- $c
+  frozen a fa pkg fl.o -fPIE -ffunction-sections -fdata-sections $1 > fl.log 2>&1 \
+    && [ "$(member fl.o.vcc.json config.codegen.functionSections)" = $2 ] && [ "$(member fl.o.vcc.json config.codegen.dataSections)" = $3 ] \
+    && pass "settings: $1 after both enabling flags clears only its own field" || fail "settings: $1 after both: $(tail -1 fl.log)"
+done
 # Each section flag alone, recorded in its own field.
 for c in "-ffunction-sections True False" "-fdata-sections False True"; do
   set -- $c
