@@ -21,6 +21,8 @@ it does not prove are left as goals, after the main one.
   labelled `l` at its test (`exec_loop`): it leaves the pass,
   `∀ m, I m → Exec … (.stmt (.while c body) …)`, and the invariant at
   entry, `I m`.
+* `c_exec using loop "for" (inv := I) (variant := μ)` cuts the first
+  `for` loop met (`exec_loopFor`) the same way.
 * In a pass (a goal whose postcondition has the loop's return edge),
   reaching the loop's test again closes the goal by that edge, leaving
   `I m'` and the variant's decrease.
@@ -113,6 +115,14 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
       return some (if lh == ``List.cons then ``exec_nullSeq else ``exec_nullSeqEnd)
     | ``VerifiedCC.C.Cont.endBlock => return some ``exec_nullEnd
     | ``VerifiedCC.C.Cont.loopWhile => return some ``exec_nullWhile
+    | ``VerifiedCC.C.Cont.loopFor =>
+      let (sh', sargs') ← headOf kargs[1]!
+      if sh' == ``Option.none then return some ``exec_nullFor
+      let (eh, eargs) ← headOf sargs'[1]!
+      if eh == ``LeanCFrontend.Ast.Expr.mk then
+        let (nh, _) ← headOf eargs[0]!
+        if nh == ``LeanCFrontend.Ast.ExprNode.assign then return some ``exec_nullForAssign_auto
+      return none
     | _ => return none
   | ``LeanCFrontend.Ast.Stmt.label => return some ``exec_label
   | ``LeanCFrontend.Ast.Stmt.block =>
@@ -130,6 +140,9 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
     return none
   | ``LeanCFrontend.Ast.Stmt.init => return some ``exec_init_auto
   | ``LeanCFrontend.Ast.Stmt.while => return some ``exec_while_auto
+  | ``LeanCFrontend.Ast.Stmt.for =>
+    let (ch, _) ← headOf args[0]!
+    return some (if ch == ``Option.none then ``exec_forNone else ``exec_for_auto)
   | ``LeanCFrontend.Ast.Stmt.ite => return some ``exec_ite_auto
   | ``LeanCFrontend.Ast.Stmt.ret => return some ``exec_ret_auto
   | _ => return none
@@ -144,12 +157,19 @@ def loopLabel? (s : Expr) : MetaM (Option String) := do
   unless bh == ``LeanCFrontend.Ast.Stmt.while do return none
   strLit? args[0]!
 
-/-- The state is a `while`'s test. -/
+/-- The state is a `while`'s or a `for`'s test. -/
 def isWhile (s : Expr) : MetaM Bool := do
   let (sh, sargs) ← headOf s
   unless sh == ``VerifiedCC.C.State.stmt do return false
   let (h, _) ← headOf sargs[0]!
-  return h == ``LeanCFrontend.Ast.Stmt.while
+  return h == ``LeanCFrontend.Ast.Stmt.while || h == ``LeanCFrontend.Ast.Stmt.for
+
+/-- The state is a `for`'s test. -/
+def isFor (s : Expr) : MetaM Bool := do
+  let (sh, sargs) ← headOf s
+  unless sh == ``VerifiedCC.C.State.stmt do return false
+  let (h, _) ← headOf sargs[0]!
+  return h == ``LeanCFrontend.Ast.Stmt.for
 
 /-- Run the goal forward. `stepped`: a rule has been applied to it.
 Returns the goals left: main ones first, then side conditions. -/
@@ -159,15 +179,27 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) :
   -- Back at a loop's test in a pass: the return edge.
   if stepped && (← isWhile s) then
     let saved ← saveState
+    let msgs := (← getThe Core.State).messages
+    let errs₀ := (msgs.toList.filter (·.severity == .error)).length
     try
-      let gs ← Tactic.run g (evalTactic (← `(tactic| refine .done (.inr ⟨_, rfl, ?_, ?_⟩))))
-      return ([], gs, names)
-    catch _ => saved.restore
+      let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover
+        (evalTactic (← `(tactic| refine .done (.inr ⟨_, rfl, ?_, ?_⟩))))))
+      let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
+      if errs == errs₀ then return ([], gs, names)
+      saved.restore
+      modifyThe Core.State fun s => { s with messages := msgs }
+    catch _ =>
+      saved.restore
+      modifyThe Core.State fun s => { s with messages := msgs }
   -- The loop given an invariant.
   if let some (lbl, inv, var) := cfg.loop then
     if (← loopLabel? s) == some lbl then
       let gs ← Tactic.run g (evalTactic (← `(tactic|
         refine exec_label (exec_loop (inv := $inv) (μ := $var) ?_ _ ?_))))
+      return (gs, [], names)
+    if lbl == "for" && (← isFor s) then
+      let gs ← Tactic.run g (evalTactic (← `(tactic|
+        refine exec_loopFor (inv := $inv) (μ := $var) ?_ _ ?_)))
       return (gs, [], names)
   let some rule ← ruleFor s | return ([g], [], names)
   let saved ← saveState

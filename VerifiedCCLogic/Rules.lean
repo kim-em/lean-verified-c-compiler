@@ -27,6 +27,8 @@ theorem notAsm_ret : NotAsm .ret := by intro _ _ _ _ _ h; cases h
 theorem notAsm_whileCond {c body} : NotAsm (.whileCond c body) := by intro _ _ _ _ _ h; cases h
 theorem notAsm_ite {t e} : NotAsm (.ite t e) := by intro _ _ _ _ _ h; cases h
 theorem notAsm_init {b off ty} : NotAsm (.init b off ty) := by intro _ _ _ _ _ h; cases h
+theorem notAsm_forCond {c st body i} : NotAsm (.forCond c st body i) := by intro _ _ _ _ _ h; cases h
+theorem notAsm_forStep {c st body i} : NotAsm (.forStep c st body i) := by intro _ _ _ _ _ h; cases h
 
 /-! ### Sequencing -/
 
@@ -142,6 +144,109 @@ theorem exec_loop {c : Ast.Expr} {body k a stk} (inv : Mem → Prop) (μ : Mem �
   · exact .inl hq
   · exact .inr ⟨⟨m', rfl, hm'⟩, hlt⟩
 
+/-- **A loop cut at a statement** (`exec_loop` at a `while`,
+`exec_loopFor` at a `for`): an invariant of the memory, preserved by each
+pass back to the statement while the variant `μ` decreases. -/
+theorem exec_loopStmt {s : Stmt} {k a stk} (inv : Mem → Prop) (μ : Mem → Nat)
+    (h : ∀ m, inv m → Exec L E log (fun st => Q st ∨ ∃ m', st = .stmt s k a stk m' ∧ inv m' ∧ μ m' < μ m)
+      (.stmt s k a stk m)) :
+    ∀ m, inv m → Exec L E log Q (.stmt s k a stk m) := by
+  intro m hm
+  refine Exec.cut (fun st => ∃ m, st = .stmt s k a stk m ∧ inv m)
+    (fun st => match st with | .stmt _ _ _ _ m => μ m | _ => 0) ?_ _ ⟨m, rfl, hm⟩
+  rintro _ ⟨m, rfl, hm⟩
+  refine (h m hm).mono ?_
+  rintro st (hq | ⟨m', rfl, hm', hlt⟩)
+  · exact .inl hq
+  · exact .inr ⟨⟨m', rfl, hm'⟩, hlt⟩
+
+/-! ### `for` loops
+
+A `for` with a first clause is, as the frontend gives it, a block whose
+statements before the `for` run that clause (`.expr (i = 0)` before
+`.for c step body i`); the `for` itself has the condition, the step and
+the body. -/
+
+theorem only_forS {c st body i k a stk m} :
+    Only L E log (.stmt (.for (some c) st body i) k a stk m) (.expr (.src c) (.forCond (some c) st body i) k a stk m) :=
+  ⟨.forS, by intro l s'' hs; cases hs <;> simp_all⟩
+
+theorem only_forV {x : Int} {fp c st body i k a stk m} :
+    Only L E log (.expr (.val (.int x) fp) (.forCond c st body i) k a stk m)
+      (if x ≠ 0 then .stmt body (.loopFor c st body i k) a stk m else .stmt .null k a stk m) := by
+  refine ⟨?_, ?_⟩
+  · have := Step.forV (L := L) (E := E) (log := log) (fp := fp) (cond := c) (step := st) (body := body) (i := i)
+      (k := k) (a := a) (stk := stk) (m := m) (v := .int x) (b := x != 0) rfl
+    by_cases hx : x = 0 <;> simp_all
+  · intro l s hs
+    cases hs
+    all_goals first | (exfalso; val_generic) | skip
+    rename_i b hb
+    simp [truth] at hb; subst hb
+    by_cases hx : x = 0 <;> simp_all
+
+theorem only_forStepV {v : Val} {fp c st body i k a stk m} :
+    Only L E log (.expr (.val v fp) (.forStep c st body i) k a stk m) (.stmt (.for c st body i) k a stk m) := by
+  refine ⟨.forStepV, ?_⟩
+  intro l s hs
+  cases hs
+  all_goals first | (exact ⟨rfl, rfl⟩) | (exfalso; val_generic)
+
+/-- **A `for` loop's test**, split on the condition's value. -/
+theorem exec_for {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m} {x : Int}
+    (hv : pureVal ⟨L, a⟩ m c = some x)
+    (ht : x ≠ 0 → Exec L E log Q (.stmt body (.loopFor (some c) st body i k) a stk m))
+    (hf : x = 0 → Exec L E log Q (.stmt .null k a stk m)) :
+    Exec L E log Q (.stmt (.for (some c) st body i) k a stk m) := by
+  refine only_forS.exec <| (exec_pure notAsm_forCond (by simp [hv])).bind ?_
+  rintro _ ⟨v, fp, hv', -, rfl⟩
+  rw [hv] at hv'; cases hv'
+  refine only_forV.exec ?_
+  by_cases hx : x = 0
+  · simpa [hx] using hf hx
+  · simpa [hx] using ht hx
+
+/-- **A `for` loop with no condition** enters its body. -/
+theorem exec_forNone {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
+    (h : Exec L E log Q (.stmt body (.loopFor none st body i k) a stk m)) :
+    Exec L E log Q (.stmt (.for none st body i) k a stk m) :=
+  Exec.det .forNone (by intro l s hs; cases hs <;> simp_all) h
+
+/-- **The end of a pass through a `for` body with a step**: the step is
+evaluated (`hs`, for example `exec_assign`), its value discarded, and the
+loop tested again. -/
+theorem exec_nullForStep {c : Option Ast.Expr} {e : Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
+    {R : State → Prop}
+    (hs : Exec L E log R (.expr (.src e) (.forStep c (some e) body i) k a stk m))
+    (hR : ∀ st, R st → ∃ v fp m', st = .expr (.val v fp) (.forStep c (some e) body i) k a stk m' ∧
+      Exec L E log Q (.stmt (.for c (some e) body i) k a stk m')) :
+    Exec L E log Q (.stmt .null (.loopFor c (some e) body i k) a stk m) := by
+  refine Exec.det .nullForStep (by intro l s hs; cases hs <;> simp_all) (hs.bind ?_)
+  intro st hst
+  obtain ⟨v, fp, m', rfl, h⟩ := hR st hst
+  exact only_forStepV.exec h
+
+/-- **A `for` step that is an assignment** (`i = i + 1`). -/
+theorem exec_nullForAssign {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {ty cat loc} {body : Stmt} {i : ForInit}
+    {k a stk m} {b n s al v} (ha : Asg ⟨L, a⟩ m lhs rhs b n s al v)
+    (h : Exec L E log Q (.stmt (.for c (some (.mk (.assign lhs rhs) ty cat loc)) body i) k a stk (storeMem m b n v))) :
+    Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.assign lhs rhs) ty cat loc)) body i k) a stk m) :=
+  exec_nullForStep (exec_assign ha notAsm_forStep) fun _ ⟨fp, he⟩ => ⟨_, fp, _, he, h⟩
+
+/-- **The end of a pass through a `for` body with no step.** -/
+theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
+    (h : Exec L E log Q (.stmt (.for c none body i) k a stk m)) :
+    Exec L E log Q (.stmt .null (.loopFor c none body i k) a stk m) :=
+  Exec.det .nullFor (by intro l s hs; cases hs <;> simp_all) h
+
+/-- **A `for` loop cut at its test**, as `exec_loop` cuts a `while`. -/
+theorem exec_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk}
+    (inv : Mem → Prop) (μ : Mem → Nat)
+    (h : ∀ m, inv m → Exec L E log (fun s => Q s ∨ ∃ m', s = .stmt (.for c st body i) k a stk m' ∧ inv m' ∧ μ m' < μ m)
+      (.stmt (.for c st body i) k a stk m)) :
+    ∀ m, inv m → Exec L E log Q (.stmt (.for c st body i) k a stk m) :=
+  exec_loopStmt inv μ h
+
 /-! ### Declarations -/
 
 /-- **A declaration with a pure initialiser** of an integer object,
@@ -183,6 +288,23 @@ theorem exec_init {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : Lo
     case initAggUB => simp_all [holdsComp]
     all_goals (have hnp : lv.type.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
   refine Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) h
+
+/-- **A declaration with no initialiser**, `int x;`: the object's bytes
+stay as they are or become indeterminate (`ResetOf`), and every execution
+goes on from either. -/
+theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (h : ∀ m', ResetOf m b m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.init x #[]) k a stk m) := by
+  refine .step ⟨_, .initS hb hlv (.inl hcomp)⟩ ?_ ?_
+  · intro l st hs; cases hs <;> rfl
+  · intro st hs
+    cases hs with
+    | initS hb' hlv' =>
+      rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'
+      exact Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) (h m (.inl rfl))
+    | initAgg hb' hlv' hc' => rw [hlv] at hlv'; cases hlv'; simp [hcomp] at hc'
+    | initIndet hb' _ _ hblk => rw [hb] at hb'; cases hb'; exact h _ (.inr ⟨_, _, hblk, rfl⟩)
 
 /-! ### Postconditions that are not vacuous -/
 
@@ -253,6 +375,23 @@ theorem exec_while_auto {c : Ast.Expr} {body k a stk m} (hv : (pureVal ⟨L, a�
     (hf : valOf L a m c = 0 → Exec L E log Q (.stmt .null k a stk m)) :
     Exec L E log Q (.stmt (.while c body) k a stk m) :=
   exec_while (pureVal_valOf hv) ht hf
+
+theorem exec_for_auto {c : Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk m}
+    (hv : (pureVal ⟨L, a⟩ m c).isSome)
+    (ht : valOf L a m c ≠ 0 → Exec L E log Q (.stmt body (.loopFor (some c) st body i k) a stk m))
+    (hf : valOf L a m c = 0 → Exec L E log Q (.stmt .null k a stk m)) :
+    Exec L E log Q (.stmt (.for (some c) st body i) k a stk m) :=
+  exec_for (pureVal_valOf hv) ht hf
+
+theorem exec_nullForAssign_auto {c : Option Ast.Expr} {lhs rhs : Ast.Expr} {ty cat loc} {body : Stmt}
+    {i : ForInit} {k a stk m} {r : VarRef} {t : QualType} {l : SrcPos} {b n s al}
+    (hl : lhs = .mk (.var r) t .lvalue l) (hb : refBlock ⟨L, a⟩ r = some b) (ht : intTy t = true)
+    (hd : declVol ⟨L, a⟩ r = false) (hacc : accessOf L.target t = some (.int n s, al)) (hc : CellAt m b n al)
+    (hv : (pureVal ⟨L, a⟩ m rhs).isSome)
+    (h : Exec L E log Q (.stmt (.for c (some (.mk (.assign lhs rhs) ty cat loc)) body i) k a stk
+      (storeMem m b n (valOf L a m rhs)))) :
+    Exec L E log Q (.stmt .null (.loopFor c (some (.mk (.assign lhs rhs) ty cat loc)) body i k) a stk m) :=
+  exec_nullForAssign ⟨⟨r, t, l, hl, hb, ht, hd, hacc⟩, hc, pureVal_valOf hv⟩ h
 
 theorem exec_ite_auto {c : Ast.Expr} {t e : Stmt} {k a stk m} (hv : (pureVal ⟨L, a⟩ m c).isSome)
     (ht : valOf L a m c ≠ 0 → Exec L E log Q (.stmt t k a stk m))

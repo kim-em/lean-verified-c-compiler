@@ -384,4 +384,163 @@ theorem digit_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : 
     Exec L E log (fun st => st = .ret (.int (n % 10)) k a stk m) (.stmt (.ret (some digitE)) k a stk m) :=
   exec_ret (digit_val hT hr h0 h1) (.done rfl)
 
+
+/-! ### A `for` loop
+
+`int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }`,
+as the frontend gives it, proved with the `for` rules. -/
+
+def posF (c : Nat) : SrcPos := { file := "tf.c", line := 1, col := c, offset := c - 1 }
+def varF (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posF c)
+def rdF (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varF x c) false false) tInt .rvalue (posF c)
+def litF (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posF c)
+def condF : Expr := .mk (.cmp .gt (.signed 32) (rdF "n" 35) (litF 0 39) false) tInt .rvalue (posF 37)
+def subF : Expr := .mk (.arith .sub (.signed 32) (rdF "n" 46) (litF 1 50) false) tInt .rvalue (posF 48)
+def stepF : Expr := .mk (.assign (varF "n" 42) subF) tInt .rvalue (posF 44)
+def addF : Expr := .mk (.arith .add (.signed 32) (rdF "s" 57) (litF 2 61) false) tInt .rvalue (posF 59)
+def bodyF : Stmt := .expr (.mk (.assign (varF "s" 53) addF) tInt .rvalue (posF 55))
+def tfStmt : Stmt :=
+  .block #["s"] #[.init "s" #[.store #[] (litF 0 25)], .for (some condF) (some stepF) bodyF .none, .ret (some (rdF "s" 71))]
+def lvSF : LocalVar := { name := "s", source := "s", type := tInt, align := 4, loc := posF 21 }
+def lvNF : LocalVar := { name := "n", source := "n", type := tInt, align := 4, loc := posF 12 }
+def tfBody : FunctionBody := { params := #[{ var := lvNF, incoming := tInt }], locals := #[lvSF], body := tfStmt }
+
+#guard (match parse' "tf.c" "int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }" with
+  | .ok p => (p.functions.toList.find? (·.name == "tf")).bind (·.body)
+  | .error _ => none) == some tfBody
+
+theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = tfBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : 2 * N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int (2 * N)) k' a'' stk m'') (.stmt tfStmt k a stk m) := by
+  refine exec_block hroom ?_
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom
+  have hlv' : lv = lvSF := by simp [Act.localVar, hb, tfBody, lvNF, lvSF] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  refine exec_nullSeq ?_
+  refine exec_init (b := m.next) (lv := lvSF) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
+    rfl rfl (hacc hT) rfl ?_ (v := 0) rfl ?_
+  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  refine exec_nullSeq ?_
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hit : intTy tInt = true := rfl
+  refine exec_loopFor (Inv bn m.next N) (Var bn) ?_ _ ?_
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    refine exec_for (x := if 0 < i then 1 else 0) ?_ ?_ ?_
+    · simp [condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · intro hx
+      have hi : 0 < i := if h : 0 < i then h else by simp [h] at hx
+      have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+      have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+      refine exec_assignStmt (b := m.next) (n := 4) (s := true) (al := 4) (v := 2 * (N - i) + 2)
+        ⟨⟨_, _, _, rfl, hbS, hit, hdS, hacc hT⟩, hcS, ?_⟩ ?_
+      · simp [addF, rdF, litF, varF, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf]
+        exact intArith_add_signed ⟨by simp; omega, by simp; omega⟩
+      refine exec_nullForAssign (b := bn) (n := 4) (s := true) (al := 4) (v := i - 1)
+        ⟨⟨_, _, _, rfl, hbN, hit, hdN, hacc hT⟩, cellAt_storeMem_ne hfresh hcN, ?_⟩
+        (.done (.inr ⟨_, rfl, ⟨i - 1, by omega, by omega, ?_, ?_⟩, ?_⟩))
+      · simp [subF, rdF, litF, varF, pureVal, hrN, cellVal_storeMem_ne hfresh, hci, hit, Ast.Expr.ty, arithIntOf]
+        exact intArith_sub_signed ⟨by simp; omega, by simp; omega⟩
+      · rw [cellVal_storeMem' (cellAt_storeMem_ne hfresh hcN), wrap4 (by omega) (by omega)]
+      · rw [cellVal_storeMem_ne hfresh.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+      · simp only [Var]
+        rw [cellVal_storeMem' (cellAt_storeMem_ne hfresh hcN), wrap4 (by omega) (by omega), hci]
+        simp; omega
+    · intro hx
+      have hi : i = 0 := by
+        have : ¬ 0 < i := fun h => by simp [h] at hx
+        omega
+      subst hi
+      refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
+      simp [rdF, varF, pureVal, hrS, hcs]
+  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
+        (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+        m.next 4 4 :=
+      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+
+/-- `tf` again, with `c_exec`. -/
+theorem tf_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = tfBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : 2 * N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int (2 * N)) k' a'' stk m'') (.stmt tfStmt k a stk m) := by
+  have hroom' := hroom
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
+  have hlv' : lv = lvSF := by simp [Act.localVar, hb, tfBody, lvNF, lvSF] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
+      (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+      m.next 4 4 :=
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  c_exec using loop "for" (inv := Inv bn m.next N) (variant := Var bn)
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+    have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+    have hit : intTy tInt = true := rfl
+    have hadd : 0 < i → intArith .add true 32 (2 * (N - i)) 2 = some (2 * (N - i) + 2) := fun _ =>
+      intArith_add_signed ⟨by simp; omega, by simp; omega⟩
+    have hsub : intArith .sub true 32 i 1 = some (i - 1) := intArith_sub_signed ⟨by simp; omega, by simp; omega⟩
+    have hv1 : 0 < i → valOf L (a.bind "s" m.next) mm addF = 2 * (N - i) + 2 := fun h => by
+      simp [valOf, addF, rdF, litF, varF, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf, hadd h]
+    have hv2 : ∀ v, valOf L (a.bind "s" m.next) (storeMem mm m.next 4 v) subF = i - 1 := fun v => by
+      simp [valOf, subF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, arithIntOf, hsub,
+        cellVal_storeMem_ne hfresh]
+    c_exec (names := [hpos, hzero])
+    all_goals try simp [valOf, condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hpos
+    all_goals try simp [valOf, condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hzero
+    · have hi : i = 0 := by omega
+      subst hi
+      have hv : valOf L (a.bind "s" m.next) mm (rdF "s" 71) = 2 * N := by simp [valOf, rdF, varF, pureVal, hrS, hcs]
+      rw [hv]; exact .done (.inl ⟨_, _, _, rfl⟩)
+    · simp [condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · simp [addF, rdF, litF, varF, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf, hadd hpos]
+    · exact cellAt_storeMem_ne hfresh hcN
+    · simp [subF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, arithIntOf, hsub, cellVal_storeMem_ne hfresh]
+    · have hcN' : CellAt (storeMem mm m.next 4 (2 * (N - i) + 2)) bn 4 4 := cellAt_storeMem_ne hfresh hcN
+      rw [hv1 hpos, hv2]
+      refine ⟨i - 1, by omega, by omega, ?_, ?_⟩
+      · rw [cellVal_storeMem' hcN', wrap4 (by omega) (by omega)]
+      · rw [cellVal_storeMem_ne hfresh.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+    · have hcN' : CellAt (storeMem mm m.next 4 (2 * (N - i) + 2)) bn 4 4 := cellAt_storeMem_ne hfresh hcN
+      rw [hv1 hpos, hv2]
+      simp only [Var]
+      rw [cellVal_storeMem' hcN', wrap4 (by omega) (by omega), hci]
+      simp; omega
+    · simp [rdF, varF, pureVal, hrS, hcs]
+  · rw [show ∀ mm, valOf L (a.bind "s" m.next) mm (litF 0 25) = 0 from fun _ => rfl]
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
 end VerifiedCC.LogicTests

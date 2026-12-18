@@ -506,4 +506,38 @@ theorem consistent_spread {m : Mem} {K : Nat} (hK : 0 < K)
     · have := hmono (b' + 2) (b + 1) (by omega)
       simp only [Nat.mul_add, Nat.mul_one] at this ⊢; right; omega
 
+
+/-! ### A declaration with no initialiser -/
+
+/-- `m'` is `m`, or `m` with the first bytes of block `b` made
+indeterminate: what reaching `int x;` may do to `x`'s block (`Step.initS`,
+`Step.initIndet`). -/
+def ResetOf (m : Mem) (b : BlockId) (m' : Mem) : Prop :=
+  m' = m ∨ ∃ n blk, m.blocks b = some blk ∧ m' = m.update b (Mem.setBytes blk 0 (List.replicate n .undef))
+
+theorem resetOf_blocks_ne {m m' : Mem} {b b' : BlockId} (h : ResetOf m b m') (hne : b' ≠ b) :
+    m'.blocks b' = m.blocks b' := by
+  rcases h with rfl | ⟨n, blk, -, rfl⟩
+  · rfl
+  · simp [Mem.update, hne]
+
+theorem resetOf_cellVal_ne {m m' : Mem} {b b' : BlockId} (h : ResetOf m b m') (hne : b' ≠ b) (n : Nat) (s : Bool)
+    (al : Nat) : cellVal m' b' n s al = cellVal m b' n s al := by
+  simp only [cellVal, resetOf_blocks_ne h hne]
+
+theorem resetOf_cellAt {m m' : Mem} {b b' : BlockId} {n al : Nat} (h : ResetOf m b m') (hc : CellAt m b' n al) :
+    CellAt m' b' n al := by
+  by_cases hne : b' = b
+  · subst hne
+    rcases h with rfl | ⟨n', blk, hb, rfl⟩
+    · exact hc
+    · obtain ⟨blk', hb', hok⟩ := hc
+      rw [hb] at hb'; cases hb'
+      exact ⟨Mem.setBytes blk 0 (List.replicate n' .undef), by simp [Mem.update], by simpa [CellOK, Mem.setBytes] using hok⟩
+  · obtain ⟨blk', hb', hok⟩ := hc
+    exact ⟨blk', by rw [resetOf_blocks_ne h hne, hb'], hok⟩
+
+theorem resetOf_next {m m' : Mem} {b : BlockId} (h : ResetOf m b m') : m'.next = m.next := by
+  rcases h with rfl | ⟨n, blk, -, rfl⟩ <;> rfl
+
 end VerifiedCC.Logic
