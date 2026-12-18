@@ -2394,6 +2394,10 @@ else pa_at "$out/pa-sec.c:1:5" slice.attribute && pa_at "$out/pa-sec.c:1:22" sli
 # own column, and a unit gets both driver reasons
 # (a member's alignment specifier and the placement attribute) when
 # Compile.sourceCheck accepts it.
+# A byte column, not a character one: retain starts at byte 29, character 28.
+printf '/*\xc3\xa9*/ int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-utf8.c"
+if "$cc" -fsyntax-only "$out/pa-utf8.c" 2>"$out/s1.err"; then fail "intake: pa-utf8.c must be refused"
+else pa_at "$out/pa-utf8.c:1:29" slice.placement-attribute && pass "intake: the refusal's column is a byte column" || fail "intake: pa-utf8.c: $(head -3 "$out/s1.err")"; fi
 printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
 if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
 else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
@@ -2432,6 +2436,10 @@ printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
 else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
   && pass "intake: an earlier refusal (a case range) is reported alone, without a recorded query's" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((constructor)) static void init(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
+if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
+else grep -qF "[unsupported.attribute]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
+  && pass "intake: a frontend error (an unsupported constructor) is reported alone" || fail "intake: pa-ctor.c: $(head -3 "$out/s1.err")"; fi
 # Attribute feature queries on the refused attributes are refused (a
 # guard could otherwise select, under the built-in preprocessor, a branch
 # GCC does not), each with the query named; a plain __has_attribute the
@@ -2458,6 +2466,11 @@ pa_q pa-q3 gnu17 "__has_c_attribute(retain)"
 # A plain __has_attribute the frontend answers 0 (common) is refused; GCC 11.5 and 14 answer 1 and emit .comm.
 printf '#if __has_attribute(common)\nint * __attribute__((common)) x;\n#endif\nint main(void) { return 0; }\n' > "$out/pa-q5.c"
 pa_q pa-q5 gnu17 "__has_attribute(common)"
+# A query and a written attribute in one unit: both are reported.
+printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-q6.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-q6.c" 2>"$out/s1.err"; then fail "intake: pa-q6.c must be refused"
+elif [ "$(grep -cF -- "the preprocessor query __has_attribute(noinit) is outside the slice" "$out/s1.err")" = 1 ] && pa_at "$out/pa-q6.c:3:22" slice.placement-attribute; then pass "intake: pa-q6.c reports the query and the written attribute"
+else fail "intake: pa-q6.c: $(head -4 "$out/s1.err")"; fi
 # Each distinct query once, a macro-supplied __gnu__::__retain__ among them.
 printf '#define R __gnu__::__retain__\n#if __has_attribute(R) || __has_cpp_attribute(noinit) || __has_attribute(R)\n#endif\nint main(void) { return 0; }\n' > "$out/pa-q4.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/pa-q4.c" 2>"$out/s1.err"; then fail "intake: pa-q4.c must be refused"
@@ -2465,8 +2478,8 @@ elif [ "$(grep -cF -- "the preprocessor query __has_attribute(__gnu__::__retain_
   && [ "$(grep -cF -- "the preprocessor query __has_cpp_attribute(noinit) is outside the slice" "$out/s1.err")" = 1 ] \
   && [ "$(grep -cF -- "[slice.placement-attribute]" "$out/s1.err")" = 2 ]; then pass "intake: pa-q4.c reports each distinct query once"
 else fail "intake: pa-q4.c: $(head -4 "$out/s1.err")"; fi
-printf '#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\n#if __has_c_attribute(project::retain) || __has_c_attribute(gnu::aligned)\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
-if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*', a plain __has_attribute answered 1, and queries under another namespace or on aligned are accepted"
+printf '#if 0\n#if __has_attribute(noinit)\n#endif\nint __attribute__((noinit)) z;\n#elif 1\n#elif __has_attribute(retain)\n#endif\n#define UNUSED __attribute__((retain)) __has_attribute(noinit)\n#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\n#if __has_c_attribute(project::retain) || __has_c_attribute(gnu::aligned)\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*', a plain __has_attribute answered 1, queries under another namespace or on aligned, and dormant queries and attributes (#if 0, a bypassed #elif, an unused macro) are accepted"
 else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable

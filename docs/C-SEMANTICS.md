@@ -11028,6 +11028,45 @@ profile refusal):
   (#440 records the candidate fixes, visible-form refusals as a
   stopgap and the semantic fix).
 
+Refusals kept for agreement with GCC, rather than for undefined, stuck
+or unlinkable programs (dropping the attribute leaves a unit that
+compiles, placed differently from GCC's): `lean-cc` refuses a GNU
+placement attribute that the frontend discards (with at most a
+warning, and none in some positions, such as on a label):
+`noinit`, `persistent` and `retain`, with which GCC (11.5 and 14,
+x86-64), on some of the declarations they can be written on, puts an
+object in `.noinit` or `.persistent`, or flags the section of an object
+or function `SHF_GNU_RETAIN` (possibly a section of its own, such as
+`.data.x`), where `lean-cc` would place it as it places any other (when GCC
+honours them is not modelled); `lean-cc`
+refuses every one in a `__attribute__((...))` group or a C23
+`[[gnu::...]]` one of the preprocessed unit, system headers included,
+whether or not GCC would honour it there, except inside the arguments of
+a C23 attribute that the frontend keeps as unparsed tokens (which GCC
+ignores with its arguments), `[slice.placement-attribute]`
+(`Driver/PlacementAttr.lean`; reported with the intake's reasons, so a
+unit that an earlier check of the driver refuses reports only that;
+`section` and `used`, which the frontend keeps, are refused by the
+intake on the elaborated symbol entries it checks, `[slice.attribute]`
+(definitions, and declarations that a definition refers to; with GNU
+`__asm__` names, the entry the frontend keeps for the symbol, a
+reference through another name being refused as `[slice.asm-shared]`), and `common` and `nocommon` are applied by the
+frontend, the intake refusing a resulting common symbol,
+`[slice.global]`, except after a pointer declarator's `*`, where the frontend keeps only
+`aligned` while GCC can attach them to the declaration (and honour most
+of them there; not after the first `*` of `int * __attribute__((section(".bank"))) *z;`,
+where it ignores `section`): after any `*` the driver
+refuses them, and the other symbol attributes the frontend keeps
+elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
+too, `[slice.placement-attribute]`; and so, conservatively, is any
+`__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute` query
+on one of these attributes, a set in which the built-in preprocessor
+answers some queries differently from GCC (by GCC's version and dialect:
+it answers `__has_attribute(noinit)` with 0, GCC 11.5 and 14 with 1),
+so that a guard could select a different branch, though it answers
+others as GCC does (`__has_c_attribute(retain)`, 0 in both), except a plain `__has_attribute` that
+the frontend answers 1, as GCC 11.5 and 14 do).
+
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
@@ -11104,41 +11143,6 @@ endpoints as written, before converting them to the controlling type
 conversion, was lost); lean-c-frontend 9a423d8 converts first
 (kim-em/lean-c-frontend#92, fixed), so the refusal is now only a
 restriction, which issue #72 tracks lifting; a
-GNU placement attribute that the frontend discards (with at most a
-warning, and none in some positions, such as on a label):
-`noinit`, `persistent` and `retain`, with which GCC (11.5 and 14,
-x86-64), on some of the declarations they can be written on, puts an
-object in `.noinit` or `.persistent`, or flags the section of an object
-or function `SHF_GNU_RETAIN` (possibly a section of its own, such as
-`.data.x`), where `lean-cc` would place it as it places any other (when GCC
-honours them is not modelled); `lean-cc`
-refuses every one in a `__attribute__((...))` group or a C23
-`[[gnu::...]]` one of the preprocessed unit, system headers included,
-whether or not GCC would honour it there, except inside the arguments of
-a C23 attribute that the frontend keeps as unparsed tokens (which GCC
-ignores with its arguments), `[slice.placement-attribute]`
-(`Driver/PlacementAttr.lean`; reported with the intake's reasons, so a
-unit that an earlier check of the driver refuses reports only that;
-`section` and `used`, which the frontend keeps, are refused by the
-intake on the elaborated symbol entries it checks, `[slice.attribute]`
-(definitions, and declarations that a definition refers to; with GNU
-`__asm__` names, the entry the frontend keeps for the symbol, a
-reference through another name being refused as `[slice.asm-shared]`), and `common` and `nocommon` are applied by the
-frontend, the intake refusing a resulting common symbol,
-`[slice.global]`, except after a pointer declarator's `*`, where the frontend keeps only
-`aligned` while GCC can attach them to the declaration (and honour most
-of them there; not after the first `*` of `int * __attribute__((section(".bank"))) *z;`,
-where it ignores `section`): after any `*` the driver
-refuses them, and the other symbol attributes the frontend keeps
-elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
-too, `[slice.placement-attribute]`; and so, conservatively, is any
-`__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute` query
-on one of these attributes, a set in which the built-in preprocessor
-answers some queries differently from GCC (by GCC's version and dialect:
-it answers `__has_attribute(noinit)` with 0, GCC 11.5 and 14 with 1),
-so that a guard could select a different branch, though it answers
-others as GCC does (`__has_c_attribute(retain)`, 0 in both), except a plain `__has_attribute` that
-the frontend answers 1, as GCC 11.5 and 14 do); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) whose type is volatile-qualified or an array
 of such a type (`Slice.QualType.volatileHeld`; `Driver/VolInit.lean`,
