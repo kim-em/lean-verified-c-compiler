@@ -315,7 +315,7 @@ domain*). What follows is how a record's unit enters them.
 returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
 checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
 theorems are about*). The pair the statements quantify over is
-`({ unitTag := tag, profile := C.Profile.base, codeModel := CUnit.codeModelOf pie, optLevel := lvl } : Opts, q)`,
+`(({ unitTag := tag, profile := C.Profile.base, codeModel := CUnit.codeModelOf pie, optLevel := lvl } : Opts), q)`,
 where `q` is the AST that `unit.document` encodes, `tag` is
 `config.unitTag.tag`, `pie` is `config.codegen.pie` and `lvl` is the
 level `config.codegen.optLevel` names (the identity's).

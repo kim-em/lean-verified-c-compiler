@@ -1187,7 +1187,7 @@ removed to pay for it without a measurement.
 
 * **Zero fallbacks** (PLAN.md, *Testing* item 7). The driver defaults to
   `-O0` (F3), and the existing intake and differential tests run
-  `lean-cc` without a level, so at that level no pass runs and a count of
+  `lean-cc` without a level, so at that level no optional pass runs and a count of
   zero would prove nothing. PR 1 therefore puts an `-O1` run and the
   report check in the shared harnesses, through one helper that every
   harness calls (so new areas are covered by default), not in
@@ -1250,7 +1250,8 @@ enablement rule's principle: each enablement declares its deciding
 metric before it is measured, a discretionary optimisation is enabled
 only on a positive result on it within the compile-time caps of
 section 5 (the local enablement gate; the milestone targets are the
-exit gate, section 4.2, not a condition of each enablement). The micro
+exit gate, section 4.2, not a condition of each enablement). For an
+enablement whose declared metric is the instruction count, the micro
 suite's instruction verdict is PR 1's measurement script's (section
 3.3); the caps are computed per set as section 5 describes, not from the
 corpus script's exit status. A negative

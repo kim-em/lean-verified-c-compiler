@@ -26,7 +26,8 @@ mismatch, so a runaway workload cannot exhaust memory. Each execution
 runs in its own process group, which is killed on a timeout or an
 interruption (SIGINT or SIGTERM; one arriving while a child is being
 started is held until its cleanup is in place; the first signal the
-script handles decides the exit status and later ones are ignored, and
+script records (its handler runs first) decides the exit status and
+later ones are ignored, and
 of SIGINT and SIGTERM pending together SIGINT is handled first, as
 Python handles pending signals in signal-number order), and its direct
 child reaped (its descendants, such as `waitstatus` and the workload
@@ -53,7 +54,8 @@ workload killed by a signal. A row's status is the first failure:
   suite assumes no other pinned perf-event users on the host: their
   system-wide pinned events could take the counters the workload's
   inherited events need, which would then count nothing unseen, so a
-  count below an instruction floor no workload reaches, 10^6, is
+  count below an instruction floor, 10^6, which every workload's
+  run exceeds, is
   `no-counters` too);
 * `no-size` (`size` cannot be run, fails, does not finish within
   `--timeout`, or gives no report with a `.text` row).
@@ -85,7 +87,9 @@ The comparisons, on standard error:
   instructions against `gcc -O1`;
 * with `--base-cc`, per level, the geometric mean over the programs of
   the candidate's instructions against the base's at the same level:
-  the deciding metric of an enablement (section 7), measured at the
+  the deciding comparison of an enablement whose declared metric is the
+  instruction count (section 7; one declared on code size, say, is
+  decided on that metric, not by this verdict), measured at the
   level the optimisation is enabled at (pass it in `--levels`). The
   verdict is `fewer` when that mean is below 0.999, `more` above
   1.001, and `tie` otherwise (decided exactly, on the integer counts:
@@ -185,7 +189,9 @@ _active = [None]
 _starting = [False]
 _held = []
 # Once a stop is under way (an `Interrupted` raised), later signals are
-# ignored: the first one decides the exit status.
+# ignored: the first one recorded decides the exit status (a second
+# signal arriving before the first handler records its own can be the
+# one recorded).
 _stopping = [False]
 
 

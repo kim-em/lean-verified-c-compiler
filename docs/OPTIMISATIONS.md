@@ -19,8 +19,9 @@ shipped before it.
   measurements count. Instruction counts
   are the primary figure on the shared development host, because they
   barely depend on its load. Wall times there are indicative only.
-  `bench/micro/measure.sh --base-cc BASE --levels L` gives an
-  enablement's deciding comparison at the level `L` it is enabled at:
+  `bench/micro/measure.sh --base-cc BASE --levels L` gives, for an
+  enablement whose declared deciding metric is the instruction count,
+  its deciding comparison at the level `L` it is enabled at:
   the geometric mean of candidate against base instructions, `fewer`
   below 0.999, `more` above 1.001, else `tie` (no positive result;
   decided exactly on the integer counts, so a mean at a cutoff is a tie);
@@ -43,7 +44,8 @@ shipped before it.
   most 20 %, each pass at most 5 % net, of the whole `-O0` invocation's
   time). The figures come from `codegen-baseline.sh` runs of the base
   and PR builds at the levels concerned, and of the PR build at
-  `--level O0` (`P_0`, the invocation no pass runs in). A *pipeline* is
+  `--level O0` (`P_0`, the invocation with no optional pass or selection
+  rule; the baseline stages still run). A *pipeline* is
   everything a level decides in a build: its `Cfg` and `Mx` passes, its
   selection rules (`X64.rulesFor`) and any level-dependent backend mode.
   Levels may share one measurement only where their pipelines agree, in

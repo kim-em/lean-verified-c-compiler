@@ -488,6 +488,11 @@ theorem tagOf_distinct : True := by
     "--c-unit=c.c", "-O0", "--c-unit=d.c", "-Og", "-I", "-O3", "--c-unit=e.c", "-O3", "-o", "-O1", "--c-unit=f.c", "-O",
     "--c-unit=g.c"] |> fun (cs, p) => (cs.map fun (v, l) => (v, optLevelName l), p)) ==
   (#[("z.c", "O0"), ("a.c", "O2"), ("b.c", "O2"), ("c.c", "Os"), ("d.c", "O0"), ("e.c", "Og"), ("f.c", "O3"), ("g.c", "O1")], false)
+-- Of consecutive levels the last applies, before a first unit and between units.
+#guard (CheckImage.cUnitLevels ["--check-image=i", "-O1", "-O0", "--c-unit=a.c", "-O0", "-O1", "--c-unit=b.c", "-O3", "-Os", "-Og", "--c-unit=c.c"]
+    |> fun (cs, p) => (cs.map fun (v, l) => (v, optLevelName l), p)) == (#[("a.c", "O0"), ("b.c", "O1"), ("c.c", "Og")], false)
+-- A level with no `--c-unit` at all is pending (refused by `main`).
+#guard (CheckImage.cUnitLevels ["--check-image=i", "-O1"]) |> fun (cs, p) => cs.isEmpty && p
 #guard (CheckImage.cUnitLevels ["--check-image=i", "--c-unit=a.c", "-O2"]).2
 #guard !(CheckImage.cUnitLevels ["--check-image=i", "-O2", "--c-unit=a.c"]).2
 -- What `main` passes to `CUnit.compileCSrc` for each of them

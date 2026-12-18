@@ -692,6 +692,13 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && [ $rc -eq 2 ] && grep -q "^--level: not one of" "$cb/lvl4.err" \
     && pass "codegen-baseline: --level is forwarded to every compile (O0 by default), named in the TOTAL row, and an unknown level refused" \
     || fail "codegen-baseline --level (rc $r0/$r2/$rc, compiles $a0 of $n0 at -O0, $a2 of $n2 at -O2)"
+  # With a seed, the generated programs (both variants) get the level too.
+  : > "$cb/flags.log"; rc=0; cbrun flags --seeds 1 --reps 1 --level O2 --out "$cb/lvlg.tsv" 2> /dev/null || rc=$?
+  ng=$(grep -c . "$cb/flags.log"); ag=$(grep -c '^-O2 -c ' "$cb/flags.log")
+  [ $rc -eq 0 ] && [ $ng -gt 0 ] && [ $ag -eq $ng ] && grep -q '^-O2 -c .*/gen/slice-1\.c' "$cb/flags.log" && grep -q '^-O2 -c .*/gen/ctl-1\.c' "$cb/flags.log" \
+    && [ "$(grep -c '/gen/' "$cb/flags.log")" -eq 2 ] && [ "$(tail -n 1 "$cb/lvlg.tsv" | cut -f2)" = O2 ] \
+    && pass "codegen-baseline: --level reaches the generated programs (both variants) as well as tests/" \
+    || fail "codegen-baseline --level on generated programs (rc $rc, $ag of $ng at -O2): $(grep /gen/ "$cb/flags.log" | head -2)"
   rc=0; cbrun twotext --seeds 0 --reps 1 --out "$cb/two.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(sed -n 2p "$cb/two.tsv" | cut -f2,3)" = "$(printf 'ok\t3')" ] && [ "$(wc -l < "$cb/two.tsv")" -eq 4 ] \
     && pass "codegen-baseline: an object with two .text sections (one COMDAT) counts both, in one row" \
@@ -1342,16 +1349,18 @@ for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 t0=$(date +%s); kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
 [ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ $(( $(date +%s) - t0 )) -lt 10 ] && [ ! -e "$mm/pint.tsv" ] \
   && pass "micro measure: one SIGTERM during the profiled run kills the workload under perf and the wrapper, exits 143 and writes no report" || fail "micro measure: SIGTERM under perf (rc=$mrc): $(tail -n 2 "$mm/pint.err")"
-# Two signals back to back (SIGINT, then SIGTERM during the cleanup):
-# the group is still killed, and the first signal decides the exit.
+# Two signals back to back (SIGINT, then SIGTERM, unsynchronised): the
+# group is still killed, and the signal the script records first decides
+# the exit (130 or 143; the tests below deliver the second signal after
+# the first is recorded, and check the exact status).
 rm -f "$mm/hang.pid"
 MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
   "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int2.tsv" fib 2> "$mm/int2.err" &
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 kill -INT "$ipid" 2> /dev/null; kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
-[ $mrc -eq 130 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int2.tsv" ] \
-  && pass "micro measure: SIGINT then SIGTERM sent at once: the running program is killed, exit 130 (the SIGTERM may land after the exit)" || fail "micro measure: two signals (rc=$mrc)"
+{ [ $mrc -eq 130 ] || [ $mrc -eq 143 ]; } && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int2.tsv" ] \
+  && pass "micro measure: SIGINT then SIGTERM sent at once: the running program is killed, exit 130 or 143 (whichever the script records first)" || fail "micro measure: two signals (rc=$mrc)"
 # A SIGTERM in the start-up window of a child (the test hook signals the
 # script right after starting the compile, before its cleanup is in
 # place) still kills that child's group.
@@ -1498,7 +1507,7 @@ mrun xlv --cc "$mm/cc-failo1" --base-cc "$mm/cc-good" --levels O0,O1
   && pass "micro measure: one failed O1 row makes the complete O0 comparison inconclusive too (no verdict at either level)" || fail "micro measure: cross-level completeness (rc=$mrc): $(grep 'candidate / base' "$mm/xlv.err" | tr '\n' ' ')"
 if [ -e "$mm/counts.save" ]; then mv "$mm/counts.save" "$mm/counts"; else rm -f "$mm/counts"; fi
 # The waiter's count without its workload's (130 instructions, below the
-# floor of 10^6 that no workload reaches): 'no-counters', with empty
+# floor of 10^6, which every workload's run exceeds): 'no-counters', with empty
 # fields, and the whole-suite comparison inconclusive.
 [ -e "$mm/counts" ] && cp "$mm/counts" "$mm/counts.save"
 counts '*-lean-cc-O1 130' '*-base-O1 50000000' '*-gcc-O* 50000000'

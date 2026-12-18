@@ -918,12 +918,20 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "a at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O1 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   check_lv "b at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
   check_lv "no level before the first --c-unit is -O0" ok "$lv/app01-n" --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  check_lv "of consecutive levels the last applies: -O1 -O0 a.c -O0 -O1 b.c" ok "$lv/app01-n" -O1 -O0 --c-unit="$lv/a.c" -O0 -O1 --c-unit="$lv/b.c"
   for l in O O1 O2 O3 Os Og; do
     check_lv "-$l before a --c-unit compiled at -O1 checks it" ok "$lv/app10-n" -$l --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
   done
   "$cc" --check-image="$lv/app01" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
     || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
       || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
+  #   A level with no --c-unit at all is refused too, on an image its
+  #   records check without it (the control), not ignored by the replay.
+  if "$cc" --check-image="$lv/app01" 2>"$out/stage.err"; then
+    "$cc" --check-image="$lv/app01" -O1 2>"$out/stage.err" && fail "level: a level with no --c-unit must be refused" \
+      || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit at all is refused, on an image its records check" \
+        || fail "level: level without --c-unit: $(head -3 "$out/stage.err")"; }
+  else fail "level: the control check of app01 from its records: $(head -3 "$out/stage.err")"; fi
   #   A level spelling lean-cc does not take (-O4, -Ofast, -O01) is refused
   #   as an option, not read as -O0, on an image that the right levels check.
   for l in -O4 -Ofast -O01; do
