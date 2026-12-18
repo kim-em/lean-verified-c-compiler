@@ -700,8 +700,11 @@ try:
                 os.fchmod(fd, 0o600)
             finally:
                 os.close(fd)
+            # Ready (its pid written) only once both members exist; in the
+            # interrupt mode it then sends this process the alarm itself.
             cmd = ["sh", "-c", 'exec >/dev/null 2>&1; set +m; sleep 77 & sleep 77 & '
-                               'echo $$ >| "$1" || exit 1; wait', "sh", pidf]
+                               'echo $$ >| "$1" || exit 1; if [ "$2" = interrupt ]; then kill -ALRM "$PPID"; fi; wait',
+                   "sh", pidf, how]
             mine = KeyboardInterrupt("group check")
 
             def interrupt(*_):
@@ -716,20 +719,19 @@ try:
                 prctl_(36, 1)  # PR_SET_CHILD_SUBREAPER
                 old_h = signal.signal(signal.SIGALRM, interrupt)
                 try:
-                    if how == "interrupt":
-                        signal.setitimer(signal.ITIMER_REAL, 0.5)
                     run_bounded(cmd, 1 if how == "timeout" else 30)
                 except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
                     if isinstance(e, KeyboardInterrupt) and e is not mine:
                         raise
                     raised = e
                 finally:
-                    try:
-                        signal.setitimer(signal.ITIMER_REAL, 0)
-                    finally:
-                        signal.signal(signal.SIGALRM, old_h)
-                with open(pidf) as f:
+                    signal.signal(signal.SIGALRM, old_h)
+                # A marker not written (the shell stopped before it was
+                # ready) is a failed check, not a crash.
+                with contextlib.suppress(ValueError), open(pidf) as f:
                     pg = int(f.read())
+                if pg is None:
+                    return False
                 left = True
                 for i in range(51):
                     if not group_live_(pg):
@@ -962,6 +964,40 @@ try:
         check("demos: run_bounded: the exit status and SIGCHLD under an ignored SIGCHLD, text line ends, "
               "input=None and omitted, TimeoutExpired's captures, and a bad bound refused before the launch",
               results_())
+
+        # KEEP with TEXT (a suffix may split a character) and SIGCHLD in
+        # TAKEN (any child's exit would end the wait) are refused before the
+        # launch; a taken signal whose default leaves a process running
+        # (SIGWINCH, SIGCONT) does not end the wait or kill the group.
+        def refusals_():
+            res = []
+            started = []
+            real_popen = subprocess.Popen
+
+            def popen(*a, **k):
+                started.append(a)
+                return real_popen(*a, **k)
+            subprocess.Popen = popen
+            try:
+                for kw in (dict(text=True, keep=1), dict(taken={signal.SIGCHLD, signal.SIGINT})):
+                    try:
+                        run_bounded(["true"], 1, **kw)
+                        res.append(False)
+                    except ValueError:
+                        res.append(not started)
+            finally:
+                subprocess.Popen = real_popen
+            for sig in (signal.SIGWINCH, signal.SIGCONT):
+                old_h = signal.signal(sig, signal.SIG_DFL)
+                try:
+                    r = run_bounded(["sh", "-c", 'kill -s "$1" "$PPID"; sleep 0.3; echo done', "sh", sig.name[3:]],
+                                    30, taken={sig})
+                    res.append(r.returncode == 0 and r.stdout == b"done\n")
+                finally:
+                    signal.signal(sig, old_h)
+            return res == [True] * 4
+        check("demos: run_bounded: keep with text and a taken SIGCHLD are refused before the launch; "
+              "a taken signal whose default leaves a process running lets the wait go on", refusals_())
 
         # The child is in a session of its own, does not get an inheritable
         # descriptor of this process's, and gets its input and both
@@ -2313,7 +2349,10 @@ try:
     # arguments from the step (`link-args`).
     genscript_ = os.path.join(work, "gen-test.sh")
     with open(genscript_, "w") as f:
-        f.write('set -eu\nroot=$1 gen=$2\n[ "$3" = arg1 ]\n[ -d "$root" ]\n"$CC" --version > /dev/null\n'
+        # Run from the repository (a file of it by a relative path), not
+        # from the collection's own working directory.
+        f.write('set -eu\n[ -f lean-toolchain ] || exit 7\nroot=$1 gen=$2\n[ "$3" = arg1 ]\n[ -d "$root" ]\n'
+                '"$CC" --version > /dev/null\n'
                 'printf "#define G_VALUE 42\\n" > "$gen/g.h"\n'
                 'printf "#include \\"g.h\\"\\nint g_value(void) { return G_VALUE; }\\n" > "$gen/gen.c"\n'
                 # A static archive that the program needs, named only in
@@ -2349,10 +2388,25 @@ try:
     gen_programs(genscript_)
     # lean-cc: compiles, but records the include path it was given, and
     # refuses the generated unit with a located diagnostic.
-    rcg_, cg_ = run_gen('for a; do case $a in -I*generated) echo "$a" > "' + work + '/gen-inc";; esac; done\n'
-                        'for a; do case $a in *gen.c) echo "$a:1:5: error: m in \'$a\' [slice.type]" >&2; '
-                        'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
-                        f'exec {host_gcc} "$@"\n', "cg.json")
+    # The step's capture files are made in the collection's scratch
+    # directory (lvcc-tracker-*), not in tempfile's default (/tmp is RAM
+    # on some hosts).
+    real_tf_ = procgroup.tempfile.TemporaryFile
+    tf_dirs_ = []
+    def tf_(*a_, **k_):
+        tf_dirs_.append(k_.get("dir"))
+        return real_tf_(*a_, **k_)
+    procgroup.tempfile.TemporaryFile = tf_
+    try:
+        rcg_, cg_ = run_gen('for a; do case $a in -I*generated) echo "$a" > "' + work + '/gen-inc";; esac; done\n'
+                            'for a; do case $a in *gen.c) echo "$a:1:5: error: m in \'$a\' [slice.type]" >&2; '
+                            'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
+                            f'exec {host_gcc} "$@"\n', "cg.json")
+    finally:
+        procgroup.tempfile.TemporaryFile = real_tf_
+    check("collect: a generation step's capture files are made in the collection's scratch directory",
+          len(tf_dirs_) == 3 and all(d_ is not None and os.path.basename(d_).startswith("lvcc-tracker-")
+                                     for d_ in tf_dirs_))
     pg_ = cg_["programs"][0]
     check("collect: a generation step's sources and headers are used by gcc, and lean-cc gets the include path",
           rcg_ == 0 and pg_["units"][-1] == "generated/gen.c" and len(pg_["units"]) == 2
@@ -2522,18 +2576,26 @@ try:
     late2_ = os.path.join(work, "gen-linger-marker")
     lingergen_ = os.path.join(work, "gen-linger.sh")
     with open(lingergen_, "w") as f:
-        f.write(open(genscript_).read() + f'(sleep 3; touch "{late2_}") &\n')
+        # Two members left: the subshell and its sleep, each pid published
+        # (the step exits only once both are) to check that each is reaped.
+        f.write(open(genscript_).read()
+                + f'(sleep 3 & echo $! > "{late2_}.b"; wait; touch "{late2_}") &\n'
+                + f'echo $! > "{late2_}.a"\n'
+                + f'while [ ! -s "{late2_}.b" ]; do sleep 0.01; done\n')
     gen_programs(lingergen_)
-    # The child is reaped by the step's wait, a member of its group (none
-    # is left a zombie under a PID 1 that never reaps): it is seen reaped
+    # Each is reaped by the step's wait, a member of its group (none is
+    # left a zombie under a PID 1 that never reaps): it is seen reaped
     # there (waitpid of the group) with a SIGKILL status.
+    for x_ in (late2_ + ".a", late2_ + ".b"):
+        if os.path.exists(x_):
+            os.remove(x_)
     collect.TIMEOUT = 20
     group_reaped_ = []
     real_waitpid_ = os.waitpid
     def waitpid_(pid_, opts_):
         got_ = real_waitpid_(pid_, opts_)
         if pid_ < 0 and got_[0]:
-            group_reaped_.append(got_[1])
+            group_reaped_.append(got_)
         return got_
     os.waitpid = waitpid_
     try:
@@ -2546,7 +2608,8 @@ try:
     time.sleep(4)
     check("collect: a successful step with a lingering child is collected without waiting for it; the child is killed and reaped",
           rcl_ == 0 and "missing" not in cl_["programs"][0]
-          and any(os.WIFSIGNALED(st_) and os.WTERMSIG(st_) == signal.SIGKILL for st_ in group_reaped_)
+          and all(any(p_ == int(open(x_).read()) and os.WIFSIGNALED(st_) and os.WTERMSIG(st_) == signal.SIGKILL
+                      for p_, st_ in group_reaped_) for x_ in (late2_ + ".a", late2_ + ".b"))
           and cl_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
           and tl_ < 15 and not os.path.exists(late2_))
     # A link-args file that cannot be decoded fails its row only: the
@@ -2579,7 +2642,9 @@ try:
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
     stand_in("gcc", f'exec {host_gcc} "$@"\n')
-    for sig_ in (signal.SIGTERM, signal.SIGINT):
+    # Each well before the ticker's own 30 s end, so a cancellation put off
+    # until the step exits by itself fails.
+    for sig_ in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         if os.path.exists(tick_):
             os.remove(tick_)
         tp_ = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
@@ -2589,16 +2654,18 @@ try:
         t0_ = time.monotonic()
         while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
             time.sleep(0.1)
+        t1_ = time.monotonic()
         tp_.send_signal(sig_)
         try:
             trc_ = tp_.wait(timeout=60)
         except subprocess.TimeoutExpired:
             tp_.kill()
             trc_ = None
+        tend_ = time.monotonic() - t1_
         tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
-        check(f"collect: {sig_.name} during a generation step ends the collection and kills the step's process group",
-              trc_ == 128 + sig_ and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
+        check(f"collect: {sig_.name} during a generation step ends the collection, promptly, and kills the step's process group",
+              trc_ == 128 + sig_ and tend_ < 15 and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
         # The same signal sent to the collection as a step's launch returns,
         # before the wait has begun, is held (blocked from the launch on),
         # then taken in the wait: _terminate, collect.py's own handler,
@@ -2615,20 +2682,31 @@ try:
                 os.kill(os.getpid(), sig_)
             return p_
         collect.subprocess.Popen = popen_then_term_
-        old_term_ = signal.signal(sig_, collect._terminate)
+        # Taken in the wait (its frame), not at the mask's restore once the
+        # step had ended by itself.
+        term_frames_ = []
+        def term_(signum_, frame_):
+            term_frames_.append(frame_.f_code.co_name)
+            collect._terminate(signum_, frame_)
+        old_term_ = signal.signal(sig_, term_)
+        old_mask_ = signal.pthread_sigmask(signal.SIG_UNBLOCK, {sig_})
+        t2_ = time.monotonic()
         try:
             run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
             twin_ = None
         except SystemExit as e:
             twin_ = e.code
         finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask_)
             signal.signal(sig_, old_term_)
             collect.subprocess.Popen = real_popen_
             os.chdir(cwd)
+        tend2_ = time.monotonic() - t2_
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
-              twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
+              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and tend2_ < 25
+              and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: the step's wait sets it to SIG_DFL
     # meanwhile, the collection goes on, and it is ignored again after.
@@ -2642,6 +2720,28 @@ try:
     check("collect: a generation step is waited for even when SIGCHLD was inherited ignored, which it is again after",
           chld_kept_ and rcch_ == 0 and "missing" not in cch_["programs"][0]
           and cch_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok")
+    # And for the whole collection, not only a step's wait: with SIGCHLD
+    # ignored, a compile or run after a step (or a tool the step runs)
+    # that exits nonzero would read as exiting 0. Here the generated unit
+    # has the program exit 3, and the step fails if its own nested tool's
+    # failure reads as success.
+    with open(genscript_) as f:
+        chscript_ = f.read().replace("int g_value(void) { return G_VALUE; }",
+                                     "void exit(int); int g_value(void) { exit(3); }")
+    assert "exit(3)" in chscript_
+    chgen_ = os.path.join(work, "gen-chld.sh")
+    with open(chgen_, "w") as f:
+        f.write("if sh -c 'exit 5'; then exit 9; fi\n" + chscript_)
+    gen_programs(chgen_)
+    old_chld_ = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        rcc3_, cc3_ = run_gen(f'exec {host_gcc} "$@"\n', "cc3.json")
+        chld_kept3_ = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGCHLD, old_chld_)
+    check("collect: under an inherited ignored SIGCHLD a step's nested tool and a later run keep their exit statuses",
+          chld_kept3_ and rcc3_ == 0 and "missing" not in cc3_["programs"][0]
+          and cc3_["programs"][0]["results"]["gcc"]["-O1"]["run"] == "exit status 3")
     # A failing step's log is shown by its tail only (4000 bytes of each).
     loud_ = os.path.join(work, "gen-loud.sh")
     with open(loud_, "w") as f:

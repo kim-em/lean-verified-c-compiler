@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Lean FRO, LLC.
 """scripts/tracker/procgroup.py: run a command in a process group of its
-own, bounded, and leave nothing of it behind (docs/TRACKER.md).
+own, bounded, and leave nothing of it behind (docs/TRACKER.md), save a
+member stuck past the reap's 5 s limit.
 
 run_group is subprocess.run for the tracker: on a timeout, an
 interrupt or the command's own exit, its whole process group (a
-compiler driver's cc1, as and ld too) is killed and reaped before the
-result or the exception, which is unchanged. collect.py runs a row's
+compiler driver's cc1, as and ld too) is killed and reaped (within the
+5 s limit) before the result or the exception, which is unchanged. collect.py runs a row's
 generation step with it (Program.generate), and tests/tracker_test.py
 its compiler and demo checks (run_bounded). Linux only (prctl, waitid,
 sigtimedwait).
@@ -24,11 +25,14 @@ import time
 # blocked them: Ctrl-C, and SIGALRM (a timer whose handler raises).
 INTERRUPTS = frozenset({signal.SIGINT, signal.SIGALRM})
 NO_INPUT = object()
+# The signals whose default action leaves a process running (ignore, or
+# continue): taken at SIG_DFL, they let the wait go on.
+HARMLESS = frozenset({signal.SIGCHLD, signal.SIGWINCH, signal.SIGURG, signal.SIGCONT})
 
 
 def prctl(op, arg):
-    """prctl(OP, ARG, 0, 0, 0), its operands unsigned longs; OSError on
-    failure."""
+    """prctl(OP, ARG, 0, 0, 0), OP an int and the rest unsigned longs;
+    OSError on failure."""
     libc = ctypes.CDLL(None, use_errno=True)
     ulong = ctypes.c_ulong
     if libc.prctl(ctypes.c_int(op), ulong(arg), ulong(0), ulong(0), ulong(0)) != 0:
@@ -46,14 +50,15 @@ def subreaper():
 def take(info):
     """Run the handler of the taken signal INFO here, with the current
     frame: whether it ended the wait (a signal with no Python handler, at
-    its default, to be raised again once the group is killed). A handler
-    may raise; one that returns, or an ignored signal, lets the wait go
+    a default that ends a process, to be raised again once the group is
+    killed). A handler may raise; one that returns, an ignored signal, or
+    one whose default leaves a process running (HARMLESS) lets the wait go
     on."""
     h = signal.getsignal(info.si_signo)
     if callable(h):
         h(info.si_signo, sys._getframe(1))
         return False
-    return h != signal.SIG_IGN
+    return h != signal.SIG_IGN and not (h == signal.SIG_DFL and info.si_signo in HARMLESS)
 
 
 def wait_leader(pid, deadline, taken):
@@ -66,10 +71,12 @@ def wait_leader(pid, deadline, taken):
     The leader has timed out only if it is seen still running at or after
     the deadline; an exit first seen after it, the leader last seen running
     before it, counts as in time. Before it returns, whether the leader
-    exited or timed out, the wait takes each signal of TAKEN already
-    pending (once each, so a repeating one cannot hold the cleanup off), so
-    one that arrived while the leader ran is handled with the leader still
-    waitable (take), not after it is reaped."""
+    exited or timed out, the wait takes the signals of TAKEN already
+    pending, once each (so a repeating one cannot hold the cleanup off),
+    until one ends the wait or its handler raises: so one that arrived
+    while the leader ran is handled with the leader still waitable (take),
+    not after it is reaped. Any left pending then, or arriving later, is
+    delivered when the caller's mask is restored (run_group)."""
     def drain():
         left_ = set(taken)
         while left_:
@@ -121,16 +128,17 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
 
     - Its whole process group (a compiler driver's cc1, as and ld too) is
       killed once the leader is done, timed out or interrupted, and the
-      leader and every member left are reaped before the result or the
-      exception, which is unchanged. This process is a child subreaper
-      meanwhile, so the members the leader leaves are its children, reaped
-      here (waiting at most 5 s), not zombies under a PID 1 that never
-      reaps.
+      leader and every member left are reaped (within the limit below)
+      before the result or the exception, which is unchanged. This
+      process is a child subreaper meanwhile, so the members the leader
+      leaves are its children, reaped here, not zombies under a PID 1
+      that never reaps.
     - Input and output are files, not pipes: an INPUT of None gives an
       empty stdin (only an omitted INPUT inherits this process's stdin),
       and the wait is for the leader alone, so a child left holding the
       output open cannot hold it up. KEEP, if given, keeps only the last
-      KEEP bytes of each stream (a verbose log is not read whole). The
+      KEEP bytes of each stream (a verbose log is not read whole); it is
+      refused with TEXT, as a suffix may start inside a character. The
       files are made in TMPDIR (tempfile's default if None).
     - TIMEOUT is None, or an int (not a bool) or a float that is a finite,
       nonnegative float; anything else is refused before anything is run.
@@ -149,9 +157,11 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
     call's alone: a caller must not reap children of its own meanwhile (no
     SIGCHLD handler that calls waitpid(-1)). The signals of TAKEN
     (INTERRUPTS by default; collect.py's are SIGTERM, SIGHUP and SIGINT),
-    less those the caller has blocked, are blocked from the launch on and
-    taken in the wait (wait_leader), the leader still running or waitable:
-    a handler that raises does so there, so the group is still killed.
+    less those the caller has blocked (which stay blocked), are blocked
+    from the launch on and taken in the wait (wait_leader), the leader
+    still running or waitable: a handler that raises does so there, so
+    the group is still killed. SIGCHLD is refused in TAKEN (any child's
+    exit would end the wait).
     They stay blocked while the group is killed and reaped, and one that
     arrives then goes to its handler when the caller's mask is restored,
     its exception going on with the one already going on as its context,
@@ -173,10 +183,14 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
         raise ValueError(f"run_group: timeout {timeout!r} is not {domain}")
     if keep is not None and (isinstance(keep, bool) or not isinstance(keep, int) or keep < 0):
         raise ValueError(f"run_group: keep {keep!r} is not None or a nonnegative int")
+    if keep is not None and text:
+        raise ValueError("run_group: keep is for bytes, not text: a suffix may start inside a character")
     # The locale's encoding is asked for in text mode alone.
     enc = locale.getpreferredencoding(False) if text else None
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
     wanted = frozenset(taken)
+    if signal.SIGCHLD in wanted:
+        raise ValueError("run_group: SIGCHLD cannot be taken: the wait would end at any child's exit")
     taken = set(wanted) - old_mask
     ign_chld = signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN
     was_subreaper = subreaper()

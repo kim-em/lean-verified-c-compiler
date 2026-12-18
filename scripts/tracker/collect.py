@@ -870,14 +870,17 @@ class Program:
             else os.path.basename(g)
         cmd = ["bash", g, self.root, gendir] + self.gen[1:]
         # procgroup.run_group: in a process group (session) of its own,
-        # which is killed and reaped, every member, when the step exits,
-        # times out or is cancelled, so that no compiler or generator it
-        # started keeps running (or writing into GENDIR) after it. Its
+        # which is killed and reaped, every member (a member stuck past
+        # the reap's 5 s limit aside), when the step exits, times out or
+        # is cancelled, so that no compiler or generator it started keeps
+        # running (or writing into GENDIR) after it. Its
         # output goes to files, not pipes, so the wait is for the step
         # itself: a child left holding the output open cannot hold it up.
-        # A SIGTERM, SIGHUP or SIGINT (_terminate) from the launch on is
-        # taken in its wait, so the step's group is killed before the
-        # collection exits.
+        # A SIGTERM, SIGHUP or SIGINT (_terminate) not blocked by the
+        # caller is blocked from the launch on and taken in its wait, so
+        # the step's group is killed before the collection exits; one that
+        # arrives while the group is killed and reaped goes to _terminate
+        # when the mask is restored, after.
         try:
             r = procgroup.run_group(cmd, TIMEOUT, cwd=REPO, env=env, input=None, keep=4000,
                                     taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT}, tmpdir=tmp)
@@ -1088,6 +1091,23 @@ def run_failure(rc):
 
 
 def main(argv=None):
+    """The collection (_collect), with SIGCHLD at SIG_DFL throughout if it
+    was inherited ignored, then restored. Ignored, the kernel would reap
+    every child at exit, and subprocess would report each compile and
+    run that it could not wait for as exiting 0; and every child,
+    generation steps too, would inherit it, so a step's own tools would
+    lose their statuses the same way."""
+    old_chld = signal.getsignal(signal.SIGCHLD)
+    if old_chld == signal.SIG_IGN:
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    try:
+        return _collect(argv)
+    finally:
+        if old_chld == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+
+
+def _collect(argv):
     ap = argparse.ArgumentParser(prog="collect.py", allow_abbrev=False)
     ap.add_argument("--lean-cc", required=True)
     ap.add_argument("--gcc", default="gcc")
@@ -1315,9 +1335,11 @@ def cpu_model():
 def _terminate(signum, _frame):
     """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
     (the scratch directory is removed). While a generation step runs,
-    procgroup.run_group takes these signals in its wait, from the launch
-    on, and runs this there, so the step's process group is killed and
-    reaped before the exit goes on."""
+    procgroup.run_group blocks these signals from the launch on and runs
+    this in its wait as it takes one (its SystemExit going on through the
+    cleanup), or as the mask is restored if one arrives while the group is
+    killed and reaped: either way the step's process group is killed, and
+    reaped (within the reap's 5 s limit), before the exit goes on."""
     raise SystemExit(128 + signum)
 
 
