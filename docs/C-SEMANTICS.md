@@ -9952,10 +9952,10 @@ contracts of the library functions involved (PLAN.md, *Behaviours*).
 
 ## Function specifications (`CallSpec.lean`, milestone 14)
 
-The statements a user proves about the units, without an image
-(PLAN.md, milestone 14; docs/design/IMAGE-CHECK.md, section 3, which
-fixes their shapes for the image-level statement of #240). They are
-about the open semantics `openLTS` in an environment `E`.
+The statements a user proves about the units, without an image (the
+first exit of milestone 14, #236; docs/design/IMAGE-CHECK.md, section 3,
+which fixes their shapes for the image-level statement of #240). They
+are about the open semantics `openLTS` in an environment `E`.
 
 * **The invocation.** A call in pushes no frame: the callee runs on
   the waiting stack, and its `retOut` returns to it. So a call's extent
@@ -9965,11 +9965,13 @@ about the open semantics `openLTS` in an environment `E`.
   during the call, into the same function too, are inside it.
 * **A specification** (`CallSpec`) is a precondition on the entry
   (`CallEntry`: the trace before the call, the ABI arguments, the
-  `callIn`'s operations and the memory before them), a postcondition on
-  the result, the memory after the matching `retOut` and the
-  invocation's trace, and what a process end (`ends`) and a trap
-  (`trap`) during the call must satisfy. Memory is seen as the contracts
-  see it (`Mem.envView`).
+  `callIn`'s operations and the memory before them), and, each given
+  the entry too, a postcondition on the result, the memory after the
+  matching `retOut` and the invocation's trace, and what a process end
+  (`ends`) and a trap (`trap`) during the call must satisfy, given the
+  invocation's trace up to them. Memory is seen as a contract's
+  precondition sees it (`Mem.envView`, private blocks included; the
+  response checks, `Contract.allowed`, see none).
 * **`CallInTotal`**, from a waiting configuration: no execution of the
   call reaches undefined behaviour (the entry's `callInUB` included) or
   a stuck state, its return meets `post`, an `exit` or `abort` meets
@@ -9978,44 +9980,59 @@ about the open semantics `openLTS` in an environment `E`.
   (`total`). A contract violation by the environment (`envWrong`) is
   excused: that state has no step and is neither undefined nor stuck.
 * **Environment progress** (`Sem.InfExec.Progress`): no depth that the
-  execution never drops below has infinitely many environment turns at
-  exactly that depth. An environment that idles for ever
-  (`envIdle`, `asmIdle`), makes operations for ever (`envStep`) or calls
-  back for ever fails it, and its divergence is excused; a callback that
-  never returns leaves its pending operation no further turn, so its
-  divergence is the units'. The depth of a state is the length of its
-  stack (`State.depth`), its turns the waiting states (`State.IsWait`).
-* **`CImplementsFrom L E Inv sym spec`**: every call in to `sym`'s
-  address (`SymAddr`) from a waiting configuration with no internal
-  frame on top (`CallerStack`), whose memory after the call's
-  operations satisfies `Inv`, admitted by the contract (`ContractOK`,
-  as the `callIn` steps check it), satisfying `pre` and the scalar
-  admission condition `CallAdmits` (every decoding of the arguments
-  binds the parameter list), is `CallInTotal`, and keeps `Inv`
-  (`KeepsInv`): at each point inside the call where control passes to
-  the environment with a callback admissible (`Yields`: an external
-  call, or an `asm` block with `"memory"`, the only kind under which
-  `asmRespOK` admits a call in), and after the matching `retOut`. The
-  configurations are any such, not only reachable ones.
+  execution eventually never drops below has infinitely many
+  environment turns at exactly that depth. A pending operation that
+  takes turns for ever (`envIdle`, `envStep`, `asmIdle`, `asmStep`), or
+  calls back for ever with each callback returning to it, fails it, and
+  the divergence is excused; so does a callback that waits for ever in a
+  deeper foreign operation. A callback that computes for ever in the
+  units leaves its pending operation no further turn, so its divergence
+  is the units'. The depth of a state is the length of its stack
+  (`State.depth`), its turns the waiting states (`State.IsWait`).
+* **`CImplementsFrom L E Inv sym spec`**: every call in that starts
+  `sym`'s one definition, and no other (`SymAddr`), from a waiting
+  configuration whose top frame is no internal one (`CallerStack`),
+  whose memory after the call's operations satisfies `Inv`, whose
+  response the contract permits (`ContractOK`, as the `callIn` steps
+  check it), satisfying `pre` and the scalar admission condition
+  `CallAdmits` (for a covered definition, every decoding of the
+  arguments binds the parameter list; `pre`, `CallAdmits` and `Inv` are
+  hypotheses the contract need not enforce), is `CallInTotal`, and
+  re-establishes `Inv` (`KeepsInv`): at each point inside the call where
+  control passes to the environment with a callback admissible
+  (`Yields`: an external call, or an `asm` block with `asmMemory`, a
+  `"memory"` clobber or a non-empty basic `asm`, the only kind under
+  which `asmRespOK` admits a call in), at the handoff, and after the
+  matching `retOut`. The environment's operations after a handoff may
+  change memory; a callback's own `CImplementsFrom` assumes `Inv` after
+  them. The configurations are any such, not only reachable ones.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
   have no step: `retOut` shares what the result reaches
-  (`ExposeClosure`), and sharing a block needs a placement for it. The
-  semantics keeps it: at startup, and at every reachable waiting state
-  where a callback is admissible, since such a state's memory is made by
-  an `ExposeClosure` (an external call, a return to the environment, an
-  `asm` block with `"memory"`) or by the environment's operations, which
-  keep it (proved in #496). An `asm` block without
-  `"memory"` shares nothing, so it waits in a memory that need not
-  satisfy it, and no callback is admissible there.
+  (`ExposeClosure`), and sharing a block needs a placement for it; with
+  it, only the blocks the result newly reaches are left to share. The
+  semantics keeps it (#496): at startup, and at every waiting state
+  reachable from startup where a callback is admissible. A step that
+  makes a new waiting memory makes it by an `ExposeClosure` (an external
+  call, a return to the environment, an `asm` block with `asmMemory`)
+  or by the environment's operations at a waiting state, which keep it;
+  the idle steps keep the memory. An `asm` block without `asmMemory`
+  shares nothing, so it waits in a memory that need not satisfy it, and
+  no callback is admissible there.
 * **`StartupEstablishes L Inv`**: every startup memory whose static
   initialisers are defined satisfies `Inv`.
 
 `SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
 (`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
-`_Noreturn` `h` (`hN_unsafe`, by `safe`) and `int g() { while (1); }`
-(`g_diverges`, by `total`).
+`_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
+what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
+return that breaks an invariant of the user's (`h_breaks_priv`, by
+`KeepsInv.ret`), a trap and a process end the specification rules out
+(`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
+(`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
+after the call's operations, which make it true; `hg_not_h_at_64` puts
+another function's block at the address `SymAddr` is asked about.
 
 ## The program's arguments (`Args.lean`, `CStep.boot`)
 
