@@ -40,10 +40,10 @@
 #        outside the slice until the strings slice, #175). Workaround:
 #        configure as a cross build (--build/--host), which neither
 #        compiles nor runs that probe.
-#      - Meson: its defaults compile static libraries with -fPIC
-#        (b_staticpic, milestone 6) and debug builds with -g (debug
-#        information, milestone 11), which the verified backend refuses.
-#        Workaround: -Db_staticpic=false -Ddebug=false.
+#      - Meson: its default debug builds pass -g (debug information,
+#        milestone 11), which the verified backend refuses. (Its
+#        b_staticpic -fPIC objects are accepted, milestone 6's PIC compile
+#        side, PIC PR 6a.) Workaround: -Ddebug=false.
 #    Autoconf 2.69 is skipped: its test program `int main ()` has no
 #    prototype, outside the slice (tests/driver/probes.sh covers it).
 #
@@ -135,7 +135,11 @@ setup() {
 }
 
 # image_checks NAME BUILD-DIR SRC-DIR DEMO TEST TIMES: both programs pass the
-# linked-image check, with the frontend options they were compiled with.
+# linked-image check, from their unit records (each unit replayed with its
+# own recorded options and code model) and with explicit --c-unit
+# sources, all given one set of frontend options: an agreement check for
+# these sources, which do not branch on the code-model macros (Meson
+# compiles the library's units with -fPIC, the programs' without).
 # lean-cc runs directly, so with the original PATH (its host gcc).
 image_checks() {
   local name=$1 b=$2 s=$3 times=$6
@@ -282,8 +286,8 @@ else
         && meson test -C gcc > gcc-test.log 2>&1); then
     pass "meson: the control (gcc) configures, builds and passes meson test"
   else fail "meson: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
-  # The defaults: -fPIC for static libraries and -g are refused, or the
-  # build works. Judged per invocation (a crash beside the refusals fails).
+  # The defaults: -g is refused (b_staticpic's -fPIC is accepted), or
+  # the build works. Judged per invocation (a crash beside the refusals fails).
   new_invocations "$d" inv-default-setup
   if (cd "$d" && CC="$lcc" LDFLAGS="$imgld" timeout 1200 meson setup src default > default-setup.log 2>&1); then
     configure_ok "meson: setup with the defaults" "$LEANCC_INVOCATIONS"; inv_dcfg=$LEANCC_INVOCATIONS
@@ -295,17 +299,17 @@ else
     objects_by_lean "meson: the default build" "$d/default" $(( brc == 0 ? 4 : 0 )) "$inv_dcfg" "$LEANCC_INVOCATIONS"
     if [ "$brc" -eq 0 ]; then pass "meson: lean-cc builds with Meson's defaults"; build_ok "meson: the default build" "$LEANCC_INVOCATIONS"
     else
-      # Every failing invocation must be a refusal of -fPIC or -g, and
-      # both must occur (PR 50's second review).
-      clean_failure "meson: with Meson's defaults the build" "$LEANCC_INVOCATIONS" "$brc" "^lean-cc: '(-fPIC|-g)' is not supported: "
-      [ "$CF_REFUSED" = "-fPIC -g " ] \
-        && pass "meson: with Meson's defaults exactly -fPIC (b_staticpic, milestone 6) and -g (debug information) are refused" \
-        || fail "meson: with Meson's defaults: refused '$CF_REFUSED'; expected -fPIC and -g"
+      # Every failing invocation must be a refusal of -g (PR 50's second
+      # review), and -fPIC is not refused (PIC PR 6a).
+      clean_failure "meson: with Meson's defaults the build" "$LEANCC_INVOCATIONS" "$brc" "^lean-cc: '-g' is not supported: "
+      [ "$CF_REFUSED" = "-g " ] \
+        && pass "meson: with Meson's defaults exactly -g (debug information) is refused; b_staticpic's -fPIC is accepted" \
+        || fail "meson: with Meson's defaults: refused '$CF_REFUSED'; expected -g alone"
     fi
   else fail "meson: lean-cc setup with the defaults fails: $(tail -3 "$d/default-setup.log")"; fi
   new_invocations "$d" inv-setup
-  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" timeout 1200 meson setup -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
-    pass "meson: lean-cc configures (-Db_staticpic=false -Ddebug=false)"
+  if (cd "$d" && CC="$lcc" LDFLAGS="$imgld --time-report=$d/lean-link-times.jsonl" timeout 1200 meson setup -Ddebug=false src lean > lean-setup.log 2>&1); then
+    pass "meson: lean-cc configures (-Ddebug=false; b_staticpic's -fPIC kept)"
   else fail "meson: lean-cc setup fails: $(tail -3 "$d/lean-setup.log")"; fi
   configure_ok "meson: setup" "$LEANCC_INVOCATIONS"; inv_cfg=$LEANCC_INVOCATIONS
   objects_by_lean "meson: setup" "$d/lean" 0 "$inv_cfg"
@@ -320,6 +324,23 @@ else
     else fail "meson: meson test with lean-cc: $(tail -5 "$d/lean-test.log" | tr '\n' ' ')"; fi
   else fail "meson: the build with lean-cc fails: $(grep -E 'lean-cc|FAILED' "$d/lean-build.log" | head -3)"; fi
   build_ok "meson: the build" "$inv_build"
+  # b_staticpic's -fPIC reached the static library's compiles (arith.c,
+  # seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a):
+  # each library object's unit record names PIC level 2 (its code-model
+  # word, the ninth field, pic2).
+  pic_c=0 pic_bad=
+  for u in arith seq; do
+    o=$(find "$d/lean" -name "$u.c.o" -print -quit)
+    w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+PY
+)
+    if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi
+  done
+  [ "$pic_c" = 2 ] && pass "meson: b_staticpic's -fPIC reached both library objects (arith.c, seq.c: their records' code model is pic2)" \
+    || fail "meson: the library objects not compiled at PIC level 2:$pic_bad"
   objects_by_lean meson "$d/lean" 4 "$inv_cfg" "$inv_build"
   demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
@@ -444,7 +465,7 @@ if real inih inih-r58 meson ninja; then
     pass "inih: the control (gcc) configures and builds"
   else fail "inih: the control (gcc) fails: $(tail -3 "$d/gcc-setup.log" "$d/gcc-build.log" 2>/dev/null | tr '\n' ' ')"; fi
   new_invocations "$d" inv-setup
-  if (cd "$d" && CC="$lcc" timeout 1800 meson setup "${mopts[@]}" -Db_staticpic=false -Ddebug=false src lean > lean-setup.log 2>&1); then
+  if (cd "$d" && CC="$lcc" timeout 1800 meson setup "${mopts[@]}" -Ddebug=false src lean > lean-setup.log 2>&1); then
     pass "inih: lean-cc configures"
     configure_ok "inih: setup" "$LEANCC_INVOCATIONS"; inv_cfg=$LEANCC_INVOCATIONS
     objects_by_lean "inih: setup" "$d/lean" 0 "$inv_cfg"

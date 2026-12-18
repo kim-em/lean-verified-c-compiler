@@ -714,9 +714,9 @@ theorem asm_idle (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ins : Li
 /-- **Events during a block** (a callback's return) go to the block's
 history, for its contract, and not to an external call below it. -/
 theorem asm_record (ins : List (Option AbiVal)) (k : Cont) (a : Act) (f : String) (args : List AbiVal) (rt : QualType)
-    (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
-    recordEv [.asm addInfo ins [] [] [] k a, .pending f args [] rt e c k' a'] (.retOut none) =
-      [.asm addInfo ins [.retOut none] [] [] k a, .pending f args [] rt e c k' a'] := rfl
+    (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) (sn : Snapshot) :
+    recordEv [.asm addInfo ins [] [] [] k a, .pending f args [] rt e c k' a'] (.retOut none sn) =
+      [.asm addInfo ins [.retOut none sn] [] [] k a, .pending f args [] rt e c k' a'] := rfl
 
 /-- A block that may not end the process. -/
 def noExitSpec : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ∀ s ops, ev ≠ .exit s ops } }
@@ -1538,9 +1538,9 @@ theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk 
 
 /-- **The callback's return goes back to the block**: the environment has
 control again with the block pending, the return in its history. -/
-theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r s'}
-    (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r)) s') :
-    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r]) rs ds k a :: stk) m' := by
+theorem asm_callback_return {E : EnvSpec} {log : List Event} {v k' a' ins hist rs ds k a stk m r sn s'}
+    (h : Step L E log (.ret v k' a' (.asm addMemInfo ins hist rs ds k a :: stk) m) (some (.retOut r sn)) s') :
+    ∃ m', s' = .wait (.asm addMemInfo ins (hist ++ [.retOut r sn]) rs ds k a :: stk) m' := by
   cases h with
   | retOut => exact ⟨_, rfl⟩
 

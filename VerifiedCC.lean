@@ -65,6 +65,7 @@ import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.AbiTests
+import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
 import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
@@ -421,6 +422,7 @@ import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
+import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).
 import VerifiedCC.C.SemTestsLinkAttrs

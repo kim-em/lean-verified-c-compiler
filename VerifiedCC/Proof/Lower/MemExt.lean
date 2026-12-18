@@ -86,6 +86,9 @@ theorem freeAll_ext : ∀ (bs : List BlockId) (m : Mem), (m.freeAll bs).withExt 
 
 theorem norm_ext (m : Mem) (p : Ptr) : (m.withExt d).norm p = m.norm p := rfl
 
+/-- A snapshot of the memory does not depend on `extDefs`. -/
+theorem SnapOK.ext {m : Mem} {s : Snapshot} (h : m.SnapOK s) : (m.withExt d).SnapOK s := h
+
 theorem Reveal.ext {m m' : Mem} {b a} (h : Reveal m b m' a) : Reveal (m.withExt d) b (m'.withExt d) a := by
   cases h with
   | known h1 h2 h3 => exact .known h1 h2 h3

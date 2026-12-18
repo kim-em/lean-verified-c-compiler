@@ -402,10 +402,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
       rw [hsub] at this; simp only [hv] at this
       simp at this
   | initString =>
-    -- No string step is in the slice (`Typed.initStep`).
-    obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_cons_self ..)
-    cases fl <;> simp [Typed.initStep] at this
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>

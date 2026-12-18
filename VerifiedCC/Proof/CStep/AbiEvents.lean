@@ -163,7 +163,7 @@ return from the environment and an `asm` block's outputs. Only a call
 in's arguments may be `unread` (`AbiVal.isUnread`). -/
 def Event.abiVals : Event → List AbiVal
   | .extCall _ args => args
-  | .retOut v => v.toList
+  | .retOut v _ => v.toList
   | .vol _ _ v => [v]
   | .volRMW _ o n => [o, n]
   | .asm _ ins => ins.filterMap id

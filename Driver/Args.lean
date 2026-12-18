@@ -133,7 +133,7 @@ structure Options where
   record to `FILE` after the object (`Driver.AstRecord`, docs/LVCC-COMPILE.md). -/
   astRecord : Option String := none
   /-- The host gcc's compile default: the PIE level its preprocessor
-  predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
+  predefines given none of the eight code-model flags (its
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
   needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
   follow it (`Frontend.pieMacros`); its host steps get gcc's own
@@ -143,15 +143,26 @@ structure Options where
   hostPieLevel : Nat := 2
   deriving Repr, Inhabited
 
-/-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
-of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
-compile default (`hostPieLevel`). -/
+/-- The PIE level the compile predefines (`Frontend.pieMacros`): the
+last of the eight code-model flags decides it (`-fpie` 1, `-fPIE` 2,
+the others 0: `-fpic` and `-fPIC` give their level in `picLevel`), or
+else, with none of them, the host gcc's compile default
+(`hostPieLevel`). -/
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
+
+/-- The PIC-only level: that of a last `-fpic` (1) or `-fPIC` (2)
+(`Codegen.pic`), else 0. When nonzero it seeds `__pic__` and `__PIC__`
+as it and selects the `pic` model; at 0 the PIE level alone decides
+the macros (`-fPIE` seeds `__PIC__` at 2 with this level 0). The driver accepts only
+a non-PIC or a PIE compile default (`Driver.hostPieLevel` refuses a
+PIC-only one when it probes), so the default has no part here. -/
+def Options.picLevel (o : Options) : Nat := o.codegen.pic
 
 /-- Whether the frontend runs with the host gcc's compile default (`main`
 then reads `hostPieLevel`): C input it compiles or checks, not a plan
-(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and no
-`-fpie`, `-fPIE` or `-fno-pie`. The host steps need no probe
+(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and none
+of the eight code-model flags (`-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`,
+`-f[no-]PIC`). The host steps need no probe
 (`Driver.hostBaseline`; #187's fourth review). -/
 def Options.needsPieLevel (o : Options) : Bool :=
   o.codegen.pie.isNone && !o.dryRun && o.mode != .preprocess && !o.depsOnly && o.items.any fun
@@ -497,8 +508,12 @@ where
              "-print-sysroot", "-print-sysroot-headers-suffix"].contains a then
       next { o with queries := o.queries.push (.printHost a) }
     -- Link.
-    else if a == "-shared" || a == "-symbolic" || a == "-static-pie" then
+    else if a == "-shared" then
       throw (rejectMsg a whyPic)
+    else if a == "-symbolic" then
+      throw (rejectMsg a whySymbolic)
+    else if a == "-static-pie" then
+      throw (rejectMsg a whyStaticPie)
     else if a == "-l" || a == "-L" then
       needArg fun v => { o with items := o.items.push (.arg (a ++ v)) }
     else if a.startsWith "-l" || a.startsWith "-L" || a.startsWith "-Wl," then
