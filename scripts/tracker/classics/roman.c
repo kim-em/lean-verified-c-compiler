@@ -4,11 +4,10 @@
  * scripts/tracker/classics/roman.c: the numbers 1 to 3999 in Roman
  * numerals, with a checksum (software tracker, docs/TRACKER.md).
  *
- * The string-init demo: its only construct outside lean-cc's intake is a
- * char array initialised from a string literal (the numeral letters,
- * C17 6.7.9p14). Its one string literal is used solely to initialise the
- * array, and no variadic function is called, so it does not also need
- * the strings or varargs-calls unblockers.
+ * A char array initialised from a string literal (the numeral letters,
+ * C17 6.7.9p14), which lean-cc's intake now takes; it was the string-init
+ * demo until then. Its one string literal is used solely to initialise
+ * the array, and no variadic function is called.
  *
  * It prints 1 to 50, every multiple of 500 and 3999, then a checksum of
  * all 3999 numerals: their letters' character codes, so its value is the
