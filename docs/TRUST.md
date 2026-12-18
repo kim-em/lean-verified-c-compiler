@@ -669,9 +669,11 @@ refuses more. The judgement admits an lvalue whose value is
 discarded without its lvalue conversion (an expression statement, a
 `for` loop's first or third clause, a comma's left operand), which `Typed` has
 no rule for; the slice refuses it (`[slice.discarded-lvalue]`), and three
-more forms the judgement admits and `Typed` does not (a compound
-assignment's conversion kinds, a byte swap's result type, `return e;`
-with a `void` `e`; docs/C-SEMANTICS.md, *Restrictions of the supported
+more forms that `Typed` does not cover (a compound assignment's
+conversion kinds and a byte swap's result type, which the judgement
+admits, and, defensively, `return e;` with a `void` `e`, which the
+judgement refuses too, `StmtWT.retSome`, and the frontend no longer gives
+from source; docs/C-SEMANTICS.md, *Restrictions of the supported
 domain*; lean-c-frontend#138).
 
 **Callers of the AST API check `WellTyped` first** (PR #69, Codex round
