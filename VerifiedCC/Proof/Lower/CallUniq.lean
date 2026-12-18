@@ -214,7 +214,7 @@ theorem seq2_quiet {ka kb : C.RExpr} {ca : List St} (hs : Seq2 ca kb) (ha : ca =
 /-! ### Matched operands -/
 
 section
-variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool}
+variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 theorem nil_ne {α : Type} {a : List α} {x : α} (h : a ++ [x] = []) : False := by simp at h
 

@@ -16,8 +16,11 @@ import VerifiedCC.Proof.Lower.IntKinds
   `Typed.func`;
 * `entryIds_call`: the arguments of a call C can make are their own
   values at the callee's entry (`EntryId`): they agree with the
-  parameters (`ArgsOK`) and fit their lowered types (`ArgFits`); C
-  converts no argument of a floating parameter at entry;
+  parameters (`ArgsOK`) and fit their lowered types (`ArgFits`). At a
+  floating parameter `C.entryVal` is the identity; the binding's own
+  conversion of a K&R `float` parameter's received `double`
+  (`C.BindParams.consFlt`) is ruled out by `ParamOK`, whose received and
+  declared floating kinds agree;
 * `toAbiList_lc`, `toAbiList_c`: the arguments of an external call
   become the same ABI values in both;
 * `retTyR_of_sig`: the call's C result type lowers to its signature's.
@@ -165,7 +168,9 @@ theorem entryIds_call {fl : Bool} {slotOf : String → Option SlotId} {decls : L
             unfold EntryId
             rcases hps p (List.mem_cons_self ..) with hτ | hτ
             rotate_left
-            · -- A floating parameter: C converts no floating argument at entry.
+            · -- A floating parameter: `C.entryVal` is the identity at a
+              -- floating declared type (the binding's K&R conversion,
+              -- `C.BindParams.consFlt`, is `ParamOK`'s to rule out).
               obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hτ
               rw [(Progress.flt?_inv hfk).1]
               unfold C.entryVal
@@ -181,7 +186,8 @@ theorem entryIds_call {fl : Bool} {slotOf : String → Option SlotId} {decls : L
                 rw [hpi] at hc
                 rcases abiTyRAt_cases hab₁ with hab₁ | ⟨fk, f, rfl, rfl, -⟩
                 rotate_left
-                · -- A floating argument is not passed to an integer parameter.
+                · -- An argument whose converted operand is floating does not
+                  -- agree (`ArgsOK`) with an integer received type.
                   rcases hc with ⟨R, -, -, hc⟩ | ⟨-, ⟨_, _, _, hk, -⟩ | ⟨hx, -⟩⟩
                   · simp [C.tyCompatIn] at hc
                   · rcases hk with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h

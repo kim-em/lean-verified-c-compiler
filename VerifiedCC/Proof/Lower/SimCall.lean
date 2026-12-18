@@ -19,7 +19,7 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   definition of the units or to the environment;
 * `lc_of_c`: **whenever C can make the call, so can `Lc`**, the same
   way (the converse of the step lemmas): the callee block is the same,
-  the definition's lowering `Lc` runs (`funcIn_of_funDefIn`) has the
+  the definition's lowering `Lc` runs (`funcIn_of_funDefInAt`) has the
   call's signature (`call_sig`), the arguments are not indeterminate
   (C passes them, `Passable`), and the parameters are bound alike
   (`bindParams_c`); an external call has the same ABI values
@@ -168,8 +168,7 @@ theorem lc_of_c {fl : Bool} (hS : SettingAt fl ps us) {a : C.Act} {a' : Lc.Act} 
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
     rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
-    have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
-      cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> simp [hft.1.1.2])
+    have hsg := call_sig htf hf hft hsig hcomp
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
     obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (by rw [hcs]; exact hok.entry.params) hids

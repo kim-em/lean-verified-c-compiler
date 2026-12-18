@@ -22,14 +22,17 @@ the calls, the returns and the environment with the floats slice
 - the facts of the expression match at `true` (`exprFactsAt`) take only
   the same fact: their start, step and calls (`exprMatch_call`) are the
   flag's;
-- the step of a ready call (`call_reach`), the returns' (`ret_step`) and
-  the environment's (`wait_step`) hold at `true` from the setting;
+- the step of a ready call (`call_reach`) holds at `true` from the
+  setting, and the returns' (`ret_step`) and the environment's
+  (`wait_step`) from the setting, for the expression match at `true`
+  (`exprMatchAt true`, with its resumptions `exprMatch_resumesInt`,
+  `exprMatch_resumesExt`);
 - a call's floating argument and result at `true`: a `double` argument
   becomes the same ABI value in C and in the target (`toAbiList_c`,
   `toAbiList_lc` at `true`); a prototype `double (double)` passes
   `funTypeOk` at `true` only, lowers at `true` only, and its result is
-  related at `true` (`retTyR_of_sig`); a `double` argument is its own
-  value at a `double` parameter's entry (`EntryId`);
+  related at `true` (`retTyR_of_sig`); `EntryId` holds at a parameter
+  received and declared as `double`;
 - an initialiser's step at `true` (`initStore_init`) takes a floating
   subobject: a `double`'s type lowers at `true` only (`styOf?`), its
   subobject is one an initialiser matches (`initTy`), and it is not a
@@ -76,6 +79,12 @@ example (hcode : ExprCodeOKH true) {ps us} [Profiles ps] (hS : SettingAt true ps
     ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
   msAt_reach hcode hS hms hinv h
 
+/-- The steps of every matched state at `false` too. -/
+example (hcode : ExprCodeOKH false) {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
+    (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (h : Lc.Step us E log t l t') :
+    Reach (exprMatch us) ps us E i (s₁, log) l t' :=
+  msAt_reach hcode hS hms hinv h
+
 /-! ### Calls, returns and the environment at `true` -/
 
 /-- The step of a ready call at `true`, from the setting alone. -/
@@ -93,19 +102,18 @@ example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i dst f sig arg
         (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call hS hms hinv
 
-/-- A return's step at `true`. -/
-example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hres : ResumesInt EM) {E log i v k a stk m K a'
-      stk' m' l t'}
-    (hms : MSAt EM ps us true i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt true ps (.ret v k a stk m))
-    (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us true E log (.ret v k a stk m) l t' :=
-  ret_step hS.units hS.rets hres hms hinv h
+/-- A return's step at `true`, from the setting. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i v k a stk m K a' stk' m' l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
+    (hinv : InvAt true ps (.ret v k a stk m)) (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
+    MatchedAt (exprMatchAt true us) ps us true E log (.ret v k a stk m) l t' :=
+  ret_step hS.units hS.rets (exprMatch_resumesInt us) hms hinv h
 
-/-- The environment's step at `true`. -/
-example {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true ps us) (hres : ResumesExt EM) {E log i stk m stk' m'
-      l t'}
-    (hms : MSAt EM ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true ps (.wait stk m))
-    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us true E log (.wait stk m) l t' :=
-  wait_step hS.units hS.lower hS.defs hres hms hinv h
+/-- The environment's step at `true`, from the setting. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i stk m stk' m' l t'}
+    (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true ps (.wait stk m))
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true E log (.wait stk m) l t' :=
+  wait_step hS.units hS.lower hS.defs (exprMatch_resumesExt us) hms hinv h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E : C.EnvSpec} : ZeroHAt true ps us E :=
@@ -170,6 +178,41 @@ example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
 
 /-! ### A call's floating argument and result -/
 
+/-- The prototype `double (double)`. -/
+def dblFn : FunType := .mk dblQ [dblQ] false true
+
+/-- An unqualified `float`. -/
+def fltQ : QualType := .mk (.float .float) {} none
+
+/-- **A `float` and a `double` argument become the same ABI values in C
+and in the target** at `true`, both ways, in order. -/
+example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v w : C.Val} {as : List C.AbiVal} :
+    (C.ToAbiList Target.x86_64_linux tb te m [(fltQ.ty, v), (dblQ.ty, w)] m' as →
+      Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as) ∧
+    (Cfg.ToAbiList m [(.flt .f32, v), (.flt .f64, w)] m' as →
+      C.ToAbiList Target.x86_64_linux tb te m [(fltQ.ty, v), (dblQ.ty, w)] m' as) := by
+  have hf : AbiTyRAt true Target.x86_64_linux fltQ.ty (.flt .f32) := by
+    refine ⟨by decide, ?_, by decide⟩
+    intro q h; cases h
+  have hd : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) := by
+    refine ⟨by decide, ?_, by decide⟩
+    intro q h; cases h
+  have hab : Pw (AbiTyRAt true Target.x86_64_linux) [fltQ.ty, dblQ.ty] [.flt .f32, .flt .f64] := .cons hf (.cons hd .nil)
+  exact ⟨fun h => toAbiList_c (vs := [v, w]) hab h, fun h => toAbiList_lc (vs := [v, w]) hab h⟩
+
+/-- A `float` is not compatible with a `double` (C17 6.2.7p1), so
+prototypes that differ in them are not compatible (6.7.6.3p15). -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty dblQ.ty = false := by
+  simp [C.tyCompatIn, fltQ, dblQ, QualType.ty]; decide
+
+/-- **Compatible prototyped function types have one signature at
+`true`** (`Common.sigOf?_compatIn`): here `double (double)` with
+itself, across units. -/
+example {R : Nat → Nat → Bool} {E : C.EnumCmp} {s s' : Sig}
+    (hc : C.funCompatIn R E dblFn dblFn = true) (hs : sigOf? Target.x86_64_linux dblFn true = some s)
+    (hs' : sigOf? Target.x86_64_linux dblFn true = some s') : s = s' :=
+  Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs hs'
+
 /-- **A `double` argument becomes the same ABI value in C and in the
 target** at `true`, both ways. -/
 example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} {as : List C.AbiVal} :
@@ -180,9 +223,6 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} {v : C.Val} 
     intro q h; cases h
   have hab : Pw (AbiTyRAt true Target.x86_64_linux) [dblQ.ty] [.flt .f64] := .cons hd .nil
   exact ⟨fun h => toAbiList_c (vs := [v]) hab h, fun h => toAbiList_lc (vs := [v]) hab h⟩
-
-/-- The prototype `double (double)`. -/
-def dblFn : FunType := .mk dblQ [dblQ] false true
 
 /-- **`double (double)` is a well-formed function type at `true` only**,
 and lowers at `true` only, to a binary64 parameter and result. -/
@@ -195,8 +235,8 @@ example : Typed.funTypeOk dblFn true = true ∧ Typed.funTypeOk dblFn false = fa
 example : RetTyRAt true Target.x86_64_linux dblFn.ret (some (.flt .f64)) :=
   retTyR_of_sig (sig := ⟨[.flt .f64], some (.flt .f64)⟩) (by decide) (by decide)
 
-/-- **A `double` argument is its own value at a `double` parameter's
-entry** (`EntryId`: C converts no floating argument at entry). -/
+/-- **`EntryId` at a parameter received and declared as `double`**:
+`C.entryVal` is the identity there. -/
 example (p : Param) (hi : p.incoming = dblQ) (hv : p.var.type = dblQ) (x : C.Val) :
     EntryId Target.x86_64_linux p x := by
   unfold EntryId; rw [hi, hv]; cases x <;> rfl

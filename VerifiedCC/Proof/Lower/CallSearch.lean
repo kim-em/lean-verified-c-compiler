@@ -9,24 +9,25 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 /-!
 # The call-node search
 
-`callSearch : CallSearchAt fl`, and so `ExprFacts.call` for the expression
-match (`exprMatch_call`). At a call instruction heading the operand
+`callSearch : CallSearchAt fl`, and so `ExprFactsAt.call` for the
+expression match at the flag (`exprMatch_call`). At a call instruction heading the operand
 match's code:
 
 * the match decomposes at its head (`MRAt.decomp`), which is the call node
-  (`Own.callHead`), C having unfolded and evaluated what it needs to
+  (`OwnAt.callHead`), C having unfolded and evaluated what it needs to
   reach it, in memory it leaves unchanged;
 * C catches up on the call's code-less operands (`MCalleeAt.catchUp`,
   `MArgsAt.catchUp`) to the values of the lowered callee and arguments,
   or goes wrong; with conflicting accesses it goes wrong too;
-* the caught-up expression is still a match (`MCtx`), so it has no hole
+* the caught-up expression is still a match (`MCtxAt`), so it has no hole
   and the call node is its only ready call node (`MRAt.good`);
 * the arguments' lowered types are their types at the ABI boundary
-  (`ValOk`, `Typed.argList`), the values fit them (`TyOK`), and the
+  (`AbiTyRAt fl`, from `ArgsTy`: `ValOk`, and at `true` also `FltOk`,
+  with `Typed.argList`), the values fit them (`ArgFits`), and the
   call's destination has its lowered result type (`CallRes`);
 * filling the call's hole with a value fitting the destination is
   replacing the call node by it (`plug_hole`); that value, in the
-  destination temporary, matches the code after the call (`MCtx`).
+  destination temporary, matches the code after the call (`MCtxAt`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -198,7 +199,7 @@ theorem call_argList {fl : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
 /-! ### The search -/
 
 section
-variable {L : C.Linked} {E : C.EnvSpec} {a : C.Act} {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame} {fl : Bool}
+variable {L : C.Linked} {E : C.EnvSpec} {a : C.Act} {c : C.ExprCont} {k : C.Cont} {stk : List C.Frame}
   {log : List C.Event}
 
 theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
@@ -289,7 +290,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
         (AgreeBelow.set _ (by simp; omega) v)
       simpa [MRP, Lc.Act.setDst] using this
 
-/-- **`ExprFacts.call` for the expression match.** -/
+/-- **`ExprFactsAt.call` for the expression match at the flag.** -/
 theorem exprMatch_call {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))

@@ -8,15 +8,15 @@ import VerifiedCC.Proof.Lower.Assemble
 /-!
 # The expression match at a call instruction
 
-`ExprFacts.call` for `exprMatch` (`exprMatch_call_of`): at a call
-instruction, the expression match is `FullM`'s first case with the call
+`ExprFactsAt.call` for `exprMatchAt fl` (`exprMatch_call_of`): at a call
+instruction, the expression match is `FullMAt`'s first case with the call
 at the head of the code (a combined redex in between its load and its
-store has an instruction other than a call next, `MidM.head`; a decided
-or ready condition branches next, `DecR`, `FullR`):
+store has an instruction other than a call next, `MidMAt.head`; a decided
+or ready condition branches next, `DecRAt`, `FullRAt`):
 
 * the call is the head of the operand match's code: C catches up on
-  the call's operands (`CallReady`). This is the call-node search
-  (`CallSearch`, a hypothesis here);
+  the call's operands (`CallReadyAt`). This is the call-node search
+  (`CallSearchAt`, a hypothesis here);
 * the operand match's code has all run, and the call is the head of
   what follows. Only an expression statement's continuation can start
   with a call (`fullR_head`): C catches up, discards the value, and hands

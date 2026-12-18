@@ -1221,11 +1221,12 @@ the rest of the assembly and the pin flip are open:
   `NotCall S`. When 3b-2h4 landed, `ExprFacts.step` was at `false` and
   the theorem at `true` stood alone; the assembly's part A has since
   put it into the facts at the flag (`ExprFactsAt`, `exprFactsAt`). The steps of call instructions,
-  `callUB` included, are the calls' proof's:
+  `callUB` included, are the calls' proof's. When 3b-2h4 landed,
   the calls' match (`exprMatch_call`, which proves `CallReady`, a ready
   call or C's silent failure, or a handoff), the call step's simulation
   (`call_reach`, the call transition and its label), and the target's
-  progress are still at `false`: `exprMatch_codeOK` (if the residual
+  progress were at `false`; the assembly's part B has since put the
+  first two at the flag. The target's progress is still at `false`: `exprMatch_codeOK` (if the residual
   lowered code has a first statement, it is `StOK`; it can be empty, as
   after a true `do` condition, where the target continues by
   `skipLoop`) and `rel_progress` (from a matched
@@ -1274,17 +1275,26 @@ the rest of the assembly and the pin flip are open:
   either flag. The calls' match (`exprMatch_call`, `callSearch`, with
   the ready call's arguments at `AbiTyRAt fl` and its signature from
   `sigOf?` at `fl`), the step of a ready call (`call_reach`), the
-  returns' (`ret_step`, with `ofAbiRetAt_lc`, `toAbiRetAt_lc`) and the
-  environment's steps (`wait_step`, with the calls in at `DefsOKAt fl`)
-  are at the flag. At `true` a call may pass and return `float` and
+  returns' (`ret_step`, with `toAbiRetAt_lc`, `toAbiRetAt_c`) and the
+  environment's steps (`wait_step`, with an external call's result read
+  by `ofAbiRetAt_lc` and the calls in at `DefsOKAt fl`) are at the flag. At `true` a call may pass and return `float` and
   `double` values. Their ABI values are their formats' (`abiTyRAt_cases`,
-  `ofAbiAt_c`, `toAbiAt_c`, `Proof/Lower/FrameAt.lean`). C converts no
-  argument of a floating parameter at entry (`entryIds_call`). The
+  `ofAbiAt_c`, `toAbiAt_c`, `Proof/Lower/FrameAt.lean`). At a floating
+  parameter, `C.entryVal` is the identity (`entryIds_call`). The binding
+  itself converts a K&R `float` parameter's received `double`
+  (`C.BindParams.consFlt`, C17 6.9.1p10); for a lowered definition
+  `ParamOK` rules that out, since the received and declared floating
+  kinds agree. The
   callee's received parameter types slice as its declared ones at either
   flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
   floating types are the same type, so a call's signature is the
-  callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`), as
-  the environment's declarations' are (`Common.extSigOK_of_extCallOK`).
+  callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`). An
+  external call's signature is that of every declaration of its symbol
+  in the lowered units (`Common.extSigOK_of_extCallOK`, with the units'
+  declarations `us.map (·.decls)`), through the environment's definition
+  type, which C asks to be compatible with each declaration and with the
+  call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here
+  checks a foreign implementation or its declarations.
   The statement simulation (`stmtAt_reach`) and the steps of every
   matched state (`msAt_reach`: statements, expressions, returns and the
   environment) now take only the code's first statement

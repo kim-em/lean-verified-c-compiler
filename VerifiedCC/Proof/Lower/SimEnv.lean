@@ -13,7 +13,7 @@ The steps of `Lc` while the environment has control (`Lc.State.wait`),
 against the C semantics' steps, in the terms of the overall relation
 (`Rel.lean`): for each, C takes the step with the same label, to a state
 that matches with the invariants, or to undefined behaviour or a
-contract violation (`Matched`).
+contract violation (`MatchedAt fl`, at the flag `fl` of the lowering).
 
 * `envIdle_step`, `envStep_step`, `exit_step`,
   `abort_step`: the same operations on memories equal but for `extDefs`
@@ -32,11 +32,12 @@ contract violation (`Matched`).
   (`ResumesExt`, a hypothesis on `EMatch`);
 * `callIn_step`, `callInUB_step`: the environment calls a function by
   its address; the function block is the C definition's, whose lowering
-  `Lc` runs (`funDefIn_of_funcIn`); C reads the arguments as `Lc` does,
+  `Lc` runs (`funDefIn_of_funcInAt`); C reads the arguments as `Lc` does,
   and binds the parameters as `Lc` does (`actR_entry`). What this needs of
-  each definition of the units (`DefOK`: not variadic, its parameters'
-  ABI types lowered alike, bound as the lowering binds them, of positive
-  sizes) are facts of the first slice, a hypothesis here (`DefsOK`).
+  each definition of the units (`DefOKAt fl`: not variadic, its
+  parameters' ABI types lowered alike, `AbiTyRAt fl`, bound as the
+  lowering binds them, of positive sizes) are facts of the first slice,
+  a hypothesis here (`DefsOKAt fl`).
 
 `wait_step` collects them: every step of a matching `Lc` state in which
 the environment has control is matched.

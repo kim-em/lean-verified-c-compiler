@@ -8,9 +8,8 @@ import VerifiedCC.Proof.Lower.ExprDecomp
 /-!
 # A call head, and C catching up on its operands
 
-* `Own.callHead`: the only head (`Own`) whose own code starts with a call
-  instruction is a call node whose operands' code has all run
-  (`Own.call`).
+* `OwnAt.callHead`: the only head (`OwnAt`) whose own code starts with a
+  call instruction is a call node whose operands' code has all run.
 * `MCalleeAt.catchUp`, `MArgsAt.catchUp`: C evaluates the call's code-less
   operands, in memory it leaves unchanged, to the values of the lowered
   callee and arguments (or goes wrong); the operands then match as

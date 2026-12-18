@@ -12,7 +12,7 @@ the C semantics' steps, in the terms of the overall relation
 (`Rel.lean`):
 
 * `retInternal_step`: into a caller of the units. The blocks the two
-  activations free are the same (`MS.ret`). `Lc` asks only that the
+  activations free are the same (`MSAt.ret`). `Lc` asks only that the
   value is not indeterminate; C asks more (`C.Passable`: a pointer to a
   live object), and is undefined otherwise (`C.Step.retIndetUB`). The
   value fills the caller's hole; how the suspended expression then
@@ -22,7 +22,7 @@ the C semantics' steps, in the terms of the overall relation
 * `retOut_step`, `retOutUB_step`: to the environment; C passes the value
   at the function's C result type as `Lc` passes it at the lowered one
   (`toAbiRetAt_lc`, `toAbiRetAt_c`), when the two types are related
-  (`RetsOK`: the first slice has no function returning a function
+  (`RetsOKAt fl`: the first slice has no function returning a function
   pointer; a hypothesis here, which holds of every list of units,
   `retsOKAt`).
 
