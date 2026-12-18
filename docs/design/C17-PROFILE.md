@@ -1266,6 +1266,31 @@ integer-to-pointer conversions (`(int *)n`) by `slice.conv`, retained
 intake restrictions, until #440 PR 3 (`slice.pun` and the other
 `slice.conv` refusals stay).
 
+- planned (milestone 10, #149): the profile's other stated restrictions
+  (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object
+  that a thread-ending call, `thrd_exit` or a foreign one, retired
+  early); blocking, on the
+  follow-ups that CONCURRENCY.md 12 lists for them.
+- planned (milestone 10, #149): a call on a mutex or condition variable
+  whose bytes the program overwrote while live is `wrong`, as is a
+  pending call's later phase on it (C17 does not
+  say whether the overwritten object still represents one, 7.1.4p1),
+  as is a call on a byte copy of one before an initialisation (7.26.1p4),
+  and a write into or end of one's storage while CONCURRENCY.md 2.2 counts a call on it pending, and a relock after a bare `mtx_destroy` (2.2);
+  blocking, on #414, which relaxes it only if a real program needs it.
+- planned (milestone 10, #149): the model keeps the pinned glibc's `errno` accesses in the
+  allocator calls, which 7.22.3p2 leaves out of race determination, so a race
+  on a published `errno` slot with one is `wrong` (CONCURRENCY.md 2.2); blocking, on #428.
+- planned (milestone 10, #149): a unit's `free` or `realloc` of a live block that a foreign
+  call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign
+  component lent without registering, is `wrong` (CONCURRENCY.md 2.2);
+  blocking, on #482.
+- planned (milestone 10, #149): a `wrong` verdict reached only through one of the
+  profile's runtime departures (a `call_once` rerun after the runtime's reset, TSS
+  destructor invocations past C17's budget or skipped by a truncated pass, `tss_create`'s unwritten `*key`, the null-key clear, the result
+  departures; CONCURRENCY.md 1.2.29 to 1.2.36); blocking, on the follow-up that
+  CONCURRENCY.md 12 lists (#477).
+
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in
 batches, without a review cycle of their own (coordinator, 2026-12-17).
