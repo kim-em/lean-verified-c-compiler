@@ -984,9 +984,9 @@ access through an inline conversion from an integer
 (`((struct S *)n)->a`) is refused by `slice.pun`, as one through a
 type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
-(`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`: a direct
-chain of conversions with at most one pointer addition outside it, as in
-`*(q + i)`, so `*(const int *)((int *)n + 1)` is refused) is admitted (`Slice.punBase`;
+(`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`, `*((int *)n - 1)`: a direct
+chain of conversions with at most one pointer offset outside it, as in
+`*(q + i)` and `*(q - i)`, so `*(const int *)((int *)n + 1)` is refused) is admitted (`Slice.punBase`;
 `*(k ? p : (int *)n)` stays refused), and `Slice.checkBackCast`'s
 forms are unchanged (`(struct S *)(int *)n` stays refused). A
 pointer-to-integer conversion the frontend retains in a static
@@ -997,7 +997,10 @@ Three cases follow. Retained stores out of layout order, with a
 conversion in any retained value, are `slice.init-order`'s. So is an
 integer-to-pointer conversion in a retained value beside another
 retained value that may read an object or have a side effect, in layout
-order too (`Slice.intToPtrSiblingAt?`). A retained replicated GNU range
+order too (`Slice.intToPtrSiblingAt?`). The self-reference rule applies
+as for any impure value: `unsigned long v[2] = { (unsigned long)&v[0]
+};` names `v` beside an implicit zero step and is refused
+(`slice.init-order`). A retained replicated GNU range
 value with a conversion is `slice.range`'s. A static object's
 initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned

@@ -1206,7 +1206,8 @@ conservative, as the intake does not see the context of `*q`.
 Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
 access through `q` when `q` goes through a type-changing pointer
 conversion (`tcIn`: not a round trip), unless it has a recognised form
-(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions applied
+(`goodPun`): `*q` or `q[i]` (or `*(q + i)`, `*(q - i)`: one outer
+pointer offset) with `q` a chain of conversions applied
 directly to a pointer read from an object, returned by a call or (since
 #440 PR 3b) converted from an integer (`*(int *)n`); never a member
 access through such a chain. `mixedConv` is checked first, so where it
@@ -1523,8 +1524,9 @@ A GNU range designator (`[lo ... hi] = x`) whose value has no side
 effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
 each element of the range a store of the same elaborated `x`, at the same
 position, so `x` is evaluated once per element. GCC's documentation
-promises only that its side effects happen once (GCC 11.5 at `-O0`
-computes a pure replicated value once per element too). The semantics
+promises only that its side effects happen once; GCC can recompute a
+side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
+`[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
 performs an initialiser's steps in the frontend's order (`Step.initStore`:
 the first pending step), each value evaluated at its store, so
 `{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
@@ -1731,9 +1733,11 @@ when it is evaluated (`C.Mem.IntToPtr`), and C17 6.7.9p23 leaves the
 evaluations of the values indeterminately sequenced, while the semantics
 evaluates them in list order (`Step.initStore`). In
 `int *v[2] = {(int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b};`,
-with `b` placed just after `a`, list order gives `v[0]` no provenance
-(`b` is not yet exposed), and evaluating the second value first gives it
-`b`'s: the semantics would lose a defined execution. Refused,
+with private `static int a[2], b[2];` and `b` placed just after `a`, the
+first value is the integer of `&b[1]`: list order gives `v[0]` no
+provenance (`b` is not yet exposed), so a later `*v[0]` is undefined,
+and evaluating the second value first gives it `b`'s, so `*v[0]` reads
+`b[1]`: the semantics would lose a defined execution. Refused,
 conservatively (a read or a call counts as possibly exposing), in layout
 order too; a value an override drops is not retained, so it does not count. -/
 def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
@@ -1771,9 +1775,10 @@ object (`Expr.initPure`) and either
   last in list order, first in layout order, and
   `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
 
-For lists with no hoisted value, these are the programs refused while
-the frontend gave layout order, re-expressed for list-order steps (a
-hoisted one is `checkHoisted`'s). An out-of-order list whose values read
+For lists with no hoisted value, the layout-descent and self-reference
+cases are the programs refused while the frontend gave layout order,
+re-expressed for list-order steps (a hoisted one is `checkHoisted`'s);
+the integer-to-pointer sibling case is new with #440 PR 3b. An out-of-order list whose values read
 nothing is accepted: its values are fixed for the whole initialiser (a read of a
 value the frontend hoisted counts as the value, `Expr.initPure`); so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a

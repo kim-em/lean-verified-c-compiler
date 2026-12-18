@@ -1207,7 +1207,7 @@ theorem unexposed_no_cand (v : Nat) (blk : Block) (a : Nat) :
   rintro ⟨hb, -, -, hx, -⟩
   simp [pm] at hb; subst hb; simp [xBlk] at hx
 
-/-- Once exposed, `x` is the only candidate of every address. -/
+/-- Once exposed, any candidate of an address is `x`. -/
 theorem x_only_cand_any (v : Nat) (b : BlockId) (blk : Block) (a : Nat) :
     Mem.Cand (pm (xBlk true) pStored) v b blk a → b = 0 := by
   rintro ⟨hb, -, -, -, ha, -⟩

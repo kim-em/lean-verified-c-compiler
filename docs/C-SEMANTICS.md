@@ -12251,8 +12251,8 @@ reached through another pointer (`(((struct A *)n)->c = 1) + (q->i =
 `n` the integer of `p`), which 6.5p2 does not make undefined. An element
 access through one (`*(int *)n`, `((unsigned char *)n)[i]`) is
 classified as one through a pointer held in a variable is
-(`C.elemRepr`), and admitted when it is `*q` or `q[i]` (or `*(q + i)`,
-one pointer addition) with `q` a chain of conversions applied directly
+(`C.elemRepr`), and admitted when it is `*q` or `q[i]` (or `*(q + i)` or `*(q - i)`,
+one outer pointer offset, 6.5.6p8) with `q` a chain of conversions applied directly
 to the integer (`Slice.punBase`, `Slice.goodPun`); other spellings that
 may designate the same object stay refused by `slice.pun`, `*(k ? p :
 (int *)n)`, `*((int *)n + 1 + 1)` and `*&*(int *)n` (6.5.15p4, 6.5.6p8,
@@ -13391,8 +13391,10 @@ refusal.
   integers: `{ (free(p), 0), *p }` and `{ x / y, spin() }`, with `spin`
   never returning (6.8.5p6), are admitted, and in each C17 allows the
   second value first. Since #440 PR 3b, provenance adds more
-  witnesses. In the following, `b` is placed just after `a`, `n` is the
-  integer of `&b[1]`, and `b` is not yet exposed:
+  witnesses. In the following, `static int a[2], b[2];` with `b`
+  placed just after `a`, `n` is the integer of `&b[1]`, `b` is not yet
+  exposed, and a pointer stored into `v[0]` is then used, `return
+  *v[0];`:
   `{ from_bits(n), ((void)(unsigned long)b, b) }`, with
   `from_bits` a defined function returning `(int *)n`; a pointer
   loaded from `n`'s copied bytes (`Mem.Decode.ptrInts`) beside the same
@@ -13406,10 +13408,14 @@ refusal.
   ([c17-38](#c17-38)), before a retained `[1] = (int *)n`; and, with
   no conversion in the unit, a foreign `from_bits(n)` beside `echo(b)`,
   which shares `b` at the boundary. In each, list order reaches a
-  stuck or `wrong` state where the other order is defined. The intake
-  refuses only an integer-to-pointer conversion in a retained value
-  beside another retained value that may read an object or have a side
-  effect (`Slice.intToPtrSiblingAt?`, `slice.init-order`). Lifting the
+  stuck or `wrong` state (for a pointer stored in `v[0]`, at the later
+  `*v[0]`) where the other order is defined. One guard is specific to
+  these witnesses: the intake refuses an integer-to-pointer conversion in
+  a retained value beside another retained value that may read an object
+  or have a side effect (`Slice.intToPtrSiblingAt?`, `slice.init-order`).
+  The other initialiser-order checks above also apply, so some
+  designated spellings are refused (`{ [1] = (unsigned char)p, [0] =
+  spin() }`, out of layout order); the rest are admitted. Lifting the
   entry needs the semantics to take every order 6.7.9p23 allows,
   keeping the stores in list order (p19), or a broad refusal of lists
   whose values may interact (#688).

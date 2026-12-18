@@ -1584,8 +1584,9 @@ private def withGen : ExprNode → Bool → ExprNode
 -- order too, are refused (`intToPtrSiblingAt?`: in the sibling guards
 -- further down, the second of which is Codex round 7's witness,
 -- evaluating the second value first exposes `b` before the first is
--- converted); one in layout order with pure siblings is admitted, and so
--- is one an override drops.
+-- converted); with pure siblings the sibling guard admits one in layout
+-- order (the self-reference rule still refuses one naming the object
+-- beside a zero step), and so is one an override drops.
 #guard ids? "static int a[1] = {3}, b[1] = {7}; int f(void) { int *p = a + 1, *q = b; if (p != q) return 0; int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0] = (int *)(unsigned long)b }; return *v[1]; }" == some ["slice.init-order"]
 #guard ids? "int a[3]; int f(void) { int *v[2] = { [0 ... 1] = (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.range"]
 -- Each direction alone, in an automatic object's initialiser; a static

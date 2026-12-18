@@ -9,7 +9,9 @@ import LeanCFrontend.Frontend
 
 The pinned lean-c-frontend folds the initialiser of an object with static
 storage to a constant where it can, and keeps the folded value in the
-typed initialiser (`StaticInit.staticScalar`); a pointer-to-integer
+flattened initialiser; the typed initialiser (`StaticInit.staticScalar`)
+may keep a top-level conversion to `_Bool` with its operand (`_Bool b =
+&x;`, flattened to the byte 1); a pointer-to-integer
 conversion it does not fold (`unsigned long t = (unsigned long)&x;`) is
 kept as a `pointerToInt` expression, which the slice refuses
 (`Slice.checkStaticInit`) after this check. For an arithmetic type the
