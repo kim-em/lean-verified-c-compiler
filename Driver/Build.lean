@@ -197,8 +197,9 @@ def hasDepFile (o : Options) : Bool :=
 `-MQ`, `-MP`, `-MG`), given with neither `-MD` nor `-MMD`, as its words:
 GCC's preprocessor refuses it ("to generate dependencies you must
 specify either -M or -MM") unless `DEPENDENCIES_OUTPUT` or
-`SUNPRO_DEPENDENCIES` selects a mode, which the driver refuses for
-compiled C anyway (`checkDepEnv`). C the frontend compiles is preprocessed by the
+`SUNPRO_DEPENDENCIES` supplies a dependency mode, which the driver refuses
+for compiled C anyway (`checkDepEnv`); `-MG` needs `-M` or `-MM` even
+then. C the frontend compiles is preprocessed by the
 frontend, and a host pass (for `-save-temps` or `-H`) is planned only for
 some compilations, so the driver refuses it itself, for every C
 compilation alike (#385, a8). -/
@@ -380,8 +381,9 @@ else the command line says (Codex round 2 on PR #128): the pure queries
 dash), which ld answers and then exits without linking, as measured with
 the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
 `--print-memory-usage` and `--print-map` print and link). For deciding whether a link to `/dev/null` wrote its
-output, or a staged link to its reserved staging file (`linkerNoOutput`,
-`linkProduced`; #385, a4), where no stamp or existence can tell, and
+output, where no stamp can tell, or a staged link to its reserved
+staging file, which exists before ld runs, so that existence alone cannot
+tell (`linkerNoOutput`, `linkProduced`; #385, a4), and
 whether an unstaged link's dependency file named after its output is
 written (`depNamesLinkOutput`). -/
 def ldNoOutputNames : List String :=
@@ -1024,10 +1026,11 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option Str
     | _ => none
 
 /-- `stagedLinkProblem`, with the file system's directories. -/
-def checkStagedLink (o : Options) (ours : Option String := none) : IO Unit := do
+def checkStagedLink (o : Options) (ours : Option String := none)
+    (isDir : String → IO Bool := fun v => System.FilePath.isDir v) : IO Unit := do
   -- Only the user's effective map destination is looked up (`userLastMap`).
   let dirs ← match userLastMap o ours with
-    | some (_, v) => do pure (if ← System.FilePath.isDir v then [v] else [])
+    | some (_, v) => do pure (if ← isDir v then [v] else [])
     | none => pure []
   if let some e := stagedLinkProblem o (dirs.contains ·) ours then die e
 

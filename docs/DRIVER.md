@@ -137,9 +137,9 @@ publishes no image: a staged link leaves the file `-o` names as it was
 (but for the other outputs the user names, as *Staging* says). This holds
 whether or not the check takes the link (staged, or in place outside its
 scope, `-Wl,-z,lazy` say), with one exception in place: when the user's
-own dependency file has the output's name, it is written as GCC writes
-it (*Dependency files*), and that changed file is taken for the link's
-output, which then succeeds as GCC's does; a partial link
+own dependency file has the output's name (not `/dev/null`), it is
+written as GCC writes it (*Dependency files*), and that write's changed
+stamp is taken for the link's output, which then succeeds as GCC's does; a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -210,7 +210,7 @@ driver's own, so the write could not be kept private; given directly, the
 same options work, `-MF`, `-MT`, `-MQ`, `-MP` and `-MG` only in a
 dependency mode (`-M`, `-MM`, `-MD`, `-MMD`; `-MG` with `-M` or `-MM`), as
 GCC's preprocessor requires when no dependency variable (refused above)
-selects one. When the dependency file has
+supplies a mode; `-MG` needs `-M` or `-MM` even then. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when

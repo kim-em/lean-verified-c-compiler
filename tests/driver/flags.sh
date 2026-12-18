@@ -332,7 +332,7 @@ for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
     && pass "-c $f t.c: refused for the dependency mode" || fail "-c $f t.c: wrong refusal: $(head -1 "$out/l.stderr")"
 done
 same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
-CTRL_PLAN=$(grep -c -- '"-cc1" "t.c"' "$out/l.stderr")
+grep -q -- '"-cc1" "t.c"' "$out/l.stderr" && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
 # Not a dry run: refused for -S too, no assembly written; and -MT's operand
 # -MD is a target, not a mode.
 for a in "-S -MP t.c" "-c -MT -MD t.c -o t.o"; do
@@ -341,7 +341,6 @@ for a in "-S -MP t.c" "-c -MT -MD t.c -o t.o"; do
   has -- "to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" && [ ! -e "$out/l/t.s" ] \
     && pass "$a: refused for the dependency mode" || fail "$a: wrong refusal: $(head -1 "$out/l.stderr")"
 done
-[ "$CTRL_PLAN" -ge 1 ] && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
 LC_ALL=C same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
 has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
   && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
@@ -1047,9 +1046,11 @@ done
 rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2.o) || fail "-c du2.c: the fixture is not compiled"
 for args in "-fvcc-require-image-check du.c -Wl,--target-help" "solo.S du2.o -Wl,--version"; do
   rm -f "$work/app.d"; echo old > "$work/app.d"; cp "$work/app.d" "$out/du.seed"
+  case $args in *target-help) ans=elf_x86_64 ;; *) ans='GNU ld' ;; esac
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" -MD $args -o app.d > /dev/null 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
+  if (cd "$work" && "$cc" -MD $args -o app.d > "$out/du.out" 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
   elif ! grep -q "the linker wrote no output" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  elif ! grep -q "$ans" "$out/du.out"; then fail "-MD $args -o app.d: ld did not answer before the refusal"
   elif cmp -s "$work/app.d" "$out/du.seed"; then pass "-MD $args -o app.d, a staged query: refused after the link, the earlier app.d left as it was"
   else fail "-MD $args -o app.d, a staged query: app.d replaced ($(head -1 "$work/app.d"); $(head -1 "$out/du.err"))"; fi
 done

@@ -240,7 +240,7 @@ def replayCppScript (cc : String) (path : Option String := none) : String :=
 
 /-- The caller's `PATH`, each relative entry (an empty one, the current
 directory, too) made absolute against `base`, the caller's directory or
-an alias of it, if `PATH` is set. -/
+an alias of it, which has no `:` (`callerPathAbs` makes sure). -/
 def absPathEntries (path : String) (base : String) : String :=
   ":".intercalate (path.splitOn ":" |>.map fun d =>
     if d.startsWith "/" then d else if d.isEmpty then base else (System.FilePath.mk base / d).toString)
@@ -251,6 +251,16 @@ entry can hold, is named through a symbolic link `dir/caller` to it
 (#442's fifth review); a `dir` with a `:` itself then fails. -/
 def callerPathAbs (dir : String) : IO (Option String) := do
   let some p ← IO.getEnv "PATH" | return none
+  -- An absolute entry that names a directory is resolved here too, as it
+  -- can depend on the current directory (`/proc/self/cwd/tools`); one
+  -- whose real path has a `:`, or that does not resolve, is kept as it is
+  -- (#442's sixth review).
+  let p := ":".intercalate (← (p.splitOn ":").mapM fun (d : String) => do
+    if !d.startsWith "/" then return d
+    try
+      let r := (← IO.FS.realPath d).toString
+      return (if r.contains ':' then d else r : String)
+    catch _ => return d)
   let cwd := (← IO.currentDir).toString
   let relative := (p.splitOn ":").any (!·.startsWith "/")
   if !relative || !cwd.contains ':' then return some (absPathEntries p cwd)
@@ -261,10 +271,11 @@ def callerPathAbs (dir : String) : IO (Option String) := do
   if r.exitCode != 0 then throw (IO.userError s!"lean-cc: {link}: {r.stderr.trimAscii}")
   return some (absPathEntries p link)
 
-/-- The files `execvp` would try for the name `cc` (no `/`) on the search
+/-- The files the Lean runtime's process launcher (libuv's, an
+`execvp`-like search) would try for the name `cc` (no `/`) on the search
 path `path`, in order: each entry joined with `cc`, an empty entry the
-current directory (`.`), an unset `PATH` `/usr/bin:/bin`, libuv's
-default and so the Lean runtime's (#442's third review). -/
+current directory (`.`), and an unset `PATH` libuv's default
+`/usr/bin:/bin` (not glibc `execvp`'s; #442's third review). -/
 def hostCCCandidates (path : Option String) (cc : String) : List String :=
   (path.getD "/usr/bin:/bin").splitOn ":" |>.map fun d =>
     (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
@@ -294,7 +305,14 @@ def resolveHostCC (cc : String) : IO String := do
   let r ← IO.Process.output { cmd := "/usr/bin/env", args := #["-i", "/bin/sh", "-c", script, "sh"] ++ cands.toArray }
   if r.exitCode != 0 || r.stdout.isEmpty then
     throw (IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {cwd}, so the recorded unit cannot be recompiled")
-  return abs r.stdout
+  -- Its directory resolved here, its own name kept (a link named `gcc`
+  -- stays one): an absolute entry can depend on the current directory too
+  -- (`/proc/self/cwd/tools`; #442's sixth review).
+  let f := System.FilePath.mk (abs r.stdout)
+  match f.parent, f.fileName with
+  | some d, some leaf =>
+    try return ((← IO.FS.realPath d) / leaf).toString catch _ => return f.toString
+  | _, _ => return f.toString
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the

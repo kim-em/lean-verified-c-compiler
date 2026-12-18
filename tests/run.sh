@@ -1052,6 +1052,28 @@ if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$s
   check_run "separate link: a caller's directory with ':' and a relative PATH entry: the replay runs the caller's companion" "$cp/app"
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
 rm -rf "$cp" "$sl/src/x"
+#     An absolute PATH entry that depends on the current directory
+#     (/proc/self/cwd/tools): resolved from the caller's, both for the gcc
+#     and for what a stable gcc wrapper runs by name. The recorded
+#     directory's tools are working decoys that log (#442's sixth review).
+if [ -d /proc/self/cwd ]; then
+  pc="$sl/pc"; rm -rf "$pc" "$sl/src/tools"; mkdir -p "$pc/tools" "$pc/stable" "$sl/src/tools"
+  for w in gcc companion; do
+    printf '#!/bin/sh\necho %s >> %s\nexec %s "$@"\n' "$w" "$(sq "$pc/recorded")" "$(sq "$(abs_cmd gcc)")" > "$sl/src/tools/$w"
+    printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo %s >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$w" "$(sq "$pc/log")" "$(sq "$(abs_cmd gcc)")" > "$pc/tools/$w"
+  done
+  printf '#!/bin/sh\nexec companion "$@"\n' > "$pc/stable/gcc"; chmod +x "$pc"/tools/* "$pc/stable/gcc" "$sl/src/tools"/*
+  if (cd "$pc" && PATH="/proc/self/cwd/tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
+     && has -x gcc < "$pc/log" && [ ! -e "$pc/recorded" ]; then
+    pass "separate link: PATH=/proc/self/cwd/tools: the replay runs the caller's gcc"
+  else fail "separate link: PATH=/proc/self/cwd/tools: $(head -3 "$out/stage.err"); recorded: $(cat "$pc/recorded" 2>/dev/null)"; fi
+  rm -f "$pc/log" "$pc/recorded"
+  if (cd "$pc" && PATH="$pc/stable:/proc/self/cwd/tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app2 2>"$out/stage.err") \
+     && has -x companion < "$pc/log" && [ ! -e "$pc/recorded" ]; then
+    pass "separate link: a stable gcc wrapper's companion on /proc/self/cwd/tools: the replay runs the caller's"
+  else fail "separate link: a companion on /proc/self/cwd/tools: $(head -3 "$out/stage.err"); recorded: $(cat "$pc/recorded" 2>/dev/null)"; fi
+  rm -rf "$pc" "$sl/src/tools"
+else echo "SKIP separate link: /proc/self/cwd PATH entries (no /proc)"; fi
 #     PATH unset: the default (/usr/bin:/bin), where the host's gcc is.
 if [ "$(abs_cmd gcc)" = /usr/bin/gcc ]; then
   if (cd "$sl/rp" && env -u PATH "$cc" --check-image=app 2>"$out/stage.err"); then pass "separate link: PATH unset: --check-image replays with /usr/bin/gcc"
