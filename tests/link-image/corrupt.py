@@ -57,6 +57,8 @@ usage: corrupt.py IN OUT KIND ARG...
   tlsat SECTION     set PT_TLS's p_offset, p_vaddr (and p_paddr) and p_filesz to SECTION's, and
                     p_memsz to its p_filesz plus the old tail
   tlsdup            turn PT_GNU_STACK into a copy of PT_TLS (a second PT_TLS)
+  dynbind SYM B     set the binding of the dynamic symbol SYM (.dynsym) to B
+  dynother SYM V    set st_other (the visibility) of the dynamic symbol SYM to V
 """
 import struct
 import sys
@@ -85,9 +87,9 @@ def section_index(b, name):
     return next(i for i, h in enumerate(sections(b)) if h["name"] == name)
 
 
-def symbol(b, name):
+def symbol(b, name, table=2):
     ss = sections(b)
-    symtab = next(h for h in ss if h["type"] == 2)
+    symtab = next(h for h in ss if h["type"] == table)
     strtab = ss[symtab["link"]]
     for i in range(symtab["size"] // 24):
         o = symtab["off"] + 24 * i
@@ -143,6 +145,12 @@ def main():
     elif kind == "symtype":
         o = symbol(b, args[0])
         b[o + 4] = (b[o + 4] & 0xF0) | int(args[1], 0)
+    elif kind == "dynbind":
+        o = symbol(b, args[0], 11)
+        b[o + 4] = (b[o + 4] & 0x0F) | (int(args[1], 0) << 4)
+    elif kind == "dynother":
+        o = symbol(b, args[0], 11)
+        b[o + 5] = int(args[1], 0)
     elif kind == "symshndx":
         o = symbol(b, args[0])
         struct.pack_into("<H", b, o + 6, int(args[1], 0))
