@@ -163,3 +163,19 @@ while keeping the unit well typed (#368).
   renames `__initv.N`, the temporaries' form, is refused with it
   (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does
   not pass for a temporary's; the identifier is reserved (C17 7.1.3).
+* **A unit that only queries a refused attribute name**
+  (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
+  a driver refusal outside `compileUnit`). A `__has_attribute`,
+  `__has_cpp_attribute` or `__has_c_attribute` query on a name the
+  driver refuses (`noinit`, `persistent`, `retain`, and the symbol
+  attributes refused after a pointer declarator's `*`), unscoped or under
+  `gnu::`, is refused even when no branch the unit selects uses the
+  attribute. GCC accepts such units. The only exception is a plain
+  `__has_attribute(a)` that the frontend answers 1, as GCC 11.5 and 14
+  do in every dialect (glibc's `__has_attribute (__used__)`). The
+  refusal is conservative: the frontend's preprocessor can answer these
+  queries differently from GCC, depending on GCC's version and
+  dialect, so the unit could select a different branch
+  (`tests/run.sh`, `pa-q-*`; docs/C-SEMANTICS.md, *Restrictions of the
+  supported domain*). Lifting it means answering each query as the
+  pinned GCC does.
