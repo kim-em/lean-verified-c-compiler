@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.AbiTests
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCC.Proof.Emit.Bytes
 
@@ -19,8 +20,9 @@ labelled by them (`Open.memLabel`, `.mem`), with their bytes
 forbidden, is `Abi.AccsMatch`'s, against the volatile ranges
 (`Open.volRangesOf`), tested in `Target/AbiTests.lean`. The link still
 carries the compiler's table of volatile accesses (`Link.Linked.vols`),
-which no step reads. Each test rejects a mutation of
-scripts/mutation_check.py (docs/design/MUTATIONS.md).
+which no step reads. Some of these tests are the named killers of
+mutants of scripts/mutation_check.py (docs/design/MUTATIONS.md); the
+others are direct examples, named by no mutant.
 
 * `outA_records_write`, `outA_records_read`: the lifting lists a granted
   access's span, and forgets to `Out`;
@@ -54,7 +56,14 @@ scripts/mutation_check.py (docs/design/MUTATIONS.md).
   objects at the labels' addresses (an array of unknown length at its
   symbol's size);
 * `iface_vols`: the interface lists the volatile objects a unit defines
-  or uses, at their labels, and no other.
+  or uses, at their labels, and no other;
+* `xchg_tags`, `xchg_tag_matches`: in a linked image the machine's tag
+  (`xchgAt`) is true at a memory `xchg` and false at a register `xchg`
+  and at a load, and it decides whether a read and a write match one
+  volatile write;
+* `read_then_refused_write`, `hwFault_keeps_read`: a write refused after
+  a granted read lists the read alone, and the hardware fault's step to
+  `failHw` is labelled by that read, with its bytes before the step.
 -/
 
 namespace VerifiedCC.Target.OpenVolTests
@@ -674,5 +683,93 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
   refine ⟨storeNext s, hlift ▸ Step.exec hoc hni hf ho, ?_⟩
   simp (disch := decide) only [List.range, List.range.loop, List.map_cons, List.map_nil, hbytes]
   decide
+
+/-! ## The `xchg` tag of a machine event, and a fault after a granted access -/
+
+/-- `xchg [rip + counter], rax`, a memory `xchg`. -/
+def xchgMemI : Instr := .regular .W64 .W64 (.xchg (.mem
+    { base := some .rip, idx := none, disp := .sub (.label "counter") .after_current_instruction, seg := none })
+    (.low .rax .W64)) false
+
+/-- `xchg rdi, rax`, a register `xchg`. -/
+def xchgRegI : Instr := .regular .W64 .W64 (.xchg (.reg (.low .rdi .W64)) (.low .rax .W64)) false
+
+/-- A unit whose code is a memory `xchg` at `0x400f00`, a register `xchg`
+at `0x400f07` and the load `mov rax, [rip + counter]` at `0x400f0a`
+(`LinkTests.loadI`), linked with `LinkTests.libc`. -/
+def xchgText : Link.Piece where
+  foreign := false
+  kind := .text
+  base := 0x400f00
+  dirs := [⟨.label "main", 0⟩, ⟨.instr xchgMemI, 7⟩, ⟨.instr xchgRegI, 3⟩, ⟨.instr LinkTests.loadI, 7⟩,
+    ⟨.instr LinkTests.retI, 1⟩]
+
+def xchgUnitA : Link.Component :=
+  { LinkTests.unitA with pieces := xchgText :: LinkTests.unitA.pieces.tail, defs := { name := "main", size := 18 } :: LinkTests.unitA.defs.tail }
+
+def xchgLink : Except (List Link.LinkError) Link.Linked := Link.link [xchgUnitA, LinkTests.libc] LinkTests.envRetL
+
+/-- The directives of `xchgLink` at the three instructions. -/
+theorem xchg_link_dirs :
+    (match xchgLink with
+      | .ok L => decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x400f00)).map (·.directive) =
+            [.label "main", .instr xchgMemI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x400f00)).map (·.size) == [0, 7] &&
+          decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x400f07)).map (·.directive) = [.instr xchgRegI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x400f07)).map (·.size) == [3] &&
+          decide ((LinkTests.dirsAt L.exe (Int64.ofNat 0x400f0a)).map (·.directive) = [.instr LinkTests.loadI]) &&
+          (LinkTests.dirsAt L.exe (Int64.ofNat 0x400f0a)).map (·.size) == [7]
+      | .error _ => false) = true := by
+  decide +kernel
+
+/-- **The machine's `xchg` tag** (`Open.xchgAt`, Codex's first review of
+PR #558): in a linked image, true at the memory `xchg` and false at the
+register `xchg` and at the load. -/
+theorem xchg_tags (L : Link.Linked) (hL : xchgLink = .ok L) (st : Link.Linked.Stack) :
+    xchgAt (L.toImage st) (Int64.ofNat 0x400f00) = true ∧
+      xchgAt (L.toImage st) (Int64.ofNat 0x400f07) = false ∧
+      xchgAt (L.toImage st) (Int64.ofNat 0x400f0a) = false := by
+  have h := xchg_link_dirs
+  rw [hL] at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨h1, n1⟩, h2⟩, n2⟩, h3⟩, n3⟩ := h
+  have he : (L.toImage st).exe = L.exe := rfl
+  refine ⟨?_, ?_, ?_⟩ <;> unfold xchgAt <;> rw [he, LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt _ _)]
+  · rw [h1, n1]; decide
+  · rw [h2, n2]; decide
+  · rw [h3, n3]; decide
+
+/-- **The tag decides the match**: the read and the write of a step of
+the memory `xchg` of `xchgLink`, labelled with its machine tag, match
+one volatile write (`AbiTests.X`'s range at `0x3000`), and the same
+accesses labelled with the load's tag do not. -/
+theorem xchg_tag_matches (L : Link.Linked) (hL : xchgLink = .ok L) (st : Link.Linked.Stack) :
+    Abi.EvMatch AbiTests.X (.mem (xchgAt (L.toImage st) (Int64.ofNat 0x400f00))
+        [.read 0x3000 4 none, .write 0x3000 4 (some [1, 0, 0, 0])]) [.vol true 0x3000 (.mk 32 1)] ∧
+      ¬ Abi.EvMatch AbiTests.X (.mem (xchgAt (L.toImage st) (Int64.ofNat 0x400f0a))
+        [.read 0x3000 4 none, .write 0x3000 4 (some [1, 0, 0, 0])]) [.vol true 0x3000 (.mk 32 1)] := by
+  obtain ⟨h1, -, h3⟩ := xchg_tags L hL st
+  rw [h1, h3]
+  exact ⟨AbiTests.evMatch_xchg, AbiTests.not_evMatch_xchg_plain⟩
+
+/-- **A write refused after a granted read** (an `xchg` of read-only
+memory, say): the read is listed and the refused write is not. -/
+theorem read_then_refused_write {Data : Type} (P : Perms) (s : Kraken.MachineState Data)
+    (hr : P.read (sp 16 18)) (hw : ¬ P.write (sp 16 18)) :
+    OutA P (.require_read_access (sp 16 18) fun _ => .require_write_access (sp 16 18) fun _ => .done s)
+      (.fault (.noWrite (sp 16 18))) [.read (sp 16 18)] :=
+  .readOk hr (.writeBad hw)
+
+/-- **A hardware fault after a granted access keeps it** (`Step.hwFault`,
+Codex's first review of PR #558): the step to `failHw` is labelled by the
+read, with the bytes before the step, and no write. -/
+theorem hwFault_keeps_read (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap) (f : Fault)
+    (ho : OurCode I s.pc) (hni : ¬ InnerRet ctl s.pc) (hf : X64.Fetch I.base s.pc)
+    (hout : OutA (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done) (.fault f) [.read (sp 16 18)])
+    (hg : ¬ (X64.GuardFault I.base s.data.dmem f ∧ X64.StackFaultAt I.base s.pc s.data.regs f))
+    (hne : f ≠ .invalidOpcode) (h0 : byte s.data.dmem 16 = some 3) (h1 : byte s.data.dmem 17 = some 4) :
+    Step I (.run s ctl h) (some (.mem (xchgAt I.base s.pc) [.read 16 2 (some [3, 4])])) (.failHw s f) := by
+  have hs := Step.hwFault ho hni hf hout hg hne (h := h)
+  simpa [memLabel, lift_read_bytes _ none h0 h1] using hs
 
 end VerifiedCC.Target.OpenVolTests

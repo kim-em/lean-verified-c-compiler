@@ -250,13 +250,14 @@ theorem wf_refuses_other_profile (P : LeanCFrontend.Ast.Program) (hP : P.target 
 
 /-- The definitions the target-parametric statements are built from
 (and the statements) name no fixed profile: the C-level target reaches
-the source semantics, the startup states and the interface only as
-their parameter `T`. -/
+the source semantics, the startup states, the interface and the boundary
+relation (`abiCtx`'s volatile ranges, `abiRel`) only as their parameter
+`T`. -/
 theorem statements_take_target : True := by
   run_tac do
     let env ← Lean.getEnv
     for n in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.pins, ``Main.pin,
-        ``Main.ImageStart, ``Main.RefinesAt, ``Main.SafeAt] do
+        ``Main.ImageStart, ``Main.abiCtx, ``Main.abiRel, ``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
       for c in [``LeanCFrontend.Target.x86_64_linux, ``LeanCFrontend.Target.x86_64_linux_ldbl64,
           ``LeanCFrontend.Target.aarch64_linux, ``LeanCFrontend.Target.all] do
@@ -268,7 +269,8 @@ theorem statements_take_target : True := by
   -- (`default`, say).
   run_tac do
     let env ← Lean.getEnv
-    let users := [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.ImageStart, ``Main.pins, ``Main.pin]
+    let users := [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.ImageStart, ``Main.pins, ``Main.pin,
+      ``Main.abiCtx, ``Main.abiRel]
     for n in users ++ [``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
       let .lam _ _ body _ := d.value | throwError m!"{n} does not take the target first"
@@ -276,8 +278,12 @@ theorem statements_take_target : True := by
       let body := body.instantiate1 T
       if let some e := body.find? fun e => users.any e.isAppOf && e.getAppNumArgs ≥ 1 && e.getArg! 0 != T then
         throwError m!"{n} uses {e.getAppFn} at a target other than its own"
-      for u in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageStart] do
+      for u in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageStart, ``Main.abiRel] do
         unless n == ``Main.RefinesAt || n == ``Main.SafeAt do continue
+        unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
+      -- the boundary relation's context reads the interface at its own `T`
+      if n == ``Main.abiCtx || n == ``Main.abiRel then
+        let u := if n == ``Main.abiCtx then ``Main.ifaceOf else ``Main.abiCtx
         unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
   trivial
 
