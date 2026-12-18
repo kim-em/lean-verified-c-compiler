@@ -487,8 +487,8 @@ their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). The check
 needs at least one given unit with code or data
-(`CUnit.hasCheckedBytes`); given units of declarations alone are
-refused, since nothing would be compared with the image (#447), and
+(`CUnit.hasCheckedBytes`); given units with none (declarations
+alone, say) are refused, since nothing would be compared with the image (#447), and
 may accompany a unit with code or data. Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
@@ -1165,8 +1165,9 @@ links under `LC_ALL=fr_BE.utf8` (when installed) and the link's
 (the existing output kept), and `-Wl,-z,lazy -Wl,-M`. #447 adds
 `--check-image --c-unit` of declarations alone (one and two units
 refused, and with `--loader-only` the conflict reported), and beside a
-unit with code, or with data only, the check run (a changed
-`-D` or initializer rejected). The build-system harness
+unit with code, or with only `.data`, `.bss` or `.rodata`, given
+first or second, the check run (a changed `-D` or initializer
+rejected). The build-system harness
 asserts that the build's own link of each program ran the check (a
 `check-image` pass in its `--time-report`). In
 `tests/lean/DriverTests.lean`, `unit_records` covers the record's

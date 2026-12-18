@@ -425,11 +425,12 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     if units.isEmpty && !loaderOnly then
       return ← fail "lean-cc: --check-image needs a --unit or --c-unit, or an image with lean-cc's unit records (without a unit nothing is compared with a model), or --loader-only"
     if !units.isEmpty && loaderOnly then return ← fail "lean-cc: --loader-only takes no --unit"
-    -- Given units (`--unit`, `--c-unit`) with no code or data
-    -- (declarations alone) leave nothing to compare either, as the
-    -- image's records do above (#447).
+    -- Given units (`--unit`, `--c-unit`) with no code or data (such as
+    -- declarations alone, or definitions the frontend dropped as unused)
+    -- leave nothing to compare either, as the image's records do above
+    -- (#447).
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
-      return ← fail s!"lean-cc: {path}: the given units have no code or data (declarations alone), so nothing would be compared with a model"
+      return ← fail s!"lean-cc: {path}: the given units have no code or data, so nothing would be compared with a model"
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)

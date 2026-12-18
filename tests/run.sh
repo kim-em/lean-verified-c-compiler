@@ -1476,26 +1476,44 @@ done
 "$cc" --check-image="$out/stage/val" --loader-only --c-unit="$out/stage/decl.c" 2>"$out/stage.err"; drc=$?
 [ "$drc" = 1 ] && grep -q "loader-only takes no" "$out/stage.err" && pass "--check-image --loader-only with a declaration-only --c-unit is refused as a --loader-only conflict" \
   || fail "--check-image --loader-only declarations: rc=$drc $(head -3 "$out/stage.err")"
-"$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" --c-unit="$out/stage/decl.c" -DVAL=2 2>"$out/stage.err" \
-  && pass "--check-image --c-unit of declarations alone beside a unit with code checks" \
-  || fail "--check-image declarations beside code: $(head -3 "$out/stage.err")"
-"$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" --c-unit="$out/stage/decl.c" 2>"$out/stage.err" \
-  && fail "--check-image beside declarations must still compare the unit with code (without -DVAL=2)" \
-  || { grep -q "ImageError.code" "$out/stage.err" && pass "--check-image beside declarations still compares the unit with code (without its -DVAL=2 it is rejected)" \
-    || fail "--check-image beside declarations, code mismatch: $(head -3 "$out/stage.err")"; }
-printf 'int checked_data = 7;\nint checked_zero;\n' > "$out/stage/dat.c"
-printf 'extern int checked_data, checked_zero;\nint main(void) { return checked_data + checked_zero; }\n' > "$out/stage/dmain.c"
-"$cc" -c "$out/stage/dat.c" -o "$out/stage/dat.o" && "${fcc[@]}" "$out/stage/dmain.c" -o "$out/stage/dmain.o" \
-  && ld -static --emit-relocs "$out/start.o" "$out/stage/dmain.o" "$out/stage/dat.o" -o "$out/stage/dat" \
-  && "$cc" --check-image="$out/stage/dat" --c-unit="$out/stage/dat.c" --c-unit="$out/stage/decl.c" 2>"$out/stage.err" \
-  && pass "--check-image of a unit with data only (.data and .bss) beside declarations checks" \
-  || fail "--check-image data only: $(head -3 "$out/stage.err")"
-#     (The same path, so the same tag: only the initializer differs.)
-sed -i 's/= 7/= 8/' "$out/stage/dat.c"
-"$cc" --check-image="$out/stage/dat" --c-unit="$out/stage/dat.c" 2>"$out/stage.err" \
-  && fail "--check-image must compare a data-only unit's data (8 against the image's 7)" \
-  || { grep -q "ImageError.data" "$out/stage.err" && pass "--check-image compares a data-only unit's data (a different initializer is rejected)" \
-    || fail "--check-image data mismatch: $(head -3 "$out/stage.err")"; }
+for order in "val.c decl.c" "decl.c val.c"; do
+  args=(); for d in $order; do args+=(--c-unit="$out/stage/$d"); done
+  "$cc" --check-image="$out/stage/val" "${args[@]}" -DVAL=2 2>"$out/stage.err" \
+    && pass "--check-image --c-unit of declarations beside a unit with code checks ($order)" \
+    || fail "--check-image declarations beside code ($order): $(head -3 "$out/stage.err")"
+  "$cc" --check-image="$out/stage/val" "${args[@]}" 2>"$out/stage.err" \
+    && fail "--check-image beside declarations must still compare the unit with code ($order, without -DVAL=2)" \
+    || { grep -q "ImageError.code" "$out/stage.err" && pass "--check-image beside declarations still compares the unit with code ($order; without its -DVAL=2 it is rejected)" \
+      || fail "--check-image beside declarations, code mismatch ($order): $(head -3 "$out/stage.err")"; }
+done
+#     A unit with only data (.data, .bss or .rodata) has bytes to compare:
+#     NAME, its definition, its main's declaration, a changed definition
+#     whose image check must fail with ImageError.data (none for .bss,
+#     whose zeros have no other value with that section).
+while IFS='|' read -r dn ddef dext dbad; do
+  dd="$out/stage/dat-$dn"; mkdir -p "$dd"
+  printf '%s\n' "$ddef" > "$dd/d.c"; printf '%s\nint main(void) { return v; }\n' "$dext" > "$dd/main.c"
+  if ! { "$cc" -c "$dd/d.c" -o "$dd/d.o" && "${fcc[@]}" "$dd/main.c" -o "$dd/main.o" \
+      && ld -static --emit-relocs "$out/start.o" "$dd/main.o" "$dd/d.o" -o "$dd/app"; } 2>"$dd/setup.err"; then
+    fail "--check-image $dn only: setup: $(head -3 "$dd/setup.err")"; continue; fi
+  for order in "d.c decl.c" "decl.c d.c"; do
+    args=(); for d in $order; do [ "$d" = d.c ] && args+=(--c-unit="$dd/d.c") || args+=(--c-unit="$out/stage/$d"); done
+    "$cc" --check-image="$dd/app" "${args[@]}" 2>"$dd/err" \
+      && pass "--check-image of a unit with $dn only beside declarations checks ($order)" \
+      || fail "--check-image $dn only ($order): $(head -3 "$dd/err")"
+  done
+  [ -n "$dbad" ] || continue
+  #   The same path, so the same tag: only the initializer differs.
+  printf '%s\n' "$dbad" > "$dd/d.c"
+  "$cc" --check-image="$dd/app" --c-unit="$out/stage/decl.c" --c-unit="$dd/d.c" 2>"$dd/err" \
+    && fail "--check-image must compare a $dn-only unit's data beside declarations (a changed initializer)" \
+    || { grep -q "ImageError.data" "$dd/err" && pass "--check-image compares a $dn-only unit's data beside declarations (a changed initializer is rejected)" \
+      || fail "--check-image $dn mismatch: $(head -3 "$dd/err")"; }
+done <<'DATA'
+.data|int v = 7;|extern int v;|int v = 8;
+.bss|int v;|extern int v;|
+.rodata|const int v = 7;|extern const int v;|const int v = 8;
+DATA
 #     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
 #     separately with -pthread, linked by the driver from its object (as
 #     build systems link), is checked with -pthread, and not without it.
