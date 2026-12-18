@@ -924,7 +924,7 @@ expression that is not evaluated (`c` under `sizeof`, `d` in an
 unselected `_Generic` association) leaves no trace in the body, and the
 frontend does not mark its object, so both are taken as `register`-like,
 though GCC requires a memory operand's object to have an address.
-Pinned until the frontend marks them. -/
+Pinned until the frontend marks them (lean-c-frontend#312). -/
 theorem frontend_regLike_erased_asm : True := by
   run_tac do
     match erasedAsmLikes with
