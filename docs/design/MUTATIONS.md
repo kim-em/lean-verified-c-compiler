@@ -6341,5 +6341,5 @@ test.
 | `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
 | `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
 | `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
-| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only an unbroken run of turns fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
 | `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |

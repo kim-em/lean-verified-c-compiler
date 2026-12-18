@@ -99,7 +99,7 @@ summarised here, not re-argued.
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
 | `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
 | `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), undefined behaviour at entry and in a callback, and which divergences are excused |
-| `SemTestsCallSpecObs.lean` | a postcondition that observes the entry, the memory before and after, and the invocation's trace |
+| `SemTestsCallSpecObs.lean` | a postcondition that observes the entry (a byte before the call's write), the memory after the matching return, and the invocation's trace |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -10080,7 +10080,8 @@ callback that loops in the units, and `idle_excused`,
 for ever, one that calls back for ever, and a callback whose own block
 idles for ever. `SemTestsCallSpecObs.lean` proves `h` against a
 specification of the trace before the call, its operations, the byte
-they write before and after, and the invocation's trace
+they write (0 before the operation, 1 in the memory after the matching
+return), and the invocation's trace
 (`flag_observed`).
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`

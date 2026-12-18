@@ -18224,7 +18224,7 @@ MUTATIONS += [
          hunks=[("¬ (turn (x.st k) ∧ depth (x.st k) = D)", "¬ (turn (x.st k) ∧ depth (x.st k) < D)")],
          test=(C_TESTS_CB, "idle_excused")),
     dict(id="cs-progress-consecutive",
-         what="InfExec.Progress: only an unbroken run of turns fails it, so endless returning callbacks have progress",
+         what="InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress",
          file=SEM_PROGRESS,
          hunks=[("∃ n, ∀ k, n ≤ k → ¬ (turn (x.st k) ∧ depth (x.st k) = D)", "∃ n, i ≤ n ∧ ¬ (turn (x.st n) ∧ depth (x.st n) = D)")],
          test=(C_TESTS_CB, "cb_forever_excused")),

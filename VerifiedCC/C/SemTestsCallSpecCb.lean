@@ -18,7 +18,8 @@ with callbacks and environment turns:
   after its `asm` block calls `q` back, which returns 8). Its
   specification holds only of `p`'s own return (`CallInTotal.ret`'s
   `invDepth` premise, on the executions `pq_runs` shows exist), of the
-  block's `exit` (`pq_exits`) and traps (`pq_traps`) with the call's
+  block's `exit` (`pq_exits`) and traps (at either turn; `pq_traps`
+  witnesses the first) with the call's
   entry (the trace before it and its operations) and the invocation's
   trace (`CallInTotal.halt`, `CallInTotal.trap`); and the block may idle
   for ever (`pqIdle`), which `CallInTotal.total` excuses;
@@ -943,8 +944,10 @@ def wLog : Nat → List Event
   | 0 => [hCall]
   | k + 1 => wLog k ++ (wL (k % 6)).toList
 
-/-- An environment whose `asm` blocks may only end at once, with no
-outputs or operations: no callback can add a divergence of its own. -/
+/-- An environment whose `asm` blocks have one labelled response, their
+end with no outputs or operations, so no callback can add a divergence
+of its own; the silent ones stay possible (idling, `Step.asmIdle`, which
+the progress premise excuses, and a trap, `Step.asmTrap`). -/
 def wE : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ ev => ev = .asmRet [] [] none } }
 
 /-- `w`'s loop, run for ever. -/
