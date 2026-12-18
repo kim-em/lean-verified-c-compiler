@@ -6214,7 +6214,8 @@ specification with a false precondition (`h_pre_false`), a positive
 fixture (`fn_symAddr`, `h_admits_any`, `admits_uncovered`), or, for
 `CallerStack`, the step inversion that needs it (`stepOut`). The
 premises' use in `CImplementsFrom` is tested apart from the predicates:
-`cs-cimpl-symaddr-drop` by `no_h_vacuous`, `cs-cimpl-callerstack-drop`
+`cs-cimpl-symaddr-drop` by `no_h_vacuous`, `cs-cimpl-keepsinv-drop` by
+`h_cimpl_breaks_priv`, `cs-cimpl-callerstack-drop`
 by `h_seven` (whose proof needs the stack's top frame to be no internal
 one), `cs-cimpl-admits-drop` by `p_admits_used` (`void p(int n)`, whose
 argument decodes in a memory where `n`'s object has no placement, so
@@ -6234,9 +6235,9 @@ mutated with the proofs that the semantics keeps the baseline invariant
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
 test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
 callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
-fixtures stacked on it. The 25
+fixtures stacked on it. The 26
 identifiers of the table were run together (`python3
-scripts/mutation_check.py -j 4` followed by the 25 identifiers, with
+scripts/mutation_check.py -j 4` followed by the 26 identifiers, with
 `LAKE_ARTIFACT_CACHE=false`), each killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -6250,7 +6251,7 @@ scripts/mutation_check.py -j 4` followed by the 25 identifiers, with
 | `cs-trap-drop` | C/CallSpec | CallInTotal.trap: a trap need not meet trap | C/SemTestsCallSpec `t_trap_rejected` | not measured |
 | `cs-total-drop` | C/CallSpec | CallInTotal.total: a call may diverge | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-progress-never` | Sem/Progress | InfExec.Progress: no execution has environment progress, so every divergence is excused | C/SemTestsCallSpec `g_diverges` | not measured |
-| `cs-iswait-all` | C/CallSpec | State.IsWait: every state is the environment's turn, so a loop of the units is the environment's | C/SemTestsCallSpec `g_diverges` | not measured |
+| `cs-iswait-all` | C/CallSpec | State.IsWait: every state is the environment's turn, so a loop of the units at a fixed depth (gLoop) is the environment's | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
@@ -6264,6 +6265,7 @@ scripts/mutation_check.py -j 4` followed by the 25 identifiers, with
 | `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
 | `cs-cimpl-pre-drop` | C/CallSpec | CImplementsFrom: the precondition is not assumed | C/SemTestsCallSpec `h_pre_false` | not measured |
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
+| `cs-cimpl-keepsinv-drop` | C/CallSpec | CImplementsFrom: the call need not re-establish the invariant | C/SemTestsCallSpec `h_cimpl_breaks_priv` | not measured |
 | `cs-cimpl-callerstack-drop` | C/CallSpec | CImplementsFrom: a waiting stack with an internal frame on top is not excluded | C/SemTestsCallSpec `h_seven` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
 
