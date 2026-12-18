@@ -810,12 +810,14 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
             unless m''.check do throw (IO.userError s!"{f.path} ({lvl}): the destructed unit fails Mx.Unit.check")
             unless (emit o m'' place).isOk do
               throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
-            -- No function is lost or reordered by selection, allocation or
-            -- destruction (the checks below `zip` the units' functions).
-            let names : List String := g.funcs.map (·.name.name)
-            unless m.funcs.map (·.name.name) == names && m'.funcs.map (·.name.name) == names
-                && m''.funcs.map (·.name.name) == names do
-              throw (IO.userError s!"{f.path} ({lvl}): the selected, allocated or destructed unit has other functions than the middle end's {names}")
+            -- No function is lost, reordered or given another linkage by
+            -- selection, allocation or destruction (the checks below `zip`
+            -- the units' functions; a `SymRef` is the name and its
+            -- linkage, C17 6.2.2p2-3).
+            let names : List SymRef := g.funcs.map (·.name)
+            unless m.funcs.map (·.name) == names && m'.funcs.map (·.name) == names
+                && m''.funcs.map (·.name) == names do
+              throw (IO.userError s!"{f.path} ({lvl}): the selected, allocated or destructed unit has other functions (names or linkage) than the middle end's {names.map (·.name)}")
             for (fn, fn') in m.funcs.zip m'.funcs do
               let n := regCount fn
               let n' := regCount fn'

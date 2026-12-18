@@ -2917,12 +2917,16 @@ def cSrcModel (args : List String) : IO String := do
 
 /-- `--c-unit`'s compile is under the code model of its options: `pic`
 (aliases) at both PIC levels, not under `-fPIE` or `-fno-pie` (Codex
-round 4 on PR #470). -/
+round 4 on PR #470), at `-O0` and at `-O1` alike (Codex round 26 on
+PR #424). -/
 theorem csrc_code_model : True := by
   run_tac do expectEq (← cSrcModel ["-fPIC"]) "aliased"
   run_tac do expectEq (← cSrcModel ["-fpic"]) "aliased"
   run_tac do expectEq (← cSrcModel ["-fPIE"]) "plain"
   run_tac do expectEq (← cSrcModel ["-fno-pie"]) "plain"
+  run_tac do expectEq (← cSrcModel ["-fPIC", "-O1"]) "aliased"
+  run_tac do expectEq (← cSrcModel ["-fpic", "-O1"]) "aliased"
+  run_tac do expectEq (← cSrcModel ["-fno-pie", "-O1"]) "plain"
   trivial
 
 /-- An unused static object of a system header, from C source (Codex's

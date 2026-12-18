@@ -1212,10 +1212,11 @@ function its library semantics (the driver adds the unit's record, a
 non-allocated note, `UnitRecord.noteAsm`, with its source path, its
 code-model word (`UnitRecord.codeModelWord`: the PIE level, or `pic1` or
 `pic2` for a PIC-only compile) and its optimisation level: a replay
-preprocesses the unit with that word's macros, the PIE level's four or,
-for `pic1` and `pic2`, `__pic__` and `__PIC__` alone, compiles it under
-its code model, and at the optimisation level). So it
-honours every setting except: debug
+preprocesses the unit with that word's macros, none of the four for `0`,
+the PIE level's four for `1` and `2`, and `__pic__` and `__PIC__` alone
+for `pic1` and `pic2`, then the recorded preprocessing options after
+them, compiles it under its code model, and at the optimisation level).
+The settings it refuses (`verifiedUnhonoured`) are: debug
 information, a visibility other than `default`, keeping the frame
 pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
 Two settings are exceptions to "refused unless carried out", accepted
@@ -1224,7 +1225,9 @@ though nothing is done for them: per-function and per-object sections
 which, by this project's choice (#243; the split is #244's), the output
 keeps its layout, at most one section of each kind per unit
 (`Codegen.functionSections`); and `-fstack-clash-protection`, under its
-dated exception (`Codegen.stackClashProtection`). -/
+dated exception (`Codegen.stackClashProtection`). The tuning settings
+(`Codegen.tuning`, `-funroll-loops` say) are recorded only: no backend
+has to act on them (docs/DRIVER.md). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with

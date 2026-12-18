@@ -26,7 +26,8 @@ PIC levels), the optimisation level, the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
-canonical path, directory, tag, hash, `-std=`, `-w`, the code-model
+canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
+empty when none is given), `w` (or empty without `-w`), the code-model
 word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`) and the
 optimisation level, then `CPATH` and `C_INCLUDE_PATH`, then the count
 of the preprocessor arguments (a decimal) and the arguments, each field

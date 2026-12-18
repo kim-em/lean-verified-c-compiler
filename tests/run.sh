@@ -1139,12 +1139,13 @@ else fail "-r of C: $(head -3 "$out/stage.err")"; fi
 #     -fvcc-require-image-check, and a disassembler that cannot run fails
 #     it (so the check runs), publishing nothing.
 sep_checked() {  # NAME OUT ARGS...: the separate link ARGS is checked
+  # (with SEP_SECS set, the run is bounded by that many seconds, check_run's SECS)
   local name=$1 o=$2; shift 2
   if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
     fail "separate link: $name: the check did not run (it passed with no disassembler)"
   elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$o" ]; then
     "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
-      && check_run "separate link: $name is checked from its unit records (and refused when the check cannot run)" "$o" \
+      && check_run "separate link: $name is checked from its unit records (and refused when the check cannot run)" "$o" ${SEP_SECS:-} \
       || fail "separate link: $name: $(head -3 "$out/stage.err")"
   else fail "separate link: $name: $(head -3 "$out/stage.err")"; fi
 }
@@ -1697,7 +1698,7 @@ if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
   if "$cc" "$sl/a.o" -L"$sl" -lb3 -o "$sl/app-v3m" 2>"$out/stage.err"; then fail "separate link: a taken archive member with a vcc-unit-3 record must be refused"
   elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3m" ]; then pass "separate link: an archive member the link takes with a vcc-unit-3 record is refused by name, nothing published"
   else fail "separate link: vcc-unit-3 member: $(head -3 "$out/stage.err")"; fi
-  sep_checked "a link with an untaken vcc-unit-3 archive member" "$sl/app-v3u" "$sl/a.o" "$sl/b.o" -L"$sl" -lunused3
+  SEP_SECS=60 sep_checked "a link with an untaken vcc-unit-3 archive member" "$sl/app-v3u" "$sl/a.o" "$sl/b.o" -L"$sl" -lunused3
   #   The standalone replay (`--check-image=FILE`, its own note reading)
   #   of images gcc links (-z now, --emit-relocs): with b.o the image
   #   passes (the control), with b3.o it is refused by name.

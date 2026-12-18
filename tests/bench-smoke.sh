@@ -1546,6 +1546,11 @@ if [ -w /dev/full ]; then
     && ! grep -q "instructions / gcc-O1" "$mm/efull.err" \
     && pass "micro measure: a report that cannot be written to --out gives no comparison (neither family)" || fail "micro measure: --out /dev/full (rc=$mrc): $(tail -n 2 "$mm/efull.err")"
 fi
+# A writable destination that is not a regular file (/dev/null) takes
+# the report: nothing to truncate, and the comparison is given.
+mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 --out /dev/null 2> "$mm/enull.err" || mrc=$?
+[ "$mrc" -eq 0 ] && grep -q "candidate / base instructions" "$mm/enull.err" && ! grep -q "could not be written" "$mm/enull.err" \
+  && pass "micro measure: --out on a writable non-regular file (/dev/null) publishes the report and the comparison" || fail "micro measure: --out /dev/null (rc=$mrc): $(tail -n 2 "$mm/enull.err")"
 # A destination that is standard error's own file (`--out F 2>F`, or a
 # hard link to F): refused before anything is measured (the comparisons,
 # at standard error's offset, would overwrite the report), F left with

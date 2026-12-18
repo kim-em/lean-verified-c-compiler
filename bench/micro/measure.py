@@ -696,11 +696,13 @@ def run(a, ap):
             # overwrite the report.
             fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o666)
             with os.fdopen(fd, "w") as f:
-                if _same_file(os.fstat(fd), 2):
+                st = os.fstat(fd)
+                if _same_file(st, 2):
                     print(f"measure: --out names the file standard error writes to ({a.out}); no report and no comparison is given",
                           file=sys.stderr)
                     sys.exit(1)
-                os.ftruncate(fd, 0)
+                if stat.S_ISREG(st.st_mode):  # a FIFO or /dev/null has nothing to truncate
+                    os.ftruncate(fd, 0)
                 f.write(text)
         else:
             sys.stdout.write(text)
