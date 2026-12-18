@@ -791,11 +791,18 @@ bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
 valid pointers (`Mem.ZeroArg`), so a null or dangling pointer, or one
 beyond just past an object, is undefined and a pointer just past an
 object is not (`memcpy_zero_null_ub`, `memcpy_zero_beyond_ub`,
-`memcpy_zero_past_ok`), but no byte is accessed. An ambiguous pointer
-is valid if either of its blocks makes it so, just past the lower one or
-at the start of the upper one (`Mem.ZeroArg`; for the destination, in a
-writable block, `Mem.ZeroDst`). Valid under both, it keeps both, and a
-later `p - 1` stays defined (`memcpy_zero_keeps_amb`, memory unchanged).
+`memcpy_zero_past_ok`), but no byte is accessed. Validity is judged on
+the pointer after `Mem.norm`: an ambiguous pointer with no recorded
+choice is valid if either of its blocks makes it so, just past the lower
+one or at the start of the upper one (`Mem.ZeroArg`; for the
+destination, in a writable block, `Mem.ZeroDst`, which judges a pointer
+just past an object by that object's writability, the model's reading:
+C17 does not say whose storage a one-past pointer designates). Valid
+under both, it keeps both, so later uses still have both
+interpretations: a `p - 1` defined without the copy stays defined
+(`memcpy_zero_keeps_amb`: one byte back into the 16-byte block 1, memory
+unchanged), and a source with a read-only candidate keeps it
+(`memcpy_zero_src_keeps_amb`, the source needing no writability).
 Valid under only one, the use tells the candidates apart (TS 6010 user
 disambiguation), and that pick is recorded, as an access records the
 block it reads (`Mem.ZeroPick`, `Mem.commit`): a destination just past a
@@ -805,13 +812,18 @@ read-only one to the upper, after which `p - 1` has no step
 (`memcpy_zero_amb_hi_commits`), the pick reaches an alias linked to it
 (`memcpy_zero_linked_alias`, by the representative, *Pointer operations*),
 an already committed pointer is taken as the block it normalises to and
-is not picked again (`memcpy_zero_committed`), with both candidates
+is not picked again (`memcpy_zero_committed`), and a recorded pick
+outlives the picked block: after it dies the pointer is dangling, not the
+surviving candidate (`memcpy_zero_commit_then_free`), with both candidates
 read-only the copy has no step (`memcpy_zero_amb_none_writable`), and in
 `memcpy(p, p, 0)` the destination's pick comes first and the source,
 normalised after it, is then the picked block
 (`memcpy_zero_same_amb`; IR `InstrStep.copyZero` takes the same picks in
-the same order, `lc_copyZero_pick`). The value is `d` with the operands
-settled (`memcpy_zero_result`). The source must be valid too
+the same order, `lc_copyZero_pick`, and a read-only source candidate is
+kept, `lc_copyZero_src_keeps`). A volatile candidate is picked the same
+way, with no volatile access (`memcpy_volatile_zero_amb`). The value is
+`d` with the operands settled (`memcpy_zero_result`; on a step that
+records a pick, `memcpy_zero_pick_result`). The source must be valid too
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written

@@ -2472,6 +2472,8 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `mz-hi-wrong-side` | C/Mem | Mem.ZeroPick.hi: a pointer valid only at the start of its upper block records the lower choice | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
 | `mz-both-one-premise` | C/Mem | Mem.ZeroPick.both: a pointer valid under its lower candidate only keeps both, so no pick is recorded | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
 | `mz-no-pick` | C/Expr | Red.memcpyZero: the memory after the copy is the memory before it, so a pick is not recorded | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-src-writable` | C/Expr | Red.memcpyZero: the source must be writable too (ZeroDst), so a source with a read-only candidate is picked | C/SemTestsMemcpy `memcpy_zero_src_keeps_amb` | not measured |
+| `mz-src-in-m` | C/Expr | Red.memcpyZero: the source picks in the memory before the destination's pick, so a pick of the destination is lost | C/SemTestsMemcpy `memcpy_zero_pick_result` | not measured |
 | `mz-commit-key-self` | C/Mem | Mem.commit: records the choice for the identifier itself, not its representative, so an empty copy through one alias does not pick for the linked other | C/SemTestsMemcpy `memcpy_zero_linked_alias` | not measured |
 | `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
@@ -2480,7 +2482,8 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
 Two changes to the empty copy's picks have no mutation. Normalising the
 source in the memory before the destination's pick rather than after it
-is equivalent: a destination pick is valid for the source too (`ZeroDst`
+(only normalising there: picking there too drops the destination's pick,
+`mz-src-in-m`) is equivalent: a destination pick is valid for the source too (`ZeroDst`
 implies `ZeroArg`), and `Mem.commit` keeps an existing choice, so either
 order records the same choices and has the same steps
 (`memcpy_zero_same_amb` checks the result). And `InstrStep.copyZero`

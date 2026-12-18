@@ -1313,16 +1313,20 @@ format has no rule). -/
   /-- `__builtin_memcpy(d, s, 0)` copies nothing. The pointers must still
   be valid (C17 7.24.1p2: a null or dangling pointer is undefined, a
   pointer just past an object is not; `Mem.ZeroArg`), and the operands
-  are settled as for `memcpy`, but no byte is accessed: an ambiguous
-  pointer is valid if either of its blocks makes it so. The destination
-  must still be writable: a pointer to storage that cannot be modified is
-  an invalid argument for the builtin's `void *` destination (7.1.4p1),
-  even when nothing is written (`Mem.ZeroDst`). An ambiguous pointer
-  valid under both candidates keeps both; one valid under only one has
-  had this use tell them apart, and the pick is recorded (`Mem.ZeroPick`,
-  `Mem.commit`, TS 6010 user disambiguation): the destination's first,
-  then the source's, normalised in the memory after it, so a pick through
-  the destination reaches a source linked to it or equal to it. -/
+  are settled as for `memcpy`, but no byte is accessed. Validity is
+  judged on the pointer as memory interprets it (`Mem.norm`): an
+  ambiguous pointer with no recorded choice is valid if either of its
+  blocks makes it so. The destination must still be writable: a pointer
+  to storage that cannot be modified is an invalid argument for the
+  builtin's `void *` destination (7.1.4p1), even when nothing is written
+  (`Mem.ZeroDst`, which judges a pointer just past an object by that
+  object's writability, the model's reading). An unresolved ambiguous
+  pointer valid under both candidates keeps both; one valid under only
+  one has had this use tell them apart, and the pick is recorded
+  (`Mem.ZeroPick`, `Mem.commit`, TS 6010 user disambiguation): the
+  destination's first, then the source's, normalised in the memory after
+  it, so a pick through the destination reaches a source linked to it or
+  equal to it. -/
   | memcpyZero {args nm fe ty d s n fd fs fn m bd bs m₁ m₂} :
       NoConflict [fd, fs, fn] → n.toNat = 0 →
       Mem.ZeroPick m (Mem.ZeroDst m) (m.norm d) bd m₁ → Mem.ZeroPick m₁ (Mem.ZeroArg m₁) (m₁.norm s) bs m₂ →

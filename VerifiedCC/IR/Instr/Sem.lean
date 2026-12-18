@@ -26,7 +26,7 @@ values of the instruction's operands (`docs/C-SEMANTICS.md`):
 | `ptrToInt` | `Conv.ptrToInt` |
 | `intToPtr` | `Conv.intToPtr` |
 | `ptrTruth` | `C.truth` (`Red.logNot`, `Step.iteV`) |
-| `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
+| `copy` | `Mem.Resolve`, `Mem.ZeroArg`, `Mem.ZeroDst`, `Mem.ZeroPick`, `Mem.getBytes`, `Mem.setBytes` (`Red.memcpy`, `Red.memcpyZero`) |
 
 An instruction other than a call with no step is undefined behaviour
 (the languages' `instrUB` rules), as a redex of the C semantics with no
@@ -139,8 +139,9 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
   /-- `*d := *s` for 0 bytes (`Red.memcpyZero`, the same conditions and
   picks): the destination a valid, writable argument (`Mem.ZeroDst`), the
-  source a valid one (`Mem.ZeroArg`), into or just past a live object; no
-  byte is accessed, and an ambiguous pointer valid under only one
+  source a valid one (`Mem.ZeroArg`), into or just past a live object,
+  each judged after `Mem.norm`; no byte is accessed, and an ambiguous
+  pointer still unresolved after `Mem.norm` and valid under only one
   candidate records that pick (`Mem.ZeroPick`), the destination's first,
   then the source's, normalised in the memory after it. -/
   | copyZero {d s m pd ps bd bs m₁ m₂} : d.eval X ρ = some (.ptr pd) → s.eval X ρ = some (.ptr ps) →

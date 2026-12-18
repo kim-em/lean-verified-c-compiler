@@ -525,6 +525,40 @@ theorem lc_copyZero_pick :
     | lo h₁ => exact absurd h₁ bad
     | hi => rw [h1] at hZs; cases hZs; rfl
 
+/-- **`copyZero`'s source needs no writability**, in every step: `*q :=
+*p` for 0 bytes with the destination `q` the ambiguity `.amb 1 2 2`
+between the writable blocks 1 and 2 and the source `p` the ambiguity
+`.amb 0 1 0` between the read-only block 0 and the writable block 1:
+both are valid under both candidates, so neither is picked and the
+memory is unchanged (`Red.memcpyZero`, `memcpy_zero_src_keeps_amb`). -/
+theorem lc_copyZero_src_keeps :
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρI irZ ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρ' m' → m' = irZ := by
+  have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have d1 : Mem.ZeroDst irZ (.amb 1 2 2) 1 := ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩
+  have d2 : Mem.ZeroDst irZ (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have s0 : Mem.ZeroArg irZ (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
+  have s1 : Mem.ZeroArg irZ (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
+  refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .both (b := 1) d1 d2 (.inl rfl))
+    (by rw [hn]; exact .both (b := 0) s0 s1 (.inl rfl)), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.2.2.1] at hd; rw [ρI_eval.1] at hs; cases hd; cases hs
+    rw [h4] at hZd
+    cases hZd with
+    | both =>
+      rw [hn] at hZs
+      cases hZs with
+      | both => rfl
+      | lo _ h => exact absurd s1 h
+      | hi h _ => exact absurd s0 h
+    | lo _ h => exact absurd d2 h
+    | hi h _ => exact absurd d1 h
+
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the
 structure (`Red.member`). -/

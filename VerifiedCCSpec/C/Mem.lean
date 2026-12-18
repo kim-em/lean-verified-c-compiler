@@ -660,7 +660,10 @@ inductive ZeroArg (m : Mem) : Ptr → BlockId → Prop
   | ambHi {b₁ b₂ i blk} : m.blocks b₂ = some blk → blk.alive → blk.isObject → ZeroArg m (.amb b₁ b₂ i) b₂
 
 /-- A valid destination of a copy that accesses no byte: a valid pointer
-argument (`ZeroArg`) whose block `b` is writable (C17 7.24.1p2, 7.1.4p1). -/
+argument (`ZeroArg`) whose block `b` is writable (C17 7.24.1p2, 7.1.4p1).
+For a pointer just past an object, C17 does not say whose storage it
+designates; the model takes the writability of the block it is just past,
+so each candidate of an ambiguous pointer is judged by its own block. -/
 def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
   ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable
 
@@ -668,7 +671,10 @@ def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
 as `ok p b`. A block pointer learns nothing. An ambiguous one valid under
 both candidates keeps both. One valid under only one candidate has had
 that use tell them apart (TS 6010 user disambiguation), so the choice is
-recorded, as `Load` records the block it reads. -/
+recorded with `Mem.commit`, as `Load` records the block it reads. The
+callers apply it to `Mem.norm p`, so an ambiguous `p` here has no
+recorded choice yet; on one that had, `commit` would keep the earlier
+choice. -/
 inductive ZeroPick (m : Mem) (ok : Ptr → BlockId → Prop) : Ptr → BlockId → Mem → Prop
   | blk {b off} : ok (.blk b off) b → ZeroPick m ok (.blk b off) b m
   | both {b₁ b₂ i b} : ok (.amb b₁ b₂ i) b₁ → ok (.amb b₁ b₂ i) b₂ → (b = b₁ ∨ b = b₂) →

@@ -293,11 +293,9 @@ theorem commit_pres (m : Mem) (p : Ptr) (s : Bool) : Pres m (m.commit p s) := by
   · rfl
 
 theorem zeroPick_pres {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : Pres m m' := by
-  cases h with
-  | blk => exact Pres.refl _
-  | both => exact Pres.refl _
-  | lo => exact commit_pres _ _ _
-  | hi => exact commit_pres _ _ _
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact Pres.refl _
+  · exact commit_pres _ _ _
 
 theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) := by
   unfold Mem.commitAdd
