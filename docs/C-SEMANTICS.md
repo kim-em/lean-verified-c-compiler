@@ -555,13 +555,17 @@ toward zero (6.5.5p6). Bitwise operators act on two's-complement
 representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 6.5.9p3) and yield `int` 0 or 1.
 
-A signed left shift `E1 << E2` with
-`0 ≤ E2 <` the width `w` of the promoted left operand is GCC's (the GCC
-manual, *Integers implementation*: "GCC does not use the latitude given
-in C99 and C11 only to treat certain aspects of signed '<<' as
-undefined", the sign of `E1` and the range of the product; a count out
-of range stays undefined, 6.5.7p3, GCC with `-pedantic` warns about these shifts where constant expressions are required, while `lean-cc` refuses the frontend's `const.overflow` there, #450): the two's-complement reading of `E1 × 2^E2` modulo `2^w`
-(`1 << 31` is `INT_MIN`, `-1 << 1` is -2; decision 43). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer).
+A shift whose count is negative or at least the width `w` of the
+promoted left operand stays undefined (6.5.7p3). A signed left shift
+`E1 << E2` with `0 ≤ E2 < w` is GCC's (the GCC manual, *Integers
+implementation*: "GCC does not use the latitude given in C99 and C11
+only to treat certain aspects of signed '<<' as undefined", the sign of
+`E1` and the range of the product): the two's-complement reading of
+`E1 × 2^E2` modulo `2^w` (`1 << 31` is `INT_MIN`, `-1 << 1` is -2;
+decision 43). Where constant expressions are required, GCC with
+`-pedantic` warns about such a shift with a negative `E1` or a product
+not representable, and `lean-cc` refuses the frontend's `const.overflow`
+for it (#450). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer).
 
 ### Implementation-defined behaviour
 

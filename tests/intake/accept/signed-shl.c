@@ -14,6 +14,9 @@ signed char scm1 = -1;
 int c0 = 0, c1 = 1, c2 = 2, c31 = 31;
 long c63 = 63, c31w = 31;
 
+static int lit_min(void) { return 1 << 31; }
+static int lit_neg(void) { return (-1) << 1; }
+
 static int check(void) {
   long w = one << c31;
   if (w != -2147483647L - 1) return 1;
@@ -40,6 +43,9 @@ static int check(void) {
   if ((lmax << c1) != -2) return 19;
   if ((ushi << c1) != 65538) return 20;
   if ((scm1 << c1) != -2) return 21;
+  if (lit_min() != imin) return 24;
+  if (lit_neg() != -2) return 25;
+  if (sizeof(1 << 31) != sizeof(int)) return 26;
   long w2 = one << c31w;
   if (w2 != -2147483647L - 1) return 22;
   long wsc = scm1 << c31;
