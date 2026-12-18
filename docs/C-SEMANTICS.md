@@ -40,8 +40,9 @@ C17 excludes), that part cannot only be annotated (decision 72): it
 says, in a sentence of the form "*Less defined than C17 (clause): kept
 out by* the refusal", which intake refusal keeps such programs out,
 with its code and a test, or "*Less defined than C17 (clause):
-blocking* follow-up", naming the refusal PR, listed as blocking in
-docs/design/C17-PROFILE.md's Open items, or "*Less defined than C17
+blocking* follow-up", naming the follow-up, a refusal PR or a
+semantic fix (the programs stay admitted until it lands), listed as
+blocking in docs/design/C17-PROFILE.md's Open items, or "*Less defined than C17
 (clause): not yet kept out*", for a case no syntactic refusal short of
 refusing common programs keeps out, listed under *The decision-72
 refusals*, *Not yet kept out*. Where the baseline is not C17 the
@@ -437,50 +438,60 @@ an integer-to-pointer conversion to a function pointer type does
 environment wrote into shared memory as integer bytes can be called
 (`env_callback_bytes`; PR 10's fourth review).
 
-`__builtin_memcpy` copies abstract bytes (`Red.memcpy`), so a byte it
-copies from a pointer object holding a pointer's fragments is that
-fragment wherever it lands (a pointer object can hold integer bytes
-instead, written by the environment, `EnvOps.write`, or by a character
-store; their copies are integers). `Mem.intByte` gives a fragment the
-byte of its pointer's address (after `Mem.norm`), and a pointer into an
-object has an address only while that object is alive. So a scalar read
-that does not decode one whole pointer (`Decode.int`, `Decode.indet`;
-the first integer read of a live block's fragment reveals and exposes
-the block) of a fragment whose block is dead finds no integer value
-(`ExposeFrags.fragDead`): a character read gives `undef`, a wider read a
-`mixed` value. For the bytes of the pointer object itself this is the
-reading of 6.2.4p2 that *The edition and the C99 citations* gives
-(`indet.charRead`), and a whole copy into another pointer object, or
-into a pointer member, is a pointer to the same object. For a copy into
-character data outside any pointer object or pointer subobject (an
-`unsigned char` object, say), made while the pointee lives, it is not.
-With `unsigned char saved, before;` both outliving `int local`, and
-`int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0];
-__builtin_memcpy(&saved, q, 1);`, C17 gives `saved` the character it
-copied (6.2.6.1p4, 7.24.1p3, 7.24.2.1p2), so `saved == before` is 1
-after `local`'s lifetime ends, as GCC 11.5 gives it at `-O0` and `-O2`.
-Here the read of `saved` then gives `undef`, and the comparison is
-undefined (`SemTestsLostFrag.lost_frag_before`, `lost_frag_live`,
-`lost_frag_dead`, `lost_frag_use_no_step`, with the control
-`lost_frag_use_control`). <a id="c17-140"></a>*Less defined than C17
-(6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's indeterminate-read fix
-(docs/design/CHOICE-ORACLE.md, section 9: a character read of a
-pointer-fragment byte, live or dead, yields that byte of the pointer's
-address under the run's placement, the fix's part C2, after C1, #532), whose result
-the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule
-3), tracked by
+`__builtin_memcpy`, GCC's counterpart of `memcpy` (C17 7.24.2.1),
+copies abstract bytes (`Red.memcpy`), so a byte it copies from a pointer
+object holding a pointer's fragments is that fragment wherever it lands
+(a pointer object can hold integer bytes instead, written by the
+environment, `EnvOps.write`, or by a character store; their copies are
+integers). `Mem.intByte` gives a fragment the byte of its pointer's
+address (after `Mem.norm`), and a pointer into an object has an address
+only while that object is alive. So when a read's bytes are not one
+pointer's eight fragments in order (`Mem.wholePtr`), a fragment whose
+block is dead has no integer value: decoded as an integer, `Decode.indet`
+gives `undef` for a character read and a `mixed` value for a wider one
+(`ExposeFrags.fragDead`), and decoded as a pointer, `Decode.ptrIndet` or
+`Decode.fnIndet` gives a `mixed` value (`RevealFrags.fragDead`); the
+first integer read of a live block's fragment reveals and exposes the
+block (`Decode.int`). For the bytes of the pointer object itself this is
+the reading of 6.2.4p2 that *The edition and the C99 citations* gives
+(`indet.charRead`); a copy of all eight fragments of one pointer, in
+order, into another pointer object or pointer member is that pointer
+(`Decode.ptrWhole`), dangling once its object dies, as 6.2.4p2 has it.
+For a copy into character data outside any pointer object or pointer
+subobject (an `unsigned char` object, say), made while the pointee
+lives, it is not. With `unsigned char saved, before;` both outliving
+`int local`, and `int *p = &local; unsigned char *q = (unsigned char
+*)&p; before = q[0]; memcpy(&saved, q, 1);` (`__builtin_memcpy` in the
+units), C17 gives `saved` the character it copied (6.2.6.1p4, 7.24.1p3,
+7.24.2.1p2), so `saved == before` is 1 after `local`'s lifetime ends, as
+GCC 11.5 gives it at `-O0` and `-O2`. Here the non-volatile read of
+`saved` then gives `undef` (a `volatile` one has no step, since `undef`
+has no `VolAbi` value), and the comparison, a use that needs the value,
+is undefined (`SemTestsLostFrag.lost_frag_before`, `lost_frag_live`,
+`lost_frag_scope_exit`, `lost_frag_dead`, `lost_frag_use_no_step`, with
+the control `lost_frag_use_control`). <a id="c17-140"></a>*Less defined
+than C17 (6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's
+indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
+character read of a pointer-fragment byte, live or dead, yields that
+byte of the pointer's address under the run's placement; C1, #532,
+covers never-written bytes), whose result the per-bit PR 4 keeps
+(docs/design/C17-PROFILE.md, section 5.1, rule 3), tracked by
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
-The intake refuses the copy when an operand's type shows that it points
-to pointer storage (`slice.ptr-bytes`: `__builtin_memcpy(&saved, &p,
-1)`, and `__builtin_memcpy(&saved, q, 1)` with `int **q = &p`;
-tests/lean/StructsTests.lean, the `c17-140` guards), but not when that
-type has erased it, as for `q` above, an `unsigned char *` read from an
-object (the same guards check that it is admitted). Refusing that would
-mean refusing every `__builtin_memcpy` whose source is a character or
-`void` pointer read from an object or returned by a call, which is most
-copies in helper functions. Whether such a copy reads pointer storage,
-and whether the pointee then dies before the copy is used, is a property
-of the execution.
+`slice.ptr-bytes` examines each operand's expression and the types
+along it, through casts, pointer arithmetic, comma, assignment and
+conditional operands, down to a pointer read from an object or returned
+by a call (`Slice.memcpyChain`), and refuses a partial copy from pointer
+storage into character data when that shows the pointer storage:
+`memcpy(&saved, &p, 1)`, `memcpy(&saved, (unsigned char *)&p, 1)`, and
+`memcpy(&saved, q, 1)` with `int **q = &p` (tests/lean/StructsTests.lean,
+the `c17-140` guards; whole copies between pointers of one type stay
+in). It admits the example above, whose `q` is an `unsigned char *` read
+from an object (the same guards check the whole example is admitted):
+the check does not follow a pointer read from an object back to its
+initialiser, and in general whether such a copy reads pointer storage,
+and whether the pointee then dies before the copy is used, depends on
+the execution. Decision (b) for #514
+leaves these forms admitted until C2 lands.
 
 ### Effective types
 
@@ -10689,7 +10700,8 @@ contracts'). Two readings apply where C99's words are weaker:
 **Less defined than C17**: the parts of the entries above that are
 undefined where C17 is defined, or allow an outcome C17 excludes, each
 kept out of the compiler's domain by an intake refusal, blocked on a
-named refusal PR, or, in the *Not yet kept out* row, open and waiting
+named refusal PR or semantic fix (`c17-129`, `c17-140`: the programs
+stay admitted until it lands), or, in the *Not yet kept out* row, open and waiting
 for a ruling or for an agreed fix (decision 72; *Conventions*). The
 table is a selected index: an entry tagged in place without an anchor
 may have no row (those kept out by `slice.range`, `slice.fenv`,
@@ -10723,7 +10735,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-140) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject, read after the pointee's lifetime ends) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result PR 4 keeps; [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`); a copy whose operand type shows pointer storage is refused by `slice.ptr-bytes` (tests/lean/StructsTests.lean, the `c17-140` guards), one through a character or `void` pointer read from an object or returned by a call is not |
+| [Pointers through bytes](#c17-140) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment into character data outside any pointer object or subobject: once the pointee's lifetime ends, its read loses the determinate value, and a use that needs it, such as `==`, is undefined) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result PR 4 keeps; [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`); `slice.ptr-bytes` refuses such a partial copy when an operand's expression, down to a pointer read from an object or returned by a call, shows the pointer storage (`Slice.memcpyChain`; tests/lean/StructsTests.lean, the `c17-140` guards), not through a character or `void` pointer read from an object or returned by a call |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*;
@@ -11134,7 +11146,8 @@ the tree the check sees; a client of the tree alone does not get
 those refusals). Entries above
 and elsewhere in this document that are less defined than C17 say so in
 a sentence of the form "*Less defined than C17 (clause): kept out by*
-the refusal (its test)", or "*not yet kept out*" (with another baseline
+the refusal (its test)", "*blocking*" a named refusal PR or semantic
+fix (programs stay admitted until it lands), or "*not yet kept out*" (with another baseline
 where the entry names one; *Conventions*). Most are kept out by refusals the slice already
 had (no whole structure or union accesses, no type-changing access
 inline through a pointer conversion, `slice.pun`, no

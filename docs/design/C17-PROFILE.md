@@ -78,7 +78,8 @@ implementation-defined choices, docs/PROFILE.md), ends with
 
 (or *forbids no optimisation* (<why>)), and the less-defined part of
 an inventoried entry names the tested intake refusal that keeps such
-programs out, or a blocking follow-up refusal PR, or, for a case no
+programs out, or a blocking follow-up (a refusal PR, or a semantic
+fix while the programs stay admitted), or, for a case no
 syntactic refusal short of refusing common programs keeps out, says it
 is not yet kept out (decision 72: "*Less defined than C17 (clause):
 kept out by*", "*: blocking*" or "*: not yet kept out*", the last
@@ -1241,7 +1242,7 @@ stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
 **Blocking refusal follow-ups** (decision 72): none open among the
-refusals. Two semantic blockers are tracked in docs/C-SEMANTICS.md instead:
+refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among them
 `c17-129` (a checked conversion whose alignment an unrevealed block may
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-140` (a byte `__builtin_memcpy` copied, while the pointee lives,

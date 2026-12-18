@@ -894,9 +894,9 @@ a defined C99 behaviour.
   permitted choices produce;
 * a character read of a pointer-fragment byte, live or dead, yields that
   byte of the pointer's address under the run's placement, stable across
-  the lifetime boundary (part C2 of the fix, after C1, #532, a
-  never-written byte; this removes docs/C-SEMANTICS.md's `c17-140`,
-  #514, a detached copy's byte lost when its pointee dies); for a live pointee that is today's result, and a
+  the lifetime boundary (part C2 of the fix; part C1, #532, is the
+  never-written bytes above; C2 removes docs/C-SEMANTICS.md's
+  `c17-140`, #514, a detached copy's byte lost when its pointee dies); for a live pointee that is today's result, and a
   dead block's address legitimises nothing about the dead block (ruling
   17′); the widening also admits unstable bytes for the original pointer
   object after the object it points to or just past dies (ruling 27);

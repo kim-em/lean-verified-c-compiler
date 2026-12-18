@@ -18,35 +18,43 @@ ends, so a comparison with an earlier read of the same byte is
 undefined. In C17 the copied character keeps its value (6.2.6.1p4,
 7.24.1p3, 7.24.2.1p2), so the comparison is defined and gives 1.
 
-The program, with `local` placed at `0x1234`:
+The program, with `local` placed at `0x1234` (`memcpy`, C17 7.24.2.1,
+written with its GNU builtin counterpart):
 `unsigned char saved, before; { int local; int *p = &local; unsigned char
 *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); }`
 then `saved == before`. Block 0 is `p` (8 bytes, its pointer's eight
 fragments), block 1 is `saved` (1 byte), block 2 is `local` (4 bytes,
-already exposed by the read of `before`). `lf_consistent` gives the
-fixture a consistent placement.
+placed, not yet exposed), block 3 is `q` (8 bytes, the fragments of
+`&p`). `lf_consistent` gives this synthetic fixture a consistent
+placement (`Mem.Consistent`; the blocks' birth times are not those of an
+execution).
 
+* `lost_frag_before`: the lvalue conversion of `q[0]` (`p`'s byte 0)
+  gives `0x34`, the low byte of `local`'s address, exposes `local`, and
+  nothing else;
 * `lost_frag_copy`: the copy has a step, and every step puts `p`'s
   fragment 0 in `saved`;
-* `lost_frag_before`: the read of `before` (`q[0]`, `p`'s byte 0) gives
-  `0x34`, the low byte of `local`'s address, and nothing else;
 * `lost_frag_live`: while `local` lives, the lvalue conversion of
   `saved` gives `0x34`, and nothing else;
-* `lost_frag_dead`: once `local` is freed, it gives `undef`, and nothing
-  else;
-* `lost_frag_use_no_step`: `saved == before` is then undefined: the
-  promotion of that `undef` to `int` has no step, nor has a comparison
-  with an `undef` operand;
-* `lost_frag_use_control`: on the value C17 gives `saved`, `0x34`, the
-  promotion gives `0x34` and the comparison 1, so the refusals above are
-  not vacuous.
+* `lost_frag_scope_exit`: the block's exit (`Step.nullEnd`) ends the
+  lifetimes of `local`, `p` and `q`, giving `lfDead`, and nothing else;
+* `lost_frag_dead`: there the lvalue conversion of `saved` gives
+  `undef`, and nothing else;
+* `lost_frag_use_no_step`: whatever that conversion gives, its
+  promotion to `int` has no step, so `saved == before` is undefined; and
+  a comparison with an `undef` operand has none either;
+* `lost_frag_use_control`: on the value and footprint C17's run gives
+  `saved` (`0x34`, the read of block 1), the promotion gives `0x34`, and
+  the comparison with `before`'s `0x34` gives 1, so the refusals above
+  are not vacuous.
 
 These pin today's behaviour. The fix is C2 of #267's indeterminate-read
 fix (docs/design/CHOICE-ORACLE.md, section 9: a character read of a
 pointer-fragment byte, live or dead, yields that byte of the pointer's
 address under the run's placement). When C2 lands, `lost_frag_dead` and
-`lost_frag_use_no_step` (through `lost_frag_dead`'s `undef`) fail, and are
-replaced by tests of the defined comparison.
+the first part of `lost_frag_use_no_step` (which consumes the conversion's
+actual result) fail, and are replaced by tests of the defined
+comparison.
 -/
 
 namespace VerifiedCC.C.SemTestsLostFrag
@@ -65,36 +73,48 @@ def pBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 2 0) j else .und
 /-- `saved`: an `unsigned char`. -/
 def savedBlk : Block := objN 1 1 fun _ => .int 0
 
-/-- `local`: an `int`, placed at `0x1234` and exposed. -/
-def localBlk : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234, exposed := true }
+/-- `local`: an `int`, placed at `0x1234`, not yet exposed. -/
+def localBlk0 : Block := { objN 4 4 fun _ => .int 0 with addr := some 0x1234 }
 
-/-- The memory before the copy. -/
-def lfMem : Mem :=
+/-- `local` once the read of `before` has exposed it. -/
+def localBlk : Block := { localBlk0 with exposed := true }
+
+/-- `q`: an `unsigned char *` holding the eight fragments of `&p`. -/
+def qBlk : Block := objN 8 8 fun j => if j < 8 then .frag (.blk 0 0) j else .undef
+
+/-- The memory before the read of `before`. -/
+def lfMem0 : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else if b = 1 then some savedBlk
-      else if b = 2 then some localBlk else none,
-    next := 3, clock := 3, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+      else if b = 2 then some localBlk0 else if b = 3 then some qBlk else none,
+    next := 4, clock := 4, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The memory after the read of `before` (`local` exposed). -/
+def lfMem : Mem := lfMem0.update 2 localBlk
 
 /-- The memory after `__builtin_memcpy(&saved, q, 1)`. -/
 def lfCopied : Mem := lfMem.update 1 (Mem.setBytes savedBlk 0 (Mem.getBytes pBlk 0 1))
 
-/-- The memory after `local`'s lifetime ends. -/
-def lfDead : Mem := lfCopied.free 2 localBlk
+/-- The blocks the inner block's exit ends: `local`, `p`, `q`. -/
+def innerBlocks : List BlockId := [2, 0, 3]
 
-/-- A placement: `p` at `0x1000`, `saved` at `0x1010`, `local` at `0x1234`. -/
-def lfPl (b : BlockId) : Nat := if b = 0 then 0x1000 else if b = 1 then 0x1010 else 0x1234
+/-- The memory after the inner block's exit. -/
+def lfDead : Mem := lfCopied.freeAll innerBlocks
 
-/-- **The fixture is reachable in shape**: `lfPl` is a consistent
-placement of the memory before the copy (alignment, the recorded
-address, the address bound, disjointness). -/
-theorem lf_consistent : Mem.Consistent lfMem lfPl := by
-  refine ⟨?_, ?_, by simp [lfMem]⟩
+/-- A placement: `p` at `0x1000`, `saved` at `0x1010`, `q` at `0x1018`,
+`local` at `0x1234`. -/
+def lfPl (b : BlockId) : Nat := if b = 0 then 0x1000 else if b = 1 then 0x1010 else if b = 3 then 0x1018 else 0x1234
+
+/-- `lfPl` is a consistent placement of the memory before the read
+(alignment, the recorded address, the address bound, disjointness). -/
+theorem lf_consistent : Mem.Consistent lfMem0 lfPl := by
+  refine ⟨?_, ?_, by simp [lfMem0]⟩
   · intro b blk h
-    rcases b with _ | _ | _ | b <;>
-      simp [lfMem, lfPl, pBlk, savedBlk, localBlk, objN] at h ⊢ <;> subst h <;>
+    rcases b with _ | _ | _ | _ | b <;>
+      simp [lfMem0, lfPl, pBlk, savedBlk, localBlk0, qBlk, objN] at h ⊢ <;> subst h <;>
       simp [Block.Fits, Mem.addrBound]
   · intro b b' blk blk' hne h h' _ _
-    rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;>
-      simp [lfMem, lfPl, pBlk, savedBlk, localBlk, objN] at h h' hne ⊢ <;> subst h <;> subst h' <;> simp
+    rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
+      simp [lfMem0, lfPl, pBlk, savedBlk, localBlk0, qBlk, objN] at h h' hne ⊢ <;> subst h <;> subst h' <;> simp
 
 /-- `unsigned char`. -/
 def ucQT : QualType := .mk (.int .uchar) {} none
@@ -114,6 +134,75 @@ theorem resolve_blk {m : Mem} {b off n al b' off'} (h : Mem.Resolve m (.blk b of
     b' = b ∧ off' = off := by
   cases h; exact ⟨rfl, rfl⟩
 
+/-- A character read of a fragment of `&local`, with `local` (block 2)
+alive and placed at `0x1234`, gives `0x34`, and the memory with
+`local` exposed. -/
+theorem decode_live (m : Mem) (blk : Block) (hb : m.blocks 2 = some blk) (hal : blk.alive = true)
+    (ha : blk.addr = some 0x1234) (m' : Mem) (v : Val)
+    (h : Mem.Decode m (.int 1 false) [.frag (.blk 2 0) 0] m' v) :
+    v = .int 0x34 ∧ m' = m.update 2 { blk with exposed := true } := by
+  have hm' : ∀ m₁, Mem.ExposeFrags m [.frag (.blk 2 0) 0] m₁ → m₁ = m.update 2 { blk with exposed := true } := by
+    intro m₁ he
+    cases he with
+    | fragLive _ hp he =>
+      cases hp with
+      | blk hb' _ hx =>
+        cases hx with
+        | mk hr hb'' =>
+          cases hr with
+          | known hb₁ _ _ =>
+            rw [hb] at hb₁; cases hb₁; cases he; rw [hb] at hb''; cases hb''; rfl
+          | fresh hb₁ _ ha' => rw [hb] at hb₁; cases hb₁; simp [ha] at ha'
+    | fragDead hl _ => exact absurd ⟨_, hb, hal⟩ hl
+    | other hne _ => exact absurd rfl (hne _ _)
+  have hi : (m.update 2 { blk with exposed := true }).intBytes [.frag (.blk 2 0) 0] = some [0x34] := by
+    simp [Mem.intBytes, Mem.intByte, Mem.norm, Mem.update, Mem.ptrAddr, hal, ha, bytesOfInt]
+  cases h with
+  | int he hi' => rw [hm' _ he, hi] at hi'; cases hi'; exact ⟨rfl, hm' _ he⟩
+  | indet _ _ he hi' => rw [hm' _ he, hi] at hi'; cases hi'
+
+/-- `q[0]` as an lvalue (`*(q + 0)`, a character view of `p`). -/
+def qElemL : Ast.Expr :=
+  .mk (.deref (.mk (.var (.local "q")) (.mk (.pointer ucQT) {} none) .rvalue default) true) ucQT .lvalue default
+
+/-- The lvalue conversion of `q[0]`, its designator evaluated to `p`'s
+byte 0 (the read of `q` in its footprint). -/
+def beforeR : RExpr :=
+  .op (.conv .lvalue qElemL false false) ucQT [.loc (.blk 0 0) [⟨false, 3, 0, 8, false, false, false, .plain⟩]]
+
+/-- The read of `q[0]` and the read of `saved` touch the bytes they read
+and nothing written, so they clash with nothing. -/
+theorem noClash (fp : Footprint) (t : Touch) (_ht : t.write = false) (hfp : ∀ u ∈ fp, u.write = false) :
+    ¬ WriteClash fp t := by
+  intro h
+  simp only [WriteClash] at h
+  obtain ⟨u, hu, hw, -⟩ := h
+  simp_all
+
+/-- **The read of `before`**: the lvalue conversion of `q[0]` (`p`'s byte
+0 as `unsigned char`) gives `0x34` (the low byte of `local`'s
+address) and exposes `local` (memory `lfMem`), and nothing else. -/
+theorem lost_frag_before :
+    (∃ r, Red ctxA beforeR lfMem0 r lfMem) ∧
+      ∀ r m', Red ctxA beforeR lfMem0 r m' → m' = lfMem ∧ ∃ fp, r = .val (.int 0x34) fp := by
+  have hd : Mem.Decode lfMem0 (.int 1 false) [.frag (.blk 2 0) 0] lfMem (.int 0x34) :=
+    .int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk0, rfl, rfl⟩
+      (.blk (blk := localBlk0) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
+  refine ⟨⟨_, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+    (noClash _ _ rfl (by simp))⟩, ?_⟩
+  intro r m' h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hc hl _ =>
+    simp [accessOf, chunkOf, alignOf, ucQT, qElemL] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    obtain ⟨hr, hb, hd'⟩ := hl
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    simp [lfMem0] at hb; subst hb
+    obtain ⟨rfl, rfl⟩ := decode_live lfMem0 localBlk0 rfl rfl rfl _ _ hd'
+    exact ⟨rfl, _, rfl⟩
+  | _ => first | contradiction | simp_all
+
 /-- **The copy**: `__builtin_memcpy(&saved, q, 1)` has a step, and every
 step puts `p`'s fragment 0 in `saved` (an abstract byte, not an
 integer). -/
@@ -129,60 +218,27 @@ theorem lost_frag_copy :
   | memcpy _ _ hd hs hbd _ hbs _ =>
     obtain ⟨rfl, rfl⟩ := resolve_blk hd
     obtain ⟨rfl, rfl⟩ := resolve_blk hs
-    simp [lfMem] at hbd hbs
+    simp [lfMem, lfMem0, Mem.update] at hbd hbs
     subst hbd; subst hbs
-    simp [lfMem, Mem.commit, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]
+    simp [lfMem, lfMem0, Mem.commit, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]
   | _ => first | contradiction | simp_all
 
-/-- A character read of a fragment of `&local` while `local` lives:
-`0x34`, and the memory with `local` (already exposed) exposed again. -/
-theorem decode_live (m : Mem) (hb : m.blocks 2 = some localBlk) (hn : m.norm (.blk 2 0) = .blk 2 0)
-    (m' : Mem) (v : Val) (h : Mem.Decode m (.int 1 false) [.frag (.blk 2 0) 0] m' v) : v = .int 0x34 := by
-  have hm' : ∀ m₁, Mem.ExposeFrags m [.frag (.blk 2 0) 0] m₁ → m₁ = m.update 2 { localBlk with exposed := true } := by
-    intro m₁ he
-    cases he with
-    | fragLive _ hp he =>
-      rw [hn] at hp
-      cases hp with
-      | blk hb' _ hx =>
-        cases hx with
-        | mk hr hb'' =>
-          cases hr with
-          | known hb₁ _ _ =>
-            rw [hb] at hb₁; cases hb₁; cases he; rw [hb] at hb''; cases hb''; rfl
-          | fresh hb₁ _ ha => rw [hb] at hb₁; cases hb₁; simp [localBlk] at ha
-    | fragDead hl _ => exact absurd (by rw [hn]; exact ⟨_, hb, rfl⟩) hl
-    | other hne _ => exact absurd rfl (hne _ _)
-  have hi : (m.update 2 { localBlk with exposed := true }).intBytes [.frag (.blk 2 0) 0] = some [0x34] := by
-    simp [Mem.intBytes, Mem.intByte, Mem.norm, Mem.update, Mem.ptrAddr, localBlk, objN, bytesOfInt]
-  cases h with
-  | int he hi' => rw [hm' _ he, hi] at hi'; cases hi'; rfl
-  | indet _ _ he hi' => rw [hm' _ he, hi] at hi'; cases hi'
-
-/-- **The read of `before`**: `q[0]`, `p`'s byte 0 read as `unsigned
-char`, gives `0x34` (the low byte of `local`'s address), and nothing
-else. -/
-theorem lost_frag_before :
-    (∃ m', Mem.Load lfMem (.int 1 false) 1 (.blk 0 0) 0 0 m' (.int 0x34)) ∧
-      ∀ b off m' v, Mem.Load lfMem (.int 1 false) 1 (.blk 0 0) b off m' v → v = .int 0x34 := by
-  refine ⟨⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl
-    (.int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk, rfl, rfl⟩
-      (.blk (blk := localBlk) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel))⟩, ?_⟩
-  rintro b off m' v ⟨hr, hb, hd⟩
-  cases hr; cases hb
-  exact decode_live lfMem rfl rfl m' v hd
+/-- The touch of the read of `saved`. -/
+def savedTouch : Touch := ⟨false, 1, 0, 1, false, false, false, .plain⟩
 
 /-- **While `local` lives**, the lvalue conversion of `saved` gives
-`0x34`, and nothing else. -/
+`0x34`, with the read of `saved` as its footprint, and nothing else. -/
 theorem lost_frag_live :
-    (∃ r m', Red ctxA loadR lfCopied r m') ∧
-      ∀ r m', Red ctxA loadR lfCopied r m' → ∃ fp, r = .val (.int 0x34) fp := by
+    (∃ m', Red ctxA loadR lfCopied (.val (.int 0x34) [savedTouch]) m') ∧
+      ∀ r m', Red ctxA loadR lfCopied r m' → r = .val (.int 0x34) [savedTouch] := by
   have hd : Mem.Decode lfCopied (.int 1 false) [.frag (.blk 2 0) 0]
       (lfCopied.update 2 { localBlk with exposed := true }) (.int 0x34) :=
     .int (ints := [0x34]) (.fragLive (i := 0) ⟨localBlk, rfl, rfl⟩
       (.blk (blk := localBlk) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) (by decide +kernel)
-  refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
-    (fun h => by simp [WriteClash] at h)⟩, ?_⟩
+  have hl : Mem.Load lfCopied (.int 1 false) 1 (.blk 1 0) 1 0
+      (lfCopied.update 2 { localBlk with exposed := true }) (.int 0x34) :=
+    .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd
+  refine ⟨⟨_, .load (c := .int 1 false) (al := 1) rfl rfl hl (noClash _ _ rfl (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -190,9 +246,22 @@ theorem lost_frag_live :
     simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
     obtain ⟨rfl, rfl⟩ := hc
     obtain ⟨hr, hb, hd'⟩ := hl
-    cases hr; cases hb
-    exact ⟨_, by rw [decode_live lfCopied rfl rfl _ _ hd']⟩
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    simp [lfCopied, lfMem, lfMem0, Mem.update] at hb; subst hb
+    obtain ⟨rfl, -⟩ := decode_live lfCopied localBlk rfl rfl rfl _ _ hd'
+    rfl
   | _ => first | contradiction | simp_all
+
+/-- **The scope exit**: the inner block's exit (`Step.nullEnd`) ends the
+lifetimes of `local`, `p` and `q` (C17 6.2.4p6), giving `lfDead`, and
+that is its only step. -/
+theorem lost_frag_scope_exit (L : Linked) (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
+    (stk : List Frame) :
+    Step L E log (.stmt .null (.endBlock innerBlocks k) a stk lfCopied) none (.stmt .null k a stk lfDead) ∧
+      ∀ e s', Step L E log (.stmt .null (.endBlock innerBlocks k) a stk lfCopied) e s' →
+        e = none ∧ s' = .stmt .null k a stk lfDead := by
+  refine ⟨.nullEnd, fun e s' h => ?_⟩
+  cases h <;> first | exact ⟨rfl, rfl⟩ | contradiction | simp_all
 
 /-- **Once `local` is dead**, the lvalue conversion of `saved` gives
 `undef`, and nothing else: the fragment of a pointer to a dead object
@@ -204,7 +273,7 @@ theorem lost_frag_dead :
       ∀ r m', Red ctxA loadR lfDead r m' → ∃ fp, r = .val .undef fp := by
   have hnl : ¬ Mem.LivePtr lfDead (lfDead.norm (.blk 2 0)) := by
     rintro ⟨blk, hb, ha⟩
-    simp [lfDead, Mem.free, Mem.update] at hb
+    simp [lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb
     subst hb; simp at ha
   have hnone : lfDead.intBytes [.frag (.blk 2 0) 0] = none := by decide +kernel
   have hdec : ∀ m' v, Mem.Decode lfDead (.int 1 false) [.frag (.blk 2 0) 0] m' v → v = .undef := by
@@ -220,7 +289,7 @@ theorem lost_frag_dead :
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
   refine ⟨⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
-    (fun h => by simp [WriteClash] at h)⟩, ?_⟩
+    (noClash _ _ rfl (by simp))⟩, ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -228,49 +297,64 @@ theorem lost_frag_dead :
     simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
     obtain ⟨rfl, rfl⟩ := hc
     obtain ⟨hr, hb, hd'⟩ := hl
-    cases hr; cases hb
-    exact ⟨_, by rw [hdec _ _ hd']⟩
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    cases hb
+    obtain rfl := hdec _ _ hd'
+    exact ⟨_, rfl⟩
   | _ => first | contradiction | simp_all
 
-/-- **The use**: `saved == before`, with `saved` the `undef` that
-`lost_frag_dead` gives (with any footprint) and `before` the `0x34` that
-`lost_frag_before` gives, is undefined, where C17 defines it and gives 1.
-The promotion of `saved` to `int` (6.3.1.1p2) has no step, nor has the
-comparison on an `undef` operand. -/
-theorem lost_frag_use_no_step (fe : Bool) (fp f₂ : Footprint) (a b : Ast.Expr) :
-    (¬ ∃ r m', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val .undef fp]) lfDead r m') ∧
-      ¬ ∃ r m', Red ctxA (.op (.cmp .eq (.signed 32) a b false) intTy
+/-- The promotion of an `undef` `unsigned char` to `int` has no step,
+whatever its footprint and the memory. -/
+theorem promote_undef_no_step (fe : Bool) (fp : Footprint) (m : Mem) :
+    ¬ ∃ r m', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val .undef fp]) m r m' := by
+  rintro ⟨r, m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc => cases hc <;> simp_all
+  | _ => first | contradiction | simp_all
+
+/-- **The use**: whatever the lvalue conversion of `saved` gives once
+`local` is dead (`lost_frag_dead`), its promotion to `int` (6.3.1.1p2)
+has no step, so `saved == before` is undefined, where C17 defines it and
+gives 1; and the comparison itself has no step on an `undef` operand. -/
+theorem lost_frag_use_no_step (fe : Bool) (f₂ : Footprint) (a b : Ast.Expr) :
+    (∀ r m', Red ctxA loadR lfDead r m' → ∃ v fp, r = .val v fp ∧
+        ¬ ∃ r' m'', Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val v fp]) m' r' m'') ∧
+      ∀ fp, ¬ ∃ r m', Red ctxA (.op (.cmp .eq (.signed 32) a b false) intTy
         [.val .undef fp, .val (.int 0x34) f₂]) lfDead r m' := by
-  refine ⟨?_, ?_⟩
-  · rintro ⟨r, m', h⟩
-    cases h with
-    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-    | conv hc => cases hc <;> simp_all
-    | _ => first | contradiction | simp_all
+  refine ⟨fun r m' h => ?_, fun fp => ?_⟩
+  · obtain ⟨fp, rfl⟩ := lost_frag_dead.2 r m' h
+    exact ⟨_, _, rfl, promote_undef_no_step fe fp m'⟩
   · rintro ⟨r, m', h⟩
     cases h with
     | vmStride hk => simp [vmStride] at hk
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => first | contradiction | simp_all
 
-/-- Two operands that make no accesses do not conflict. -/
-theorem noConflict_nil2 : NoConflict [[], []] := by
-  rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+/-- The touch of the read of `before` (block 4, say). -/
+def beforeTouch : Touch := ⟨false, 4, 0, 1, false, false, false, .plain⟩
 
-/-- **The control**: on the value C17 gives `saved`, `0x34`, the
-promotion gives `0x34`, and the comparison with `before`'s `0x34` gives 1. -/
+/-- Two operands that only read do not conflict. -/
+theorem noConflict_reads : NoConflict [[savedTouch], [beforeTouch]] := by
+  rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, hc⟩ <;>
+    simp_all [savedTouch, beforeTouch] <;> subst hi <;> subst hj <;> simp_all
+
+/-- **The control**: on the value C17's run gives `saved` with the
+footprint its read has (`lost_frag_live`), the promotion gives `0x34`,
+and the comparison with `before`'s `0x34`, read too, gives 1. -/
 theorem lost_frag_use_control (fe : Bool) (a b : Ast.Expr) :
-    Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val (.int 0x34) []]) lfDead
-        (.val (.int 0x34) []) lfDead ∧
+    Red ctxA (.op (.conv .intPromotion savedE false fe) intTy [.val (.int 0x34) [savedTouch]]) lfDead
+        (.val (.int 0x34) [savedTouch]) lfDead ∧
       Red ctxA (.op (.cmp .eq (.signed 32) a b false) intTy
-        [.val (.int 0x34) [], .val (.int 0x34) []]) lfDead (.val (.int 1) []) lfDead := by
+        [.val (.int 0x34) [savedTouch], .val (.int 0x34) [beforeTouch]]) lfDead
+        (.val (.int 1) [savedTouch, beforeTouch]) lfDead := by
   refine ⟨?_, ?_⟩
   · have h := Red.conv (X := ctxA) (k := .intPromotion) (e := savedE) (cst := false) (fe := fe) (ty := intTy)
-      (fp := []) (m := lfDead) (Conv.int (v := 0x34) (k₂ := .int) (.inl rfl) rfl rfl)
+      (fp := [savedTouch]) (m := lfDead) (Conv.int (v := 0x34) (k₂ := .int) (.inl rfl) rfl rfl)
     have e : convInt ctxA.L.target .int 0x34 = 0x34 := by decide +kernel
     rw [e] at h; exact h
   · have h := Red.cmpInt (X := ctxA) (o := .eq) (k := .signed 32) (a := a) (b := b) (fe := false) (ty := intTy)
-      (x := 0x34) (y := 0x34) (f₁ := []) (f₂ := []) (m := lfDead) rfl noConflict_nil2
+      (x := 0x34) (y := 0x34) (f₁ := [savedTouch]) (f₂ := [beforeTouch]) (m := lfDead) rfl noConflict_reads
     simpa [cmpNum] using h
 
 end VerifiedCC.C.SemTestsLostFrag
