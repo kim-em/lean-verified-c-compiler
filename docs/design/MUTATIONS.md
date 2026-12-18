@@ -219,7 +219,7 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list, 2732 mutations at
+It is not part of `tests/run.sh`. The whole list, about 2,700 mutations at
 about 40 s per mutant per core, takes about 7.6 hours of four cores, so
 locally one runs the mutations of the definitions one changed (by
 identifier) or a shard.
@@ -233,10 +233,10 @@ cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
 `lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
-the 2732 mutations' 341 or 342 takes about 57 minutes on a hosted
+about 340 of the about 2,700 mutations takes about 57 minutes on a hosted
 runner's four cores, after a `lake build` of about 15 minutes with a
 warm cache: more than the timeout, so at that rate a shard does not
-finish (the shard count was sized for about 710 mutations).
+finish (the shard count was sized for about 710 mutations; #476).
 
 ## Where the tests live
 
