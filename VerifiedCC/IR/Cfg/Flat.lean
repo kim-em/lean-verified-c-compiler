@@ -311,7 +311,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | .set x e => do
       let v ← a.eval FL e
       pure (a.temps.set x v, m)
-  | @Instr.load t x p _ => do
+  | @Instr.load t x p _ _ => do
       let addr ← a.eval FL p
       let bs ← loadBytes R m addr.toNat (t.width / 8)
       pure (a.temps.set x (ofBytes t.width bs), m)

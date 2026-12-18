@@ -67,6 +67,30 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
+/-- **A lowered read is the C read**: the `load` of an lvalue of type `q`
+is flagged when the read is a character read (`charRead`), so its step
+(`IR.LoadAt`) is the C semantics' `C.Mem.LoadV` at the chunk of `q`. -/
+theorem loadAt_charRead {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
+    {b off : Nat} {v : C.Val} (hacc : C.accessOf T q = some (c, al'))
+    (h : IR.LoadAt (charRead T q) m c al p b off m' v) : m.LoadV c al p b off m' v := by
+  unfold charRead at h
+  rw [hacc] at h
+  match c, h with
+  | .int 1 _, h => exact h
+  | .int 0 _, h | .int (_ + 2) _, h | .bool, h | .ptr, h | .fnPtr, h | .flt _, h | .cplx _, h =>
+    exact .ofNonChar h (by intro _ e; cases e)
+
+/-- The C read of a lowered read is the `load`'s step (`loadAt_charRead`). -/
+theorem charRead_loadAt {T : Target} {q : QualType} {c : C.Chunk} {al al' : Nat} {m m' : C.Mem} {p : C.Ptr}
+    {b off : Nat} {v : C.Val} (hacc : C.accessOf T q = some (c, al'))
+    (h : m.LoadV c al p b off m' v) : IR.LoadAt (charRead T q) m c al p b off m' v := by
+  unfold charRead
+  rw [hacc]
+  match c, h with
+  | .int 1 _, h => exact h
+  | .int 0 _, h | .int (_ + 2) _, h | .bool, h | .ptr, h | .fnPtr, h | .flt _, h | .cplx _, h =>
+    exact h.load_of_nonChar (by intro _ e; cases e)
+
 /-- A value of lowered type `t`: an integer-typed one is not a pointer
 or a floating value, and an integer in range of the type
 (`Sty.IntFits`); a pointer-typed one not an integer (the C semantics'
@@ -134,6 +158,20 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
         exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
           (fun _ hz => by split at hz <;> cases hz), (fun _ hz => by split at hz <;> cases hz),
           (fun _ _ hz => by split at hz <;> cases hz), fun _ _ hz => by split at hz <;> cases hz⟩
+
+/-- A value read at a lowered type (`C.Mem.LoadV`) has the shape of the
+type: a pick is an integer of one byte (`load_tyOK`). -/
+theorem loadV_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
+    (h : m.LoadV (Cfg.chunkOf t) al q b off m' v) : TyOK t v := by
+  rcases C.Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, _, _, x, hc, -, -, -, -, -, rfl⟩
+  · exact load_tyOK h
+  · cases t with
+    | int w s' =>
+      simp only [Cfg.chunkOf, C.Chunk.int.injEq] at hc
+      obtain ⟨hw, rfl⟩ := hc
+      exact TyOK.int (intOfBytes_fits (w := w) (ints := [x]) (by rw [hw]; rfl))
+    | ptr => cases hc
+    | flt => cases hc
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed` gives a `void` `?:`
@@ -214,7 +252,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- Nodes with one operand.
   | load {fl e ty k n code a n₁ t al cf fe} : MLAt fl k n code a n₁ → styOf? X.T ty.ty fl = some t →
       C.alignOf X.T e.ty.ty = some al →
-      MRAt fl (.op (.conv .lvalue e cf fe) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al)])
+      MRAt fl (.op (.conv .lvalue e cf fe) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (charRead X.T e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty k n code a n₁ cf fe} : MLAt fl k n code a n₁ →
       MRAt fl (.op (.conv .arrayDecay e cf fe) ty [k]) n code (some ⟨.ptr, a⟩) n₁
@@ -357,7 +395,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
       MRAt fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al),
+        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (charRead X.T lv.ty)),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
           .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
@@ -367,13 +405,13 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MLAt fl kl n cl a n₁ → MRAt fl ki n₁ ci (some vi) n₂ → Seq2 cl ki → C.alignOf X.T lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
       MRAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
-        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al)] ++ cx ++ [.instr (.store a x al)])
+        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al false)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n cl a n₁ wl sl wc sc al fe} :
       MLAt fl kl n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
       C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
       MRAt fl (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (charRead X.T lv.ty)),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
             (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
@@ -383,7 +421,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | ptrIncDec {fl pre inc lv sz ty kl n cl a n₁ al} :
       MLAt fl kl n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
       MRAt fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al false),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -438,7 +476,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T ak = some f → fbinOf op = some o →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z →
       MRAt true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al), y,
+        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al (charRead X.T lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
         (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
@@ -446,7 +484,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MLAt true kl n cl a n₁ → styOf? X.T lv.ty.ty true = some (.flt f) →
       styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (charRead X.T lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)

@@ -98,6 +98,7 @@ theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with

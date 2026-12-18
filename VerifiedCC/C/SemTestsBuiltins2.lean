@@ -675,6 +675,7 @@ theorem sqrt_step (m : Mem) :
     · simp [NodeInSlice, fltbN, bitWidthOk] at h
     · cases h with
       | placed _ hin _ => simp [RedInSlice, NodeInSlice, fltbN, bitWidthOk] at hin
+      | picked _ _ _ hin _ => simp [RedInSlice, NodeInSlice, fltbN, bitWidthOk] at hin
       | sqrtOperand hv => exact hv _ rfl
       | nullptrAccess hn _ _ => simp [NullptrRedex, fltbN] at hn
       | bitField _ hb _ => cases hb

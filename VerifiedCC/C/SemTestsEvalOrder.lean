@@ -107,8 +107,8 @@ def st1a : PendStore := ⟨0, 0, Mem.getBytes blk1 0 4, false⟩
 /-- `g.i++` from `0`, its store made (`Red.incDec`). -/
 theorem inc_step : Red X incR (uMem 0) (.val (.int 0) [rI, wI]) incMem :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
-    (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-      (decode_ints [0, 0, 0, 0] (by decide)))
+    (.ofLoad (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+      (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl rfl rfl) (by simp [WriteClash])
 
@@ -137,7 +137,7 @@ theorem load_b0 {m : Mem} {blk : Block} (k : BitVec 8) (fp : Footprint) (hb : m.
     (hr : m.Resolve (m.norm (.blk 0 0)) 1 1 0 0) (hk : Mem.getBytes blk 0 1 = [.int k])
     (hw : ¬ WriteClash fp rB) :
     Red X (loadB fp) m (.val (.int (intOfBytes true [k])) (fp ++ [rB])) (m.commit (.blk 0 0) true) :=
-  .load (c := .int 1 true) (al := 1) rfl rfl (.mk hr hb (decode_ints [k] hk)) hw
+  .load (c := .int 1 true) (al := 1) rfl rfl (.ofLoad (.mk hr hb (decode_ints [k] hk)) (by simp)) hw
 
 /-! ### Postfix `++`: the read before or after the store -/
 
@@ -297,7 +297,7 @@ theorem cN_held_inner :
       ((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)) (.val (.int 1) [wIs, rB, wB]) heldM :=
   .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide)))
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by unfold WriteClash Touch.Same; decide)
@@ -465,6 +465,7 @@ theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 
   | compound _ hacc hnc hl =>
     have : accessOf X.L.target SemTestsCharMember.derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr =>
       cases hr with

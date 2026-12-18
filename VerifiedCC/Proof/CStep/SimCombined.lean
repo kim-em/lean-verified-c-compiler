@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CStep.LoadV
 
 /-!
 # The C-side fact the combined load-and-compute steps need
@@ -21,7 +21,9 @@ load's provenance is unique once its addresses are fixed), and
 `combinedLoadUB` (`Proof/CStep/Placed.lean`) proves it from
 `RedUB.placed`.
 
-`…Tail` is the part of each rule after its `Load`, as in `C/Expr.lean`.
+`…Tail` is the part of each rule after its `Load` (`LoadV`, for the
+rules whose read may be a character's pick, `RedUB.picked`), as in
+`C/Expr.lean`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -85,7 +87,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
     (∃ kc, ct.ty = .int kc) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, C.touchKind c l⟩ f₂ →
-    m.Load c al p b off m₁ x → ¬ CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
+    m.LoadV c al p b off m₁ x → ¬ CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l, .plain⟩ f₂ →
@@ -93,7 +95,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
     RedWrong X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) →
-    (∃ kc, ct.ty = .int kc) → m.Load c al p b off m₁ x →
+    (∃ kc, ct.ty = .int kc) → m.LoadV c al p b off m₁ x →
     ¬ IncDecTail X inc l k ct p fp c al b off m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
@@ -104,7 +106,7 @@ structure CombinedLoadUB (X : Ctx) : Prop where
   fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target l.ty = some (c, al) → FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
     CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ →
-    m.Load c al p b off m₁ x → ¬ FCompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
+    m.LoadV c al p b off m₁ x → ¬ FCompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
     RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
   /-- Floating `++`/`--` (`Red.fincDec`). -/
   fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →

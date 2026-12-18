@@ -215,19 +215,29 @@ theorem load_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p :
   | mk hr _ _ => cases h' with
     | mk hr' _ _ => exact resolve_det hr hr'
 
+/-- Two reads in one memory access the same bytes (`C.Mem.LoadV.toLoad`). -/
+theorem loadV_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p : C.Ptr} {b b' : C.BlockId}
+    {off off' : Nat} {x x' : C.Val} (h : m.LoadV c al p b off m₁ x) (h' : m.LoadV c' al' p b' off' m₁' x') :
+    b' = b ∧ off' = off := by
+  obtain ⟨_, _, h⟩ := h.toLoad
+  obtain ⟨_, _, h'⟩ := h'.toLoad
+  cases h with
+  | mk hr _ _ => cases h' with
+    | mk hr' _ _ => exact resolve_det hr hr'
+
 /-- **The lowered load of a compound assignment**: either the operands'
 accesses conflict (with the read of the load), which is undefined, or
 the load is the C load and the stages begin. -/
 theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
     (hal : C.alignOf T l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p))
-    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al) m ρ' m₁) :
+    (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (charRead T l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
-      m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
+      m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
       (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m) := by
   cases h with
-  | @load _ _ _ _ _ _ b off _ _ ha' hl =>
+  | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
     rw [ha] at ha'; cases ha'
     have hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al) := by
       unfold C.accessOf
@@ -238,6 +248,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
           cases kl <;> first | exact absurd rfl hb | rfl
         rw [this]; simp [Cfg.chunkOf, styOf_bytes hty.sl' hty.nbl]
       rw [hc, hal]
+    replace hl := loadAt_charRead hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂
     · exact .inl hnc
@@ -255,7 +266,7 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
         | compound _ hacc' hnc' hl' =>
           subst hT
           rw [hacc] at hacc'; cases hacc'
-          obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
+          obtain ⟨rfl, rfl⟩ := loadV_resolve hl hl'
           exact hnc hnc'
         | fcompound _ _ _ _ _ hf =>
           have hk := kindR_arith hty.kind
@@ -310,7 +321,7 @@ theorem compound_wrong (hT : L.target = T) (hty : CompTy T k l ct tc fc wl wc sl
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
-    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
@@ -369,7 +380,7 @@ theorem compStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ 
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
     (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
-    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (har : ArithR o ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hy : vr.2.eval G ρ = some (.int y)) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
     (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
@@ -464,7 +475,7 @@ completion. -/
 theorem incDec_wrong (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
-    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
         ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
@@ -487,7 +498,7 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
     (hT : L.target = T) (hty : IncTy T k l ct wl wc sl sc kl kc)
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T l.ty = some (Cfg.chunkOf (.int wl sl), al))
-    (hl : m.Load (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
+    (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₁ a)
     (h : CompStage G ρ n₁ a al (incEr inc n₁ wc sc) x (wl := wl) (sl := sl) cs ρ') (hc : cs = [.instr i])
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
@@ -525,7 +536,7 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
         subst hx
         refine .inl ⟨rfl, if pre then .int (convTo wl sl z) else .int xi, ?_, ?_⟩
         · cases pre
-          · refine ⟨?_, load_tyOK hl⟩
+          · refine ⟨?_, loadV_tyOK hl⟩
             show (Expr.temp (⟨n₁⟩ : Temp (.int wl sl))).eval G _ = _
             simp only [compT₁]
             rw [eval_temp_set_ne (by omega), eval_temp_set_ne (by omega), eval_temp_set_ne (by omega),
@@ -543,8 +554,8 @@ theorem incStage_store {ρ' ρ'' : Cfg.Temps} {cs : List St} {i : Instr} {m₄ :
 
 /-- A lowered load: the C semantics' load of the address. -/
 theorem load_inv {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {t : Sty} {n : Nat} {a : Expr .ptr} {al : Nat} {p : C.Ptr}
-    {m m₁ : C.Mem} (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n⟩ : Temp t) a al) m ρ' m₁) :
-    ∃ b off x, ρ' = ρ.set ⟨t, ⟨n⟩⟩ x ∧ m.Load (Cfg.chunkOf t) al p b off m₁ x := by
+    {ch : Bool} {m m₁ : C.Mem} (ha : a.eval G ρ = some (.ptr p)) (h : InstrStep G ρ (.load (⟨n⟩ : Temp t) a al ch) m ρ' m₁) :
+    ∃ b off x, ρ' = ρ.set ⟨t, ⟨n⟩⟩ x ∧ IR.LoadAt ch m (Cfg.chunkOf t) al p b off m₁ x := by
   cases h with
   | load ha' hl => rw [ha] at ha'; cases ha'; exact ⟨_, _, _, rfl, hl⟩
 

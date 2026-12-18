@@ -508,6 +508,7 @@ theorem argv_str_oob_ub :
     have h1 : accessOf T charLv.ty = some (.int 1 true, 1) := by decide
     rw [show (⟨LAV, argvAct⟩ : Ctx).L.target = T from rfl, h1] at hacc
     cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr =>
       cases hr with

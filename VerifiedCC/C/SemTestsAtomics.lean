@@ -1923,10 +1923,12 @@ theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont}
     rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · cases hu
       all_goals first
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
         | (cases ‹BFRedex _ _›; done)
         | simp_all [RedInSlice, RExpr.done, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
     · cases hu
       all_goals first
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
         | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
            obtain ⟨_, hb, ha⟩ := halive _ hrev
            exact hno ⟨_, _, .pendFire hb ha⟩)
@@ -2147,10 +2149,12 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     rcases hpos hp with rfl | rfl | rfl | rfl
     · cases hu
       all_goals first
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
         | (cases ‹BFRedex _ _›; done)
         | simp_all [RedInSlice, RExpr.done, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
     · cases hu
       all_goals first
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
         | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
            obtain ⟨_, hb, ha⟩ := halive _ hrev
            exact hno ⟨_, _, .pendFire hb ha⟩)

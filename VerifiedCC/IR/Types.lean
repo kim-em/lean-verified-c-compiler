@@ -95,6 +95,11 @@ structure SlotDecl where
   /-- The bytes of the object's volatile-qualified subobjects
   (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
   volatile : List (Nat × Nat)
+  /-- The object could have been declared `register` (C17 6.3.2.1p2:
+  automatic, its address never taken; `C.regLikeIn`), which its block
+  records (`C.Mem.Block.regLike`): a character read of its never-written
+  byte gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
+  regLike : Bool := false
   deriving DecidableEq, Repr
 
 /-- A reference to a symbol of the translation unit: an object or a

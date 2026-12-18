@@ -321,8 +321,8 @@ theorem gb_decay : Red XW (.op decayGbN (ptrTo charTy) [gLoc]) m0 (.val (.ptr (.
 
 theorem gi_inc : Red XW (.op incGiN intTy [gLoc]) m0 (.val (.int 0) [rI, wI]) incGMem :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
-    (.mk (blk := gBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
-      (decode_ints [0, 0, 0, 0] (by decide)))
+    (.ofLoad (.mk (blk := gBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
+      (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
     (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl rfl rfl)
     (by simp [WriteClash])
 
@@ -339,8 +339,8 @@ theorem gb_add : Red XW (.op addGbN (ptrTo charTy) [.val (.ptr (.blk 0 0)) [], .
 theorem deferred_read_old : Red XW (.op loadGbN charTy [.loc (.blk 0 0) [rI, wI]]) mD
     (.val (.int 0) [rI, wI, rB]) mD :=
   .load (c := .int 1 true) (al := 1) rfl rfl
-    (.mk (blk := gBack) (resolveB rfl rfl rfl 1 1 0 (by decide) (by decide) (by decide)) rfl
-      (decode_ints [0] (by decide)))
+    (.ofLoad (.mk (blk := gBack) (resolveB rfl rfl rfl 1 1 0 (by decide) (by decide) (by decide)) rfl
+      (decode_ints [0] (by decide))) (by simp))
     (by unfold WriteClash Touch.Same; decide)
 
 /-- **The store is made** (`Red.pendFire`), after the read. -/
@@ -370,16 +370,16 @@ theorem aBlk_mI : ABlk mI := ⟨aOne, rfl, rfl, rfl, rfl, rfl⟩
 /-- **`a[0]++`**: reads 0, stores 1 (`Red.incDec`). -/
 theorem a_inc : Red XW (.op incAN intTy [.loc (.blk 1 0) [rI, wI, rB]]) mF (.val (.int 0) [rI, wI, rB, rA, wA]) mI :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
-    (.mk (blk := aBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
-      (decode_ints [0, 0, 0, 0] (by decide)))
+    (.ofLoad (.mk (blk := aBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
+      (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
     (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl rfl rfl)
     (by unfold WriteClash Touch.Same; decide)
 
 /-- **`a[0]` is read** (`Red.load`): 1, after the increment's store. -/
 theorem a0_load : Red XW (.op load0N intTy [.loc (.blk 1 0) []]) mI (.val (.int 1) [rA]) mI :=
   .load (c := .int 4 true) (al := 4) rfl rfl
-    (.mk (blk := aOne) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
-      (decode_ints [1, 0, 0, 0] (by decide)))
+    (.ofLoad (.mk (blk := aOne) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
+      (decode_ints [1, 0, 0, 0] (by decide))) (by simp))
     (by simp [WriteClash])
 
 /-- `g` is block 0 and `a` block 1 (`Linked.resolve`). -/

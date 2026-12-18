@@ -253,4 +253,16 @@ theorem ChunkR.load {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al 
   · exact hl
   · exact load_bool_int hl
 
+/-- The C read of an lvalue of type `q` at chunk `c` is the step of its
+lowered `load` at `t` (`charRead_loadAt`; a `_Bool`'s read is no
+character read, and is `ChunkR.load`'s). -/
+theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T q = some (c, al'))
+    (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
+    (hl : m.LoadV c al p b off m' v) : IR.LoadAt (charRead T q) m (Cfg.chunkOf t) al p b off m' v := by
+  rcases h with rfl | ⟨rfl, rfl⟩
+  · exact charRead_loadAt hacc hl
+  · have hf : charRead T q = false := by unfold charRead; rw [hacc]
+    rw [hf]
+    exact load_bool_int (hl.load_of_nonChar (by intro _ e; cases e))
+
 end VerifiedCC.Proof.Lower

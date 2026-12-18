@@ -271,7 +271,7 @@ theorem lit_incr_defined :
     simp [init1, Mem.update, Mem.commit]
   have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
   refine ⟨_, .incDec (c := .int 4 true) (al := 4) (p := .blk 0 0) (b := 0) (off := 0) (m₁ := init1) (x := 1) (r := 2) (kl := .int) (kc := .int) rfl rfl rfl rfl rfl
-    (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl) ?_⟩
+    (.ofLoad (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) (by simp)) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl) ?_⟩
   · have e : Mem.getBytes (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) 0
         (Chunk.int 4 true).size = [.int 1, .int 0, .int 0, .int 0] := by decide
     have hv : (Val.int 1) = .int (intOfBytes true [1, 0, 0, 0]) := by decide

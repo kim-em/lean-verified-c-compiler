@@ -1,0 +1,35 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.IR.Instr.LoadV
+
+/-!
+# Character reads (`Mem.LoadV`, `Mem.LoadChar`)
+
+A scalar read of the C semantics is `Mem.LoadV`: `Mem.Load`, except
+that a character read of a never-written byte of an object that is not
+`register`-like picks the byte and writes it back (`Mem.LoadChar.pick`;
+docs/design/CHOICE-ORACLE.md, section 9). Every such read keeps the
+memory invariant (`loadV_pres`; `Mem.loadV_cases`).
+-/
+
+namespace VerifiedCC.Proof.CStep
+
+open VerifiedCC.C VerifiedCC.C.Mem
+
+theorem pickOf_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : PickOf m c al p b off m' v) : Pres m m' := by
+  obtain ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩ := h
+  obtain ⟨rfl, hb₀⟩ := pick_mem hl hb hu
+  exact (load_pres hl).trans (pres_update (blk := blk) (blk' := setBytes blk off [.int x]) hb₀
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+
+theorem loadV_pres {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b off : Nat} {v : Val}
+    (h : LoadV m c al p b off m' v) : Pres m m' := by
+  rcases loadV_cases h with ⟨h, -⟩ | h
+  · exact load_pres h
+  · exact pickOf_pres h
+
+end VerifiedCC.Proof.CStep

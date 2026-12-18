@@ -19,6 +19,7 @@ import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.EnumFloat
+import VerifiedCCSpec.C.AddrTaken
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Atomic
 import VerifiedCCSpec.C.Step

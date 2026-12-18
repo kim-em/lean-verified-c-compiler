@@ -91,7 +91,8 @@ theorem funBack_commit (m : Mem) (p : Ptr) (s : Bool) : FunBack m (m.commit p s)
 theorem funBack_commitAdd (m : Mem) (p : Ptr) (k : Int) : FunBack m (m.commitAdd p k) :=
   .of_blocks (commitAdd_blocks m p k)
 
-theorem funBack_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (w : Bool) (o : Owner) : FunBack m (m.alloc n al v (.object w) o).1 := by
+theorem funBack_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (w : Bool) (o : Owner) (rl : Bool := false) :
+    FunBack m (m.alloc n al v (.object w) o rl).1 := by
   intro b blk hb hf
   rw [alloc_blocks] at hb
   split at hb
@@ -182,6 +183,12 @@ theorem funBack_load {m m' : Mem} {c al p b off v} (h : m.Load c al p b off m' v
   cases h with
   | mk _ _ hd => exact (funBack_commit _ _ _).trans (funBack_decode hd)
 
+theorem funBack_loadV {m m' : Mem} {c al p b off v} (h : m.LoadV c al p b off m' v) : FunBack m m' := by
+  rcases loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
+  · exact funBack_load h
+  · obtain ⟨-, hb₀⟩ := pick_mem hl hb hu
+    exact (funBack_load hl).trans (funBack_update_of hb₀ (by rfl))
+
 theorem funBack_store {m m' : Mem} {c al p v b off} (h : m.Store c al p v b off m') : FunBack m m' := by
   cases h with
   | mk _ hb _ _ =>
@@ -247,7 +254,7 @@ theorem funBack_vaInstall (R O : BlockId) :
 /-- **The redex steps** make no new non-object block. -/
 theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : FunBack m m' := by
   induction h with
-  | load _ _ hl => exact funBack_load hl
+  | load _ _ hl => exact funBack_loadV hl
   | conv hc => exact funBack_conv hc
   | convEnumFlt _ _ hc => exact funBack_conv hc
   | ptrRel _ _ hs => exact funBack_sameObj hs
@@ -263,9 +270,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact ((funBack_commit _ _ _).trans (funBack_commit _ _ _)).trans
       (funBack_update_of (by rw [commit_blocks, commit_blocks]; exact hb) (by rfl))
   | compound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
-    exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
+    exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
-  | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
+  | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_loadV hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | vmPtrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | vmPtrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
@@ -287,10 +294,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
-    exact (funBack_load hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
+    exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | intPtrAdd _ _ _ hl _ hc hs _ =>
-    exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
+    exact (funBack_loadV hl).trans ((funBack_commitAdd _ _ _).trans ((funBack_conv hc).trans (funBack_store hs)))
   | loadNullptr _ _ hl => exact funBack_load hl
   | assignNullptr _ _ _ _ hs _ => exact funBack_store hs
   | bfLoad _ _ _ hr => exact (funBack_commit _ _ _).trans (funBack_bfRead hr)
@@ -347,21 +354,21 @@ theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' 
 theorem funBack_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m') :
     FunBack m m' := by
   cases h with
-  | load _ _ hl _ hr ht => exact (funBack_load hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | load _ _ hl _ hr ht => exact (funBack_loadV hl).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ _ _ hs _ hr ht => exact (funBack_store hs).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
 theorem funBack_volRMW {T : Target} {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : VolRMW T P r m evs r' m') :
     FunBack m m' := by
   cases h with
   | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
-    exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans ((funBack_conv hc₁).trans
+    exact (funBack_loadV hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans ((funBack_conv hc₁).trans
       ((funBack_conv hc₂).trans ((funBack_store hs).trans (funBack_volAbi hb))))))
   | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
   | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
     exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
       ((funBack_commitAdd _ _ _).trans ((funBack_store hs).trans (funBack_volAbi hb)))))
   | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
-    exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
+    exact (funBack_loadV hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
       ((funBack_store hs).trans (funBack_volAbi hb))))
 
 theorem recordEvs_scopes : ∀ (evs : List Event) (stk : List Frame), stkScopes (evs.foldl recordEv stk) = stkScopes stk
@@ -490,8 +497,8 @@ theorem allocLocals_objs {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : All
   induction h with
   | nil => exact ⟨.refl _, fun _ h => by cases h⟩
   | @cons a m x xs lv n a' m' bs _ _ _ _ ih =>
-    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 := funBack_alloc m _ _ _ _ _
-    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2] := by
+    have hk : FunBack m (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 := funBack_alloc m _ _ _ _ _ _
+    have hnew : ScopeObjs (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).1 [(m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type) (regLike := regLikeIn a.body lv)).2] := by
       intro b hb blk hblk
       simp only [List.mem_singleton, alloc_snd] at hb; subst hb
       rw [alloc_blocks, ite_eq_left rfl] at hblk; cases hblk; rfl

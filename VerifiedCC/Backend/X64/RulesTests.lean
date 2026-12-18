@@ -147,7 +147,7 @@ def argsSigs : List AExpr → List OpSig
 /-- The signatures of an instruction and of every node of its operands. -/
 def instrSigs (i : IR.Instr) : List OpSig :=
   sigOf i :: match i with
-    | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprSigs e
+    | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprSigs e
     | .store p v _ | .init p v _ => exprSigs p ++ exprSigs v
     | .ptrAdd _ p k _ _ => exprSigs p ++ exprSigs k
     | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSigs p ++ exprSigs q
@@ -217,11 +217,11 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 def g : SymRef := { name := "g" }
 
 theorem load_sym :
-    (selInstr [] (.load (ti 0) (.sym g) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
+    (selInstr [] (.load (ti 0) (.sym g) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
   decide +kernel
 
 theorem load_slot :
-    (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+    (selInstr [] (.load (ti 0) (.slot 3) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 theorem store_sym :

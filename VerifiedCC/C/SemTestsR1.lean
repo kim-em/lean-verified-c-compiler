@@ -179,6 +179,7 @@ theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
   | incDec _ hacc _ _ _ hl _ _ hcl =>
     have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with

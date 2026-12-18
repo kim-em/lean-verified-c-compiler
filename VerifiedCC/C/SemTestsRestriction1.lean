@@ -107,6 +107,7 @@ def table : List (Name × Class) := [
   -- `RedUB`
   (``RedUB.ptrToIntRange, neither),  -- a `PtrToInt` result outside the destination range
   (``RedUB.placed, reveal),
+  (``RedUB.picked, reveal),  -- `RedUB.placed`'s premises, with the pick of a byte the redex reads
   (``RedUB.volCplxLoad, reveal),
   (``RedUB.volCplxStore, neither),  -- `Mem.Aligned` over `Mem.Placement` only (settled)
   (``RedUB.fcompoundBack, neither),  -- a result that does not convert back
@@ -178,7 +179,7 @@ def pending : List (Name × Class × Nat) :=
     (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
     (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
     (``Step.retOutUB, .reveal, 444), (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
-    (``RedUB.placed, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
+    (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
     (``RedUB.bitField, .reveal, 444), (``RedUB.held, .reveal, 444), (``RedUB.earlyRead, .reveal, 444),
     (``RedUB.litStoreBFUB, .reveal, 444), (``CStep.bootParamsUB, .alloc, 444)]
 

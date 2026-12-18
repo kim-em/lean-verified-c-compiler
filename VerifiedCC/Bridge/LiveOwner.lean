@@ -61,7 +61,8 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = s
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
     · exact ⟨blk'', by simp [Mem.update, e, h], rfl⟩⟩
 
-theorem alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) : OwnK m (m.alloc n al v k o).1 :=
+theorem alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) {rl : Bool} :
+    OwnK m (m.alloc n al v k o rl).1 :=
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
 
@@ -136,6 +137,17 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
+/-- A flagged load (`LoadAt`): a load, or a character read's pick, which
+rewrites one byte of the block. -/
+theorem loadAt {ch : Bool} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : LoadAt ch m c al p b off m' v) : OwnK m m' := by
+  cases ch
+  · exact load h
+  rcases Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, rfl, hl, hb, -, hu, rfl, -⟩
+  · exact load h
+  · obtain ⟨rfl, hb₀⟩ := Mem.pick_mem hl hb hu
+    exact (load hl).trans (update hb₀ rfl)
+
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by
   cases h <;> first | exact refl _ | exact commit _ _ _
@@ -144,7 +156,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     (h : InstrStep X ρ i m ρ' m') : OwnK m m' := by
   cases h with
   | set => exact refl _
-  | load _ hL => exact load hL
+  | load _ hL => exact loadAt hL
   | store _ _ hS => exact store hS
   | init _ _ hS _ => exact initialise hS
   | ptrAdd => exact commitAdd _ _ _
@@ -233,8 +245,8 @@ theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h
 theorem Good.sub {m : Mem} {L L' : List BlockId} (hs : ∀ x ∈ L', x ∈ L) (h : Good m L) : Good m L' :=
   fun b hb => h b (hs b hb)
 
-theorem good_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind := .object true) :
-    Good (m.alloc n al v k).1 [(m.alloc n al v k).2] := by
+theorem good_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind := .object true) {rl : Bool} :
+    Good (m.alloc n al v k .unit rl).1 [(m.alloc n al v k .unit rl).2] := by
   intro b hb
   simp only [List.mem_singleton] at hb
   subst hb

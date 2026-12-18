@@ -57,7 +57,7 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
       OwnAt fl (.val v fp) n [.instr (.set (⟨x⟩ : Temp t) e)] (some ⟨t, .temp ⟨x⟩⟩) n'
   | load {fl e ty k n a n₁ t al cf fe} : MLAt X G ρ m fl k n [] a n₁ → styOf? X.T ty.ty fl = some t →
       C.alignOf X.T e.ty.ty = some al →
-      OwnAt fl (.op (.conv .lvalue e cf fe) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al)] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      OwnAt fl (.op (.conv .lvalue e cf fe) ty [k]) n [.instr (.load (⟨n₁⟩ : Temp t) a al (charRead X.T e.ty))] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | ptrToInt {fl e ty k n p n₁ w s cf fe} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
       OwnAt fl (.op (.conv .pointerToInt e cf fe) ty [k]) n [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)]
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
@@ -122,23 +122,23 @@ inductive OwnAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat 
       styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
       OwnAt fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-        (.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al) :: compSets n₂ a al (wl := wl) (sl := sl) er)
+        (.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (charRead X.T lv.ty)) :: compSets n₂ a al (wl := wl) (sl := sl) er)
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty kl ki n a n₁ vi n₂ al cx x n₃} :
       MLAt X G ρ m fl kl n [] a n₁ → MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → C.alignOf X.T lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → ValOk i.ty (some vi) →
       OwnAt fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
-        (.instr (.load (⟨n₂⟩ : Temp .ptr) a al) :: (cx ++ [.instr (.store a x al)])) (some ⟨.ptr, x⟩) n₃
+        (.instr (.load (⟨n₂⟩ : Temp .ptr) a al false) :: (cx ++ [.instr (.store a x al)])) (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv ak ct ty kl n a n₁ wl sl wc sc al fe} :
       MLAt X G ρ m fl kl n [] a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
       C.alignOf X.T lv.ty.ty = some al → KindR ak (.int wc sc) →
       OwnAt fl (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-        (.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al) :: compSets n₁ a al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
+        (.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (charRead X.T lv.ty)) :: compSets n₁ a al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
         (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
   | ptrIncDec {fl pre inc lv sz ty kl n a n₁ al} :
       MLAt X G ρ m fl kl n [] a n₁ → C.alignOf X.T lv.ty.ty = some al →
       OwnAt fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
-        [.instr (.load (⟨n₁⟩ : Temp .ptr) a al),
+        [.instr (.load (⟨n₁⟩ : Temp .ptr) a al false),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -178,7 +178,7 @@ whose result goes to the temporary `n₂` after the operands'
       C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T ak = some f → fbinOf op = some o →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z →
       OwnAt true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-        [.instr (.load (⟨n₂⟩ : Temp tl) a al), y,
+        [.instr (.load (⟨n₂⟩ : Temp tl) a al (charRead X.T lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)]
         (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
@@ -188,7 +188,7 @@ whose result goes to the temporary `n₂` after the operands'
       MLAt X G ρ m true kl n [] a n₁ → styOf? X.T lv.ty.ty true = some (.flt f) →
       styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T ak = some f →
       OwnAt true (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-        [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al),
+        [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (charRead X.T lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)]
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
@@ -410,7 +410,7 @@ variable {lo : Nat}
 theorem dec_load {cf fe : Bool} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁) (hs : styOf? X.T ty.ty fl = some t)
     (hal : C.alignOf X.T e.ty.ty = some al) (d : cl ≠ [] → GR L a k → TRAt Y fl k → DecompAt L a X G Y ρ m fl k n cl (MLPAt X G fl n p n₁))
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k])) :
-    DecompAt L a X G Y ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al)])
+    DecompAt L a X G Y ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (charRead X.T e.ty))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun _ _ _ _ h _ => MRAt.load h hs hal) (fun h0 => by subst h0; exact DecompAt.own (.load hl hs hal) hg ht)
@@ -621,7 +621,7 @@ theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr v
     (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]))
     (ht : TRAt Y fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) p al),
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) p al (charRead X.T lv.ty)),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
           .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
@@ -667,9 +667,9 @@ theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n�
     (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
     (ht : TRAt Y fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
     DecompAt L a X G Y ρ m fl (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
-      (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) p al)] ++ cx ++ [.instr (.store p x al)])
+      (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) p al false)] ++ cx ++ [.instr (.store p x al)])
       (MRPAt X G fl n (some ⟨.ptr, x⟩) n₃) :=
-  (dec_twoG (own := .instr (.load (⟨n₂⟩ : Temp .ptr) p al) :: (cx ++ [.instr (.store p x al)])) hq (MLAt.bounds hl).1 da db
+  (dec_twoG (own := .instr (.load (⟨n₂⟩ : Temp .ptr) p al false) :: (cx ++ [.instr (.store p x al)])) hq (MLAt.bounds hl).1 da db
     (fun _ _ _ _ hsrc h _ => by simpa using MRAt.ptrCompound h (hr.src_any hsrc) (.inr hsrc) hal hx hvi)
     (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.ptrCompound (MLAt.done hl rfl hag) h (.inl rfl) hal hx hvi)
     (fun h0 h1 => by subst h0 h1; exact .ptrCompound hl hr hal hx hvi) hg ht).code (by simp)
@@ -679,7 +679,7 @@ theorem dec_incDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc a
     (hal : C.alignOf X.T lv.ty.ty = some al) (hk : KindR ak (.int wc sc)) (d : DLAt L a X G Y ρ m fl kl n cl p n₁)
     (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y fl (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
     DecompAt L a X G Y ρ m fl (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) p al),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) p al (charRead X.T lv.ty)),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
             (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
@@ -692,7 +692,7 @@ theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : MLAt X G ρ m f
     (hal : C.alignOf X.T lv.ty.ty = some al) (d : DLAt L a X G Y ρ m fl kl n cl p n₁)
     (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TRAt Y fl (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
     DecompAt L a X G Y ρ m fl (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al false),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store p (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
       (MRPAt X G fl n (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)) :=
@@ -797,7 +797,7 @@ theorem dec_fcompound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr 
     (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]))
     (ht : TRAt Y true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
     DecompAt L a X G Y ρ m true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) p al), y,
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) p al (charRead X.T lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
           .instr (.store p (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
       (MRPAt X G true n (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)) :=
@@ -813,7 +813,7 @@ theorem dec_fincDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ f al} (hl : 
     (d : DLAt L a X G Y ρ m true kl n cl p n₁)
     (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y true (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
     DecompAt L a X G Y ρ m true (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (charRead X.T lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
           .instr (.store p (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
       (MRPAt X G true n (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)) :=

@@ -585,6 +585,7 @@ theorem shl_negative_step (m : Mem) :
   · exact h ⟨_, _, hs' m⟩
   · cases h with
     | placed _ _ hn => exact hn ⟨_, _, hs' _⟩
+    | picked _ _ _ _ hn => exact hn ⟨_, _, hs' _⟩
     | bitField _ hb _ => cases hb
     | volBitField _ _ _ _ _ hb => cases hb
     | _ => simp_all [shlNode, RedInSlice, NodeInSlice, accessed, NullptrRedex, vmStride, vaAccessed, bfAccessed]

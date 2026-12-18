@@ -349,10 +349,12 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     (hw : MInv m) (hpos : ObjPos m)
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.bool, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp (.int .b8 false)) pa al (charRead L.target e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨.int .b8 false, .temp ⟨n₁⟩⟩) := by
+  have hf : charRead L.target e.ty = false := by unfold charRead; rw [hacc]
+  rw [hf] at h
   cases h with
-  | @load _ _ _ _ _ q b off _ v hp hl =>
+  | @load _ _ _ _ _ _ q b off _ v hp hl =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int .b8 false, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
@@ -370,7 +372,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
         by_cases hle : y.toNat ≤ 1
         · have hd' := C.Mem.Decode.bool he hi hle
           rw [← intOfBytes_byte] at hd'
-          exact CUm.red (.load hv hacc (.mk hres hb hd') hc) hok
+          exact CUm.red (.load hv hacc (.other (by simp) (.mk hres hb hd')) hc) hok
         · obtain ⟨hmore, hdet⟩ := load_placed hw hpos hL
           refine .inr ⟨id, _, m, IsCtx.id, .refl .., .inr (.placed hmore hin ?_)⟩
           refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m₂ hred hnp => ?_)
@@ -379,6 +381,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
           | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | load _ hacc' hl₂ _ =>
             rw [hacc] at hacc'; cases hacc'
+            replace hl₂ := hl₂.load_of_nonChar (by intro _ e; cases e)
             obtain ⟨-, -, -, rfl⟩ := hdet _ _ _ _ (load_bool_int hl₂)
             rcases load_bool_val hl₂ with h₀ | ⟨z, hz, hz'⟩
             · cases h₀
@@ -388,7 +391,7 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
           | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
           | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
       | indet h₁ h₂ he hi =>
-        exact CUm.red (.load hv hacc (.mk hres hb (.indet (by simp) (by simp) he hi)) hc) hok
+        exact CUm.red (.load hv hacc (.other (by simp) (.mk hres hb (.indet (by simp) (by simp) he hi))) hc) hok
 
 section
 variable (hA : AtomR X G L a)
@@ -398,7 +401,7 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
     (hT' : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al)) []
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (charRead X.T e.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MLAt.catchUp (m := m) hA hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
@@ -423,6 +426,7 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
         rw [hT'] at hs ⊢; rw [styOf?_slice hτ]; rw [styOf?_slice (heq.trans hτ)] at hs; exact hs
       exact slice_access hT' hτ hs' hal hacc
   obtain ⟨c, hacc', hcr⟩ := hfin
+  rw [hT]
   rcases hcr with rfl | ⟨rfl, rfl⟩
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (hP.loadStuck hv hacc' (.refl _) hcu)

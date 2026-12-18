@@ -1971,6 +1971,8 @@ theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) 
       | incDec _ hacc _ _ _ hl =>
         cases hacc
         cases hl with
+        | other _ hl =>
+        cases hl with
         | mk hres =>
           cases hres
           exact hnc vconf_read_conflicts

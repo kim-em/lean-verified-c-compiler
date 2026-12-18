@@ -436,6 +436,7 @@ theorem red_revealed_conv_defined (m : Mem) (hm : m.blocks 0 = some (blk0 8 1 (.
   · exact hno (hstep _ .refl)
   · cases hub with
     | placed hm _ hno => exact hno (hstep _ hm)
+    | picked _ hc => obtain ⟨_, _, _, _, ht, -⟩ := hc; cases ht
     | _ => first | contradiction | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, castB]
 
 theorem red_revealed_conv_no_step : ¬ ∃ r' m', Red ctxCA (castB 0) (revMem 4097) r' m' := by
