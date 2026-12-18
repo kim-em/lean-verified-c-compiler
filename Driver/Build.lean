@@ -1101,7 +1101,8 @@ def outputTarget (final : String) : IO ((String × String) × String × Publish)
 the effective code-generation settings with each input; `refusal` says,
 before anything runs, which settings it cannot honour for an input (see
 `verifiedRefusal`), so that none is accepted without being carried
-out. `preflight` refuses, after planning (so that a planning refusal is
+out, but for the documented exceptions there (the section flags, kept
+as layout no-ops, and `-fstack-clash-protection`). `preflight` refuses, after planning (so that a planning refusal is
 reported first) and before any step runs, what the backend is already
 known to refuse (an option its frontend does not take). `postLink` runs
 after a link has succeeded (not under `-###`), on the linked file: the
@@ -1202,21 +1203,25 @@ backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
 frame pointer (frames are addressed from `%rsp`), gives every definition
-default visibility in `.text`, `.data` or `.bss`, contains no debug
+default visibility in `.text`, `.rodata`, `.data` or `.bss`, contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note with its source path, `UnitRecord.noteAsm`, which no
 code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, per-function or
-per-object sections, keeping the frame pointer, either kind of unwind
-tables, `-fexceptions` and `-fno-plt`. -/
+information, a visibility other than `default`, keeping the frame
+pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
+Two settings are exceptions to "refused unless carried out", accepted
+though nothing is done for them: per-function and per-object sections
+(`-ffunction-sections`, `-fdata-sections`), object-layout requests for
+which, by this project's choice (#243; the split is #244's), the output
+keeps its layout, at most one section of each kind per unit
+(`Codegen.functionSections`); and `-fstack-clash-protection`, under its
+dated exception (`Codegen.stackClashProtection`). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
     | .default => #[] | .hidden => #["-fvisibility=hidden"]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
-  (if c.functionSections then #["-ffunction-sections"] else #[]) ++
-  (if c.dataSections then #["-fdata-sections"] else #[]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
   (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++

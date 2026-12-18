@@ -10,7 +10,8 @@
 # 2.0, its commit in its header) (docs/TRACKER.md, *Look*). The Lean rows of the tracker use
 # lean.h and the Lean runtime archives of the toolchain lean-toolchain
 # selects, not a record here (their record gives the pinned Lean sources
-# and the licence). Nothing listed here is committed to this repository:
+# and the licence); the Lake area of tests/run.sh runs another Lean
+# release, recorded below ([lean-toolchain-v4-37-0]). Nothing listed here is committed to this repository:
 # it is fetched at test time (or, for the tracker, at collection time), at
 # the pinned revision, and checked against the sha256 checksums below. CI
 # redistributes nothing listed here (the tracker page publishes the two
@@ -21,12 +22,15 @@
 #
 # FORMAT
 #   - Lines starting with '#' and blank lines are ignored.
-#   - A record starts with a line "[name]". The name is [a-z0-9-]+ and is
-#     also the record's cache directory: .cache/bench/<name>/.
+#   - A record starts with a line "[name]". The name is [a-z0-9-]+ and,
+#     for a record bench/fetch.sh fetches, is also its cache directory:
+#     .cache/bench/<name>/ (a record with a tree: line lives where its
+#     installer puts it instead, as its note says).
 #   - Every other line is "key: value". Keys marked (*) may repeat.
 #       kind:              "bench" (an input of the benchmarks) or "tool"
 #                          (an input of another job: a tool it runs, whose
-#                          licence files only are fetched, a test suite
+#                          licence files only are fetched (or, for a tree:
+#                          record, verified in place), a test suite
 #                          such as c-testsuite, or the sources the
 #                          software tracker compiles, docs/TRACKER.md);
 #                          exactly one per record.
@@ -64,6 +68,11 @@
 #                          checkout), which the harness using it verifies
 #                          before use (read by tests/difftest/difftest.py;
 #                          fetch.sh ignores it)
+#       tree:              "<sha256>": for a tool record installed whole
+#                          by another tool (a Lean toolchain elan
+#                          installs), the digest of the installed tree,
+#                          which the harness using it computes and
+#                          verifies before use (fetch.sh ignores it)
 #       note:              (*) free text
 #   - <dest> and <path> are relative paths without "..".
 #
@@ -408,6 +417,19 @@ fetch: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE 
 fetch: d1a18ef9921e82a2dc4773894d6253902184a8f6229719e01ee109829ed4bfe7 tests/compile_bench/binarytrees.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/binarytrees.lean
 fetch: ae625db30cc2db5ce73cad5bda23e9c9744e6a201933c4742d98fee0e350c319 tests/compile_bench/deriv.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/deriv.lean
 fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/compile_bench/rbmap.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/rbmap.lean
+
+[lean-toolchain-v4-37-0]
+kind: tool
+upstream: https://github.com/leanprover/lean4
+revision: v4.37.0 (release, the x86_64-unknown-linux-gnu toolchain; lean --githash 8ace68f13a4e75a6379035dc8cb6366221ca8c1d; the release asset elan installs, lean-4.37.0-linux.tar.zst, sha256 7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43, as the GitHub release records it)
+licence: Apache-2.0 (Lean, Lake and leanc), with the bundled third-party components under their own licences: those the toolchain's LICENSES file lists (clang, lld and others), and bundled native libraries it has no entry for (among them libz, libgcc_s, libuv, libssl and libcrypto, which the fixture's tools and link use), under their upstream projects' licences, not recorded here; the fixture runs the installation in place and redistributes none of it
+licence-evidence: LICENSE (the Apache License 2.0 text) and LICENSES (the release's third-party notices, which do not cover every bundled native library, as above) at the root of the installed toolchain, read by hand; their sha256 are recorded below
+redistributed: nothing; elan installs the release on demand (elan toolchain install), and the test writes and builds a scratch package under /var/tmp, which it deletes unless VCC_KEEP_LAKE is set
+used-by: tests/run.sh, area lake (a Lake package whose extern_lib C file lean-cc compiles; docs/DRIVER.md, *Lean's Lake*)
+note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. Before any of it runs, the area refuses an installation whose LICENSE or LICENSES (file: lines) or whose whole tree (tree:) is not the one recorded here, then one whose lean --githash is not. The tree digest covers every file and symbolic link of the installed toolchain (the executables, the shared libraries they load, lean.h and the runtime archives a Lake build compiles and links against); tests/run.sh's area lake gives its computation (lake_tree_py).
+file: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE
+file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
+tree: 9a3cd8b7256cd11bc8c8b50dc2e988ee536ba938445532dc98e6c256cb1dd4b6
 
 # RETAINED TEST CASES
 #

@@ -1232,7 +1232,10 @@ and an `IntToPtr` rule for addresses several exposed literals cover.
 stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
-**Blocking refusal follow-ups** (decision 72): none open. The driver test
+**Blocking refusal follow-ups** (decision 72): none open among the
+refusals. A semantic blocker is tracked in docs/C-SEMANTICS.md instead:
+`c17-129` (a checked conversion whose alignment an unrevealed block may
+or may not meet), blocked on the choice-oracle work and #433. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
@@ -1246,9 +1249,14 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 *The profile and its costs*' less-defined table): among them a
 `__builtin_memcpy` through a pointer read from an object or returned by
 a call, aimed past a member of a
-structure or union holding a pointer (the direct forms are
+structure or union holding a pointer, where the gap is a later
+relational comparison of reloaded pointers that are distinct, unresolved
+ambiguous pointers sharing a candidate under which it is defined (the
+direct forms are
 `slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
-byte, member and union views through converted pointers
+relational comparisons of distinct unresolved ambiguous pointers that
+share a candidate under which the comparison is defined, which
+the byte, member and union views through converted pointers can reach
 (#440).
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory

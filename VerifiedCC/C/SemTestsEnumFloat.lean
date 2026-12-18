@@ -41,6 +41,8 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
 
 namespace VerifiedCC.C.SemTestsEnumFloat
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 abbrev T : Target := Target.x86_64_linux
@@ -184,7 +186,7 @@ theorem flt_dbl : IsFlt T (.float .double) := by unfold IsFlt; decide
 /-- `Conv` has no rule from a floating type to an enumerated type by
 `assign` or `cast`: its floating rules are to the integer types. -/
 theorem no_conv_to_enum {k : ConvKind} {fk : FloatKind} {i : Nat} {m m' : Mem} {v v' : Val}
-    (hk : k = .assign ∨ k = .cast) : ¬ Conv T m k (.float fk) (.enum i) v m' v' := by
+    (hk : k = .assign ∨ k = .cast) : ¬ Conv T P m k (.float fk) (.enum i) v m' v' := by
   intro h
   rcases hk with rfl | rfl <;> cases h <;> simp_all
 

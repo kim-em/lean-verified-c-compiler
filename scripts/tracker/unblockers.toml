@@ -271,7 +271,7 @@ order = 31
 plan = "the-compiler"
 milestone = ""
 prs = []
-issues = []
+issues = [361]
 
 # --- Code models and later language slices ----------------------------------
 
@@ -286,7 +286,7 @@ issues = []
 
 [[unblocker]]
 id = "codegen-settings"
-title = "Code-generation settings the verified backend does not implement yet (sections, frame pointer, unwind tables, -fexceptions, -fno-plt)"
+title = "Code-generation settings the verified backend does not implement yet (frame pointer, unwind tables, -fexceptions, -fno-plt)"
 order = 41
 plan = "the-compiler"
 milestone = ""
@@ -517,6 +517,11 @@ unblocker = "provenance"
 [[rule]]
 code = "slice.conv"
 match = "to a pointee the intake's size check takes as larger"
+unblocker = "bounds"
+
+[[rule]]
+code = "slice.conv"
+match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
 
 [[rule]]

@@ -616,7 +616,7 @@ the volatile read-modify-write's implicit read of the byte conflicts
 with the write to `g.i` as for `compound_repr_over_wide_ub`, so
 `VolRMW.compound` has no step. -/
 theorem vol_compound_repr_over_wide_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolRMW X.L.target (.op (.compoundAssign .add kInt derefQv (.mk (.intConst 1) intTy .rvalue default) intTy
+    ¬ VolRMW X.L.target (X.L.prog X.act.unit) (.op (.compoundAssign .add kInt derefQv (.mk (.intConst 1) intTy .rvalue default) intTy
       .intPromotion .assign false) vcharTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false, .plain⟩]])
       unionObj evs r' m' := by
   intro h
@@ -693,7 +693,7 @@ theorem vol_deref_store_touch : ∃ ev m', VolStep SemTestsVolatile.L vqStore (S
 write are both recorded as accesses that may be to a representation
 (`VolRMW.compound`), so an enclosing expression checks them against an
 unsequenced wider access. -/
-theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
+theorem vol_compound_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.compoundAssign .add kInt derefQv (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
       [.loc (.blk 0 4) [], .val (.int 1) []]) (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
     (.val (.int 8) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' :=
@@ -732,7 +732,7 @@ theorem vol_deref_clash_ub :
 its read and write are recorded as accesses that may be to a
 representation (`VolRMW.incDec`), so they conflict with a read of a
 wider object at the same place (`(*q)++ + g.i`, C17 6.5p2). -/
-theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target
+theorem vol_incdec_deref_touch : ∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.incDec false true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) []])
     (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
     (.val (.int 7) [⟨false, 0, 4, 1, false, false, true, .plain⟩, ⟨true, 0, 4, 1, false, false, true, .plain⟩]) m' ∧
@@ -779,7 +779,7 @@ theorem vol_member_pending_wide_ok :
 /-- The volatile `++*q` through `q` into `g.i`'s representation, with a
 store to `g.i` pending in its designator: the update clashes with it,
 no step (`VolRMW.incDec`'s `WriteClash`). -/
-theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target
+theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
     (.op (.incDec true true derefQv kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
     (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs r' m' := by
   rintro ⟨evs, r', m', h⟩
@@ -806,13 +806,13 @@ read and store guards pass and each update takes its step
 (`VolRMW.compound`, `VolRMW.incDec`; through `q`,
 `vol_compound_repr_over_wide_ub`, `vol_incdec_repr_pending_wide_ub`). -/
 theorem vol_member_update_pending_wide_ok :
-    (∃ evs m', VolRMW SemTestsVolatile.L.target
+    (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.compoundAssign .add kInt gMemberV (rv (.intConst 1) intTy) intTy .intPromotion .assign false) vcharTy
         [.loc (.blk 0 4) [], .val (.int 1) [⟨true, 0, 4, 4, true, false, false, .plain⟩]])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
       (.val (.int 8) [⟨true, 0, 4, 4, true, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,
         ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m') ∧
-    (∃ evs m', VolRMW SemTestsVolatile.L.target
+    (∃ evs m', VolRMW SemTestsVolatile.L.target (SemTestsVolatile.L.prog 0)
       (.op (.incDec true true gMemberV kInt intTy false) vcharTy [.loc (.blk 0 4) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven) evs
       (.val (.int 8) [⟨true, 0, 4, 4, false, false, false, .plain⟩, ⟨false, 0, 4, 1, false, false, false, .plain⟩,

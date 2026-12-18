@@ -62,6 +62,8 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
 
 namespace VerifiedCC.C.SemTestsEnumAbi
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
@@ -185,8 +187,8 @@ theorem callIn_enum_readable (m : Mem) :
 6.3.1.2: `_Bool f(void) { return get(); }`); its conversion to an integer
 type has no rule (`Conv.int` asks an integer source type). -/
 theorem enum_toBool (m m' : Mem) (v : Val) :
-    Conv T m .toBool (.enum 0) (.int .bool) (.int 7) m (.int 1) ∧
-      ¬ Conv T m .assign (.enum 0) (.int .int) (.int 7) m' v :=
+    Conv T P m .toBool (.enum 0) (.int .bool) (.int 7) m (.int 1) ∧
+      ¬ Conv T P m .assign (.enum 0) (.int .int) (.int 7) m' v :=
   ⟨.toBool (t := true) rfl, fun h => by cases h <;> simp_all⟩
 
 /-! ### Passing an enumerated value (`ToAbi.enum`, `ToAbiRet.missingEnum`) -/
