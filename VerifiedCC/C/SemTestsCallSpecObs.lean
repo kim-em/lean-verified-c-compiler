@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsCallSpec
+import VerifiedCC.Proof.CStep.Snap
 
 /-!
 # Tests of specifications that observe the entry, memory and trace (#239)
@@ -36,7 +37,11 @@ the trace before the call, the operations, the byte before them (0, in
 the entry's memory) and after the return (1), and the invocation's trace
 (only the return of 7). -/
 
-def logF : List Event := [hCall, .retOut (some seven) fun _ => none]
+noncomputable def logF : List Event := [hCall, .retOut (some seven) (Proof.CStep.snapOf (hMem2 flagBlk))]
+
+/-- The earlier return's snapshot is one of the entry's memory. -/
+theorem logF_snap : (hMem2 flagBlk).SnapOK (Proof.CStep.snapOf (hMem2 flagBlk)) :=
+  Proof.CStep.snapOK_snapOf flagMem_minv
 
 def opsF : List EnvOp := [.write 128 1]
 

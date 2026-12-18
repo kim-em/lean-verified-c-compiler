@@ -6393,9 +6393,10 @@ scripts/mutation_check.py -j 4` followed by the 33 identifiers, with
 `LAKE_ARTIFACT_CACHE=false`): 33/33 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
-step by `hN_unsafe`); the mid-call case, an environment response inside
-a call whose `CImplements` holds, is tested with the callback fixtures
-(#519), with its own mutant. So is `KeepsInv.yield`'s `InCall t` guard
+step by `hN_unsafe`); the case from a waiting state whose stack is not
+the top level's, a call in during a pending external call whose read
+cannot be placed (`ep_nested`, a `CallInTotal`), is tested with the
+callback fixtures (#519), with its own mutant (`cs-envplace-toplevel`). So is `KeepsInv.yield`'s `InCall t` guard
 (a yield after the invocation has returned is not asked about), with
 its own fixture and mutant in #519.
 
@@ -6494,8 +6495,8 @@ which none of its mutants breaks. It checks the entry's trace,
 operations and memory, the memory after the return and the trace that
 `post` receives. The 21 identifiers were run together
 (`python3 scripts/mutation_check.py -j 4` followed by the 21
-identifiers, with `LAKE_ARTIFACT_CACHE=false`), each killed by the named
-test.
+identifiers, with `LAKE_ARTIFACT_CACHE=false`): 21/21 killed by the
+named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

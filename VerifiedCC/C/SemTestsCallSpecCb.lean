@@ -110,7 +110,8 @@ theorem k_entry_ub : Star (openLTS LK EnvSpec.any) (.wait [] kMem, []) [.callIn 
   simpa using Star.step k_entry_step (.refl _)
 
 /-- **Undefined behaviour at entry is rejected** (`CallInTotal.safe`, at
-the empty invocation trace): every other outcome is allowed. -/
+the empty invocation trace): `anySpec` accepts every return, process end
+and trap, and this run (`k_entry_ub`) violates `safe`. -/
 theorem k_entry_unsafe : ¬ CallInTotal LK EnvSpec.any anySpec [] kMem [] 64 [.mk 32 7] [] := fun hT => by
   obtain ⟨_, _, _, _, -, hl, ho, hf, -⟩ :=
     hT.safe [] _ _ _ (.refl _) k_entry_step ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
@@ -371,7 +372,7 @@ def T4 (sn : Snapshot) : List Event := [aEv, cEv, .retOut (some eight) sn, .asmR
 
 /-- The trace before the call: a call of `q` at the top level, which
 returned 8. -/
-def pqLog : List Event := [cEv, .retOut (some eight) fun _ => none]
+def pqLog : List Event := [cEv, .retOut (some eight) snP]
 
 /-- The operations of the call in: a byte of output. -/
 def pqOps : List EnvOp := [.output 1 5]
@@ -953,8 +954,8 @@ theorem dZero_pqMem : DZero pqMem := ⟨dBlk, rfl, rfl⟩
 theorem pq_wait_mem {r stk m t} (h : PQ r (.wait stk m) t) : m = pqMem := by
   cases h <;> rfl
 
-/-- The waiting states the call reaches inside the invocation, or once
-it has closed it, have `pqMem`. -/
+/-- The waiting states the call reaches inside the invocation, and the
+one at its matching return, have `pqMem`. -/
 theorem pq_wait_cases {t c stk' m'} (h : Star SPQ (.wait [] pqMem, pqLog) (.callIn 64 [] pqOps :: t) c)
     (hc : c.1 = .wait stk' m') :
     m' = pqMem ∨ ∃ sn sn' rest, t = T4 sn ++ .retOut (some seven) sn' :: rest ∧ (rest = [] → m' = pqMem) := by
@@ -1129,7 +1130,9 @@ def epA : Nat := Mem.addrBound - 8
 def epOps : List EnvOp := [.read epA 0]
 
 /-- `epMem` is well formed: block 2 is placed at `2 ^ 47`, where it is
-disjoint from the others (`Mem.Consistent` does not bound placements). -/
+disjoint from the others: a witness placement of a block with no recorded
+address is not bounded (`Mem.Consistent`; a recorded address is, by
+`Block.Fits`). -/
 theorem epMem_minv : MInv epMem := by
   refine ⟨fun b hb => ?_, fun b blk hb _ => ?_,
     ⟨fun b => if b = 0 then 64 else if b = 1 then Mem.addrBound - 8 else if b = 2 then Mem.addrBound
