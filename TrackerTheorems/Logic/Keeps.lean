@@ -1,0 +1,118 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCLogic
+
+/-!
+# What a call keeps
+
+`Keeps m m₂`: the memory `m₂` after a call that started in `m` has the
+blocks of `m` as they were, and every block the call allocated is dead
+(died before the current clock). Every other part of the memory is as
+it was. So the caller's cells survive (`Keeps.cellVal`), and the blocks
+the call left behind never overlap in lifetime a block allocated later.
+-/
+
+namespace VerifiedCC.Logic
+
+open VerifiedCC.C
+
+/-- `omega`, seeing through `BlockId`. -/
+macro "bomega" : tactic => `(tactic| ((try unfold VerifiedCC.Spike.BlockId at *); omega))
+
+/-- No block at or past `next`. -/
+def Mem.Fresh (m : Mem) : Prop := ∀ b, m.next ≤ b → m.blocks b = none
+
+/-- **The frame of a call** (module documentation). -/
+structure Keeps (m m₂ : Mem) : Prop where
+  next_le : m.next ≤ m₂.next
+  old : ∀ b, b < m.next → m₂.blocks b = m.blocks b
+  dead : ∀ b blk, m.next ≤ b → m₂.blocks b = some blk → blk.alive = false ∧ ∃ d, blk.died = some d ∧ d < m₂.clock
+  fresh : Mem.Fresh m₂
+  clock_le : m.clock ≤ m₂.clock
+  rest : { m₂ with blocks := m.blocks, next := m.next, clock := m.clock } = m
+
+namespace Keeps
+
+theorem refl {m : Mem} (h : Mem.Fresh m) : Keeps m m where
+  next_le := Nat.le_refl _
+  old _ _ := rfl
+  dead b blk hb h' := by rw [h b hb] at h'; cases h'
+  fresh := h
+  clock_le := Nat.le_refl _
+  rest := rfl
+
+theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂ m₃) : Keeps m₁ m₃ where
+  next_le := Nat.le_trans h₁.next_le h₂.next_le
+  old b hb := by rw [h₂.old b (Nat.lt_of_lt_of_le hb h₁.next_le), h₁.old b hb]
+  dead b blk hb h := by
+    by_cases hb₂ : b < m₂.next
+    · rw [h₂.old b hb₂] at h
+      obtain ⟨ha, d, hd, hlt⟩ := h₁.dead b blk hb h
+      exact ⟨ha, d, hd, Nat.lt_of_lt_of_le hlt h₂.clock_le⟩
+    · exact h₂.dead b blk (Nat.le_of_not_lt hb₂) h
+  fresh := h₂.fresh
+  clock_le := Nat.le_trans h₁.clock_le h₂.clock_le
+  rest := by
+    have e₁ := h₁.rest; have e₂ := h₂.rest
+    cases m₁; cases m₂; cases m₃
+    simp only [Mem.mk.injEq] at e₁ e₂ ⊢
+    obtain ⟨-, -, -, h1, h2, h3, h4, h5, h6, h7⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, g5, g6, g7⟩ := e₂
+    exact ⟨trivial, trivial, trivial, g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, g5.trans h5, g6.trans h6,
+      g7.trans h7⟩
+
+/-- The caller's cells survive. -/
+theorem cellVal {m m₂ : Mem} (h : Keeps m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
+    VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := by
+  simp only [VerifiedCC.Logic.cellVal, h.old b hb]
+
+theorem constraints {m m₂ : Mem} (h : Keeps m m₂) : m₂.constraints = m.constraints := by
+  have e := h.rest; rw [← e]
+
+/-- **A whole call**: the callee's parameter block, allocated and
+initialised in `m`, whatever the body does in between that keeps it
+(`Keeps m₁ m₂`), dies at the return. -/
+theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat} {x : Int}
+    (hf : Mem.Fresh m)
+    (h : Keeps (storeMem (m.alloc size align vr kd).1 m.next n x) m₂) :
+    Keeps m (m₂.freeAll [m.next]) := by
+  have hb₁ : ∀ b, b ≠ m.next → (storeMem (m.alloc size align vr kd).1 m.next n x).blocks b = m.blocks b := by
+    intro b hb; simp [storeMem, Mem.alloc, Mem.update, hb]
+  have hb₀ : ((storeMem (m.alloc size align vr kd).1 m.next n x).blocks m.next).isSome := by
+    simp [storeMem, Mem.alloc, Mem.update]
+  have hn₁ : (storeMem (m.alloc size align vr kd).1 m.next n x).next = m.next + 1 := by
+    simp [storeMem, Mem.alloc, Mem.update]
+  have hc₁ : (storeMem (m.alloc size align vr kd).1 m.next n x).clock = m.clock + 1 := by
+    simp [storeMem, Mem.alloc, Mem.update]
+  have hnl := h.next_le; rw [hn₁] at hnl
+  have hcl := h.clock_le; rw [hc₁] at hcl
+  obtain ⟨blk, hblk⟩ : ∃ blk, m₂.blocks m.next = some blk := by
+    rw [h.old _ (by rw [hn₁]; bomega)]; exact Option.isSome_iff_exists.mp hb₀
+  have hfa : m₂.freeAll [m.next] = m₂.free m.next blk := by simp [Mem.freeAll, hblk]
+  rw [hfa]
+  refine ⟨?_, fun b hb => ?_, fun b blk' hb h' => ?_, fun b hb => ?_, ?_, ?_⟩
+  · simp [Mem.free, Mem.update]; bomega
+  · have hne : b ≠ m.next := by bomega
+    simp only [Mem.free, Mem.update, hne, ↓reduceIte]
+    rw [h.old b (by rw [hn₁]; bomega), hb₁ b hne]
+  · simp only [Mem.free, Mem.update] at h'
+    by_cases e : b = m.next
+    · subst e; simp at h'; subst h'; exact ⟨rfl, _, rfl, Nat.lt_succ_self _⟩
+    · simp only [e, ↓reduceIte] at h'
+      have hb' : m.next + 1 ≤ b := by bomega
+      obtain ⟨ha, d, hd, hlt⟩ := h.dead b blk' (by rw [hn₁]; bomega) h'
+      exact ⟨ha, d, hd, by simp [Mem.free, Mem.update]; bomega⟩
+  · have hne : b ≠ m.next := by simp [Mem.free, Mem.update] at hb; bomega
+    simp only [Mem.free, Mem.update, hne, ↓reduceIte]
+    exact h.fresh b (by simpa [Mem.free, Mem.update] using hb)
+  · simp [Mem.free, Mem.update]; bomega
+  · have e := h.rest
+    cases m₂; cases m
+    simp only [storeMem, Mem.alloc, Mem.update, Mem.free, Mem.mk.injEq] at e ⊢
+    simp_all
+
+end Keeps
+
+end VerifiedCC.Logic
