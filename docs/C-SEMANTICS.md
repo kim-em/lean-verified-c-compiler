@@ -71,6 +71,7 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Profile.lean` | the profile of a translation unit: its implementation choices and its edition of C (`Std`, `Profile.ofStd`, `Profile.base`) |
 | `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
@@ -95,6 +96,7 @@ summarised here, not re-argued.
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
+| `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -7509,8 +7511,8 @@ consult `pre` and `allowed` (among them `CallStep.external`,
 `Step.extRet`, `Step.extRetNoreturnUB`, `Step.envStep`,
 `CStep.mainRet` and `CStep.mainRetUB`) select the clause the environment supplies for that
 edition; `diverge` is consulted by no rule (`Step.envIdle` is
-unconditional, as above) and states the edition-indexed obligation not
-to diverge. A supplied
+unconditional, as above) and states whether silent divergence at the
+pending call is permitted at its edition (`Contract.any`'s permits it). A supplied
 contract can so state each edition's clause 7 where they differ
 (ISO/IEC 9899:1999 with its corrigenda, cited from N1256, for `.c99`;
 N1570 with C17's corrections, N2176, for `.c17`), and a C99 unit and a
@@ -10325,7 +10327,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2; 6.5p2 (the prior value read only to determine the value stored) | the same freedom, but for a read of the stored object that determines where it is stored (`int a[1] = {0}; a[a[0]] = 1;`): undefined in C99 (6.5p2), defined in C11, whose store is sequenced after the value computations of both operands (6.5.16p3); the semantics defines it, keeping C11's; a store beside a sibling call, and a postfix `++`/`--` as a single evaluation with respect to a call (C11 6.5.2.4p2, which C99 lacks), by the reading above |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | 6.5.16.2p3 (`E1` evaluated once), 6.5.2.2p10 | C11's, by the reading above |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same, but for a call in the right operand (`v += f()`) and for a call beside the update (`v++ + f()`, `(v += 1) + f()`: C11 6.5.2.4p2 and 6.5.16.2p3 make the update a single evaluation with respect to the call, which C99 lacks; N1256 5.1.2.3p15's example defers postfix work beside a call; see `order.store`), by the reading above |
-| `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | the stored value, which the semantics takes, matches C99's words (the value of the left operand after the assignment). C11's footnote also permits a reread of the object, for a volatile one a second access (`volatile int v; ... return (v = 1);`), which C99's words do not grant (what is an access of a volatile object is implementation-defined, 6.7.3p6); the semantics makes no reread, so a C99 unit's behaviours are among those C99 allows |
+| `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | the same words in both editions (the value of the left operand after the assignment); C11's footnote makes explicit that an implementation may read the object back to find that value, a second access for a volatile one (`volatile int v; ... return (v = 1);`), and what is an access of a volatile object is implementation-defined in both (6.7.3p6). The semantics' choice, the same in both editions, is the stored value with no reread |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 (the left operand evaluated once, with no rule relative to a call) | the same, but for a call in the right operand (`s.b += f()`) and for a call beside the update (`(s.b += 1) + f()`: C11 6.5.16.2p3's single evaluation with respect to an indeterminately sequenced call, which C99 lacks), by the reading above |
 | `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | 6.7.8p23, p19 and its footnote 132, p10, p21 | C11's indeterminate sequencing, more defined than C99 (the reading above) |
 | `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5p6; 6.8p4 | 6.7.8p23 and footnote 132, through 6.5.2.5p7; 6.8p4 ("an initializer" a full expression, but not "an expression that is part of another expression") | as `order.init` for the order of the initialisers. For the last initialiser's pending side effect relative to the use of the literal's value (`int r = (int){ i++ } + 1;`), the reading taken of N1256 6.8p4 is that a compound literal's initialiser, part of the enclosing expression, is no full expression, as C11 and C17 6.8p4 say explicitly; so the effect may come before or after the use, in both editions, and the semantics stores it first (docs/design/CHOICE-ORACLE.md, `order.litInit`) |

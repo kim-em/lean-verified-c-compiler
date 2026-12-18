@@ -817,9 +817,12 @@ defaults.
 GNU forms, and `iso9899:1999`, `iso9899:2011`, `iso9899:2017` and
 `iso9899:2018`. With C input (`.c`, `.i`, `-x c`,
 `-x cpp-output`) the dialect is checked (`cEdition`), and when C source
-is compiled it selects the unit's edition of C (`editionOf`;
-preprocessed `.i` input is preprocessed by `-E`, `-M` and `-MM` but not
-compiled yet): `c99`, `gnu99` and `iso9899:1999` are C99;
+is compiled it selects the unit's edition of C (`editionOf`). Preprocessed
+input (`.i`) is checked in the preprocessing modes (`-E`, `-M`, `-MM`),
+where the host's GCC takes it as already preprocessed and passes it
+through; compiling it is refused as not
+supported yet, when the compile runs (a `-###` dry run prints its plan
+without that refusal, as for any `.i`): `c99`, `gnu99` and `iso9899:1999` are C99;
 `c11`, `c17`, `c18`, `gnu11`, `gnu17`, `gnu18` and `iso9899:2011`,
 `:2017`, `:2018` are C17, and so is no `-std=` (the frontend's default,
 `gnu17`, which the host's preprocessing of C is then given too,

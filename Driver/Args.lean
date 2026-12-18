@@ -192,8 +192,9 @@ def langOfX : String → Except String (Option Lang)
 
 /-- C dialects accepted by `-std=`. They are passed to the frontend and to
 the host's preprocessor; with C input, the C23 modes (`c23Std`) are
-refused (`cEdition`), and with assembly the host's preprocessor reads
-them. -/
+refused (`cEdition`), and with assembly to preprocess (`.S`, `-x
+assembler-with-cpp`) the host's preprocessor reads them; assembly
+without preprocessing (`.s`, `-x assembler`) reads none. -/
 def knownStd : List String :=
   ["c99", "c11", "c17", "c18", "c2x", "c23", "gnu99", "gnu11", "gnu17", "gnu18", "gnu2x", "gnu23",
    "iso9899:1999", "iso9899:2011", "iso9899:2017", "iso9899:2018"]
@@ -233,8 +234,8 @@ def dialectRefusal (s : String) : String :=
 /-- The options `o` with the dialect `-std=s` (`none`: no `-std=`), and
 the edition it selects in the profile (`Codegen.profile`, `editionOf`).
 A C23 mode leaves the edition C17: it is refused with C input
-(`cEdition`), and assembly, which its preprocessor reads, has no
-profile. The parser and the separate-link replay
+(`cEdition`), and assembly has no profile (with preprocessing, `.S`,
+the host's preprocessor reads the dialect; `.s` reads none). The parser and the separate-link replay
 (`CUnit.replayDriverOptions`) both set the dialect through it. -/
 def Options.withStd (o : Options) (s : Option String) : Options :=
   { o with std := s, codegen := { o.codegen with profile := { o.codegen.profile with std := (editionOf s).getD .c17 } } }

@@ -637,7 +637,11 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && head -1 "$out/fakepie/colon.d" | has -F 'foo\: bar:' \
    && "$cc" -c -MD -MT '$(if yes,app.o,: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr.o" 2>>"$out/fakepie/err" \
    && head -1 "$out/fakepie/mkexpr.d" | has -F '$(if yes,app.o,: /dev/null fallback):' \
-   && (cd "$out/fakepie" && "$cc" -std=gnu17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o quote.o) 2>>"$out/fakepie/err" \
+   && printf '/* keep-me */ int f(void) { return 0; }\n' > "$out/fakepie/sq.c" \
+   && printf '#define S(x) #x\n#define X(x) S(x)\nX(__PIE__)\n' > "$out/fakepie/sm.c" \
+   && (cd "$out/fakepie" && "$cc" -std=gnu17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c sq.c -o quote.o) 2>>"$out/fakepie/err" \
+   && grep -q 'keep-me' "$out/fakepie/quote.i" \
+   && "$cc" -std=gnu17 -CC -E -D "__PIE__=1'/*' /**/ + 2" "$out/fakepie/sm.c" 2>>"$out/fakepie/err" | has -F "\"1'/*' /**/ + 2\"" \
    && ! "$cc" --emit-unit=demo --c-unit="$out/fakepie/s.c" -o "$out/fakepie/eu.s" 2>"$out/fakepie/err2" \
    && has 'not of --emit-unit' < "$out/fakepie/err2" && [ ! -e "$out/fakepie/eu.s" ] \
    && "$cc" --emit-c-unit="$out/fakepie/s.c" -o - 2>>"$out/fakepie/err" | has 'globl f' && [ ! -e ./- ]; then

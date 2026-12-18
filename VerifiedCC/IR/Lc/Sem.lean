@@ -34,9 +34,10 @@ frontend's, so that the lowering's simulation relates equal memories:
   (`EnvViolation`), which is not C's: `Lc` does not check the library
   clauses of the external functions' contracts, which the C semantics
   reads at the calling unit's edition, nor that a value is one of its C
-  type (a `_Bool` result of 2). An `Lc` violation is a C violation; an
-  `Lc` response that is no violation may be one of C's, when a check
-  only C makes fails, and `Lower.correct` maps it so
+  type (a `_Bool` result of 2). From related states, a response
+  that is an `Lc` violation is a C violation, and one that `Lc` takes
+  as an ordinary step may be a C violation, when a check only C makes
+  fails, and `Lower.correct` maps it so
   (`Proof/Lower/SimEnv.lean`).
 
 Symbols are resolved as in the C semantics (`C.Linked.syms`,

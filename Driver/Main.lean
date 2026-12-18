@@ -105,8 +105,10 @@ structure Compiled where
   record : String
   intake : Option Intake := none
   asm : String := ""
-  /-- The profile it was compiled under (`Codegen.profile`). -/
-  profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
+  /-- The profile it was compiled under (`Codegen.profile` with the
+  edition of its dialect, `Options.cProfile`; for a replayed unit, its
+  record's, `CUnit.replayDriverOptions`). No default: every unit says. -/
+  profile : VerifiedCC.C.Profile
   /-- The effective PIE level it was compiled at (`Options.pieLevel`, or
   its unit record's); its code model is `CUnit.codeModelOf` of it. -/
   pie : Nat
@@ -654,7 +656,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie }
+            -- Recompiled under its record's profile, as `compileRecorded` does.
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie,
+                                        profile := (CUnit.replayDriverOptions d).cProfile }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided

@@ -112,9 +112,11 @@ field, and the driver flag that selects it, for the fields GCC selects
 by flags; `Restrict.enforced` has no GCC flag, and its PR settles how
 it is selected (6.7.3.1p6 keeps `ignored` allowed).
 
-Decision 70 (option b, subject to a pending check) will add a field
+Decision 70 (option b, subject to a pending check) was to add a field
 `std` (`C99 | C11/17`, C23 later), read by a few rules and indexing the
-choice oracle's `Allowed`; nothing in this design assumes a single
+choice oracle's `Allowed` (as written before CHOICE-ORACLE.md section
+10's PR 2, which added it, `Std`'s `.c99` and `.c17`, read today by the
+library clauses of the contracts; the choice oracle's use is later); nothing in this design assumes a single
 edition, and "C17" here is that field's `C11/17` value, which applies
 C17's wording to C11 too (compare-exchange comparing representations,
 DR 431, not N1570's values).

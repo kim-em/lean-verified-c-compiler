@@ -289,15 +289,14 @@ The library clauses are edition-indexed (decision 70(b)): `pre`,
 `(L.profile u).std` for the unit `u` the call is made from, so a C99 unit
 and a C11/17 unit calling the same function are held to the contract of
 their own edition, as the environment supplies them (N1256 clause 7 for
-`.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`, such
-as 7.22.3.5p3's for `realloc`. Its branches, in both editions (N1256
-7.20.3.4p3, N2176 7.22.3.5p3): a null pointer is `malloc` of the size;
-a pointer that no allocation returned, or one already freed, is
-undefined (`int x; realloc(&x, 0);`); for a live allocation, when no new
-object is allocated the old one stays allocated with its value
-unchanged, except that C17 makes it implementation-defined whether the
-old object is freed when the size is zero.
-A response, and the obligation not to diverge, are judged at the edition
+`.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`).
+One such difference is `realloc` of a size of zero for which no new
+object is allocated: C17 makes it implementation-defined whether the old
+object is freed (N2176 7.22.3.5p3), where N1256 7.20.3.4p3 keeps it
+whenever the new object cannot be allocated. A contract states each
+clause in full (the other branches of `realloc`, its success and an
+invalid pointer, are the same in both editions).
+A response, and the divergence clause, are judged at the edition
 of the pending call they answer, the one its call was judged at. The
 definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is
 not edition-indexed: it is the environment's one definition of the

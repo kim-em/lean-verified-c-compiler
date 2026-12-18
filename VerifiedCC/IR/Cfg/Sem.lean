@@ -33,7 +33,9 @@ rule for rule wherever the two meet:
   the sharing closure);
 * the environment's steps (`extRet`, `callIn`, `exit`, `abort`,
   `envIdle`, `envBad`) and its contract checks (`ContractOK`,
-  `EnvViolation`), transcribed for this language's frames.
+  `EnvViolation`), as `Lc`'s, for this language's frames: the top-level
+  caller's contract and the ABI and memory checks, not the library
+  clauses of the external functions' contracts (`ContractOK`).
 
 What is new: a function body is a graph of blocks. A state runs the rest
 of a block (its remaining instructions and its terminator); an edge
