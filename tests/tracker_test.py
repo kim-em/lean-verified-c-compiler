@@ -14,6 +14,7 @@ import ctypes
 import glob
 import io
 import json
+import locale
 import os
 import re
 import shlex
@@ -623,21 +624,111 @@ try:
         check(f"demos: {src_}'s leading comment names its unblocker ({wit_})",
               head_m_ is not None and f"The {wit_} demo:" in head_m_.group(1))
     if shutil.which("gcc"):
-        def run_bounded(cmd, timeout, **kw):
-            """subprocess.run(CMD, capture_output=True) in a session of its
-            own, so that on a timeout or an interrupt the whole process
-            group (a compiler driver's cc1, as and ld too) is killed, its
-            leader not yet reaped, before the exception goes on."""
-            with subprocess.Popen(cmd, stdin=subprocess.PIPE if "input" in kw else None,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-                                  text=kw.get("text", False)) as pr:
+        # The interrupts run_bounded defers: Ctrl-C, and the SIGALRM the
+        # group check below raises KeyboardInterrupt from.
+        DEFERRED_ = (signal.SIGINT, signal.SIGALRM)
+
+        def run_bounded(cmd, timeout, input=None, text=False):
+            """subprocess.run(CMD, input=INPUT, capture_output=True,
+            text=TEXT, timeout=TIMEOUT) in a session of its own, so that
+            on a timeout or an interrupt the whole process group (a
+            compiler driver's cc1, as and ld too) is killed before the
+            exception goes on, the exception itself unchanged.
+
+            collect.py's Package.generate runs its step the same way. The
+            leader is waited for without being reaped (waitid WNOWAIT),
+            so its pid, the group's id, cannot be reused before the group
+            is signalled; only then is it reaped. SIGCHLD is at SIG_DFL
+            meanwhile (an ignored one would have the kernel reap it). A
+            SIGINT or SIGALRM between the launch and the `try` that owns
+            the child is held and raised again inside it, to the handler
+            it had. Input and output are files, not pipes, so the wait is
+            for the leader alone: a child left holding the output open
+            cannot hold it up."""
+            enc = locale.getpreferredencoding(False)
+            with tempfile.TemporaryFile(dir=work) as fi, tempfile.TemporaryFile(dir=work) as fo, \
+                    tempfile.TemporaryFile(dir=work) as fe:
+                if input is not None:
+                    fi.write(input.encode(enc) if text else input)
+                    fi.seek(0)
+                pending, handlers = [], {}
+
+                def hold(signum, _frame):
+                    pending.append(signum)
+                old_chld = signal.getsignal(signal.SIGCHLD)
                 try:
-                    out, err = pr.communicate(kw.get("input"), timeout=timeout)
+                    for sig in DEFERRED_:
+                        handlers[sig] = signal.signal(sig, hold)
+                    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                    pr = subprocess.Popen(cmd, stdin=fi if input is not None else None,
+                                          stdout=fo, stderr=fe, start_new_session=True)
                 except BaseException:
-                    os.killpg(pr.pid, signal.SIGKILL)
-                    pr.communicate()
+                    for sig, h in handlers.items():
+                        signal.signal(sig, h)
+                    signal.signal(signal.SIGCHLD, old_chld)
                     raise
+                deadline = time.monotonic() + timeout
+                timed_out = True
+                try:
+                    try:
+                        while handlers:
+                            sig, h = handlers.popitem()
+                            signal.signal(sig, h)
+                        for sig in pending:
+                            signal.raise_signal(sig)
+                        while True:
+                            if os.waitid(os.P_PID, pr.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                                timed_out = False
+                                break
+                            # Checked once more at the deadline: a leader
+                            # that exited in the last sleep did not time out.
+                            if time.monotonic() >= deadline:
+                                break
+                            time.sleep(0.01)
+                    finally:
+                        try:
+                            os.killpg(pr.pid, signal.SIGKILL)
+                        except (ProcessLookupError, PermissionError):
+                            pass
+                        pr.wait()
+                finally:
+                    for sig, h in handlers.items():
+                        signal.signal(sig, h)
+                    signal.signal(signal.SIGCHLD, old_chld)
+                fo.seek(0)
+                fe.seek(0)
+                out, err = fo.read(), fe.read()
+                if text:
+                    out, err = (b.decode(enc).replace("\r\n", "\n").replace("\r", "\n") for b in (out, err))
+                if timed_out:
+                    raise subprocess.TimeoutExpired(cmd, timeout, out, err)
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
+
+        # An interrupt that lands while the leader is still running, which
+        # exits soon after, goes on as the KeyboardInterrupt it was: the
+        # leader is not reaped before its group is signalled, so the
+        # signal finds the group (no ProcessLookupError in its place). On
+        # main, Popen.communicate()'s own wait after a KeyboardInterrupt
+        # (0.25 s) reaped a 0.2 s sleep interrupted at 0.1 s.
+        def interrupt_kept_():
+            def interrupt(*_):
+                raise KeyboardInterrupt
+            old_h = signal.signal(signal.SIGALRM, interrupt)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, 0.1)
+                run_bounded(["sleep", "0.2"], 30)
+            except KeyboardInterrupt as e:
+                return e.__context__ is None
+            except BaseException:
+                return False
+            finally:
+                try:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                finally:
+                    signal.signal(signal.SIGALRM, old_h)
+            return False
+        check("demos: run_bounded: an interrupt while the leader runs goes on unchanged "
+              "(the leader is not reaped before its group is killed)", interrupt_kept_())
 
         # The fixture's orphans are its own to reap. When the shell is
         # killed, its sleeps are reparented to the nearest subreaper, else
@@ -693,9 +784,9 @@ try:
         # shell that leaves a sleep behind, stopped either way, leaves none.
         # The pid file is made here, readable, and the sleeps start only
         # once the shell has written it, so teardown knows their group.
-        # The shell then lets go of the captured pipes before it forks, so
-        # run_bounded's communicate() returns once the shell is gone,
-        # whatever is left, and turns job control off (bash as sh with an
+        # The shell then lets go of the captured output before it forks (no
+        # sleep keeps run_bounded's output files open), and turns job
+        # control off (bash as sh with an
         # exported SHELLOPTS=monitor would put each sleep in a group of its
         # own); `>|` writes the pid file under an inherited noclobber.
         # SIGINT is blocked for the whole fixture (the interrupt case is a
