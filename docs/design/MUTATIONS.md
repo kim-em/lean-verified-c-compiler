@@ -6834,6 +6834,72 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
 
+## The indeterminate-read fix, C1 (CHOICE-ORACLE.md section 9, #267)
+
+A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
+(here and below: a byte whose current contents are `.undef`, never
+written or since made so by a copy, `va_end`, an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or a
+declaration reached again, `Step.initIndet`)
+of an object that is not `register`-like picks the byte and writes it
+back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
+(`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
+and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+makes a redex undefined when some pick of the byte it reads as a
+character (`RedReadsChar`, `readTarget`) leaves it no step.
+
+The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
+mutations (`eo-compoundread-call` and `eo-compoundread-noexpose`, whose rule C1 changed, and 16 others: `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+`cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
+`sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
+`cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
+`cm-load-clash-repr`, `cm-load-clash-member`,
+`cm-fcompound-read-member`, `cm-volrmw-compound-read-flagged`, and
+`m4vc1-alloc-locals`, which follows `AllocLocals`' new `regLike`
+argument). The first two were rerun on the branch and killed (their
+rows' tests unchanged). The other 16 mutate rules otherwise unchanged;
+they follow the move and were not rerun.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a dead pointer's fragment included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
+| `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
+| `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
+| `ix-readschar-any` | C/Expr | RedReadsChar: a _Bool read counts too, so it is judged over a pick of its byte | C/SemTestsIndet `bR_not_ub` | not measured |
+| `ix-readtarget-compound` | C/Expr | readTarget: a compound assignment's read is not the redex's own, so c += INT_MAX on a never-written c is defined | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-readtarget-intptradd` | C/Expr | readTarget: a GNU integer-plus-pointer assignment's read is not the redex's own, so a pick putting the pointer out of its object is not judged | C/SemTestsSmallGaps `intPtrAdd_char_picked_ub` | not measured |
+| `ix-pick-writable` | C/Mem | LoadChar.pick: only a writable object's byte is picked, so a const object's never-written byte is not | C/SemTestsIndet `const_pick` | not measured |
+| `ix-picked-before` | C/Expr | RedUB.picked: the redex is judged in the memory before the pick | C/SemTestsIndet `caR_picked_ub` | not measured |
+| `ix-reglikein-addr` | C/AddrTaken | regLikeIn: a local whose address is taken is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-decay` | C/AddrTaken | ExprNode.addrTaken: an array's decay takes no address | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-addrof` | C/AddrTaken | ExprNode.addrTaken: & takes no address of its operand's object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-baselocal-member` | C/AddrTaken | Expr.baseLocalOf: a member's address is not its object's | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-asm-conv` | C/AddrTaken | Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
+| `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
+| `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
+| `ix-incdec-load` | C/Expr | Red.incDec: the read is a Load, so ++ on a never-written character has no step | C/SemTestsIndet `preIncR_steps` | not measured |
+| `ix-fcompound-load` | C/Expr | Red.fcompound: the read is a Load, so a floating compound on a never-written character has no step | C/SemTestsFltCompound `fcompound_pick_ok` | not measured |
+| `ix-volload-load` | C/Step | VolStep.load: the read is a Load, so a volatile character read of a never-written byte has no ABI value | C/SemTestsVolatile `vol_char_pick` | not measured |
+| `ix-earlyvolobj-loadv` | C/Expr | RedUB.earlyVolObj: the early read is a LoadV leaving the memory unchanged, so a character read that would pick is not judged early | C/SemTestsEvalOrder `early_read_vol_pick_ub` | not measured |
+| `ix-revealpick-nopick` | C/Expr | RevealPick: no pick is fixed in advance, so a volatile RMW's failing pick is not undefined | C/SemTestsVolRMW `sadd_pick_ub` | not measured |
+| `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-initmem-reglike` | C/Program | InitMem: a startup block may be register-like (drops notRegLike's content) | C/SemTestsTls `regLike_not_init` | not measured |
+| `ix-initmem-reglike-pick` | C/Program | InitMem: a startup block may be register-like, so a never-written byte need not pick | C/SemTestsTls `init_copy_read_picks` | not measured |
+| `ix-tlsinstance-reglike` | C/Tls | TlsInstance: a later thread's instance may be register-like (drops regLike's content) | C/SemTestsTls `regLike_not_instance` | not measured |
+| `ix-volrmw-compound-load` | C/VolRMW | VolRMW.compound: the read is a Load, so c += 1 on a never-written volatile character has no step | C/SemTestsVolRMW `uadd_pick_steps` | not measured |
+| `ix-volrmw-incdec-load` | C/VolRMW | VolRMW.incDec: the read is a Load, so c++ on a never-written volatile character has no step | C/SemTestsVolRMW `uinc_pick_steps` | not measured |
+| `ix-volrmwread-load` | C/VolRMW | VolRMWRead: the read is a Load, so c /= 0 on a never-written volatile character goes wrong with no read event | C/SemTestsVolRMW `udiv_not_empty` | not measured |
+| `ix-fcompoundback-load` | C/Expr | RedUB.fcompoundBack: the read is a Load, so a picked character's NaN result is not judged | C/SemTestsFltCompound `fcompound_pick_snan_ub` | not measured |
+| `ix-intptradd-load` | C/Expr | Red.intPtrAdd: the read is a Load, so GNU c += p on a never-written character has no step | C/SemTestsSmallGaps `intPtrAdd_char_pick` | not measured |
+| `ix-chunkof-bits` | C/Value | chunkOf: a bit-field width type has its storage chunk, so a character read of one picks 255 at a 3-bit type | C/SemTestsIndet `bits_no_access` | not measured |
+| `ix-volrmwub-evs-orig` | C/Step | Step.volRMWUB: the read event is taken in the original memory, so c += INT_MAX may emit read 0 before wrong | C/SemTestsVolRMW `sadd_no_read0_ub` | not measured |
+
 ## Issue #244: lld's `.relro_padding`
 
 The ELF reader leaves lld's zero-filled padding at the end of

@@ -255,11 +255,11 @@ theorem ovf_both_orders :
       (noConflict_first _)
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
   refine ⟨⟨.kid (i := 0) rfl .here, ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-        (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp [WriteClash]), rfl⟩,
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+        (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), rfl⟩,
     .kid (i := 1) rfl .here, hov, .arith rfl (noConflict_nil_right _) rfl⟩,
     .kid (i := 1) rfl .here, .kid (i := 0) rfl .here, _, .load (c := .int 4 true) (al := 4) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-        (.int (ints := [3, 0, 0, 0]) (exposeInts _ [3, 0, 0, 0]) rfl)) (by simp [WriteClash]), .arith rfl (noConflict_nil_right _) rfl⟩
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+        (.int (ints := [3, 0, 0, 0]) (exposeInts _ [3, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), .arith rfl (noConflict_nil_right _) rfl⟩
 
 end VerifiedCC.C.SemTestsOverflow

@@ -208,6 +208,7 @@ theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -228,6 +229,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -354,6 +356,7 @@ theorem compound_seq_write_ub (y : Int) (m' : Mem) (r' : RExpr) : ¬ Red ctxA (c
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -378,6 +381,7 @@ theorem sibling_before_call_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with

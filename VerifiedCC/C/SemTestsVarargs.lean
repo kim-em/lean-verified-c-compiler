@@ -1514,7 +1514,9 @@ theorem va_copy_unit_empty : ∃ m', Red X (copyR (.blk 3 0) ap) mUnitEmpty (.va
     rfl (resolve_of rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)) rfl rfl rfl⟩
 
 /-- **`va_end` ends `ap`**: its step makes the structure indeterminate, so a
-later `va_arg` (or `va_end`) on it has no step (C11 7.16.1.3p2). -/
+later `va_arg` (or `va_end`) on it has no step while the bytes it needs
+stay poisoned (C11 7.16.1.3p2; character picks of them, or a copy of
+saved bytes, can make the representation usable again). -/
 theorem va_end_step :
     Red X (endR ap) (apAt 8 0) (.val .void [])
       (((apAt 8 0).setAt 0 0 (List.replicate vaListSize .undef)).setLive 0 0 false) :=

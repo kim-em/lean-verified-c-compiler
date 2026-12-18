@@ -167,7 +167,7 @@ def m1 : Mem := (m0.alloc 12 16 []).1
 write clashes with. -/
 theorem loadE {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Spike.Ptr} {m : Mem} {c : Chunk}
     {al : Nat} {b : BlockId} {off : Nat} {m' : Mem} {v : Val} (h₁ : e.ty.quals.volatile = false)
-    (h₂ : accessOf X.L.target e.ty = some (c, al)) (h₃ : m.Load c al p b off m' v) :
+    (h₂ : accessOf X.L.target e.ty = some (c, al)) (h₃ : m.LoadV c al p b off m' v) :
     Red X (.op (.conv .lvalue e cst fe) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m' :=
   .load h₁ h₂ h₃ (by simp [WriteClash])
 
@@ -402,6 +402,7 @@ theorem vla_alloc_unknown_stuck (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
     | placed _ hr _ => simp [RedInSlice] at hr
+    | picked _ _ _ hr _ => simp [RedInSlice] at hr
     | nullptrAccess h _ _ => exact h.elim
     | bitField _ hr _ => cases hr
     | volObj ha => simp [accessed] at ha
@@ -656,8 +657,8 @@ theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) 
       (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (loadE (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _))) rfl
-          (.int (ints := [7, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl))),
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _))) rfl
+          (.int (ints := [7, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl)) (by simp))),
     .retV (fun h => by cases h),
     .retInternal (by simp [Passable, Val.Indet]) hp, rfl, rfl⟩
 
@@ -870,8 +871,8 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (loadE (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
-          (.int (ints := [2, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0]) rfl))),
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
+          (.int (ints := [2, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0]) rfl)) (by simp))),
     .vlaBoundV (kb := .ulong) (by decide) rfl (by decide) rfl (by
       have : convInt LV.target .ulong 2 = 2 := by decide
       rw [this]
@@ -883,8 +884,8 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
       (loadE (c := .int 8 false) (al := 8) (b := 1) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
-          (.int (ints := [2, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0, 0, 0, 0, 0]) rfl))),
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
+          (.int (ints := [2, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [2, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp))),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) .intConst,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.arith rfl (noConflict_right_nil _) rfl),
     .vlaAllocV (lv := lvA) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable _ 8 16 _ _ rfl hsb (by decide) (by decide) (by decide)),
@@ -963,8 +964,8 @@ theorem vla_sizeof_saved_bound (E : EnvSpec) (k : Cont) (stk : List Frame) :
       (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.localVar rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
       (loadE (c := .int 8 false) (al := 8) (b := 1) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
-          (.int (ints := [3, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [3, 0, 0, 0, 0, 0, 0, 0]) rfl))),
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (Nat.dvd_refl _) (Nat.dvd_zero _))) rfl
+          (.int (ints := [3, 0, 0, 0, 0, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [3, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp))),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst,
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
       (.arith rfl (noConflict_right_nil _) rfl),
@@ -1029,7 +1030,7 @@ theorem compound_early_past_vla :
     exprEarlyOk true (.mk (.vmPtrAdd ptrE idxE builtinSz false) intTy .rvalue default) = false ∧
     RExpr.earlyOk true (.op (.vmPtrAdd ptrE idxE builtinSz false) intTy [.val (.int 0) [], .val (.int 0) []]) = false :=
   ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl,
+      (.ofLoad (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) (by simp)) rfl rfl rfl,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **A held VLA compound checks its unstarted element size** (the
@@ -1184,8 +1185,8 @@ theorem vla_std_example :
      (by decide) rfl (by decide)
      (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩),
    loadE (c := .int 4 true) (al := 4) (b := 1) (off := 20) rfl rfl
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
-       (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl))⟩
+     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+       (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl)) (by simp))⟩
 
 /-- The address of `(*p)[2]` in that example, from `p`'s new value, in
 the same memory (`mRowsB`): `*p` for `p`
@@ -1234,8 +1235,8 @@ theorem vla_std_example_writeback :
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
      (by simp [WriteClash]),
    loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
-       (.ptrWhole rfl)),
+     (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+       (.ptrWhole rfl)) (by simp)),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide)
      (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩)⟩

@@ -109,7 +109,7 @@ reads 7, the event has the address 20 (the block's 16 plus the offset
 theorem vol_read_stored_value :
     VolStep L vload (mem 8 seven) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven) :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp [WriteClash]) (reveal16 (off := 4)) (.int rfl)
+    (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (by simp [WriteClash]) (reveal16 (off := 4)) (.int rfl)
 
 /-- **A volatile read has no other value:** every read of `v` holding 7
 yields 7 (the environment does not choose it). -/
@@ -119,6 +119,8 @@ theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
   | load _ hacc hl =>
     cases hacc
     cases hl with
+    | other _ hl =>
+    cases hl with
     | mk hr hb hd =>
       cases hr
       simp only [mem, ↓reduceIte, Option.some.injEq] at hb
@@ -127,6 +129,30 @@ theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
       cases hd' with
       | int _ hi => simp [Mem.intBytes, Mem.intByte] at hi; subst hi; rfl
       | indet _ _ _ hi => simp [Mem.intBytes, Mem.intByte] at hi
+
+/-- `volatile unsigned char`, read at offset 4 of block 0 (never written). -/
+def vucTy : QualType := .mk (.int .uchar) { volatile := true } none
+def ucTy : QualType := .mk (.int .uchar) {} none
+def vcload : RExpr := .op (.conv .lvalue (lv vucTy) false false) ucTy [.loc (.blk 0 4) []]
+def undefs : Nat → AByte := fun _ => .undef
+
+/-- **A volatile character read of a never-written byte picks it** (the
+indeterminate-read fix's C1, `Mem.LoadChar.pick` through `VolStep.load`):
+the event carries the picked byte `x`, the value read is `x`, and the
+byte is written back, so the object now holds `x` (C17 5.1.2.3p6: the
+access is observable; 6.2.6.1p5: a character lvalue is exempt from the trap-representation rule). -/
+theorem vol_char_pick (x : BitVec 8) :
+    ∃ fp, VolStep L vcload (mem 8 undefs) (.vol false 20 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x]))))
+      (.val (.int (intOfBytes false [x])) fp) ((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])) ∧
+    (((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])).blocks 0).map (·.contents 4) = some (.int x) :=
+  ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
+    (.char (.pick (.mk (.blk rfl rfl rfl (by simp [blk, Chunk.size]) (aligned0 rfl rfl (by decide))) rfl
+      (.indet (by simp [Mem.getBytes, blk, undefs]) (by simp [Mem.getBytes, blk, undefs])
+        (.other (fun _ _ h => by simp [Mem.getBytes, blk, undefs, Chunk.size] at h) .nil) rfl)) rfl rfl rfl))
+    (by simp [WriteClash])
+    (.known (blk := Mem.setBytes (blk 8 undefs) 4 [.int x]) (by simp [Mem.update, Mem.commit]) rfl rfl)
+    (.int rfl),
+   by simp [Mem.update, Mem.setBytes]⟩
 
 /-- **A volatile read is not a silent step:** no redex rule (`Red.load`
 asks a non-volatile lvalue) has a step for it, so it cannot happen
@@ -182,7 +208,7 @@ theorem vol_read_ptr_provenance :
     ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∃ m'' v, m'.Load (.int 4 true) 4 (.blk 1 0) 1 0 m'' v := by
   refine ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp)) (by simp [WriteClash])
     (.known rfl rfl rfl) (.ptr (show memP.LivePtr (.blk 1 0) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl), ?_⟩
   refine ⟨_, _, .mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl (.int (exposeInts _ [0, 0, 0, 0]) rfl)⟩
   simp only [Mem.locOf, placed (b := 1) rfl rfl hc.1]
@@ -209,7 +235,7 @@ theorem vol_read_double :
       (mem 8 nanD) (.f64 nanPat) := by
     rw [hb, ← hv]; exact .flt (exposeInts _ nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (by simp [WriteClash]) (reveal16 (off := 0)) (.f64 rfl)
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl hd) (by simp)) (by simp [WriteClash]) (reveal16 (off := 0)) (.f64 rfl)
 
 /-! #### Volatile pointer accesses do not expose
 
@@ -327,7 +353,8 @@ theorem vol_ptr_load_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep L
   cases h with
   | load _ hacc hl _ hr hv =>
     cases hacc
-    exact private_volAbi (private_reveal (private_load_ptr memP_private hl) hr) hv
+    cases hl with
+    | other _ hl => exact private_volAbi (private_reveal (private_load_ptr memP_private hl) hr) hv
 
 def pstore : RExpr := .op (.assign (lv vptrTy) (rv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.ptr (.blk 1 0)) []]
 
@@ -481,7 +508,7 @@ theorem vol_bool_some_placement : ∃ ev r' m', VolStep L vbload bmem ev r' m' :
     simp [Mem.getBytes, bBlk0, Mem.intBytes, Mem.intByte, Mem.ptrAddr, Mem.norm, Mem.update, bmemAt]
     decide
   exact ⟨_, _, _, .load (c := .bool) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hd) (by simp)) (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)⟩
 
 /-- **Another has none:** block 1 at `0x1002`, whose low byte is 2, a
 non-value representation of `_Bool`. -/
@@ -490,6 +517,7 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
   cases h with
   | load _ hacc hl =>
     cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr hb hd =>
       cases hr
@@ -512,7 +540,7 @@ theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     Step L E log (.expr vbload .discard k a [] bmem) none .wrong :=
   .volUB (r' := .hole []) (e' := .hole []) .here
     (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
-    (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl) vol_bool_no_step
+    (.reveal (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl)) vol_bool_no_step
 
 /-! ### Stores -/
 
@@ -576,6 +604,7 @@ theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vlo
   cases h with
   | load _ hacc hl =>
     cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr =>
       cases hr with
@@ -689,7 +718,7 @@ theorem vol_step_event_nearest (E : EnvSpec) (log : List Event) (a : Act) (k : C
 (`Step.volUB`). -/
 theorem vol_misaligned_step_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr vload1 .discard k a [] (mem)) none .wrong :=
-  .volUB (r' := .hole []) (e' := .hole []) .here vol_misaligned_ub.1 .refl vol_misaligned_ub.2
+  .volUB (r' := .hole []) (e' := .hole []) .here vol_misaligned_ub.1 (.reveal .refl) vol_misaligned_ub.2
 
 /-! `v = (v = 1, 2)` is defined: the comma's sequence point (C11
 6.5.17p2, `Red.commaL`) settles the inner store before the outer one. -/
@@ -978,7 +1007,7 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
-        (.mk (.blk rfl rfl rfl (by vdecide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp [WriteClash])),
+        (.ofLoad (.mk (.blk rfl rfl rfl (by vdecide) ?al3) rfl (.int (ints := [7, 0, 0, 0]) (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash])),
     .initVol (c := .int 4 true) (al := 4) (base := 32) rfl rfl (.mk (.blk rfl rfl rfl (by vdecide) ?al4) rfl rfl)
       (.fresh rfl rfl rfl ⟨by vdecide, by vdecide, by vdecide, ?disj, pl2, ?c3, rfl⟩) (.int rfl),
     .initNil, .nullSeq⟩
@@ -1289,7 +1318,7 @@ def memN : Mem :=
 read it) ... -/
 theorem vol_obj_nonvol_read_steps (a : Act) :
     Red ⟨L, a⟩ nload (mem 8 seven) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven) :=
-  .load rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp [WriteClash])
+  .load rfl rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (by simp [WriteClash])
 
 /-- ... and is undefined nevertheless (`RedUB.volObj`), so the program
 goes wrong there (`Step.exprUBSome`). -/
@@ -1372,7 +1401,7 @@ theorem cast_read_vol_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k :
 `RedUB.volObj`: the block has no volatile bytes. -/
 theorem cast_read_plain_steps :
     Red ⟨L, actCV⟩ (castReadR intTy) (vMem intTy) (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) (vMem intTy) :=
-  .load rfl rfl (.mk (castRead_resolve _) rfl castRead_decode) (by simp [WriteClash])
+  .load rfl rfl (.ofLoad (.mk (castRead_resolve _) rfl castRead_decode) (by simp)) (by simp [WriteClash])
 
 theorem cast_read_plain_not_volObj {b off : Nat} {blk : Block} (hb : (vMem intTy).blocks b = some blk) :
     ¬ VolHit blk.volatile off 4 := by
@@ -1402,6 +1431,7 @@ theorem vol_obj_vol_read_defined (a : Act) : ¬ RedUB ⟨L, a⟩ vload (mem 8 se
   intro h
   cases h with
   | placed _ hr _ => obtain ⟨-, hv, -⟩ := hr; revert hv; decide
+  | picked _ _ _ hr _ => obtain ⟨-, hv, -⟩ := hr; revert hv; decide
   | bitField _ hb _ => cases hb
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
@@ -1433,6 +1463,7 @@ theorem entry_read_not_volObj (h : RedUB ⟨L, actV⟩ entryRd (mem 8 seven)) :
     ∃ m₁, Mem.RevealMore (mem 8 seven) m₁ ∧ ¬ ∃ r' m', Red ⟨L, actV⟩ entryRd m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
@@ -1583,6 +1614,7 @@ theorem other_member_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ aload memS)
     ∃ m₁, Mem.RevealMore memS m₁ ∧ ¬ ∃ r' m', Red ⟨L, a⟩ aload m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
@@ -1605,6 +1637,7 @@ theorem nonvol_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ nload memN) :
     ∃ m₁, Mem.RevealMore memN m₁ ∧ ¬ ∃ r' m', Red ⟨L, a⟩ nload m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxLoad _ hc => exact hc.elim
@@ -1740,6 +1773,7 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
     ∃ m₁, Mem.RevealMore m m₁ ∧ ¬ ∃ r' m', Red XU uiStore m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volCplxStore _ hc => exact hc.elim
@@ -2035,6 +2069,7 @@ theorem memcpy_member_not_volCopy (h : RedUB XU mcUR mcUMem) :
     ∃ m₁, Mem.RevealMore mcUMem m₁ ∧ ¬ ∃ r' m', Red XU mcUR m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volVa ha => cases ha
@@ -2318,8 +2353,8 @@ plain `int x` (`memN`, no volatile byte). -/
 theorem vol_read_plain_object :
     VolStep L vload memN (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) memN :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
-      (show Mem.Decode _ _ (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ from .int (exposeInts _ [7, 0, 0, 0]) rfl))
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
+      (show Mem.Decode _ _ (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ from .int (exposeInts _ [7, 0, 0, 0]) rfl)) (by simp))
     (by simp [WriteClash]) (.known rfl rfl rfl) (.int rfl)
 
 /-! ### Each access `accessed` names -/
@@ -2500,6 +2535,7 @@ theorem ovf_member_not_volObj (m : Mem) (h : RedUB XU (ovfU (addrArg ui)) m) :
     ∃ m₁, Mem.RevealMore m m₁ ∧ ¬ ∃ r' m', Red XU (ovfU (addrArg ui)) m₁ r' m' := by
   cases h with
   | placed hm _ hn => exact ⟨_, hm, hn⟩
+  | picked _ hc => obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
   | volVa ha => cases ha
