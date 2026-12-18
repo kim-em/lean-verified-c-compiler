@@ -240,6 +240,9 @@ refused_by "another producer version" "producer values (lean-cc version, executa
 # The other producer's members are refused (check 4).
 refused_by "a frozen member in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["frozen"] = {"noteFormat": "vcc-unit-frozen-1", "manifest": "0" * 64, "main": "src/m.c"}'
 refused_by "pinned-record inputs in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["intakeInputs"]["manifest"] = "{}"'
+# A missing or unexpected intake input is named.
+refused_by "a c-source record without its system files" "intake inputs lack \`systemFiles\`" fnv1a.rec fnv1a.o 'del r["intakeInputs"]["systemFiles"]'
+refused_by "an unexpected intake input in a c-source record" "unexpected member \`extra\`" fnv1a.rec fnv1a.o 'r["intakeInputs"]["extra"] = 0'
 refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
 refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["LeanCFrontend"] = "0" * 40'
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'

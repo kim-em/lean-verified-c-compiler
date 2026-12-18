@@ -66,9 +66,19 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
              find "include/x.h" true (some "src/") "src/include/x.h",
              .identity "src/include/x.h" "src/include/x.h"] == #[]
 
--- A system file with the primary file's identity, or its bytes, is kept.
+-- A system file with the primary file's identity is kept; so is one
+-- with its bytes when the record lacks either identity (the header's,
+-- or the primary file's).
 #guard sys #[find "m.c" false none "sys/m.c", .identity "sys/m.c" "src/m.c"] == #[]
 #guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa")] == #[]
+#guard FrozenIntake.systemFiles manifest
+    { manifest := manifest.digest, main := "src/m.c",
+      events := #[.read "src/m.c" (some "aa"), find "m.h" false none "sys/m.h",
+                  .read "sys/m.h" (some "aa"), .identity "sys/m.h" "sys/m.h"] } == #[]
+-- With both identities known and distinct, equal bytes are two files:
+-- the header is system.
+#guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa"),
+             .identity "sys/m.h" "sys/m.h"] == #["sys/m.h"]
 
 -- A found path no candidate gives, and a name the record has no search
 -- for (a `#line` name), are user.

@@ -145,8 +145,9 @@ def decode (s : String) : Except String Record := do
   -- Every field is terminated, so the last piece is empty.
   let some fs := (if fs.getLast? == some "" then some fs.dropLast else none)
     | throw "a unit record that does not end with a NUL byte"
-  -- The format word first, whatever the layout after it (#187's second
-  -- review): a record of an older lean-cc is named as one, and a frozen
+  -- After the final NUL byte (above, so an unterminated descriptor is
+  -- named as one whatever its format), the format word, whatever the
+  -- layout after it (#187's second review): a record of an older lean-cc is named as one, and a frozen
   -- unit's (`frozenVersion`) as one, which no source replay takes.
   if let some v := fs.head? then
     if v == frozenVersion then throw frozenRefusal

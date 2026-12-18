@@ -57,7 +57,8 @@ of the manifest and the record alone, so it replays exactly
 * a location's file is the lookup path, mapped through the record's
   `identity` observations: a file is system only if every lookup path of
   its canonical identity is, and no file with the primary file's
-  identity, or its bytes (the record keeps its digest), is. A file these
+  identity is, nor, when the record lacks the identity of either, one
+  with its bytes (the record keeps their digests). A file these
   rules make user is no includer's system evidence: the fixed point is
   recomputed with it user until no rule removes another.
 
@@ -199,8 +200,10 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
       reached := next.foldl (·.insert ·) reached
     return reached
   -- The vetoes, through the identities: a canonical identity is system
-  -- only if every path of it is, and it is not the primary file's (its
-  -- identity, or its bytes). A vetoed path is removed from `allowed` and
+  -- only if every path of it is, and it is not the primary file's: its
+  -- identity, or, when the record lacks either file's identity, its bytes
+  -- (two files with known, distinct identities and equal bytes are
+  -- distinct files, and the header's is system). A vetoed path is removed from `allowed` and
   -- the fixed point recomputed, so that a file it alone made system (a
   -- quoted child) is not left system; each pass removes a path or stops.
   let mut allowed : Std.HashSet String := Std.HashSet.ofArray paths
@@ -211,6 +214,7 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String := Id.r
       Std.HashSet.ofArray ((paths.filter (!s.contains ·)).map idOf) |>.insert mainId
     let vetoed := paths.filter fun p =>
       s.contains p && (userIds.contains (idOf p) ||
+        ((ids.get? p).isNone || (ids.get? r.main).isNone) &&
         (match mainSha, rd.get? p with
          | some a, some b => a == b
          | _, _ => false))

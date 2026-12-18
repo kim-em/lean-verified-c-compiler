@@ -459,18 +459,29 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   ensure (d == { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path })
     "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
 
-/-- Are the members of the object `j` exactly `ks` (in any order)? -/
-def sameKeys (j : Json) (ks : List String) : Bool :=
-  match j with
-  | .obj fs => fs.size == ks.length && ks.all fun k => fs.any (·.1 == k)
-  | _ => false
+/-- Are the record `j`'s members its producer's: no top-level `top` and no
+intake input of `foreign` (the other producer's members, `them`), and
+intake inputs exactly `ks` (`us`, this producer's)? The diagnostic names
+the first member present of the other producer's, else the first of `ks`
+missing, else the first unexpected one. -/
+def intakeKeys (j : Json) (ks : List String) (top : String) (foreign : List String)
+    (us them : String) : Except String Unit := do
+  if (j.get? top).isSome then
+    throw s!"the record has members of the other producer's ({them} record's `{top}`)"
+  let .obj fs ← field j ["intakeInputs"] | throw "the record's intake inputs are not an object"
+  let has (k : String) := fs.any (·.1 == k)
+  if let some k := foreign.find? has then
+    throw s!"the record has members of the other producer's ({them} record's intake input `{k}`)"
+  if let some k := ks.find? (!has ·) then
+    throw s!"the record's intake inputs lack `{k}` ({us} record's are {", ".intercalate (ks.map (s!"`{·}`"))})"
+  if let some (k, _) := fs.find? (!ks.contains ·.1) then
+    throw s!"the record's intake inputs have the unexpected member `{k}` ({us} record's are {", ".intercalate (ks.map (s!"`{·}`"))})"
 
 /-- The intake inputs of a C source's record `j`: its system files (check
 4's part, before the AST is read). -/
 def sourceInputs (j : Json) : Except String (List String) := do
   ensure ((← strField j ["intakeInputs", "kind"]) == systemFilesKind) "the record's intake inputs are of an unknown kind"
-  ensure (sameKeys (← field j ["intakeInputs"]) ["kind", "systemFiles"] && (j.get? "frozen").isNone)
-    "the record has members of the other producer's (a frozen record's `frozen`, or intake inputs other than `kind` and `systemFiles`)"
+  intakeKeys j ["kind", "systemFiles"] "frozen" ["manifest", "record"] "a C source's" "a frozen unit's"
   strings "system files" (← field j ["intakeInputs", "systemFiles"])
 
 /-- The intake inputs of a frozen unit's record `j`: its manifest and
@@ -479,8 +490,7 @@ manifest's digest, and the `frozen` member naming the note format, that
 digest and the primary file (check 4's part, before the AST is read). -/
 def frozenInputs (j : Json) : Except String (Pinned.Manifest × Pinned.Record) := do
   ensure ((← strField j ["intakeInputs", "kind"]) == pinnedRecordKind) "the record's intake inputs are of an unknown kind"
-  ensure (sameKeys (← field j ["intakeInputs"]) ["kind", "manifest", "record"] && (j.get? "source").isNone)
-    "the record has members of the other producer's (a C source record's `source`, or intake inputs other than `kind`, `manifest` and `record`)"
+  intakeKeys j ["kind", "manifest", "record"] "source" ["systemFiles"] "a frozen unit's" "a C source's"
   let mtext ← strField j ["intakeInputs", "manifest"]
   let m ← (Pinned.Manifest.parse mtext).mapError (s!"the record's manifest is not one: {·}")
   ensure (FrozenIntake.manifestText m == mtext) "the record's manifest is not in its canonical form"
@@ -499,15 +509,12 @@ hexadecimal digits)? -/
 def isDigest (s : String) : Bool :=
   s.length == 64 && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
 
-/-- Check the record `rec` (its text) against the object `obj` (its bytes:
-the digest and the unit record note are read from the same bytes, of a
-relocatable ELF object) and this `lean-cc` (its executable's digest
-`exe`, its version `version`), and, given `ast` (the text of an AST in
-the frontend's encoding), against that AST too: the members both
-producers' records share here, then the producer's replay
-(`checkSource`, `checkFrozen`). The digest of the unit is the result. -/
-def checkWith (rec : String) (obj : ByteArray) (exe version : String)
-    (ast : Option String) : Except String String := do
+/-- The record `rec` (its text) parsed, and its producer's input
+(`c-source` or `frozen-ast`): checks 1 to 3, the record's JSON, format,
+version and producer, which `checkWith` makes first and which decide,
+before anything else is read, whether the check needs this executable's
+digest. -/
+def producerOf (rec : String) : Except String (Json × String) := do
   let j ← (Json.parse rec).mapError (s!"the record is not JSON: {·}")
   ensure (noRepeats j) "the record repeats a member name (an object with two members of one name)"
   let f ← strField j ["format"]
@@ -520,6 +527,18 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let input ← strField j ["producer", "input"]
   ensure (tool == "lean-cc" && (input == "c-source" || input == "frozen-ast"))
     "an AST record of another producer than lean-cc's -c or --compile-frozen"
+  return (j, input)
+
+/-- Check the record `rec` (its text) against the object `obj` (its bytes:
+the digest and the unit record note are read from the same bytes, of a
+relocatable ELF object) and this `lean-cc` (its executable's digest
+`exe`, its version `version`), and, given `ast` (the text of an AST in
+the frontend's encoding), against that AST too: the members both
+producers' records share here, then the producer's replay
+(`checkSource`, `checkFrozen`). The digest of the unit is the result. -/
+def checkWith (rec : String) (obj : ByteArray) (exe version : String)
+    (ast : Option String) : Except String String := do
+  let (j, input) ← producerOf rec
   -- A frozen record's executable digest is provenance (IMAGE-CHECK.md
   -- section 5): a checker built independently from the same sources and
   -- pins replays it. A C source record's must be this lean-cc's.
@@ -603,12 +622,13 @@ def main (version : String) (args : List String) : IO UInt32 := do
     let ob ← IO.FS.readBinFile obj
     let a ← ast.mapM IO.FS.readFile
     -- This executable's digest only for a record whose check compares it
-    -- (a C source's): a frozen record's is provenance, so its replay
-    -- needs no `sha256sum`.
-    let frozen : Bool := match Json.parse r with
-      | .ok j => (strField j ["producer", "input"]).toOption == some "frozen-ast"
+    -- (a C source's, past checks 1 to 3): a frozen record's is
+    -- provenance, and a record refused by those checks is refused before
+    -- the digest is read, so neither needs `sha256sum`.
+    let source : Bool := match producerOf r with
+      | .ok (_, input) => input == "c-source"
       | .error _ => false
-    let exe ← if frozen then pure "" else executableSha256
+    let exe ← if source then executableSha256 else pure ""
     match checkWith r ob exe version a with
     | .ok h =>
       IO.println s!"lean-cc: {rec}: the AST record matches {obj}{if ast.isSome then " and the AST given" else ""} (unit SHA-256 {h})"

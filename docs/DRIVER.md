@@ -1449,8 +1449,11 @@ the compile succeeded, and must be an ELF64 x86-64 relocatable object
 carrying exactly the unit's record; it is then written, synchronised
 (`sync FILE`) and read back exactly, and only then is the record
 published. If the object cannot be synchronised or does not read back,
-the command fails (exit 1) with the new object written and the record
-not: an earlier record at its destination is left as it was, and the
+the command fails (exit 1) and the record is not written: the object's
+destination may have been overwritten, and can hold incomplete bytes or
+bytes other than the compiled object's, so it is not to be taken for
+the new object; an earlier record at the record's destination is left
+as it was, and the
 check accepts it with the new object only if the object's SHA-256 and
 size are the ones it names, and the replay's assembly digest and the
 object's note are the record's (that the object's bytes are that
@@ -1464,8 +1467,9 @@ their source and refuse it by name; the replay of frozen units in images
 is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
 replays no note, and neither checks nor refuses it; an unchecked final
 link replays none either, but its inventory of the output's notes
-(*Checking separate links*) refuses a frozen note the pre-scan did not
-find. `lean-cc --check-ast-record`
+(*Checking separate links*) refuses a frozen note in the output it reads
+that the pre-scan did not find (an output it cannot read back, such as
+`-o /dev/null`, has no notes to inventory). `lean-cc --check-ast-record`
 checks a frozen unit's object against its record.
 
 ## How each step is carried out

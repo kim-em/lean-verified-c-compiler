@@ -160,6 +160,14 @@ if fixture si fsi && frozen si fsi pkg si.o -fPIE > c7.log 2>&1 && [ "$(fns si.o
   pass "intake: a system header that includes itself stays system (its unused helper pruned)"
 else fail "intake: self-include: unit '$(fns si.o.vcc.json unit 2>/dev/null)' ($(cat fsi.fx.log c7.log k4.log 2>/dev/null | tail -2))"; fi
 
+# A C99 manifest: the record's profile is C99's, and it replays.
+mkpkg d99; sed -i 's/"dialect":"c17"/"dialect":"c99"/' d99/m.json
+if grep -q '"dialect":"c99"' d99/m.json && fixture d99 f99 && frozen d99 f99 pkg d99.o -fPIE > c8.log 2>&1 \
+   && [ "$(member d99.o.vcc.json config.profile.std)" = c99 ] && [ "$(member a.o.vcc.json config.profile.std)" = c17 ] \
+   && "$cc" --check-ast-record=d99.o.vcc.json d99.o > k5.log 2>&1; then
+  pass "compile: a C99 manifest's record has profile std c99, and replays"
+else fail "compile: C99 manifest: std '$(member d99.o.vcc.json config.profile.std 2>/dev/null)' ($(cat f99.fx.log c8.log k5.log 2>/dev/null | tail -2))"; fi
+
 # The settings: the PIE level, the last given, and the optimisation and
 # section flags as provenance (the object unchanged at one PIE level).
 frozen a fa pkg s0.o -fno-pie > s0.log 2>&1 && frozen a fa pkg s1.o -fPIE -fno-pie -fpie > s1.log 2>&1 \
@@ -268,6 +276,17 @@ cp s0.o p.o; cp s0.o.vcc.json p.o.vcc.json
   -o p.o -fvcc-ast-record=p.o.vcc.json -fPIE > r9.log 2>&1 && cmp -s p.o a.o && cmp -s p.o.vcc.json a.o.vcc.json \
   && "$cc" --check-ast-record=p.o.vcc.json p.o >> r9.log 2>&1 \
   && pass "compile: a piped AST over existing outputs replaces both, and the pair replays" || fail "compile: piped AST: $(tail -1 r9.log)"
+# ... without asking stat about the pipe: with a stat that fails for the
+# standard input's descriptor (and answers for every other path), the
+# same rebuild succeeds.
+mkdir -p fk-stat0
+printf '%s\n' '#!/bin/sh' "case \"\$*\" in */fd/0*|*/dev/stdin*) exit 1 ;; esac" "exec \"$realstat\" \"\$@\"" > fk-stat0/stat; chmod +x fk-stat0/stat
+cp s0.o p0.o; cp s0.o.vcc.json p0.o.vcc.json
+! cmp -s p0.o a.o && ! cmp -s p0.o.vcc.json a.o.vcc.json \
+  && cat fa.ast.json | PATH="$PWD/fk-stat0:$PATH" "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -o p0.o -fvcc-ast-record=p0.o.vcc.json -fPIE > r9b.log 2>&1 && cmp -s p0.o a.o && cmp -s p0.o.vcc.json a.o.vcc.json \
+  && "$cc" --check-ast-record=p0.o.vcc.json p0.o >> r9b.log 2>&1 \
+  && pass "compile: a piped AST is not looked up by inode (stat failing for the descriptor), and the pair replays" || fail "compile: piped AST, stat shim: $(tail -1 r9b.log)"
 cp a.o.vcc.json old.rec; ln -f old.rec old.link
 "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o old.link -fvcc-ast-record=old.rec -fPIE > r7.log 2>&1 && fail "refuse: hard-linked outputs accepted" \
@@ -463,6 +482,8 @@ gate 'r["config"]["unitTag"]["path"]="x.c"' g10.json "names another root or path
 gate 'r["producer"]["version"]="0.0.0-other"' g20.json "producer values (lean-cc version, an executable SHA-256)" "a frozen record of another lean-cc version"
 gate 'r["source"]={"noteFormat":"vcc-unit-1","path":"/etc/passwd"}' g21.json "members of the other producer's" "a source member in a frozen record"
 gate 'r["intakeInputs"]["systemFiles"]=[]' g22.json "members of the other producer's" "system-files inputs in a frozen record"
+gate 'del r["intakeInputs"]["manifest"]' g23.json "intake inputs lack \`manifest\`" "a frozen record without its manifest"
+gate 'r["intakeInputs"]["extra"]=0' g24.json "unexpected member \`extra\`" "an unexpected intake input in a frozen record"
 # NUL bytes in the tag's inputs are refused by check 6's own diagnostic.
 gate 'r["config"]["unitTag"]["namespace"]="pkg\x00@"+r["frozen"]["manifest"]' g11.json "not a package name with its manifest's digest" "a namespace whose package name has a NUL byte"
 gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"main\":\"src/m.c\"","\"main\":\"src/m\\u0000.c\""); r["frozen"]["main"]="src/m\x00.c"' g12.json "NUL byte" "a primary file name with a NUL byte"
@@ -525,6 +546,16 @@ tamper 'r["producer"]["executableSha256"]="not a digest"' t8.json
 # ... and its replay does not hash this executable (no sha256sum needed).
 (PATH=/nonexistent "$cc" --check-ast-record=a.o.vcc.json a.o) > t9.log 2>&1 \
   && pass "check: a frozen replay without sha256sum on PATH" || fail "check: no sha256sum: $(tail -1 t9.log)"
+# Nor does a record refused by its format, version or producer: its
+# diagnostic, not a missing sha256sum's.
+tamper 'r["producer"]["input"]="frozn-ast"' t10.json
+(PATH=/nonexistent "$cc" --check-ast-record=t10.json a.o) > t10.log 2>&1 && fail "check: an unknown producer accepted" \
+  || { [ -s t10.json ] && has "another producer" < t10.log && pass "check: an unknown producer is refused by name without sha256sum on PATH" \
+       || fail "check: unknown producer: $(tail -1 t10.log)"; }
+printf 'not json' > t11.json
+(PATH=/nonexistent "$cc" --check-ast-record=t11.json a.o) > t11.log 2>&1 && fail "check: a non-JSON record accepted" \
+  || { has "not JSON" < t11.log && pass "check: a non-JSON record is refused by name without sha256sum on PATH" \
+       || fail "check: not JSON: $(tail -1 t11.log)"; }
 
 # Until PR 6, a frozen object is refused by name where units are replayed
 # from source: a link by lean-cc and --check-image.
