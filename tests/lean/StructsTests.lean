@@ -617,10 +617,10 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "union U { int i; unsigned u; } g;
   int f(void) { g.i = (g.u != 0); g.i += (g.u != 0); g.u++; return g.i; }" == some []
 -- `[slice.ptr-bytes]` is lifted (#440 PR 3): the shapes it refused are
--- admitted, as the same accesses and copies were since #440 PR 2 through
--- a pointer held in a variable or returned by a call whose visible type
--- hides the pointer storage (a character or `void *` view; docs/C-SEMANTICS.md,
--- *Kept in since #440 PR 2*): a member access to a union of two members holding a
+-- admitted, as the same accesses and copies were since #440 PR 2 where
+-- the guard could not see the union selector, the pointer storage or the
+-- member, through a pointer read from an object or returned by a call
+-- (docs/C-SEMANTICS.md, *Kept in since #440 PR 2*): a member access to a union of two members holding a
 -- pointer; `__builtin_memcpy` onto a pointer from a `long`, and from a
 -- pointer onto a `long`; a copy through a member's address past the
 -- member, in a structure holding a pointer, in the direct forms below; a copy between structures holding a pointer in part; a copy
@@ -953,9 +953,9 @@ def gUnionN : Expr :=
 
 /-- **`[slice.ptr-bytes]` is lifted (#440 PR 3)**: what it refused, the
 decision-72 check now admits, as it admitted the same views since #440
-PR 2 through a pointer held in a variable or returned by a call whose
-visible type hides the pointer storage (docs/C-SEMANTICS.md, *Kept in
-since #440 PR 2*): a member access to a
+PR 2 where the guard could not see the union selector, the pointer
+storage or the member, through a pointer read from an object or
+returned by a call (docs/C-SEMANTICS.md, *Kept in since #440 PR 2*): a member access to a
 union of two members holding a pointer, a copy past a member of a
 structure holding a pointer, on either side, and a copy onto a pointer
 from a `long` or onto a `long` from a pointer through a cast to

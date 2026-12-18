@@ -8,7 +8,7 @@
    provenance results follow the model's TS 6010 reading: a pointer
    copied as its bytes, in order, keeps its provenance, and a pointer
    read from an integer's bytes takes the provenance of the exposed
-   object at that address (reading the pointer member's bytes as an
+   object at that address, here its only candidate (reading the pointer member's bytes as an
    integer exposes the object, so the reload finds it). */
 int putchar(int c);
 

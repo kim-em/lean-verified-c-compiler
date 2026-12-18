@@ -767,7 +767,10 @@ that do not by themselves reach it, the copy from `q` to `&dst` with
 `int *dst` (the byte stays in a pointer object, which this entry's
 criterion excludes until it is copied out) and a copy from `&s.bytes[i]` with a
 variable `i` in `struct S { unsigned char bytes[2]; int *p; }` (the old
-range check refused it as not shown to stay within the member). It admits the example's copy, from
+range check refused it as not shown to stay within the member; the
+guard's test copies a byte that holds no pointer fragment, while a byte
+copied into `s.bytes` from a pointer earlier is carried on, the later
+copy above). It admits the example's copy, from
 an `unsigned char *q` read from an object to `&saved`, and the same
 copy from a `void *` read from an object or from a character or `void
 *` pointer (not `const void *`) returned by a call, as well as a whole copy between pointer
@@ -821,7 +824,8 @@ held in a variable, as `q` above (the same guards), and, since #440 PR 3
 lifted `slice.ptr-bytes`, the read through a union member: with `union
 U { int *p; unsigned char bytes[sizeof(int *)]; } u = {0};`, `u.p =
 &local` and `return u.bytes[0];` after `local` dies, the read gives
-`undef` and the return has no step, where C17 gives an unspecified
+`undef`, whose conversion to `int` for the return has no step, so the
+expression goes `wrong` (`Step.exprUB`), where C17 gives an unspecified
 byte. A direct copy made after the death, `__builtin_memcpy(&saved,
 &p, 1)` (*Lifted by #440 PR 3*), steps (`Red.memcpy` copies the dead
 fragment), and a later `return saved;` reads `undef`, whose conversion
@@ -12057,17 +12061,12 @@ or more members that holds a pointer at some depth, and a
 `__builtin_memcpy` to or from an object holding a pointer other than
 between objects of the same type up to qualifiers in a multiple of its
 size, or through a member's address that it could not show stayed
-within the member. Those forms had
-been admitted since #440 PR 2 where the pointer storage was hidden from
-the guard's syntactic view: a selector-free access through a converted
-pointer held in a variable or returned by a call (`*slot` with `int
-**slot = (int **)(void *)&u`), and a copy through a character pointer
-held in a variable or returned by a call, on either side, or a `void *`
-one as the source (where the frontend inserts the conversion to `const
-void *`), whose visible pointee type shows no pointer, or through a pointer loaded from an
-object aimed past a member (a loaded `int **q = &p`, whose visible
-pointee type still shows the pointer, was refused). Their gap, a later
-relational comparison of distinct unresolved ambiguous pointers that
+within the member. The same accesses and copies were already admitted
+since #440 PR 2 where the guard's syntactic checks could not see the
+union selector, the pointer storage or the member they act on, through
+a pointer read from an object or returned by a call (*Kept in since #440
+PR 2*), and their gap, a later relational comparison of distinct
+unresolved ambiguous pointers that
 share a candidate (restriction 3), is defined since #440 PR 2. #440 PR 3
 drops the conditions the guard put on pointer contents, so these
 accesses and copies are admitted in their direct spellings too
@@ -12075,8 +12074,8 @@ accesses and copies are admitted in their direct spellings too
 guards in tests/lean/StructsTests.lean). The other intake checks still
 apply to them: `slice.union-addr` (`__builtin_memcpy(&u.p, &n, sizeof
 n)` for a union holding a pointer is refused there), `slice.union-unseq`,
-`slice.pun`, the other `slice.conv` refusals (an inline conversion to a
-pointer type of stricter alignment, `(int **)(unsigned char *)&p`, say),
+`slice.pun`, the other `slice.conv` refusals (`(int **)(unsigned char
+*)&p`, say, by `Slice.checkBackCast`'s scalar size check),
 `__builtin_memcpy`'s operand and length checks (*Builtins*), and
 `slice.builtin-rmw` and `slice.call-order`. The integer-to-pointer
 refusal of `slice.conv` is lifted by #440 PR 3b. The direct spellings
@@ -12197,8 +12196,8 @@ the first, from the environment, has no such refusal.
   `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`; a direct `(int *)&g`
   of a union is `slice.conv`); a `__builtin_memcpy` operand that shows
   it, which `slice.ptr-bytes` refused, is admitted since #440 PR 3
-  where the other intake checks pass (an inline conversion to a pointer
-  type of stricter alignment is still `slice.conv`). The form
+  where the other intake checks pass (`(int **)(unsigned char *)&p` is
+  still `slice.conv`, by `Slice.checkBackCast`'s scalar size check). The form
   left in, which was this entry's gap until #440 PR 2, is a relational
   comparison of two distinct, still unresolved ambiguous pointers that
   share a candidate (the condition taken after `Mem.norm` at the comparison, restriction 3) under which the comparison is defined (for operands that satisfy 6.5.8p2's constraint, so not
