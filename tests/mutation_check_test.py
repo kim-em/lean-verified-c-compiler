@@ -104,8 +104,9 @@ try:
         with open(mc.ilean_path(b5, "T/X.lean"), "w", encoding="utf-8") as f:
             f.write(nan[:-1] + f', "extra": {c}}}')
         check(f"decl_range: an ilean holding {c} (not JSON) is refused", "refused" in str(rng(b5)))
-    check("decl_range: a name right after a `»` (another token) is found, not taken as stale",
-          rng(tree("escb", "theorem «x»t : True := trivial\n", {"t": [0, 0, 0, 30, 0, 11, 0, 12]})) == ((1, 0), (1, 30)))
+    e = rng(tree("escb", "theorem «x»t : True := trivial\n", {"t": [0, 0, 0, 30, 0, 11, 0, 12]}))
+    check("decl_range: a name right after a `»` (another token) is not taken as stale (it is refused: no keyword "
+          "right before it)", isinstance(e, str) and "stale" not in e and "right after a declaration keyword" in e)
     check("decl_range: `_root_` alone, or `_root_.`, names no declaration",
           "names no declaration" in str(rng(b, "_root_")) and "names no declaration" in str(rng(b, "_root_.")))
     check("decl_range: a name spelled `_root_.X` is exactly X",
@@ -191,7 +192,7 @@ try:
     b = tree("r6", "def q := \"a\rb\" theorem t : True := trivial\n", {"t": [0, 15, 0, 42, 0, 23, 0, 24]})
     check("decl_range: a lone CR before the test on its line counts as a column", rng(b) == ((1, 15), (1, 42)))
     one = "theorem t : True := trivial\n"
-    for src in ("theorem t : True := trivial\n", "private  theorem t : True := trivial\n", "theorem«x» t := 0\n",
+    for src in ("theorem t : True := trivial\n", "private  theorem t : True := trivial\n", "theorem\t t := 0\n",
                 "@[simp] def t : Nat := 0\n", "noncomputable instance t : Inhabited Nat := ⟨0⟩\n"):
         col = src.index(" t ") + 1
         r = rng(tree("kw", src, {"t": [0, 0, 0, len(src) - 1, 0, col, 0, col + 1]}))
@@ -200,10 +201,19 @@ try:
     for label, b, want in [
             ("a declaration a command macro emits (r13's P1: its range is the invocation's, shared with what else "
              "it emits)", tree("mac", "checkPair t other True.intro Gate.ok\n", {"t": [0, 0, 0, 36, 0, 10, 0, 11]}),
-             "no declaration keyword"),
+             "right after a declaration keyword"),
+            ("a declaration a macro emits, after an earlier command's keyword on its line (r14's P1-3)",
+             tree("mac3", "theorem s : True := trivial checkPair t o\n", {"t": [0, 28, 0, 41, 0, 38, 0, 39]}),
+             "right after a declaration keyword"),
+            ("a declaration a macro emits, after a keyword in a comment (r14's P1-3)",
+             tree("mac4", "checkPair /- theorem p -/ t o\n", {"t": [0, 0, 0, 29, 0, 26, 0, 27]}),
+             "right after a declaration keyword"),
+            ("a name on the line after its keyword (r14's P3)", tree("ml", "theorem\n  t : True := trivial\n",
+                                                                       {"t": [0, 0, 1, 20, 1, 2, 1, 3]}),
+             "on its line, with only spaces between"),
             ("a declaration a macro named like a keyword emits", tree("mac2", "mk_theorem t\n",
                                                                       {"t": [0, 0, 0, 12, 0, 11, 0, 12]}),
-             "no declaration keyword"),
+             "right after a declaration keyword"),
             ("a missing ilean", os.path.join(work, "nowhere"), "cannot be read"),
             ("an ilean of another version", tree("v5", one, {"t": T0}, version=5), "has ilean version 5, not 6"),
             ("an ilean without a version", tree("v0", one, {"t": T0}, version=ABSENT),
@@ -395,7 +405,7 @@ try:
         return dict(imports=list(imports), import_flags=list(flags if flags is not None else
                                                              [f"{i} exported=false all=false meta=false"
                                                               for i in imports]),
-                    entries=list(entries), syntax_constants=list(consts), parsers=list(parsers),
+                    entries=list(entries), namespaces=[], syntax_constants=list(consts), parsers=list(parsers),
                     roots=list(reach or {}),
                     reach={r: {"modules": list(v), "hash": "0"} for r, v in (reach or {}).items()})
 
@@ -472,6 +482,9 @@ try:
                                                                if k != "Tst"}, None),
                 ("the mutated module's import no longer public (r10's P1-2)",
                  dict(report(mid_reach={"mac": ["Mid"]}), M=rec(["Init", "Pkg"], flags=["Init", "Pkg private"])),
+                 "ENVCHANGED"),
+                ("the mutated module declaring a namespace (r14's P1-1: an `open` may resolve to it)",
+                 dict(report(mid_reach={"mac": ["Mid"]}), M=dict(rec(["Init", "Pkg"]), namespaces=["N.Extra"])),
                  "ENVCHANGED"),
                 ("a reached constant's value changed, no reference (r10's P1-1)",
                  dict(report(), Mid=dict(rec(["M"], {"mac": ["Mid"]}), reach={"mac": {"modules": ["Mid"], "hash": "1"}})),
@@ -748,7 +761,8 @@ try:
     #     C a macro that only quotes, and D, the test, imports C.
     envl = os.path.join(work, "envlean")
     os.makedirs(os.path.join(envl, "out"))
-    envsrc = {"A": 'def markName : String := "mark"\n',
+    envsrc = {"A": 'def markName : String := "mark"\ndef Extra.anchor : Nat := 0\n'
+                   'def pick (n : Nat) : Nat := match n with | 0 => 1 | _ => 2\n',  # `pick` is no namespace
               "B": 'import Lean\nimport A\nopen Lean Elab Tactic\nelab "mk" : tactic => do\n'
                    '  unless markName == "mark" do throwError "renamed"\n',
               "C": 'import Lean\nimport B\nmacro "q" : tactic => `(tactic| done)\ninitialize pure ()\n'
@@ -791,7 +805,8 @@ try:
           and "doElem_elab chooseBodyK chooseBodyImpl" in erep["C"]["entries"]
           and any(e.startswith("init ") for e in erep["C"]["entries"])
           and {k: v for k, v in erep["A"].items() if k != "import_flags"}
-          == dict(imports=["Init", "Init"], entries=[], syntax_constants=[], parsers=[], roots=[], reach={})
+          == dict(imports=["Init", "Init"], entries=[], namespaces=["Extra"], syntax_constants=[], parsers=[], roots=[],
+                  reach={})
           and erep["D"]["entries"] == [] and erep["D"]["reach"] == {})
     ea = mc.env_errors(envl, {"D": erep}, [dict(id="a", file="A.lean", hunks=[], test=("D.lean", "t")),
                                     dict(id="c", file="C.lean", hunks=[], test=("D.lean", "t"))]) if erep else None
@@ -1091,7 +1106,7 @@ try:
         print(pu.stdout + pu.stderr)
     check("end to end: a theorem a command macro emits, sharing the invocation's range with another (r13's P1), is "
           "refused as a named test", pu is not None and pu.returncode == 0
-          and "no declaration keyword" in str(rng(e2e, "named", "T/Hu.lean")))
+          and "right after a declaration keyword" in str(rng(e2e, "named", "T/Hu.lean")))
 
     # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
     #     is copied through, so writing into the copy leaves it intact.
@@ -1462,6 +1477,17 @@ try:
                         built=False)
     check("setup_errors: a named test whose module's first component is also a package's is a setup error "
           "(r12's P2-6)", any("as the package Front's modules do" in x for x in e) and not any("Src" in x for x in e))
+    sharet2 = os.path.join(work, "sharet2")
+    os.makedirs(os.path.join(sharet2, ".lake", "packages", "Src", "LeanX"), exist_ok=True)  # sources only
+    os.makedirs(os.path.join(sharet2, "LeanX"), exist_ok=True)
+    shutil.copy(os.path.join(sharet, "lakefile.toml"), os.path.join(sharet2, "lakefile.toml"))
+    for n in ("Test", "F"):
+        with open(os.path.join(sharet2, "LeanX", n + ".lean"), "w", encoding="utf-8") as f:
+            f.write("theorem t : True := trivial\n" if n == "Test" else "def f := 1\n")
+    e = mc.setup_errors(sharet2, [dict(id="sh", file="LeanX/F.lean", hunks=[("def f := 1", "def f := 2")],
+                                      test=("LeanX/Test.lean", "t"))], built=False)
+    check("setup_errors: a package holding only sources under the test module's first component is accepted "
+          f"(r14's P2: no build output there){'' if not e else ': ' + '; '.join(e)}", e == [])
     pre = mc.setup_errors(ROOT, mc.MUTATIONS, built=False)
     check(f"setup_errors: every registered mutation passes the checks before the build (r13's P2: Kraken's unbuilt "
           f"Main.lean is no package module){'' if not pre else ': ' + '; '.join(pre[:5])}", pre == [])
@@ -1898,7 +1924,7 @@ try:
             r = {"X": [], "T.F": ["X"], "T.H": ["T.F"], "T.G": ["T.F"]}
             with open(cmd[6], "w", encoding="utf-8") as f:
                 json.dump({"modules": {m: dict(imports=i, import_flags=[f"{x} exported=false" for x in i], entries=[],
-                                               syntax_constants=[], parsers=[],
+                                               namespaces=[], syntax_constants=[], parsers=[],
                                                roots=list(stub["reach"].get(m, {})),
                                                reach={k: {"modules": v, "hash": "0"}
                                                       for k, v in stub["reach"].get(m, {}).items()})

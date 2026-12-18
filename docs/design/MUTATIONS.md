@@ -160,8 +160,11 @@ For every module in the closure it reads:
   to the macro and elaborator attributes (`macro`, `term_elab`,
   `command_elab`, `tactic`, `doElem_elab`, `doElem_control_info`,
   `quot_precheck`, `inductive_elab`, `try_tactic`, `grind_tactic` and the
-  `sym` simproc, dsimproc and discharger elaborators), and to the
+  `sym` simproc, dsimproc and discharger elaborators), to the
   `initialize` registrations;
+- the namespaces it declares (an `open` resolves a name among them),
+  but a declaration's own name, which an auxiliary declaration under it
+  (`foo.match_1`) makes a namespace;
 - its constants whose type is one of those handlers' (a `local` one
   leaves no exported entry), and which of them are compiled parser code
   (type `Parser` or `TrailingParser`, not a `ParserDescr`);
@@ -224,7 +227,15 @@ evaluates a term while its proof elaborates, is outside this invariant:
 it is used throughout the tests, and the guard above already covers
 syntax registered in the test's own module, which is how a tactic block
 could change the test's parse. Other elaboration-time changes to the
-environment from tactic blocks are issue #507.
+environment or the parser state are a recorded limit, issue #507: code
+of the mutated module run while the test file is elaborated, by a
+tactic block, a command elaborator of a helper (one that evaluates a
+mutated definition and then opens a namespace with scoped syntax, say)
+or a hook like these, can change how a later command parses without
+any change the recheck sees. The way out is a check of the mutant's own
+command boundaries (#497). A parse change caused purely by declarations
+is checked: the report records the namespaces each module declares,
+since adding one can change what an `open` resolves to.
 
 Recorded restrictions (P3, over-refusal): a mutation whose module such
 code does reach is refused even if the code would not change, a test
@@ -246,7 +257,8 @@ aside), which picks `A.t` beside a `B.A.t` that `A.t` alone would also
 match (a name spelled with `«` or `»` is refused; names that need `«»` are
 not supported; components are compared whole, so `t` does not match
 `«A.t»`; a declaration keyword, `theorem`, `def` and the like, must
-come before the name on its line: a declaration a command macro emits has the
+come right before the name, on its line, with only spaces between (so
+not an earlier command's on that line, or one in a comment): a declaration a command macro emits has the
 whole invocation's range, which every other command it emits, a
 `#guard` or an `example`, shares, so it is refused as a named test),
 against every declaration the

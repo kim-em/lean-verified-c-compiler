@@ -41,8 +41,9 @@ build, which rebuilds the named tests' modules from their current text
 because the mutant parses and elaborates the test's file as the
 baseline did, which two checked restrictions keep: a mutation may not
 change its named test's own file (a setup error before the build), and
-no parser, macro, elaborator or initializer that runs while the test is
-built may reach the mutated module, nor may the test's own module
+no parser, macro, elaborator or initializer of the mutated module, or of
+a repository module between it and the test (a pinned package's are not
+checked), may reach the mutated module, nor may the test's own module
 declare syntax, nor may its closure hold compiled parser code outside
 Lean's own modules (env_errors, a setup error after the build; env_recheck
 for each KILLED mutant; and, on the merge path, no line holding
@@ -59,7 +60,7 @@ baseline build (exit 1) if setup reaches the build. Before the build, a
 path not in normal form, a named-test file that is not an existing
 `.lean` source of its module or in no library of lakefile.toml, a
 mutation of its test's own file, a stale hunk (or one replacing the
-empty text) in a repository file, a repository file holding a CR, or
+empty text) in a repository file, a repository mutation target holding a CR, or
 a named test's earlier ilean or trace that cannot be removed stops the
 run (exit 2). After the build, a package's hunks (a stale one, or its
 file holding a CR) and env_errors are checked (exit 2).
@@ -6315,7 +6316,7 @@ def _location(d, lines):
 
 DECL_KEYWORDS = ("theorem", "lemma", "def", "abbrev", "instance", "opaque", "structure", "inductive", "coinductive",
                  "class", "axiom", "register_option", "register_builtin_option")
-DECL_HEAD = re.compile(r"(?<![\w'!?.»])(?:" + "|".join(DECL_KEYWORDS) + r")(?![\w'!?])")
+DECL_HEAD = re.compile(r"(?<![\w'!?.»])(?:" + "|".join(DECL_KEYWORDS) + r")[ \t]*$")
 
 
 def decl_range(base, tfile, name):
@@ -6452,14 +6453,17 @@ def decl_range(base, tfile, name):
             or (rooted and plain != word) or runs_on or runs_in):
         raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
                         f"(a stale ilean?)")
-    # A declaration keyword must come before the name on its line: a
+    # A declaration keyword must come right before the name, on its line
+    # (only spaces between, so not one of an earlier command's or a
+    # comment's): a
     # declaration a command macro emits has the whole invocation's range,
     # shared with every other command it emits (a `#guard`, an `example`),
     # whose errors would count for the test.
     if not DECL_HEAD.search(line[:sel[1]]):
-        raise SpanError(f"{rel}: no declaration keyword ({', '.join(DECL_KEYWORDS)}) comes before the name of {full} "
-                        f"on its line: a declaration a macro emits is not supported as a named test (its range is "
-                        f"the whole invocation's, which other commands it emits share)")
+        raise SpanError(f"{rel}: the name of {full} does not come right after a declaration keyword "
+                        f"({', '.join(DECL_KEYWORDS)}) on its line, with only spaces between: a named test must be "
+                        f"declared so (a declaration a command macro emits has the whole invocation's range, which "
+                        f"the other commands it emits share)")
     return start, end
 
 
@@ -6608,8 +6612,8 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
 # mutant counts only if those modules' records, with a hash of the code
 # reached, are the baseline's (env_recheck).
 ENV_SCRIPT = "scripts/mutation_env.lean"
-ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "syntax_constants": list, "parsers": list,
-            "roots": list, "reach": dict}
+ENV_KEYS = {"imports": list, "import_flags": list, "entries": list, "namespaces": list, "syntax_constants": list,
+            "parsers": list, "roots": list, "reach": dict}
 # Lean's own modules, whose code no mutation changes: ENV_SCRIPT gives them no reach.
 ENV_CORE = ("Init", "Std", "Lean", "Lake")
 # One environment check holds about 4.6 GB (the imported modules' .olean
