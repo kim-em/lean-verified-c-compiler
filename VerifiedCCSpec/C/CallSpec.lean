@@ -98,8 +98,9 @@ pointer leaves it), and the parameters are
 bound from `m₂` (`BindParams`)), from `Inv` (which may
 describe shared blocks as well as private ones), or from both; even a
 function that touches no memory, if it returns (`h` returning 7), needs
-a way to discharge its return's sharing obligation in every memory,
-which the baseline `Mem.EnvClosed` gives (`CImplements`; without it the
+a way to discharge its return's sharing obligation for a result that
+is no pointer, which the baseline `Mem.EnvClosed` gives where the
+closure starts (`CImplements`; without it the
 return may still succeed in some memories, as in `hMem2 privBlk`, and
 fail in others), since its return shares what the environment reaches, its result included
 (`Step.retOut`: the live blocks reachable from them, transitively, that
@@ -142,8 +143,9 @@ def invDepth : Nat → List Event → Option Nat
 invocation: no `retOut` in it closes the entry. -/
 def InCall (t : List Event) : Prop := invDepth 0 t ≠ none
 
-/-- The number of frames of a state's stack: a pending external call or
-`asm` block is the frame at its depth (`Sem.InfExec.Progress`). A state
+/-- The number of frames of a state's stack: at an environment turn of
+positive depth, the frame at that depth is a pending external call or
+`asm` block (`Sem.InfExec.Progress`); at depth 0 there is none. A state
 with pending events (`.emit`) has the depth of the state after them; a
 terminal state has depth 0. -/
 def State.depth : State → Nat
@@ -196,7 +198,7 @@ structure CallSpec where
 /-- **A call in at `fa` from `m` with the operations `ops` calls `sym`**:
 `sym` has one definition, in the units, and in every outcome `m₁` of
 the operations (`Mem.EnvOps`; the `callIn` steps judge the target after
-them, #487, so a callback the operations' reads make callable is one)
+them, #487, so a read can make a callback a target, if it does so in every outcome)
 it is a target at `fa` (`CallInTarget`: at least one live, shared block
 of its kind is at `fa`), and the only definition `CallInTarget` makes
 eligible there. Operations with no outcome start no function; for them

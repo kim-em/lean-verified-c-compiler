@@ -10115,8 +10115,9 @@ are about the open semantics `openLTS` in an environment `E`.
 * **`CImplementsFrom L E Inv sym spec`**: every call in at an address
   where `sym`'s one definition is the only eligible target in every
   outcome of the call's operations (`SymAddr`: the `callIn` steps judge
-  the target after the operations, #487, so a callback the reads make
-  callable is covered; a
+  the target after the operations, #487, so the reads can establish the
+  target premise, if every outcome leaves `sym` the only target; the call
+  is still admitted only under the other premises; a
   premise, not a step's check: `CallInTarget` selects the candidates,
   and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
