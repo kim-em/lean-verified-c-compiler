@@ -246,9 +246,12 @@ the target of its simulation).
   (`WellTyped.scoped_of_typed`), and both from
   `WellTyped Target.x86_64_linux p` and `InSlice p`
   (`WellTyped.typed_of`, `WellTyped.scoped_of_wt`, `Proof/WellTyped/`).
-* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*:
-  `Slice.InSlice p → Frontend.Bounds p → Frontend.Names p →
-  Frontend.Typed p → Progress.Scoped p → ∃ q, lower p = .ok q ∧ Lc.Ok q`.
+* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*, at
+  either value of the lowering's flag `fl`:
+  `Slice.InSliceAt fl p → Frontend.Bounds p → Frontend.Names p →
+  Frontend.TypedAt fl p → Progress.Scoped p → ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`.
+  At `false` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
+  (definitionally); `true` is the floats slice's (docs/design/FLOATS.md).
   `Frontend.Typed` is a decidable predicate on the AST (see its
   definition), and `WellTyped Target.x86_64_linux p → Slice.InSlice p →
   Frontend.Typed p` is `WellTyped.typed_of`; `Typed` is about the AST,

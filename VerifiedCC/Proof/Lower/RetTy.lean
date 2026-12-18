@@ -29,20 +29,6 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty)
 
-/-- The lowered result type of a function type of a result other than
-`void`, at either flag: the lowered type of its result type. -/
-theorem sigOf?_ret_of {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
-    (hv : f.ret.ty ≠ .void) : sig.ret = styOf? T f.ret.ty fl := by
-  unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
-  | none => rw [hm] at h; cases h
-  | some ps =>
-    rw [hm] at h
-    simp only [Option.bind_eq_bind, Option.bind_some] at h
-    cases hs : styOf? T f.ret.ty fl with
-    | none => rw [hs] at h; cases h
-    | some t => rw [hs] at h; cases h; rfl
-
 /-- **`return e` as it starts**, at the flag `fl`: the lowered result of
 `e` has the lowered function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
@@ -74,7 +60,7 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
       obtain ⟨v, rfl, hv1⟩ := hok.1 τ hτ
-      rw [hsig hv, styOfT_slice hτ, ← hv1]; rfl
+      rw [hsig hv, styOf?_sliceFl hτ, ← hv1]; rfl
     · obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := by rw [flt?_ty hκ]; simp
       obtain ⟨v, rfl, hv1⟩ := hok.2 κ hκ
