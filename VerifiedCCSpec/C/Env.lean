@@ -69,7 +69,8 @@ defined. Elsewhere a source snapshot may hold any byte or `none`, so
 `none` there is no evidence that the address is unmapped. -/
 abbrev Snapshot := Nat → Option (BitVec 8)
 
-/-- Trace events. `none` values are the results of `void` functions. -/
+/-- Trace events. A `none` result of a return (`extRet`, `retOut`) is
+that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
   | extCall (f : String) (args : List AbiVal)
@@ -404,10 +405,11 @@ structure EnvSpec where
   they declare). C11 7.22.3p1: an allocation yields an object disjoint
   from every other object; Linux: absent `MAP_FIXED` (which may replace
   an existing mapping), `mmap` returns no range already mapped, and
-  `brk` only moves the end of the heap, which the loader places above
-  the image, so neither gives the stack or a loaded segment (whether a
-  new allocation shares a page already mapped is beside the point:
-  the objects are disjoint). An allocation
+  `brk` only moves the program break, which starts after the
+  executable's data segment. That keeps allocations off mapped
+  segments, but not off every address of the footprint, which may
+  include unmapped bytes (below the stack): the area is an explicit
+  premise, not a consequence of Linux's behaviour. An allocation
   meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
   over a block of the units whose address the semantics has not
   revealed, and over the stack, which the semantics does not know

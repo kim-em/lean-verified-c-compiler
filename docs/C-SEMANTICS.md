@@ -5066,8 +5066,11 @@ after that closure (`Mem.SnapOK`: the bytes of the live shared objects;
 #36's snapshot part). So returning `&x` for an `x` of static storage
 duration, alive throughout the execution, brings `x`'s bytes
 (`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks the
-low byte of every such return); an `x` of automatic storage duration is
-dead by then, and the dead block constrains nothing at its old address.
+low byte of every such return); an automatic `x` in a scope this return
+exits is dead by then, and the dead block constrains nothing at its old
+address (`return_after_free`). An automatic object of a suspended
+activation (a caller below a callback) is still alive, and its shared
+bytes are in the snapshot.
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -7212,8 +7215,10 @@ covers the loaded image's footprint (`Open.footprint`, a premise of
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
 disjoint from every other object; Linux: absent `MAP_FIXED`, which may
 replace an existing mapping, `mmap` never returns a range already
-mapped, and `brk` only moves the end of the heap, above the image, so
-neither gives the stack or a loaded segment),
+mapped, and `brk` only moves the program break, which starts after the
+executable's data segment; that keeps allocations off mapped segments,
+but the footprint may include unmapped bytes, as the 16 below
+`stackLo`, so the area is an explicit premise),
 but the semantics reveals addresses lazily and knows no stack: without
 the area, an allocation over a block of the units not revealed yet
 would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
@@ -10650,9 +10655,9 @@ justified*):
    target's event carries its whole data memory. That fixes the bytes
    at the boundary only: what the environment does afterwards is in a
    trace only as the operations of a later event that carries them (a
-   call in, `exit` or `abort`, or, with an external call pending,
-   `envStep` or `extRet`); top-level activity that no such event follows
-   is in none. TODO: top-level
+   call in, `exit` or `abort`; with an external call pending, `envStep`
+   or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
+   top-level activity that no such event follows is in none. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
 11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's

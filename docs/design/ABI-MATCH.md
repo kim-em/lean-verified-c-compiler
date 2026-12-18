@@ -20,9 +20,10 @@ After this work:
 
 1. `Open.lts` is labelled by **machine events** (`X64Event`). A call leaving
    our code carries the target address, the argument registers, `%al`, `rsp`
-   and the memory. A return carries `rax`, `rdx`, `xmm0` and `xmm1`, and a
-   return to the environment also the data memory (the snapshot, #36;
-   IMAGE-CHECK.md, PR 1). Every data
+   and the memory. A return (`extRet`, `retOut`) carries `rax`, `rdx`,
+   `xmm0`, `xmm1` and the data memory; only for `retOut` does the relation
+   compare that memory, with the source's snapshot (#36; IMAGE-CHECK.md,
+   PR 1). Every data
    access by our code carries its address and width, and its bytes when they
    are determined (not, for example, after a fault following a granted write,
    or when a step writes a byte twice).

@@ -29,6 +29,10 @@ relates to the memory after the return's sharing closure
   `not_snapOK_env_stale`;
 * a read-only object of the environment: `snapOK_const`,
   `not_snapOK_const_omitted`, `not_snapOK_const_changed`;
+* a snapshot may hold any byte where no live shared object is
+  (`snapOK_elsewhere_any`), and the snapshot is taken after the
+  activation's objects die, a local shared earlier included
+  (`return_after_free`);
 * the return of `&x` itself (`return_addr_step`), and that returning an
   integer changes no block, so taking the snapshot reveals no pointer's
   object (`int_return_reveals_nothing`);
@@ -202,6 +206,20 @@ theorem not_snapOK_env_stale : ¬ mD.SnapOK (snapWith snapD 32 (some 4)) := fun 
   subst hv
   have := hw 5 rfl
   revert this; decide
+
+/-- **Elsewhere a snapshot may hold anything**: bytes at the placed
+private block (`0x1230`), at the dead block's old address (48) and at an
+address no block holds (1000) do not stop `snapD'` from being one, as
+the machine's memory keeps bytes there. -/
+def snapD' : Snapshot := fun y =>
+  if y = 16 then some 0x30 else if y = 32 then some 5 else if y = 0x1230 then some 0xEE else
+  if y = 48 then some 0x66 else if y = 1000 then some 1 else none
+
+theorem snapOK_elsewhere_any : mD.SnapOK snapD' := by
+  intro a b blk base h
+  rcases sharedAt_mD h with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩
+  · exact ⟨_, rfl, fun w hw => by rw [Nat.sub_self, intByte_frag] at hw; cases hw; rfl⟩
+  · exact ⟨_, rfl, fun w hw => by simp [eBlk, intByte] at hw; simp [hw]⟩
 
 /-! ## A read-only foreign object -/
 
@@ -394,6 +412,78 @@ theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
         · subst hb0; simp only [Mem.update, ite_true, Option.some.injEq] at hb; subst hb; rfl
         · simp [mP1, mP, Mem.update, hb0, Cont.scopes, Mem.freeAll] at hb)
   exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mP2
+
+/-! ## The snapshot is taken after the activation's objects die
+
+`int g; int f(void) { int x = 7; remember(&x); return 0; }`, with `g`
+(block 0, at 16, holding `3`) shared, `x` (block 1, at 32) shared by
+the earlier call, and a shared byte (block 2, at 48) holding the first
+fragment of `&x`. -/
+
+def gBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 3, alive := true, addr := some 16, exposed := true,
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+
+def xLBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 32, exposed := true,
+    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+
+def pfBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .frag (.blk 1 0) 0, alive := true, addr := some 48,
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+
+def mL : Mem :=
+  { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,
+    next := 3, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- `g`'s byte; nothing at `x`'s old address; any byte (here `0xAB`, not
+`x`'s address's `0x20`) for the fragment of the now dangling `&x`. -/
+def snapL : Snapshot := fun y => if y = 16 then some 3 else if y = 48 then some 0xAB else none
+
+theorem snapOK_mL_freed : (mL.free 1 xLBlk).SnapOK snapL := by
+  rintro y b blk base ⟨hb, hal, -, -, had, hge, hlt⟩
+  simp only [Mem.free, Mem.update, mL] at hb
+  by_cases h1 : b = 1
+  · subst h1; simp only [ite_true, Option.some.injEq] at hb; subst hb; simp at hal
+  · simp only [h1, ite_false] at hb
+    split at hb
+    · cases hb; simp only [gBlk, Option.some.injEq] at had hlt; subst had
+      obtain rfl : y = 16 := by omega
+      exact ⟨_, rfl, fun w hw => by simp [gBlk, intByte] at hw; simp [hw]⟩
+    · split at hb
+      · cases hb; simp only [pfBlk, Option.some.injEq] at had hlt; subst had
+        obtain rfl : y = 48 := by omega
+        refine ⟨_, rfl, fun w hw => ?_⟩
+        simp [pfBlk, intByte, norm, ptrAddr, Mem.free, Mem.update, mL] at hw
+      · cases hb
+
+theorem mL_free_shared {b blk} (hb : (mL.free 1 xLBlk).blocks b = some blk) : blk.shared = true := by
+  simp only [Mem.free, Mem.update, mL] at hb
+  by_cases h1 : b = 1
+  · subst h1; simp only [ite_true, Option.some.injEq] at hb; subst hb; rfl
+  · simp only [h1, ite_false] at hb
+    by_cases h0 : b = 0
+    · subst h0; simp only [ite_true, Option.some.injEq] at hb; subst hb; rfl
+    · by_cases h2 : b = 2
+      · subst h2; simp only [h0, ite_false, ite_true, Option.some.injEq] at hb; subst hb; rfl
+      · simp [h0, h2] at hb
+
+/-- **A local shared by an earlier call dies before the snapshot**: the
+return of `f` (a `void`-typed result here, the point being the scope)
+frees `x`, then takes the snapshot, which need not hold `x`'s byte nor
+agree with the old address in the dangling fragment, while it holds
+`g`'s. -/
+theorem return_after_free (L : Linked) (E : EnvSpec) (log : List Event) (a : Act)
+    (ha : a.fn.type.ret.ty.nonAtomic = .void) :
+    Step L E log (.ret (.int 0) (.endBlock [1] .stop) a [] mL) (some (.retOut none snapL))
+      (.wait [] (mL.free 1 xLBlk)) := by
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mL a.fn.type.ret.ty.nonAtomic (.int 0) mL none := by
+    rw [ha]; exact .void
+  have hfree : mL.freeAll (Cont.endBlock [1] .stop).scopes = mL.free 1 xLBlk := rfl
+  have hE : (mL.freeAll (Cont.endBlock [1] .stop).scopes).ExposeClosure [.int 0] (mL.free 1 xLBlk) := by
+    rw [hfree]
+    exact .done fun b blk _ hb => mL_free_shared hb
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mL_freed
 
 /-! ## Taking the snapshot reveals nothing -/
 
