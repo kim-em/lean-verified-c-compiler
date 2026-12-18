@@ -5071,6 +5071,30 @@ For when a call is undefined, see `CallStep`, `Step.callUB` and
 `VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
 a contract's precondition; *Restrictions*, 1).
 
+Returning into a caller of the units fills its hole (`retInternal`).
+Returning to the environment converts the value to an ABI value while
+the activation's objects are alive, then frees them, then takes the
+sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
+the address of a local is defined in this model, the return expression
+`&x` being evaluated while `x` is alive (C17 6.8.6.4p3), and the ABI
+payload the environment receives is the address `x` had; as a C
+pointer value it is indeterminate once `x`'s lifetime has ended
+(6.2.4p2). The return's event carries a snapshot of the memory
+after that closure (`Mem.SnapOK`: the bytes of the live shared objects;
+#36's snapshot part). So returning `&x` for an `x` of static storage
+duration, alive throughout the execution, brings `x`'s bytes
+(`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks, for
+every return from that fixture, the low byte at 16); an automatic `x` in a scope this return
+exits is dead by then, and the dead block constrains nothing at its old
+address (`return_after_free`); returning `&x` for such an `x`
+converts it to `x`'s address before `x` dies (`return_local_addr`). An
+automatic object of a suspended activation (a caller below a callback)
+whose lifetime is still active when the caller is suspended, its block
+not yet exited, stays alive across the callback (6.2.4p6 for an object
+of fixed size, its lifetime the block's; 6.2.4p7 for a variable length
+array, alive until execution leaves its declaration's scope), and its
+shared bytes are in the snapshot (`callback_return_after_free`).
+
 For returns, see the `ret` constructors of `Step` (for a local's
 lifetime, C17 6.2.4p2).
 
@@ -5492,8 +5516,9 @@ comma) an lvalue conversion, so it is read
 
 `VolRedex` is such an access with its operands evaluated, and `VolStep`
 its step; `Step.vol` takes it at any evaluable position, with the event,
-which is also recorded in the history of the innermost pending external
-call, past the frames of internal calls above it (an access in a
+which is also recorded in the history of the innermost pending frame
+(an external call or an `asm` block), past the frames of internal calls
+above it (an access in a
 callback, or in a function a callback calls, happens during the
 external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
 only the nearest pending call records it, `vol_step_event_nearest`).
@@ -7197,8 +7222,12 @@ environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
-disjoint from every other object; System V: `mmap` and `brk` never
-return a range already mapped, so never the stack or a loaded segment),
+disjoint from every other object; Linux: absent `MAP_FIXED`, which may
+replace an existing mapping, `mmap` never returns a range already
+mapped, and `brk` only moves the program break, which starts after the
+executable's data segment; that keeps allocations off mapped segments,
+but the footprint may include unmapped bytes, as the 16 below
+`stackLo`, so the area is an explicit premise),
 but the semantics reveals addresses lazily and knows no stack: without
 the area, an allocation over a block of the units not revealed yet
 would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
@@ -7554,11 +7583,21 @@ Each external function is specified by a `Contract`:
   `abort`, `envStep`) it may give, given the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
-  which order), the arguments and everything that has happened during
-  the call (`hist`: its earlier responses, the units' returns from its
-  callbacks, and the volatile accesses the units make in the callbacks
-  and the functions they call, each recorded in the nearest pending
-  external call's `hist` only: `recordEv`, `vol_step_event_nearest`). A
+  which order), the arguments and the call's history (`hist`: the
+  ordered events recorded for that pending frame, not everything that
+  happens during the call: its earlier `envStep` responses, and, while
+  it is the innermost pending frame, its callbacks' calls in and
+  returns, the volatile accesses the units make in them and the
+  functions they call, and the start and end of an `asm` block they
+  run, the start recorded before the block's frame is pushed and a
+  successful end after it is popped, as for *Inline assembly* below;
+  each event is recorded for
+  the innermost pending frame only, an external call or an `asm` block
+  (`recordEv`, `vol_step_event_nearest`, `asm_record`; the start's
+  recording below the block, `asm_rw_enter`; the end's, after the pop,
+  `Step.asmRet`), so `hist` omits
+  what happens while a call or block nested in a callback is pending,
+  and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation.
 * `diverge : Std → List Event → List AbiVal → List Event → Prop`, whether, at the pending call's edition and after `log` and `hist`, the
   environment may compute silently for ever instead of responding: the
@@ -10760,20 +10799,50 @@ justified*):
    recorded facts) is the follow-up's work. *Less defined than the loaded image: not yet kept out* (issue #29, decision 72's placement pinning; *Not yet kept out*).
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the
-   environment's memory operations and observable I/O an event only
-   during an external call (`envStep`, `extRet`) or as the operations of
-   the event that ends its turn with nothing pending: its next call in
-   (`callIn fa args ops`), `exit` or `abort`. With nothing pending
+   environment's memory operations and observable I/O, as normal
+   responses, an event only as the operations of an event it makes
+   while it has control: whenever it has control, a call in
+   (`callIn fa args ops`), `exit` or `abort`; during an external call
+   also `envStep` and `extRet`; in the source, during a pending C `asm`
+   block, also its assembly responses `asmStep` and `asmRet`. With nothing pending
    (before the first call in, between top-level calls, after the last
-   return) there is no `envStep`, and the state is final (`Open.lts`,
-   `C.openLTS`). So an environment that, at the top level, makes
+   return) there is no allowed `envStep`, and the state is final
+   (`Open.lts`, `C.openLTS`). The source also labels a violation with
+   the operations it attempts (an unsolicited `envStep` or `extRet`,
+   `Step.envBad`; an `asmStep` or `asmRet` with no block pending or one
+   the block's contract forbids, `Step.asmBad`,
+   `asm_noblock_impossible_read`; a call in of a definition outside the
+   domain, `callInUncovered`), when the event has the applicable shapes
+   and its operations are possible or bad (one whose read disagrees with
+   memory before any violation is no step at all): such an event ends
+   the source trace as an environment violation, and is no successful
+   top-level activity. So an environment that, at the top level, makes
    operations and then never calls in or ends the process (a host that
    calls an exported function and then reads its exported state for
-   ever, or writes output for ever) has those operations in no trace:
+   ever, or writes output for ever) has those operations in no trace
+   but a violation trace's last event:
    the behaviour the theorems relate ends at the last top-level return
    (`Beh.term`), and they say nothing about the later reads, writes and
    output. Interactions at the top level are covered only when a call
-   in, `exit` or `abort` follows and carries them. TODO: top-level
+   in, `exit` or `abort` follows and carries them. The memory such
+   reads start from is constrained, though: a return to the environment
+   carries the memory at the return (`Event.retOut`'s snapshot,
+   `Mem.SnapOK`; #36's snapshot part, decision 61:a). For a `retOut`
+   the source witness actually matches (one before the source's trace
+   is cut off, by undefined behaviour or by an environment violation,
+   `envBad`; `SafeStatement`'s safety premise excludes the first), each byte of a
+   live object shared with the environment is mapped in the machine's
+   data memory at the return, even one with no value in the source (an
+   undefined shared byte, `not_snapOK_undef_unmapped`; the padding of a
+   shared structure is one application), and is the
+   source's byte wherever `intByte` defines one; the target's event
+   carries its whole data memory. That fixes the bytes
+   at the boundary only: what the environment does afterwards is in a
+   trace only as the operations of a later event that carries them (a
+   call in, `exit` or `abort`; with an external call pending, `envStep`
+   or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
+   successful top-level activity that no such event follows is in no
+   trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
 11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's

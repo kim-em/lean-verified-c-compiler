@@ -1628,7 +1628,7 @@ MUTATIONS += [
          what="CStep.mainRet: the return of main is a return event, not a call of exit",
          file=OPEN,
          hunks=[('      CStep I (.run t) (some (.extCall "exit" [r])) (.run (.wait s [exitCtl s] h))',
-                 '      CStep I (.run t) (some (.retOut (some r))) (.run (.wait s [exitCtl s] h))')],
+                 '      CStep I (.run t) (some (.retOut (some r) sn)) (.run (.wait s [exitCtl s] h))')],
          test=(OPEN_TESTS, "mainRet_exits")),
     dict(id="open-exit-returns",
          what="CStep.step: a call of exit may return",
@@ -16667,7 +16667,7 @@ MUTATIONS += [
     dict(id="m50-retout",
          what="AbiMatch: a return out's result need not be placed",
          file=ABI,
-         hunks=[('  | .retOut v, .retOut d => RetAt v d', '  | .retOut v, .retOut d => True')],
+         hunks=[('  | .retOut v mem, .retOut d => RetAt v d ∧', '  | .retOut v mem, .retOut d => True ∧')],
          test=(ABI_TESTS, "not_abiMatch_retOut")),
     dict(id="m50-mainexit-name",
          what="AbiMatch: main's return is any external call",
@@ -16902,7 +16902,7 @@ MUTATIONS += [
     dict(id="m50-retout-state",
          what="AbiMatch: a return out's result is read from no registers",
          file=ABI,
-         hunks=[('  | .retOut v, .retOut d => RetAt v d', '  | .retOut v, .retOut d => RetAt v {}')],
+         hunks=[('  | .retOut v mem, .retOut d => RetAt v d ∧', '  | .retOut v mem, .retOut d => RetAt v {} ∧')],
          test=(ABI_TESTS, "abiMatch_retOut")),
     dict(id="m50-extret-state",
          what="AbiMatch: an environment return's result is read from no registers",
@@ -18060,6 +18060,69 @@ MUTATIONS += [
          test=(C_TESTS_QC, "implicit_align_no_step")),
 ]
 
+# --- #36's snapshot part (docs/design/IMAGE-CHECK.md, PR 1): the memory
+# the environment sees at a return to it.
+SNAP_TESTS = "VerifiedCC/C/SemTestsSnap.lean"
+MUTATIONS += [
+    dict(id="snap-retout-internal",
+         what="Step.retOut: a return into an internal caller may be a return to the environment "
+              "(the premise excluding an .internal head becomes True, same arity)",
+         file=C_STEP,
+         hunks=[("  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →",
+                 "  | retOut {v k a stk m m₁ r m₃ s} : True →")],
+         test=(SNAP_TESTS, "no_retOut_into_internal")),
+    dict(id="snap-retout-late-convert",
+         what="Step.retOut: the result is converted after the activation's objects die, not before",
+         file=C_STEP,
+         hunks=[("      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → "
+                 "(m₁.freeAll k.scopes).ExposeClosure [v] m₃ →",
+                 "      ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.freeAll k.scopes) a.fn.type.ret.ty.nonAtomic v m₁ r → "
+                 "m₁.ExposeClosure [v] m₃ →")],
+         test=(SNAP_TESTS, "return_local_addr")),
+    dict(id="snap-retout-premise",
+         what="Step.retOut: the snapshot need not agree with the memory (no Mem.SnapOK premise)",
+         file=C_STEP,
+         hunks=[("      m₃.SnapOK s →\n      Step (.ret v k a stk m) (some (.retOut r s))",
+                 "      True →\n      Step (.ret v k a stk m) (some (.retOut r s))")],
+         test=(TLS_TESTS, "main_return_snapshot")),
+    dict(id="snap-values",
+         what="Mem.SnapOK: a shared byte need only be mapped, to any value",
+         file=C_MEM,
+         hunks=[("    ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w",
+                 "    ∃ v, s a = some v")],
+         test=(TLS_TESTS, "main_return_snapshot")),
+    dict(id="snap-mapped",
+         what="Mem.SnapOK: a shared byte may be unmapped in the snapshot",
+         file=C_MEM,
+         hunks=[("    ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w",
+                 "    ∀ v, s a = some v → ∀ w, intByte m (blk.contents (a - base)) = some w → v = w")],
+         test=(TLS_TESTS, "main_return_snapshot")),
+    dict(id="snap-open-label",
+         what="Step.retOut (target): the return's snapshot is empty, not the data memory",
+         file=OPEN,
+         hunks=[("(some (.retOut (retVal w s.data) (byte s.data.dmem)))",
+                 "(some (.retOut (retVal w s.data) (fun _ => none)))")],
+         test=(OPEN_TESTS, "retOut_at_ra")),
+    dict(id="open-retout-df",
+         what="Step.retOut (target): the direction flag need not be clear (the premise "
+              "s.data.df = false becomes True, same arity)",
+         file=OPEN,
+         hunks=[("  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
+                 "  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → True →")],
+         test=(OPEN_TESTS, "retOut_needs_df_clear")),
+    dict(id="open-retout-saved",
+         what="Step.retOut (target): the saved registers need not be restored (the premise "
+              "sv.Holds s.data.regs becomes True, same arity)",
+         file=OPEN,
+         hunks=[("  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →",
+                 "  | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → True → s.data.df = false →")],
+         test=(OPEN_TESTS, "retOut_needs_saved")),
+    dict(id="m50-retout-mem",
+         what="AbiMatch: a return out's snapshot need not be the data memory",
+         file=ABI,
+         hunks=[("RetAt v d ∧ mem = X64.byte d.dmem", "RetAt v d ∧ True")],
+         test=(ABI_TESTS, "not_abiMatch_retOut_snapshot")),
+]
 
 # The edition (CHOICE-ORACLE.md section 10, PR 2): the library clauses at
 # the calling unit's edition, against VerifiedCC/C/SemTestsEdition.lean.
