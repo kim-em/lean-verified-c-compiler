@@ -719,8 +719,9 @@ theorem charwrite_unrevealed_no_access (b : BlockId) (off : Nat) (m' : Mem) (q :
 
 /-! ### Boundaries: `y` just below `x` -/
 
-/-- The candidates of `0x1000` with `y` exposed just below `x`: `y`
-(one past its end) always, `x` (its start) when exposed. -/
+/-- The candidates of `0x1000` with `y` exposed just below `x` are at
+most `y` (one past its end) and, when exposed, `x` (its start); that
+they are candidates is `y_cand` and `x_cand_qm`. -/
 theorem cand_qm (ex : Bool) (n : Nat) (c : Nat → AByte) (b : BlockId) (blk : Block) (a : Nat) :
     Mem.Cand (qm ex n c) 0x1000 b blk a →
       (b = 2 ∧ blk = yBlk ∧ a = 0x0ff0) ∨ (b = 0 ∧ ex = true ∧ blk = xBlk ex ∧ a = 0x1000) := by

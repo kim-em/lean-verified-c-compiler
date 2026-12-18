@@ -656,8 +656,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
   char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
   character view through a converted pointer held in a variable or
-  returned by a call, which passes the other operand checks (its own
-  static type still holds no pointer), is docs/C-SEMANTICS.md's *Not yet
+  returned by a call, which passes the other operand checks (its
+  pointee type holds no pointer, and the other operand's chain, its
+  pointee type and the size rules still apply), is docs/C-SEMANTICS.md's *Not yet
   kept out* case, whose remaining gap is a later relational comparison
   of distinct unresolved ambiguous pointers that share a candidate under
   which it is defined (#440); a full expression with the copy and a `++`,

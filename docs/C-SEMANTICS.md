@@ -10381,7 +10381,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
-| [Not yet kept out](#the-decision-72-refusals) (relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined, *Byte, member and union views through converted pointers*) | 6.3.2.3p5–6 (TS 6010 baseline), 6.5.8p5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
+| [Not yet kept out](#the-decision-72-refusals) (relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined, *Byte, member and union views through converted pointers*) | 6.3.2.3p5–6 (TS 6010 baseline), 6.5.8p2, p4–5 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
@@ -10781,8 +10781,10 @@ over-approximation, and refuses more than the programs it is for:
   or returned by a call, aimed at the subobject is not seen (*Not yet
   kept out*), nor is the conversion behind a pointer held in a variable
   or returned by a call: the chain check does not see it, and the other
-  operand checks (the type and size rules above, a pointer-typed
-  source) still govern admission (*Not yet kept out*: the gap is a later
+  operand checks still govern admission: the type rule above on each
+  operand's pointee type (so `&zero` for an `unsigned char zero`
+  passes, and `&q` for an `int *q` does not), and the other operand's
+  chain and the size rules (*Not yet kept out*: the gap is a later
   relational comparison of distinct unresolved ambiguous pointers that
   share a candidate under which it is defined, #440). The type
   rule is checked at every type the operand is computed through, down
@@ -11005,7 +11007,8 @@ profile refusal):
   that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The form
   left in is a relational comparison of two distinct, still unresolved
   ambiguous pointers that share a candidate under which the comparison
-  is defined (6.5.8p4–5: a common block is necessary, not sufficient,
+  is defined (for operands that satisfy 6.5.8p2's constraint, so not
+  `&g.i < &g.u` of incompatible pointee types, 6.5.8p4–5: a common block is necessary, not sufficient,
   as both must still point to the same object (a scalar counting as a
   one-element array, so `&x` and `&x + 1` included), into, or one
   past, one array object, or to members of one structure, later-declared members comparing greater,
@@ -11022,7 +11025,8 @@ profile refusal):
   { .bits = n };` with `union U { int *ptr; unsigned long bits; }`, an
   8-byte `bits` on the pinned target, which has no member access, or
   from the environment)
-  spelling the address at the boundary of two adjacent exposed objects,
+  spelling the address at the boundary of two adjacent live, exposed
+  objects (at the time of the load),
   each load decodes them as the ambiguity between the two
   (`Mem.Decode.ptrInts`, `Mem.IntToPtr.two`) with a fresh identifier
   (`ptrInts_amb_fresh`, `boundary_load_every` in
@@ -11038,13 +11042,16 @@ profile refusal):
   for a pointer one of whose fragments was replaced by an integer byte
   through a converted pointer: after `v[7] = v[7]` with `unsigned char
   *v = (unsigned char *)&p` at such a boundary (`boundary_stored_chain`,
-  `boundary_two_loads_stored`), or a `__builtin_memcpy(v + 7, &zero,
-  1)` (copying an integer byte; `Red.memcpy` copies a fragment as it
-  is, so this form rests on `Red.memcpy`'s byte copy, not on those
-  theorems); the copy through the loaded `v`, or
+  `boundary_two_loads_stored`; the read exposes `x` itself), or a
+  `__builtin_memcpy(v + 7, &zero, 1)` once both candidates are already
+  exposed and the resulting bytes spell their boundary (copying an
+  integer byte; `Red.memcpy` copies a fragment as it is and exposes
+  nothing, so with `x` unexposed both loads are `y`'s one-past pointer
+  and `p <= p` is defined; this form rests on `Red.memcpy`'s byte copy,
+  not on those theorems); the copy through the loaded `v`, or
   through a call's result, is past `Slice.memcpyChainOk`. And of two
-  ambiguities that share only one candidate: for three adjacent exposed
-  objects `A`, `B`, `C`, with `B` a complete array, the reloads of a pointer to the start of `B`
+  ambiguities that share only one candidate: for three adjacent live,
+  exposed objects `A`, `B`, `C`, with `B` a complete array, the reloads of a pointer to the start of `B`
   and of one to its end are ambiguities between `A` and `B` and between
   `B` and `C`; only `B` makes `<` on them defined, and it has no rule
   in either order (`sameObj_shared_amb_none`). *Less defined than TS
@@ -11099,7 +11106,8 @@ profile refusal):
     placement, supplies the first step (`char_read_unrevealed`), from
     which the fixed-placement chain continues. The tests fix the
     placement; every placement would need the byte lemmas of the
-    address encoding. Where a separate exposed block ends at the start
+    address encoding. Where a separate live, exposed object block ends
+    at the start
     of `x`'s block and the reconstructed address is that boundary
     (`Mem.IntToPtr.two`; the elements of `int a[2]` are one block, and
     `&a[1]`, at `0x1004`, has the one candidate even with such a block
@@ -11123,7 +11131,8 @@ profile refusal):
     empty provenance exactly when the address its bytes spell has no
     live, exposed candidate (`charwrite_reload`, `charwrite_no_access`,
     `charwrite_unrevealed_no_access`, `addr_no_access`). With an
-    exposed object `y` just below an unexposed `x`, and bytes that
+    live, exposed object `y` just below an unexposed `x` at the time of
+    the reload, and bytes that
     still spell `x`'s address, the reload is `y`'s one-past pointer,
     and `*p` is undefined all the same (`lower_only_chain`,
     `lower_only_reload_every`, `lower_only_no_access`). DR 260's
