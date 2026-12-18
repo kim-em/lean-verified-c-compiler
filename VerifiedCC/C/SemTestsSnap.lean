@@ -70,7 +70,7 @@ def hBlk : Block :=
 
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some sBlk else if b = 1 then some hBlk else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The four bytes of the object, `0xAA` and `0x55` for the undefined
 ones; every other address (20, one past the object, included) unmapped. -/
@@ -164,7 +164,7 @@ def dBlk : Block :=
 def mD : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
       else if b = 4 then some dBlk else none,
-    next := 5, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 5, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The fragment's byte `0x30`, the allocation's `5`; nothing at the dead
 object's address. -/
@@ -237,7 +237,7 @@ def kBlk : Block :=
 
 def mK : Mem :=
   { blocks := fun b => if b = 0 then some kBlk else none, next := 1, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem sharedAt_mK {a b blk base} (h : SharedAt mK a b blk base) : b = 0 ∧ blk = kBlk ∧ base = 64 ∧ a = 64 := by
   obtain ⟨hb, -, -, -, had, hge, hlt⟩ := h
@@ -278,7 +278,7 @@ def pBlk : Block :=
 
 def mP : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 0 keeps `x`'s bytes, address, life and size. -/
 def Keeps (m : Mem) : Prop :=
@@ -440,7 +440,7 @@ def pfBlk : Block :=
 
 def mL : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some xLBlk else if b = 2 then some pfBlk else none,
-    next := 3, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `g`'s byte; nothing at `x`'s old address; any byte (here `0xAB`, not
 `x`'s address's `0x20`) for the fragment of the now dangling `&x`. -/

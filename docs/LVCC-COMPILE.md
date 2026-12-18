@@ -365,12 +365,35 @@ user.
    (`LinkedFrom` in `Correctness.lean` is the full predicate). That the real linker's output is `L` is
    shown by `lean-cc --check-image` where it applies (for the checked
    units' code, data and placement; foreign code bytes are opaque to the
-   model), provided that the
+   model. With the image's records, no `--c-unit`, the check reads the
+   file once and what it shows is about those bytes, so the consumer
+   keeps that version of the file rather than reading it again; with
+   `--c-unit`, `objdump` reads the file again, so the consumer keeps the
+   file unchanged while the check runs), provided that the
    check's units (its `--c-unit` sources or the unit notes it replays)
-   are the consumer's theorem inputs, in the same order, and the
+   are the consumer's theorem inputs, in the same order: with `--c-unit`,
+   the order of those arguments; with the image's records, the order of
+   their first occurrence among the image's notes, identical records
+   counted once, then the discarded units removed (with the image's
+   records, no `--c-unit`, the units a `--gc-sections` link discarded
+   whole are not among them: the check lists each by its record on
+   standard output, and such a record certifies nothing, so the
+   consumer's unit must not be listed; the line names the record's path,
+   canonical path, tag, assembly hash and directory, which help identify
+   the discarded record (within a checked image the tag identifies it,
+   two distinct records with one tag being refused), but do not identify
+   the consumer's object: two compiles from one path and directory whose
+   options change nothing in the assembly share them all, so the consumer compares its object's
+   `.note.vcc.unit` descriptor with the image's records (which names the
+   note; item 2 ties the proof to the saved AST record, not to the AST
+   the image check's replay builds, so the consumer establishes that the
+   replayed AST and options are its theorem inputs, or `LinkedFrom` for
+   its original inputs directly); with `--c-unit`, every piece of
+   each given unit must be placed in the image, and nothing is listed;
+   docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
-   shows its own agree; the image check does not read these records. It is a premise for a link outside that
+   shows its own agree; the image check does not read the JSON AST records. It is a premise for a link outside that
    check, including Lake's (docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in

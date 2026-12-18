@@ -143,7 +143,7 @@ def bufBlk : Block :=
     kind := .object true, owner := .unit, volatile := [] }
 def mem (f : Block) : Mem :=
   { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- Before the call in. -/
 def m₀ : Mem := mem fBlk
 /-- After the environment reads the buffer's first byte: `f` is exposed
