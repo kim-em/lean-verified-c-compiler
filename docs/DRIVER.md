@@ -1222,7 +1222,10 @@ it is outside the loaded image and the check's model; no relocations),
 appended to the assembly after the verified printer's output
 (`UnitRecord.noteAsm`, `CUnit.recordOf`). The note's owner is `VCC`,
 type 1; its descriptor is NUL-separated text (`Record.encode`,
-`decode`), the `--c-unit` data of the unit:
+`decode`). For a unit compiled from C, the source format below, it is
+the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
+--compile-frozen`, has its own format, `vcc-unit-frozen-1`, with the
+tag's logical inputs and no source fields: *Frozen units*):
 
 * a format word (`vcc-unit-3`; a record of another format, such as an
   older lean-cc's `vcc-unit-2`, is refused by name, and the objects and
@@ -1258,8 +1261,10 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
 * the preprocessor arguments in order (`-D`, `-U`, `-I`, `-include`,
   `-pthread`), as `frontendOptions` reads them.
 
-The check never trusts a record for soundness: it recompiles the unit,
-and the image must match the recompiled model, as with `--c-unit`. A
+The check never trusts a record for soundness: it recompiles the unit
+(a source unit from its source; a frozen unit, under `--check-image`,
+from its AST record: docs/LVCC-COMPILE.md, *Checking an image of frozen
+units*), and the image must match the recompiled model, as with `--c-unit`. A
 unit that recompiles to assembly of another hash than the recorded one
 is refused (PR 61's third review): the image holds the old object's
 bytes, and what the recompiled unit no longer defines would otherwise be
@@ -1565,13 +1570,17 @@ symbol table alone, the names the unit defines in both.
   checked link: the check runs over the units the link kept (the
   theorems' `LinkedFrom` of those units), and the discarded unit is
   named on standard output, by its record, one line per occurrence of
-  the record in the image (two copies of one object give two lines, as
+  the record in the image (under `--certificate=`, a repeated frozen note
+is refused before the discards are read, so nothing is listed then; two copies of one object give two lines, as
   does a partial link, `ld -r`, holding two; a line feed, carriage return or backslash
   in a field is written `\n`, `\r` or `\\`, so a line is one up to its
   line feed; other Unicode line separators, U+2028 say, are written as
   they are):
   `lean-cc: IMAGE: discarded unit PATH (canonical CANONICAL, tag TAG,
-  hash HASH, compiled in CWD): ...`, where `HASH` is the record's
+  hash HASH, compiled in CWD): ...` for a source unit (a frozen unit's,
+  under `--check-image --ast-record=`, is `lean-cc: IMAGE: discarded
+  frozen unit ROOT/PATH (namespace NAMESPACE, tag TAG, hash HASH): ...`,
+  its logical root and path), where `HASH` is the record's
   FNV-1a hash of the unit's assembly, as the object's `.note.vcc.unit`
   holds it. The fields help identify the discarded record; within one
   image the tag identifies it (two distinct records with one tag are refused,
@@ -1702,7 +1711,14 @@ check reads `FILE` once and checks those bytes (its records, the image,
 and the disassembly of a private copy); its result is about that
 version of the file, so a consumer who ties it to a proof must keep
 that version, not read `FILE` again afterwards, which may have been
-replaced.
+replaced. A frozen unit's record (*Frozen units*) is replayed there from
+its AST record, given with `--ast-record=REC`, never from source; with
+`--certificate=CERT` every unit note the image carries must be a frozen
+one (an object without a note is foreign code, *Foreign code*), in the image once
+(without it, two copies of one object are judged by the copy and
+placement checks above); the kept ones are compared with the
+certificate's programs and profiles in the image's order
+(docs/LVCC-COMPILE.md, *Checking an image of frozen units*).
 
 **Paths in executables.** A source unit's record holds build paths (the source, its
 canonical path, the directory, the `-I` arguments; a frozen unit's holds
@@ -1832,10 +1848,12 @@ assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
 earlier compile of the same inputs, or with other provenance-only
 settings, `-O` or the section flags, can have written such a record. The
 object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
-link by lean-cc and `--check-image` without explicit units (`--unit=`,
-`--c-unit=`) and without `--loader-only` replay the image's units from
-their source and refuse it by name; the replay of frozen units in images
-is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
+link by lean-cc replays the image's units from their source and refuses
+it by name (its replay of frozen units is PR 6's second part,
+docs/design/IMAGE-CHECK.md section 9). `--check-image` without explicit
+units (`--unit=`, `--c-unit=`) and without `--loader-only` replays it
+from its AST record (`--ast-record=`), and refuses it, by name, without
+one (docs/LVCC-COMPILE.md, *Checking an image of frozen units*). A partial link (`-r`)
 replays no note, and neither checks nor refuses it; an unchecked final
 link replays none either, but its inventory of the output's notes
 (*Checking separate links*: each must be a unit compiled in the

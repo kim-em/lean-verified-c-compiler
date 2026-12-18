@@ -1058,7 +1058,7 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args (read := some rsp)
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf versionString args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
     -- `--compile-frozen ...` (`frozenMain`), likewise.

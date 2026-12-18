@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.SemTestsCompoundCallTactics
 
 /-!
 # Regression tests of the C semantics: compound assignment after a call
@@ -140,35 +141,6 @@ def compR (y : Int) (fp : Footprint) : RExpr := .op compNode intTy [.loc (.blk 0
 /-- The `int` at block 0 of `m` is `n`. -/
 def HoldsI (m : Mem) (n : Int) : Prop :=
   ∃ m'', m.Load (.int 4 true) 4 (.blk 0 0) 0 0 m'' (.int n)
-
-/-- The step of `x += y` with `x` at `v`, its right operand's footprint
-`fp`, when the operands do not conflict: it stores and yields the sum
-(for numerals `v`, `y`, a concrete `fp` and the sum `r`). -/
-macro "compoundStep" v:term:max r:term:max : tactic => `(tactic| (
-  refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32)
-    (m₁ := (memI $v).commit (.blk 0 0) true) (m₂ := (memI $v).commit (.blk 0 0) true)
-    (m₃ := (memI $v).commit (.blk 0 0) true) rfl rfl
-    ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-      (.int (ints := [$v, 0, 0, 0]) (exposeInts _ [$v, 0, 0, 0]) rfl)) (by simp))
-    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
-      rfl rfl rfl) (by unfold WriteClash Touch.Same; decide), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-    (.int (ints := [$r, 0, 0, 0]) (exposeInts _ [$r, 0, 0, 0]) rfl)⟩))
-
-/-- `compoundStep` in a memory other than `memI v`, whose `int` at
-block 0 is still `v` (the memory left by a builtin's store). -/
-macro "compoundStepAt" v:term:max r:term:max : tactic => `(tactic| (
-  refine ⟨_, _, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 0) (s := true) (w := 32) rfl rfl
-    ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-      (.int (ints := [$v, 0, 0, 0]) (exposeInts _ [$v, 0, 0, 0]) rfl)) (by simp))
-    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
-      rfl rfl rfl) (by unfold WriteClash Touch.Same; decide), ?_⟩
-  exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-    (.int (ints := [$r, 0, 0, 0]) (exposeInts _ [$r, 0, 0, 0]) rfl)⟩))
 
 /-- `i += id(i++)` with `i` at 5 (C17 6.5.2.2p10, 6.5.16.2p3): the
 increment is made before `id` is called, which returns 5; the compound
