@@ -91,7 +91,9 @@ it `as` and `ld`), and explicit preprocessing (`-E`, `-M`, `-MM`) to the host
 `python3`, 3.8 or later, for its export scan and theorem-name check (other
 scripts need more, 3.11, for `tomllib`: the axiom check
 `scripts/check-axioms.sh`, which CI runs on its own, and the executable
-import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs). For C intake, `lean-c-frontend`
+import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs, and the mutation
+check `scripts/mutation_check.py` with its suite `tests/mutation_check_test.py`, which
+`tests/run.sh` runs). For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `LeanCFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
 there), and probes the host compiler for its environment itself. The

@@ -444,9 +444,12 @@ the recorded manifest `m` and pinned record `r` (`frozenInputs`;
 by the common stage; never from source), its tag from the recorded
 namespace, root and path (`Frozen.tagOf`), its compile, and the object's
 frozen unit record (`UnitRecord.FrozenNote`). The other arguments are
-`checkSource`'s. -/
+`checkSource`'s, but for `notes`: without an object (`none`, the image
+check's replay of a sidecar, `CheckImage`), the note the object must
+carry is not compared but returned, with the compiled object and the
+profile. -/
 def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.Program) (doc : String)
-    (notes : List String) : Except String Unit := do
+    (notes : Option (List String)) : Except String (UnitRecord.FrozenNote × Backend.X64.Obj × C.Profile) := do
   let digest := m.digest
   -- The intake, replayed from the AST and the intake inputs. A pruned
   -- program that is the record's unit passed the unit's checks
@@ -485,10 +488,13 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
-  let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
-  let d ← UnitRecord.decodeFrozen n
-  ensure (d == { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path })
-    "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
+  let note : UnitRecord.FrozenNote := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path }
+  if let some notes := notes then
+    let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
+    let d ← UnitRecord.decodeFrozen n
+    ensure (d == note)
+      "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
+  return (note, ob, prof)
 
 /-- Are the record `j`'s members its producer's: no top-level `top` and no
 intake input of `foreign` (the other producer's members, `them`), and
@@ -562,20 +568,33 @@ def producerOf (rec : String) : Except String (Json × String) := do
     "an AST record of another producer than lean-cc's -c or --compile-frozen"
   return (j, input)
 
-/-- Check the record `rec` (its text) against the object `obj` (its bytes:
-the digest and the unit record note are read from the same bytes, of a
-relocatable ELF object) and this `lean-cc` (its version `version`, and,
+/-- What a record's replay gives (`checkParsed`): its unit (the
+post-intake program, its canonical encoding and that encoding's digest)
+and, for a frozen record, the note its object carries, the object its
+unit compiles to and the profile it is compiled under. -/
+structure Replayed where
+  unitSha : String
+  unitDoc : String
+  unit : Ast.Program
+  frozen : Option (UnitRecord.FrozenNote × Backend.X64.Obj × C.Profile)
+
+/-- Check the record `rec` (its text) against the object `obj`, if given
+(its bytes: the digest and the unit record note are read from the same
+bytes, of a relocatable ELF object; without it, for a frozen record only,
+check 3 is skipped and the note the object must carry is returned, not
+compared: `CheckImage.sidecarOf`) and this `lean-cc` (its version `version`, and,
 for a `c-source` record, its executable's digest `exe`; a `frozen-ast`
 record's `executableSha256` is provenance, checked only to be a digest's
 spelling, and `exe` is not read), and, given `ast` (the text of an AST in
 the frontend's encoding), against that AST too: the members both
 producers' records share here, then the producer's replay
-(`checkSource`, `checkFrozen`). The digest of the unit is the result.
-`checkWith` takes the record's text; `checkParsed` the record `j` and its
+(`checkSource`, `checkFrozen`). The result is the replay (`Replayed`);
+`checkWith`'s, the digest of the unit.
+`checkWith` takes the record's text and the object; `checkParsed` the record `j` and its
 producer's input `input` that `producerOf` gave (so that `main` parses
 the record once). -/
-def checkParsed (j : Json) (input : String) (obj : ByteArray) (exe version : String)
-    (ast : Option String) : Except String String := do
+def checkParsed (j : Json) (input : String) (obj : Option ByteArray) (exe version : String)
+    (ast : Option String) : Except String Replayed := do
   -- A frozen record's executable digest is provenance (IMAGE-CHECK.md
   -- section 5): a checker built independently from the same sources and
   -- pins replays it. A C source record's must be this lean-cc's.
@@ -588,12 +607,15 @@ def checkParsed (j : Json) (input : String) (obj : ByteArray) (exe version : Str
       ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]) &&
     sameMembers (← field j ["pins"]) (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))))
     "the record names another toolchain or other pins than this lean-cc's"
-  -- The object.
-  ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
-      isNat j ["object", "size"] obj.size)
-    "the object is not the one the record names (its SHA-256 or size differs)"
-  ensure (isRelocatable obj && UnitRecord.elfForTarget obj) "the object is not an ELF64 x86-64 relocatable object"
-  let notes ← (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
+  -- The object, when there is one: a frozen record's replay in an image
+  -- check has the note the image carries instead (`CheckImage`).
+  if obj.isNone && input != "frozen-ast" then throw "a C source's record is checked against its object"
+  let notes ← obj.mapM fun obj => do
+    ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
+        isNat j ["object", "size"] obj.size)
+      "the object is not the one the record names (its SHA-256 or size differs)"
+    ensure (isRelocatable obj && UnitRecord.elfForTarget obj) "the object is not an ELF64 x86-64 relocatable object"
+    (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
   -- The unit: its digest, its canonical encoding, the checks the driver
   -- makes of it, and its compilation.
   let doc ← strField j ["unit", "document"]
@@ -619,12 +641,13 @@ def checkParsed (j : Json) (input : String) (obj : ByteArray) (exe version : Str
   -- The frontend's checker of the elaborated program, as the driver runs
   -- it before the pruning (`frontendSliceFull`); for a frozen record, the
   -- frozen intake runs it (after its target check, `FrozenIntake.pruned`).
-  match inputs with
-  | .inl sys =>
-    if let .error e := Check.checkWellTyped Target.x86_64_linux p then
-      throw s!"the record's AST is not well typed ({e.msg})"
-    checkSource j sys p q doc notes
-  | .inr (m, r) => checkFrozen j m r p q doc notes
+  let frozen ← match inputs with
+    | .inl sys =>
+      if let .error e := Check.checkWellTyped Target.x86_64_linux p then
+        throw s!"the record's AST is not well typed ({e.msg})"
+      checkSource j sys p q doc (notes.getD [])
+      pure none
+    | .inr (m, r) => some <$> checkFrozen j m r p q doc notes
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` and `visibility` among their spellings (their values are
   -- not otherwise checked, as they change no compiled code, but for a
@@ -641,13 +664,14 @@ def checkParsed (j : Json) (input : String) (obj : ByteArray) (exe version : Str
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"
     let pe ← (Ast.JsonCodec.encodeChecked p).mapError (s!"the AST given cannot be encoded: {·}")
     ensure (pe == adoc) "the AST given is not the one the record names"
-  return Sha256.hashString doc
+  return { unitSha := Sha256.hashString doc, unitDoc := doc, unit := q, frozen }
 
-/-- `checkParsed` of the record text `rec`, parsed by `producerOf`. -/
+/-- `checkParsed` of the record text `rec`, parsed by `producerOf`, and
+the digest of its unit. -/
 def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     (ast : Option String) : Except String String := do
   let (j, input) ← producerOf rec
-  checkParsed j input obj exe version ast
+  return (← checkParsed j input (some obj) exe version ast).unitSha
 
 /-- `lean-cc --check-ast-record=REC OBJ [--ast=AST.json]`: check the
 record `REC` against the object `OBJ` (and the AST), print what it
@@ -674,7 +698,7 @@ def main (version : String) (args : List String) : IO UInt32 := do
     let res ← match producerOf r with
       | .ok (j, input) => do
         let exe ← if input == "c-source" then executableSha256 else pure ""
-        pure (checkParsed j input ob exe version a)
+        pure ((·.unitSha) <$> checkParsed j input (some ob) exe version a)
       | .error e => pure (.error e)
     match res with
     | .ok h =>
