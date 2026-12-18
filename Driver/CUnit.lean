@@ -375,8 +375,9 @@ preprocessor modes the frontend's probe writes the directory, rewriting a
 bundled header whose text differs, and refuses the run if any other entry
 is there (`Headers.materialiseIn`; with neither variable set the probe
 fails, `cpp.probe`). The built-in preprocessor then answers a lookup in
-the directory from its bundled headers in memory, never from the disk
-(`Env.frontendPath?`, `onDisk`). The external one also checks the
+the directory from its bundled headers in memory, never from the disk,
+under any spelling of the directory (`Env.frontendPath?`, `Env.onDiskIO`,
+`intakeCppHost`). The external one also checks the
 directory again before and after the host compiler runs
 (`Headers.validate`). What remains trusted is in docs/TRUST.md. The location can still change the include search:
 an `-I` naming the compile's cache directory is dropped there as a

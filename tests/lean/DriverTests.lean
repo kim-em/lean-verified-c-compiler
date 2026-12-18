@@ -3665,6 +3665,45 @@ theorem external_threads : True := by
   run_tac do expectEq (← externalThreads ⟨.c17, false⟩ true) "ok"
   trivial
 
+/-- The intake's built-in preprocessor host (`intakeCppHost`) keeps the
+directory of the frontend's own headers off the disk, as the frontend's
+`runEnvIO` does (`Env.onDiskIO`, lean-c-frontend#243). In a materialised
+directory holding a placed file, neither the placed file nor a bundled
+header is read from the disk, by the directory's own name or through a
+symbolic link, `./` or `..`. The bundled header is still answered by its
+own name, from memory, and a file outside the directory is read.
+Without the guard, every one of these disk spellings is read. The
+result lists the spellings the host gets wrong. -/
+def intakeHostDiskGuard : IO (List String) := do
+  let base ← IO.FS.createTempDir
+  try
+    let dir := base / "include"
+    let .ok _ ← LeanCFrontend.Headers.materialiseIn dir | return ["materialise"]
+    IO.FS.writeFile (dir / "site-length.h") "int placed;\n"
+    IO.FS.writeFile (base / "other.h") "int other;\n"
+    IO.FS.createDirAll (base / "x")
+    let ln ← IO.Process.output { cmd := "ln", args := #["-s", dir.toString, (base / "alias").toString] }
+    if ln.exitCode != 0 then return ["ln -s"]
+    let env : LeanCFrontend.Env := { frontendIncludeDir := dir.toString }
+    let host := intakeCppHost env
+    let mut bad : List String := []
+    for d in [dir.toString, (base / "alias").toString, (base / "." / "include").toString,
+        (base / "x" / ".." / "include").toString] do
+      for h in ["site-length.h", "stddef.h"] do
+        let p := s!"{d}/{h}"
+        -- The bundled header by the directory's own name is the lookup's.
+        unless d == dir.toString && h == "stddef.h" do
+          if (← host.readFile p).isSome || (← host.fileExists p) then bad := bad ++ [p]
+    if (← host.readFile (dir / "stddef.h").toString).isNone then bad := bad ++ ["bundled stddef.h lost"]
+    if (← host.readFile (base / "other.h").toString).isNone then bad := bad ++ ["other.h not read"]
+    return bad
+  finally
+    IO.FS.removeDirAll base
+
+theorem intake_host_disk_guard : True := by
+  run_tac do expectEq (← intakeHostDiskGuard) []
+  trivial
+
 -- Through the options of each accepted spelling (`frontendOptions`), and
 -- the default: refused exactly when `editionOf` gives C99.
 private def threadsRefusedAt (args : List String) : Option Bool :=
