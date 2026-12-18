@@ -351,9 +351,7 @@ A fallback that fired on a bad
 choice while a good one exists would make undefined a program that need
 not be (decision 72). What a step computes from the addresses it picks
 is not angelic, below. The legacy per-placement rules are not changed
-for exhaustion: that is #375 (a memory with no bounded placement is
-reached only where the semantics before issue #309 was undefined or had
-no initial state, so this is no decision-72 regression).
+for exhaustion: that is #375.
 
 **Placements are not angelic.** The placement is the implementation's
 choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
