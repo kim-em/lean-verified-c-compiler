@@ -2105,10 +2105,13 @@ appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
 lld's common page size. It is not part of the program, and is left out
 of the section view (docs/TRUST.md) only when all four hold: the
 section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
-symbol of the symbol table or the dynamic symbol table is in it (its
-section index names it, or, but for a thread-local symbol, whose value
-is an offset in the TLS block, its address is in it); and it ends
-exactly where a `PT_GNU_RELRO` segment ends. It is still read as any
+symbol of the symbol table or the dynamic symbol table is in it; and it
+ends
+exactly where a `PT_GNU_RELRO` segment ends. A symbol is in it when
+its section index names it, whatever its type. A symbol is also in it
+when its value is an address in it, unless it is thread-local: a
+thread-local symbol's value is an offset in the TLS block, not an
+address. It is still read as any
 section first: its segment must load it and grant its flags
 (`rawSection`), and it may not overlap another nonempty allocated
 section in image memory (`sectionOverlapErrors`, which leaves out

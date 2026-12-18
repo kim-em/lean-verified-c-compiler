@@ -2089,10 +2089,17 @@ lld's padding: no part of the program, which no code of the link
 addresses. A section failing any condition is left to the reader's
 ordinary rules; as lld writes it, a writable `SHT_NOBITS` section, the
 model's layout then refuses it when a nonempty writable file-backed
-section (`.data`) follows it. `Target/ElfTests.lean`
-(`relro_padding_out`, `relro_padding_kept`, `relro_padding_read_first`)
-tests which files keep it in the section view and which are refused, and
-docs/design/MUTATIONS.md lists one mutant per condition.
+section (`.data`) follows it. `Target/ElfTests.lean` tests the section
+reader (`rawSections`) on constructed files: which keep the padding in
+the section view and which the reader refuses (`relro_padding_out`,
+`relro_padding_kept`, `relro_padding_read_first`). It also tests the
+whole reader (`toRawImage`) on one parsed executable, with the padding
+omitted and kept, ending with `PT_GNU_RELRO` off a page boundary
+(`relro_padding_whole`). docs/design/MUTATIONS.md lists mutants that
+drop each condition and each of its separate checks: the name, the type,
+writability, the address check, the index check, the dynamic symbol
+table, and the RELRO end and segment type, plus the thread-local
+exception and the executable-segment rule.
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 

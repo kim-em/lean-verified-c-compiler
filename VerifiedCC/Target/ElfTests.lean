@@ -2684,22 +2684,33 @@ theorem relro_padding_kept : True := by
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "c" 0x402fff 1]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "e" 0x403000 2]))) rpKept
   run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "f" 0x403000 2]))) rpKept
+  -- An absolute symbol (`SHN_ABS`) at an address in it, in either table:
+  -- the address alone keeps it (#488's third review).
+  run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
+  run_tac expectEq (rpNames (rpF (dsyms := [rpSym 1 "z" 0x402020 Elf.SHN_ABS]))) rpKept
   -- Local symbols too: a section symbol naming it, and an ordinary
   -- local one at an address in it; and a thread-local symbol naming it
   -- by index, whatever its value.
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "" 0x402020 2 (type := 3) (bind := 0)]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "l" 0x402100 1 (bind := 0)]))) rpKept
   run_tac expectEq (rpNames (rpF (syms := [rpSym 1 "t" 0x10 2 (type := Elf.STT_TLS)]))) rpKept
-  -- Not ending where `PT_GNU_RELRO` ends: before it, or past it in the
-  -- same page (no rounding), or with no `PT_GNU_RELRO` at all (the
-  -- padding's own `PT_LOAD` still ends with it).
+  -- Not ending where `PT_GNU_RELRO` ends (the padding ends at
+  -- `0x403000`): `PT_GNU_RELRO` ending at `0x402020` (the padding ends
+  -- after it, on the next page: no rounding of the RELRO end up), or at
+  -- `0x403010` (the padding ends before it, in the same page: no
+  -- rounding of the padding's end); or no `PT_GNU_RELRO` at all (the
+  -- padding's own `PT_LOAD` still ends with it); or a shorter padding.
   run_tac expectEq (rpNames (rpF (relroEnd := 0x402020))) rpKept
   run_tac expectEq (rpNames (rpF (relroEnd := 0x403010))) rpKept
   run_tac expectEq (rpNames (rpF (relro := false))) rpKept
   run_tac expectEq (rpNames (rpF { rpSec with size := 0xfd0 })) rpKept
-  -- In an executable segment: kept, so that the writable-and-executable
-  -- check sees it.
-  run_tac expectEq (rpNames (rpF (padFlags := 7))) rpKept
+  -- In an executable segment: kept, writable and executable, so that
+  -- the writable-and-executable check sees it (#488's third review).
+  run_tac expectEq ((rpF (padFlags := 7)).rawSections.toOption.map fun ss =>
+    ss.filterMap fun s => if s.name == ".relro_padding" then some (s.write, s.exec) else none) (some [(true, true)])
+  run_tac expectEq ((rpF (padFlags := 7)).rawSections.toOption.map fun ss =>
+    (ImageCheck.loaderFileProblems (rpF (padFlags := 7)) { sections := ss, symbols := [] } none).contains
+      (.image (.writeExec ".relro_padding"))) (some true)
   trivial
 
 /-- A section meeting the four conditions is still read as any other
@@ -2711,6 +2722,34 @@ theorem relro_padding_read_first : True := by
   run_tac expectEq (rpErr (rpF (padFlags := 4))) (some (.permission ".relro_padding" "SHF_WRITE, but its segment 3 is not writable (PF_W)"))
   run_tac expectEq (rpErr (rpF (padSeg := false))) (some (.notLoaded ".relro_padding"))
   run_tac expectEq (rpErr (rpF (padFilesz := 0x10))) (some (.nobitsInFile ".relro_padding"))
+  trivial
+
+/-- The whole reader (#488's third review): `elf`'s file with lld's
+padding after its `.bss`, `[0x401210, 0x401a00)` (index 7, extending
+segment 1), and a `PT_GNU_RELRO` ending with it, at an address that is
+not a page boundary (lld ends the two together at whatever boundary its
+`-z common-page-size` gives); `kept` adds a symbol of the padding. -/
+def rpWhole (kept : Bool := false) : Elf.File :=
+  match Elf.parse (elf {}) with
+  | .ok f =>
+    { f with
+      header := { f.header with phnum := 3 }
+      segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := 0x800 } else g) ++
+        [{ index := 2, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
+           memsz := 0x800, align := 1 }]
+      sections := f.sections ++ [{ rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }]
+      symbols := f.symbols ++ (if kept then [rpSym f.symbols.length "p" 0x401300 7] else []) }
+  | .error _ => rpF
+
+/-- Through `toRawImage`: the padding is omitted and the rest is `elf`'s
+view, with its bytes; with a symbol in it, it is kept, writable and
+`@nobits`. -/
+theorem relro_padding_whole : True := by
+  run_tac expectEq ((rpWhole).relroPadding { rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }) true
+  run_tac expectEq ((tlsView rpWhole).toOption.map (·.1)) (some okSections)
+  run_tac expectEq ((rpWhole.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
+  run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption.map (·.1))
+    (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)])))
   trivial
 
 end VerifiedCC.Target.ElfTests
