@@ -323,7 +323,18 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   structure or union of `compOk`, even through a pointer
   (`Slice.checkMember`, `Typed.memberOk`: the member exists and its
   offset is below `2 ^ 62`), its value read and written as the member's
-  scalar type, and decayed when it is an array;
+  scalar type, and decayed when it is an array; except, by the
+  decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*), a member access to a union of two or more
+  members holding a pointer at some depth (`slice.ptr-bytes`), the
+  address of a union's member or a subobject of one other than where it
+  is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
+  conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
+  only an array's elements are exempt, also through `&*`, so
+  `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
+  write not at its root, two union member accesses with the write
+  through a union member, or a union member access and a dereference
+  with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
   elements and members (`C.subobject`, recursive, `Typed.fits`), and
@@ -556,6 +567,11 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   type, `[expr.builtin-args]`), and a store through a converted
   pointer to a `const` object has no behaviour in the semantics
   (`Mem.Store`'s `isWritable`).
+* The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): a full expression with the builtin and a `++`,
+  `--` or compound assignment not at its root that the builtin may reach
+  is refused (`slice.builtin-rmw`: `i++ + __builtin_add_overflow(5, 0,
+  &i)`), and the builtin counts as a call for `slice.call-order`.
 * The lowering (`Compile/Overflow.lean`) reads each operand, of 64 bits
   at most, as a 128-bit two's-complement pair `(hi, lo)` of
   `unsigned long` words, adds or subtracts the pairs with a carry or
@@ -621,6 +637,41 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   source is converted to `const void *` and is accepted
   (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
+* The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): two rules, each refusing the copy
+  (`slice.ptr-bytes`). First, when either pointer's target holds a
+  pointer at some depth (an incomplete structure or union counts as
+  one), both must point to the same type up to qualifiers at every level
+  (the same slice type, or the same structure or union; at deeper levels
+  by the x86-64 pointer representation) and `n` be a multiple of its
+  size (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long n` is
+  refused). Second, whatever the targets' types, an operand that is the
+  address of a subobject `e` of a structure or union holding a pointer,
+  as the operand computes it (`&e`, `e` decayed, also through `&*`,
+  `->`, casts, constant pointer arithmetic, comma, assignment and both
+  arms of a conditional), stays within `e` from its offset
+  (`__builtin_memcpy(&s.tag, words, sizeof s)` with `unsigned long tag`
+  and `unsigned long words[2]` is refused). The first rule is checked
+  at every type the operand is computed through (`Slice.memcpyChainOk`),
+  so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
+  char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
+  converted pointer held in a variable or returned by a call is
+  docs/C-SEMANTICS.md's *Not yet kept out* case (#440); a full expression with the copy and a `++`,
+  `--` or compound assignment not at its root that the copy may reach is
+  refused (`slice.builtin-rmw`); and the copy counts as a call for
+  `slice.call-order`, which refuses a call with a write not at the root
+  and another access unsequenced with it that may be to the same object
+  (a pair across the operands of a sequenced operator is exempt
+  anywhere, so `return (x = 1, x) + h(1);` stays in; a pair a call
+  orders, a write in its arguments against the update around it, is
+  exempt only for the root's store and read, so a nested `x +=
+  ten(x = 4)` is refused, conservatively),
+  and any call with a write not at the root in a full expression past
+  its cap of more than 64 distinct accesses or 64 such writes at any
+  merge of two summaries (a nested operator's operands and its own
+  access, or a call's arguments as they are joined in turn; the root's
+  store and read do not count; counted before the sets are merged, so
+  conservatively).
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`
