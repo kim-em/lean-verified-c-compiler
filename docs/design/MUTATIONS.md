@@ -97,9 +97,11 @@ declaration Lean records (from its doc comment, attributes and
 modifiers to the end of its last token, a `deriving` clause,
 `termination_by` and structure fields included; most declarations,
 not all: a literal-only `def` may have none) in 0-based lines and
-UTF-16 columns, and its name's position. After the baseline build the
-script reads each named test's range from its module's ilean
-(`decl_range`), and a mutant is `KILLED` if Lake reports an error in
+UTF-16 columns, and its name's position. The baseline build rebuilds
+the named tests' modules (their ilean and trace are removed from the
+private copy first, `drop_test_metadata`), so their ileans are the
+current text's, and after it the script reads each named test's range
+from its module's ilean (`decl_range`), and a mutant is `KILLED` if Lake reports an error in
 the test's file that starts inside that range, compared by line and
 code-point column, as Lean's messages count them; the range is
 half-open, so an error at its end (a command written right after the
@@ -110,7 +112,8 @@ ranges hold for every mutant's build, whose test module may not
 elaborate far enough to write an ilean of its own: a mutation changes
 trusted code, not a test file, and one whose named test is in the file
 it changes must change it only after the test's range, or on lines
-wholly before the test's first line without adding or removing a line
+wholly before the test's first line (not the line break ending them)
+without adding or removing a line
 (`after_range`; `la-section-decls`), so that the test's coordinates do
 not move; any other, or such a file holding a CR, is a setup error
 (name a test in another file).
@@ -122,20 +125,26 @@ column-precise range separates them). Before #417 a line-based scan
 guessed the spans and refused the forms it could not read (#409, #410,
 #411); it is gone. A named test is matched by its name's last
 components (a namespace or private prefix before them is allowed), as
-Lean prints it (a name spelled with `«»` or `_root_` is refused); a
-declaration whose range lies inside another's (a `where` or `let rec`
-helper) is no candidate. The source at the name's recorded position
-must spell the name, which catches an ilean left from an older text.
+Lean prints it (a name spelled with `«»` or `_root_` is refused; names
+that need `«»` are not supported), against every declaration the
+module defines (the ilean's `references`, so a duplicate whose other
+declaration has no recorded range is still found); a declaration whose
+range lies inside another's (a `where` or `let rec` helper) is no
+candidate. Every record must fit the source, and the source at the
+test's recorded name position must be exactly the name (a leading
+`_root_.` aside), which also catches an ilean left from an older text.
 The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
 version stops the run, so a toolchain that changes the format fails
 loudly instead of being misread. A named test with no recorded range
 or more than one candidate, a test file that cannot be read or is not
 UTF-8, or an ilean that is missing, not JSON, of another module,
-without `decls`, with a malformed record (eight natural numbers, each
-range non-empty) or not matching the source is a setup error (exit 2)
-after the baseline build, before any mutant is built. A named-test
-file that does not exist makes the baseline build itself fail
-(`BASELINE FAIL`, exit 1).
+without `decls` or `references`, with a malformed record (eight natural
+numbers, each range non-empty, the name's inside the declaration's) or
+not matching the source is a setup error (exit 2) after the baseline
+build, before any mutant is built. A named-test file that does not
+exist makes the baseline build itself fail (`BASELINE FAIL`, exit 1),
+unless a mutation's hunks in that file already stopped the run before
+the build (exit 2).
 
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,

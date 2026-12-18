@@ -1,7 +1,8 @@
 """Unit tests of scripts/mutation_check.py's helpers (run by tests/run.sh):
 the named tests' ranges from the ilean (decl_range, test_ranges,
-classify; end to end through `lean -i` on fixtures that import nothing:
-`lean` must be on PATH, or those checks FAIL, but no build is needed), the private scratch
+classify; end to end through `lean -i` on fixtures that import at most
+Lean itself: the pinned `lean` must be on PATH, or those checks FAIL, but
+no project build is needed), the private scratch
 copies (copy_private, copy_file), sharding (shard_of), the scope of
 the mutations (trusted) and that every hunk applies (hunk_errors). Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
@@ -33,16 +34,21 @@ try:
     import subprocess  # noqa: E402
     ABSENT = object()
 
-    def tree(name, src, decls, version=6, module=None):
+    def tree(name, src, decls, version=6, module=None, defined=()):
         """A tree WORK/NAME with T/X.lean holding SRC and the ilean of T.X
-        (VERSION ABSENT: no version key; DECLS None: no `decls`)."""
+        (VERSION ABSENT: no version key; DECLS None: no `decls`), whose
+        `references` define DEFINED besides DECLS's names."""
         base = os.path.join(work, name)
         os.makedirs(os.path.join(base, "T"), exist_ok=True)
         with open(os.path.join(base, "T", "X.lean"), "w", encoding="utf-8", newline="") as f:
             f.write(src)
         il = mc.ilean_path(base, "T/X.lean")
         os.makedirs(os.path.dirname(il), exist_ok=True)
-        data = {"module": module or "T.X", "directImports": [], "references": {}}
+        refs = []
+        for n in list(decls or {}) + list(defined):
+            refs += [[0, module or "T.X", n], {"definition": [0, 0, 0, 1], "usages": []}]
+        refs += [[0, "Init.Core", "True"], {"definition": None, "usages": []}]
+        data = {"module": module or "T.X", "directImports": [], "references": refs}
         if version is not ABSENT:
             data["version"] = version
         if decls is not None:
@@ -72,6 +78,12 @@ try:
           rng(b, "N.uu") is None and rng(tree("r1b", src, {"ut": T0}), "t") is None)
     check("decl_range: a name spelled with «» or _root_ is refused, not missed",
           "spell it as Lean prints it" in str(rng(b, "«t»")) and "spell it as" in str(rng(b, "_root_.t")))
+    check("decl_range: a defined name with no recorded range is None (no recorded range)",
+          rng(tree("noref", src, {"N.u": U0}, defined=["t"])) is None)
+    b = tree("root", "theorem _root_.t : True := trivial\n", {"t": [0, 0, 0, 34, 0, 8, 0, 16]})
+    check("decl_range: a declaration spelled with `_root_.` in its source is found", rng(b) == ((1, 0), (1, 34)))
+    b = tree("univ", "theorem t.{u} : True := trivial\n", {"t": [0, 0, 0, 31, 0, 8, 0, 9]})
+    check("decl_range: a name followed by its universes is found", rng(b) == ((1, 0), (1, 31)))
     b = tree("r2", src, {"_private.T.X.0.t": T0})
     check("decl_range: a private name is found", rng(b) == ((1, 0), (1, 27)))
     b = tree("r3", "namespace A\ntheorem t : True := trivial\nend A\nnamespace B\ntheorem t : True := trivial\nend B\n",
@@ -101,8 +113,22 @@ try:
             ("another module's ilean", tree("mod", one, {"t": T0}, module="T.Y"), "not T.X"),
             ("an ilean without `decls`", tree("nod", one, None), "has no declaration ranges"),
             ("a four-field record", tree("f4", one, {"t": [0, 0, 0, 27]}), "is malformed"),
-            ("a record with a string and a negative field", tree("fs", one, {"t": [0, 0, 0, 27, "x", -1, 0, 9]}),
-             "is malformed"),
+            ("a record with a string field", tree("fs", one, {"t": [0, 0, 0, 27, "x", 8, 0, 9]}), "is malformed"),
+            ("a record with a negative field", tree("fn", one, {"t": [0, 0, 0, 27, 0, -1, 0, 9]}), "is malformed"),
+            ("a record with a Boolean field", tree("fb", one, {"t": [0, 0, 0, 27, 0, True, 0, 9]}), "is malformed"),
+            ("an empty name range", tree("fsel", one, {"t": [0, 0, 0, 27, 0, 8, 0, 8]}), "is malformed"),
+            ("a name range outside the declaration's", tree("fout", "theorem u : True := trivial\n" + one,
+             {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 0, 1, 0, 1, 8, 1, 9]}), "is malformed"),
+            ("an ilean version that is a float", tree("vf", one, {"t": T0}, version=6.0), "version 6.0, not 6"),
+            ("an ilean version that is a Boolean", tree("vb", one, {"t": T0}, version=True), "version True, not 6"),
+            ("another declaration's record past the source",
+             tree("fpast", one, {"t": T0, "u": [0, 70, 0, 99, 0, 72, 0, 73]}), "does not fit"),
+            ("a duplicate whose other declaration has no recorded range",
+             tree("dupref", one, {"t": T0}, defined=["N.t"]), "t is declared more than once (N.t, t)"),
+            ("a stale ilean whose name is a prefix of the source's",
+             tree("pre", "theorem t' : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a stale ilean whose name ends the source's",
+             tree("suf", "theorem xt : True := trivial\n", {"t": [0, 0, 0, 28, 0, 9, 0, 10]}), "a stale ilean"),
             ("an empty range", tree("fe", one, {"t": [0, 0, 0, 0, 0, 8, 0, 9]}), "is malformed"),
             ("a malformed record of another declaration", tree("fo", one, {"t": T0, "u": []}),
              "the record of u is malformed"),
@@ -130,14 +156,14 @@ try:
           and any("no recorded range for gone in T/X.lean" in x for x in bad)
           and any(x.startswith("T/Gone.lean: ") and "cannot be read" in x for x in bad))
     with open(mc.ilean_path(b, "T/Bin.lean"), "w", encoding="utf-8") as f:
-        json.dump({"version": 6, "module": "T.Bin", "decls": {"t": T0}}, f)
+        json.dump({"version": 6, "module": "T.Bin", "decls": {"t": T0}, "references": []}, f)
     with open(os.path.join(b, "T", "Bin.lean"), "wb") as f:
         f.write(b"\xff\n")
     _, bad = mc.test_ranges(b, [dict(id="x", file="F.lean", hunks=[], test=("T/Bin.lean", "t"))])
     check("test_ranges: a test file that is not UTF-8 (its ilean fine) is a setup error, not a traceback",
           len(bad) == 1 and "T/Bin.lean" in bad[0] and "cannot be read" in bad[0])
     with open(mc.ilean_path(b, "T/NoSrc.lean"), "w", encoding="utf-8") as f:
-        json.dump({"version": 6, "module": "T.NoSrc", "decls": {"t": T0}}, f)
+        json.dump({"version": 6, "module": "T.NoSrc", "decls": {"t": T0}, "references": []}, f)
     _, bad = mc.test_ranges(b, [dict(id="y", file="F.lean", hunks=[], test=("T/NoSrc.lean", "t"))])
     check("test_ranges: a test file missing beside its ilean is a setup error, not a traceback",
           len(bad) == 1 and "T/NoSrc.lean" in bad[0] and "cannot be read" in bad[0])
@@ -161,6 +187,8 @@ try:
     for label, hunks in [("before the range adding a line", [(":= true\ntheorem", ":= false\n\ntheorem")]),
                          ("before the range removing a line", [("true\ntheorem", "true theorem")]),
                          ("ending on the test's first line", [("\ntheorem", "\n theorem")]),
+                         ("changing the line break before the test's first line",
+                          [("true\n", "\n  missing ")]),
                          ("inside the range, after one on earlier lines lengthening them",
                           [("gate : Bool := true", "gate : Bool := true || true"), ("intro)", "intro )")]),
                          ("ending on the test's first line, keeping the line count",
@@ -1016,19 +1044,27 @@ try:
     calls = []
     saved = (mc.make_copy, mc.run, mc.check, mc.MUTATIONS)
 
-    builds = []
+    builds, stub = [], dict(rc=0, ilean=True)
+    stale = mc.ilean_path(dtree, "T/H.lean")  # an earlier build's, which the baseline must not read
+    os.makedirs(os.path.dirname(stale), exist_ok=True)
+    for ext in (".ilean", ".trace"):
+        with open(stale[:-len(".ilean")] + ext, "w", encoding="utf-8") as f:
+            f.write("{}")
 
     def fake_run(cmd, cwd):
         calls.append(cmd[:2])
         if cmd[:2] == ["lake", "build"]:
-            builds.append(cmd)
+            builds.append((cmd, os.path.exists(mc.ilean_path(cwd, "T/H.lean"))
+                           or os.path.exists(mc.ilean_path(cwd, "T/H.lean")[:-len(".ilean")] + ".trace")))
+            if stub["rc"] or not stub["ilean"]:
+                return stub["rc"], "stub"
             with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
                 f.write("def pinned := 1\n")
             il = mc.ilean_path(cwd, "T/H.lean")  # what building T.H writes
             os.makedirs(os.path.dirname(il), exist_ok=True)
             with open(il, "w", encoding="utf-8") as f:
-                json.dump({"version": 6, "module": "T.H", "decls": {"t": [0, 0, 0, 27, 0, 8, 0, 9],
-                                                                     "u": [1, 0, 1, 27, 1, 8, 1, 9]}}, f)
+                json.dump({"version": 6, "module": "T.H", "references": [],
+                           "decls": {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [1, 0, 1, 27, 1, 8, 1, 9]}}, f)
         return 0, ""
     try:
         mc.make_copy = lambda dest: shutil.copytree(dtree, dest, symlinks=True)
@@ -1040,15 +1076,24 @@ try:
         check("main: a stale repository hunk stops the run before the baseline build (status 2)",
               rc == 2 and ["lake", "build"] not in calls and ["mutant"] not in calls)
         calls.clear()
-        mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/Gone.lean", "t"),
-                             what="")]
-        try:
-            rc = mc.main(["g"])
-        except OSError:
-            rc = None
+        stub["ilean"] = False
+        mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
+        rc = mc.main(["g"])
         check("main: a named test whose ilean is missing after a baseline build that passes stops the run, "
               "before any mutant (status 2)",
               rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls)
+        stub.update(rc=1, ilean=True)
+        calls.clear()
+        ranges_called = []
+        saved_tr = mc.test_ranges
+        mc.test_ranges = lambda *a: ranges_called.append(1) or saved_tr(*a)
+        try:
+            rc = mc.main(["g"])
+        finally:
+            mc.test_ranges = saved_tr
+        check("main: a failed baseline build stops the run (status 1), before the ranges and any mutant",
+              rc == 1 and ranges_called == [] and ["mutant"] not in calls)
+        stub["rc"] = 0
         calls.clear()
         mc.MUTATIONS = [dict(id="n", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "gone"),
                              what="")]
@@ -1062,8 +1107,9 @@ try:
         mc.MUTATIONS = [dict(id="k1", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what=""),
                         dict(id="k2", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "u"), what="")]
         rc = mc.main(["k1", "k2"])
-        check("main: the baseline builds the test modules, and each mutant gets its own test's range",
-              rc == 0 and builds == [["lake", "build", "T.H"]]
+        check("main: the baseline builds the test modules, an earlier build's ilean and trace removed first, "
+              "and each mutant gets its own test's range",
+              rc == 0 and builds == [(["lake", "build", "T.H"], False)]
               and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27)))])
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:

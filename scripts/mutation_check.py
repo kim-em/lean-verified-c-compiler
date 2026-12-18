@@ -28,14 +28,17 @@ directory; a dangling or cyclic symlink is refused (exit 2).
 
 A test's range is Lean's own: the half-open range its module's .ilean
 records for the declaration (decl_range), read after the baseline
-build (a mutation may change the test's own file only after the test,
-after_range), and an error in the test's file counts for the test if it starts
-inside that range, by line and column; an error in another file never
-does. A named test with no recorded range or more than one candidate,
-whose file cannot be read, or whose ilean is missing, malformed, stale
-or of another version than ILEAN_VERSION is a setup error (exit 2)
-after the baseline build, before any mutant is built; a named-test
-file that does not exist fails the baseline build (exit 1).
+build, which rebuilds the named tests' modules from their current text
+(drop_test_metadata); a mutation may change the test's own file only
+after the test, or on earlier lines keeping their count (after_range).
+An error in the test's file counts for the test if it starts inside
+that range, by line and column; an error in another file never does.
+A named test with no recorded range or more than one candidate, whose
+file cannot be read, or whose ilean is missing, malformed, stale or of
+another version than ILEAN_VERSION is a setup error (exit 2) after the
+baseline build, before any mutant is built. A named-test file that does
+not exist fails the baseline build (exit 1), unless a mutation's hunks
+in that file already stopped the run before it (exit 2).
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -6157,11 +6160,13 @@ def make_copy(dest):
 # .ilean (under .lake/build/lib/lean/), whose "decls" map gives each
 # declaration's range as the elaborator recorded it (doc comment,
 # attributes, modifiers and any `deriving` clause included), in 0-based
-# lines and UTF-16 columns. The baseline build writes them for the
-# unmutated copy; a mutation may change its test's own file only after
-# the test (after_range), so the ranges hold for every mutant's build. The format is pinned
-# (ILEAN_VERSION): an ilean of another version is a setup error, so a
-# toolchain bump fails loudly rather than being misread.
+# lines and UTF-16 columns. The baseline build rewrites them for the
+# named tests' modules (drop_test_metadata); a mutation may change its
+# test's own file only after the test, or on earlier lines keeping their
+# count (after_range), so the ranges hold for every mutant's build. The
+# format is pinned (ILEAN_VERSION): an ilean of another version is a
+# setup error, so a toolchain bump fails loudly rather than being
+# misread.
 ILEAN_VERSION = 6
 
 
@@ -6189,10 +6194,15 @@ def code_point_column(text, units):
 
 def _ilean_record(r):
     """An ilean v6 `decls` record: eight natural numbers, the declaration's
-    range then its name's (selection) range, each start before its end."""
+    range then its name's (selection) range, each non-empty, the name
+    inside the declaration."""
     return (isinstance(r, list) and len(r) == 8
             and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in r)
-            and (r[0], r[1]) < (r[2], r[3]) and (r[4], r[5]) < (r[6], r[7]))
+            and (r[0], r[1]) < (r[2], r[3]) and (r[4], r[5]) < (r[6], r[7])
+            and (r[0], r[1]) <= (r[4], r[5]) and (r[6], r[7]) <= (r[2], r[3]))
+
+
+IDENT_CHAR = re.compile(r"[\w'!?.₀-₉ₐ-ₜᵢ-ᵪⱼ«»]")
 
 
 def decl_range(base, tfile, name):
@@ -6201,17 +6211,19 @@ def decl_range(base, tfile, name):
     test file TFILE of the built tree BASE, from its module's ilean:
     1-based lines and 0-based code-point columns, as Lean's messages give
     them. NAME is matched by its last name components (any namespace or
-    private prefix before them); a declaration nested in another's range
-    (a `where` or `let rec` helper) is no candidate. None if the ilean
-    records no range for such a name (Lean records most declarations,
-    not all: a literal-only `def` may have none). SpanError if NAME is
-    spelled with `«»` or `_root_` (spell it as Lean prints it), if the
+    private prefix before them) against every declaration the module
+    defines (`references`); one nested in another's range (a `where` or
+    `let rec` helper) is no candidate. None if the only candidate has no
+    recorded range (Lean records most declarations, not all: a
+    literal-only `def` may have none). SpanError if NAME is spelled with
+    `«»` or `_root_` (names that need `«»` are not supported), if the
     ilean is missing, unreadable, of another version or module, has no
-    `decls` or a malformed record, if the name has more than one
-    candidate, or if the source at the recorded name position does not
-    spell the name (a stale ilean)."""
+    `decls` or `references`, or a record that is malformed or does not
+    fit the source, if the name has more than one candidate, or if the
+    source at the recorded name position is not the name (a stale ilean)."""
     if "«" in name or name.startswith("_root_."):
-        raise SpanError(f"the test name {name} is spelled with `«»` or `_root_`: spell it as Lean prints it")
+        raise SpanError(f"the test name {name} is spelled with `«»` or `_root_`: spell it as Lean prints it "
+                        f"(names that need `«»` are not supported)")
     path = ilean_path(base, tfile)
     rel = os.path.relpath(path, base)
     try:
@@ -6219,50 +6231,79 @@ def decl_range(base, tfile, name):
             data = json.load(f)
     except (OSError, ValueError) as e:  # ValueError: not UTF-8 or not JSON
         raise SpanError(f"{rel} cannot be read ({getattr(e, 'strerror', None) or e})")
-    if not isinstance(data, dict) or data.get("version") != ILEAN_VERSION:
-        v = data.get("version", "absent") if isinstance(data, dict) else "absent"
+    v = data.get("version", "absent") if isinstance(data, dict) else "absent"
+    if type(v) is not int or v != ILEAN_VERSION:
         raise SpanError(f"{rel} has ilean version {v!r}, not {ILEAN_VERSION}: the toolchain's format changed, "
                         f"so decl_range must be checked against it (ILEAN_VERSION)")
     mod = module_of(tfile)
     if data.get("module") != mod:
         raise SpanError(f"{rel} is the ilean of module {data.get('module')!r}, not {mod}")
-    decls = data.get("decls")
-    if not isinstance(decls, dict):
-        raise SpanError(f"{rel} has no declaration ranges (`decls`)")
+    decls, refs = data.get("decls"), data.get("references")
+    if not isinstance(decls, dict) or not isinstance(refs, list) or len(refs) % 2:
+        raise SpanError(f"{rel} has no declaration ranges (`decls`) or no `references`")
+    with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
+        lines = f.read().replace("\r\n", "\n").split("\n")  # Lean's lines: a lone CR is no break
+    pos = {}
     for full, r in decls.items():
         if not _ilean_record(r):
             raise SpanError(f"{rel}: the record of {full} is malformed ({r!r})")
+        if max(r[2], r[6]) >= len(lines):
+            raise SpanError(f"{rel}: the range of {full} ends past the end of {tfile} (a stale ilean?)")
+        try:
+            pos[full] = [(r[i] + 1, code_point_column(lines[r[i]], r[i + 1])) for i in (0, 2, 4, 6)]
+        except SpanError as e:
+            raise SpanError(f"{rel}: the record of {full} does not fit {tfile}: {e} (a stale ilean?)")
+    # Every declaration the module defines, with a recorded range or not.
+    defined = set(decls)
+    for key, val in zip(refs[0::2], refs[1::2]):
+        if (isinstance(key, list) and len(key) == 3 and key[0] == 0 and key[1] == mod
+                and isinstance(val, dict) and val.get("definition") is not None):
+            defined.add(key[2])
 
-    def inside(r, q):  # r's range within q's, not q itself
-        return r is not q and (q[0], q[1]) <= (r[0], r[1]) and (r[2], r[3]) <= (q[2], q[3])
+    def nested(full):  # its range inside another declaration's
+        p = pos.get(full)
+        return p is not None and any(q is not p and q[0] <= p[0] and p[1] <= q[1] for q in pos.values())
     # A private name is `_private.<module>.<n>.<name as declared>`, so it
     # also ends in `.<name>`.
-    hits = [(full, r) for full, r in decls.items() if (full == name or full.endswith("." + name))
-            and not any(inside(r, q) for q in decls.values())]
-    if not hits:
-        return None
+    hits = sorted(f for f in defined if isinstance(f, str) and (f == name or f.endswith("." + name))
+                  and not nested(f))
     if len(hits) > 1:
-        raise SpanError(f"{name} is declared more than once ({', '.join(sorted(h for h, _ in hits))})")
-    full, r = hits[0]
-    with open(os.path.join(base, tfile), encoding="utf-8", newline="") as f:
-        lines = f.read().replace("\r\n", "\n").split("\n")  # Lean's lines: a lone CR is no break
-    if max(r[2], r[6]) >= len(lines):
-        raise SpanError(f"{rel}: the range of {full} ends past the end of {tfile} (a stale ilean?)")
-    pos = [(r[i] + 1, code_point_column(lines[r[i]], r[i + 1])) for i in (0, 2, 4, 6)]
-    if pos[2][0] != pos[3][0]:
-        raise SpanError(f"{rel}: the name of {full} spans lines (a stale ilean?)")
-    spelled = lines[r[4]][pos[2][1]:pos[3][1]].replace("«", "").replace("»", "")
-    plain = full.replace("«", "").replace("»", "")
-    if not spelled or not (plain == spelled or plain.endswith("." + spelled)):
+        raise SpanError(f"{name} is declared more than once ({', '.join(hits)})")
+    if not hits or hits[0] not in pos:
+        return None
+    full = hits[0]
+    start, end, sel, sel_end = pos[full]
+    line = lines[sel[0] - 1]
+    spelled = line[sel[1]:sel_end[1]]
+    plain, word = full.replace("«", "").replace("»", ""), spelled.replace("«", "").replace("»", "")
+    if word.startswith("_root_."):
+        word = word[len("_root_."):]
+    if (sel[0] != sel_end[0] or not word or not (plain == word or plain.endswith("." + word))
+            or (IDENT_CHAR.match(line, sel_end[1]) and not line.startswith(".{", sel_end[1]))  # .{u}: universes
+            or (sel[1] > 0 and IDENT_CHAR.match(line, sel[1] - 1))):
         raise SpanError(f"{rel}: {tfile} has {spelled!r}, not {full}'s name, where the ilean records it "
                         f"(a stale ilean?)")
-    return pos[0], pos[1]
+    return start, end
+
+
+def drop_test_metadata(base, muts):
+    """Remove, in the private baseline copy BASE, the ilean and trace of
+    every named test's module, so that the baseline build rebuilds them
+    and their ranges are the current text's, never an earlier build's."""
+    for tfile in sorted({m["test"][0] for m in muts}):
+        stem = ilean_path(base, tfile)[:-len(".ilean")]
+        for ext in (".ilean", ".ilean.hash", ".trace"):
+            try:
+                os.remove(stem + ext)
+            except FileNotFoundError:
+                pass
 
 
 def after_range(base, m, rng):
     """Whether every hunk of M, a mutation of its named test's own file,
     lies after the test's range RNG, or wholly on lines before the
-    test's first line and keeping its line count (in turn, as `apply`
+    test's first line, not touching the line break that ends them, and
+    keeping its line count (in turn, as `apply`
     applies them), so that the baseline's range is also the mutant's. A
     file holding a CR (whose line breaks the hunks would not count as
     Lean does) is refused."""
@@ -6271,10 +6312,13 @@ def after_range(base, m, rng):
     if "\r" in s:
         return False
     for old, new in m["hunks"]:
-        end = sum(len(x) + 1 for x in s.split("\n")[:rng[1][0] - 1]) + rng[1][1]
+        split = s.split("\n")
+        first = sum(len(x) + 1 for x in split[:rng[0][0] - 1])  # where the test's first line starts
+        end = sum(len(x) + 1 for x in split[:rng[1][0] - 1]) + rng[1][1]
         i = s.find(old)
-        last = s.count("\n", 0, max(i, i + len(old) - 1)) + 1  # the line of the hunk's last character
-        if i < 0 or not (i >= end or (old.count("\n") == new.count("\n") and last < rng[0][0])):
+        # After the range, or before the line break ending the line before
+        # the test's first line, keeping the line count.
+        if i < 0 or not (i >= end or (old.count("\n") == new.count("\n") and i + len(old) < first)):
             return False
         s = s[:i] + new + s[i + len(old):]
     return True
@@ -6284,7 +6328,8 @@ def test_ranges(base, muts):
     """The named tests' ranges in the built unmutated copy BASE, by
     (file, name), and the setup errors: a test missing, declared twice,
     or whose file or ilean cannot be used, and a mutation of a test's
-    own file not wholly after the test's range (after_range)."""
+    own file other than after the test's range or on earlier lines
+    keeping their count (after_range)."""
     ranges, bad = {}, []
     for tfile, tdecl in sorted({m["test"] for m in muts}):
         try:
@@ -7277,6 +7322,7 @@ def main(argv):
             for b in bad:
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
+        drop_test_metadata(base, muts)
         rc, out = run(["lake", "build"] + [module_of(f) for f in sorted({m["test"][0] for m in muts})], base)
         if rc != 0:
             print(out[-4000:])
