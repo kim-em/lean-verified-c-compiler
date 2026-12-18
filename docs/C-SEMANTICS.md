@@ -2897,10 +2897,9 @@ macros is refused when compiling (`Driver.Frontend.profileMacroNames`),
 not by `lean-cc -E`, `-M` or `-MM`, where `-D__GCC_IEC_559=2` restores
 the macro where the host's preprocessing reads the body of glibc's
 `stdc-predef.h` (its implicit include is skipped under `-nostdinc`, and
-in freestanding mode, as the host's preprocessing selects it: with
-`-ffreestanding`, direct or forwarded (`-Wp,-ffreestanding`), not
-followed by a direct `-fhosted`; a forwarded `-Wp,-fhosted` does not
-restore hosted mode).
+in freestanding mode, as GCC 11.5 selects it: a direct `-ffreestanding`
+or `-fhosted` decides over a forwarded one (`-Wp,`), wherever each
+appears, and among options of one kind the last decides).
 
 ## Complex types (`Complex.lean`, milestone 4)
 

@@ -449,7 +449,8 @@ def normPath (p : String) : String :=
 /-- A staged link's output as an entry of `Step.copy`'s `keep`: marked by
 a leading NUL (no file name has one), so that only a regular file is
 protected (`isKeptFile`; ack 129): an output that is a symbolic link
-(`app -> app.d`, `app -> old-app`) keeps nothing, and the dependency file
+(`app -> app.d`, `app -> old-app`) adds no protection of its own (a
+saved object it names is still kept by its own entry), and the dependency file
 is written as GCC's preprocessor writes it. -/
 def stagedKeep (p : String) : String := "\x00" ++ p
 

@@ -1495,8 +1495,8 @@ done
 #   object), or the check after ld (-nostdlib, no checked main). A
 #   dangling link to app, not yet made, is not written through either.
 (cd "$tmpl" && "$cc" -c du2.c -o du2r.o) || fail "-c du2.c: the recorded fixture is not compiled"
-for args in "du.c|undefined reference" "main.S du2.c|undefined reference" "-Wp,-M main.S du2r.o|undefined reference" \
-    "-Xpreprocessor -MM main.S du2r.o|undefined reference" "-Wp,-M -MF app.d main.S du2r.o|undefined reference" \
+for args in "du.c|undefined reference" "main.S du2.c|undefined reference" "-Wp,-M main.S du2r.o|undefined reference to .main'" \
+    "-Xpreprocessor -MM main.S du2r.o|undefined reference to .main'" "-Wp,-M -MF app.d main.S du2r.o|undefined reference to .main'" \
     "-nostdlib solo.S du2.c|must define 'int main(void)'"; do
   src=${args%%|*}; want=${args#*|}
   rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s app "$work/app.d"; cp "$work/app" "$out/du.seed"
@@ -1512,7 +1512,7 @@ done
 #   rule is published (before the link, which fails: the forwarded -M
 #   makes the preprocessed text the rule, so main.S's main is never
 #   assembled).
-for fw in "-Wp,-M -MF sep.d" "-Xpreprocessor -M -MD -MF sep.d" "-MD -Wp,-M"; do
+for fw in "-Wp,-M -MF sep.d" "-Xpreprocessor -M -MD -MF sep.d" "-Xpreprocessor -MM -MD -MF sep.d" "-MD -Wp,-M"; do
   case $fw in *sep.d) df=sep.d ;; *) df=app.d ;; esac
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
@@ -1552,6 +1552,10 @@ done
 #   replaced by the preprocessor's rule (the documented departure).
 for wa in "-Wa,--MD=app.d" "-Wa,-al=app.d"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2r.o) || fail "-c du2.c: the recorded fixture"
+  # The control: the assembler output reaches a file of its own.
+  (cd "$work" && "$cc" -MD "${wa%app.d}asm.out" solo.S du2r.o -o app 2>"$out/du.err") && [ -s "$work/asm.out" ] \
+    || fail "-MD ${wa%app.d}asm.out solo.S du2r.o -o app: no assembler output (the control)"
+  rm -f "$work/app" "$work/app.d"
   if (cd "$work" && "$cc" -MD "$wa" solo.S du2r.o -o app 2>"$out/du.err") && has '^app: solo\.S' < "$work/app.d"; then
     pass "-MD $wa solo.S du2r.o -o app: app.d holds the preprocessor's rule (a departure)"
   else fail "-MD $wa solo.S du2r.o -o app: app.d $(head -1 "$work/app.d" 2>&1); $(head -1 "$out/du.err")"; fi
@@ -1564,6 +1568,9 @@ if [ -n "$nl" ]; then
   rm -rf "$work"; cp -a "$tmpl" "$work"
   if (cd "$work" && LC_ALL=$nl "$cc" -MD du2.c solo.S -o app 2>"$out/du.err") && has '^app: ' < "$work/app.d"; then pass "LC_ALL=$nl -MD du2.c solo.S -o app: linked, app.d written"
   else fail "LC_ALL=$nl -MD du2.c solo.S -o app: $(head -1 "$out/du.err")"; fi
+  rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'app: old.c\n' > "$work/app.d"
+  if (cd "$work" && LC_ALL=$nl "$cc" -MD du2.c solo.S -o app 2>"$out/du.err") && has '^app: [^ ]*du2' < "$work/app.d"; then pass "LC_ALL=$nl -MD du2.c solo.S -o app, an earlier app.d: linked, app.d replaced"
+  else fail "LC_ALL=$nl -MD du2.c solo.S -o app, an earlier app.d: $(head -1 "$out/du.err")"; fi
 fi
 #   A relative link target is read from the link's directory:
 #   build/app.d -> app, -o build/app.
