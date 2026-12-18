@@ -535,17 +535,26 @@ code or data refers to it; issue #245). A link outside the check's
 scope (a hosted `-static`, or an effective `-z lazy`: the unchecked-link note) has no visibility
 check either, and its symbols' final binding or visibility can differ
 from GCC's (#569). A checked link of hidden code
-needs every hidden definition `GLOBAL HIDDEN` in `.symtab`; the check
-refuses a localised one for now, by name (docs/design/LINKING.md,
-*Symbol visibility*). GNU ld 2.41 keeps one global, in the links
+needs every hidden definition `GLOBAL HIDDEN` in `.symtab`, or, in a
+dynamically linked executable (a PIE or not), a local symbol of its name
+the ELF reader keeps as a candidate (`Elf.File.localCandidate`: a
+function or object of nonzero size in an allocated, non-thread-local
+section its ordinary index names, whose name no other local symbol,
+section and file symbols aside, no non-local symbol and no dynamic
+symbol has), which the check compares at the definition's address (a localised definition;
+docs/design/LINKING.md, *Symbol visibility*). It refuses a localised one
+in a static executable, beside another symbol of its name, or in a
+shared object, for now, by name, and in an executable a name our units
+define with the default visibility that the image defines by a local
+symbol the reader kept as a candidate (`defaultLocalized`). GNU ld 2.41 keeps one global, in the links
 measured, in a static non-PIE executable, and in a dynamically linked
 one when no `--export-dynamic`, no export selection and no
 localisation rule naming it (`--export-dynamic-symbol`,
 `--dynamic-list`, a version script's `local:`) applies and, in a PIE,
 no `R_X86_64_PLT32` relocation (a call's or a tail call's branch)
 refers to it; otherwise it makes it `LOCAL DEFAULT`. lld makes every
-one `LOCAL HIDDEN`. Accepting localised hidden
-definitions is #245's second part (coordinator ruling on PR #469). It emits no debug
+one `LOCAL HIDDEN`; Lake's link of a Lean executable is lld's, so its
+hidden definitions are localised ones. It emits no debug
 information, no `.ident` and no path; and it gives no library
 function its library semantics. It always emits CFI (every function
 whose frame is below `2 ^ 31` bytes and whose code has `len` directives with `15 * len < 2 ^ 31`,
@@ -1194,11 +1203,10 @@ Lake's link of a Lean executable is checked the same way, with
 `moreLinkArgs := #["-Wl,-z,now"]` (Lake's default link is lazy, which
 the check refuses): `tests/run.sh`'s `lake` area builds a Lean
 executable whose `extern_lib` is lean-cc's and checks it with
-`--check-image`. Compiled with Lake's exact set, `-fPIC` and
-`-fvisibility=hidden` together, its hidden functions have local aliases
-in a PIE, which the check refuses (`ImageCheck.hiddenAliased`, #245):
-the area checks that refusal, and the passing check without
-`-fvisibility=hidden`. The Lean runtime it links has objects in
+`--check-image`, compiled with Lake's exact set, `-fPIC` and
+`-fvisibility=hidden` together: lld makes its hidden definitions local
+(`LOCAL HIDDEN`), which the check reads as localised definitions and
+compares at their addresses (*Code-generation settings*, #245). The Lean runtime it links has objects in
 `PT_GNU_RELRO` (lld puts `.data.rel.ro` there: C++ typeinfo and
 vtables), which our units do not mention; the check
 (`ImageCheck.dynamicProblemsWith`) refuses a nonempty, page-rounded
@@ -1733,7 +1741,9 @@ messages, `--print-gc-sections`, come before it).
 A discard is established only with a witness that the image's local
 symbols were not stripped: a unit's local anchor retained in the image
 (every C unit's `.text` anchor is local; a unit the link kept part of
-counts, though it is refused). It shows the link did not strip every
+counts, though it is refused; a local symbol of one of the unit's own
+definitions does not, since `-x` keeps the hidden definitions the
+linker made local, `ImageCheck.localWitness`). It shows the link did not strip every
 local anchor (`-x`); a link that strips some local symbols and not
 others (`-X` drops only temporary ones, which no anchor is) is not
 told apart from one that strips none. Without one (`ld
@@ -2129,10 +2139,9 @@ so no artifact for the new key exists; the test's lakefile
   naming `lean-cc` itself, as above, traces `lean-cc`'s); and that
   `--check-image` refuses Lake's default (lazy) link of the executable,
   and passes it linked with `moreLinkArgs := #["-Wl,-z,now"]`, with
-  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244), for
-  the set without `-fvisibility=hidden`; with the exact set the eager
-  link is a PIE whose hidden functions have local aliases, which the
-  check refuses (`ImageCheck.hiddenAliased`, #245). Skipped
+  runtime objects in `PT_GNU_RELRO`, which then runs (issue #244),
+  with the exact set, its hidden definitions `LOCAL HIDDEN` (lld
+  localises them; the check reads them as localised definitions, #245). Skipped
   without `elan`; the pinned toolchain is fetched when missing.
 - `tests/build-systems/run.sh`, run by `tests/run.sh`: real builds with
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
