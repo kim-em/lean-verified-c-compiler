@@ -37,7 +37,7 @@ relaxedAutoImplicit = false
 name = "VerifiedCCSpec"
 
 # Proof tools for C units, not trusted: the symbolic executor `c_exec`
-# and function specifications (PLAN.md, milestone 14; #241). It imports
+# and function specifications (milestone 14, #241). It imports
 # the specification only, and nothing trusted imports it
 # (`scripts/logic-imports.sh`).
 [[lean_lib]]

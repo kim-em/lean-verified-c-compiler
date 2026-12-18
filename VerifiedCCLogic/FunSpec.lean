@@ -12,8 +12,9 @@ A specification of a function body says what every execution of the
 body does, from any activation of it in any link, as long as the
 body's *resolved bindings* are those the specification names: the
 target, the composite table of the body's unit, and, for each global
-name the body uses, the block it denotes in that unit and the type of
-its declaration there (`bindingsOf`).
+name the body uses, the block it denotes in that unit and, for an
+object, the type of its declaration there (`bindingsOf`; a function's
+entry has no type, `none`).
 
 Reuse across units therefore needs both the body and its resolved
 bindings to be equal. Equal bodies are not enough: two units each with
@@ -40,11 +41,12 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 structure Bindings where
   target : Target
   comps : Array Composite
-  /-- For each listed global name: its block in the unit and its
-  declaration's type there. -/
+  /-- For each listed global name: its block in the unit and, for an
+  object, its declaration's type there (`none` for a function). -/
   globals : List (String × Option BlockId × Option QualType)
 
-/-- The declared type of the global `x` in unit `u` of `L`. -/
+/-- The declared type of the global object `x` in unit `u` of `L`
+(`none` for a function or an unknown name). -/
 def globalType (L : Linked) (u : Nat) (x : String) : Option QualType :=
   match L.units[u]? with
   | some P => (P.globals.toList.find? (·.symbol == x)).map (·.type)

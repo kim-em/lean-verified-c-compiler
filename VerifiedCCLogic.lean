@@ -25,7 +25,8 @@ only.
 * `exec_pure`, `exec_assign`: pure integer expressions and assignments
   to integer variables, evaluated once and for all against `C.Step`.
 * `exec_incDec`: prefix and postfix `++` and `--` on an integer
-  variable, signed overflow undefined (the rule's side condition).
+  variable other than a `_Bool`, signed overflow undefined (the rule's
+  side condition).
 * `Rules`: the statement rules `c_exec` applies.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.

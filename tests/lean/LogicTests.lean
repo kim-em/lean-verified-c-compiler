@@ -30,7 +30,8 @@ def incS : Expr := .mk (.assign (var "s" 53) addS) tInt .rvalue (pos 55)
 def decN : Expr := .mk (.assign (var "n" 64) subN) tInt .rvalue (pos 66)
 def loopBody : Stmt := .block #[] #[.expr incS, .expr decN]
 
-/-- The body of `twice`, as the frontend gives it (`frontend_shape`). -/
+/-- The body of `twice`, as the frontend gives it (the `#guard` on
+`frontendBody?` below). -/
 def body : Stmt :=
   .block #["s"] #[.init "s" #[.store #[] (lit 0 28)], .label "loop" (.while cond loopBody), .ret (some (rd "s" 84))]
 
@@ -288,7 +289,7 @@ theorem twice_nonvacuous {E : EnvSpec} {log : List Event} {k : Cont} :
 /-! ### A function specification -/
 
 /-- `twice` as a specification: on x86-64, for units with no composite
-types, it returns twice its argument. -/
+types, it returns twice its argument `N` when `0 ≤ N` and `2 * N < 2 ^ 31`. -/
 def twiceSpec : FunSpec where
   body := twiceBody
   names := []
@@ -377,7 +378,8 @@ theorem digit_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_6
     hu n h0 (by omega), hu 10 (by decide) (by decide)]
   exact hs _ (Int.emod_nonneg _ (by decide)) (Int.emod_lt_of_pos _ (by decide))
 
-/-- `return (int)((unsigned long)n % 10);` returns `n % 10`. -/
+/-- `return (int)((unsigned long)n % 10);` returns `n % 10` for
+`0 ≤ n < 2 ^ 31`. -/
 theorem digit_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
     (hT : L.target = Target.x86_64_linux) {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : 0 ≤ n)
     (h1 : n < 2 ^ 31) :
@@ -646,5 +648,69 @@ theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target =
     refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
     · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
     · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+
+/-! ### `c_exec` at its edges -/
+
+section Edges
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+
+/-- `while (0) ;` is run to its exit: the branch where `0 ≠ 0` is closed,
+not followed round the loop. -/
+example : Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.while (lit 0 1) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+/-- `while (1) ;` with no invariant: `c_exec` stops at the loop's test the
+second time it meets it, rather than unrolling the loop forever. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.while (lit 1 1) .null) k a stk m)) :
+    Exec L E log Q (.stmt (.while (lit 1 1) .null) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A postcondition that looks like a pass's but is not: `c_exec` does
+not take its second disjunct for the loop's return edge. -/
+example : Exec L E log (fun st => st = .stmt .null k a stk m ∨
+      ∃ m', st = .stmt (.while (lit 0 1) .null) k a stk m' ∧ False ∧ True)
+    (.stmt (.label "l" (.while (lit 0 1) .null)) k a stk m) := by
+  c_exec
+  exact .done (.inl rfl)
+
+/-- `int x;` is run by `exec_initNone`: the memory after it is any
+`ResetOf` the one before. -/
+example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
+    (hcomp : holdsComp lv.type.ty = false) :
+    Exec L E log (fun st => ∃ m', ResetOf m b m' ∧ st = .stmt .null k a stk m') (.stmt (.init "x" #[]) k a stk m) := by
+  c_exec
+  exact .done ⟨_, ‹_›, rfl⟩
+
+/-- `return n--;` is outside `pureVal`: `c_exec` leaves the goal as it is
+rather than applying `exec_ret_auto` with an unprovable side condition. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some stepC)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some stepC)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A `for` step that is not a constructor: no rule, and the goal left. -/
+example {Q : State → Prop} {st : Option Expr}
+    (h : Exec L E log Q (.stmt .null (.loopFor none st .null .none k) a stk m)) :
+    Exec L E log Q (.stmt .null (.loopFor none st .null .none k) a stk m) := by
+  c_exec
+  exact h
+
+def tShort : QualType := .mk (.int .short) {} none
+
+/-- The integer promotion of a `short` (C17 6.3.1.1p2) is in `pureVal`. -/
+example (hT : L.target = Target.x86_64_linux) :
+    pureVal ⟨L, a⟩ m (.mk (.conv .intPromotion (.mk (.intConst 5) tShort .rvalue (pos 1)) false false) tInt .rvalue
+      (pos 1)) = some 5 := by
+  have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
+  have h5 : convInt L.target .int 5 = 5 := by
+    rw [hT]; exact convInt_signed (by decide) (by decide) (by decide) (by rw [wi]; omega) (by rw [wi]; omega)
+  have ht : intTy tShort = true := rfl
+  have hi : tInt.ty = .int .int := rfl
+  simp [pureVal, intConvKind, Ast.Expr.ty, ht, hi, h5]
+
+end Edges
 
 end VerifiedCC.LogicTests

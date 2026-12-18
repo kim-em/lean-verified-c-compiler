@@ -14,8 +14,10 @@ after finitely many steps, and on the way never reaches undefined
 behaviour (`State.wrong`, which has no step) nor a state with no step.
 It is the judgment `c_exec` proves (`VerifiedCCLogic/Tactic.lean`).
 
-Internal steps make no event, so the trace stays `log` on the way; the
-contracts, which see the trace, are not consulted by them.
+The steps on the way make no event, so the trace stays `log`. They may
+still depend on `E` and `log` in general (an `asm` statement's
+precondition, the readiness of a call); the rules of this library are
+for internal integer steps, whose premises consult neither.
 
 The consequences for the open semantics `openLTS` are below:
 `Exec.star` (every execution reaches `Q` first, or is still on its way

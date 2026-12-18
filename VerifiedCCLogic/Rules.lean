@@ -135,11 +135,18 @@ theorem exec_ret {e : Ast.Expr} {k a stk m} {x : Int} (hv : pureVal ⟨L, a⟩ m
 
 /-! ### Loops -/
 
+/-- A return to the loop head `.stmt s k a stk`, in a memory that keeps
+the invariant `inv` and has decreased the variant `μ` from `m`'s: the
+back edge of a pass (`exec_loopStmt`). -/
+abbrev LoopBack (s : Stmt) (k : Cont) (a : Act) (stk : List Frame) (inv : Mem → Prop) (μ : Mem → Nat) (m : Mem)
+    (st : State) : Prop :=
+  ∃ m', st = .stmt s k a stk m' ∧ inv m' ∧ μ m' < μ m
+
 /-- **A loop cut at its test**: an invariant `inv` of the memory that
 each pass through the body, from the test back to it, preserves while
 it decreases the variant `μ`, unless it reaches `Q`. -/
 theorem exec_loop {c : Ast.Expr} {body k a stk} (inv : Mem → Prop) (μ : Mem → Nat)
-    (h : ∀ m, inv m → Exec L E log (fun st => Q st ∨ ∃ m', st = .stmt (.while c body) k a stk m' ∧ inv m' ∧ μ m' < μ m)
+    (h : ∀ m, inv m → Exec L E log (fun st => Q st ∨ LoopBack (.while c body) k a stk inv μ m st)
       (.stmt (.while c body) k a stk m)) :
     ∀ m, inv m → Exec L E log Q (.stmt (.while c body) k a stk m) := by
   intro m hm
@@ -153,9 +160,11 @@ theorem exec_loop {c : Ast.Expr} {body k a stk} (inv : Mem → Prop) (μ : Mem �
 
 /-- **A loop cut at a statement** (`exec_loop` at a `while`,
 `exec_loopFor` at a `for`): an invariant of the memory, preserved by each
-pass back to the statement while the variant `μ` decreases. -/
+pass back to the statement while the variant `μ` decreases. The pass
+returns with the activation `a` it started from, so a body that declares
+locals (bound in the activation by `AllocLocals`) is not covered. -/
 theorem exec_loopStmt {s : Stmt} {k a stk} (inv : Mem → Prop) (μ : Mem → Nat)
-    (h : ∀ m, inv m → Exec L E log (fun st => Q st ∨ ∃ m', st = .stmt s k a stk m' ∧ inv m' ∧ μ m' < μ m)
+    (h : ∀ m, inv m → Exec L E log (fun st => Q st ∨ LoopBack s k a stk inv μ m st)
       (.stmt s k a stk m)) :
     ∀ m, inv m → Exec L E log Q (.stmt s k a stk m) := by
   intro m hm
@@ -258,7 +267,7 @@ theorem exec_nullFor {c : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk 
 /-- **A `for` loop cut at its test**, as `exec_loop` cuts a `while`. -/
 theorem exec_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk}
     (inv : Mem → Prop) (μ : Mem → Nat)
-    (h : ∀ m, inv m → Exec L E log (fun s => Q s ∨ ∃ m', s = .stmt (.for c st body i) k a stk m' ∧ inv m' ∧ μ m' < μ m)
+    (h : ∀ m, inv m → Exec L E log (fun s => Q s ∨ LoopBack (.for c st body i) k a stk inv μ m s)
       (.stmt (.for c st body i) k a stk m)) :
     ∀ m, inv m → Exec L E log Q (.stmt (.for c st body i) k a stk m) :=
   exec_loopStmt inv μ h

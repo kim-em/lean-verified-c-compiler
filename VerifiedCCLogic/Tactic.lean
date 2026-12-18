@@ -24,13 +24,25 @@ it does not prove are left as goals, after the main one.
   entry, `I m`.
 * `c_exec using loop "for" (inv := I) (variant := μ)` cuts the first
   `for` loop met (`exec_loopFor`) the same way.
-* In a pass (a goal whose postcondition has the loop's return edge),
-  reaching the loop's test again closes the goal by that edge, leaving
-  `I m'` and the variant's decrease.
-* `c_exec (names := [h₁, h₂])` names the hypotheses of the branches of
-  conditions, in the order they are met: the branch where the
-  condition is nonzero gets `h₁ : valOf … ≠ 0`, the other `h₁ : valOf … = 0`,
-  then `h₂` for the next condition.
+* In a pass (a goal whose postcondition is `Q ∨ LoopBack …` for this
+  loop head, as `exec_loopStmt` leaves it), reaching the loop's test
+  again closes the goal by that edge, leaving `I m'` and the variant's
+  decrease. The head must be reached with the activation it was cut
+  at: a loop whose body declares locals (which `AllocLocals` binds in
+  the activation) is not covered yet.
+* A loop with no invariant is run through: its test is split, and the
+  second time its test is met on a path, `c_exec` stops there and
+  leaves the goal. A branch whose condition is decided the other way
+  (`while (0)`) is closed.
+* `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
+  branch, in the order the branches are run, depth first: for one
+  condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
+  and the other `h₂ : valOf … = 0`; with a condition inside the first
+  branch, that branch's sub-branches take `h₂` and `h₃`, and the second
+  branch of the outer condition `h₄`. A branch closed as decided uses
+  its name too. Unnamed ones are `hc`.
+* An expression outside the rules (`return n--;`, a call) stops
+  `c_exec` there, with the goal left as it is.
 * `c_exec (disch := tac)` discharges side conditions with `tac`.
 -/
 
@@ -101,99 +113,218 @@ def applyRule (g : MVarId) (rule : Name) : MetaM (List MVarId × List MVarId) :=
     else if ← isProp ty then side := side ++ [g']
   return (main, side)
 
+/-- Argument `i`, if there is one. -/
+def argN (args : Array Expr) (i : Nat) : Expr := args.getD i (.const .anonymous [])
+
+/-- Whether `e` may be an expression `pureVal` evaluates: false only when
+its shape is known to be outside `pureVal` (a node it has no case for),
+true when it is unknown (a variable, say), so that the rule is tried and
+its side condition left to the caller. -/
+partial def pureShape (e : Expr) : MetaM Bool := do
+  let (h, args) ← headOf e
+  unless h == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (nh, nargs) ← headOf (argN args 0)
+  match nh with
+  | ``LeanCFrontend.Ast.ExprNode.intConst => return true
+  | ``LeanCFrontend.Ast.ExprNode.conv =>
+    let (kh, _) ← headOf (argN nargs 0)
+    if kh == ``LeanCFrontend.Ast.ConvKind.lvalue then
+      let (eh, eargs) ← headOf (argN nargs 1)
+      unless eh == ``LeanCFrontend.Ast.Expr.mk do return true
+      let (vh, _) ← headOf (argN eargs 0)
+      return vh == ``LeanCFrontend.Ast.ExprNode.var || vh == .anonymous
+    if kh == ``LeanCFrontend.Ast.ConvKind.intPromotion || kh == ``LeanCFrontend.Ast.ConvKind.usualArith ||
+        kh == ``LeanCFrontend.Ast.ConvKind.defaultArgPromotion || kh == ``LeanCFrontend.Ast.ConvKind.assign ||
+        kh == ``LeanCFrontend.Ast.ConvKind.cast || kh == .anonymous then
+      pureShape (argN nargs 1)
+    else return false
+  | ``LeanCFrontend.Ast.ExprNode.arith | ``LeanCFrontend.Ast.ExprNode.cmp =>
+    return (← pureShape (argN nargs 2)) && (← pureShape (argN nargs 3))
+  | .anonymous => return true
+  | _ => return false
+
+/-- `rule` if the expression `e` may be pure (`pureShape`). -/
+def ifPure (e : Expr) (rule : Name) : MetaM (Option Name) := do
+  return if ← pureShape e then some rule else none
+
+/-- The rule for an expression statement or a `for` step `e`
+(`stmtRule`/`forRule`): an assignment of a pure value, or `++`/`--`. -/
+def exprRule (e : Expr) (asg incDec : Name) : MetaM (Option Name) := do
+  let (eh, eargs) ← headOf e
+  unless eh == ``LeanCFrontend.Ast.Expr.mk do return none
+  let (nh, nargs) ← headOf (argN eargs 0)
+  if nh == ``LeanCFrontend.Ast.ExprNode.assign then return ← ifPure (argN nargs 1) asg
+  if nh == ``LeanCFrontend.Ast.ExprNode.incDec then return some incDec
+  return none
+
 /-- The rule for a state, if `c_exec` has one: the statement's head and
 then its continuation's. -/
 def ruleFor (s : Expr) : MetaM (Option Name) := do
   let (sh, sargs) ← headOf s
   unless sh == ``VerifiedCC.C.State.stmt do return none
-  let (h, args) ← headOf sargs[0]!
+  let (h, args) ← headOf (argN sargs 0)
   match h with
   | ``LeanCFrontend.Ast.Stmt.null =>
-    let (kh, kargs) ← headOf sargs[1]!
+    let (kh, kargs) ← headOf (argN sargs 1)
     match kh with
     | ``VerifiedCC.C.Cont.seq =>
-      let (lh, _) ← headOf kargs[0]!
-      return some (if lh == ``List.cons then ``exec_nullSeq else ``exec_nullSeqEnd)
+      let (lh, _) ← headOf (argN kargs 0)
+      if lh == ``List.cons then return some ``exec_nullSeq
+      if lh == ``List.nil then return some ``exec_nullSeqEnd
+      return none
     | ``VerifiedCC.C.Cont.endBlock => return some ``exec_nullEnd
     | ``VerifiedCC.C.Cont.loopWhile => return some ``exec_nullWhile
     | ``VerifiedCC.C.Cont.loopFor =>
-      let (sh', sargs') ← headOf kargs[1]!
+      let (sh', sargs') ← headOf (argN kargs 1)
       if sh' == ``Option.none then return some ``exec_nullFor
-      let (eh, eargs) ← headOf sargs'[1]!
-      if eh == ``LeanCFrontend.Ast.Expr.mk then
-        let (nh, _) ← headOf eargs[0]!
-        if nh == ``LeanCFrontend.Ast.ExprNode.assign then return some ``exec_nullForAssign_auto
-        if nh == ``LeanCFrontend.Ast.ExprNode.incDec then return some ``exec_nullForIncDec_auto
-      return none
+      unless sh' == ``Option.some do return none
+      exprRule (argN sargs' 1) ``exec_nullForAssign_auto ``exec_nullForIncDec_auto
     | _ => return none
   | ``LeanCFrontend.Ast.Stmt.label => return some ``exec_label
   | ``LeanCFrontend.Ast.Stmt.block =>
-    let xs ← whnfD args[0]!
-    let (ah, aargs) ← headOf xs
+    let (ah, aargs) ← headOf (argN args 0)
     if ah == ``Array.mk then
-      let (lh, _) ← headOf aargs[1]!
+      let (lh, _) ← headOf (argN aargs 1)
       if lh == ``List.nil then return some ``exec_block_nil
     return some ``exec_block
-  | ``LeanCFrontend.Ast.Stmt.expr =>
-    let (eh, eargs) ← headOf args[0]!
-    if eh == ``LeanCFrontend.Ast.Expr.mk then
-      let (nh, _) ← headOf eargs[0]!
-      if nh == ``LeanCFrontend.Ast.ExprNode.assign then return some ``exec_assignStmt_auto
-      if nh == ``LeanCFrontend.Ast.ExprNode.incDec then return some ``exec_incDecStmt_auto
-    return none
-  | ``LeanCFrontend.Ast.Stmt.init => return some ``exec_init_auto
-  | ``LeanCFrontend.Ast.Stmt.while => return some ``exec_while_auto
+  | ``LeanCFrontend.Ast.Stmt.expr => exprRule (argN args 0) ``exec_assignStmt_auto ``exec_incDecStmt_auto
+  | ``LeanCFrontend.Ast.Stmt.init =>
+    let (ah, aargs) ← headOf (argN args 1)
+    unless ah == ``Array.mk do return none
+    let (lh, largs) ← headOf (argN aargs 1)
+    if lh == ``List.nil then return some ``exec_initNone
+    unless lh == ``List.cons do return none
+    let (rh, _) ← headOf (argN largs 2)
+    unless rh == ``List.nil do return none
+    let (ih, iargs) ← headOf (argN largs 1)
+    unless ih == ``LeanCFrontend.Ast.InitStep.store do return none
+    ifPure (argN iargs 1) ``exec_init_auto
+  | ``LeanCFrontend.Ast.Stmt.while => ifPure (argN args 0) ``exec_while_auto
   | ``LeanCFrontend.Ast.Stmt.for =>
-    let (ch, _) ← headOf args[0]!
-    return some (if ch == ``Option.none then ``exec_forNone else ``exec_for_auto)
-  | ``LeanCFrontend.Ast.Stmt.ite => return some ``exec_ite_auto
-  | ``LeanCFrontend.Ast.Stmt.ret => return some ``exec_ret_auto
+    let (ch, cargs) ← headOf (argN args 0)
+    if ch == ``Option.none then return some ``exec_forNone
+    unless ch == ``Option.some do return none
+    ifPure (argN cargs 1) ``exec_for_auto
+  | ``LeanCFrontend.Ast.Stmt.ite => ifPure (argN args 0) ``exec_ite_auto
+  | ``LeanCFrontend.Ast.Stmt.ret =>
+    let (oh, oargs) ← headOf (argN args 0)
+    unless oh == ``Option.some do return none
+    ifPure (argN oargs 1) ``exec_ret_auto
   | _ => return none
+
+/-- The rules that split on a condition: their main goals have the
+branch hypothesis that `names` names. -/
+def branchRules : List Name := [``exec_while_auto, ``exec_for_auto, ``exec_ite_auto]
 
 /-- The label of a labelled `while`, if the state is one. -/
 def loopLabel? (s : Expr) : MetaM (Option String) := do
   let (sh, sargs) ← headOf s
   unless sh == ``VerifiedCC.C.State.stmt do return none
-  let (h, args) ← headOf sargs[0]!
+  let (h, args) ← headOf (argN sargs 0)
   unless h == ``LeanCFrontend.Ast.Stmt.label do return none
-  let (bh, _) ← headOf args[1]!
+  let (bh, _) ← headOf (argN args 1)
   unless bh == ``LeanCFrontend.Ast.Stmt.while do return none
-  strLit? args[0]!
+  strLit? (argN args 0)
 
-/-- The state is a `while`'s or a `for`'s test. -/
-def isWhile (s : Expr) : MetaM Bool := do
+/-- The statement and continuation of a `while`'s or a `for`'s test. -/
+def loopHead? (s : Expr) : MetaM (Option (Expr × Expr)) := do
   let (sh, sargs) ← headOf s
-  unless sh == ``VerifiedCC.C.State.stmt do return false
-  let (h, _) ← headOf sargs[0]!
-  return h == ``LeanCFrontend.Ast.Stmt.while || h == ``LeanCFrontend.Ast.Stmt.for
+  unless sh == ``VerifiedCC.C.State.stmt do return none
+  let (h, _) ← headOf (argN sargs 0)
+  unless h == ``LeanCFrontend.Ast.Stmt.while || h == ``LeanCFrontend.Ast.Stmt.for do return none
+  return some (argN sargs 0, argN sargs 1)
 
 /-- The state is a `for`'s test. -/
 def isFor (s : Expr) : MetaM Bool := do
   let (sh, sargs) ← headOf s
   unless sh == ``VerifiedCC.C.State.stmt do return false
-  let (h, _) ← headOf sargs[0]!
+  let (h, _) ← headOf (argN sargs 0)
   return h == ``LeanCFrontend.Ast.Stmt.for
 
+/-- `a` and `b` are the same, without assigning metavariables. -/
+def same (a b : Expr) : MetaM Bool :=
+  withNewMCtxDepth (isDefEq a b)
+
+/-- The goal's postcondition is a pass's (`exec_loopStmt`): `Q ∨ LoopBack
+st k a stk …`, with the statement and continuation of the loop head
+`head`. -/
+def isBackEdge (g : MVarId) (s : Expr) : MetaM Bool := do
+  let ty ← whnfR (← instantiateMVars (← g.getType))
+  let some (st, k) ← loopHead? s | return false
+  let .lam _ _ b _ := ty.getArg! 3 | return false
+  unless b.isAppOfArity ``Or 2 do return false
+  let r := b.getArg! 1
+  unless r.isAppOfArity ``LoopBack 8 do return false
+  let rs := r.getAppArgs
+  if rs[0]!.hasLooseBVars || rs[1]!.hasLooseBVars then return false
+  let (_, sargs) ← headOf s
+  return (← same rs[0]! st) && (← same rs[1]! k) && (← same rs[2]! (argN sargs 2)) &&
+    (← same rs[3]! (argN sargs 3))
+
+/-- Run a tactic on `g`; true, with the goals it leaves, if it succeeded
+without errors, else the state is restored. -/
+def tryTac (g : MVarId) (tac : TSyntax `tactic) : TacticM (Option (List MVarId)) := do
+  let saved ← saveState
+  let msgs := (← getThe Core.State).messages
+  let errs₀ := (msgs.toList.filter (·.severity == .error)).length
+  try
+    let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic tac)))
+    let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
+    if errs == errs₀ then return some gs
+    saved.restore
+    modifyThe Core.State fun s => { s with messages := msgs }
+    return none
+  catch _ =>
+    saved.restore
+    modifyThe Core.State fun s => { s with messages := msgs }
+    return none
+
+/-- `e` with every subterm of an AST type (`Expr`, `ExprNode`, `QualType`,
+`CType`) unfolded to its constructors, so that `simp` can run `pureVal`
+on it. -/
+def astCtors (e : Expr) : MetaM Expr :=
+  Meta.transform e (pre := fun t => do
+    let ty ← whnfR (← inferType t)
+    let astTy := ty.isConstOf ``LeanCFrontend.Ast.Expr || ty.isConstOf ``LeanCFrontend.Ast.ExprNode ||
+      ty.isConstOf ``LeanCFrontend.Ast.QualType || ty.isConstOf ``LeanCFrontend.Ast.CType
+    if astTy then
+      let fn := t.getAppFn
+      if let .const n _ := fn then
+        if (← getEnv).isConstructor n then return .continue
+      let t' ← whnfD t
+      if t' != t then return .visit t'
+    return .continue)
+
+/-- Close a branch whose hypothesis `h`, the condition's value, is decided
+the other way. -/
+def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
+  let saved ← saveState
+  try
+    let t ← astCtors (← instantiateMVars (← h.getType))
+    let g ← g.replaceLocalDeclDefEq h t
+    let hid := mkIdent (← g.withContext h.getUserName)
+    if let some [] ← tryTac g (← `(tactic|
+        (simp (config := { decide := true }) only [VerifiedCC.Logic.valOf, VerifiedCC.Logic.pureVal,
+          LeanCFrontend.Ast.Expr.ty, Option.getD_some, Option.map_some, ne_eq, not_true_eq_false,
+          Int.reduceEq, Int.reduceNe, Bool.and_true, Bool.true_and, ↓reduceIte] at $hid:ident; done))) then
+      return true
+    saved.restore
+    return false
+  catch _ =>
+    saved.restore
+    return false
+
 /-- Run the goal forward. `stepped`: a rule has been applied to it.
-Returns the goals left: main ones first, then side conditions. -/
-partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) :
-    TacticM (List MVarId × List MVarId × List Name) := do
+`seen`: the loop heads met on the way, not cut, so that meeting one again
+stops (an uncut loop is not unrolled forever). Returns the goals left:
+main ones first, then side conditions. -/
+partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (seen : List (Expr × Expr)) :
+    TacticM (List MVarId × List MVarId × List Name) := g.withContext do
   let some s ← goalState? g | return ([g], [], names)
-  -- Back at a loop's test in a pass: the return edge.
-  if stepped && (← isWhile s) then
-    let saved ← saveState
-    let msgs := (← getThe Core.State).messages
-    let errs₀ := (msgs.toList.filter (·.severity == .error)).length
-    try
-      let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover
-        (evalTactic (← `(tactic| refine .done (.inr ⟨_, rfl, ?_, ?_⟩))))))
-      let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
-      if errs == errs₀ then return ([], gs, names)
-      saved.restore
-      modifyThe Core.State fun s => { s with messages := msgs }
-    catch _ =>
-      saved.restore
-      modifyThe Core.State fun s => { s with messages := msgs }
+  -- Back at the cut loop's test in a pass: the return edge.
+  if stepped && (← isBackEdge g s) then
+    if let some gs ← tryTac g (← `(tactic| refine .done (.inr ⟨_, rfl, ?_, ?_⟩))) then
+      return ([], gs, names)
   -- The loop given an invariant.
   if let some (lbl, inv, var) := cfg.loop then
     if (← loopLabel? s) == some lbl then
@@ -204,6 +335,12 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) :
       let gs ← Tactic.run g (evalTactic (← `(tactic|
         refine exec_loopFor (inv := $inv) (μ := $var) ?_ _ ?_)))
       return (gs, [], names)
+  -- A loop head met again: stop.
+  let mut seen := seen
+  if let some (st, k) ← loopHead? s then
+    for (st', k') in seen do
+      if (← same st st') && (← same k k') then return ([g], [], names)
+    seen := (st, k) :: seen
   let some rule ← ruleFor s | return ([g], [], names)
   let saved ← saveState
   let r ← try some <$> applyRule g rule catch _ => pure none
@@ -215,15 +352,22 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) :
   let mut names := names
   for mg in main do
     let ty ← instantiateMVars (← mg.getType)
-    let mg ← if ty.isForall then
+    let mut mg := mg
+    if ty.isForall then
+      if branchRules.contains rule then
         let (n, rest) := match names with
           | n :: rest => (n, rest)
           | [] => (`hc, [])
         names := rest
-        let (_, mg') ← mg.intro n
-        pure mg'
-      else pure mg
-    let (m', s', ns) ← run cfg mg true names
+        let (h, mg') ← mg.intro n
+        -- A branch whose condition is decided the other way is closed.
+        if ← refute mg' h then continue
+        mg := mg'
+      else
+        let n ← forallTelescopeReducing ty fun xs _ => pure xs.size
+        let (_, mg') ← mg.introNP n
+        mg := mg'
+    let (m', s', ns) ← run cfg mg true names seen
     names := ns
     mainLeft := mainLeft ++ m'
     sideLeft := sideLeft ++ s'
@@ -255,7 +399,7 @@ elab_rules : tactic
       | _ => throwUnsupportedSyntax
     let cfg : CExec.Cfg := { loop, names, disch }
     let g ← getMainGoal
-    let (main, side, _) ← CExec.run cfg g false names
+    let (main, side, _) ← CExec.run cfg g false names []
     replaceMainGoal (main ++ side)
 
 end VerifiedCC.Logic

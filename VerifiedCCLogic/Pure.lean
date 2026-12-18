@@ -8,14 +8,16 @@ import VerifiedCCLogic.Cells
 /-!
 # Pure scalar expressions
 
-The expressions the generic evaluation theorem (`VerifiedCCLogic/PureExec.lean`)
-covers, and the invariant it is proved by.
+The expressions the generic evaluation theorem (`exec_pure`,
+`VerifiedCCLogic/ExprStep.lean`) covers, and the invariant it is proved
+by.
 
 * `pureVal X m e`: the value of a pure scalar expression `e`: an integer
   constant, the read of a local or global integer object (`readVal`, a
   cell, `cellVal`, of a variable declared without `volatile`), or an
-  integer arithmetic operation or comparison of such, whose operands
-  have integer types; `none` if `e` is of no such form or an operation
+  integer arithmetic operation, comparison or conversion between
+  integer types (`intConvKind`) of such, whose operands have integer
+  types; `none` if `e` is of no such form or an operation
   in it is undefined (`intArith`).
 * `PE X m e r`: the runtime expression `r` is `e` partly evaluated, in
   some order: each subexpression not yet started (`.src`), evaluated
@@ -127,11 +129,12 @@ theorem convInt_signed {T : Target} {k : IntKind} {x : Int} (hb : k ≠ .bool) (
 
 /-! ### Pure expressions -/
 
-/-- The conversions between integer types that `pureVal` evaluates: an
-operand conversion of the usual arithmetic conversions and a cast
-(`Conv.int`). -/
+/-- The conversions between integer types that `pureVal` evaluates: every
+kind `Conv.int` takes (the integer promotions, the usual arithmetic
+conversions, the default argument promotions, conversion as if by
+assignment, and casts). -/
 def intConvKind : ConvKind → Bool
-  | .usualArith | .cast => true
+  | .intPromotion | .usualArith | .defaultArgPromotion | .assign | .cast => true
   | _ => false
 
 /-- **The value of a pure scalar expression** (module documentation). -/

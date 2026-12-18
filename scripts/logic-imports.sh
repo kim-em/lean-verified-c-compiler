@@ -39,12 +39,16 @@ own_arg="--own=.lake/build/lib/lean:VerifiedCCLogic,VerifiedCCSpec"
 label=(--name=logic-imports "--what=the proof tools VerifiedCCLogic")
 status=0
 
-mapfile -t logic < <(mods_of VerifiedCCLogic)
+# Each list is read into a variable first, so that a failing `find` stops
+# the check (a process substitution would lose its status).
+list=$(mods_of VerifiedCCLogic) || { echo "logic-imports: cannot list VerifiedCCLogic/" >&2; exit 2; }
+mapfile -t logic <<<"$list"
 [ "${#logic[@]}" -gt 1 ] || { echo "logic-imports: no file under VerifiedCCLogic/" >&2; exit 2; }
 trusted=()
 for d in VerifiedCCSpec VerifiedCC Main Driver; do
   [ -f "$d.lean" ] || { echo "logic-imports: no root module $d.lean" >&2; exit 2; }
-  mapfile -t ms < <(mods_of "$d"); trusted+=("${ms[@]}")
+  list=$(mods_of "$d") || { echo "logic-imports: cannot list $d/" >&2; exit 2; }
+  mapfile -t ms <<<"$list"; trusted+=("${ms[@]}")
 done
 LAKE_RESTORE_ARTIFACTS=true lake build "${logic[@]}" "${trusted[@]}" >/dev/null 2>&1 \
   || { echo "logic-imports: the modules do not build" >&2; exit 2; }
