@@ -633,15 +633,17 @@ path (`normPath`): several inputs with one `-MF`, a link of several
 inputs with `-o` (`-MD a.c b.c -o app`, whose units' files are all
 `app.d`), or two inputs with one stem (`-c -MD d1/x.S d2/x.S`, both
 `x.d`). GCC writes each unit's rule to it in turn, so only the last
-unit's survives and a change to a header only an earlier unit read
-leaves the output stale; here each unit writes its own private file
+unit's survives and a change to a header only an earlier unit read can
+leave the output stale (where the dependency file is the build's only
+record of it); here each unit writes its own private file
 (a host step that preprocesses assembly given a last `-MF`, which gcc
 takes, `TMP/dep-N.d`; plain assembly writes no preprocessor dependency
 file) and one copy, after the
 last of them, publishes them all, in the order of the inputs (Make takes
 the prerequisites of every rule of a target). Standard output (`-MF -`)
 takes each unit's in turn already. -/
-def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat String) : Array Step := Id.run do
+def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat String) (guarded : Bool) :
+    Array Step := Id.run do
   -- Each step's dependency file: a copy's destination, or the one a host
   -- step that preprocesses assembly writes (`asmDeps`, by the step's
   -- position, as `planBuild` names it), standard output and `/dev/null`
@@ -660,13 +662,18 @@ def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat
       count := count.insert (normPath d) (count.getD (normPath d) 0 + 1)
       last := last.insert (normPath d) k
   let mut out : Array Step := #[]
-  let mut srcs : Std.HashMap String (Array String) := {}
+  -- Each file's sources so far, the last first.
+  let mut srcs : Std.HashMap String (List String) := {}
   let mut n := 0
   for k in [0:steps.size] do
     let st := steps[k]!
     let some d := dests[k]! | out := out.push st; continue
     let key := normPath d
-    if count.getD key 0 < 2 then out := out.push st; continue
+    -- A file of one unit is published as it is, but with `guarded` (an
+    -- object to keep, `Step.copy`) one an assembly step writes is
+    -- published by a copy too, which checks it.
+    let lone := match st with | .host .. => !guarded | _ => true
+    if count.getD key 0 < 2 && lone then out := out.push st; continue
     -- This unit's private file: a host step's last `-MF`, which gcc
     -- takes, or the compilation's own.
     let mut src := ""
@@ -677,8 +684,8 @@ def shareDepFiles (tmp : String) (steps : Array Step) (asmDeps : Std.HashMap Nat
       out := out.push (.host stg cmd (args ++ #["-MF", src]) side)
     | .copy ss _ _ => src := ss[0]!
     | _ => out := out.push st
-    srcs := srcs.insert key ((srcs.getD key #[]).push src)
-    if last.get? key == some k then out := out.push (.copy (srcs.getD key #[]) d)
+    srcs := srcs.insert key (src :: srcs.getD key [])
+    if last.get? key == some k then out := out.push (.copy (srcs.getD key []).reverse.toArray d)
   return out
 
 /-- The plan for `-S`, `-c` and linking. `tmp` is a private temporary
@@ -686,23 +693,24 @@ directory. `linkOut`, if given, is where the link step writes instead of
 the output (`build`'s staging path, published only after the post-link
 step passes); nothing else derived from the output changes. -/
 def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none)
-    (staged : Bool := false) (shareDeps : Bool := true) :
+    (staged : Bool := false) :
     Except String Plan := do
   if o.stdinNoLang then throw "lean-cc: -E or -x required when input is from standard input"
   let ins := o.inputs
   let save := o.saveTemps.isSome
   let mut p : Plan := {}
   -- The dependency file each host step that preprocesses assembly writes
-  -- (by the step's position), for `shareDepFiles`: none for one forwarded
-  -- with `-Wp,` or `-Xpreprocessor`, which the preprocessor reads after
-  -- the driver's own and so cannot be redirected, nor under `shareDeps`
-  -- false (`DEPENDENCIES_OUTPUT` or `SUNPRO_DEPENDENCIES` set: gcc then
-  -- appends each unit's rule to the file itself).
+  -- (by the step's position), for `shareDepFiles`: with `-MD` or `-MMD`
+  -- given directly (then gcc ignores `DEPENDENCIES_OUTPUT` and
+  -- `SUNPRO_DEPENDENCIES`), and none forwarded with `-Wp,` or
+  -- `-Xpreprocessor` (a driver-level `-MF` loses to a forwarded one, so
+  -- that file is left to gcc).
   let mut asmDeps : Std.HashMap Nat String := {}
   let asmDep (i : Input) : Option String :=
-    if shareDeps && i.lang == .asmCpp && hasDepFile o && (forwardedDepOutput o).isNone &&
+    if i.lang == .asmCpp && hasDepFile o && (forwardedDepOutput o).isNone &&
         !depNamesLinkOutput o i staged then some (depFile o i) else none
-  -- `-c`'s objects, which no dependency file replaces (`Step.copy`).
+  -- The objects no dependency file replaces (`Step.copy`): `-c`'s, and a
+  -- link's saved ones (`-save-temps`).
   let mut objs : Array String := #[]
   match o.mode with
   | .assemble =>
@@ -755,6 +763,7 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
       | .input i =>
         let scratch := tmp ++ s!"/{n}-{stem i.path}"
         let base := if save then auxBase o i else scratch
+        if save && (isCompilable i || i.lang == .asm || i.lang == .asmCpp) then objs := objs.push (base ++ ".o")
         if isCompilable i then
           n := n + 1
           for s in ← compileSteps o cpp i scratch (base ++ ".s") (some (base ++ ".o")) staged do
@@ -775,11 +784,11 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
     -- for every link but a pure linker query (Meson's `-Wl,--version`
     -- probe), and the staging path for a staged one.
     p := p.push (.host "link" "gcc" (linkArgs ++ (match linkOut <|> o.output with | some f => #["-o", f] | none => #[])))
-  -- With `-c`, every copy keeps every object (another unit's too:
-  -- `-c -MD -MF a.o a.c b.c`, where GCC's second preprocessor would
-  -- replace `a.o`).
-  let steps := (shareDepFiles tmp p.steps asmDeps).map fun
-    | .copy ss d k => .copy ss d (if d == "-" then k else k ++ objs.filter (!k.contains ·))
+  -- Every copy keeps every object (another unit's too: `-c -MD -MF a.o
+  -- a.c b.c`, where GCC's second preprocessor replaces `a.o`, a
+  -- departure from GCC).
+  let steps := (shareDepFiles tmp p.steps asmDeps (!objs.isEmpty)).map fun
+    | .copy ss d k => .copy ss d (if d == "-" || objs.isEmpty then k else objs)
     | st => st
   return { p with steps }
 
@@ -911,14 +920,17 @@ structure CompileOut where
   asm : String
   reads : Option (Array String)
 
-/-- Whether `a` and `b` name one existing file (device and inode, symbolic
-links followed, as `stat -L` reports them). -/
-def sameFile (a b : String) : IO Bool := do
-  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", a, b] }
-  if out.exitCode != 0 then return false
-  match (out.stdout.splitOn "\n").filter (· != "") with
-  | [x, y] => return x == y
-  | _ => return false
+/-- Whether the existing file `dst` is one of the files `keep` (device and
+inode, symbolic links followed, as `stat -L` reports them): one `stat` of
+`dst`, and, if it exists, one of all of `keep` (those that do not exist
+give no line). -/
+def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
+  if keep.isEmpty then return false
+  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
+  if d.exitCode != 0 then return false
+  let id := d.stdout.trimAscii.toString
+  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep }
+  return (ks.stdout.splitOn "\n").any (· == id)
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
@@ -944,7 +956,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileO
         CUnit.writeFileChecked d.file text.toUTF8
       writeOut out r.asm
     | .copy srcs dst keep =>
-      if ← keep.anyM (sameFile dst ·) then continue
+      if ← isKeptFile dst keep then continue
       let mut b := ByteArray.empty
       for src in srcs do b := b ++ (← IO.FS.readBinFile src)
       if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b
@@ -1387,12 +1399,9 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   if o.inputs.isEmpty && (o.mode != .link || o.items.isEmpty) then die "lean-cc: no input files"
   for i in o.inputs do
     if let some e := refusal o.codegen i then die e
-  -- With a dependency variable set, gcc appends each unit's rule to its
-  -- file itself (`planBuild`'s `shareDeps`).
-  let shareDeps := (← depEnvSet).isNone
   -- `-###` prints the plan: no input need exist and no scratch directory is made.
   if o.dryRun then
-    match planBuild o cpp dryRunScratch (defaultLinkOut o) (staged := stage && o.mode == .link) (shareDeps := shareDeps) with
+    match planBuild o cpp dryRunScratch (defaultLinkOut o) (staged := stage && o.mode == .link) with
     | .error e => die e
     | .ok p => preflight; execute ref o (compile o.codegen) p
     return
@@ -1411,7 +1420,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   -- `stagingPath` makes a directory in the staging root).
   let stagedRef ← IO.mkRef (none : Option Staging)
   try
-    match planBuild o cpp tmp (staged := staging) (shareDeps := shareDeps) with
+    match planBuild o cpp tmp (staged := staging) with
     | .error e => die e
     | .ok _ =>
       preflight
@@ -1425,7 +1434,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
         | some g => some g.path
         | none => if staging then some (tmp ++ "/discarded.out") else none
       let linkOut := staged <|> defaultLinkOut o
-      let p ← match planBuild o cpp tmp linkOut (staged := staging) (shareDeps := shareDeps) with
+      let p ← match planBuild o cpp tmp linkOut (staged := staging) with
         | .ok p => pure p
         | .error e => die e
       execute ref o (compile o.codegen) p

@@ -479,7 +479,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && gcc "${base[@]}" -c -MD -MP -MF g-main.d -MQ "my prog" -x assembler-with-cpp main.S -o /dev/null \
   && gcc "${base[@]}" -c -MD -MP -MF "g-odd name.d" -MQ "my prog" -x assembler-with-cpp "odd name.S" -o /dev/null \
   && cat g-main.d "g-odd name.d" > g-both.d && rm -f "my prog" "my prog.d") || fail "link of two .S: the gcc references failed"
-if (cd "$work" && "$cc" -MMD -MP main.S "odd name.S" f.s -o "my prog" 2>"$out/l.stderr") && cmp -s "$work/g-both.d" "$work/my prog.d"; then
+if (cd "$work" && "$cc" -MMD -MP main.S "odd name.S" f.s -o "my prog" 2>"$out/l.stderr") && [ -x "$work/my prog" ] \
+   && cmp -s "$work/g-both.d" "$work/my prog.d"; then
   pass "link -MMD -MP of main.S and odd name.S -o 'my prog': both units' rules, each gcc's"
 else fail "link -MMD -MP of two .S: $(head -1 "$out/l.stderr") $(tr '\n' '|' < "$work/my prog.d" 2>/dev/null)"; fi
 # -S on .S writes the text to standard output, but -o still names the
@@ -873,23 +874,28 @@ for mf in "sub/../out.o" "lnk.o" "hl.o"; do
     if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err")
     else (cd "$work" && "$cc" -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err"); fi
     rc=$?; k="exit $rc: $(file -b "$work/out.o" 2>/dev/null); $(file -b "$work/$mf" 2>/dev/null)"; eval "al_$who=\$k"
+    cp "$work/$mf" "$out/al-$who.mf" 2>/dev/null || printf 'missing\n' > "$out/al-$who.mf"
   done
   case $al_gcc in "exit 0: "*relocatable*) ;; *) fail "-c -MD -MF $mf -o out.o: gcc (the control): $al_gcc" ;; esac
-  [ "$al_lean" = "$al_gcc" ] && pass "-c -MD -MF $mf -o out.o: the object and the dependency path as gcc leaves them" \
+  [ "$al_lean" = "$al_gcc" ] && { [ "$mf" != hl.o ] || cmp -s "$out/al-gcc.mf" "$out/al-lean.mf"; } \
+    && pass "-c -MD -MF $mf -o out.o: the object and the dependency path as gcc leaves them" \
     || fail "-c -MD -MF $mf -o out.o: lean-cc $al_lean; gcc $al_gcc"
 done
 # Several -c units whose shared dependency file is another name of one
-# object (-MF sub/../b.o a.S b.S): gcc's last assembly leaves b.o an
-# object, and so does lean-cc.
-for who in gcc lean; do
-  rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sub"; cp "$work/main.S" "$work/a.S"; cp "$work/main.S" "$work/b.S"
-  if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -c -MD -MF sub/../b.o a.S b.S 2>"$out/al.err")
-  else (cd "$work" && "$cc" -c -MD -MF sub/../b.o a.S b.S 2>"$out/al.err"); fi
-  rc=$?; k="exit $rc: $(file -b "$work/b.o" 2>/dev/null)"; eval "al_$who=\$k"
+# object: with -MF sub/../b.o a.S b.S gcc's last assembly leaves b.o an
+# object, and so does lean-cc; with sub/../a.o, gcc's second preprocessor
+# replaces a.o, while lean-cc keeps every object (a departure).
+for t in b a; do
+  for who in gcc lean; do
+    rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sub"; cp "$work/main.S" "$work/a.S"; cp "$work/main.S" "$work/b.S"
+    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -c -MD -MF sub/../$t.o a.S b.S 2>"$out/al.err")
+    else (cd "$work" && "$cc" -c -MD -MF sub/../$t.o a.S b.S 2>"$out/al.err"); fi
+    rc=$?; k="exit $rc: $(file -b "$work/a.o" 2>/dev/null); $(file -b "$work/b.o" 2>/dev/null)"; eval "al_$who=\$k"
+  done
+  case $al_lean in "exit 0: "*relocatable*"; "*relocatable*) pass "-c -MD -MF sub/../$t.o a.S b.S: a.o and b.o are objects" ;;
+    *) fail "-c -MD -MF sub/../$t.o a.S b.S: lean-cc $al_lean (gcc: $al_gcc)" ;; esac
+  [ $t = b ] && case $al_gcc in "exit 0: "*relocatable*"; "*relocatable*) ;; *) fail "-c -MD -MF sub/../b.o a.S b.S: gcc (the control): $al_gcc" ;; esac
 done
-case $al_gcc in "exit 0: "*relocatable*) [ "$al_lean" = "$al_gcc" ] \
-    && pass "-c -MD -MF sub/../b.o a.S b.S: b.o is the object, as gcc leaves it" || fail "-c -MD -MF sub/../b.o a.S b.S: lean-cc $al_lean" ;;
-  *) fail "-c -MD -MF sub/../b.o a.S b.S: gcc (the control): $al_gcc" ;; esac
 al_ok=1
 for who in gcc lean; do
   rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sub"
@@ -903,7 +909,8 @@ done
 # Several units with one dependency file (a link of several inputs with
 # -o: each unit's is app.d; or one -MF): gcc writes each unit's rule
 # there in turn, so only the last survives (the control) and a change to
-# a header only an earlier unit read rebuilds nothing; lean-cc's file has
+# a header only an earlier unit read rebuilds nothing (where the file is
+# the build's only record of it); lean-cc's file has
 # every unit's rule, in order, each as gcc writes it for that unit alone
 # (assembly with preprocessing too).
 rm -rf "$work"; cp -a "$tmpl" "$work"
