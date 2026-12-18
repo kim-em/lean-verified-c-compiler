@@ -271,7 +271,7 @@ order = 31
 plan = "the-compiler"
 milestone = ""
 prs = []
-issues = []
+issues = [361]
 
 # --- Code models and later language slices ----------------------------------
 
@@ -517,6 +517,11 @@ unblocker = "provenance"
 [[rule]]
 code = "slice.conv"
 match = "to a pointee the intake's size check takes as larger"
+unblocker = "bounds"
+
+[[rule]]
+code = "slice.conv"
+match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
 
 [[rule]]

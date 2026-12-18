@@ -97,6 +97,8 @@ for them.
 
 namespace VerifiedCC.C.SemTestsVla
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsJump
 
@@ -262,8 +264,8 @@ theorem vla_bound_too_large_no_store (E : EnvSpec) (fp : Footprint) (k : Cont) (
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-- A size of 0 is undefined (C17 6.7.6.2p5). -/
@@ -293,8 +295,8 @@ theorem vla_bound_zero_no_store (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-! ### Exact sizes -/
@@ -355,8 +357,8 @@ theorem vla_alloc_wrapped_no_alloc (E : EnvSpec) (fp : Footprint) (k : Cont) (st
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
 
 /-- `long double l[n]` with `n = 2^60`: the exact size, `2^64`, comes from
@@ -402,8 +404,8 @@ theorem vla_alloc_unknown_stuck (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   all_goals first | (cases plug_val ‹Plug _ _ _ _›) | (cases plugRet_val ‹PlugRet _ _ _ _›) | skip
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
   case volUB => exact absurd ‹VolRedex _ _› id
   case volRMWUB => exfalso; assumption
   case atomic => cases ‹AtomicStep _ _ _ _ _ _›
@@ -466,8 +468,8 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
   case exprUBSome hp hu =>
     cases plug_val hp
@@ -1715,10 +1717,10 @@ theorem flex_member_decay_comma_addr :
 
 /-- A pointer to a VLA type, or to an array with VLA rows, asks the
 alignment of the innermost element at a conversion (6.3.2.3p7), which
-needs no run-time length (`innerAlign`), in the frontend's layout for
+needs no run-time length (`rowAlign`), in the frontend's layout for
 `long double` (16). -/
-theorem vm_ptr_align : ptrAlign T vlaTy = 4 ∧ ptrAlign T rowsTy = 4 ∧ ptrAlign T ldTy = 16 ∧
-    ptrAlign T (.mk (.array (.mk ldTy.ty {} none) (.fixed 2)) {} none) = 16 := ⟨rfl, rfl, rfl, rfl⟩
+theorem vm_ptr_align : ptrAlign T default vlaTy = 4 ∧ ptrAlign T default rowsTy = 4 ∧ ptrAlign T default ldTy = 16 ∧
+    ptrAlign T default (.mk (.array (.mk ldTy.ty {} none) (.fixed 2)) {} none) = 16 := ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `typedef int Elem[8] __attribute__((aligned(32))); typedef Elem
 Row[n];` (a GCC extension): the frontend keeps the alignment on `Elem`
@@ -1731,7 +1733,7 @@ def elemA : QualType := .mk (.array intTy (.fixed 8)) { align := 32 } none
 def alRowTy : QualType := .mk (.array elemA (.variable bnd)) {} none
 
 theorem vm_ptr_align_typedef :
-    ptrAlign T alRowTy = 32 ∧ ptrAlign T (.mk vlaTy.ty { align := 32 } none) = 32 ∧
+    ptrAlign T default alRowTy = 32 ∧ ptrAlign T default (.mk vlaTy.ty { align := 32 } none) = 32 ∧
       arrayExtent T default alRowTy.ty = (32, 32) ∧
       arrayExtent T default (.array (.mk (.array elemA (.fixed 2)) {} none) (.variable bnd)) = (64, 32) ∧
       decayExtent LV actA mAp (dz alRowTy) = (64, 32) ∧
@@ -1769,20 +1771,10 @@ theorem packed_member_decay_natural :
     decayExtent LVp actA mAp sR = (32, 32) ∧
     decayExtent LVp actA mAp sR0 = (32, 32) := ⟨rfl, rfl, rfl⟩
 
-/-- A conversion to a pointer to a VLA of structures asks no alignment
-(`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a
-+ 1)` for `struct S { int x; } a[n]` is not undefined at the conversion,
-though C17 6.3.2.3p7 makes it so; a Known imprecision, shared with
-pointers to structures of fixed size, which the queued conv-align change
-(`Conv` taking the unit) covers. An access through the result checks the
-member's alignment. -/
-theorem vm_ptr_align_composite_unchecked :
-    ptrAlign T (.mk (.array (.mk (.composite 0) {} none) (.variable bnd)) {} none) = 1 := rfl
-
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/
 theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
-    ¬ Conv T mRows .pointerToPointer (.pointer charQT) (.pointer vlaTy) (.ptr (.blk 0 1)) m' v := by
+    ¬ Conv T default mRows .pointerToPointer (.pointer charQT) (.pointer vlaTy) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hdst hal =>
@@ -1815,8 +1807,9 @@ theorem vla_len_compat (R : Nat → Nat → Bool) (E : EnumCmp) :
 
 /-- A variable length (`int[n]`) and an unspecified one (`int[*]`), at any
 depth, make an array type variably modified (`runtimeArray`, through
-`lenRuntime`), so its alignment is the declared one with the innermost
-element's (`innerAlign`); a constant length does not. -/
+`lenRuntime`); a constant length does not. (The checked branch of a
+pointer conversion asks `rowAlign` at any length, `vm_ptr_align_typedef`;
+one from `void *` asks none.) -/
 theorem vla_runtime_array :
     runtimeArray (arrTy (.variable bnd)) = true ∧
       runtimeArray (.array (.mk (arrTy .unspecified) {} none) (.fixed 2)) = true ∧

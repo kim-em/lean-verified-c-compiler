@@ -239,7 +239,7 @@ check("classify: a qualified type is refused for what is not const",
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 # The #221 interim refusals are provenance work (decision 52); GNU
 # arithmetic on 'void *' is a GNU extension.
-check("classify: the #221 subobject-provenance refusals and void-pointer arithmetic",
+check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size and alignment refusals",
       gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
                    "neither of that type nor a pointer read from an object or returned by a call (an address, "
                    "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
@@ -255,6 +255,11 @@ check("classify: the #221 subobject-provenance refusals and void-pointer arithme
                        "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
                        "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
       == "bounds"
+      and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
+                       "type', from a pointer other than 'void *', to a structure or union of a stricter "
+                       "alignment (1 below 4; to struct S), is outside the slice (see Slice.checkCompCast; for an address known "
+                       "to be suitably aligned, converting through 'void *' clears this alignment refusal)",
+                       rules) == "bounds"
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "void-ptr")
@@ -384,6 +389,15 @@ def lean_code_(src_):
             out_.append(src_[i_]); i_ += 1
     return "".join(out_)
 slice_code_ = lean_code_(slice_src_)
+# The message template Slice.checkCompCast emits (its `reject` in its own
+# definition, interpolations filled in) classifies as the alignment rule's.
+cc_body = slice_code_.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
+cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
+check("classify: Slice.checkCompCast's emitted template is the alignment rule's (bounds)",
+      cc_msg is not None and cc_msg.group(1) == "slice.conv"
+      and gen.classify(cc_msg.group(1), re.sub(r"\{[^}]*\}", "x", cc_msg.group(2)), rules) == "bounds"
+      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
+              and r["code"] == "slice.conv" and r["match"].search(cc_msg.group(2)) for r in rules))
 LIT_ = r'"(?:[^"\\]|\\.)*"'
 LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
 # A message expression: string literals joined by ++, optionally in
