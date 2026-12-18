@@ -576,8 +576,9 @@ order the others land in (whether it then compiles is to be seen, as
 above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
-with a string literal is both `varargs-calls` and `strings`, so most
-demos print with `putchar` or `fputs`. A demo that needs a compiler
+is `varargs-calls`, and a static table of string literals
+(`static const char *const w[] = {"hi"};`) is `strings`, so most demos
+print with `putchar` or `fputs` of a literal. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for

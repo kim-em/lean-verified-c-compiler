@@ -611,8 +611,10 @@ private def ids23? (src : String) : Option (List String) :=
 literal designates its array object, which the compiler emits as a
 read-only global of the unit (`Compile.Lower.strGlobal`), so `check`
 asks only that each literal be as it emits them (`slice.string`,
-`Slice.strOk`: a code unit, of a width of 1, 2 or 4 bytes, in range, its
-symbol no name of the unit nor an earlier literal's). `prune` still
+`Slice.stringsOk`: by `Slice.strOk`, a code unit, of a width of 1, 2 or
+4 bytes, in range, its symbol no name of the unit nor an earlier
+literal's; by `Slice.litOk`, named `.str.N` with `N` decimal, fewer than
+`2 ^ 32` code units). `prune` still
 removes the literals no kept definition designates (the literal of
 `sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
 literal whose address a static initialiser takes is refused by

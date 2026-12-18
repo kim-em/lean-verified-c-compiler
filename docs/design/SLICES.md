@@ -1035,8 +1035,9 @@ literal of `sizeof "abc"`.
 
 A literal as an expression in a function body (`puts("hi")`, `const
 char *p = "hi";`, `"xyz"[2]`) is in the slice: `Slice.checkExpr` admits
-`stringLit` as an lvalue (converted to a pointer to its first element,
-or the operand of `sizeof`), and the compiler emits each entry of the
+`stringLit` as an lvalue (converted to a pointer to its first element;
+the frontend folds `sizeof "abc"` to a constant before the check, and
+`prune` removes its unused entry), and the compiler emits each entry of the
 unit's `strings` that survives `prune` as a read-only object of the unit
 (`Lower.strGlobal`: its code units as `.int` items, of the element
 type's size and alignment), in `.rodata` at the label `tag..str.N`,
@@ -1048,7 +1049,8 @@ entries are as the compiler emits them (no symbol a declaration of the
 unit or an earlier literal has, nonempty, fewer than `2 ^ 32` code
 units, 1, 2 or 4 bytes wide with every code unit in range, named
 `.str.N` with `N` decimal); the frontend gives every literal such an
-entry. tests/intake/accept/string-expr.c and
+entry, so only a declaration given a literal's name as its assembler
+name (`extern int x __asm__(".str.0");`) can be refused here. tests/intake/accept/string-expr.c and
 tests/intake/accept-libc/strings.c are in the slice. A literal's address
 in a static initialiser (`const char *s = "hi";` at file scope) stays
 refused, `names.symbol` (tests/intake/reject/string-static-init.c),
@@ -1120,9 +1122,9 @@ constraint violation (6.7.9p16: the initialiser of an aggregate "shall
 be" a brace-enclosed list, outside a constraint), so no diagnostic is
 required and the meaning given is one C allows.
 
-Missing: string literals as expressions (decay to a pointer, arguments,
-`static const char *p = "hi";`) and their emission into `.rodata`, which
-wait on decision 49; automatic initialisation of the rows of an array of
+Missing: a string literal's address in a static initialiser
+(`static const char *p = "hi";`, refused by `names.symbol` until the
+compiler emits its relocation); automatic initialisation of the rows of an array of
 arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
 such object at file scope is accepted, its bytes flattened like any static

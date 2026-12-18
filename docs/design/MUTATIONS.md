@@ -4113,11 +4113,15 @@ tests/lean/IntakeTests).
 | `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
 
 The `strx-` mutations come from the PR that compiles literal
-expressions: each is a condition of `Slice.stringsOk` the emission
-proofs use (a literal's label is no other symbol's, its object within
-`NamesOk.align`). No test can hold a literal of `2 ^ 32` code units, so
-`strx-size` and `strx-name-asked` are rejected by the emission proofs
-that use the condition.
+expressions: each is a condition of `Slice.stringsOk`. The emission
+proofs use the name (a literal's label is no other symbol's:
+`TotalUnit.litName_of_stringsOk`, used by `plain_of`), the size bound
+(its object within `NamesOk.align`: `lit_align`), the width and the
+declaration and earlier-literal conditions; the startup proofs use the
+nonempty one (a positive block size). The range condition is the
+intake's own (the emitted bytes and the startup bytes both take a code
+unit's low bytes). No test can hold a literal of `2 ^ 32` code units, so
+`strx-size` and `strx-name-asked` are killed by those proofs.
 
 `str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
 are per unit (each unit numbers its own `.str.N`), the volatility of an

@@ -641,8 +641,8 @@ theorem symLabel_toList' (o : Opts) (g : SymRef) (hi : g.internal = true) :
   rw [symLabel_toList]; simp [hi]
 
 /-- An internal symbol's label is a prefix, `.`, and a tail without `.`:
-the tag and a plain name, or the tag with `.str` and a literal's
-number (`LitName`). -/
+the tag and a plain name (`tag ++ "." ++ name`), or `tag ++ "..str"`
+and a literal's number (`tag..str.N`, `LitName`). -/
 theorem int_split (o : Opts) {g : SymRef} (hi : g.internal = true) (hg : RefOk g) :
     ∃ T tl, (symLabel o g).toList = T ++ '.' :: tl ∧ '.' ∉ tl ∧
       ((T = o.unitTag.toList ∧ NameOk g.name ∧ tl = g.name.toList) ∨

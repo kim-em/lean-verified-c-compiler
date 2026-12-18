@@ -258,10 +258,10 @@ point*; the intake refuses it), variadic functions in the intake (the
 semantics has their rules: *Variadic functions*), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals as
-expressions in the intake (the semantics has their rules: *String
-literals*; for the intake's admission see `Slice.intake`, `Slice.prune`
-and `InSlice.strings`), compound literals and
+those with a floating computation type have none yet), a string
+literal's address in a static initialiser in the intake (`names.symbol`;
+literals as expressions in function bodies are in the intake: *String
+literals*, `Slice.intake`, `Slice.prune` and `InSlice.strings`), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -9197,10 +9197,12 @@ startup memory holds them like any other static initialiser.
   its address. `InSlice.strings` (`slice.string`, `Slice.stringsOk`)
   refuses a unit whose literal objects are not as the compiler emits
   them: a literal whose symbol a declaration of the unit has, or an
-  earlier literal of the unit, an empty one, one of more than `2 ^ 32`
-  code units, one whose element type is not 1, 2 or 4 bytes wide or
+  earlier literal of the unit, an empty one, one of `2 ^ 32` code
+  units or more, one whose element type is not 1, 2 or 4 bytes wide or
   whose code units do not fit it, or one not named `.str.N` with `N`
-  decimal (`Slice.litName`); the frontend gives none of these. A
+  decimal (`Slice.litName`); the frontend gives none of these but the
+  first, and that one only for a declaration given a literal's name as
+  its assembler name (`extern int x __asm__(".str.0");`). A
   literal's address in a static initialiser (`static char *p = "hi";`)
   stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
   identifier), until the compiler emits such relocations. An array
@@ -9214,8 +9216,8 @@ startup memory holds them like any other static initialiser.
   (`slice.init`), and for the rule `C.Step.initString`. A static one is
   a typed `StaticInit.string` of code units: see `Slice.checkStaticInit`
   and `Slice.checkGlobal`; its startup bytes are the frontend's
-  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` refuses the
-  `Program.strings` entries that survive `prune`. The automatic
+  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` checks the
+  `Program.strings` entries that survive `prune` (`Slice.stringsOk`). The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
   of a file-scope static structure with such a member is accepted, each row a typed

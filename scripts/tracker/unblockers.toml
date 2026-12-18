@@ -512,6 +512,14 @@ unblocker = "varargs-calls"
 code = "slice.function"
 unblocker = "functions"
 
+# Today a literal's object is refused only when a declaration has its
+# name as an assembler name (`__asm__(".str.0")`), a naming clash; an
+# old record's slice.string (the literal refused outright) is strings.
+[[rule]]
+code = "slice.string"
+match = "^a string literal object clashes with a name"
+unblocker = "names"
+
 [[rule]]
 code = "slice.string"
 unblocker = "strings"

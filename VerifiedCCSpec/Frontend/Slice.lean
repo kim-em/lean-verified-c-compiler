@@ -117,14 +117,15 @@ docs/design/SLICES.md).
   and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound
   assignment (converting as C17 6.5.16.2p3 does, `compoundConvOk`), `++` and
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
-  bit-field (`checkMember`); and direct calls of a named function
+  bit-field (`checkMember`); string literals, as lvalues (their
+  objects checked by `checkStrings`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares);
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
   `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
-  copy), floating, string or compound literals, bit-fields, pointer
+  copy), floating or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
   arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
@@ -2091,7 +2092,10 @@ it has a code unit (the terminating null; a block of the slice has a
 positive size), its element type is 1, 2 or 4 bytes wide, and each code
 unit fits that width. The frontend gives every literal a fresh `.str.N`,
 which no C identifier spells, with its code units in range, so this
-refuses no unit it elaborates. -/
+refuses no unit it elaborates whose names are C identifiers; a
+declaration given the assembler name `.str.N` (GNU `__asm__`, as in
+`extern int x __asm__(".str.0");`) is refused here when a literal has
+that name. -/
 def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
   let w := (Target.x86_64_linux.intLayout d.elem).size
   (C.declLinkage p d.symbol).isNone && !((p.strings.toList.take i).any (·.symbol == d.symbol)) &&

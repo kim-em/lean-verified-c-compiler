@@ -503,8 +503,8 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
       rw [func_name hffn, hfs, hr _ hfl]
 
 omit [Profiles ps] in
-/-- No string literal of unit `u` has the name `sym` unless one of `u`'s
-literals has that symbol. -/
+/-- `Linked.strBlock u sym = none` when unit `u` has no literal named
+`sym`. -/
 theorem strBlock_none {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {T : Target} {pf : Nat → C.Profile}
     {sym : String} (hnl : ∀ d ∈ P.strings.toList, d.symbol ≠ sym) :
     (⟨T, ps, pf⟩ : C.Linked).strBlock u sym = none := by
