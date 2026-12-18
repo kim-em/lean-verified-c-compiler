@@ -1210,6 +1210,22 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Objects that cannot all be placed below the bound** (issue #309,
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
+  `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
+  `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
+  `EnvBadOps.allocBad` and `ArgsMem.mk` (and the proved lemma
+  `Proof.CStep.alloc_consistent`). The trust is that these rules are the
+  model's, not C17's: C17
+  sets no limit on the number of objects (5.2.4.1 gives minimum
+  capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
+  `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
+  the rules of restriction 1, see `SemTestsRestriction1.table` (issue
+  #313; the legacy per-placement rules, #375). For the target's
+  addresses, see `Bridge.MemInv.placement` and `MemInv.keepsBound`. The
+  statement text of `Correctness.lean` is unchanged (its dependency fingerprints
+  change). Proof-level interfaces, such as the bridge's placement
+  witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the
@@ -1334,6 +1350,98 @@ its boundary assumes of the other code in the process:
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.
+
+### What the concurrent target model assumes of `libatomic` (milestone 10, planned)
+
+docs/design/CONCURRENCY.md, 5.2, specifies these; they bind once the
+concurrency PRs land.
+- **Each `libatomic` helper call is one atomic step for its
+  C-observable effects**, whether the call is direct or through an
+  environment-supplied pointer under the generic foreign-call contract
+  (the premise is about the helper, not the call form): its applicable
+  effects take effect together (for an object-access helper, its access
+  to the atomic object and its copies to and from the caller's buffers,
+  `*val`, `*ret`, `*out`, `*expected`, `*desired`; for a fence, its
+  fence; for a lock-free query, its answer), in one environment
+  step of the calling thread, while the call is pending, for a call that crosses the unit boundary (a helper called within foreign code is that component's contract's effect), keeping the
+  store order below and the buffering it permits. The helpers'
+  instruction sequences (their half-word copies, retry loops and
+  internal samples) are not modelled. **A process-wide termination by
+  another thread (`_Exit`, `abort`, a trap, or the final `exit` that
+  stops every thread) inside a helper call, cutting its grouped effects, is outside
+  the model.** The store orders the
+  design relies on are stated with it, one per helper: the 1-, 2-,
+  4- and 8-byte store, exchange, RMW and compare-exchange are locked
+  whatever the order; the generic exact-width exchange writes `*ret`
+  after its locked operation, whatever the C order; a failed generic or
+  sized compare-exchange reads `*expected` before its locked comparison
+  and writes it back after, so the write-back can still be buffered at
+  return. For a named call, intake and dispatch refuse a statically
+  misaligned or wrongly sized operand, and an operand found misaligned
+  at execution goes `wrong` at a check at the call's entry (1.4, N5, 6.3.2.3p5 and p7, 6.5.3.2p4)
+  before any helper effect or buffer access, so the premise covers only helper effects
+  that execute after that check; a call through an
+  environment-supplied pointer has no recorded site for that check, and
+  the same width and alignment are an execution premise of it. Both
+  conditions are on the atomic object, at the width the helper accesses
+  (one byte for `__atomic_test_and_set_N`), not the caller's buffers, whose
+  copies are ordinary accesses under their own requirements, and on
+  object-access helpers only: a lock-free query (whose
+  argument may be null, 7.17.5.1p3, footnote 260) and a fence access no object and
+  take only the one-step premise, in either call form.
+- **Single-copy atomicity and fast strings are abstracted**
+  (CONCURRENCY.md 5.4, D7): the model performs every access, and every
+  store of a fast-string instruction, once and indivisibly. Of SDM
+  11.1.1's guarantees the model uses only those for naturally aligned
+  accesses of up to 8 bytes, unaligned 16-, 32- and 64-bit ones within a cache line and
+  locked instructions (not the AVX 16-byte moves), and SDM
+  11.2.4.1 lets a fast-string store be repeated or reordered within the
+  instruction. The difference is observable only to a concurrent
+  conflicting access, which is a source race charged by the two
+  accesses' origins (3.3), so the theorem's guarantee does not depend on
+  it.
+- **Named entry points bind to the pinned runtime**: every direct call
+  that gets a named entry point's contract (the sized helpers, the
+  lock-free query, the flag functions and the fences) resolves, in the
+  linked image, to that entry point's definition in the pinned
+  `libatomic` below. For the four generic helpers' generated calls only the address is
+  checked (Part B's `HelperRefsOK`, behind #228: site and relocation against the recorded
+  binding); that the recorded address is the pinned runtime's definition is this premise. A call through an environment-supplied
+  pointer keeps the generic foreign-call contract.
+- **An unmapping finds no other thread's pending store to the page**
+  (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
+  target model uses): when the pinned allocator or the kernel removes a
+  page's mapping, no live allocation or reservation remains on it and
+  no other thread's store buffer holds a store to it,
+  the allocator's silent writes after a `free` included. The source
+  sees no such store, so it has no verdict to give. The unmapping call
+  also drains the unmapping thread's whole store buffer, not only its
+  stores to the page (CONCURRENCY.md 5.2).
+- **A mapped page has the image's permissions while it stays mapped**, on every byte a modelled access reaches (a page's other bytes, alignment padding or `.eh_frame` past a `.rodata` hull, may differ), one present at startup included, which no foreign component reprotects (`mprotect` to `PROT_READ` or `PROT_NONE`)
+  (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
+  a page a foreign component maps later and exposes to compiled code
+  (a `PROT_READ` buffer passed to a callback) is writable exactly where
+  the image's permissions say; and no two virtual bytes the model sees alias the same writable storage (a page mapped twice with `MAP_SHARED` is outside the model: TSO drains a store to one virtual address; CONCURRENCY.md 5.2, 5.5).
+- **The pinned runtime**: `libatomic.so.1.2.0` from the package
+  `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
+  `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
+  checked by the hardware tests before they run. On the AMD host the
+  guaranteed atomic operations and locked-operation atomicity of SDM
+  11.1.1–11.1.2 and the x86-TSO properties of SDM 11.2.2–11.2.4 that
+  5.2 and 5.4 rely on are a
+  hardware premise too.
+- **Not a `libatomic` premise: the lock-free-query fold.** When the
+  frontend folds `__atomic_is_lock_free` or `atomic_is_lock_free` to a
+  constant, it does not evaluate the argument (CONCURRENCY.md 1.2.15)
+  and no helper call occurs; a query that does not fold is an emitted
+  helper call under the named query contract and the named-entry-point
+  binding premise above. The driver's pre-fold gate admits only a null
+  pointer constant or `&` of an identifier naming a static or automatic
+  object as the pointer argument (CONCURRENCY.md 1.2.15, 1.4), whose
+  evaluation reads, writes and commits nothing and is never undefined,
+  and refuses a size or null-pointer argument whose constant fold
+  overflows (1.4), so the fold erases nothing observable.
+
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 

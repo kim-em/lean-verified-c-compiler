@@ -81,7 +81,7 @@ TMPDIR="$work" lake env lean --run "$work/Main.lean" "$work"
 as --fatal-warnings "$work/call.s" -o "$work/call.o"
 as --fatal-warnings "$work/mx.s" -o "$work/mx.o"
 gcc -no-pie -o "$work/call" tests/regalloc/host/call-main.c "$work/call.o" "$work/mx.o"
-gcc -std=gnu17 -O0 -o "$work/call-ref" tests/regalloc/host/call-main.c tests/regalloc/call.c tests/regalloc/host/mx-ref.c
+gcc -std=gnu17 -O0 -DREF_BUILD -o "$work/call-ref" tests/regalloc/host/call-main.c tests/regalloc/call.c tests/regalloc/host/mx-ref.c
 # Bounded: a clobbered loop counter must fail the test, not hang it.
 timeout 10 "$work/call" > "$work/call.out" || { echo "regalloc corpus: the allocated program failed or timed out (exit $?)" >&2; exit 1; }
 timeout 10 "$work/call-ref" > "$work/call-ref.out"
