@@ -15,7 +15,8 @@ those of `resource-fault-impl`.
 
 ## 1. The problem
 
-Before #309, an automatic object that no placement can hold is undefined
+Before #309, for an automatic object that no placement can hold, see the
+allocating relations below, the rules that use them and `CallUBGuard`
 (docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 1). The
 allocating relations are:
 
@@ -231,8 +232,8 @@ What this means:
   call's floating argument, see `VaCallOut`). An environment allocation and
   `ArgsMem` instead keep a bounded memory bounded (`KeepsBound`).
 * **The rest is new, not lost.** A memory with no bounded placement is
-  reached only by an allocation of the units' own objects that used to be
-  undefined, or at startup (see `InitMem.placed`, `openInit` and
+  reached only by an allocating step of the units' own objects that the
+  semantics before #309 could not take, or at startup (see `InitMem.placed`, `openInit` and
   `closedInit`). The test is a bounded consistent placement of all the
   recorded blocks and comparisons, not of the live bytes alone: blocks
   that have died keep their records and their lifetime intervals, and a
@@ -295,8 +296,8 @@ coordinator's ruling): the placement is the implementation's choice, not
 the program's, so a step must be defined for every placement it may
 pick. In a memory with no bounded placement this is no
 decision-72 regression: such a memory is reachable only after
-an allocation that was undefined on main, or from a startup memory main
-had no initial state for. Making them existential over
+an allocating step the semantics before #309 could not take, or from a
+startup memory it had no initial state for. Making them existential over
 exhaustion is follow-up #375 (linked to #313).
 
 Each reveal site was checked for an undefined fallback:
@@ -484,8 +485,8 @@ bounded. Tests pin these cases (section 6):
 For a live fragment beyond its block's end, see `Mem.FragsInBlock`
 (#401). For the units' own allocations, see
 `alloc_consistent` and its premises. Executions that go on through a memory with no bounded
-placement were undefined before, or had no initial state (abstract
-startup), so they are more defined now. For the fallbacks there, see
+placement could not take their allocating step before #309, or had no
+initial state (abstract startup). For the fallbacks there, see
 *The placement fallbacks of #309* (#375 for the legacy per-placement rules).
 
 There, `Aligned` ranges over every consistent placement. This is the
