@@ -2934,7 +2934,7 @@ address or pointer it starts from (`(char *)&q` gives `char` and `q`'s
 type). The chain ends at any other node: a pointer read from an object
 (also just after an assignment to it in the operand, `(v = (char *)&q,
 v)`) or returned by a call (`id((char *)&q)`) is not followed, and such
-a view is docs/C-SEMANTICS.md's *Not yet kept out* entry (#440). `memcpyPtrOk` asks that, where one of them holds a pointer, all
+a view is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* entry (#440). `memcpyPtrOk` asks that, where one of them holds a pointer, all
 of them agree with the type it checks. -/
 def memcpyChain : Expr → List QualType
   | .mk n ty _ _ =>
@@ -3074,7 +3074,7 @@ sizeof s)`). `&*p`, and so `&s.a[k]` and `&(&s.tag)[1]`, are measured on
 through `p` (`&*` cancels, 6.5.3.2p3). Conservative: an offset that is
 not a constant is refused (issue #369). A pointer read from an object,
 or returned by a call, aimed at the subobject is not seen
-(docs/C-SEMANTICS.md, *Not yet kept out*). -/
+(docs/C-SEMANTICS.md, *Kept in since #440 PR 2*). -/
 def memcpyRangeOk (cs : Array Composite) (x n : Expr) : Bool :=
   copyWithin cs (memcpyLen? n) x (some 0)
 

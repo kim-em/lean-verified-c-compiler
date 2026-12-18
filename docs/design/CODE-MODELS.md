@@ -1,10 +1,10 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10), its PRs 2 (#304), 3, 4a (PIC PR 4a reads and checks a
-shared object, section 10) and 6a (the compile side: `-fpic` and
+(section 10), its PRs 2 (#304), 3, 4a, 4b (PIC PRs 4a and 4b read and
+check a shared object, section 10) and 6a (the compile side: `-fpic` and
 `-fPIC` objects for executables) implemented; lean-cc's own checked
-`-shared` link (6b) waits for PRs 4b and 5.** PLAN.md, milestone 6, asks for the
+`-shared` link (6b) waits for PR 5.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -482,10 +482,20 @@ The non-PIE check is the case where the file is `ET_EXEC` and only
 `β = 0` is admitted. Its conclusions are unchanged, but the reader's
 validation, shared by both kinds, is stricter, so some `ET_EXEC` files
 it accepted before are now refused: `PT_LOAD` headers out of address
-order, a `DT_GNU_HASH` Bloom shift from 32 to 63, an object of size 0
-starting in `PT_GNU_RELRO` (`__dso_handle` is exempt only in a PIE),
-`DF_1_PIE` in `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT` (#169's
-twenty-fourth review).
+order, a `DT_GNU_HASH` Bloom shift from 32 to 63, `DF_1_PIE` in
+`DT_FLAGS_1`, and a nonzero `DT_RELACOUNT`; and the full image check
+(not the reader, so not `--loader-only`) refused an object of size 0
+starting in `PT_GNU_RELRO` (a PIE's `__dso_handle` that the units did not
+mention and the reader modeled as 8 bytes, its raw `st_size` 0, was
+exempt, and, just before #550, by `f.isPie`, any `ET_DYN` file's; one
+whose modeled size stayed 0 was not, nor an `ET_EXEC` file's;
+since #244's foreign-RELRO PR the object predicate of `Problem.relro`
+refuses only objects our units mention, in either kind, while a range a
+writable extent meets is still dropped and refused when the link
+otherwise succeeds, `relroDropped` (a writable extent in `.rodata` is
+refused first, `readOnlyObject`);
+docs/TRUST.md, *The dynamic loader*)
+(#169's twenty-fourth review).
 
 ## 6. The driver
 
@@ -687,10 +697,15 @@ compare it for equality (C17 6.5.9p6); reading the object needs a
 source block for it, which a foreign unit's local object does not
 have (docs/C-SEMANTICS.md, *Restrictions*,
 8); and an object symbol of the model's symbol table (`L.symbols`,
-global and weak ones) whose recorded extent meets the range is refused
-even when our units only read it (`dynamicProblems`, settled on this
-PR; its full rule, with the `__dso_handle` exception and the size-0
-cases, is in docs/TRUST.md, *The dynamic loader*). The link drops
+global and weak ones) whose recorded extent meets the range was
+refused even when our units only read it (`dynamicProblems`, settled on
+this PR, with a `__dso_handle` exception). Since #244's foreign-RELRO
+PR the object predicate of `Problem.relro` refuses only an object our
+units mention there, with the size-0 cases, and a range a writable
+extent meets is still dropped and refused when the link otherwise
+succeeds (`relroDropped`; a writable extent in `.rodata` is refused
+first, `readOnlyObject`); its full
+rule is in docs/TRUST.md, *The dynamic loader*. The link drops
 rather than refuses: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
@@ -779,15 +794,19 @@ names another, and that PR may refine, merge or replace them.
   `-Wl,-soname,libfoo.so.1`.
 * **The bias** is handled as for a PIE (sections 3 to 5), with the
   same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
-  and encoding lemmas. The transfer itself does not carry over
-  unchanged: `PieTransfer.checkFile_nil_at` goes through `AtBias.entry`,
-  which asks for executable bytes at `e_entry`. A GNU ld shared object
+  and encoding lemmas. The transfer did not carry over unchanged:
+  `AtBias.entry` asked for executable bytes at `e_entry`. A GNU ld shared object
   has `e_entry = 0` by default, but not always: `gcc -shared -Wl,-e,f`
-  puts `f`'s address there. The library gets a transfer that does not
-  read the entry, whatever its value. A fixture links with a nonzero
+  puts `f`'s address there. Since PIC PR 4b the library's transfer does
+  not read the entry, whatever its value: `AtBias.entry` holds of an
+  executable (`isShared = false`), and `PieTransfer.checkFile_nil_at`
+  covers every `isPie` file that passes the full check, at every bias
+  `BiasOk` admits (for a shared
+  object, a multiple of the page). A fixture links with a nonzero
   `e_entry` outside every loadable segment (`-Wl,-e,0x12345678`): the
-  library must pass the check and load normally, which shows that no
-  executable bytes are required at a nonzero entry either. The bias
+  library passes the check and loads and runs normally
+  (`tests/link-image.sh`), which shows that no executable bytes are
+  required at a nonzero entry either. The bias
   is a `Nat`, as for a PIE: the check carries over the PIE requirement
   that the first loadable segment's `p_vaddr` is 0 (section 4), so
   that a mapping address is the bias plus a link-time address and is
@@ -878,11 +897,15 @@ names another, and that PR may refine, merge or replace them.
   premises, so it is part of the D4 statement. PR 4's check relies on
   that shape, so PR 4's report (each PR is reported before it starts)
   puts it to Kim with the D4 shape, under PLAN.md's review gate for
-  the main theorems' statements. A plain
-  `gcc -shared -Wl,-z,now` link, with no custom entry or
-  return label, is among the fixtures (plain `gcc -shared` sets neither
-  `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). It is loaded and run: an executable
-  opens it, calls an export and gets the result back, a loaded
+  the main theorems' statements. A
+  `gcc -shared -Wl,-z,now,-z,relro -Wl,-Bsymbolic-functions` link, with
+  no custom entry or return label, is among the fixtures (plain
+  `gcc -shared` sets neither `DF_BIND_NOW` nor `DF_1_NOW`, so the check
+  refuses it). The loaded runs (tests/link-image.sh) use the dependency,
+  pointer and `e_entry` fixtures, linked with the same flags (the
+  `e_entry` one also with `-Wl,-e,0x12345678`, an entry its run shows is
+  not used), not `plain.so` itself: an executable
+  opens each, calls an export and gets the result back, a loaded
   call-and-return trace, not only the checker's acceptance.
 * **The environment calls our entries.** The executable, the other
   libraries and `ld.so` are the environment. The existing statements
@@ -914,7 +937,8 @@ names another, and that PR may refine, merge or replace them.
   state after relocation, before any initialiser runs, and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
-  A positive fixture tests that boundary. A foreign constructor, in a
+  A positive fixture, planned with D4's statement (PR 5; not yet in
+  tests/link-image.sh), will test that boundary. A foreign constructor, in a
   separate dependency (a first-slice library holds no foreign object
   but the CRT's, D1), calls a checked export during the same `dlopen`,
   after relocation and before `dlopen` returns. The export updates a
@@ -944,7 +968,9 @@ names another, and that PR may refine, merge or replace them.
   outside our pieces need not be executable either: GNU ld accepts
   `-Wl,-init,__dso_handle`, a `DT_INIT` in CRT data, which faults when
   glibc calls it. So each direct tag's address and each slot's target
-  must be a callable CRT entry: an `STT_FUNC` symbol's address in an
+  must be a callable CRT entry (PR 4b checks only that each is in
+  foreign executable code outside our pieces; the CRT entry and its
+  authentication are PR 6's, with the link map): an `STT_FUNC` symbol's address in an
   authenticated CRT object's code, in an executable `PT_LOAD`. A
   refusal fixture's target is foreign data. The whole linked CRT
   routine counts, not only its entry: a custom linker script could add
@@ -954,14 +980,16 @@ names another, and that PR may refine, merge or replace them.
 
   What the check establishes about the CRT, and what it trusts, are
   kept apart. Foreign code stays opaque (docs/TRUST.md): the model never
-  executes it. The check establishes four things. Each included CRT
+  executes it. PR 6's check, with the link map, is to establish four
+  things (PR 4b checks only that each target is foreign executable code
+  outside our pieces). Each included CRT
   input is the reference file, by its contents. Each initialiser or
   finaliser target lies in an input section of one of those inputs,
   by the link map. The map's output ranges agree with the image's
   sections and segments, as the existing map checks compare. And no
   other input contributes to the output `.init`, `.fini` or the arrays
   (no foreign object but the CRT's, no user linker script). It trusts,
-  as a linker fact that goes into docs/TRUST.md with PR 4, that GNU ld
+  as a linker fact that goes into docs/TRUST.md with PR 6, that GNU ld
   places each input section at the map's address with that input's
   bytes, relocated as its relocations say, so that the linked routine
   is the reference input's, and that GNU ld binds and relaxes the CRT's
@@ -985,26 +1013,33 @@ names another, and that PR may refine, merge or replace them.
   an entry. A symbolic target is not fixed by the file even when the
   library defines the name: a preemptible symbol can bind elsewhere at
   run time, which the `JUMP_SLOT` rule does not cover. The tables and
-  the whole `.dynamic` section (the array tags and sizes, and the direct
-  `DT_INIT` and `DT_FINI`, which glibc rereads when the library closes)
+  the whole `.dynamic` section (glibc reads `DT_INIT` and the
+  `DT_INIT_ARRAY` pair when it initialises the library, before `dlopen`
+  returns, and `DT_FINI_ARRAY`, its size and `DT_FINI` at unload or
+  through `exit`, when it finalises
+  it)
   must lie on pages the loader actually protects, within the image's
-  single `PT_GNU_RELRO` range (`relroRanges`' page rounding), so that no foreign constructor can change a
-  slot after relocation and before glibc uses it. A link with
+  single `PT_GNU_RELRO` range (`relroRanges`' page rounding; in the
+  full check, for the nonempty tables, as an empty one has no entry).
+  glibc makes those pages read-only after relocation; their later uses
+  rest on the premise (below) that their bytes, mapping and read access
+  are preserved. A link with
   `-z norelro`, or a layout that leaves them writable, is refused.
-  Fixtures link with `-Wl,-init,f`, and with an array entry that points
-  at one of our functions.
+  Fixtures link with `-Wl,-init,f`, and change an array entry's
+  relocation addend after linking so that it points at one of our
+  functions.
 * **No call into our units before relocation ends.** While `ld.so`
   relocates the library, it may run a dependency's IFUNC resolver to
   fill one of our import slots, even when the library itself has no
   IFUNC symbol. A resolver that called one of our exports then would
   run before the modelled start, against relocations not yet complete.
-  The guarantee therefore assumes, as a premise the shared-object
-  slice (PR 4) is to state in docs/TRUST.md, beside the executable's
-  premises in *What the open target semantics assumes of the
-  environment*, that the environment makes no call into our
-  units until `ld.so` has relocated the library and applied its
-  `PT_GNU_RELRO` protection. The initialiser rule above covers only the
-  phase after that. Early environment code must also leave the checked
+  The guarantee therefore assumes that the environment makes no call
+  into our units until `ld.so` has relocated the library and applied its
+  `PT_GNU_RELRO` protection: a premise for D4's future statement (PR 5),
+  which docs/TRUST.md, *Shared objects*, *Relocations, protection and
+  initialisers*, records with the preservation of the checked state
+  during relocation (which an IFUNC resolver could break without calling
+  us). The initialiser rule above covers only the phase after that. Early environment code must also leave the checked
   state alone. A resolver that runs while the library's relocation
   targets and metadata are still writable must not change a byte of our
   pieces, an already-filled slot, or the relocated metadata, before the
@@ -1290,8 +1325,7 @@ today by `wp_lea` (`VerifiedCC/Proof/Emit/Access.lean`) with
 rebases it like the PIE's: `PieTransfer.checkFile_nil_at` runs the
 model as `L.rebase β` (section 5), so a PC-relative address computed
 in the rebased image is the rebased object address. The library's
-version of that transfer (the entry-free one above) must keep this
-property, and reusing it is part of the criterion. It holds for
+transfer is that same theorem (PIC PR 4b), so it keeps this property. It holds for
 either boundary. With today's `Open`, the machine's `extCall` at the
 PLT entry is the bridge. If AbiMatch's PR C lands first, the machine
 emits an address-based `callOut` at that entry instead, and `AbiMatch`
@@ -1508,17 +1542,28 @@ exception or keeps the old interception rule alive.
   it, with GNU ld's default script; for a lazy link the lazily bound
   slots, which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
-  our pieces, no code, and no extent of an object symbol of `L.symbols`
-  under `dynamicProblemsWith`'s full predicate: an unmentioned size-0
-  symbol by its address in the range, a mentioned one, of unknown
-  extent, whenever it starts below the range's end, and a PIE's
-  unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
-  dynamic loader*; and every page is mapped); the header is optional:
-  the shared-object check (PR 4) is to require the
-  protection its rules ask for, the `JUMP_SLOT` slots a modelled call
-  uses wholly on `PT_GNU_RELRO` pages, and the lookup metadata on
-  protected or initially read-only pages (section 10, *The PR
-  series*). `Linked.relro` holds the kept, nonempty candidate
+  our pieces, no code, and, as PR 2 had it, no extent of an object
+  symbol of `L.symbols`: an unmentioned size-0 symbol by its address in
+  the range, a mentioned one, of unknown extent, whenever it starts
+  below the range's end, and a PIE's (just before #550, any `ET_DYN`
+  file's, by `f.isPie`) unmentioned 8-byte `__dso_handle`
+  exempt; since #244's foreign-RELRO PR only objects our units mention,
+  `dynamicProblemsWith`'s current predicate, docs/TRUST.md, *The
+  dynamic loader*; and every page is mapped); the header is optional
+  in the general RELRO model (an executable may have none), though a
+  shared object passing either check needs a nonempty protected range
+  covering its dynamic section, which the reader requires in a writable
+  load:
+  the shared-object check (PR 4b) requires the
+  protection its rules ask for: every `JUMP_SLOT` slot wholly on
+  `PT_GNU_RELRO` pages (the coordinator's ruling: every slot, not only
+  those a modelled call uses), and the lookup metadata, the dynamic
+  section, the `PT_DYNAMIC` extent and the nonempty initialiser and
+  finaliser tables meeting no writable load's pages or wholly on the
+  protected ones
+  (`ImageCheck.sharedLoadProblems`; the reader requires the dynamic
+  section, and the full check the arrays' relocated entries, writable
+  at load, so in the full check for them it means protected pages; section 10, *The PR series*). `Linked.relro` holds the kept, nonempty candidate
   ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
@@ -1708,15 +1753,20 @@ Each PR is reported before it starts.
    catch), or an object. The library statement takes its exports from
    the same list.
    
-   It refuses a foreign object other than GCC's CRT objects
-   (`link.shared.foreign`, D1).
+   Refusing a foreign object other than GCC's CRT objects
+   (`link.shared.foreign`, D1) is PR 6's, with the link map; the
+   standalone check accepts a target in other foreign executable code.
 
    It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
-   only for names the library does not define (D1), and
-   `R_X86_64_GLOB_DAT` only for slots outside our pieces.
+   only for names with no definition in the library's `.dynsym` (D1), and
+   `R_X86_64_GLOB_DAT` and symbolic `R_X86_64_64` relocations (whatever
+   definition they name, the library's own included) only with their
+   fields outside our pieces.
    
-   Eager binding carries over from the PIE check. The driver links with
-   `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`),
+   Eager binding carries over from the PIE check. The driver is to link
+   with `-Wl,-z,now` (PR 6; today `lean-cc -shared` is refused), and the
+   check requires `DF_BIND_NOW` (or `DF_1_NOW`,
+   or a `DT_BIND_NOW` tag),
    which makes `ld.so` bind the library's slots when it loads it, even
    under `dlopen`'s `RTLD_LAZY`. docs/TRUST.md's loader-environment
    premises (`LD_PROFILE` unset, no active loader auditing) carry over
@@ -1726,15 +1776,34 @@ Each PR is reported before it starts.
    `_dl_relocate_object` from honouring `DT_BIND_NOW` under
    `RTLD_LAZY`. Checking the library alone cannot rule out the host's
    tags. A first PLT
-   call therefore never enters the resolver. Each `JUMP_SLOT` slot that
-   a modelled call uses must also lie wholly on protected pages, within
-   the single `PT_GNU_RELRO` range. `-z now` fixes when glibc fills a
+   call therefore never enters the resolver. Each `JUMP_SLOT` slot (every
+   one, not only those a modelled call uses: the coordinator's ruling)
+   must also lie wholly on the pages the single `PT_GNU_RELRO` header
+   protects, both its ends rounded down to the page (a slot below the
+   header's raw start but on its first page is protected). `-z now` fixes when glibc fills a
    slot, not whether it stays read-only, and a foreign constructor
    could otherwise change its destination after binding. A refusal
    fixture uses a layout that leaves a slot writable. The same holds
-   for the lookup metadata that glibc rereads on later lookups:
-   `.dynsym`, `.dynstr`, the hash tables and the version tables must be
-   in a read-only segment or on protected pages.
+   for the loader metadata, as the checker's protection policy:
+   `.dynsym`, `.dynstr`, the hash tables, the version tables,
+   `.dynamic`, `PT_DYNAMIC` and the nonempty `DT_INIT_ARRAY` and
+   `DT_FINI_ARRAY` tables must meet no writable load's pages or lie
+   wholly on protected pages (on a later lookup `do_lookup_x` rereads the
+   `DT_SYMTAB` and `DT_STRTAB` entries of `.dynamic`, then the symbol and
+   string tables, and walks the hash table and `.gnu.version` through
+   pointers cached in the `link_map` (`l_versyms` for the latter);
+   version checking at load (`_dl_check_map_versions`) builds the version
+   records from `.gnu.version_d` and `.gnu.version_r` once, and walks a
+   provider's `.gnu.version_d` again when a later `dlopen` brings a
+   consumer of its versions). Two more layers: the reader requires the dynamic
+   section in a writable loadable segment and `PT_DYNAMIC` `PF_W`
+   (`Elf.File.dynamicErrors`), and the full check (not `--loader-only`)
+   requires each nonempty array entry to have a relative relocation,
+   whose field the reader requires in a writable, non-executable section
+   (`dynRelocErrors`). So in an image the full check accepts, `.dynamic`
+   and the nonempty arrays are writable at load and must be on the
+   protected pages, and only the lookup tables can be in an initially
+   read-only segment.
 
    Protection at load time does not keep these bytes for the rest of
    the run. A host can change or unmap foreign memory outside
@@ -1807,8 +1876,9 @@ Each PR is reported before it starts.
    an unresolved strong import, shows that `-z now` fails at load time,
    not at the first call. A positive fixture runs an export that reads
    and updates a `static` object through a statically initialised
-   pointer in a checked unit's data, so that a loaded run exercises the
-   transfer of a relocated `R_X86_64_RELATIVE` word of our own pieces.
+   pointer in a checked unit's data, a load-and-run check of glibc's
+   relocation of an `R_X86_64_RELATIVE` word of our own pieces (it does
+   not use `checkFile_nil_at`).
    The CRT's relative relocations lie outside them.
 
    Status: split in two (the coordinator). PR 4a, implemented: the
@@ -1824,15 +1894,37 @@ Each PR is reported before it starts.
    send through the local alias, makes its pair a PIE-mode test of what
    the linker and the reader make of a direct call to an export) and
    mutants; docs/TRUST.md, *Shared objects*,
-   records the premises of 4a's checks that PR 5's statement takes (the
-   relocation premises, the conditions before the modelled start and
-   those on import destinations at each use stay with their scheduled
-   work above). PR 4b: the relocation
-   rules, the slots and lookup metadata on protected pages, the
-   initialiser and finaliser targets, the library's bias transfer
-   without an entry point, and the loaded-run fixtures. The refusal of
-   other foreign objects (`link.shared.foreign`) needs the link map and
-   goes with the driver (PR 6).
+   records the premises of 4a's checks that PR 5's statement takes. PR 4b
+   records the relocation premises, the conditions before the modelled
+   start and those on import destinations at each use there too, for
+   PR 5's D4. PR 4b, implemented: the relocation rules
+   (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
+   only for names with no definition in `.dynsym`; `Elf.File.dynamicErrors`:
+   each initialiser and finaliser tag at most once; `Elf.File.selfObjects` has no object of a
+   shared object, so an `R_X86_64_64` naming the library's own object is
+   not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
+   pages and the loader metadata (lookup tables, `.dynamic`,
+   `PT_DYNAMIC`, the nonempty initialiser and finaliser tables; the
+   reader's rules make `.dynamic` writable at load, and the full check's
+   relative-relocation rule the nonempty tables) meeting no writable load's
+   pages or wholly on the protected ones (`ImageCheck.sharedLoadProblems`; every slot, the
+   coordinator's ruling, so a layout that leaves a slot unprotected, as
+   `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser
+   targets in foreign code outside our pieces, with the table and size
+   pairing (the full check only; `--loader-only` checks neither)
+   (`ImageCheck.initFiniProblems`), the bias
+   transfer of a library (`Elf.File.BiasOk` a multiple of `biasAlign`,
+   the page for a shared object, and `PieTransfer.checkFile_nil_at` for
+   every `isPie` file that passes the full check, the entry point's
+   facts an executable's), and the
+   loaded-run fixtures of `tests/link-image.sh` (an import from a
+   separate dependency under `RTLD_LAZY`, an unresolved import failing
+   at `dlopen` with a `-z lazy` control that loads, our relocated
+   `R_X86_64_RELATIVE` word, and a library with `e_entry` outside every
+   loadable segment). The refusal
+   of other foreign objects (`link.shared.foreign`), which also
+   authenticates the initialiser and finaliser targets as GCC's CRT
+   code, needs the link map and goes with the driver (PR 6).
 5. The library statement (D4), through Kim's review.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
@@ -1900,7 +1992,7 @@ Each PR is reported before it starts.
    refused, and the `--allow-multiple-definition` override refused by
    the image check.
    **6b**, the checked `-shared` link with its library fixtures and the
-   consumer relaxations below, waits for PRs 4b and 5 (4a has landed).
+   consumer relaxations below, waits for PR 5 (4a and 4b have landed).
    
    A checked library also carries its units' records (`.note.vcc.unit`,
    which GNU ld keeps in a shared object). Today a link that loads a

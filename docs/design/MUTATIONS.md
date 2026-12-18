@@ -2440,7 +2440,7 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
-`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg`, `Mem.ZeroDst` and `Mem.ZeroPick` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
 by `C/SemTestsMemcpy.lean`. The compiler's slice accepts the builtin
 since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
@@ -2459,19 +2459,47 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
 | `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
 | `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
-| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an empty copy commits an ambiguous destination | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an extra commit of the raw destination after the checks forces the upper choice when its class is still unchosen (killed on a destination valid under both candidates) | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
-| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
+| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined (the destination is checked as a source, `ZeroArg`, not `ZeroDst`) | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
 | `m4-mc-zero-null-src` | C/Expr | Red.memcpyZero: the source need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_src_ub` | not measured |
 | `m4-mc-zero-value` | C/Expr | Red.memcpyZero: the value is the source pointer | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-settle` | C/Expr | Red.memcpyZero: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-amb-lo` | C/Mem | Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
 | `m4-mc-zero-bound` | C/Mem | Mem.ZeroArg: a pointer beyond just past its object is valid | C/SemTestsMemcpy `memcpy_zero_beyond_ub` | not measured |
+| `mz-lo-wrong-side` | C/Mem | Mem.ZeroPick.lo: a pointer valid only as just past its lower block records the upper choice | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `mz-hi-wrong-side` | C/Mem | Mem.ZeroPick.hi: a pointer valid only at the start of its upper block records the lower choice | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-both-one-premise` | C/Mem | Mem.ZeroPick.both: a pointer valid under its lower candidate only may also keep both, leaving the choice unrecorded | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `mz-no-pick` | C/Expr | Red.memcpyZero: the memory after the copy is the memory before it, so a pick is not recorded | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-src-writable` | C/Expr | Red.memcpyZero: the source must be writable too (ZeroDst), so a source with one read-only candidate is picked and one with two is rejected | C/SemTestsMemcpy `memcpy_zero_src_keeps_amb` | not measured |
 | `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
+Two changes to the empty copy's picks have no mutation. Giving the
+source's pick, still run in `m₁` after the destination's, the pointer
+`m.norm s` rather than `m₁.norm s` is equivalent: a destination pick is
+valid for the source too (`ZeroDst` implies `ZeroArg`; a source linked
+to the destination has the same ordered pair of candidates, since a link
+joins only ambiguities at the same boundary, `SameObj.ambLink`), and
+`Mem.commit` keeps an existing choice, so both record the same choices
+and have the same steps (`memcpy_zero_same_amb` checks the result). Running the
+source's pick itself in `m` drops the destination's pick; on reachable
+inputs a source's pick records nothing (after `Mem.norm` an unresolved
+ambiguity's candidates are both live objects, so `ZeroArg` holds for
+both and the pick is `both`), so it returns the memory `mz-no-pick` does, so it is not a separate
+mutation, and `memcpy_zero_pick_result` is a further regression of
+`mz-no-pick`. And `InstrStep.copyZero`
+(`IR/Instr/Sem.lean`) is not trusted code: that it takes the same picks
+as `Red.memcpyZero` is what the lowering proof
+(`Proof/Lower/ExprMemcpy.lean`) uses in both directions, and
+`IR/Lc/SemTests.lean` `lc_copyZero_pick` checks it on a fixture. A
+commit keyed on the identifier rather than its representative is
+`c440-commit-key-self` (#440 PR 2); `memcpy_zero_linked_alias` fails
+under that edit too, and is a regression of it for the empty copy
+rather than a second mutation.
 
 ## Milestone 4, `__builtin_memcpy`, lowered: the intake (B-4b)
 
@@ -4379,12 +4407,12 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
-| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-objects` | Target/ImageCheck | retired (issue #244, foreign RELRO): every object our units do not mention may lie under PT_GNU_RELRO; `relro-foreign-unmentioned` mutates the rule | — | — |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (only one starting strictly inside the range is still refused; one at its start passes) | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
-| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-name` | Target/ImageCheck | retired (issue #244, foreign RELRO): the `__dso_handle` exemption is subsumed | — | — |
+| `m6-relro-dso-used` | Target/ImageCheck | retired (issue #244, foreign RELRO): `relro-foreign-mentioned` mutates the mention rule for every object | — | — |
+| `m6-relro-dso-pie` | Target/ImageCheck | retired (issue #244, foreign RELRO): a non-PIE's unmentioned `__dso_handle` is exempt too | — | — |
 
 ## Milestone 6, PIC PR 4a (shared objects)
 
@@ -4464,6 +4492,217 @@ tell it from a walk per export; it is not tested.
 | `so-ranges-empty` | Target/ImageCheck | rangesOf: empty pieces are kept | Target/ImageTests `shared_ranges` | |
 | `so-ranges-bisect` | Target/ImageCheck | lastAtOrBelow: a range starting at the address is passed over | Target/ImageTests `shared_ranges` | |
 | `so-ranges-end` | Target/ImageCheck | inRanges: a range's end is inside it | Target/ImageTests `shared_ranges` | |
+
+## Milestone 6, PIC PR 4b (a shared object's relocations, protection and initialisers)
+
+The rules PIC PR 4b adds to the check of a shared object
+(`docs/design/CODE-MODELS.md`, section 10): no `R_X86_64_COPY`, an
+`R_X86_64_JUMP_SLOT` only for a name with no definition in `.dynsym`, no `R_X86_64_64` taken
+for a bias relocation, and the initialiser and finaliser tags at most
+once, in `Target/Elf`; every slot on the `PT_GNU_RELRO` pages and the
+loader metadata meeting no writable load's pages or wholly on the
+protected ones (`sharedLoadProblems`, in the full check and `--loader-only`) and the
+initialiser and finaliser targets (`initFiniProblems`) in
+`Target/ImageCheck`. At least one mutation per rule. `Elf.File.BiasOk`, now a
+multiple of `biasAlign`, has one (`sb-bias-ok`, back to `loadAlign`),
+which `ImageTests.shared_bias_ok` kills by deciding the `Prop` at a
+page bias of a shared object; `PieTransfer.checkFile_nil_at` is what
+uses it. tests/link-image.sh links and
+loads shared objects with GCC's toolchain. Its real files cover the
+unprotected slot (`-z norelro`), the initialiser and finaliser targets
+(`-init`, `-fini`, CRT data, `DT_INIT` at 0, a relocated `.init_array`
+and `.fini_array` entry), the `R_X86_64_64` address word, the
+defined slot (`callplt`) and, under `--loader-only`, an unprotected
+`.dynamic` (`norelro`), and a missing `DT_INIT_ARRAYSZ` (`initnosz`:
+refused by the full check, passed by `--loader-only`), and each of the
+six tags repeated (`tagN`, refused in both modes). The writable lookup
+and version tables, the `R_X86_64_COPY` and an unrelocated entry are
+covered by the Lean tests alone.
+
+After the first 40, a sweep of narrowings of each of these guards
+(first-only, last-only, one-type-only, one-section-only, a dropped
+conjunct or case, a bound moved by one byte, and some endpoint and
+rounding cases) added the 136 rows from `sb-copy-weak` on, all killed by
+their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sb-copy` | Target/Elf | dynRelocErrors: an R_X86_64_COPY passes in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-slot-defined` | Target/Elf | dynRelocErrors: a shared object's R_X86_64_JUMP_SLOT may name a definition of its own (by its symbol or by its name) | Target/ElfTests `shared_relocs` | |
+| `sb-self-objects` | Target/Elf | selfObjects: a shared object's R_X86_64_64 naming its own object is a bias relocation | Target/ElfTests `shared_relocs` | |
+| `sb-initfini-once` | Target/Elf | dynamicErrors: a shared object's initialiser and finaliser tags may repeat | Target/ElfTests `shared_relocs` | |
+| `sb-slot-relro` | Target/ImageCheck | sharedLoadProblems: a JUMP_SLOT slot need not be on the protected pages | Target/ImageTests `shared_slots` | |
+| `sb-slot-end` | Target/ImageCheck | sharedLoadProblems: a slot, or a metadata range, need only start on the protected pages (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-slot-norelro` | Target/ImageCheck | sharedLoadProblems: with no PT_GNU_RELRO range, every slot and every metadata range counts as protected (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-load-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's slots and metadata are not checked | Target/ImageTests `shared_slots` | |
+| `sb-load-loader` | Target/ImageCheck | loaderFileProblems: the loader's view does not check a shared object's slots and metadata | Target/ImageTests `shared_slots` | |
+| `sb-meta` | Target/ImageCheck | sharedLoadProblems: the loader metadata may be in a writable segment | Target/ImageTests `shared_meta` | |
+| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: initially writable loader metadata is refused even on the protected pages | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab` | Target/ImageCheck | sharedLoadProblems: .dynsym's string table is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab-any` | Target/ImageCheck | sharedLoadProblems: every allocated string table is loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-hash` | Target/ImageCheck | sharedLoadProblems: .gnu.hash is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-init-ours` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser may be our code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser need not be in an executable section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-reloc` | Target/ImageCheck | initFiniProblems: a table entry without one relative relocation passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-size` | Target/ImageCheck | initFiniProblems: a table size need not be a multiple of 8 | Target/ImageTests `shared_init_fini` | |
+| `sb-init-section` | Target/ImageCheck | initFiniProblems: a table need not lie inside one section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-table-ours` | Target/ImageCheck | initFiniProblems: a table may meet our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-init-pair` | Target/ImageCheck | initFiniProblems: a table without its size tag (or the reverse) passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-fini` | Target/ImageCheck | initFiniProblems: DT_FINI is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-finiarray` | Target/ImageCheck | initFiniProblems: DT_FINI_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-slot-name` | Target/Elf | dynRelocErrors: a JUMP_SLOT is checked by its own symbol, not by every definition of its name | Target/ElfTests `shared_relocs` | |
+| `sb-slot-lower` | Target/ImageCheck | sharedLoadProblems: a slot, or a metadata range, may start below the protected pages (onProt) | Target/ImageTests `shared_slots` | |
+| `sb-slot-first` | Target/ImageCheck | sharedLoadProblems: only the first slot is checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-sysv-hash` | Target/ImageCheck | sharedLoadProblems: .hash is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-versym` | Target/ImageCheck | sharedLoadProblems: .gnu.version is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-verdef` | Target/ImageCheck | sharedLoadProblems: .gnu.version_d is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-verneed` | Target/ImageCheck | sharedLoadProblems: .gnu.version_r is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynamic` | Target/ImageCheck | sharedLoadProblems: the dynamic section is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC is not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays` | Target/ImageCheck | sharedLoadProblems: the initialiser and finaliser tables are not loader metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-empty` | Target/ImageCheck | sharedLoadProblems: an empty initialiser or finaliser table is loader metadata too | Target/ImageTests `shared_meta` | |
+| `sb-init-empty` | Target/ImageCheck | initFiniProblems: a table of size 0 must lie inside a section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-alloc` | Target/ImageCheck | initFiniProblems: an executable section need not be allocated to hold a target | Target/ImageTests `shared_init_fini` | |
+| `sb-meta-empty-load` | Target/ImageCheck | sharedLoadProblems: an empty writable load maps no page, even at an unaligned address | Target/ImageTests `shared_meta` | |
+| `sb-meta-empty-pages` | Target/ImageCheck | sharedLoadProblems: an aligned empty writable load counts as writable pages | Target/ImageTests `shared_meta` | |
+| `sb-bias-ok` | Target/Elf | BiasOk: a shared object's bias must be a multiple of `loadAlign` | Target/ImageTests `shared_bias_ok` | |
+| `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-weak` | Target/Elf | dynRelocErrors: only a COPY of a weak symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-name` | Target/Elf | dynRelocErrors: only a COPY in .rela.dyn is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-first` | Target/Elf | dynRelocErrors: only a COPY first in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-bss` | Target/Elf | dynRelocErrors: only a COPY into file-backed storage is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-relname` | Target/Elf | dynRelocErrors: the defined-name slot rule only in .rela.plt | Target/ElfTests `shared_relocs` | |
+| `sb-slot-first-i` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's first slot | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-func` | Target/Elf | dynRelocErrors: the defined-name slot rule only for an STT_FUNC slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-strong` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a non-weak slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-object` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a non-object slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ref-default` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a default-visibility slot symbol | Target/ElfTests `shared_relocs` | |
+| `sb-defn-global` | Target/Elf | dynRelocErrors: only global definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-func` | Target/Elf | dynRelocErrors: only function definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-default` | Target/Elf | dynRelocErrors: only default-visibility definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-nonzero` | Target/Elf | dynRelocErrors: only nonzero-valued definitions name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-notabs` | Target/Elf | dynRelocErrors: an SHN_ABS definition does not name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-notcommon` | Target/Elf | dynRelocErrors: an STT_COMMON definition does not name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-defn-last` | Target/Elf | dynRelocErrors: a name's last .dynsym entry decides | Target/ElfTests `shared_relocs` | |
+| `sb-once-two` | Target/Elf | dynamicErrors: a callback tag is refused only when it occurs exactly twice | Target/ElfTests `shared_relocs` | |
+| `sb-once-nonzero` | Target/Elf | dynamicErrors: only nonzero entries of a repeated tag count | Target/ElfTests `shared_relocs` | |
+| `sb-once-sizes` | Target/Elf | dynamicErrors: the two size tags may repeat in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-once-fini` | Target/Elf | dynamicErrors: DT_FINI may repeat in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-once-jmprel` | Target/Elf | dynamicErrors: the callback tags are checked only with a DT_JMPREL table | Target/ElfTests `shared_relocs` | |
+| `sb-relacount-shared` | Target/Elf | relaCountOk: any DT_RELACOUNT passes in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-bias-first` | Target/Elf | BiasOk: only the first load's end bounds the bias | Target/ImageTests `shared_bias_ok` | |
+| `sb-prot-first` | Target/ImageCheck | sharedLoadProblems: the first PT_GNU_RELRO range protects | Target/ImageTests `shared_slots` | |
+| `sb-prot-empty` | Target/ImageCheck | sharedLoadProblems: an empty protected range protects everything | Target/ImageTests `shared_slots` | |
+| `sb-slots-name` | Target/ImageCheck | sharedLoadProblems: only .rela.plt's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-lastsec` | Target/ImageCheck | sharedLoadProblems: only the last relocation section's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-last` | Target/ImageCheck | sharedLoadProblems: only the last slot is checked | Target/ImageTests `shared_slots` | |
+| `sb-load-early` | Target/ImageCheck | sharedLoadProblems: nothing is checked with no PT_GNU_RELRO and no slot | Target/ImageTests `shared_slots` | |
+| `sb-meta-name` | Target/ImageCheck | sharedLoadProblems: the tables by their conventional names | Target/ImageTests `shared_meta` | |
+| `sb-meta-alloc` | Target/ImageCheck | sharedLoadProblems: unallocated table sections count | Target/ImageTests `shared_meta` | |
+| `sb-meta-size` | Target/ImageCheck | sharedLoadProblems: empty table sections count | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg-file` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC by its file size | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-init` | Target/ImageCheck | sharedLoadProblems: only the initialiser table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-first` | Target/ImageCheck | sharedLoadProblems: only the first present table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-last` | Target/ImageCheck | sharedLoadProblems: only the last writable load counts | Target/ImageTests `shared_slots` | |
+| `sb-meta-wr-first` | Target/ImageCheck | sharedLoadProblems: only the first writable load counts | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-segments` | Target/ImageCheck | sharedLoadProblems: every writable program header counts as a load | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-file` | Target/ImageCheck | sharedLoadProblems: a writable load's file extent, not its memory extent | Target/ImageTests `shared_meta` | |
+| `sb-meta-start` | Target/ImageCheck | sharedLoadProblems: only a range's first byte is tested against the writable pages | Target/ImageTests `shared_meta` | |
+| `sb-init-ours-first` | Target/ImageCheck | initFiniProblems: only the first piece of ours counts | Target/ImageTests `shared_init_fini` | |
+| `sb-init-ours-last` | Target/ImageCheck | initFiniProblems: only the last piece of ours counts | Target/ImageTests `shared_init_fini` | |
+| `sb-init-ours-text` | Target/ImageCheck | initFiniProblems: only text pieces of ours count | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-pf` | Target/ImageCheck | initFiniProblems: code by an executable load, not an executable section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-nobits` | Target/ImageCheck | initFiniProblems: an executable section without file contents is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-first` | Target/ImageCheck | initFiniProblems: only the first executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-nobits` | Target/ImageCheck | initFiniProblems: a table may lie in a section without file contents | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-alloc` | Target/ImageCheck | initFiniProblems: a table may lie in an unallocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-meets-start` | Target/ImageCheck | initFiniProblems: only a table's first byte is tested against our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-first` | Target/ImageCheck | initFiniProblems: only a table's first entry is checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-last` | Target/ImageCheck | initFiniProblems: only a table's last entry is checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-reloc-any` | Target/ImageCheck | initFiniProblems: the first of several relative relocations at an entry decides | Target/ImageTests `shared_init_fini` | |
+| `sb-init-negative` | Target/ImageCheck | initFiniProblems: a negative target is not refused | Target/ImageTests `shared_init_fini` | |
+| `sb-init-orphan-zero` | Target/ImageCheck | initFiniProblems: a size tag of 0 without its table passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-addr-zero` | Target/ImageCheck | initFiniProblems: a table at address 0 is no table | Target/ImageTests `shared_init_fini` | |
+| `sb-init-init` | Target/ImageCheck | initFiniProblems: DT_INIT is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-initarray` | Target/ImageCheck | initFiniProblems: DT_INIT_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-tags` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with a direct tag | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-relocs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with dynamic relocations | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-last` | Target/Elf | dynRelocErrors: only a COPY last in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-object` | Target/Elf | dynRelocErrors: only a COPY of an STT_OBJECT symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-size8` | Target/Elf | dynRelocErrors: only a COPY of an 8-byte symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-last-i` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's last slot | Target/ElfTests `shared_relocs` | |
+| `sb-slots-firstsec` | Target/ImageCheck | sharedLoadProblems: only the first relocation section's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-end` | Target/ImageCheck | sharedLoadProblems: only a range's last byte is tested against the writable pages | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-last` | Target/ImageCheck | sharedLoadProblems: only the last present table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-tables-first` | Target/ImageCheck | sharedLoadProblems: only the first lookup table section is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-tables-last` | Target/ImageCheck | sharedLoadProblems: only the last lookup table section is metadata | Target/ImageTests `shared_meta` | |
+| `sb-init-code-last` | Target/ImageCheck | initFiniProblems: only the last executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-first` | Target/ImageCheck | initFiniProblems: a table must lie in the first allocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-last` | Target/ImageCheck | initFiniProblems: a table must lie in the last allocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-hdrname` | Target/Elf | dynRelocErrors: only a COPY in a section headed .rela.dyn is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-hdrname` | Target/Elf | dynRelocErrors: the defined-name slot rule only in a section headed .rela.plt | Target/ElfTests `shared_relocs` | |
+| `sb-defn-symtab-name` | Target/Elf | dynRelocErrors: defined names only from a section named .dynsym | Target/ElfTests `shared_relocs` | |
+| `sb-copy-target0` | Target/Elf | dynRelocErrors: only a COPY in a table with sh_info 0 is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-target` | Target/Elf | dynRelocErrors: the defined-name slot rule only in a table with a nonzero sh_info | Target/ElfTests `shared_relocs` | |
+| `sb-defn-version` | Target/Elf | dynRelocErrors: only definitions of version index 0 or 1 name a defined slot | Target/ElfTests `shared_relocs` | |
+| `sb-copy-jmprel` | Target/Elf | dynRelocErrors: a COPY is refused only with a DT_JMPREL table | Target/ElfTests `shared_relocs` | |
+| `sb-slot-rela` | Target/Elf | dynRelocErrors: the defined-name slot rule only with a DT_RELA table | Target/ElfTests `shared_relocs` | |
+| `sb-slots-func` | Target/ImageCheck | sharedLoadProblems: only slots of STT_FUNC symbols are checked | Target/ImageTests `shared_slots` | |
+| `sb-slots-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-tables-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last lookup table sections are metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-ends` | Target/ImageCheck | sharedLoadProblems: only the first and last writable loads count | Target/ImageTests `shared_meta` | |
+| `sb-init-walk-type` | Target/ImageCheck | initFiniProblems: entries are checked only in an SHT_INIT_ARRAY or SHT_FINI_ARRAY section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-zero-target` | Target/ImageCheck | initFiniProblems: an entry relocated to 0 is an empty callback | Target/ImageTests `shared_init_fini` | |
+| `sb-init-entry-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last entries are checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired-noinitarray` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or DT_FINI_ARRAY | Target/ImageTests `shared_init_fini` | |
+| `sb-init-short` | Target/ImageCheck | initFiniProblems: a table shorter than one entry is empty | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-ends` | Target/Elf | dynRelocErrors: only a COPY first or last in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ends` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's first or last record | Target/ElfTests `shared_relocs` | |
+| `sb-copy-sec-ends` | Target/Elf | dynRelocErrors: only a COPY in the first or last relocation section is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-sec-ends` | Target/Elf | dynRelocErrors: the defined-name slot rule only in the first or last relocation section | Target/ElfTests `shared_relocs` | |
+| `sb-defn-ends` | Target/Elf | dynRelocErrors: defined names only from the first and last definitions | Target/ElfTests `shared_relocs` | |
+| `sb-copy-le8` | Target/Elf | dynRelocErrors: only a COPY of at most 8 bytes is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slots-functype` | Target/ImageCheck | sharedLoadProblems: only slots of STT_FUNC or STT_NOTYPE symbols are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-wr-endpoints` | Target/ImageCheck | sharedLoadProblems: a range meets a writable load only if an end byte is on it | Target/ImageTests `shared_meta` | |
+| `sb-meta-arr-round8` | Target/ImageCheck | sharedLoadProblems: an array's range rounded down to whole entries | Target/ImageTests `shared_meta` | |
+| `sb-loader-noarr` | Target/ImageCheck | loaderFileProblems: the arrays are not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-init-wired-pairs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or a size tag | Target/ImageTests `shared_init_fini` | |
+| `sb-init-fini0` | Target/ImageCheck | initFiniProblems: a DT_FINI of 0 is no finaliser | Target/ImageTests `shared_init_fini` | |
+| `sb-init-meets-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last bytes are tested against our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-meta-dynseg-last` | Target/ImageCheck | sharedLoadProblems: only the last program header is looked at for PT_DYNAMIC | Target/ImageTests `shared_slots` | |
+| `sb-full-noarr` | Target/ImageCheck | dynamicProblemsWith: the arrays are not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-prot-lo-by1` | Target/ImageCheck | sharedLoadProblems: the protected range's lower bound one byte lower | Target/ImageTests `shared_slots` | |
+| `sb-prot-hi-by1` | Target/ImageCheck | sharedLoadProblems: the protected range's upper bound one byte higher | Target/ImageTests `shared_slots` | |
+| `sb-meta-tab-size1` | Target/ImageCheck | sharedLoadProblems: a one-byte lookup table is not metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg-by1` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC's range one byte short | Target/ImageTests `shared_meta` | |
+| `sb-meta-arr-size1` | Target/ImageCheck | sharedLoadProblems: a one-byte array is not metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-lo-by1` | Target/ImageCheck | sharedLoadProblems: a range starting on a writable load's last byte does not meet it | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-hi-by1` | Target/ImageCheck | sharedLoadProblems: a range ending on a writable load's first byte does not meet it | Target/ImageTests `shared_meta` | |
+| `sb-init-ours-size1` | Target/ImageCheck | initFiniProblems: a one-byte piece of ours does not count | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-lo-by1` | Target/ImageCheck | initFiniProblems: the byte before an executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-neg-by1` | Target/ImageCheck | initFiniProblems: a target of -1 is not negative | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-lo-by1` | Target/ImageCheck | initFiniProblems: a table may start one byte before its section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-hi-by1` | Target/ImageCheck | initFiniProblems: a table may end one byte past its section | Target/ImageTests `shared_init_fini` | |
+| `sb-full-nodynseg` | Target/ImageCheck | dynamicProblemsWith: PT_DYNAMIC is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynseg` | Target/ImageCheck | loaderFileProblems: PT_DYNAMIC is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nodynsym` | Target/ImageCheck | dynamicProblemsWith: .dynsym is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynsym` | Target/ImageCheck | loaderFileProblems: .dynsym is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nostrtab` | Target/ImageCheck | dynamicProblemsWith: the string table is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nostrtab` | Target/ImageCheck | loaderFileProblems: the string table is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nohash` | Target/ImageCheck | dynamicProblemsWith: .hash is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nohash` | Target/ImageCheck | loaderFileProblems: .hash is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nognuhash` | Target/ImageCheck | dynamicProblemsWith: .gnu.hash is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nognuhash` | Target/ImageCheck | loaderFileProblems: .gnu.hash is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noversym` | Target/ImageCheck | dynamicProblemsWith: .gnu.version is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noversym` | Target/ImageCheck | loaderFileProblems: .gnu.version is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noverdef` | Target/ImageCheck | dynamicProblemsWith: .gnu.version_d is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noverdef` | Target/ImageCheck | loaderFileProblems: .gnu.version_d is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noverneed` | Target/ImageCheck | dynamicProblemsWith: .gnu.version_r is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noverneed` | Target/ImageCheck | loaderFileProblems: .gnu.version_r is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nodynamic` | Target/ImageCheck | dynamicProblemsWith: .dynamic is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynamic` | Target/ImageCheck | loaderFileProblems: .dynamic is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-once-drop1` | Target/Elf | dynamicErrors: the tag-once count skips the first dynamic record | Target/ElfTests `shared_relocs` | |
+| `sb-init-ours-empty` | Target/ImageCheck | initFiniProblems: an empty piece of ours meets a table around it | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 
@@ -5387,7 +5626,9 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 |---|---|---|---|---|
 | `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
 | `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
-| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m247-items-cfi-refused` | Target/X64/Obj | itemsModel: a CFI directive is an item with no model directive, so a program with CFI has no model | Target/ObjModelsTests `cfi_skipped` | not measured |
+| `m247-items-cfi-bytes` | Target/X64/Obj | itemsModel: a CFI directive moves the offset by a byte | Target/ObjModelsTests `cfi_no_bytes` | not measured |
 | `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
 | `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
 | `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
@@ -6468,6 +6709,34 @@ read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
 | `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
 | `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |
 
+## Issue #244: foreign objects under `PT_GNU_RELRO`
+
+`ImageCheck.dynamicProblemsWith` refuses a candidate `PT_GNU_RELRO`
+range (a nonempty page-rounded range a header describes, read
+independently of the model's kept ranges, `Linked.relro`) that meets an
+object our units mention (or, for one of modeled size 0, starts below
+the range's end), and no longer one our units do not mention
+(docs/TRUST.md, *The dynamic loader*). This retires `m6-relro-objects`,
+`m6-relro-dso-name`, `m6-relro-dso-used` and `m6-relro-dso-pie` (the
+`__dso_handle` exemption is subsumed). Two mutants change the mention
+filter: one widens the exemption to every object, one removes the
+filter. The mention filter's removal is close to the rule before this
+PR but not the same: that rule also exempted an unmentioned 8-byte
+`__dso_handle` in an `ET_DYN` file (`f.isPie`), and refused an unmentioned object of size 0 only when
+it started in the range. Three more move a boundary by one (#550's
+fourth review): the last protected byte for each kind of extent, and
+the size-0 cutoff (a mentioned one-byte object taken as of unknown
+extent); one drops the function exclusion (#550's fifth review).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `relro-foreign-mentioned` | Target/ImageCheck | dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned foreign one may | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused under PT_GNU_RELRO (and one of size 0 below the range) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |
+| `relro-foreign-funcs` | Target/ImageCheck | dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 refuses a range above it | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-last-byte` | Target/ImageCheck | dynamicProblems: an object of positive size our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-unknown-last-byte` | Target/ImageCheck | dynamicProblems: an object of size 0 our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_unknown_extent` | not measured |
+| `relro-unknown-size-one` | Target/ImageCheck | dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at the range's start is refused | Target/ElfTests `relro_foreign_objects` | not measured |
+
 ## Milestone 14: function specifications
 
 The C-level function specifications (#239; `C/CallSpec.lean`, and the
@@ -6486,7 +6755,8 @@ obligation is satisfied or vacuous there and dropping the premise
 changes no conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
-mutations, `VerifiedCC/C/SemTestsMInv.lean`) that shows the bug: a rejection (a
+mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
+in `VerifiedCC/Proof/CallSpec/EnvClosed.lean`, a proof there) that shows the bug: a rejection (a
 wrong result, a `_Noreturn` return, a return that cannot share, a body
 stuck at a pragma (`q_stuck_rejected`), a return breaking
 an invariant, a trap, a process end, a diverging loop, an invariant the
@@ -6535,10 +6805,12 @@ judges it: with an outcome of the whole operation list, the definition
 an uncovered target in that outcome; with a violation, an uncovered
 target in the memory before the operations.
 `KeepsInv.yield`, `Yields`, `Mem.EnvClosed` and `StartupEstablishes` are
-mutated in #496, with the proofs that the semantics keeps the baseline
-invariant and a user-invariant test of `KeepsInv.yield`
-(`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
-`invDepth` premise) with the callback fixtures stacked on it. `cs-minv-bounded` mutates `MInv` itself, its
+mutated with the proofs that the semantics keeps the baseline invariant
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
+test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
+callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
+fixtures (below).
+`cs-minv-bounded` mutates `MInv` itself, its
 `bounded` clause, which no specification test needs on its own
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
 `died_not_minv` and `cons_not_minv`; `cs-minv-bounded-live` and
@@ -6588,7 +6860,7 @@ its own fixture and mutant in #519.
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
-| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant | C/SemTestsCallSpec `h_keeps_of` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: without the depth guard, every `retOut` that reaches a waiting state must keep the invariant, not only the invocation's own: a nested callback's return inside the call (the callback fixtures' return of 8) and a later invocation's return after it (`h_keeps_of`, the kill site, excludes it by the depth guard; `h_keeps_flag`'s second call of `h` is that scenario); an `extRet` stays outside | C/SemTestsCallSpec `h_keeps_of` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |
@@ -6623,6 +6895,95 @@ its own fixture and mutant in #519.
 | `cs-minv-bounded-next` | C/MInv | MInv: only the slot next need be empty, so a block above next, whose identifier a later allocation would reuse, is allowed | C/SemTestsMInv `gap_not_minv` | not measured |
 | `cs-minv-cons-nocon` | C/MInv | MInv: the placement need not agree with the recorded comparisons | C/SemTestsMInv `con_not_minv` | not measured |
 | `cs-cimpl-admits-drop` | C/CallSpec | CImplementsFrom: the admission condition is not assumed, so a call undefined at entry must be totally correct | C/SemTestsCallSpec `p_admits_used` | not measured |
+
+The proofs that the semantics keeps `Mem.EnvClosed`
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add five mutants: three
+name general proofs there, and `cs-keepsinv-yield` and `cs-startup-nook`
+name the fixtures `y_breaks_priv` and `startup_needs_ok` (`int x; int *p
+= &x + 2;`, whose startup establishes `False` only through the startup
+checks) of `SemTestsCallSpec`, which does not import the proofs,
+so a mutant that breaks a proof still reaches it. All the identifiers
+of both tables were run together (`python3 scripts/mutation_check.py
+-j 4` followed by the identifiers, with `LAKE_ARTIFACT_CACHE=false`),
+each killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-yields-asm` | C/CallSpec | Yields: an asm event with asmMemory = false (an empty basic asm, an extended asm without a memory clobber) is classified as yielding | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
+| `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
+| `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
+| `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
+| `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |
+
+### Callbacks, environment turns and observing specifications
+
+The callback fixtures (#239, 2a″) add 21 mutants. Their tests are in
+two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
+mutants break `h_total` or `g_diverges` there first, which
+`mutation_check.py` would count as `ELSEWHERE`, and the layout lets
+every named test be reached. Its tests are:
+
+* a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
+  block's contract admits a callback of `q`, which returns 8; of the block's labelled
+  responses the environment allows only those and an `exit` before the
+  callback), called after an earlier call and with an output operation:
+  `pq_nested` proves its `CallInTotal` for a specification whose `post`
+  holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
+  of the block's `exit` and traps with that entry (trace before the
+  call, operations, memory) and the invocation's trace; the block may
+  idle for ever (`Step.asmIdle`), which the progress premise of `total`
+  excuses;
+* an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
+  (`pq_keeps`), while in a later top-level call of `p` the environment
+  writes the byte with the call's entry and `p` then yields
+  (`pq_later_breaks`): a yield of a later invocation does not count;
+* undefined behaviour at entry (an unplaceable parameter) and inside the
+  callback (a `_Noreturn` `q`);
+* the environment's placement failure during an external call
+  (`ep_nested`): `p` is called back while a call of `g` is pending, with
+  a read of a shared byte holding a fragment of a pointer to an object
+  that can get no address (the placed blocks fill every eligible address,
+  `[1, 2 ^ 47)`);
+  the call in is `Step.envPlaceUB` from a waiting state whose stack is
+  not the top level's, which `safe` excuses (`EnvPlaceStep`);
+* executions with environment turns, against `Progress`: a loop of fresh
+  blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
+  one block idling for ever, one calling back for ever, a callback
+  looping in the units, and one waiting for ever in a deeper block
+  (`p_cb_excused`, a test no mutant names).
+
+`VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
+which none of its mutants breaks. It checks the entry's trace,
+operations and memory, the memory after the return and the trace that
+`post` receives. The 21 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 21
+identifiers, with `LAKE_ARTIFACT_CACHE=false`): 21/21 killed by the
+named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-nested` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
+| `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-log` | C/CallSpec | CallInTotal.halt: ends receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-ops` | C/CallSpec | CallInTotal.halt: ends receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-envplace-toplevel` | C/CallSpec | EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call | C/SemTestsCallSpecCb `ep_nested` | not measured |
+| `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
+| `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
 
 ## The switch to machine events (decision 50, PR C2c)
 

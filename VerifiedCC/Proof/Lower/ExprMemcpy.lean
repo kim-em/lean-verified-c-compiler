@@ -12,8 +12,9 @@ code has run (`CopyHeadAt.start`): C catches up on the operands
 (`MArgsAt.catchUp`). If the first two are not pointers, `Red.memcpy` has
 no rule and C goes wrong. Otherwise the lowered `copy` of the constant
 size `v` is C's `Red.memcpy` (`InstrStep.copy`, more than 0 bytes) or
-`Red.memcpyZero` (`InstrStep.copyZero`), on the same conditions; operands
-whose accesses conflict, or a `copy` with no step, make C go wrong.
+`Red.memcpyZero` (`InstrStep.copyZero`), on the same pointer checks and
+picks; operands whose accesses conflict (a check the IR, with no
+footprints, does not make), or a `copy` with no step, make C go wrong.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -58,11 +59,11 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
         | memcpyZero hnc' => exact hnc hnc'
         | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
-    | copyZero hd' hs' hZd hZs hbd hwr =>
+    | copyZero hd' hs' hZd hZs =>
       rw [hd] at hd'; cases hd'
       rw [hs] at hs'; cases hs'
       by_cases hnc : C.NoConflict [g₁, g₂, g₃]
-      · exact CUm.red (.memcpyZero hnc hN.symm hZd hZs hbd hwr) hvr
+      · exact CUm.red (.memcpyZero hnc hN.symm hZd hZs) hvr
       · refine CUm.wrong hin ?_
         rintro ⟨r', m'', hr⟩
         cases hr with
@@ -75,9 +76,9 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
     cases hr with
     | memcpy _ hpos hRd hRs hbd hwr hbs hdisj =>
       subst hN; exact h ⟨_, _, .copy hpos hd hs hRd hRs hbd hwr hbs hdisj⟩
-    | memcpyZero _ hz hZd hZs hbd hwr =>
+    | memcpyZero _ hz hZd hZs =>
       rw [hN, hz] at h
-      exact h ⟨_, _, .copyZero hd hs hZd hZs hbd hwr⟩
+      exact h ⟨_, _, .copyZero hd hs hZd hZs⟩
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
