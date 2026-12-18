@@ -181,8 +181,6 @@ import VerifiedCC.Proof.Emit.SeqAlu
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Target.ForeignStaticTests
 import VerifiedCC.Target.ForeignPrivateTests
-import VerifiedCC.Target.OpenIface
-import VerifiedCC.Target.ClassifyAgree
 import VerifiedCC.Target.OpenFloatTests
 import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
