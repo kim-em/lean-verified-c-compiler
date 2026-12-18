@@ -34,8 +34,8 @@ Proposed, not yet in PLAN.md: milestone 14, C function specifications
 and Lean-toolchain interop (#236, open).
 
 - **4.** Open: #636 (string literals as static objects, ledger 49:d;
-  it changes `Correctness.lean` statement text, so it waits for the
-  maintainer's approval), #664 (floats, the assembly, part A), #568
+  its `Correctness.lean` statement change is approved, and it merges
+  after #469 and #664), #664 (floats, the assembly, part A), #568
   (frontend repin, labels as values refused), and #643 and #671
   (#440 PRs 3 and 3b, both `needs-human-review`).
 - **5.** Open: #654 (dependency-file follow-ups, #634) and #469
