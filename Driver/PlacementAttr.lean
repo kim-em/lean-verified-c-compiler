@@ -52,7 +52,7 @@ every occurrence of these attributes (`placementAttrs`) in the
 preprocessed unit (`placementAttrsIn`), wherever it is written and
 whether or not GCC would honour it there, in system headers too (glibc
 2.34's headers, and GCC 11.5's and 14's own, use none). An occurrence is one in a GNU
-`__attribute__((...))` group (any spelling of the name, `retain` or
+`__attribute__((...))` or `__attribute((...))` group (any spelling of the name, `retain` or
 `__retain__`) or in a C23 `[[...]]` one under the `gnu` namespace
 (`[[gnu::noinit]]`, `[[__gnu__::__noinit__]]`). GCC ignores the
 attribute in a C23 group without that namespace (`[[noinit]]`, with a
@@ -130,9 +130,9 @@ def pointerAttrs : List (String × String) :=
    ("common", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the object a common symbol, so lean-cc could emit an ordinary definition instead"),
    ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing unless it keeps an explicit 'common' on a declaration of the object from taking effect; it is refused with the other symbol attributes written there"),
    ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
-   ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so lean-cc could emit a different symbol"),
+   ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so under lean-cc the alias could be left undefined"),
    ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),
-   ("tls_model", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and change the code that accesses the thread-local object, which lean-cc would not"),
+   ("tls_model", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and change the code that accesses the thread-local object; lean-cc discards it (a thread-local object is outside the slice on its own as well)"),
    ("gnu_inline", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make an inline definition emit no symbol, so lean-cc could emit a different set of symbols")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's

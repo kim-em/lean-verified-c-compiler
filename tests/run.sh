@@ -2394,12 +2394,14 @@ printf '#define SWAP(a, b) b a\nSWAP(int __attribute__((noinit)) p;, int __attri
 if "$cc" -fsyntax-only "$out/pa-swap.c" 2>"$out/s1.err"; then fail "intake: pa-swap.c must be refused"
 elif [ "$(grep -E 'error: .*\[slice\.placement-attribute\]$' "$out/s1.err" | sed -E "s/.*error: the attribute '([^']*)' is outside the slice.*/\\1/" | tr '\n' ' ')" = "retain noinit " ]; then pass "intake: refusals follow the order of the expanded tokens"
 else fail "intake: pa-swap.c: $(head -3 "$out/s1.err")"; fi
-printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain, section(".bank"))) = 1;\nint main(void) { return x - 1; }\n' > "$out/pa-sec.c"
+printf '#if __has_attribute(noinit)\n#endif\n_Thread_local int t;\nint x __attribute__((retain, section(".bank"))) = 1;\nint main(void) { return x - 1 + t; }\n' > "$out/pa-sec.c"
 if "$cc" -fsyntax-only "$out/pa-sec.c" 2>"$out/s1.err"; then fail "intake: retain with section (pa-sec.c) must be refused"
-else pa_at "$out/pa-sec.c:3:5" slice.attribute && pa_at "$out/pa-sec.c:3:22" slice.placement-attribute \
+else pa_at "$out/pa-sec.c:4:5" slice.attribute && pa_at "$out/pa-sec.c:4:22" slice.placement-attribute \
+  && [ "$(pa_codes)" = "[slice.global] [slice.attribute] [slice.placement-attribute] [slice.placement-attribute] " ] \
+  && [ "$(pa_verdict "$out/pa-sec.c")" = "outside the slice (4 reasons above)" ] \
   && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
   && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
-  && pass "intake: retain with section is refused with both reasons, and the query's after the written attribute's" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: retain with section is refused with both reasons, alongside a thread-local object, and the query's after the written attribute's" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
 # An attribute written after a macro expansion on the same line keeps its
 # own column, and a unit gets both driver reasons
 # (a member's alignment specifier and the placement attribute) when
@@ -2416,12 +2418,13 @@ printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint
 if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
 else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
   && pass "intake: retain after a macro expansion is reported at its own column" || fail "intake: pa-col.c: $(head -3 "$out/s1.err")"; fi
-printf '#if __has_attribute(noinit)\n#endif\nstruct S { _Alignas(4) int n; };\nint get(struct S *s) { return s->n; }\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-mem.c"
+printf '#if __has_attribute(noinit)\n#endif\nstruct S { _Alignas(4) int n; };\nstruct T { _Alignas(4) int m; };\nint get(struct S *s, struct T *u) { return s->n + u->m; }\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-mem.c"
 if "$cc" -fsyntax-only "$out/pa-mem.c" 2>"$out/s1.err"; then fail "intake: retain with a member alignment specifier (pa-mem.c) must be refused"
-else [ "$(pa_n slice.member-align "")" -ge 1 ] && pa_at "$out/pa-mem.c:5:22" slice.placement-attribute \
+else [ "$(pa_codes)" = "[slice.member-align] [slice.member-align] [slice.placement-attribute] [slice.placement-attribute] " ] && pa_at "$out/pa-mem.c:6:22" slice.placement-attribute \
+  && [ "$(pa_verdict "$out/pa-mem.c")" = "outside the slice (4 reasons above)" ] \
   && [ "$(pa_n slice.placement-attribute "the preprocessor query __has_attribute(noinit) is outside the slice")" = 1 ] \
   && [ "$(pa_kinds)" = "attribute,preprocessor query," ] \
-  && pass "intake: retain and a query (in that order) are refused alongside a member alignment specifier" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
+  && pass "intake: retain and a query (in that order) are refused alongside two member alignment specifiers" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
 # Strict C17 under -w: the reserved spelling __persistent__ is still
 # refused, with no frontend warning shown. A backslash-newline splice in
 # the group does not hide it (its position can be the logical line's
