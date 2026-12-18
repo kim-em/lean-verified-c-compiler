@@ -297,7 +297,12 @@ try:
           rep and any("lean-cc is not up to date with the sources (output " in k for k in rep["new"]), new(rep))
     r, rep = report(make_run(tests=["dep_pins: checkout A is dirty", "the dependency checkouts are not at their pins"], rc={"tests": 1}))
     r, rep = report(make_run(tests=["dep_pins: checkout B is dirty", "the dependency checkouts are not at their pins"], rc={"tests": 1}))
-    check("the same last line after other diagnostics is another failure", rep and len(rep["new"]) == 1, new(rep))
+    check("the same last line after other diagnostics is another failure",
+          rep and len(rep["new"]) == 1 and rep["new"][0] not in json.load(open(os.path.join(
+              state, "runs", sorted(os.listdir(os.path.join(state, "runs")))[-2], "report.json")))["failures"], new(rep))
+    r, rep = report(make_run(tests=["FAIL old", "---", "1 passed, 0 failed"], rc={"tests": 1}))
+    check("exit 1 with no failure counted is a failure even beside a FAIL line",
+          rep and "tests: tests/run.sh exited 1 with no failure counted" in rep["new"], new(rep))
     r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed"], rc={"tests": 2}))
     check("tests/run.sh failing without a FAIL line is a failure",
           rep and "tests: tests/run.sh failed without a FAIL line: 1 passed, 0 failed" in rep["new"], new(rep))

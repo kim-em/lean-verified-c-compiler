@@ -332,6 +332,8 @@ def tests_failures(log, status, norm):
         out.append(("tests", "tests: the summary counts more failures than there are FAIL lines", [log.summary] + tail))
     if status == "0" and failed:
         out.append(("tests", "tests: tests/run.sh exited 0 with failures counted", [log.summary]))
+    if status == "1" and not failed:
+        out.append(("tests", "tests: tests/run.sh exited 1 with no failure counted", [log.summary] + tail))
     if status != "0" and not nfail and not failed:
         out.append(("tests", "tests: tests/run.sh failed without a FAIL line: " + last, [f"exit status {status}"] + tail))
     if passed == 0:

@@ -4006,7 +4006,8 @@ python3 -I "$root/tests/daily_main_test.py" > "$out/daily-main-test.log" 2>&1; d
 grep -E '^(PASS|FAIL) ' "$out/daily-main-test.log"
 passes=$((passes + $(grep -c '^PASS ' "$out/daily-main-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/daily-main-test.log")))
-if [ "$drc" -ne 0 ] && ! grep -q '^FAIL ' "$out/daily-main-test.log"; then
+if { [ "$drc" -ne 0 ] && ! grep -q '^FAIL ' "$out/daily-main-test.log"; } || [ "$drc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
   fail "daily-main unit tests exited $drc: $(tail -3 "$out/daily-main-test.log")"
 elif [ "$(tail -1 "$out/daily-main-test.log")" != "daily-main: $(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log") tests" ] \
      || ! grep -q '^PASS ' "$out/daily-main-test.log"; then

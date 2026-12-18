@@ -95,19 +95,22 @@ if [ $# -gt 0 ]; then
 fi
 
 # gh is not required: without it the failures wait in pending.json.
-for t in git lake python3 systemd-run systemctl timeout flock sha256sum; do
+for t in git lake python3 systemd-run systemctl timeout flock setsid sha256sum; do
   command -v "$t" > /dev/null || { echo "daily-main: $t is not on PATH ($PATH)" >&2; exit 2; }
 done
 mkdir -p "$state/runs" "$bin" || exit 2
 # One run at a time: the rest of this script runs under flock(1), which
 # holds the lock itself (-o: the run's processes do not inherit it, so none
 # left behind can keep it).
-# A signal to this, the entry point, goes to the whole process group (the
-# run, a candidate, the suite's processes), whose traps stop the suite.
+# The run gets a process group of its own (setsid), and a signal to this,
+# the entry point, goes to that group (the run, a candidate, the suite's
+# processes), whose traps stop the suite; nothing else in the caller's
+# group is touched.
 if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
-  trap 'trap - INT TERM HUP; kill -TERM 0; wait; exit 2' INT TERM HUP
-  DAILY_MAIN_LOCKED=1 flock -n -o -E 75 "$state/lock" bash "$self" "$@" &
-  wait "$!"; rc=$?
+  DAILY_MAIN_LOCKED=1 setsid -w flock -n -o -E 75 "$state/lock" bash "$self" "$@" &
+  lpid=$!
+  trap 'trap - INT TERM HUP; kill -TERM -- "-$lpid"; wait "$lpid"; exit 2' INT TERM HUP
+  wait "$lpid"; rc=$?
   if [ "$rc" = 75 ]; then
     # Recorded, so that the next run reports it rather than a day passing
     # unseen.
@@ -153,7 +156,7 @@ clear_scopes() {
       [ -n "$u" ] || continue
       echo "daily-main: stopping $u, left by an earlier run"
       systemctl --user stop "$u"
-      scope_gone "$u" || { err "cannot confirm that $u, left by an earlier run, has stopped"; clear=0; }
+      scope_gone "$u" || { echo "daily-main: $u not confirmed stopped" >&2; err "cannot confirm that a scope left by an earlier run has stopped"; clear=0; }
     done <<< "$units"
   else
     err "cannot list the scopes of earlier runs (systemctl --user list-units failed)"; clear=0
@@ -234,9 +237,10 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     fi
     if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
     else err "main's version of scripts/daily-main.sh exited $crc without naming a reported run; the installed version ran instead"; fi
-    # Whatever it left running is stopped before this version goes on.
+    # Whatever it left running is stopped before this version goes on;
+    # then its staging goes.
     clear_scopes
-    [ "$clear" = 1 ] || have=
+    if [ "$clear" = 1 ]; then rm -rf "$cand" "$proof"; else have=; fi
   else
     err "main's scripts/daily-main.sh or scripts/daily_main.py does not parse; the installed version ran instead"
   fi
@@ -291,7 +295,11 @@ if [ -n "$have" ]; then
     -- env -i "${envs[@]}" bash "$self" --suite "$wt" "$run" "$state/bench-cache-$mh" &
   wait "$!"; src=$?
   systemctl --user stop "$unit.scope" 2> /dev/null
-  scope_gone "$unit.scope" || err "cannot confirm that the suite's scope $unit.scope has stopped"
+  if ! scope_gone "$unit.scope"; then
+    # Left for the next run to report, once the scope is confirmed stopped.
+    echo "daily-main: cannot confirm that $unit.scope has stopped; this run is left unreported" >&2
+    exit 2
+  fi
   trap - INT TERM HUP
   [ -s "$run/plan.txt" ] || err "the suite did not start (systemd-run exited $src)"
   [ "$src" = 0 ] || [ ! -s "$run/plan.txt" ] || err "the suite's scope exited $src"
