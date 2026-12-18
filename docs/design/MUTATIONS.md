@@ -4472,7 +4472,7 @@ covered by the Lean tests alone.
 
 After the first 40, a sweep of single-edit narrowings of each of these
 guards (first-only, last-only, one-type-only, one-section-only, a
-dropped conjunct) added the 60 rows from `sb-copy-weak` on, all killed
+dropped conjunct) added the 72 rows from `sb-copy-weak` on, all killed
 by their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -4577,6 +4577,18 @@ by their named tests.
 | `sb-init-initarray` | Target/ImageCheck | initFiniProblems: DT_INIT_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
 | `sb-init-wired-tags` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with a direct tag | Target/ImageTests `shared_init_fini` | |
 | `sb-init-wired-relocs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with dynamic relocations | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-last` | Target/Elf | dynRelocErrors: only a COPY last in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-object` | Target/Elf | dynRelocErrors: only a COPY of an STT_OBJECT symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-copy-size8` | Target/Elf | dynRelocErrors: only a COPY of an 8-byte symbol is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-last-i` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's last slot | Target/ElfTests `shared_relocs` | |
+| `sb-slots-firstsec` | Target/ImageCheck | sharedLoadProblems: only the first relocation section's slots are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-end` | Target/ImageCheck | sharedLoadProblems: only a range's last byte is tested against the writable pages | Target/ImageTests `shared_meta` | |
+| `sb-meta-arrays-last` | Target/ImageCheck | sharedLoadProblems: only the last present table is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-tables-first` | Target/ImageCheck | sharedLoadProblems: only the first lookup table section is metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-tables-last` | Target/ImageCheck | sharedLoadProblems: only the last lookup table section is metadata | Target/ImageTests `shared_meta` | |
+| `sb-init-code-last` | Target/ImageCheck | initFiniProblems: only the last executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-first` | Target/ImageCheck | initFiniProblems: a table must lie in the first allocated section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-last` | Target/ImageCheck | initFiniProblems: a table must lie in the last allocated section | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 

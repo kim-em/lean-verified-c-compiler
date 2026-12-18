@@ -1350,8 +1350,10 @@ fi
 # (ImageTests.shared_meta, shared_init_fini; ElfTests.shared_relocs); a
 # repeated tag and a missing size tag are both theirs and fixtures here
 # (tagN.so, initnosz.so).
-# `dyntagval SO NAME`: the hex value (no 0x, no leading zeros, 0 kept) of the
-# dynamic tag readelf names (NAME); fails on a failed read or an absent tag.
+# `dyntagval SO NAME`: the value of the dynamic tag readelf names (NAME), as
+# readelf spells it, a 0x prefix and leading zeros stripped (0 kept): hex
+# for an address, decimal for a count; fails on a failed read or an
+# absent tag.
 dyntagval() {
   local o; o=$(readelf -dW "$so/$1.so") || return 1
   awk -v n="($2)" '!f && $2 == n { v = $3; sub(/^0x0*/, "", v); if (v == "") v = "0"; print v; f = 1 } END { exit !f }' <<< "$o"
@@ -1431,11 +1433,13 @@ if [ -e "$so/plain.so" ]; then
     acceptso "a DT_INIT past the DT_NULL terminator (not read)" tagpad lib
   else fail "shared object: fixture tagpad: $(head -3 "$so/corrupt-err")"; fi
   # DT_RELACOUNT raised by one, over the first DT_RELA record that is not
-  # relative (the CRT's GLOB_DAT): glibc would apply it as relative.
-  if relocs plain && rc=$(dyntagval plain RELACOUNT) \
-    && premise "plain.so: the DT_RELA record after the counted ones is not relative" \
+  # relative (the CRT's GLOB_DAT): glibc would take it as part of its
+  # relative-relocation prefix, an invalid record there.
+  if ! rc=$(dyntagval plain RELACOUNT); then fail "shared object: fixture premise: plain.so has DT_RELACOUNT"
+  elif relocs plain \
+    && premise "plain.so: the DT_RELA record after the counted ones is a GLOB_DAT" \
       awk -v n="$rc" '/relocation section/ { s++; next } s == 1 && $1 ~ /^[0-9a-f]+$/ && NF >= 3 { k++; if (k == n + 1) t = $3 }
-        END { exit !(t != "" && t != "R_X86_64_RELATIVE") }' "$so/plain.rel"; then
+        END { exit !(t == "R_X86_64_GLOB_DAT") }' "$so/plain.rel"; then
     if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/relacount.so" dyntag 0x6ffffff9 $((rc + 1)) 2>"$so/corrupt-err"; then
       reject "shared object: DT_RELACOUNT over a GLOB_DAT" "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE" \
         "$cc" --check-image="$so/relacount.so" --loader-only

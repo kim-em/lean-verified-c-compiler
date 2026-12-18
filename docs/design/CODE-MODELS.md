@@ -1875,8 +1875,8 @@ Each PR is reported before it starts.
    not a bias relocation), every `JUMP_SLOT` slot on the `PT_GNU_RELRO`
    pages and the loader metadata (lookup tables, `.dynamic`,
    `PT_DYNAMIC`, the nonempty initialiser and finaliser tables; the
-   reader's rules and the full check's relative-relocation rule make all
-   but the lookup tables writable at load) meeting no writable load's
+   reader's rules make `.dynamic` writable at load, and the full check's
+   relative-relocation rule the nonempty tables) meeting no writable load's
    pages or wholly on the protected ones (`ImageCheck.sharedLoadProblems`; every slot, the
    coordinator's ruling, so a layout that leaves a slot unprotected, as
    `-z norelro` does, is a recorded refusal, docs/COMPLETENESS.md), the initialiser and finaliser

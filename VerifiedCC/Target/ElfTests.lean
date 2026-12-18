@@ -2319,6 +2319,16 @@ theorem shared_relocs : True := by
     (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
   run_tac (expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 2)])))
     (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  -- A COPY first in its table, before another record; a COPY of a
+  -- `STT_NOTYPE` symbol of 4 bytes.
+  run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
+      if rs.index == 8 then { rs with relocs := [copy5, rel8] } else rs })
+    (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object")))
+  run_tac (expectEq (dynErr { sharedF (dynRel := copy5) with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with type := 0, size := 4 } else d })
+    (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object")))
+  -- A defined slot first in its table, an undefined one after it.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs.map fun rs => { rs with relocs := rs.relocs.reverse } })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
   -- A COPY of a strong definition, its table before `DT_JMPREL`'s.
   run_tac do
     let g := sharedF (dynRel := copy5)

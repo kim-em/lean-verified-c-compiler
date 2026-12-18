@@ -1808,6 +1808,11 @@ theorem shared_slots : True := by
   -- Writable metadata in the first of two writable loads.
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x4100) (segs := [soRwLoadAt 0x6000 0x100]))).map toString)
     (soMetaMsg ".dynsym" "0x4100" "0x4130"))
+  -- A slot in the second of two relocation sections.
+  run_tac do
+    let rs := soRelaSec 8 ".rela.dyn" [{ offset := 0x3ff0, type := 6, sym := 1, addend := 0 }]
+    expectEq ((sharedLoadProblems { soLoadF 0x4000 with dynRelocs := rs :: (soLoadF 0x4000).dynRelocs }).map toString)
+      (soSlotMsg "0x4000")
   -- A slot is found by its type, whatever its relocation section's name.
   run_tac (expectEq ((sharedLoadProblems { soLoadF 0x4000 with
       dynRelocs := (soLoadF 0x4000).dynRelocs.map fun rs => { rs with name := ".rela.other" } }).map toString) (soSlotMsg "0x4000"))
@@ -1931,6 +1936,12 @@ theorem shared_meta : True := by
   -- `[0, 0x1000)` leaves `.dynsym` at `0x100` read-only.
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8
     (segs := [{ soRwLoadAt 0 0x1000 with index := 9, type := Elf.PT_GNU_STACK, filesz := 0, align := 16 }]))).map toString) [])
+  -- A range from the writable pages into a read-only load, for both
+  -- tables.
+  run_tac do
+    for (t, tsz, nm) in [(25, 27, "DT_INIT_ARRAY"), (26, 28, "DT_FINI_ARRAY")] do
+      expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(t, 0x4ff8), (tsz, 16)]) (segs := [soRoLoadAt 0x5000]))).map toString)
+        (soMetaMsg nm "0x4ff8" "0x5008")
   -- A range from a read-only load into the protected pages meets the
   -- writable load and is not wholly protected.
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x2ff8), (27, 16)]) (segs := [soRoLoadAt 0x2000]))).map toString)
@@ -2090,8 +2101,8 @@ theorem shared_init_fini : True := by
       -- A relative relocation one byte into the entry is not the entry's;
       -- two at the entry are not one.
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401010), (0x3000, 0x401012)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
-      -- A table starting before our `main` and meeting it at its second
-      -- entry; a table in a section with no file contents.
+      -- A table starting before our data piece at `0x403000` and meeting
+      -- it at its second entry; a table in a section with no file contents.
       expectEq (soInitWhy (soInitF [(t, 0x402ff8), (tsz, 16)] [(0x402ff8, 0x401010), (0x403000, 0x401010)] (more := [soAcrossData])))
         (soInitMsg nm "the table at 0x402ff8 meets our pieces")
       -- Entry 0 bad, entry 1 good.
@@ -2099,6 +2110,8 @@ theorem shared_init_fini : True := by
         (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
       expectEq (soInitWhy (soInitF [(t, 0x7000), (tsz, 8)] [(0x7000, 0x401010)] (more := [soDataNobits])))
         (soInitMsg nm "the table at 0x7000 of 8 bytes is not inside one allocated section with file contents")
+      -- With a later allocated section without file contents, a good table passes.
+      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401010)] (more := [soDataNobits]))) []
       expectEq (soInitWhy (soInitF [(t, 0x7800), (tsz, 8)] [(0x7800, 0x401010)] (more := [soDataNoAlloc])))
         (soInitMsg nm "the table at 0x7800 of 8 bytes is not inside one allocated section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3001, 0x401010)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")

@@ -41,8 +41,8 @@ usage: corrupt.py IN OUT KIND ARG...
   secunalloc SECTION  clear SHF_ALLOC on SECTION (its address is kept)
   dynadd TAG V      turn the first DT_NULL entry of the dynamic section into (TAG, V),
                     keeping a DT_NULL after it
-  dynpad TAG V      turn the last entry of the dynamic section, a DT_NULL after the
-                    first, into (TAG, V): past the terminator
+  dynpad TAG V      turn the second-to-last entry of the dynamic section, a DT_NULL
+                    after the first and before another, into (TAG, V): past the terminator
   dynend TAG SECTION  set the value of every dynamic-section entry with tag TAG to the
                     end address of SECTION (sh_addr + sh_size), before the first DT_NULL
   interpvaddr D     add D to p_vaddr of PT_INTERP
@@ -317,9 +317,9 @@ def main():
     elif kind == "dynpad":
         h = next(h for h in sections(b) if h["type"] == 6)
         tags = [struct.unpack_from("<Q", b, h["off"] + 16 * i)[0] for i in range(h["size"] // 16)]
-        if tags.index(0) == len(tags) - 1 or tags[-1] != 0:
-            raise SystemExit("no DT_NULL entry after the terminator")
-        struct.pack_into("<QQ", b, h["off"] + 16 * (len(tags) - 1), int(args[0], 0), int(args[1], 0))
+        if len(tags) < 3 or tags.index(0) >= len(tags) - 2 or tags[-1] != 0 or tags[-2] != 0:
+            raise SystemExit("no two DT_NULL entries after the terminator")
+        struct.pack_into("<QQ", b, h["off"] + 16 * (len(tags) - 2), int(args[0], 0), int(args[1], 0))
     elif kind == "dynend":
         e = section(b, args[1])
         h = next(h for h in sections(b) if h["type"] == 6)
