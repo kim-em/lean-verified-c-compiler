@@ -1744,10 +1744,14 @@ theorem compound_bswap_return_restricted :
       ([], ["slice.expr", "slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
   decide +kernel
 
-/- The frontend's checker refuses `void f(void) { return __builtin_trap(); }`
-(C17 6.8.6.4p1 makes it a constraint violation; `StmtWT.retSome` asks a
-non-`void` return type since lean-c-frontend 521a0a90), as the slice does
-(`slice.return-void`). -/
+/- The frontend's checker refuses the raw node `voidRetTrap`, a
+`.ret (some e)` with a `void` `e` (C17 6.8.6.4p1 makes it a constraint
+violation; `StmtWT.retSome` asks a non-`void` return type since
+lean-c-frontend 521a0a90), as the slice does (`slice.return-void`). From
+source the frontend never gives that node: under a GNU dialect
+`void f(void) { return __builtin_trap(); }` elaborates to
+`__builtin_trap(); return;` (lean-c-frontend#231), and under `-std=c17`
+it is refused (`stmt.return-value`). -/
 #guard !(Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())
 
 /-! ### The small constructs the semantics has rules for (PR #176)
