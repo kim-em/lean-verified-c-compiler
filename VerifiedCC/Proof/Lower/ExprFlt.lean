@@ -277,6 +277,7 @@ theorem step_ftoi {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
         | fltToWide _ _ _ hdst hw' =>
           cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
         | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+      | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
       | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
       | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
@@ -313,6 +314,7 @@ theorem step_ftoi_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
     | fltToWide _ _ _ hdst hw' =>
       cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
     | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+  | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
   | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
   | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
 
@@ -344,6 +346,7 @@ theorem step_fconv {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType}
           rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
           exact CUm.red (.conv (.fltToFlt hk' hsrc hf₁ hfk hff hfc)) (valR_set (tyOK_fltConv hfc))
         | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+      | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
       | convEnumFlt _ hen hc =>
         rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
         split at hen
@@ -376,6 +379,7 @@ theorem step_fconv_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qua
       rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
       exact h ⟨_, _, .fconv hv.1 hfc'⟩
     | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
+  | convQualImplicit => rcases hck with h | h | h | h | h <;> cases h
   | convEnumFlt _ hen hc =>
     rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
     split at hen

@@ -198,7 +198,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       exact ih (.op hn hseq (fun x hx => by
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
         rcases hx with rfl | rfl <;> first | exact .loc | exact .val) fun _ _ h => by subst h; simp [compoundLhs] at hl)
-  | convEnumFlt => exact .val
+  | convEnumFlt | convQualImplicit => exact .val
   | objectSize | overflowP | fltBuiltin => exact .val
 
 theorem holesL_append : ∀ (ks ks' : List RExpr), holesL (ks ++ ks') = holesL ks + holesL ks'
@@ -386,8 +386,8 @@ theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (
 
 /-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
 a compound assignment or `++`/`--` to be non-volatile. -/
-theorem GR.not_volRMW {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
-    (hv : VolRMW L.target r m evs r' m') : False := by
+theorem GR.not_volRMW {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
+    (hv : VolRMW L.target P r m evs r' m') : False := by
   cases hv with
   | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv | vmPtrCompound hv | vmPtrIncDec hv =>
     cases h with

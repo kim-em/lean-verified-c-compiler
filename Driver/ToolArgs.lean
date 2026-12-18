@@ -9,22 +9,17 @@ import Driver.Flags
 
 `lean-cc` hands options to the host preprocessor (`-Wp,…`,
 `-Xpreprocessor`), assembler (`-Wa,…`, `-Xassembler`) and linker
-(`-Wl,…`, `-Xlinker`), and reads the command lines gcc itself plans
-(`gcc -###`) to find every file a step writes. All of these are read with
+(`-Wl,…`, `-Xlinker`). All of these are read with
 one operand-aware model: a table of each tool's options and their arity
 (`Arity`), and one parser (`parseArgs`) that consumes an option's operand
 together with the option, separate or joined, so that an operand is never
 taken for an option (`-MT -MF` names the target `-MF`) and an option is
 never missed in a joined spelling (`-MFfile`, `--MD=file`).
 
-The tables have two uses:
-* **forwarded** words (the user's `-Wp,`/`-Wa,`/`-Wl,` words) are
-  validated: a word the model cannot classify is refused, not guessed; so
-  are forwarded response files (`@file`), which the tool would expand
-  after the driver's checks, and options that change the target;
-* **planned** command lines (from `gcc -###`) are read for the files they
-  write (`Spec.writes`); there an unknown word is a flag, because every
-  word in them comes from options the driver has already validated.
+The tables validate **forwarded** words (the user's `-Wp,`/`-Wa,`/`-Wl,`
+words): a word the model cannot classify is refused, not guessed; so are
+forwarded response files (`@file`), which the tool would expand after the
+driver's checks, and options that change the target.
 -/
 
 namespace Driver
@@ -51,18 +46,18 @@ inductive Arity where
 structure Spec where
   name : String
   arity : Arity
-  /-- The operand is a file the tool writes. -/
-  writes : Bool := false
-  /-- The operand is a file the tool reads (a linker script, a version
-  script), not a name of another kind (a symbol, an address, a library
-  to search for). Issue #19: `-Wl,-e,main -o main` names no file read. -/
-  reads : Bool := false
   /-- May the user forward it? (`-o` given to the assembler or linker
   behind gcc's back, for example, may not.) -/
   forward : Bool := true
-  /-- The destination it sets, for an option that `writes`: of the options
-  setting one destination, the last one given wins (`-MD x.d -MF y.d`
-  writes only `y.d`). Empty: the option's own name. -/
+  /-- The destination it sets, for an option whose operand is a file the
+  tool writes: of the options
+  setting one destination, the last one given wins (`-Map=x.map -Map=y.map`
+  writes only `y.map`). Empty: no destination recorded. In the
+  assembler's and linker's tables, which `tests/driver/ToolTables.lean`
+  exports, every option whose operand names a file it writes has one (the
+  exporter reads such a writer by a nonempty slot; a flag that writes a
+  file of its own, such as `--force-exe-suffix`, is tested apart); the
+  preprocessor's and gcc's tables do not record them. -/
   slot : String := ""
   deriving Repr, Inhabited
 
@@ -70,7 +65,8 @@ structure Spec where
 command line is read). -/
 def Spec.flagOf (name : String) : Spec := { name, arity := .flag }
 
-/-- The destination an option sets (`Spec.slot`). -/
+/-- The destination an option sets (`Spec.slot`), or its own name for an
+option without one. -/
 def Spec.slotName (s : Spec) : String := if s.slot.isEmpty then s.name else s.slot
 
 /-- One argument as the tool reads it. `words` are the command-line words
@@ -97,22 +93,22 @@ private def drop'' (s : String) (n : Nat) : String := (s.drop n).toString
 
 /-- A long option of a tool that reads long options with one dash or two
 (`getopt_long_only`: GNU `as` and `ld`): both spellings. -/
-def long (name : String) (arity : Arity) (writes : Bool := false) (forward : Bool := true)
+def long (name : String) (arity : Arity) (forward : Bool := true)
     (slot : String := "") : List Spec :=
-  [{ name := "-" ++ name, arity, writes, forward, slot }, { name := "--" ++ name, arity, writes, forward, slot }]
+  [{ name := "-" ++ name, arity, forward, slot }, { name := "--" ++ name, arity, forward, slot }]
 
 /-- A long option that GNU ld reads with two dashes only: with one dash it
 reads the word as a single-letter option with its operand joined
 (`-omagic` is `-o magic`, `-library` is `-l ibrary`). -/
-def long2 (name : String) (arity : Arity) (writes : Bool := false) (forward : Bool := true)
+def long2 (name : String) (arity : Arity) (forward : Bool := true)
     (slot : String := "") : List Spec :=
-  [{ name := "--" ++ name, arity, writes, forward, slot }]
+  [{ name := "--" ++ name, arity, forward, slot }]
 
 /-- What to do with a word that no spec classifies. -/
 inductive Unknown where
   /-- Refuse it (a forwarded position). -/
   | refuse
-  /-- Take it as a flag (a command line gcc planned from validated options). -/
+  /-- Take it as a flag (words the driver has already validated). -/
   | asFlag
   deriving BEq
 
@@ -164,10 +160,10 @@ def cppTable : List Spec :=
     "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib", "-imultiarch"].map
       ({ name := ·, arity := .sepOrJoined })) ++
   -- One dependency file: the last of `-MD FILE`, `-MMD FILE` and `-MF FILE`.
-  [{ name := "-MF", arity := .sepOrJoined, writes := true, slot := "deps" },
-   { name := "-MD", arity := .sep, writes := true, slot := "deps" },
-   { name := "-MMD", arity := .sep, writes := true, slot := "deps" },
-   { name := "-o", arity := .sepOrJoined, writes := true, forward := false }] ++
+  [{ name := "-MF", arity := .sepOrJoined },
+   { name := "-MD", arity := .sep },
+   { name := "-MMD", arity := .sep },
+   { name := "-o", arity := .sepOrJoined, forward := false }] ++
   (["-include", "-imacros"].map ({ name := ·, arity := .sep })) ++
   -- Generated by gcc only.
   (["-dumpbase", "-dumpbase-ext", "-dumpdir", "-auxbase", "-auxbase-strip", "--param"].map
@@ -238,11 +234,11 @@ def asTable : List Spec :=
     "malign-branch-prefix-size", "mlfence-after-load", "mlfence-before-indirect-branch",
     "mlfence-before-ret"].flatMap (long · .sepOrEq)) ++
   long "compress-debug-sections" .flagOrEq ++
-  long "MD" .sepOrEq (writes := true) (slot := "deps") ++
+  long "MD" .sepOrEq (slot := "deps") ++
   (["-D", "-f", "-g", "-J", "-L", "-M", "-R", "-W", "-Z", "-v", "-V", "-w", "-X", "-k",
     "-n", "-q", "-s", "-O", "-O0", "-O1", "-O2", "-Os"].map Spec.flagOf) ++
   [{ name := "-I", arity := .sepOrJoined }, { name := "-Q", arity := .sepOrJoined },
-   { name := "-o", arity := .sepOrJoined, writes := true, forward := false }]
+   { name := "-o", arity := .sepOrJoined, forward := false, slot := "o" }]
 
 /-- The assembler's listing options, `-a[cdghlmns]*[=FILE]`: the argument,
 with the file it writes if any (the last `=FILE` wins). -/
@@ -254,10 +250,10 @@ def asListing (w : String) : Option Arg :=
       | l :: rest => (l, some ("=".intercalate rest))
       | [] => ("", none)
     if letters.toList.all fun c => "cdghlmns".toList.contains c then
-      some (.opt { name := "-a", arity := .flag, writes := file.isSome, slot := "listing" } file [w])
+      some (.opt { name := "-a", arity := .flag, slot := "listing" } file [w])
     else none
 
-/-- The special cases of `as`'s words, in a planned command line. -/
+/-- The special cases of `as`'s words. -/
 def asPre (w : String) (_ : List String) : Option (Except String (Arg × Nat)) :=
   (asListing w).map fun a => pure (a, 1)
 
@@ -285,8 +281,7 @@ def parseAsmForwarded (ws : List (String × String)) : Except String (List Arg) 
 /-- Issue #19: an assembler option of `asInfoOnly` among the forwarded
 words `ws`, refused when the build assembles (`Driver.parse`): the
 assembler would print and exit without assembling, so the build's steps
-(and its pre-pass for the files the assembler reads) would not produce
-the outputs they plan. -/
+would not produce the outputs they plan. -/
 def asInfoOnlyRefusal (ws : List (String × String)) : Except String Unit := do
   let srcOf (w : String) : String := ((ws.find? (·.1 == w)).map (·.2)).getD w
   match parseAsmForwarded ws with
@@ -404,46 +399,73 @@ only (as `ldLongOperand2`: `-undefined-version` is `-u ndefined-version`;
 def ldLongFlags2 : List String :=
   ["map-whole-files", "ld-generated-unwind-info", "no-omagic", "undefined-version"]
 
-/-- GNU ld's options whose operand is a file it reads (`Spec.reads`): the
-linker scripts (`-T`, `--script`, `-dT`, `--default-script`, `-c`,
-`--mri-script`), `-R`/`--just-symbols` (a file of symbols; as a directory,
-an rpath, which reads nothing), and the version, dynamic, symbol-list,
-remapping, ordering and error-handling files, and the plugin gcc names
-(`-plugin`, which a user cannot forward; Codex round 14 on PR #155). -/
-def ldReadOperands : List String :=
-  ["-T", "-R", "-c"] ++
-  (["script", "default-script", "dT", "just-symbols", "remap-inputs-file", "retain-symbols-file",
-    "section-ordering-file", "version-script", "dynamic-list", "error-handling-script"].flatMap
-    fun n => ["-" ++ n, "--" ++ n]) ++
-  ["--mri-script", "--export-dynamic-symbol-list", "-plugin", "--plugin"]
-
 /-- GNU ld's table. The output (`-o`, `--output`), the plugin and its
 options come from gcc only. ld's options beginning with `o` have two
 dashes only (`-omagic` is `-o magic`). Each entry is checked against the
-host's linker by `tests/driver/tooltables.sh`. The options of
-`ldReadOperands` read their operand (`Spec.reads`). -/
-def ldTable : List Spec := ldTableAll.map fun s => { s with reads := ldReadOperands.contains s.name }
-where ldTableAll : List Spec :=
+host's linker by `tests/driver/tooltables.sh`. -/
+def ldTable : List Spec :=
   let writes : List (String × String) :=
     [("Map", "map"), ("dependency-file", "deps"), ("out-implib", "implib")]
   let fwd (n : String) := n != "plugin" && n != "plugin-opt"
   (ldShortOperand.map fun n =>
-    if n == "o" then { name := "-o", arity := .sepOrJoined, writes := true, forward := false, slot := "o" }
+    if n == "o" then { name := "-o", arity := .sepOrJoined, forward := false, slot := "o" }
     else { name := "-" ++ n, arity := .sepOrJoined }) ++
   ldShortFlags.map (Spec.flagOf ∘ ("-" ++ ·)) ++
   (ldLongOperand.flatMap fun n =>
     match writes.lookup n with
-    | some slot => long n .sepOrEq true (fwd n) slot
-    | none => long n .sepOrEq false (fwd n)) ++
+    | some slot => long n .sepOrEq (fwd n) slot
+    | none => long n .sepOrEq (fwd n)) ++
   ldLongOperand2.flatMap (long2 · .sepOrEq) ++ ldLongFlags2.flatMap (long2 · .flag) ++
   -- `--flto-partition` takes the next word as its operand, `-flto-partition`
   -- only a joined one, as measured (Codex round 14 on PR #155).
   [{ name := "-flto-partition", arity := .eq }, { name := "--flto-partition", arity := .sepOrEq }] ++
-  long2 "output" .sepOrEq true false "o" ++ long2 "oformat" .sepOrEq ++
-  long2 "out-implib" .sepOrEq true true "implib" ++ long2 "omagic" .flag ++
+  long2 "output" .sepOrEq false "o" ++ long2 "oformat" .sepOrEq ++
+  long2 "out-implib" .sepOrEq true "implib" ++ long2 "omagic" .flag ++
   ldLongOptional.flatMap (long · .flagOrEq) ++
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
+
+/-- GNU ld's long options that the table leaves out (docs on
+`ldLongFlags`) but that ld also reads with one dash, and whether each
+takes an operand: a prefix of one, or the full spelling, is no short
+option with its operand joined (`-aux` is `-auxiliary`, not `-a ux`;
+#378's eighth review). -/
+def ldExcludedOneDash : List (String × Bool) :=
+  [("-auxiliary", true), ("-filter", true), ("-architecture", true)]
+
+/-- Whether the one-dash word `w` (up to an `=`) is a prefix of a long
+option of ld's table, or of one it leaves out (`ldExcludedOneDash`), that it takes with one dash (`-entr` of `-entry`),
+when it is no option of the table as spelled: ld reads such a prefix as
+that option when only one option has it, and otherwise refuses it
+(ld 2.41 says `unrecognized option '-en'`; #378's sixth review). -/
+def ldAbbreviates (w : String) : Bool :=
+  let base := (w.splitOn "=").head!
+  base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
+    (ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) ||
+     ldExcludedOneDash.any fun (n, _) => n.startsWith base)
+
+/-- The name under which a one-dash abbreviation of a long ld option is
+read (`ldAbbrevPrefix` and the word up to its `=`), which
+`ldAbbreviationRefusal` refuses for a link. -/
+def ldAbbrevPrefix : String := "abbrev:"
+
+/-- A one-dash abbreviation `w` (`ldAbbreviates`) read as ld reads it
+(`getopt_long_only`: `-entr` is `-entry`), not as the short option its
+first letter names (`-e ntr`): with its operand joined after `=`, or the
+next word when the options it abbreviates take one (#378's fifth review:
+so that the operand is never read as an option of its own). -/
+def ldAbbrevArg (w : String) (rest : List String) : Arg × Nat :=
+  let base := (w.splitOn "=").head!
+  let spec : Spec := { name := ldAbbrevPrefix ++ base, arity := .sep }
+  let takesOperand := (ldTable.any fun s => !s.name.startsWith "--" && s.name.startsWith base &&
+    (s.arity != .flag && s.arity != .flagOrEq)) || ldExcludedOneDash.any fun (n, op) => op && n.startsWith base
+  -- Everything after the first `=` (`-defsy=x=1`: `x=1`; #378's twelfth
+  -- review).
+  let joined := if w.contains '=' then some ("=".intercalate (w.splitOn "=").tail) else none
+  if w.contains '=' || !takesOperand then (.opt spec joined [w], 1)
+  else match rest with
+    | v :: _ => (.opt spec (some v) [w, v], 2)
+    | [] => (.opt spec none [w], 1)
 
 /-- The special case of ld's `-G`: a size from the next word if that is a
 number (decimal or hexadecimal), else a request for a shared object;
@@ -451,6 +473,7 @@ joined (`-G0x10`), the size must be a number. A shared request is
 `Except.error`. -/
 def ldPre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
   if ldAsksShared w then some (throw w)
+  else if ldAbbreviates w then some (pure (ldAbbrevArg w rest))
   else if w == "-G" then
     match rest with
     | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2))
@@ -459,18 +482,6 @@ def ldPre (w : String) (rest : List String) : Option (Except String (Arg × Nat)
   else if w.startsWith "-G" && !w.startsWith "--" then
     if isLdNumber (drop'' w 2) then some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
     else some (throw w)
-  else none
-
-/-- ld's `-G` with a size, as `ldPre` reads it (a number from the next word,
-or joined), for reading a command gcc plans (`Tool.parse`), whose other
-words are ld's own; a `-G` without a size is left to the table. -/
-def ldSizePre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
-  if w == "-G" then
-    match rest with
-    | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2)) else none
-    | [] => none
-  else if w.startsWith "-G" && !w.startsWith "--" && isLdNumber (drop'' w 2) then
-    some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
   else none
 
 /-- Whether gcc's collect2 removes the word `w` before it runs ld (as
@@ -500,7 +511,45 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   | .ok as => pure as
   | .error w =>
     if ldAsksShared w || w.startsWith "-G" then throw (rejectMsg (srcOf w) whyPic)
+    else if w.startsWith "--ar" && "--architecture".startsWith (w.splitOn "=").head! then
+      throw (rejectMsg (srcOf w) s!"ld refuses '{w}' as ambiguous (a spelling of --architecture); use -A ARCH")
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
+
+/-- Refuse, for a link, a forwarded one-dash word at an option position
+that is a prefix of a long option ld takes with one dash
+(`ldAbbreviates`): ld reads it as that option, or refuses it as ambiguous (`getopt_long_only`: `-entr` is `-entry`).
+The parse reads it as ld does (`ldAbbrevArg`: its operand the next
+word), so outside a link its words are passed over as GCC passes them
+over; in a link it is refused, as the table alone would read it as the
+short option its first letter names (`-e ntr`), its operand another word
+(Codex round 13 on PR
+#155: `-Wl,-entr,--version` links, its entry `--version`, which the
+table reads as a query; #378's first review: for every link, not only
+a rebuild; its second: only in a link, as GCC ignores the linker's
+words otherwise; a link's `-###` plan is refused too, as the table would
+misread it, #378's seventh review). -/
+def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit := do
+  -- Each argument's words are the next ones of `ws`, in order, so the
+  -- argument a word came from is the one at its position (#378's fifth
+  -- review), not the first with the same word.
+  let mut i := 0
+  for a in ← parseLdForwarded ws do
+    let n := match a with | .opt _ _ ws' => ws'.length | .operand _ => 1
+    if let .opt s _ (w :: _) := a then
+      if s.name.startsWith ldAbbrevPrefix then
+        let src := (ws[i]?.map (·.2)).getD w
+        let base := (w.splitOn "=").head!
+        -- One of the options the table leaves out: not supported in any
+        -- spelling (#378's ninth review).
+        if let some (n, _) := ldExcludedOneDash.find? (·.1.startsWith base) then
+          unless ldTable.any fun t => !t.name.startsWith "--" && t.name.length > 2 && t.name.startsWith base do
+            -- ld 2.41 refuses every spelling of `--architecture` as
+            -- ambiguous (#378's tenth review).
+            if n == "-architecture" then
+              throw (rejectMsg src s!"ld refuses '{w}' as ambiguous (a spelling of --architecture); use -A ARCH")
+            throw (rejectMsg src s!"ld reads '{w}' as its option -{n}, which lean-cc does not support")
+        throw (rejectMsg src s!"'{base}' is a prefix of a long option ld takes with one dash, which ld reads as that option (or refuses as ambiguous); spell the option in full")
+    i := i + n
 
 /-! ## The gcc driver -/
 
@@ -508,8 +557,8 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
 composes use them, and its dependency options (where `-MD` and `-MMD` are
 flags, unlike `cc1`'s). -/
 def driverTable : List Spec :=
-  [{ name := "-o", arity := .sepOrJoined, writes := true },
-   { name := "-MF", arity := .sepOrJoined, writes := true },
+  [{ name := "-o", arity := .sepOrJoined },
+   { name := "-MF", arity := .sepOrJoined },
    { name := "-MT", arity := .sepOrJoined }, { name := "-MQ", arity := .sepOrJoined }] ++
   (["-x", "-include", "-imacros", "-Xpreprocessor", "-Xassembler", "-Xlinker", "-T", "-u", "-z",
     "--param"].map ({ name := ·, arity := .sep })) ++
@@ -517,86 +566,5 @@ def driverTable : List Spec :=
     "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib"].map ({ name := ·, arity := .sepOrJoined })) ++
   (["-M", "-MM", "-MD", "-MMD", "-MP", "-MG"].map Spec.flagOf)
 
-/-- Of the options that write, the last one of each destination
-(`Spec.slot`), with its operand: `-MD x.d -MF y.d` writes only `y.d`. -/
-def effectiveWrites (as : List Arg) : List (Spec × String) :=
-  lastOfEach (as.filterMap fun | .opt s (some v) _ => if s.writes then some (s, v) else none | _ => none)
-where
-  lastOfEach : List (Spec × String) → List (Spec × String)
-  | [] => []
-  | (s, v) :: rest =>
-    if rest.any (·.1.slotName == s.slotName) then lastOfEach rest else (s, v) :: lastOfEach rest
-
-/-- The files a gcc command line composed by lean-cc names as outputs
-(`-o`, `-MF`, the last of each), read with `driverTable`. -/
-def driverWrites (args : List String) : List String :=
-  match parseArgs driverTable .asFlag (fun _ _ => none) args with
-  | .ok as => (effectiveWrites as).map (·.2)
-  | .error _ => []
-
-/-! ## Command lines planned by gcc -/
-
-/-- The host programs whose command lines gcc plans (`gcc -###`). -/
-inductive Tool where
-  /-- `cc1`, preprocessing. -/
-  | cpp
-  /-- GNU `as`. -/
-  | as
-  /-- `collect2`, which runs GNU `ld` with its own arguments. -/
-  | ld
-  deriving Repr, BEq, Inhabited
-
-/-- A file a planned command writes. -/
-inductive Dest where
-  | file (path : String)
-  /-- GNU ld's `-Map` operand, with the link's output: where the map goes
-  depends on the operand naming a directory (`ldMapFile`). -/
-  | ldMap (operand output : String)
-  deriving Repr, BEq, Inhabited
-
-/-- Where GNU ld (2.41) writes the map of `-Map M` for the output `out`,
-given whether `M` names a directory: nowhere for `-` (standard output);
-with a `%` in `M`, `M` with its first `%` replaced by `out` (and `.map`
-appended if the `%` ends it); for a directory, `M/BASE.map` where `BASE`
-is the output's file name; else `M`. -/
-def ldMapFile (isDir : Bool) (m out : String) : Option String :=
-  if m == "-" then none
-  else match m.splitOn "%" with
-    | pre :: post :: more =>
-      let rest := "%".intercalate (post :: more)
-      some (pre ++ out ++ (if rest.isEmpty then ".map" else rest))
-    | _ =>
-      if isDir then some (m ++ "/" ++ ((System.FilePath.mk out).fileName.getD out) ++ ".map") else some m
-
-def Dest.resolve (isDir : String → Bool) : Dest → Option String
-  | .file p => some p
-  | .ldMap m out => ldMapFile (isDir m) m out
-
-/-- The table `tool` reads its arguments with, and its special cases. -/
-def Tool.parse : Tool → List String → Except String (List Arg)
-  | .cpp => parseArgs cppTable .asFlag (fun _ _ => none)
-  | .as => parseArgs asTable .asFlag asPre
-  | .ld => parseArgs ldTable .asFlag ldSizePre
-
-/-- The files one command of `gcc -###` writes, run by `tool` with `args`:
-the operands of the options marked `writes`, separate or joined, the last
-of each destination (`effectiveWrites`), standard output excluded. For the linker, the map is placed
-against the effective output (`a.out` by default), and `--force-exe-suffix`
-also writes the output with `.exe` appended (unless it ends so). -/
-def toolWrites (tool : Tool) (args : List String) : List Dest :=
-  match tool.parse args with
-  | .error _ => []
-  | .ok as =>
-    let ws := effectiveWrites as
-    -- `-` is standard output for the preprocessor (`-o -`, `-MF -`); GNU
-    -- as and ld write a file named `-` (`--MD -`, `-a=-`, `-o -`,
-    -- `--dependency-file -`), but for a link map (`ldMapFile`).
-    if tool == .cpp then (ws.filter (·.2 != "-")).map (.file ·.2)
-    else if tool != .ld then ws.map (.file ·.2) else
-      let out := ((ws.find? (·.1.slotName == "o")).map (·.2)).getD "a.out"
-      let exe := as.any fun a => a.name? == some "--force-exe-suffix" || a.name? == some "-force-exe-suffix"
-      let lower := out.toList.map Char.toLower |> String.ofList
-      (ws.map fun (s, v) => if s.slotName == "map" then .ldMap v out else .file v) ++
-        (if exe && !lower.endsWith ".exe" then [.file (out ++ ".exe")] else [])
 
 end Driver

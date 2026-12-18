@@ -193,14 +193,18 @@ stays refused, and so does the alignment of an aligned typedef.
 * Two pointer conversions change only the pointee's qualifiers, and
   both are the frontend's `pointerToPointer` between types with one
   slice type, which `checkConv` already admitted (`identityConv`); the
-  semantics' `Conv.ptrToPtr` leaves the value unchanged:
+  value is unchanged:
   * adding `const` to the pointee, the qualification conversion of
     6.3.2.3p2 (`char *` to `const char *`): implicit, as an argument,
-    by assignment and in `?:`, or by a cast;
-  * removing it, only by an explicit cast (`(char *)p` for a
-    `const char *p`; 6.5.4p3 with 6.3.2.3p7). Assignment and argument
-    passing cannot discard a qualifier (6.5.16.1p1): the frontend
-    refuses `char *q = p;` (`[conv.discards-qualifiers]`). A write
+    by assignment and in `?:`, or by a cast (`Conv.ptrToPtr`);
+  * removing it, by an explicit cast (`(char *)p` for a
+    `const char *p`; 6.5.4p3 with 6.3.2.3p7; `Conv.ptrToPtr`), or
+    implicitly only as a comparison's operand conversion (`p == q` for
+    `char *p` and `const char *q`; `Red.convQualImplicit`, with no
+    alignment check). Assignment, initialisation and argument
+    passing cannot discard a qualifier (6.5.16.1p1; 6.7.9p11,
+    6.5.2.2p2): the frontend refuses `char *q = p;`
+    (`[conv.discards-qualifiers]`). A write
     through the cast pointer is defined when the object was not
     defined `const` (6.7.3p6; `accept/const.c`). An identity `cast` (to the same type, qualifiers
   included) stays refused.
@@ -319,7 +323,18 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   structure or union of `compOk`, even through a pointer
   (`Slice.checkMember`, `Typed.memberOk`: the member exists and its
   offset is below `2 ^ 62`), its value read and written as the member's
-  scalar type, and decayed when it is an array;
+  scalar type, and decayed when it is an array; except, by the
+  decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*), a member access to a union of two or more
+  members holding a pointer at some depth (`slice.ptr-bytes`), the
+  address of a union's member or a subobject of one other than where it
+  is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
+  conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
+  only an array's elements are exempt, also through `&*`, so
+  `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
+  write not at its root, two union member accesses with the write
+  through a union member, or a union member access and a dereference
+  with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
   elements and members (`C.subobject`, recursive, `Typed.fits`), and
@@ -552,6 +567,11 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   type, `[expr.builtin-args]`), and a store through a converted
   pointer to a `const` object has no behaviour in the semantics
   (`Mem.Store`'s `isWritable`).
+* The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): a full expression with the builtin and a `++`,
+  `--` or compound assignment not at its root that the builtin may reach
+  is refused (`slice.builtin-rmw`: `i++ + __builtin_add_overflow(5, 0,
+  &i)`), and the builtin counts as a call for `slice.call-order`.
 * The lowering (`Compile/Overflow.lean`) reads each operand, of 64 bits
   at most, as a 128-bit two's-complement pair `(hi, lo)` of
   `unsigned long` words, adds or subtracts the pairs with a carry or
@@ -617,6 +637,48 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   source is converted to `const void *` and is accepted
   (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
+* The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): two rules, each refusing the copy
+  (`slice.ptr-bytes`). First, when either pointer's target holds a
+  pointer at some depth (an incomplete structure or union counts as
+  one), both must point to the same type up to qualifiers at every level
+  (the same slice type, or the same structure or union; at deeper levels
+  by the x86-64 pointer representation) and `n` be a multiple of its
+  size (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long n` is
+  refused). Second, whatever the targets' types, an operand that is the
+  address of a subobject `e` of a structure or union holding a pointer,
+  as the operand computes it (`&e`, `e` decayed, also through `&*`,
+  `->`, casts, constant pointer arithmetic, comma, assignment and both
+  arms of a conditional), stays within `e` from its offset
+  (`__builtin_memcpy(&s.tag, words, sizeof s)` with `unsigned long tag`
+  and `unsigned long words[2]` is refused). The first rule is checked
+  at every type the operand is computed through (`Slice.memcpyChainOk`),
+  so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
+  char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
+  converted pointer loaded from a variable or returned by a call whose
+  visible pointee type holds no pointer (a character view, or `unsigned
+  long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
+  7.24.1p3) hides its conversion, as both checks follow a pointer value
+  only as far as a load or a call result, and still apply to what they
+  see; it is docs/C-SEMANTICS.md's *Not yet
+  kept out* case, whose remaining gap is a later relational comparison
+  of distinct unresolved ambiguous pointers that share a candidate under
+  which it is defined (#440); a full expression with the copy and a `++`,
+  `--` or compound assignment not at its root that the copy may reach is
+  refused (`slice.builtin-rmw`); and the copy counts as a call for
+  `slice.call-order`, which refuses a call with a write not at the root
+  and another access unsequenced with it that may be to the same object
+  (a pair across the operands of a sequenced operator is exempt
+  anywhere, so `return (x = 1, x) + h(1);` stays in; a pair a call
+  orders, a write in its arguments against the update around it, is
+  exempt only for the root's store and read, so a nested `x +=
+  ten(x = 4)` is refused, conservatively),
+  and any call with a write not at the root in a full expression past
+  its cap of more than 64 distinct accesses or 64 such writes at any
+  merge of two summaries (a nested operator's operands and its own
+  access, or a call's arguments as they are joined in turn; the root's
+  store and read do not count; counted before the sets are merged, so
+  conservatively).
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`
@@ -703,12 +765,16 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
   approximated by `Ty.size`, in which a structure or union counts as 1,
   so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to the back-cast check below): `Conv.ptrToPtr`
-  checks the destination's alignment, so the round trip of an `int *`
-  not aligned for `int` (a foreign caller's) through `unsigned char *`,
-  which C17 6.3.2.3p7 defines, would be undefined (docs/C-SEMANTICS.md,
-  *Known imprecisions*); through `void *` (`(int *)(void *)cp`) it is
-  in. A cast of a pointer to its
+  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
+  checks the destination's alignment at a known address, which the
+  intake cannot show, so the check refuses whatever the value: for an
+  aligned `int *`, whose round trip through `unsigned char *` C17
+  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
+  not aligned for `int` (a foreign caller's), the conversion back is
+  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
+  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
+  it is in, where for a misaligned value the model is more defined
+  (`c17-4`). A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
   `intToPointer` (`ptrtoint.c`, `staticcast.c`).
@@ -767,8 +833,11 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `(struct node *)n->next`). Refused: everything else, such as the address of
   a member, or of an object, of another type, and pointer arithmetic
   between the conversions that hides the chain's start (a literal `+ 0`
-  or `- 0` does not: `(struct s *)((char *)(void *)&g.in + 0)` is a
-  round trip) (`(union u *)&g.i`, `(union u *)(void
+  or `- 0` does not: for `struct s { int a; }` and a structure `struct
+  o { struct s in; int z; } g`, `(struct s *)((char *)(void *)&g.in +
+  0)` is a round trip, refused by `Slice.checkCompCast` alone, as
+  `struct s`'s alignment 4 exceeds `char`'s; with `struct s { char a;
+  }` it is in, and with a union `g` `slice.union-addr` refuses it too) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a
@@ -776,6 +845,42 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   semantics classifies by syntax as a possible representation access
   (`C.ptrCast`): a spurious unsequenced conflict. The list is
   conservative; subobject provenance (ledger decision 52) widens it.
+* `Slice.checkCompCast` (issue #418; decision 72): a conversion to a
+  pointer to a structure or union, or to an array (of arrays) of them,
+  from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) is refused (`slice.conv`) when the
+  structure's or union's alignment, from the unit's composite table, is
+  stricter than the source pointee's (`objAlign` and its `Quals.align`):
+  `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
+  *bytes` (tests/intake/reject/struct-char-roundtrip.c,
+  struct-from-bytes.c). The check compares the pointee types'
+  alignments (the destination's `compAlign` from the unit's table, the
+  source's `srcAlign`, an estimate: the larger of its kept `Quals.align`
+  and its `objAlign`, which falls back to 1 where it has no layout, as
+  for an enumerated type or `long double`, whose pointers other checks
+  refuse anyway), not the value's:
+  `Conv.ptrToPtr` checks the value's alignment for the destination
+  (`C.ptrAlign`), which the intake cannot show, so it refuses the
+  conversion whatever the value's history. For a suitably aligned value,
+  whose round trip through the less aligned type C17 6.3.2.3p7 defines,
+  the refusal is conservative (issue #361); for a misaligned original
+  (an `sp` at an odd address, from an implementation-defined integer
+  conversion, 6.3.2.3p5), the conversion back to `struct S *` is
+  undefined in C17 by 6.3.2.3p7, as in the model (`Conv.ptrToPtr`). Going through `void *` removes this refusal (as a bridge for a
+  type-changing cast it is sound only for an address known to be suitably
+  aligned: C17 6.3.2.3p7 makes a misaligned result undefined whatever
+  its history, a genuine round trip of a misaligned pointer to the type
+  included, where the model gives the equal pointer of 6.3.2.3p1 and is
+  more defined, C-SEMANTICS `c17-4`), though the conversion
+  must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
+  `int x` is refused there). An incomplete destination counts as alignment 1
+  (its natural alignment in `C.ptrAlign`: it passes this check, and
+  `checkBackCast` judges it too, subject to the remaining intake gates:
+  a `volatile struct O *` destination is `slice.type`), an incomplete source pointee as 1
+  (conservative: refused when the destination's alignment exceeds 1;
+  `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
+  in); `(struct base *)dp` for a `struct derived *dp`
+  whose first member is a `struct base` is in
+  (tests/intake/accept/struct-base-cast.c).
 * `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
   `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
   access (`*q`, `q[i]`, a member of `*q`) through a pointer conversion

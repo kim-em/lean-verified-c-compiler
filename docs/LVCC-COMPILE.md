@@ -36,10 +36,20 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   together with `-###`, `-fsyntax-only`, a query, dependency output
   (`-M…`), the preprocessor-output options (`-H`, `-P`, `-C`, `-CC`,
   `-d…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
-  `Driver/Main.lean`). `FILE` may not be a file the build writes (the
-  object; `build`'s `deferredUnread` writes, checked against the build's
-  writes, not its reads, so that an earlier record does not make the
-  host's dependency scan a condition of the build). And both
+  `Driver/Main.lean`). The driver does not compare `FILE` with the
+  build's other writes (docs/DRIVER.md, *Inputs*), but `FILE` and `-o`
+  naming one file is refused before anything runs, even when the file
+  exists (`writableFile`: each name whose last component is a regular
+  file or absent, `ENOENT`, is compared as its existing directory's real
+  path, resolved by the driver, and that component; whether the
+  directory can be written is not checked). Other names are not
+  compared, and get their own diagnostic later, writing no record: one
+  ending with `/`, in a directory that does not exist or cannot be
+  resolved (`README.md/../x`), or naming an existing directory, link or
+  device. An accidental collision is the case covered, not every
+  spelling of one file. Another existing object as `FILE` (no record) is
+  refused by the prefix rule below;
+  another name of the object (a hard link) is not followed. And both
   destinations, the object and `FILE`, must be absent or regular files,
   not symbolic links or devices (`-o /dev/null` is refused), and an
   existing `FILE` must be a file with the record prefix: it
@@ -59,17 +69,18 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `XDG_CACHE_HOME` is unset or empty), which the frontend creates and writes
   headers into before the compile. Publication can fail after the object is
   written if a path needed for staging the record (in `FILE`'s directory)
-  exceeds the host's `PATH_MAX`. `FILE`'s directory must be one along whose real path
-  no other user can rename or remove the compiler's entries (`stableDir`: every directory on its real path owned by the
-  user or root, and not writable by others unless sticky), as for a
-  checked link's output; else the record is refused, after the object
-  is written. The record is written to a new file in a private
-  directory made in that directory, flushed, synchronised (the host's
+  exceeds the host's `PATH_MAX`. As for a checked link's output, the
+  driver does not defend against other users who can change a directory
+  on the way to `FILE` (docs/DRIVER.md, *The threat model*). The record
+  is written to a new file in a private
+  directory made in that directory (by its real path), flushed, synchronised (the host's
   `sync FILE`, which must be on `PATH` and succeed) and read back exactly,
   then renamed over `FILE` (`publishAstRecord`; a failure of any step
-  refuses the record after the object is written, the old record kept), so no other user can open or replace it before
-  the rename, and a symbolic link put at `FILE` meanwhile is replaced, not
-  followed. The record is a new file, as GNU ld's output is: its mode is
+  refuses the record after the object is written, the old record kept). The
+  destination is checked again after the read-back
+  (`astRecordDestRefusal?`), so a symbolic link at `FILE` then refuses
+  the record; one put there after that check is replaced by the rename,
+  not followed (a change during the build, outside the threat model). The record is a new file, as GNU ld's output is: its mode is
   that of a file created in that directory (the umask, or the directory's
   default access control list), not an existing `FILE`'s.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). An

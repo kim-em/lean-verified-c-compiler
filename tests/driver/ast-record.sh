@@ -543,13 +543,15 @@ if "$cc" -c gnuc.c -o gnuc.o -fvcc-ast-record=gnuc.rec > r.log 2>&1 && rm -f gnu
    && "$cc" --check-ast-record=gnuc.rec gnuc.o > /dev/null 2>&1; then
   pass "record: a rebuild with only the record left needs no host dependency scan"
 else fail "record: rebuild with the record left ($(tail -2 r.log r2.log))"; fi
-# A record into a directory others can change: refused.
+# A record into a directory others can change: written, as a checked
+# link's output is (no check of the directory for other users, #324),
+# nothing else left there.
 mkdir -p gw; chmod 775 gw
 rm -f gw.o
-if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1; then fail "record: into a group-writable directory accepted"
-elif [ ! -e gw/x.rec ] && has "no other user can rename or remove entries" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1 && [ -s gw.o ]; then
-  pass "record: into a group-writable directory refused, nothing left there, the object written"
-else fail "record: group-writable directory: $(tail -2 r.log)"; fi
+if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1 && [ "$(ls -A gw)" = x.rec ] \
+   && "$cc" --check-ast-record=gw/x.rec gw.o > /dev/null 2>&1; then
+  pass "record: into a group-writable directory written and checks, nothing else left there"
+else fail "record: group-writable directory: $(tail -2 r.log); $(ls -A gw)"; fi
 # A directory's default access control list is the published record's.
 # (The ACL tools run without POSIXLY_CORRECT, under which getfacl takes no -c.)
 if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && env -u POSIXLY_CORRECT setfacl -d -m u:65534:r acl 2> /dev/null; then
@@ -560,19 +562,63 @@ else echo "SKIP record: default ACL (no setfacl, or ACLs unsupported here)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 rm -f fresh.o
+mkdir -p sub
+if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=sub/../fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path, spelled otherwise, accepted"
+elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record and the object at one absent path, spelled otherwise, refused, nothing written"
+else fail "alias: the record and the object spelled otherwise: $(tail -2 r.log)"; fi
 if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path accepted"
-elif [ ! -e fresh.o ] && has "written by this build and also" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
+elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
 else fail "alias: the record and the object at one absent path wrote it"; fi
+# Through a symbolic link to a directory: the same file, refused.
+mkdir -p actual; ln -sfn actual alias; rm -f actual/fresh.o
+if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.o > r.log 2>&1; then fail "alias: the record through a symbolic link to the object's directory accepted"
+elif [ ! -e actual/fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record through a symbolic link to the object's directory refused, nothing written"
+else fail "alias: the record through a symbolic link: $(tail -2 r.log)"; fi
+#   Distinct leaves through the same symbolic link: written, and it checks
+#   (#378's seventeenth review).
+rm -f actual/fresh.o actual/fresh.rec
+if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=actual/fresh.rec actual/fresh.o > c.log 2>&1; then
+  pass "alias: a record through a symbolic link to the object's directory, another leaf, is written and checks"
+else fail "alias: a record through a symbolic link, another leaf: $(tail -2 r.log; tail -2 c.log)"; fi
+# Through /proc/self/cwd, this process's directory: the same file,
+# refused, nothing written (#378's ninth review).
+if [ -d /proc/self/cwd ]; then
+  rm -f fresh.o
+  if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=/proc/self/cwd/fresh.o > r.log 2>&1; then fail "alias: the record as /proc/self/cwd/OBJ accepted"
+  elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record as /proc/self/cwd/OBJ refused, nothing written"
+  else fail "alias: the record as /proc/self/cwd/OBJ: $(tail -2 r.log)"; fi
+else echo "SKIP alias: /proc/self/cwd (no procfs)"; fi
+# A name that cannot be written now (a trailing /, a regular file as a
+# directory, also after a missing one; an existing directory), given as
+# the record or as the object, is refused with a diagnostic naming it,
+# not as naming the object (#378's seventh to ninth reviews).
+mkdir -p dd; long=$(printf 'x%.0s' $(seq 256))
+for t in "fresh.o|fresh.o/|-fvcc-ast-record=fresh.o/: the name names no file" \
+         "fresh.o/|fresh.o|can't create fresh.o/" \
+         "fresh.o|notes.txt/../fresh.o|the directory notes.txt/.. cannot be resolved" \
+         "fresh.o|missing/../notes.txt/../fresh.o|the directory missing/../notes.txt/.. cannot be resolved" \
+         "missing/../notes.txt/../fresh.o|fresh.o|can't create missing/../notes.txt/../fresh.o" \
+         "dd|./dd|'dd' exists and is not a regular file" "$long|$long|can't create $long"; do
+  IFS='|' read -r o rec want <<< "$t"; rm -f fresh.o
+  "$cc" -c fnv1a.c -o "$o" -fvcc-ast-record="$rec" > r.log 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} accepted"
+  elif has "name one file" < r.log; then fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} reported as one file: $(tail -1 r.log)"
+  elif has -F -- "$want" < r.log && { [ ! -f fresh.o ] || ! has -F '"format":"vcc-ast-record"' < fresh.o; }; then
+    pass "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} refused (exit $rc) by its own diagnostic, not as naming one file"
+  else fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40}: exit $rc, $(tail -2 r.log | cut -c1-200)"; fi
+done
 cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
 elif cmp -s same.o same.o.keep; then pass "alias: the record over the object refused, the object intact"
 else fail "alias: the record over the object changed it"; fi
-# One genuine record at two names (a hard link) as the object and the
-# record: the record prefix check passes, and the alias check refuses.
-cp fnv1a.rec hl.rec; ln -f hl.rec hl.o; cp hl.rec hl.keep
-if "$cc" -c fnv1a.c -o hl.o -fvcc-ast-record=hl.rec > r.log 2>&1; then fail "alias: a record hard-linked as the object accepted"
-elif cmp -s hl.rec hl.keep && has "written by this build and also" < r.log; then pass "alias: a record hard-linked as the object refused, intact"
-else fail "alias: hard-linked record: $(tail -2 r.log)"; fi
+# An existing genuine record named as both: the record prefix rule would
+# pass it, so the refusal is the comparison's, the bytes intact (#378's
+# eleventh review).
+cp fnv1a.rec both.rec; cp both.rec both.keep
+if "$cc" -c fnv1a.c -o both.rec -fvcc-ast-record=both.rec > r.log 2>&1; then fail "alias: an existing record named as the object and the record accepted"
+elif cmp -s both.rec both.keep && has "the record and the object (-o) name one file" < r.log; then pass "alias: an existing record named as the object and the record refused as one file, intact"
+else fail "alias: an existing record as both: $(tail -2 r.log)"; fi
 # A genuine earlier record that the unit #embeds, as the destination:
 # refused, its bytes intact.
 cp fnv1a.rec earlier.rec; cp earlier.rec earlier.keep; rm -f emb.o
@@ -635,11 +681,11 @@ else fail "record: 300 headers: $(tail -2 r.log)"; fi
 # A unit that embeds standard input from a pipe: rebuilt over its earlier
 # record (a pipe is no file the record could be).
 printf 'unsigned char d3[] = {\n#embed "/dev/stdin"\n};\nint pip(void) { return d3[0]; }\n' > pipe.c
-# (The object is removed before each compile: with an existing object, the
-# driver runs the host gcc's dependency prepass, which a gcc before 15
-# fails on, having no #embed.)
+# (The second compile is over both earlier outputs: the driver runs no
+# host dependency pass, which a gcc before 15, having no #embed, would
+# fail.)
 rm -f pipe.o pipe.rec
-if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 && rm -f pipe.o \
+if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
    && printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
    && "$cc" --check-ast-record=pipe.rec pipe.o > /dev/null 2>&1; then
   pass "record: a unit embedding piped standard input rebuilt over its earlier record"

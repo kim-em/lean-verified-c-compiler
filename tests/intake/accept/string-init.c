@@ -237,6 +237,12 @@ int main(void) {
   dc(ln.inner.a, 3); dc(gn.inner.a, 3); dc(lcs, 6); dc(lci, 3); dc(gc, 9); ds(gcw, 3);
   dc(g, 7); dc(gs, 10); du(gu, 4); dc(ls, 12); ds(gw, 4); dw(gW, 3);
   dc(gsr.s, 6); dc(rb + 4, 6); dc(om.s, 12); ds(gwf.u, 2); dw(gwf.w, 1); di(gL, 1); di(lw, 2); dw(lU, 3);
-  ds(cs, 4); dc(gus.s, 6); dc(lus.s, 6);
+  ds(cs, 4);
+  /* The union members element by element, as dc prints them (taking a
+     union member's address is refused, slice.union-addr). */
+  for (int i = 0; i < 6; i++) hex((unsigned char)gus.s[i]);
+  putchar('\n');
+  for (int i = 0; i < 6; i++) hex((unsigned char)lus.s[i]);
+  putchar('\n');
   return 0;
 }

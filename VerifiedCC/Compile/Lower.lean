@@ -19,8 +19,9 @@ import VerifiedCCSpec.C.Step
 `docs/design/COMPILER-ARCH.md`, *Lowering*. `lower` is the only pass
 that may reject a unit: it first decides the source predicates
 (`sourceCheck`: `Slice.check`, `Bounds.check`, `Names.check`) and returns `rejected` with every
-reason; otherwise it must succeed (`Lower.total`, in the design
-document). It is total by structural recursion over the AST.
+reason; otherwise it checks `Typed` and `Scoped` (an internal error if
+either fails) and succeeds on the units of `Lower.total`'s premises
+(see it). It is total by structural recursion over the AST.
 
 What it does, for each construct (the C semantics' rule it follows in
 parentheses, `docs/C-SEMANTICS.md`):
@@ -1305,12 +1306,14 @@ driver's `-fsyntax-only` call (`Driver.frontendSlice`), so that the two
 cannot drift apart: `.ok` exactly on the units of the totality premise
 `Main.TotalIntakeStatement` (`Intake ∧ Bounds ∧ Names`, with `Intake`
 the first slice, `Typed` and `Scoped`; `Main.sourceCheck_ok_iff`).
-A unit outside the source domain is rejected with every reason
-(`sourceRejections`). A unit without the typing and scoping facts the
+A unit failing `Slice.check`, `Bounds.check` or `Names.check` is
+rejected with every reason of the three (`sourceRejections`), which
+take precedence: only when there is none, a unit without the typing and scoping facts the
 lowering and the pipeline rely on (`Frontend.Typed` and
-`Proof.Progress.Scoped`, which the frontend's `WellTyped` is to imply)
-is an internal error: the lowering's correctness is proved for `Typed`
-units only, so that a successful lowering carries them.
+`Proof.Progress.Scoped`, which the frontend's `WellTyped` implies with
+`InSlice`: `Proof.WellTyped.typed_of` and `scoped_of_wt`) is an internal error: the lowering's correctness is proved for
+`Typed` and `Scoped` units only (`Proof.Lower.CorrectStatement`), so
+that a successful lowering carries them.
 
 A caller must check the frontend's `WellTyped` judgement first
 (`LeanCFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not

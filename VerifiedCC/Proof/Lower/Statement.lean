@@ -14,10 +14,10 @@ refine the C sources (`Sem.Refines`: every behaviour of `Lc` is a
 behaviour of C, or C reaches undefined behaviour or an environment
 contract violation after a prefix of its trace).
 
-The premises are those of lane G's `Chain.lower_correct`
-(`Main/Compose.lean` on m3-laneG2): the units lower (`lower` decides the
-source predicates `InSlice` and `Bounds`), each unit is `Typed` and
-`Scoped` (the compiler checks both after lowering), the units link
+The premises (see `CorrectStatement`) are those `Chain.refines` uses,
+through `Main.lower_correct_proved` (`Main/Compose.lean`): the units lower (`lower`
+decides the intake, `sourceCheck`), each unit is `Typed` and `Scoped`
+(the intake checks both, and the pipeline again after lowering), the units link
 (`Linked.WF`), `m₀` is a startup memory of the C sources, and their
 static initialisers are defined in it (`C.StartupOK`; otherwise the C
 program is undefined from startup, `C.openInit`, which permits every
@@ -27,8 +27,9 @@ memory, with the empty trace. `chain_form` is the statement in the shape
 of lane G's field (units with their options, `srcOf .x86_64_linux units = srcL
 (units.map (·.2))`).
 
-The proof is in progress; this file states it as a `Prop`, so that the
-statement is fixed and checked against the composition.
+This file states it as a `Prop`, so that the statement is fixed and
+checked against the composition; `Lower.correct` (`Proof/Lower/Final.lean`)
+proves it.
 -/
 
 namespace VerifiedCC.Proof.Lower

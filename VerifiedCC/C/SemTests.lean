@@ -85,6 +85,8 @@ end VerifiedCC.C
 
 namespace VerifiedCC.C.SemTests
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
@@ -444,7 +446,7 @@ def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
 /-- Converting a pointer whose address does not fit `int` to `int` is
 undefined (C11 6.3.2.3p6): no conversion. -/
 theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
-    ¬ Conv T highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -552,6 +554,32 @@ theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
       cases hr with
       | blk =>
         exact hcl (by unfold WriteClash Touch.Same; decide)
+
+/-! ### Signed left shift (c17-137) -/
+
+def shlNode : ExprNode := .arith .shl (.signed 32) (ex (.intConst (-1))) (ex (.intConst 1)) false
+
+/-- `(-1) << 1` at `int`, its operands evaluated: a value step to -2
+(`Red.arith`; GCC's two's complement, c17-137, undefined in C17
+6.5.7p4), and the redex is not undefined (no `RedWrong`). -/
+theorem shl_negative_step (m : Mem) :
+    Red ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m (.val (.int (-2)) []) m ∧
+      ¬ RedWrong ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m := by
+  have hs' : ∀ m, Red ctxA (.op shlNode intTy [.val (.int (-1)) [], .val (.int 1) []]) m (.val (.int (-2)) []) m := by
+    intro m
+    refine .arith rfl ?_ (by decide)
+    rintro i j f g - hf - ⟨x, hx, -⟩
+    have hf' := List.mem_of_getElem? hf
+    simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
+    subst hf'; simp at hx
+  refine ⟨hs' m, ?_⟩
+  rintro (⟨-, h⟩ | h)
+  · exact h ⟨_, _, hs' m⟩
+  · cases h with
+    | placed _ _ hn => exact hn ⟨_, _, hs' _⟩
+    | bitField _ hb _ => cases hb
+    | volBitField _ _ _ _ _ hb => cases hb
+    | _ => simp_all [shlNode, RedInSlice, NodeInSlice, accessed, NullptrRedex, vmStride, vaAccessed, bfAccessed]
 
 /-! ### The environment -/
 

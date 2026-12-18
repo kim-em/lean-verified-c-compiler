@@ -483,7 +483,7 @@ theorem frontend_aligned_row : True := by
     let .pointer row := lv.type.ty | .error "p is no pointer"
     let .array (.mk (.array _ (.fixed 8)) q _) (.variable _) := row.ty | .error s!"Row's type: {repr row.ty}"
     check (q.align == 32) s!"the element's alignment: {q.align}"
-    check (ptrAlign Target.x86_64_linux row == 32) "ptrAlign"
+    check (ptrAlign Target.x86_64_linux default row == 32) "ptrAlign"
   trivial
 
 /-- `__builtin_alloca`: rejected without its declaration; with it, an

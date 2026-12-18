@@ -84,12 +84,19 @@ theorem lc_indet_operand_ub :
     (Expr.temp (t := .cint) ⟨0⟩).eval ctx ρ₀ = some .undef ∧
     (Expr.bin .add (.temp ⟨0⟩) (ci 1)).eval ctx (ρ₀.set ⟨.cint, ⟨0⟩⟩ (.int 41)) = some (.int 42) := by decide
 
-/-- A shift's count has its own type: `1 << 31u` is undefined at `int`
-(6.5.7p4), `1u << 31` is `2^31`; a count of 32 is undefined (6.5.7p3). -/
+/-- A shift's count has its own type: `1 << 31u` is `INT_MIN` at `int`
+(GCC's two's complement, c17-137), `1u << 31` is `2^31`; a count of 32
+is undefined (6.5.7p3), and so is a 64-bit count of `2^32 + 1`, not
+narrowed to the left operand's width, while a 64-bit count of 1 shifts
+`-1` to -2, and a signed 64-bit count of `-2^32` is undefined, not
+narrowed to 0. -/
 theorem lc_shift_count_type :
-    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = some (.int (-2147483648)) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
-    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b64) 4294967297)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci (-1)) (Expr.const (s := false) (w := .b64) 1)).eval ctx ρ₀ = some (.int (-2)) ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := true) (w := .b64) (BitVec.ofInt 64 (-4294967296)))).eval ctx ρ₀ = none := by decide
 
 /-! ### Floating expressions and instructions -/
 
