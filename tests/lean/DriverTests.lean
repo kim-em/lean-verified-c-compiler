@@ -989,6 +989,16 @@ theorem pie_macros : True := by
       (allMacros a).map fun ms => ms.filter fun m => !frontendMacros.contains m)
     [some (pieMacros 0 2), some (pieMacros 0 1), some (pieMacros 0 1), some (pieMacros 0 2),
      some (pieMacros 1 0), some (pieMacros 2 0), some #[], some #[], some (pieMacros 0 2), some (pieMacros 0 1)])
+  -- The uppercase cancellations, in the frontend as in the host pass:
+  -- no macros, both levels 0, the `nonPic` model, under either default.
+  run_tac (expectEq ([true, false].flatMap fun host => [["-fPIC", "-fno-PIC", "x.c"], ["-fPIE", "-fno-PIE", "x.c"],
+      ["-fpic", "-fno-PIC", "x.c"], ["-fPIC", "-fno-PIE", "x.c"]].map fun a =>
+      (allMacros a host).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    (List.replicate 8 (some #[])))
+  run_tac (expectEq ([["-fPIC", "-fno-PIC", "x.c"], ["-fPIE", "-fno-PIE", "x.c"], ["-fpic", "-fno-PIC", "x.c"],
+      ["-fPIC", "-fno-PIE", "x.c"]].map fun a =>
+      (ok a).map fun o => (o.pieLevel, o.picLevel, CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic))
+    [some (0, 0, true), some (0, 0, true), some (0, 0, true), some (0, 0, true)])
   trivial
 
 /-- Macro names as gcc reads them: after white space and comments, a
@@ -2423,7 +2433,7 @@ theorem unit_records : True := by
   -- is not read back (as the PIE level alone, say).
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 2, pic := 1 }.encode).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 1, pic := 2 }.encode).toOption.isNone) true
-  run_tac expectEq (UnitRecord.codeModelWord 0 2, UnitRecord.codeModelWord 2 0, UnitRecord.codeModelWord 0 0) ("pic2", "2", "0")
+  run_tac expectEq (UnitRecord.codeModelWord 0 2, UnitRecord.codeModelWord 0 1, UnitRecord.codeModelWord 2 0, UnitRecord.codeModelWord 1 0, UnitRecord.codeModelWord 0 0) ("pic2", "pic1", "2", "1", "0")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)
   -- A record of an older format is named as one, however short (#187's
   -- second review).

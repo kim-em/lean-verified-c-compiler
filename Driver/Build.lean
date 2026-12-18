@@ -125,7 +125,8 @@ describe what this compiler targets. No code-model flag: the step's
 `__pie__`, `__PIE__`, `__pic__` and `__PIC__` are gcc's own default,
 which the frontend's follow (`Options.hostPieLevel`,
 `Frontend.pieMacros`), so a plan (`-###`) needs no probe of it (#187's
-fourth review). A user's `-mtune=`, `-fpie` or `-fno-pie` comes later
+fourth review). A user's `-mtune=` or code-model flag (any of the eight
+`-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`) comes later
 and wins; any other `-march=` is rejected by the parser. -/
 def hostBaseline (_o : Options) : Array String :=
   #["-march=x86-64", "-mtune=generic"]

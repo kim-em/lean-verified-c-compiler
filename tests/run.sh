@@ -392,20 +392,32 @@ int main(void) {
 #endif
 }
 EOF
+# cm_word OBJECT: the code-model field of its unit record (the ninth).
+cm_word() {
+  python3 -I - "$1" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+PY
+}
 for m in -pie -no-pie; do
   if [ "$m" = -pie ]; then other=-no-pie kind=DYN; else other=-pie kind=EXEC; fi
   for lv in -fPIC:7:2 -fpic:8:1; do
     flag=${lv%%:*} want=${lv#*:}; want=${want%%:*}; word=pic${lv##*:}
     app="$out/fakepie/pc$m$flag"; rm -f "$app" "$app.o" "$app.s" "$app.e.s" "$app.rec" "$app.1"
     if fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.o" 2>"$out/fakepie/err" \
-       && readelf -p .note.vcc.unit "$app.o" 2>/dev/null | has -F "$word" \
+       && [ "$(cm_word "$app.o")" = "$word" ] \
        && fp $m "$cc" $flag -S "$out/fakepie/pc.c" -o "$app.s" 2>>"$out/fakepie/err" \
        && has -E '^\.Lv[^ ]*_a:' < "$app.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" \
        && fp $m "$cc" -fvcc-require-image-check "$app.o" -o "$app" 2>>"$out/fakepie/err" \
        && fp $other "$cc" --check-image="$app" 2>>"$out/fakepie/err" \
        && fp $other "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" $flag 2>>"$out/fakepie/err" \
        && fp $other "$cc" --emit-c-unit="$out/fakepie/pc.c" $flag -o "$app.e.s" 2>>"$out/fakepie/err" \
-       && python3 -I -c 'import sys; e=open(sys.argv[1]).read(); assert e and open(sys.argv[2]).read().startswith(e)' "$app.e.s" "$app.s" \
+       && python3 -I -c '
+import sys
+e, s = open(sys.argv[1]).read(), open(sys.argv[2]).read()
+i = s.index("\n\t.section .note.vcc.unit,")
+assert e and e == s[:i] and s.count("\t.section", i) == 1' "$app.e.s" "$app.s" \
        && has -E '^\.Lv[^ ]*_a:' < "$app.e.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.e.s" \
        && fp $m "$cc" $flag -c "$out/fakepie/pc.c" -o "$app.r.o" -fvcc-ast-record="$app.rec" 2>>"$out/fakepie/err" \
        && fp $other "$cc" --check-ast-record="$app.rec" "$app.r.o" 2>>"$out/fakepie/err" | has "matches" \
@@ -419,6 +431,35 @@ for m in -pie -no-pie; do
     else fail "code model: the $flag unit under a $m default: $(head -3 "$out/fakepie/err")"; fi
   done
 done
+# A -fPIC unit in a freestanding link (-nostdlib: static, the driver's
+# _start calling its main), checked; and in a hosted one, a -fPIC unit
+# making both an alias call of its own function and a call of a libc
+# function the link imports through the PLT, checked under either default.
+app="$out/fakepie/pcf"; rm -f "$app"
+if "$cc" -nostdlib -fPIC -fvcc-require-image-check "$out/fakepie/pc.c" -o "$app" 2>"$out/fakepie/err" \
+   && { "$app"; [ $? = 7 ]; }; then
+  pass "code model: a -fPIC unit links checked freestanding (-nostdlib), its main reached from the driver's _start"
+else fail "code model: the freestanding -fPIC link: $(head -3 "$out/fakepie/err")"; fi
+printf 'int abs(int);\nint helper(int v) { return v + 3; }\nint main(void) { return helper(abs(-4)); }\n' > "$out/fakepie/imp.c"
+for m in -pie -no-pie; do
+  app="$out/fakepie/imp$m"; rm -f "$app" "$app.s"
+  if fp $m "$cc" -fPIC -S "$out/fakepie/imp.c" -o "$app.s" 2>"$out/fakepie/err" \
+     && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$app.s" && has -E '^	call[ 	]+abs$' < "$app.s" \
+     && fp $m "$cc" -fPIC -fvcc-require-image-check "$out/fakepie/imp.c" -o "$app" 2>>"$out/fakepie/err" \
+     && LC_ALL=C objdump -d "$app" | has -E 'call +[0-9a-f]+ <abs@plt>' \
+     && { "$app"; [ $? = 7 ]; }; then
+    pass "code model: a -fPIC unit with an alias call and a libc import through the PLT links checked under a $m default and runs"
+  else fail "code model: the -fPIC unit importing abs under $m: $(head -3 "$out/fakepie/err")"; fi
+done
+# Either explicit -f[no-]semantic-interposition leaves the pic model's
+# aliases: the assembly is the plain -fPIC compile's.
+si_ok=1
+for si in -fsemantic-interposition -fno-semantic-interposition; do
+  fp -pie "$cc" -fPIC $si -S "$out/fakepie/pc.c" -o "$out/fakepie/si.s" 2>"$out/fakepie/err" \
+    && cmp -s "$out/fakepie/si.s" "$out/fakepie/pc-pie-fPIC.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$out/fakepie/si.s" || si_ok=0
+done
+[ $si_ok = 1 ] && pass "code model: -fPIC with -fsemantic-interposition or -fno-semantic-interposition gives the same aliases and assembly" \
+  || fail "code model: -fPIC with a semantic-interposition flag: $(head -3 "$out/fakepie/err")"
 # An explicit code-model flag needs no compile-default probe: a -fPIC
 # compile, --c-unit and --emit-c-unit with -fPIC, and the record-only
 # check make none (the wrapper logs each probe), where a bare compile
@@ -482,28 +523,22 @@ else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi
 printf 'int helper(int v) { return v; }\n' > "$out/fakepie/fh.c"
 app="$out/fakepie/pc-pie-fPIC"
 rm -f "$out/fakepie/pc-over" "$out/fakepie/pc-ctl"
-if gcc -fPIE -O1 -c "$out/fakepie/fh.c" -o "$out/fakepie/fh.o" \
-   && gcc -pie "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-ctl" 2>"$out/fakepie/err" \
-   && { "$out/fakepie/pc-ctl"; [ $? = 7 ]; } \
-   && [ "$(LC_ALL=C readelf -sW "$out/fakepie/pc-ctl" | awk '$8 == "helper" {print $3}')" \
-        = "$(LC_ALL=C readelf -sW "$out/fakepie/fh.o" | awk '$8 == "helper" {print $3}')" ] \
-   && ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-over" 2>"$out/fakepie/err" \
+hsize() { LC_ALL=C readelf -sW "$1" | awk '$8 == "helper" {print $3}'; }
+if ! { gcc -fPIE -O1 -c "$out/fakepie/fh.c" -o "$out/fakepie/fh.o" \
+       && gcc -pie "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-ctl" 2>"$out/fakepie/err"; }; then
+  fail "code model: the override control (gcc's link) failed: $(head -3 "$out/fakepie/err")"
+elif ! { "$out/fakepie/pc-ctl"; [ $? = 7 ]; } || [ -z "$(hsize "$out/fakepie/fh.o")" ] || [ -z "$(hsize "$app.o")" ] \
+     || [ "$(hsize "$out/fakepie/fh.o")" = "$(hsize "$app.o")" ] || [ "$(hsize "$out/fakepie/pc-ctl")" != "$(hsize "$out/fakepie/fh.o")" ]; then
+  fail "code model: the override control: the foreign helper (size $(hsize "$out/fakepie/fh.o")) is not told apart from ours ($(hsize "$app.o")) as the public helper ($(hsize "$out/fakepie/pc-ctl")), or the program does not exit 7"
+elif ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/fh.o" "$app.o" -Wl,--allow-multiple-definition -o "$out/fakepie/pc-over" 2>"$out/fakepie/err" \
    && has -F "the linked image does not match" < "$out/fakepie/err" && has -Fx '  image: VerifiedCC.Target.LinkCheck.ImageError.symbol "helper"' < "$out/fakepie/err" \
    && [ ! -e "$out/fakepie/pc-over" ]; then
   pass "code model: a foreign helper overriding the -fPIC unit's under --allow-multiple-definition (which GNU ld accepts: the public helper is the foreign body, the program still calling its own) fails the image check on the symbol helper, and nothing is written"
-else fail "code model: the overridden -fPIC helper was accepted: $(head -3 "$out/fakepie/err")"; fi
+else fail "code model: the overridden -fPIC helper's checked link: $(head -3 "$out/fakepie/err")"; fi
 # Two units of other code models in one executable: a -fPIC unit
 # (calling its own function through its alias, and the other unit's) and
 # a -fPIE or -fno-pie one (calling the first's), linked checked, and
 # checked again from the records alone.
-# cm_word OBJECT: the code-model field of its unit record (the ninth).
-cm_word() {
-  python3 -I - "$1" <<'PY'
-import sys
-b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
-PY
-}
 printf 'int pb(int);\nint pa2(int v) { return v + 1; }\nint pa(int v) { return pa2(v) + pb(v); }\n' > "$out/fakepie/ma.c"
 printf 'int pa(int);\nint pa2(int);\nint pb(int v) { return v * 2; }\nint main(void) {\n#if __PIE__ == 2\n  return pa(3) + pa2(0) + 20;\n#else\n  return pa(3) + pa2(0);\n#endif\n}\n' > "$out/fakepie/mb.c"
 for mm in "-pie -fPIE DYN 2 31" "-no-pie -fno-pie EXEC 0 11"; do
@@ -522,7 +557,7 @@ done
 # A stale note (its assembly hash changed in place) on a -fPIC object:
 # refused by the checked link and by --check-image of an image another
 # driver linked from it.
-app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc"
+app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$out/fakepie/st-ctl"
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
@@ -536,10 +571,12 @@ PY
 then
   if ! fp -pie "$cc" -fvcc-require-image-check "$out/fakepie/st.o" -o "$out/fakepie/st" 2>"$out/fakepie/err" \
      && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err" && [ ! -e "$out/fakepie/st" ] \
-     && gcc -pie "$out/fakepie/st.o" -o "$out/fakepie/st-gcc" 2>>"$out/fakepie/err" \
+     && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$app.o" -o "$out/fakepie/st-ctl" 2>>"$out/fakepie/err" \
+     && fp -pie "$cc" --check-image="$out/fakepie/st-ctl" 2>>"$out/fakepie/err" \
+     && gcc -pie -Wl,-z,now -Wl,--emit-relocs "$out/fakepie/st.o" -o "$out/fakepie/st-gcc" 2>>"$out/fakepie/err" \
      && ! fp -pie "$cc" --check-image="$out/fakepie/st-gcc" 2>"$out/fakepie/err2" \
      && has -F "recompiles to other assembly than its object's" < "$out/fakepie/err2"; then
-    pass "code model: a -fPIC object whose note's assembly hash is stale is refused by the checked link and by --check-image"
+    pass "code model: a -fPIC object whose note's assembly hash is stale is refused by the checked link and by --check-image of an eagerly bound gcc link, whose control (the fresh object) passes"
   else fail "code model: the stale -fPIC note: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err2" 2>/dev/null)"; fi
 else fail "code model: the stale -fPIC note could not be made"; fi
 #     A recorded -U__PIE__ still applies at replay: the level seeds the

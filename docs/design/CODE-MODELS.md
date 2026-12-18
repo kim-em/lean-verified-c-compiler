@@ -542,8 +542,8 @@ Then:
   no longer among the links outside the check (`Driver.uncheckedReason`).
   A user's `-static` overrides `-pie`, as in GCC, and stays outside the
   check;
-* a freestanding link (`-nostdlib`) stays static and non-PIE. A static
-  PIE relocates itself before `main`, which nothing models, so
+* a freestanding link (`-nostdlib`) stays static and non-PIE. A hosted static
+  PIE relocates itself before `main` (the C library's startup), which nothing models, so
   `-static-pie` stays refused, and `-pie` with `-nostdlib` is refused as
   today;
 * `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
@@ -569,9 +569,11 @@ Then:
   defines, redefines or `#undef`s one of the macros, is an unsupported toolchain
   setup that the probe does not detect (docs/DRIVER.md, *Known
   restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
-  select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
-  and the level the unit record holds: for the same preprocessed
-  translation unit the code is the same (section 1), though
+  select `Opts.codeModel` (`CUnit.codeModelOf`: `pie` at a PIE level above 0,
+  else `pic` at a PIC level above 0, else `nonPic`; PIC PRs 3 and 6a)
+  and the levels the unit record holds: for the same preprocessed
+  translation unit `nonPic` and `pie` give the same code (section 1), while `pic`
+  adds its local aliases (section 10, D1), though
   a source that branches on these macros compiles the branch the
   macros' values select (its level's, unless an override such as
   `-U__PIE__` changes them). `-fpic`/`-fPIC` were refused until PIC PR
@@ -1793,9 +1795,9 @@ Each PR is reported before it starts.
    undefined. A driver fixture tells the two PIC levels apart, and both
    from PIE. A `-shared` link (with `-Wl,-z,now` and
    `-Wl,-Bsymbolic-functions`, D1) is checked as a library. The D1
-   two-unit test lands here. A unit's record (`Driver/UnitRecord.lean`)
-   today holds only a numeric PIE level, which `Driver/CUnit.lean`
-   replays as a PIE setting. It gets a distinct code-model kind (PIC or
+   two-unit test lands here (6b). Before 6a, a unit's record (`Driver/UnitRecord.lean`)
+   held only a numeric PIE level, which `Driver/CUnit.lean`
+   replayed as a PIE setting. 6a gives it a distinct code-model kind (PIC or
    PIE, and the level), so that a `-fPIC` object replays with
    `__pic__` and `__PIC__` and without `__PIE__`. The local aliases
    (PR 3) depend on that kind alone, not on whether the invocation also

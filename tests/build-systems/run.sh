@@ -325,15 +325,22 @@ else
   else fail "meson: the build with lean-cc fails: $(grep -E 'lean-cc|FAILED' "$d/lean-build.log" | head -3)"; fi
   build_ok "meson: the build" "$inv_build"
   # b_staticpic's -fPIC reached the static library's compiles (arith.c,
-  # seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a).
-  pic_c=0
-  for r in "$inv_build"/inv.*.args; do
-    [ -e "$r" ] || continue
-    if tr '\0' '\n' < "$r" | has -x -- -fPIC && tr '\0' '\n' < "$r" | has -x -- -c \
-       && [ "$(cat "${r%.args}.rc" 2>/dev/null)" = 0 ]; then pic_c=$((pic_c + 1)); fi
+  # seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a):
+  # each library object's unit record names PIC level 2 (its code-model
+  # word, the ninth field, pic2).
+  pic_c=0 pic_bad=
+  for u in arith seq; do
+    o=$(find "$d/lean" -name "$u.c.o" -print -quit)
+    w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+print(b[b.index(b"vcc-unit-3\x00"):].split(b"\x00")[8].decode())
+PY
+)
+    if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi
   done
-  [ "$pic_c" -ge 2 ] && pass "meson: b_staticpic's -fPIC reached the library's compiles ($pic_c), which succeeded" \
-    || fail "meson: b_staticpic's -fPIC reached $pic_c successful compiles, not the library's two"
+  [ "$pic_c" = 2 ] && pass "meson: b_staticpic's -fPIC reached both library objects (arith.c, seq.c: their records' code model is pic2)" \
+    || fail "meson: the library objects not compiled at PIC level 2:$pic_bad"
   objects_by_lean meson "$d/lean" 4 "$inv_cfg" "$inv_build"
   demo_output meson "$d/lean/demo" "$d/demo.out"
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers

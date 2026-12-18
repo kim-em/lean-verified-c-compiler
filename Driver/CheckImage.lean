@@ -274,7 +274,7 @@ def valueOf (pre a : String) : Option String :=
 
 /-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…]` (`pieArgs`): the
 verified pipeline's assembly
-for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
+for a C file (`CUnit.compileC`), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
 once, whatever the unit's other options; #187's first review and #324),
 unless a code-model flag (`pieArgs`) gives the level (#187's third

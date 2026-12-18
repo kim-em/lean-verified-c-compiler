@@ -266,7 +266,9 @@ def undefName (v : String) : String :=
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
 `__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); for `-fpic` (PIC
 level `pic` 1) or `-fPIC` (2) without PIE, `__pic__` and `__PIC__` only,
-each `pic`; none for `-fno-pie` (0). Without any of these the level is
+each `pic`; none when the last of the eight code-model flags is one of
+the four cancellations (`-fno-pie`, `-fno-PIE`, `-fno-pic`,
+`-fno-PIC`: level 0). With no code-model flag the level is
 the host gcc's compile default (`Options.hostPieLevel`), so the host
 preprocessing pass, which gets the user's flags and gcc's own default,
 agrees. -/

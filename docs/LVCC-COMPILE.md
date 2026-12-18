@@ -137,7 +137,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 
 | Member | Contents |
 |---|---|
-| `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `source.pic`, `config.codegen.pie`, `config.codegen.pic`) are compared by value: `1`, `1.0` and `10e-1` are the same. Version 1 requires the PIC fields (`config.codegen.pic`, `source.pic`) since milestone 6's PIC compile side: a record written before them is refused (this project keeps no compatibility path for its own earlier records). |
+| `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version once records are kept across lean-cc versions; until then (greenfield development) the version is not a compatibility discriminator, the check refuses any other version, and the current version 1 is what this lean-cc writes. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `source.pic`, `config.codegen.pie`, `config.codegen.pic`) are compared by value: `1`, `1.0` and `10e-1` are the same. Version 1 requires the PIC fields (`config.codegen.pic`, `source.pic`) since milestone 6's PIC compile side: a record written before them is refused (this project keeps no compatibility path for its own earlier records). |
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`; lean-cc must be run directly (docs/DRIVER.md, the paragraph before *The threat model*); the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
@@ -170,12 +170,12 @@ at PIE and PIC levels 0 whose document is `D` has the identity
 (with `D` escaped as a JSON string).
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
 check replays the pruning of (check 5), what the tag is derived from, the
-PIE level beyond its code model, the other `codegen` settings, how the record was produced (`producer`,
+PIE and PIC levels beyond their code model (PIC levels 1 and 2 give one identity), the other `codegen` settings, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. A link's
-identity is the ordered list of its units' identities. The version covers
-the record's members, not the identity's rendering: identities are
+identity is the ordered list of its units' identities. The version names
+the record's members as this lean-cc writes them (see `format`, `version`), not the identity's rendering: identities are
 compared as one lean-cc computes them, not persisted across lean-cc
 versions.
 
