@@ -200,15 +200,25 @@ try:
         res = {n: mc.classify(got[n], dict(test=("T/E.lean", n)), 1, out)[0] for n in ("s5", "t6", "𝔸", "t15")}
         check("end to end: the errors are t6's and t15's, not s5's or 𝔸's",
               res == {"s5": "ELSEWHERE", "t6": "KILLED", "𝔸": "ELSEWHERE", "t15": "KILLED"})
-    # #410: a `module` file's `public` declarations.
+    # #410's declaration heads, in a `module` file (where a declaration
+    # not `public` is private).
     with open(os.path.join(e2e, "T", "M.lean"), "w", encoding="utf-8") as f:
-        f.write("module\n\npublic theorem t1 : True := trivial\npublic section\ntheorem t2 : True := trivial\nend\n")
+        f.write("module\n\npublic theorem m1 : True := trivial\npublic section\ntheorem m2 : True := trivial\nend\n"
+                "public meta def m3 : Nat := 0\n/-- note -/ theorem m4 : True := trivial\n"
+                "class inductive m5 : Prop where\n  | a\nclass abbrev m6 := Inhabited Nat\n"
+                "coinductive m7 : Prop where\n  | mk : m7 → m7\n"
+                "def m8 (n : Nat) : Nat := if h : n = 0 then 0 else m8 (n - 1)\n  decreasing_by omega\n")
     il = mc.ilean_path(e2e, "T/M.lean")
     p = subprocess.run(["lean", "-R", e2e, "-i", il, os.path.join(e2e, "T", "M.lean")], cwd=ROOT,
                        capture_output=True, text=True, env=lenv)
-    check("end to end: `module` and `public` heads (#410)",
-          p.returncode == 0 and rng(e2e, "t1", "T/M.lean") == ((3, 0), (3, 35))
-          and rng(e2e, "t2", "T/M.lean") == ((5, 0), (5, 28)))
+    want = {"m1": ((3, 0), (3, 35)), "m2": ((5, 0), (5, 28)), "m3": ((7, 0), (7, 29)), "m4": ((8, 0), (8, 40)),
+            "m5": ((9, 0), (10, 5)), "m6": ((11, 0), (11, 32)), "m7": ((12, 0), (13, 16)), "m8": ((14, 0), (15, 21))}
+    for n, label in [("m1", "`public theorem`"), ("m2", "a theorem in a `public section`"),
+                     ("m3", "`public meta def`"), ("m4", "a doc comment on the theorem's line"),
+                     ("m5", "`class inductive`"), ("m6", "`class abbrev`"), ("m7", "`coinductive`"),
+                     ("m8", "an indented `decreasing_by`")]:
+        check(f"end to end (#410): the range of {label}",
+              p.returncode == 0 and rng(e2e, n, "T/M.lean") == want[n])
 
     # --- Private copies: a symlinked `.lake/build` (e.g. a shared cache)
     #     is copied through, so writing into the copy leaves it intact.

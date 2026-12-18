@@ -128,7 +128,9 @@ file), and, end to end, ranges Lean writes (`lean -R ... -i`, no build)
 for a fixture holding the forms the scan misread (fields and `deriving`
 clauses, indented `termination_by`, two commands on a line, a string
 closed before a command, a `'"'` in an interpolation, `--` in an escaped
-identifier, a raw string, an astral character, `module` and `public`),
+identifier, a raw string, an astral character, and #410's declaration
+heads: `public`, `meta`, `class inductive`, `class abbrev`,
+`coinductive`, a doc comment on the line, `decreasing_by`),
 with Lean's messages for a copy of it with errors placed after another
 declaration's end on the same line; and the private copies (a
 symlinked `.lake/build`, a dangling symlink).
@@ -2919,7 +2921,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-slice-bool` | C/Value | CplxConvInSlice: a truncating complex to _Bool conversion is in the slice | C/SemTestsComplex `slice_convs` | not measured |
 | `cx-scalar` | C/Value | IsScalar: a complex type is not a scalar type (no toBool conversion in the slice) | C/SemTestsComplex `slice_convs` | not measured |
 | `cx-const-fmt` | C/Expr | Red.complexConst: the constant's patterns may be of either format | C/SemTestsComplex `complexConst_double` | not measured |
-| `cx-part-offset` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 0 | C/SemTestsComplex `complexPart_lvalue` | not measured |
+| `cx-part-offset` | C/Expr | Red.complexPartLoc: the parts' offsets are swapped (the imaginary part at 0, the real at `f.bytes`) | C/SemTestsComplex `complexPart_lvalue` | not measured |
 | `cx-part-offset8` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 8 whatever the format | C/SemTestsComplex `complexPart_lvalue_f32` | not measured |
 | `cx-part-whole` | C/Expr | Red.complexPartLoc: the operand need not designate a whole complex object | C/SemTestsComplex `complexPart_small_ub` | not measured |
 | `cx-partval` | C/Expr | Red.complexPartVal: __imag__ of an rvalue is its real part | C/SemTestsComplex `complexPart_rvalue` | not measured |

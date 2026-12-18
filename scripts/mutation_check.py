@@ -8887,7 +8887,7 @@ MUTATIONS += [
          hunks=[("      cplxConst f re im = some v → Red X", "      (cplxConst .f64 re im = some v ∨ cplxConst .f32 re im = some v) → Red X")],
          test=(C_TESTS_CX, "complexConst_double")),
     dict(id="cx-part-offset",
-         what="Red.complexPartLoc: the imaginary part is at offset 0",
+         what="Red.complexPartLoc: the parts' offsets are swapped (the imaginary part at 0, the real at f.bytes)",
          file=C_EXPR,
          hunks=[("      m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →", "      m.PtrAdd (m.norm p) (if imag then 0 else f.bytes) p' →")],
          test=(C_TESTS_CX, "complexPart_lvalue")),
