@@ -374,10 +374,12 @@ theorem uncovered_after_reads :
 /-! ### The visibility premises of `callInVol_after_ops` and `callInUB_after_ops` are satisfiable -/
 
 def vIntTy : QualType := .mk (.int .int) { volatile := true } none
-def pV : Param := ⟨{ name := "x", type := vIntTy, align := 4, loc := default }, .mk (.int .int) {} none, false, none⟩
+def pV : Param := ⟨{ name := "x", type := vIntTy, align := 4, loc := default }, vIntTy, false, none⟩
 def vBody : FunctionBody := { params := #[pV], locals := #[], body := .ret none }
-/-- `static void f(volatile int x) {}`, at `f`'s block. -/
-def vDecl : FunctionDecl := { fDecl with type := .mk voidTy [vIntTy] false true, body := some vBody }
+/-- `static void f(volatile int x) {}`, at `f`'s block: as the frontend
+elaborates it, `volatile` is on the parameter (`pV`), not in the function
+type (C17 6.7.6.3p15). -/
+def vDecl : FunctionDecl := { fDecl with type := .mk voidTy [.mk (.int .int) {} none] false true, body := some vBody }
 def LV : Linked := { LF with units := [{ unitF with functions := #[vDecl] }] }
 
 /-- **A target only after the operations, of a covered callee with a
@@ -396,10 +398,11 @@ theorem after_ops_premises : (¬ ∃ u d body, CallInTarget LV m₀ 64 u d body)
 /-! ### A free of the callee -/
 
 /-- **A call in whose operations free `f`'s block has only the step to
-`envWrong`**: the environment may free only what it allocated
-(`EnvOps.free`, `EnvBadOps.freeBad`), so `f` stays the target after any
-permitted operations (`callInTarget_envOps`) and this response is the
-environment's violation. -/
+`envWrong`**: `EnvOps.free` needs a live block with owner `.envHeap` at
+the address, and `f`'s block has owner `.unit`, so the free is
+`EnvBadOps.freeBad` and this response is the environment's violation.
+For the premises under which a target survives permitted operations, see
+`callInTarget_envOps`. -/
 theorem free_callee_envWrong (s : State) :
     Step LF EnvSpec.any log (.wait [] m₂) (some (.callIn 64 [] [.free 64])) s ↔ s = .envWrong := by
   have hnf : ∀ b blk, m₂.blocks b = some blk → blk.owner ≠ .envHeap := by
