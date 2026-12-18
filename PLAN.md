@@ -1052,8 +1052,8 @@ requests.
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, and the source FOLLOWUP-7 step) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the image-check part (`toImage`, the frozen-AST compile API, the AST-only image check, the loaded-call fixture), split out as #293 (decision 79:b) | as `docs/design/IMAGE-CHECK.md` section 8 (#293) lists: the published freeze through the lvcc CFrontend repin, not kim-em/lean-c-frontend#200's outstanding deliverables |
-| `lean-verified-c-compiler` 14, the exits that consume the frontend's frozen-AST or pinned-elaboration API (the emitted-C and parity exits; not #293's image-check part, nor the ordinary Lake PIE exit, whose source unit records replay unpinned, nor the inih exit, which needs only the visibility and ordinary intake and lowering rows above) | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
+| `lean-verified-c-compiler` 14, the image-check part (`toImage`, the frozen-AST compile API, the AST-only image check, the loaded-call fixture), split out as #293 (decision 79:b) | as `docs/design/IMAGE-CHECK.md` section 8 (#293) lists: the published freeze through the lvcc CFrontend repin (#294, merged), not kim-em/lean-c-frontend#200's outstanding deliverables |
+| `lean-verified-c-compiler` 14, the exits that consume the frontend's frozen-AST or pinned-elaboration API (the emitted-C and parity exits; not #293's image-check part, nor the ordinary Lake PIE exit, whose source unit records replay unpinned, nor the inih exit, which needs only the visibility and ordinary intake and lowering rows above) | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1123,11 +1123,14 @@ Csmith seeds with zero disagreements.
    with the slice that implements it: `-fPIC` with milestone 6, for
    example. Milestone 14 adds the remaining flags that Lake and `leanc`
    pass, the combined Lake integration and its exit tests. The pinned
-   Meson project (inih) needs `-fvisibility=hidden`
-   (`docs/TESTING.md`), which milestone 14 schedules, so this
-   milestone's exit for it is a clean rejection naming the flag; its
-   passing build is part of milestone 14's exit, and needs function-pointer
-   intake and indirect-call lowering as well as visibility (pinned inih
+   Meson project (inih) needs `-fvisibility=hidden` (`docs/TESTING.md`),
+   which `lean-cc` honours since #469 (#245, part a), and `void *` values
+   with object-pointer conversions to and from `void *`
+   (`ini_parse_stream`'s `void *` parameters, `ini_reader_string`'s cast
+   of `stream` to `ini_parse_string_ctx *`, `&ctx` passed to a `void *`
+   parameter), which the intake accepts since #221. Its passing build is
+   part of milestone 14's exit, and still needs function-pointer
+   intake and indirect-call lowering (pinned inih
    r58 calls through its `reader` and `handler` parameters, which the
    intake refuses today; `ini_parse_file` passes `(ini_reader)fgets`,
    a function-pointer cast the intake also refuses, and
@@ -1138,20 +1141,15 @@ Csmith seeds with zero disagreements.
    compiled even when only file parsing is tested), and ordinary
    string-literal intake and lowering (`ini.c` keeps literals such as
    the mode in `fopen(filename, "r")`, which the intake refuses today),
-   and `void *` values in parameters, locals and results
-   (`ini_parse_stream` takes `void *` parameters, refused independently
-   of the rest, `docs/design/SLICES.md`), and uninitialised aggregate
+   and uninitialised aggregate
    locals (`ini_parse_string` declares `ini_parse_string_ctx ctx;` and
    assigns both fields before use, which `Slice.checkCompInit` refuses),
    and automatic array initialisation from string literals
    (`ini_parse_stream` initialises `section` and `prev_name` with `""`,
    which `Slice.checkInitStep` refuses independently of retained
-   literal objects), and object-pointer conversions to and from `void *`
-   (`ini_reader_string` casts `stream` to `ini_parse_string_ctx *`, and
-   `ini_parse_string` passes `&ctx` to a `void *` parameter, which
-   `Slice.checkConv` refuses independently of type admission), so the
-   gate switches to success only when all eight, with that
-   cast's lowering, have landed. Linking `(ini_reader)fgets` takes a
+   literal objects), so the
+   gate switches to success only when all five, with the function-pointer
+   casts' lowering, have landed. Linking `(ini_reader)fgets` takes a
    shared-library function's address, which a PIE cannot link without
    the PIC slice's GOT (`docs/design/CODE-MODELS.md`), so until that
    slice lands the inih test executables are pinned to the non-PIE
@@ -1256,7 +1254,10 @@ frontend, report it to `lean-c-frontend` as an issue.
     is specific to Lean's runtime.
     - **First exit: the C-level part** (#239's `C.CallInTotal` and
       `C.CImplements`, #241's `VerifiedCCLogic` and `c_exec`; requested
-      in #261). These are statements and proof tools about C units in
+      in #261; `C.CallInTotal`, `C.CImplementsFrom`, `C.CImplements` and
+      `StartupEstablishes` have landed in `VerifiedCCSpec/C/CallSpec.lean`,
+      #495, #496 and #519, and #241's part has not). These are statements
+      and proof tools about C units in
       the C semantics, and nothing in them mentions an image, so they are
       published first, as this milestone's first exit, before `toImage`,
       the AST-only image check, the checked link profile, PIE and PIC
@@ -1288,8 +1289,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       part of the scalar proofs' premise,
       separate from backend acceptance. From the first source-only intake
       change (the earliest is `lean-ffi-proofs` milestone 2's smoke-test
-      admission of `lean_thunk_get`'s atomic member and pointer cast,
-      before their lowering, below), not from the later literal slice,
+      admission of `lean_thunk_get`'s atomic member,
+      before its lowering, below), not from the later literal slice,
       two predicates are distinct, and their split is a prerequisite of
       that first change: source admission (the checked
       intake result `FrozenUnits` and the `clang` certificate state,
@@ -1303,8 +1304,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       arguments and shared entry memory cannot express a precondition on
       a private `static` (a divisor an earlier call initialises):
       `C.CImplementsFrom units E Inv sym spec`, which proves the call from
-      every state satisfying a private-state invariant `Inv` at an
-      admitted entry, callbacks included, and preserves `Inv`. Since a
+      every state satisfying a memory invariant `Inv` (which may describe
+      private blocks and shared ones) at an admitted entry, callbacks
+      included, and preserves `Inv`; `C.CImplements` is the form with
+      the baseline invariant `Mem.EnvClosed`, which the semantics
+      establishes at startup and keeps (#496). Since a
       callback can enter before the outer call returns, while the outer
       call has `Inv` temporarily broken (a private `static` cleared, then
       restored), each proof also establishes `Inv` at every point where it
@@ -1378,11 +1382,21 @@ frontend, report it to `lean-c-frontend` as an issue.
       from preprocessed source needs the frontend's occurrence list with
       roles (a `[from lean-verified-c-compiler]` request on
       kim-em/lean-c-frontend#200, frontend milestone 16), which the
-      consumers need anyway. The first-exit forms take
-      the source configuration `cfg` as an input, fixed at first to the
-      default (default visibility, no attribute overrides) until this
-      milestone's link interop makes visibility an input of `srcOf` and
-      source startup; consumers refuse other configurations until then.
+      consumers need anyway. The first-exit forms take no separate
+      source configuration: the per-unit profile is part of `Linked`,
+      and `srcOf` takes none (`VerifiedCCSpec/C/CallSpec.lean`).
+      Visibility is not an input of `srcOf` or of source startup's
+      shared symbols: in the executables supported today (non-PIE and
+      PIE; `-shared` is refused) it changes no source behaviour, since
+      nothing can be interposed and `ExportReach` already lets the
+      environment reach a hidden definition by name, which
+      over-approximates. #469 admits default and hidden visibility
+      attributes in `C.Linked.WF` (with `visDef`) and adds
+      `Compile.Opts.hiddenDefault`, which `srcOf` ignores. Making each
+      unit's effective default visibility and its attribute overrides
+      inputs of `srcOf` and source startup is part of the `-shared`
+      slice, where interposition first matters (*Lean-toolchain
+      interop*).
       Startup needs nothing new here: the source `C.StartupOK` statement
       is already in `VerifiedCCSpec`, and consumers at the `clang` level
       prove it for their units. Exit: `C.CallInTotal`,
@@ -1676,8 +1690,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       forever, each turn finite, and never return. Time spent in callbacks into the units does not count as the
       environment's, so a callback that loops is divergence of compiled
       code, which the statement rules out. `CImplements units E sym spec`
-      is for an environment `E` and a relation on arguments, result and
-      shared memory before and after. `ImageGuarantee` and
+      is for an environment `E` and a specification (`CallSpec`) relating
+      the entry (the trace before the call, the ABI arguments, the
+      `callIn`'s operations and the memory before them) to the result,
+      the memory after the return and the invocation's trace, with
+      `ends` and `trap` for permitted process ends and traps. Memory is
+      given as `Contract.pre` sees it (`Mem.envView`, private blocks
+      included) until the memory-aware slice's shared projection
+      replaces it for both (#237, below). `ImageGuarantee` and
       `CImplements.toImage` (both forms, with the call-local refinement
       theorem and entry coverage, #240) are designed in
       `docs/design/IMAGE-CHECK.md` (#293, which owns them, sections 3–4;
@@ -1870,13 +1890,20 @@ frontend, report it to `lean-c-frontend` as an issue.
       - symbol visibility: `-fvisibility=hidden` and
         `visibility("default")` (`LEAN_EXPORT`), the ELF `st_other`
         bits, and a link-model rule that hidden symbols are not
-        preemptible. The bundled `lld` turns an input `GLOBAL HIDDEN`
-        definition into `LOCAL HIDDEN` in the output's `.symtab`; the
-        reader filters local definitions and the checker requires a
-        global anchor to stay global (`docs/design/LINKING.md`). So the
-        reader and checker accept that localisation for a definition the
-        unit record says is a hidden global, while the link model keeps
-        its cross-unit C linkage. Hidden is about dynamic export, not
+        preemptible. For executables (non-PIE and PIE) this has landed
+        (#245): #469 honours the flag and the default and hidden
+        attributes (`protected` and `internal` stay refused), admits
+        them in slice intake (`Slice.checkAttrs`) and in `C.Linked.WF`
+        (`noFunAttrs`, `noObjAttrs` admit visibility-only attributes;
+        `visDef` requires a C unit to define every symbol a unit declares
+        hidden and refers to), proves that resolution erases them
+        (`VerifiedCC/C/VisErase.lean`), and checks each hidden name's
+        visibility in the image (`ImageCheck.visProblems`); #677 accepts
+        a hidden definition the linker made local in a dynamically linked
+        executable (the bundled `lld` makes every one `LOCAL HIDDEN`, GNU
+        ld one a PLT32 call refers to in a PIE), at the model's address,
+        so Lake's eager link with `leanc`'s flags passes
+        `--check-image`. Hidden is about dynamic export, not
         same-image reachability: a foreign object linked into the same
         executable or shared object can still call a hidden definition,
         and another image handed a hidden function's address can call it
@@ -1884,22 +1911,16 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`docs/C-SEMANTICS.md`). A `callIn` identifies only an address,
         not the caller's image, so entry stays address-based; the by-name
         restriction (no other image resolves a hidden symbol by name)
-        lives in the checked link and load resolution. The source side changes too: slice intake
-        (`Slice.checkAttrs`) refuses visibility attributes today, so it
-        admits them, a prerequisite of the annotated Lake fixture, and
-        `C.Linked.WF` rejects them too (`noFunAttrs`, `noObjAttrs`): the
-        non-default visibility rule is on `Linked.ResolveOK`, which
-        produces an attribute-free program, so visibility resolution
-        for the checked `lld` profile, with the theorem's source premise
-        taken on the resolved program, is a further prerequisite of that
-        fixture, with the same
-        rules for interposition and for which symbols the environment
-        can reach, so that annotated files stay under the theorem. Each
-        unit's effective default visibility (from `-fvisibility=`) and
-        its attribute overrides are inputs of both the source model
-        (`srcOf` and source startup's shared symbols) and the target's
-        interface rules, so the two sides agree about an unannotated
-        definition compiled with `-fvisibility=hidden`;
+        lives in the checked link and load resolution. Visibility is not
+        an input of `srcOf` or of source startup's shared symbols, which
+        is sound for executables (*First exit*); the `-shared` slice below
+        makes each unit's effective default visibility (from
+        `-fvisibility=`) and its attribute overrides inputs of both the
+        source model and the target's interface rules, with the rules for
+        interposition and for which symbols the environment can reach, so
+        the two sides agree about an unannotated definition compiled with
+        `-fvisibility=hidden`, and extends the image check's localised
+        definitions to shared objects (refused today, `hiddenLocalized`);
       - shared objects (`-shared` with PIC), with dynamic symbol
         resolution in the link model. The standalone check must accept
         a Lake `.so`. A Lake `.so` linked with the pinned Clang sysroot
@@ -2060,8 +2081,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       bootstrap. Relaxing the intake is not enough when the definition is
       foreign (`lean_initialize_runtime_module` is the runtime's): no
       compiled unit supplies a prototype, so neither the call's C type
-      nor its IR call type is known. AbiMatch removes `Open.extOf` and
-      the target's signature inventory (`docs/design/ABI-MATCH.md`): the
+      nor its IR call type is known. AbiMatch removed `Open.extOf` and
+      the target's signature inventory (PR C2c, `docs/design/ABI-MATCH.md`): the
       image check inventories foreign functions by name (`Iface.extNames`,
       from the source declarations), and call types come from the source.
       So the foreign signature comes from a checked source and enters on
@@ -2096,46 +2117,39 @@ frontend, report it to `lean-c-frontend` as an issue.
       large form.
     - **Prerequisites** (of the exits after the first; the first exit
       needs none of them):
-      - the lvcc CFrontend repin PR (to be opened): #253 (merged) moved this
-        repository to v4.38.0-rc1 but kept its `CFrontend` pin at
-        `82abe900`, and Lake loads one revision of a package, so a
-        separate PR moves the pin to the published frontend `main`
-        (`521a0a90`), for its own sake, not gated on frontend milestone 16's
-        remaining deliverables. It is the separate TRUSTED PR #253's
-        `docs/TOOLCHAIN.md` names: it adopts `lean-verified-asm` `main`
-        together with the frontend's, ending #253's temporary
-        `lean-verified-asm` compatibility branch. Kraken stays on
-        `integration` (the commit asm `main` pins) until a compatible
-        revision off it exists, upstream `main` with the toolchain and the
-        consumers' changes or a published `kim-em/kraken` release branch;
-        moving Kraken is a separate, later PR, under the dependency
-        exception `docs/TOOLCHAIN.md` records, not a prerequisite of the
-        repin. When kim-em/lean-c-frontend#200's deliverables land, a
-        later repin to the frontend commit that completes milestone 16
-        follows, which the exits that consume them need. It also migrates
-        this repository to the frontend's renamed `LeanCFrontend`
-        package, modules and AST namespace (kim-em/lean-c-frontend#221:
-        a milestone 16 frozen AST has type `LeanCFrontend.Ast.Program`),
-        and its acceptance includes the same resolved `hardwarefloat`
-        revision as the frontend revision it consumes; the exits that
-        consume frontend 16 interfaces (frozen-AST compilation, pinned
-        replay) and the consumers' workspaces need it;
+      - the later repin to the frontend commit that completes milestone
+        16, which the exits that consume kim-em/lean-c-frontend#200's
+        outstanding deliverables need (the occurrence list with origins,
+        `elaboratePinned`, the sidecar resolver); its acceptance includes
+        the same resolved `hardwarefloat` revision as the frontend
+        revision it consumes. The first repin has landed: #294 moved the
+        `CFrontend` pin to the published frontend `main` (`521a0a90`,
+        the `LeanCFrontend` package, modules and AST namespace of
+        kim-em/lean-c-frontend#221) and `lean-verified-asm` to its `main`,
+        ending #253's compatibility branch, and #568 moved the frontend
+        on to `92db4912`, which still lacks those deliverables. Kraken
+        stays on `integration` (the commit asm `main` pins) until a
+        compatible revision off it exists, upstream `main` with the
+        toolchain and the consumers' changes or a published
+        `kim-em/kraken` release branch; moving Kraken is a separate,
+        later PR, under the dependency exception `docs/TOOLCHAIN.md`
+        records, not a prerequisite of either repin;
       - stack-argument lowering, incoming and outgoing, with `Bounds`'
         six-argument limit lifted (`docs/design/ABI-MATCH.md` leaves
         both in place), for the bootstrap: the generated
         `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
         with seven pointer parameters;
-      - `void *` values in parameters, locals and results, for the
-        EmitC fixtures, small ones included (`lean_alloc_small_object`
-        keeps `mi_malloc`'s `void *` result in a local, reached through
-        `lean_io_result_mk_ok`), and for inih (milestone 5); the
-        object-pointer casts below do not cover them;
-      - object-pointer cast intake and lowering for the EmitC fixtures,
-        small ones included: a module initializer calls
-        `lean_io_result_mk_ok`, which reaches `lean_to_ctor`'s
-        `lean_object *` to `lean_ctor_object *` cast, which
-        `Slice.checkConv` refuses (neither tagged conversions nor
-        function-pointer erasure cover it);
+      - `void *` values in parameters, locals and results, and
+        object-pointer cast intake and lowering, for the EmitC fixtures,
+        small ones included (`lean_alloc_small_object` keeps
+        `mi_malloc`'s `void *` result in a local, reached through
+        `lean_io_result_mk_ok`, which also reaches `lean_to_ctor`'s
+        `lean_object *` to `lean_ctor_object *` cast): landed in #221
+        (`Slice.ptrToPtrConv`, with `Slice.checkBackCast`'s conservative
+        forms for conversions to structure pointers, which accept a
+        conversion of a pointer read from a parameter, as in
+        `lean_to_ctor`), and the EmitC fixtures test them on the
+        unmodified pinned `lean.h`;
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment
@@ -2163,7 +2177,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       - #36 (restriction 10), lifted with AbiMatch's memory snapshots
         at boundary events (decision 61), with no separate statement
         conjunct. The memory at `retOut` is part of the matched events,
-        which gives `toImage` its facts about memory after a return. The
+        which gives `toImage` its facts about memory after a return; that
+        snapshot part has landed (#493: `C.Event.retOut` carries a
+        `Snapshot`, related by `SnapOK`, through every IR and the target). The
         snapshot alone does not cover what the environment does after
         the last top-level return. Lifting restriction 10 in full also
         needs top-level environment steps under `EnvSpec.topLevel`
@@ -2192,10 +2208,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
         atomic structure members' C-level semantics and intake, earlier,
         for `lean-ffi-proofs` milestone 2's `lean.h` smoke test, which
-        retains `lean_thunk_get` (it reads the atomic `m_value` member,
-        and calls `lean_to_thunk`, whose `lean_object *` to
-        `lean_thunk_object *` cast also needs source admission there,
-        ahead of its lowering below), a `clang` gate; for the milestone 12 bootstrap on rc1 also their
+        retains `lean_thunk_get` (it reads the atomic `m_value` member;
+        its call of `lean_to_thunk`, a `lean_object *` to
+        `lean_thunk_object *` cast, is accepted since #221), a `clang` gate; for the milestone 12 bootstrap on rc1 also their
         initialisation and lowering (`lean_once_cell_t`
         globals initialised with `LEAN_ONCE_CELL_INITIALIZER` have two
         `_Atomic(int)` members, which `Slice.memberOk` and
@@ -2322,19 +2337,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       - #245 (visibility): a test of a foreign object calling a hidden
         `lean-cc` function in the same image; and the inih harness
         assertion, which today accepts a build or any clean refusal:
-        until visibility lands it requires the refusal naming
-        `-fvisibility=hidden` (milestone 5's exit), then the intake's
+        visibility (#469) and `void *` with its object-pointer conversions
+        (#221) have landed, so it requires the intake's
         refusal of the function-pointer parameters until function-pointer
         intake and indirect-call lowering land, then the refusal of
         `(ini_reader)fgets` until that cast's lowering lands, then the
         `slice.string` refusal of `ini.c`'s literals until string-literal
-        intake and lowering land, then the `void *` refusal until `void *`
-        values land, then the uninitialised-aggregate refusal until that
+        intake and lowering land, then the uninitialised-aggregate refusal until that
         slice lands, then the `slice.init` refusal of the `""` array
         initialisers until that step lands (the gate selects the expected
-        refusal from the prerequisites still missing; the object-pointer
-        conversion refusal is among them), and only
-        once all eight have landed a successful build that passes the project's own tests, as
+        refusal from the prerequisites still missing), and only
+        once all five have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
