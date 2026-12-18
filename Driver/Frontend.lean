@@ -8,6 +8,7 @@ import Driver.BoolInit
 import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
+import Driver.PlacementAttr
 import Driver.Overflow
 import LeanCFrontend.Frontend
 import LeanCFrontend.Check.Checker
@@ -616,6 +617,29 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
+/-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
+that the frontend discards, of those listed in
+`PlacementAttr.placementAttrs` (anywhere) and `PlacementAttr.pointerAttrs`
+(after a pointer declarator's `*`, some of them refused conservatively,
+where GCC ignores them too). -/
+def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (PlacementAttr.placementAttrsIn d file text prov?).toArray.map fun (pos, n, why) =>
+    { id := "slice.placement-attribute", loc := some pos,
+      message := s!"the attribute '{n}' is outside the slice: {why}" }
+
+/-- The rejections of the feature queries on the attributes that
+`PlacementAttr` refuses (`PlacementAttr.queryRefused`), once each per
+distinct query (the built-in preprocessor caches each query's answer,
+`none` included, `Engine.query`, so the host records each distinct query
+once): a set refused conservatively, because the built-in
+preprocessor answers some of its queries differently from GCC, though
+it answers others as GCC does. -/
+def queryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (qs.filterMap fun q => (PlacementAttr.queryRefused q).map (q, ·)).map fun (q, n) =>
+    { id := "slice.placement-attribute", loc := none,
+      message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute '{n}', one the driver refuses (a placement attribute anywhere, a symbol attribute after a pointer declarator's '*'), and the driver refuses every __has_attribute, __has_cpp_attribute or __has_c_attribute query on such an attribute, unscoped or under gnu:: or __gnu__::, that lean-c-frontend's preprocessor evaluates except a plain __has_attribute that lean-c-frontend answers 1, because lean-c-frontend's preprocessor answers some of these queries differently from GCC (depending on GCC's version and dialect; it answers __has_attribute(noinit) with 0, GCC 11.5 and 14 with 1), so a unit could select different code from GCC's" }
+
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
 `__BASE_FILE__`, `__FILE_NAME__` and `__builtin_FILE ()` expand to:
@@ -835,26 +859,34 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- or `__has_include` that only asks whether a file exists, or its name
   -- or timestamp, opens nothing more and is not one.
   let readsRef ← IO.mkRef (#[] : Array String)
+  -- The feature queries the preprocessor makes, which `Host.query?`
+  -- records without answering any (`PlacementAttr.queryRefused`).
+  let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
-  let (pdiags, text?, reads?, thr?) ← if fo'.cpp == .internal then
+  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
       | some d => pure (#[d], none, none, none)
       | none =>
-        -- `InternalCpp.run` (as `preprocessFile` calls it, recording no
-        -- provenance), with the host's `readFile` noting its path.
+        -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
+        -- provenance of the tokens, which the placement-attribute scan uses
+        -- for exact columns, `Driver.PlacementAttr`), with the host's
+        -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
         let base := InternalCpp.ioHost env.lookup none
         let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
           let host : InternalCpp.Host IO.RealWorld :=
-            { base with readFile := fun p => do
+            { base with
+              readFile := fun p => do
                 readsRef.modify (·.push p)
-                hook base.readFile p }
-          InternalCpp.runCore host (env.config (track := false) (collect := false) {}) env.predefined env.macros
+                hook base.readFile p,
+              query? := some fun q => do queriesRef.modify (·.push q); pure none }
+          InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)
-        pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList, thr?)
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t, none, none)
+      pure (ds, t.map (·, none), none, none)
+  let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
@@ -955,6 +987,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
+  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
+  -- refused with the slice's reasons.
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    queryRejections (← queriesRef.get)
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no
@@ -962,8 +998,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
+    let rs := rs ++ pa
     if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
     else return .error (intakeMessage path (.rejected rs))
+  | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)
 
 /-- Elaborate the C file `path` and check it against the first slice

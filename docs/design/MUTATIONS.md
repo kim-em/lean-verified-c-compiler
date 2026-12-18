@@ -6272,6 +6272,20 @@ on that path it is equivalent.
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
 
+## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `snap-retout-internal` | C/Step | Step.retOut: a return into an internal caller may be a return to the environment | C/SemTestsSnap `no_retOut_into_internal` | not measured |
+| `snap-retout-late-convert` | C/Step | Step.retOut: the result is converted after the activation's objects die | C/SemTestsSnap `return_local_addr` | not measured |
+| `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `open-retout-df` | Target/X64/Open | Step.retOut: the direction flag need not be clear | OpenTests `retOut_needs_df_clear` | not measured |
+| `open-retout-saved` | Target/X64/Open | Step.retOut: the saved registers need not be restored | OpenTests `retOut_needs_saved` | not measured |
+| `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |
+
 ## The edition (CHOICE-ORACLE.md section 10, PR 2)
 
 The library clauses take the calling unit's edition: the hunks of the

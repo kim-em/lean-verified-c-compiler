@@ -5068,6 +5068,30 @@ For when a call is undefined, see `CallStep`, `Step.callUB` and
 `VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
 a contract's precondition; *Restrictions*, 1).
 
+Returning into a caller of the units fills its hole (`retInternal`).
+Returning to the environment converts the value to an ABI value while
+the activation's objects are alive, then frees them, then takes the
+sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
+the address of a local is defined in this model, the return expression
+`&x` being evaluated while `x` is alive (C17 6.8.6.4p3), and the ABI
+payload the environment receives is the address `x` had; as a C
+pointer value it is indeterminate once `x`'s lifetime has ended
+(6.2.4p2). The return's event carries a snapshot of the memory
+after that closure (`Mem.SnapOK`: the bytes of the live shared objects;
+#36's snapshot part). So returning `&x` for an `x` of static storage
+duration, alive throughout the execution, brings `x`'s bytes
+(`SemTestsSnap`, `return_addr_step`; `return_addr_snapshot` checks, for
+every return from that fixture, the low byte at 16); an automatic `x` in a scope this return
+exits is dead by then, and the dead block constrains nothing at its old
+address (`return_after_free`); returning `&x` for such an `x`
+converts it to `x`'s address before `x` dies (`return_local_addr`). An
+automatic object of a suspended activation (a caller below a callback)
+whose lifetime is still active when the caller is suspended, its block
+not yet exited, stays alive across the callback (6.2.4p6 for an object
+of fixed size, its lifetime the block's; 6.2.4p7 for a variable length
+array, alive until execution leaves its declaration's scope), and its
+shared bytes are in the snapshot (`callback_return_after_free`).
+
 For returns, see the `ret` constructors of `Step` (for a local's
 lifetime, C17 6.2.4p2).
 
@@ -5489,8 +5513,9 @@ comma) an lvalue conversion, so it is read
 
 `VolRedex` is such an access with its operands evaluated, and `VolStep`
 its step; `Step.vol` takes it at any evaluable position, with the event,
-which is also recorded in the history of the innermost pending external
-call, past the frames of internal calls above it (an access in a
+which is also recorded in the history of the innermost pending frame
+(an external call or an `asm` block), past the frames of internal calls
+above it (an access in a
 callback, or in a function a callback calls, happens during the
 external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
 only the nearest pending call records it, `vol_step_event_nearest`).
@@ -7194,8 +7219,12 @@ environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
-disjoint from every other object; System V: `mmap` and `brk` never
-return a range already mapped, so never the stack or a loaded segment),
+disjoint from every other object; Linux: absent `MAP_FIXED`, which may
+replace an existing mapping, `mmap` never returns a range already
+mapped, and `brk` only moves the program break, which starts after the
+executable's data segment; that keeps allocations off mapped segments,
+but the footprint may include unmapped bytes, as the 16 below
+`stackLo`, so the area is an explicit premise),
 but the semantics reveals addresses lazily and knows no stack: without
 the area, an allocation over a block of the units not revealed yet
 would only constrain that block's placement (`env_alloc_over_unrevealed_any`,
@@ -7551,11 +7580,21 @@ Each external function is specified by a `Contract`:
   `abort`, `envStep`) it may give, given the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
-  which order), the arguments and everything that has happened during
-  the call (`hist`: its earlier responses, the units' returns from its
-  callbacks, and the volatile accesses the units make in the callbacks
-  and the functions they call, each recorded in the nearest pending
-  external call's `hist` only: `recordEv`, `vol_step_event_nearest`). A
+  which order), the arguments and the call's history (`hist`: the
+  ordered events recorded for that pending frame, not everything that
+  happens during the call: its earlier `envStep` responses, and, while
+  it is the innermost pending frame, its callbacks' calls in and
+  returns, the volatile accesses the units make in them and the
+  functions they call, and the start and end of an `asm` block they
+  run, the start recorded before the block's frame is pushed and a
+  successful end after it is popped, as for *Inline assembly* below;
+  each event is recorded for
+  the innermost pending frame only, an external call or an `asm` block
+  (`recordEv`, `vol_step_event_nearest`, `asm_record`; the start's
+  recording below the block, `asm_rw_enter`; the end's, after the pop,
+  `Step.asmRet`), so `hist` omits
+  what happens while a call or block nested in a callback is pending,
+  and is not in general a suffix of `log`). A
   response that is not allowed is a contract violation.
 * `diverge : Std → List Event → List AbiVal → List Event → Prop`, whether, at the pending call's edition and after `log` and `hist`, the
   environment may compute silently for ever instead of responding: the
@@ -10821,20 +10860,50 @@ justified*):
    recorded facts) is the follow-up's work. *Less defined than the loaded image: not yet kept out* (issue #29, decision 72's placement pinning; *Not yet kept out*).
 10. **The environment's activity between top-level calls** (restricting
    the guarantee; PR 21's seventh review). Both semantics give the
-   environment's memory operations and observable I/O an event only
-   during an external call (`envStep`, `extRet`) or as the operations of
-   the event that ends its turn with nothing pending: its next call in
-   (`callIn fa args ops`), `exit` or `abort`. With nothing pending
+   environment's memory operations and observable I/O, as normal
+   responses, an event only as the operations of an event it makes
+   while it has control: whenever it has control, a call in
+   (`callIn fa args ops`), `exit` or `abort`; during an external call
+   also `envStep` and `extRet`; in the source, during a pending C `asm`
+   block, also its assembly responses `asmStep` and `asmRet`. With nothing pending
    (before the first call in, between top-level calls, after the last
-   return) there is no `envStep`, and the state is final (`Open.lts`,
-   `C.openLTS`). So an environment that, at the top level, makes
+   return) there is no allowed `envStep`, and the state is final
+   (`Open.lts`, `C.openLTS`). The source also labels a violation with
+   the operations it attempts (an unsolicited `envStep` or `extRet`,
+   `Step.envBad`; an `asmStep` or `asmRet` with no block pending or one
+   the block's contract forbids, `Step.asmBad`,
+   `asm_noblock_impossible_read`; a call in of a definition outside the
+   domain, `callInUncovered`), when the event has the applicable shapes
+   and its operations are possible or bad (one whose read disagrees with
+   memory before any violation is no step at all): such an event ends
+   the source trace as an environment violation, and is no successful
+   top-level activity. So an environment that, at the top level, makes
    operations and then never calls in or ends the process (a host that
    calls an exported function and then reads its exported state for
-   ever, or writes output for ever) has those operations in no trace:
+   ever, or writes output for ever) has those operations in no trace
+   but a violation trace's last event:
    the behaviour the theorems relate ends at the last top-level return
    (`Beh.term`), and they say nothing about the later reads, writes and
    output. Interactions at the top level are covered only when a call
-   in, `exit` or `abort` follows and carries them. TODO: top-level
+   in, `exit` or `abort` follows and carries them. The memory such
+   reads start from is constrained, though: a return to the environment
+   carries the memory at the return (`Event.retOut`'s snapshot,
+   `Mem.SnapOK`; #36's snapshot part, decision 61:a). For a `retOut`
+   the source witness actually matches (one before the source's trace
+   is cut off, by undefined behaviour or by an environment violation,
+   `envBad`; `SafeStatement`'s safety premise excludes the first), each byte of a
+   live object shared with the environment is mapped in the machine's
+   data memory at the return, even one with no value in the source (an
+   undefined shared byte, `not_snapOK_undef_unmapped`; the padding of a
+   shared structure is one application), and is the
+   source's byte wherever `intByte` defines one; the target's event
+   carries its whole data memory. That fixes the bytes
+   at the boundary only: what the environment does afterwards is in a
+   trace only as the operations of a later event that carries them (a
+   call in, `exit` or `abort`; with an external call pending, `envStep`
+   or `extRet`; with an `asm` block pending, its `asmStep` or `asmRet`);
+   successful top-level activity that no such event follows is in no
+   trace, and the guarantee covers no target behaviour after it. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
 11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's
@@ -11680,6 +11749,86 @@ constructs outside the slice.
 The restriction "calling a function through a type compatible with, but
 not identical to, its definition's" is gone: calls and declarations are
 checked for compatibility (*Type compatibility*).
+
+### Refusals kept for agreement with GCC
+
+These are not decision-72 refusals: they address agreement with GCC at
+translation time and introduce no semantic rule. Where the frontend drops an attribute that GCC can honour, or answers a feature query differently,
+GCC's object can differ from `lean-cc`'s in where an object or function
+is placed (`section`, `noinit`, `persistent`, `retain`), in how its
+symbol is emitted or resolved (`used`, `weak`, `common`, `nocommon`,
+`gnu_inline`; without `alias`, a unit can fail to link, the alias having
+no definition, C17 6.9p5), in the code that accesses a thread-local
+object (`tls_model`, under `-fPIC`; such an object is refused anyway,
+`[slice.global]`), or in which branch of the unit is compiled (a feature
+query). `lean-cc` refuses, as
+`[slice.placement-attribute]` (`Driver/PlacementAttr.lean`), the
+following; the two written-attribute cases are looked for in every
+`__attribute__((...))` or `__attribute((...))` group and C23 `[[gnu::...]]`
+or `[[__gnu__::...]]` one of the
+preprocessed unit, system headers included, except inside the arguments
+of a C23 attribute that the frontend keeps as unparsed tokens (GCC
+ignores an unknown vendor attribute, such as `vendor::note(...)`, with
+its arguments, and rejects some standard ones given arguments, such as
+`maybe_unused(...)`; a `*` there is no pointer declarator). The C23
+forms describe the scan in a C23 dialect, which `lean-cc` does not reach
+today: it refuses the C23 modes at dialect selection (`cEdition`), and in
+GNU C17 the frontend's parser rejects `[[`:
+
+* `noinit`, `persistent` and `retain`, which the frontend discards
+  wherever they are written (with at most a warning, and none in some
+  positions, such as on a label), and with which GCC (11.5 and 14,
+  x86-64), on some of the declarations they can be written on, puts an
+  object in `.noinit` or `.persistent`, or flags the section of an
+  object or function `SHF_GNU_RETAIN` (possibly a section of its own,
+  such as `.data.x`), where `lean-cc` would place it as it places any
+  other (when GCC honours them is not modelled): every one, whether or
+  not GCC would honour it there;
+* after a pointer declarator's `*` (any `*` of several), where the
+  frontend keeps only `aligned`, the symbol attributes `section`,
+  `used`, `common`, `nocommon`, `weak`, `alias`, `tls_model` and
+  `gnu_inline`, which GCC can attach to the declaration there (not after
+  the first `*` of `int * __attribute__((section(".bank"))) *z;`, where
+  it ignores `section`), and, conservatively, `visibility`, which GCC
+  11.5 and 14 ignore there with a warning;
+* conservatively, any `__has_attribute`, `__has_cpp_attribute` or
+  `__has_c_attribute` query on one of these attributes, unscoped or
+  under `gnu::` or `__gnu__::` (not another namespace), that the built-in
+  preprocessor evaluates, a set in which
+  the built-in preprocessor answers some queries differently from GCC
+  (by GCC's version and dialect: it answers `__has_attribute(noinit)`
+  with 0, GCC 11.5 and 14 with 1), so that a guard could select a
+  different branch, though it answers others as GCC does
+  (`__has_c_attribute(retain)`, 0 in both), except a plain
+  `__has_attribute` that the frontend answers 1, as GCC 11.5 and 14 do.
+
+Both the scan and the queries see the unit as the built-in preprocessor
+selects it. A branch it skips is not seen, and a guard on GCC's own
+version can skip one that GCC takes: the frontend advertises GNU C 4.2.1,
+so `#if __GNUC__ >= 11` around `__attribute__((retain))` hides it, and
+the unit is accepted though GCC honours the attribute; around a query,
+it hides the query, which GCC evaluates (a unit can return
+`__has_attribute(retain)` there, 1 under GCC, its fallback 0 under
+`lean-cc`). Modelling GCC's predefined macros is outside this refusal
+(#340).
+
+Elsewhere, where the frontend records `section` and `used` on a symbol
+entry (`Ast.SymbolAttrs`), the intake's existing check refuses them on
+the entries and references it walks (`[slice.attribute]`; with GNU
+`__asm__` names, see *Linking*: a kept other name's own body is not
+checked), and `common` and `nocommon` set whether the object is a
+common symbol (`GlobalVar.common`), the intake refusing a resulting
+common symbol (`[slice.global]`; `int x __attribute__((nocommon));`
+gives none). A position
+outside the pointer part where the frontend drops `section` and GCC
+rejects it (a `typedef`'s declarator, `typedef int *P
+__attribute__((section(".bank")));`) is outside this refusal; after a
+`*`, `typedef int * __attribute__((section(".bank"))) P;` is refused by
+the rule above. The refusals are reported with the intake's
+reasons, so a unit that an earlier check refuses (preprocessing,
+parsing or elaboration errors of the frontend, possibly several, or an
+earlier check of the driver) reports only those, with no placement
+refusal.
 
 ## Known imprecisions (TODO)
 

@@ -339,16 +339,18 @@ theorem back_term {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {stk' st
           obtain ⟨ρ, hρ, hag⟩ := resultIn_agree hsus.regs h2
           obtain ⟨n, hr⟩ := sr_resume FL hsus hag _ _ hs.heap hstk' m'
           exact ⟨n, _, hr, .inl (plus_one P FL (Step.retInt h1 hρ))⟩
-    | retOut h0 h1 h2 =>
+    | retOut h0 h1 h2 h3 =>
       rw [retVal_agree hpos hrg, hs.outSP, hs.heap]
       rw [hs.sp, hs.base] at h2
       rw [hs.sig] at h1
-      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOut ((notInternal_rel hstk).mp h0) h1 h2))⟩
-    | retOutMissing h0 h1 h2 =>
+      rw [hs.outSP, SnapAt, stkReserved_rel hstk] at h3
+      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOut ((notInternal_rel hstk).mp h0) h1 h2 h3))⟩
+    | retOutMissing h0 h1 h2 h3 =>
       rw [hs.outSP, hs.heap]
       rw [hs.sp, hs.base] at h2
       rw [hs.sig] at h1
-      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2))⟩
+      rw [hs.outSP, SnapAt, stkReserved_rel hstk] at h3
+      exact ⟨_, _, .wait hstk, .inl (plus_one P FL (Step.retOutMissing ((notInternal_rel hstk).mp h0) h1 h2 h3))⟩
   | trap =>
     rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_trap] at ht
     cases ht with

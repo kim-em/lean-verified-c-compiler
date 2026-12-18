@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.C.SemTestsMainArgv
 
 /-!
@@ -1105,7 +1106,7 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
     (∃ m₁ r, ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
         actP.fn.type.ret.ty.nonAtomic vCh m₁ r ∧ ¬ ∃ m₃, (m₁.freeAll Cont.stop.scopes).ExposeClosure [vCh] m₃) ∧
       ¬ Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) none .wrong ∧
-      ∃ r s, Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) (some (.retOut r)) s := by
+      ∃ r sn s, Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) (some (.retOut r sn)) s := by
   have hP : ∀ {m : Mem} {pl}, m.blocks 1 = some chH → m.blocks 4 = some chZ → Mem.Consistent m pl →
       Mem.Placement m pl := fun h1 h4 hc => ⟨hc, fun h => absurd h (ch_unbounded h1 h4)⟩
   have hv : ∀ a, (a = 8 ∨ a = 12) → mCh.ValidAddr 2 chX a := by
@@ -1135,8 +1136,18 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
+  have hw : VerifiedCC.Proof.CStep.MInv mCh :=
+    ⟨fun b hb => by
+      rcases b with _ | _ | _ | _ | _ | b
+      all_goals first | (exfalso; revert hb; decide) | simp [mCh],
+     fun b blk hb ha => by
+       rcases b with _ | _ | _ | _ | _ | b <;> simp [mCh] at hb <;> subst hb <;> first | rfl | simp [chZ] at ha,
+     ⟨plCh, by show Mem.Consistent mCh plCh; ch_cases⟩⟩
+  have hcl' : ((chExposed 8).freeAll Cont.stop.scopes).ExposeClosure [vCh] hcl.choose := by
+    simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec
+  have hw₃ := (VerifiedCC.Proof.CStep.exposeClosure_pres hcl') ((VerifiedCC.Proof.CStep.toAbiRet_pres hr8) hw).1
   refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_,
-    _, _, .retOut (fun _ _ _ _ _ h => nomatch h) hr8 (by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec)⟩
+    _, _, _, .retOut (fun _ _ _ _ _ h => nomatch h) hr8 hcl' (VerifiedCC.Proof.CStep.snapOK_snapOf hw₃.1)⟩
   · exact ⟨rfl, rfl, ⟨true, false, rfl⟩, rfl, rfl, fun b hb => by
       simp [Mem.freeAll, Cont.scopes, chExposed, Mem.update, mCh, show b ≠ 0 by omega, show b ≠ 1 by omega,
         show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩
