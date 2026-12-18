@@ -223,8 +223,7 @@ wp_t=$out/wp-selftest
 if mkdir "$wp_t" \
    && printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h /t\\\tdir/stdc-predef.h t\\\tc.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk" \
    && printf 'x #deps 1, deps mtime 2 (VALID).o: #deps 5, deps mtime -1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n    i #deps 2/h.h\n\n' > "$wp_t/nj"; then
-  mk=$(without_predef "$wp_t/mk"); nj=$(ninja_records "$wp_t/nj")
-  if [ "$mk" = "$(printf 'x.o: x.c a\\ b.h mini.h t\\\tc.h')" ] && [ "$nj" = "$(printf 'x #deps 1, deps mtime 2 (VALID).o: (VALID)\tx.c\ta  b.h\tstdc-predef.h \ti #deps 2/h.h')" ]; then
+  if mk=$(without_predef "$wp_t/mk") && nj=$(ninja_records "$wp_t/nj") && [ "$mk" = "$(printf 'x.o: x.c a\\ b.h mini.h t\\\tc.h')" ] && [ "$nj" = "$(printf 'x #deps 1, deps mtime 2 (VALID).o: (VALID)\tx.c\ta  b.h\tstdc-predef.h \ti #deps 2/h.h')" ]; then
     pass "without_predef, ninja_records: an implicit header under a directory with a space is dropped whole, other names kept"
   else fail "without_predef, ninja_records: $mk / $(printf '%s' "$nj" | tr '\t' '|')"; fi
 else fail "without_predef, ninja_records: the fixtures could not be written in $wp_t"; fi

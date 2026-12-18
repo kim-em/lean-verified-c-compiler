@@ -887,7 +887,7 @@ done
 for mf in out.o/ out.o/. out.o/..; do
   for who in gcc lean; do
     rm -rf "$work"; cp -a "$tmpl" "$work"
-    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF "$mf" t.c -o out.o 2>"$out/al-gcc.err")
+    if [ $who = gcc ]; then (cd "$work" && LC_ALL=C gcc "${base[@]}" -ffreestanding -c -MD -MF "$mf" t.c -o out.o 2>"$out/al-gcc.err")
     else (cd "$work" && "$cc" -c -MD -MF "$mf" t.c -o out.o 2>"$out/al.err"); fi
     eval "al_$who=\$?"
   done
@@ -1509,7 +1509,9 @@ for args in "du.c|undefined reference" "main.S du2.c|undefined reference" "-Wp,-
   else fail "$cmd -o app, app.d -> app, a link that fails: app replaced ($(head -1 "$work/app"))"; fi
 done
 #   The control: with the dependency file elsewhere, a forwarded mode's
-#   rule is published (before the link, which fails: main.S is no main).
+#   rule is published (before the link, which fails: the forwarded -M
+#   makes the preprocessed text the rule, so main.S's main is never
+#   assembled).
 for fw in "-Wp,-M -MF sep.d" "-Xpreprocessor -M -MD -MF sep.d" "-MD -Wp,-M"; do
   case $fw in *sep.d) df=sep.d ;; *) df=app.d ;; esac
   rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -1528,6 +1530,27 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s . "$work/view"; ln -s view/app "$wo
 if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> view/app: linked"
 elif grep -q 'undefined reference' "$out/du.err" && [ ! -e "$work/app" ] && [ ! -L "$work/app" ]; then pass "-MD du.c -o app, app.d -> view/app (view -> .), a link that fails: no app is made"
 else fail "-MD du.c -o app, app.d -> view/app: app $(head -c 60 "$work/app" 2>&1)"; fi
+#   An output that is a symbolic link to another file (app -> old-app)
+#   keeps that file: app.d -> app, app.d -> old-app, and -MF app, with a
+#   link that fails, leave old-app as it was (#654's seventh review).
+for v in "app.d>app|-MD" "app.d>old-app|-MD" "|-MD -MF app"; do
+  ln_=${v%%|*}; args=${v#*|}
+  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/old-app"; ln -s old-app "$work/app"
+  [ -n "$ln_" ] && ln -s "${ln_#*>}" "$work/${ln_%%>*}"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" $args du.c -o app 2>"$out/du.err"); then fail "$args du.c -o app, app -> old-app ($ln_): linked"
+  elif grep -q 'undefined reference' "$out/du.err" && [ "$(cat "$work/old-app")" = old ] && [ "$(readlink "$work/app")" = old-app ]; then
+    pass "$args du.c -o app, app -> old-app${ln_:+, ${ln_%%>*} -> ${ln_#*>}}, a link that fails: old-app is left as it was"
+  else fail "$args du.c -o app, app -> old-app ($ln_): old-app $(head -c 60 "$work/old-app")"; fi
+done
+#   An assembler output at a lone guarded .S unit's dependency path is
+#   replaced by the preprocessor's rule (the documented departure).
+for wa in "-Wa,--MD=app.d" "-Wa,-al=app.d"; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2r.o) || fail "-c du2.c: the recorded fixture"
+  if (cd "$work" && "$cc" -MD "$wa" solo.S du2r.o -o app 2>"$out/du.err") && has '^app: solo\.S' < "$work/app.d"; then
+    pass "-MD $wa solo.S du2r.o -o app: app.d holds the preprocessor's rule (a departure)"
+  else fail "-MD $wa solo.S du2r.o -o app: app.d $(head -1 "$work/app.d" 2>&1); $(head -1 "$out/du.err")"; fi
+done
 #   Only one link deep (ack 123): through app.d -> x -> app the rule is
 #   written, as documented (unprotected).
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s x "$work/app.d"; ln -s app "$work/x"
@@ -1558,7 +1581,9 @@ for who in gcc lean; do
     # shellcheck disable=SC2086
     if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD $src -o app 2>"$out/du.err")
     else (cd "$work" && "$cc" -MD $src -o app 2>"$out/du.err"); fi
-    rc=$?; eval "rv_${who}_$v=\"exit \$rc: \$(file -b \"\$work/app\" | cut -d, -f1); \$(file -bL \"\$work/app\" | cut -d, -f1); \$(file -b \"\$work/app.d\" | cut -d, -f1); old rule \$(grep -c 'old\\.c' \"\$work/app.d\")\""
+    rc=$?; grep -q '^app: [^ ]*du2*\.c' "$work/app.d" || rc="$rc, no rule"
+    [ $v = fail ] && ! grep -q 'undefined reference' "$out/du.err" && rc="$rc, not ld"
+    eval "rv_${who}_$v=\"exit \$rc: \$(file -b \"\$work/app\" | cut -d, -f1); \$(file -bL \"\$work/app\" | cut -d, -f1); \$(file -b \"\$work/app.d\" | cut -d, -f1); old rule \$(grep -c 'old\\.c' \"\$work/app.d\")\""
   done
 done
 case $rv_gcc_fail in "exit 1: cannot open"*"; ASCII text; old rule 0") ;; *) fail "-MD du.c -o app, app -> app.d: gcc (the control): $rv_gcc_fail" ;; esac
@@ -1577,7 +1602,7 @@ else fail "-MD solo.S du2.c -o app, app.d -> app/, no app: $(head -1 "$out/du.er
 for tgt in app/ missing/../app; do
   for who in gcc lean; do
     rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/app"; ln -s "$tgt" "$work/app.d"
-    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD solo.S du2.c -o app 2>"$out/du-gcc.err")
+    if [ $who = gcc ]; then (cd "$work" && LC_ALL=C gcc "${base[@]}" -MD solo.S du2.c -o app 2>"$out/du-gcc.err")
     else (cd "$work" && "$cc" -MD solo.S du2.c -o app 2>"$out/du.err"); fi
     eval "du_$who=\$?"
   done

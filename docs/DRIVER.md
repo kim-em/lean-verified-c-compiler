@@ -335,8 +335,10 @@ longer chain of links to an `app` not yet made (`app.d -> x -> app`) is
 not followed, and the dependency file is written through it, so a link
 that fails leaves it there: those are unprotected (#634; with `app`
 existing, the chain is another name of it, and nothing is written). The other
-direction is not (an output `app` that is a symbolic link to `app.d`,
-whether `app.d` exists or not; `Driver.stagedKeep`): `app.d` is written,
+direction is not (an output `app` that is a symbolic link to `app.d`
+itself, whether `app.d` exists or not; `Driver.stagedKeep`; an `app`
+that links to another file, `app -> old-app`, keeps that file as an
+earlier output): `app.d` is written,
 as GCC's preprocessor writes it, and a link that
 succeeds replaces the link `app`, as GCC's does (one that fails leaves
 the link `app` as it was, now resolving to the rule, where GCC's ld

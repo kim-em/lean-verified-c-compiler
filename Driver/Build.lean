@@ -446,9 +446,11 @@ def normPath (p : String) : String :=
 
 /-- A staged link's output as an entry of `Step.copy`'s `keep`: marked by
 a leading NUL (no file name has one), as publication replaces the name
-itself, so that an output that is a symbolic link (`app -> app.d`) keeps
-nothing (`isKeptFile`; #654's sixth review): GCC's preprocessor writes
-`app.d`, and the link replaces `app`. -/
+itself, so that an output that is a symbolic link to the dependency file
+itself (`app -> app.d`) keeps nothing (`isKeptFile`; #654's sixth
+review): GCC's preprocessor writes `app.d`, and the link replaces `app`.
+One that links to another file (`app -> old-app`) keeps that file
+(#654's seventh review). -/
 def stagedKeep (p : String) : String := "\x00" ++ p
 
 /-- Whether two names are one output by `normPath`, neither naming a
@@ -966,42 +968,51 @@ not followed: its write goes ahead. A `dst` that is no link is written
 (an output `app -> app.d` is replaced by the link, as by GCC's, which
 writes `app.d`). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
-  -- A staged output (`stagedKeep`) that is a symbolic link keeps nothing.
+  let lit (p : String) := if p == "-" then "./-" else p
+  let isLink (p : String) : IO Bool := do
+    try pure ((← System.FilePath.symlinkMetadata p).type == .symlink) catch _ => pure false
+  let absent (p : String) : IO Bool := do
+    try let _ ← System.FilePath.symlinkMetadata p; pure false catch _ => pure true
+  -- The target of the link `p`, read once (bytes that are not UTF-8: none),
+  -- relative to `p`'s directory; none for a name of a directory.
+  let linkTarget (p : String) : IO (Option String) := do
+    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", p] } |>.toBaseIO
+    let .ok r := r | return none
+    if r.exitCode != 0 then return none
+    let t := (r.stdout.dropSuffix "\x00").toString
+    if t.isEmpty || samePath.dirLike t then return none
+    return some <| if t.startsWith "/" then t else
+      match (System.FilePath.mk p).parent with
+      | some d => (d / t).toString
+      | none => t
+  -- One name in one directory: the directory's device and inode, and the
+  -- last component.
+  let key (p : String) : IO (Option (String × String)) := do
+    if samePath.dirLike p then return none
+    let fp := System.FilePath.mk p
+    let some leaf := fp.fileName | return none
+    let dir := (fp.parent.map (·.toString)).getD "."
+    let dir := if dir.isEmpty then "." else dir
+    let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir] }
+    if st.exitCode != 0 then return none
+    return some (st.stdout.trimAscii.toString, leaf)
+  -- A staged output (`stagedKeep`) that is a symbolic link to `dst` itself
+  -- (`app -> app.d`) keeps nothing; one to another file keeps it.
   let keep : Array String ← keep.filterMapM fun (k : String) => do
     let some (n : String) := (k.dropPrefix? "\x00").map (·.toString) | return some k
-    let link ← try pure ((← System.FilePath.symlinkMetadata n).type == .symlink) catch _ => pure false
-    return if link then (none : Option String) else some n
+    if ← isLink n then
+      if let some t ← linkTarget n then
+        if let some kd ← key dst then
+          if (← key t) == some kd then return (none : Option String)
+    return some n
   if keep.isEmpty then return false
-  let lit (p : String) := if p == "-" then "./-" else p
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst] }
   if d.exitCode != 0 then
-    let isLink (p : String) : IO Bool := do
-      try pure ((← System.FilePath.symlinkMetadata p).type == .symlink) catch _ => pure false
-    let absent (p : String) : IO Bool := do
-      try let _ ← System.FilePath.symlinkMetadata p; pure false catch _ => pure true
     if !(← isLink dst) then return false
     let missing ← keep.filterM absent
     if missing.isEmpty then return false
-    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", dst] }
-    if r.exitCode != 0 then return false
-    let t := (r.stdout.dropSuffix "\x00").toString
-    if t.isEmpty || samePath.dirLike t then return false
-    let target := if t.startsWith "/" then t else
-      match (System.FilePath.mk dst).parent with
-      | some p => (p / t).toString
-      | none => t
+    let some target ← linkTarget dst | return false
     unless ← absent target do return false
-    -- One name in one directory: the directory's device and inode, and
-    -- the last component.
-    let key (p : String) : IO (Option (String × String)) := do
-      if samePath.dirLike p then return none
-      let fp := System.FilePath.mk p
-      let some leaf := fp.fileName | return none
-      let dir := (fp.parent.map (·.toString)).getD "."
-      let dir := if dir.isEmpty then "." else dir
-      let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir] }
-      if st.exitCode != 0 then return none
-      return some (st.stdout.trimAscii.toString, leaf)
     let some kt ← key target | return false
     for k in missing do
       if (← key k) == some kt then return true
