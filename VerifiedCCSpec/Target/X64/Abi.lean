@@ -10,17 +10,16 @@ import X86Asm.Call.Classify
 
 The one trusted statement of how the C semantics' events appear on the
 machine (docs/design/ABI-MATCH.md, section 4). `Abi.EvMatch` relates a
-machine event (`X64Event`) to a block of C events. From PR C2c on, the
-theorems compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`);
-until then they compare C events by equality (`Sem.Refines`), and this
-relation is used by no statement:
+machine event (`X64Event`) to a block of C events, and the theorems
+compare the open target semantics' traces with the C semantics' through
+it (`Sem.RefinesBy`, `Sem/Match.lean`):
 
 * a call out of our code is the C event `extCall f vs` when it reaches
   the address the link gives `f`, the arguments `vs` are where the System
   V psABI (§3.2.3) puts them, as the shared classifier
   (`X86Asm.Call.classify`, lean-verified-asm) places them, in the argument
   registers or the stack slots above the return address, `%al` bounds the
-  vector registers used (§3.5.7; every call, as for a call that may reach
+  vector registers used (§3.5.7; every call out, as for a call that may reach
   a variadic function: decision 50, Q2), the stack is aligned
   (`rsp + 8` a multiple of 16 at the callee's entry) and the direction
   flag is clear (§3.2.1, §3.2.2);
@@ -80,11 +79,16 @@ open X86Asm.Call (Gpr Loc Piece ArgLoc ArgInfo RetLoc classify retLocOf)
 
 /-- What `AbiMatch` needs of the link and the source: the address of each
 symbol (`Open.addrNat` of the linked program), and the byte ranges
-`[lo, hi)` of the volatile objects with static storage duration
-(`Open.volRangesOf`): those the units define, and those they declare and
-use but foreign code defines (a `volatile int device;` declared with external linkage,
-`Open.volsOf`). An access to any of them that performs no source event
-does not match (`AccsMatch.skip`). -/
+`[lo, hi)` of the volatile objects `Open.volRangesOf` selects: the
+globals whose type has a volatile part that the units define, and those
+they declare and use but foreign code defines (a declaration of a
+`volatile int device` with external linkage that is no definition (C17
+6.9.2), `Open.volsOf`). The selection does not look at storage
+duration; these are objects of static storage duration because the
+slice refuses `_Thread_local`. An access that performs no source event
+matches only if it touches none of them (`AccsMatch.skip`); one that
+touches one ends its block with `C.Event.forbidden`
+(`AccsMatch.forbidden`). -/
 structure Ctx where
   addr : String → Option Nat
   volRanges : List (Nat × Nat)
@@ -166,9 +170,10 @@ def memBytes (m : DataMem) (a : Nat) (n : Nat) : Option (List (BitVec 8)) :=
 
 /-- The bytes of an argument placed at `i`, with `d` the machine data at
 the callee's first instruction: its register pieces, or its stack slot,
-`off` bytes above the return address (the classifier's offsets are from
-`%rsp` at the `call`, which pushed the return address), of the type's
-size. -/
+`off` bytes above the return address, of the type's size. The
+classifier's offsets are from the caller's `%rsp` just before the
+`call`, which is the callee's `%rsp + 8`, as the `call` pushed the
+return address. -/
 def argBytes (d : MachineData) (i : ArgInfo) : Option (List (BitVec 8)) :=
   match i.loc with
   | .regs ps => piecesBytes d ps 0
