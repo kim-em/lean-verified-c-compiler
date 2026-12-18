@@ -87,13 +87,6 @@ theorem sourceCheck_ok {p : Program} (h : sourceCheck p = .ok ()) :
     · cases h
   · cases h
 
-/-- The intake's decision accepts every unit with the source predicates,
-`Typed` and `Scoped`. -/
-theorem sourceCheck_of {p : Program} (hr : (sourceRejections p).isEmpty = true) (ht : Frontend.Typed p)
-    (hs : Proof.Progress.Scoped p) : sourceCheck p = .ok () := by
-  unfold sourceCheck
-  simp only [hr, ite_true, show Frontend.Typed.check p = true from ht,
-    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 /-! ### The intake and the lowering at the flag -/
 
@@ -121,6 +114,14 @@ def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
     if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
+
+/-- The intake's decision at the flag accepts every unit with the source
+predicates, `TypedAt` and `Scoped`. -/
+theorem sourceCheckAt_of {fl : Bool} {p : Program} (hr : (sourceRejectionsAt fl p).isEmpty = true)
+    (ht : Frontend.TypedAt fl p) (hs : Proof.Progress.Scoped p) : sourceCheckAt fl p = .ok () := by
+  unfold sourceCheckAt
+  simp only [hr, ite_true, show Frontend.Typed.checkAt fl p = true from ht,
+    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 theorem sourceCheckAt_false : sourceCheckAt false = sourceCheck := rfl
 
