@@ -15,7 +15,7 @@ so that it costs a user nothing:
 * `startupEstablishes_envClosed`: every startup memory whose static
   initialisers are defined satisfies it (`StartupEstablishes`).
 * `good_star`: it holds at every reachable waiting state where a
-  callback is admissible (`Admissible`: nothing pending, an external
+  callback is admissible (`Admissible`: an empty stack, an external
   call pending, or an `asm` block that may access memory beyond its
   operands, `asmMemory = true`: a `"memory"` clobber, or a non-empty
   basic `asm`), from a state
@@ -262,8 +262,9 @@ theorem startupEstablishes_envClosed (L : Linked) : StartupEstablishes L Mem.Env
 
 /-! ### States -/
 
-/-- The waiting stacks at which a callback is admissible: nothing
-pending (the environment is the top-level caller), an external call
+/-- The waiting stacks at which a callback is admissible: an empty
+stack (the environment is the top-level caller; a stack with only an
+internal frame is not one), an external call
 pending, or an `asm` block with `asmMemory` (a `"memory"` clobber, or a
 non-empty basic `asm`; `asmRespOK`). -/
 def Admissible : List Frame → Prop

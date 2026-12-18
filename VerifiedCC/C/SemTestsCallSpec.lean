@@ -1619,8 +1619,9 @@ theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x"
 /-! ### A yield
 
 `int y() { asm ("nop"); }`: a non-empty basic `asm`, which may touch
-memory (`asmMemory`), so control passes to the environment with a
-callback admissible. -/
+memory (`asmMemory`), so the handoff meets `asmRespOK`'s memory
+condition for a callback; `Eno`'s contract still refuses every
+`callIn` there (`ContractOK`). -/
 
 def memInfo : AsmInfo := { template := "", volatile := true, outputs := #[], inputs := #[], clobbers := #["memory"] }
 
