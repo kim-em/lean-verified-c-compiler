@@ -2203,7 +2203,9 @@ padding (with `-z common-page-size` below the system page). A supported
 static `ET_EXEC` (no `PT_INTERP`) relies on the premise of *The dynamic
 loader* above: its startup code is trusted not to apply RELRO
 (`relroRanges` gives none for it). An `ET_DYN` file without
-`PT_INTERP` is either a static PIE, which `toRawImage` refuses, or a
+`PT_INTERP` is refused by `toRawImage` when it has `DF_1_PIE` (a static
+PIE, or any PIE linked without a program interpreter, with or without
+`DT_NEEDED`) or no dynamic linking information; any other is read as a
 shared object, to which `ld.so` applies RELRO when it loads it, so
 `relroRanges` gives its ranges. What is trusted is that the section is
 lld's padding: no part of the program, which no code of the link

@@ -801,9 +801,15 @@ def sandwichL : Linked :=
 seventh review): with code between two read-only pieces, the model's
 `.rodata` hull `[0x400000, 0x402003)` holds the code, so the full
 check's segment rule refuses the executable segment mapping it
-(`roSegmentProblems`), where the section comparison alone does not. -/
+(`roSegmentProblems`), where the section comparison alone does not
+(`LinkCheck.check` passes `sandwichImage`; #490's eighth review). -/
+def sandwichImage : RawImage :=
+  { sections := { name := ".rodata.lo", addr := 0x400000, size := 1, bytes := ⟨#[0x00]⟩ } ::
+      [textS, rodataS, dataS, bssS], symbols := syms }
+
 theorem segment_code_in_rodata_hull : True := by
   run_tac expectEq (sandwichL.hull .rodata) (0x400000, 0x402003)
+  run_tac expectEq (check sandwichL sandwichImage) []
   run_tac expectEq (roSegmentProblems (segsFile [seg 0 5 0x401000 0x20, seg 1 4 0x402000 3]) sandwichL) [.segmentInReadOnly 0]
   trivial
 

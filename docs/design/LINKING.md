@@ -335,9 +335,11 @@ review).
   them as data memory, they are environment data, under two separate
   rules: our instructions reach them as `Image.perms` allows (a write
   needs the span outside `Image.readOnly`, so not in a kept RELRO
-  range), and the environment's listed operations (`Open.Ops.read`,
-  `Open.Ops.write`) need only the byte mapped (its allocations,
-  `Open.Ops.alloc`, also no read-only byte);
+  range), and for the environment's listed operations (`Open.Ops.read`,
+  `Open.Ops.write`) the byte being mapped is the whole access
+  condition (its allocations, `Open.Ops.alloc`, also need no read-only
+  byte), a listed read still reporting the byte earlier operations
+  left;
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
   nonempty (empty sections are absent from the section view), is left
   out of the section view, only under the conditions of
