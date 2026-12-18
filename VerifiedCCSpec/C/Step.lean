@@ -1113,7 +1113,8 @@ section 4): the arguments `args` of a call by the environment at address
 where no function may be called (`CallInTarget` fails: the middle of a
 function, or a definition the environment cannot call, such as a static
 function it never saw), no signature gives the shapes, so any arguments
-fit: the call in is a violation whatever it carries (`EnvViolation`). At a
+fit: the call in is a violation whatever arguments it carries, if its
+operations are admissible (`EnvViolation`). At a
 covered definition (`DefCovered`), there is one value per parameter its
 body binds, of the shape of the type the caller passes (`tyShape` of
 `Param.incoming`), which an argument the environment did not pass
@@ -1160,8 +1161,10 @@ function the environment cannot call (a static one it never saw). That
 call in is the environment's violation by design (the coordinator's
 ruling on decision 50's PR C2, docs/design/ABI-MATCH.md, *Open for PR
 C*). Since every argument shape fits there (`CallInShape`), every such
-call in is the violation; a machine call there is matched by
-`callIn fa [] ops`, for one (issue #518). A call in to a
+call in whose operations are admissible (`Mem.EnvBadOps` or
+`Mem.EnvOps`) is the violation; a machine call there is matched by
+`callIn fa [] ops`, for one (issue #518). A read that disagrees with
+memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
 violation unless a read in it disagrees with memory before any

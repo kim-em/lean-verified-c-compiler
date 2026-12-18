@@ -897,7 +897,9 @@ names another, and that PR may refine, merge or replace them.
   (it had `Open.entriesOf`: our non-variadic functions whose signatures
   fit in registers): the machine admits a call in at any address of our
   text, and a call at a non-entry or with a signature it does not cover
-  is a source-side contract violation. The library profile then follows that rule and
+  is a source-side contract violation (if its operations are admissible:
+  a read that disagrees with memory before any violation makes the
+  response impossible). The library profile then follows that rule and
   does not restore the entry list as a machine gate. That is a function with external linkage, or one
   with internal linkage whose address has escaped, and not an unescaped
   `static` function. The ELF exports are a separate matter: `.dynsym`

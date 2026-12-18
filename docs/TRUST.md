@@ -469,11 +469,12 @@ alignment specifiers across units). The premises:
   arities since PR C2c (decision 50: calls are matched through
   `Abi.AbiMatch`). The loader assumption still does, through
   `Open.LinkLoaded.link`'s `X64.Loaded`: `X64.Boundary`'s `arity` (at most
-  six) and legacy `extInj` over the link's externs, which the image
-  check's `boundaryProblems` verifies, until their removal from the open
-  path (#552). The link's
-  arity gates and these two fields are removed together in PR C3, with
-  their own statement change (the coordinator's ruling Q2:a). Three fields are stricter than their
+  six, which the link's `arity` check gives) and its legacy `extInj` (two
+  externs with arity metadata at one address are one, which the image
+  check's `boundaryProblems` verifies), until their removal from the
+  open path (#552). The link's two arity gates and Theorem 1's fields
+  that mirror them are removed together in PR C3, with their own
+  statement change (the coordinator's ruling Q2:a). Three fields are stricter than their
   checks: `labelsApart` keeps every surviving foreign label out of the
   whole namespace (`Reserved`), where the check refuses only an actual
   duplicate (a foreign `.Lvunused` that no unit emits links), so the
@@ -1009,8 +1010,11 @@ assumes of the other code in the process:
   not an environment violation, it is no event at all. A call in where
   no function may be called (`CallInTarget` fails: the middle of a
   function, or a static function's address the environment never saw)
-  is the environment's violation with any arguments (for the memory the
-  target is judged in, see `EnvViolation`'s arms, issue #487). **This is
+  is the environment's violation with any arguments, if its operations
+  are admissible (a violation or permitted: a read that disagrees with
+  memory before any violation makes the response impossible instead, as
+  for every response; for the memory the target is judged in, see
+  `EnvViolation`'s arms, issue #487). **This is
   by design** (the coordinator's ruling Q3:a during PR C2's planning;
   docs/design/ABI-MATCH.md, *Open for PR C*): the environment cannot
   have obtained such an address from our units by name (C17 6.2.2p2–3),
@@ -1019,7 +1023,8 @@ assumes of the other code in the process:
   the guarantee. The guarantee therefore ends at a call in to an address
   `CallInTarget` refuses, whatever the environment passes. Since
   `CallInShape` admits any argument list there (its first disjunct), the
-  machine's call in at such an address is matched by a violation; the
+  machine's call in at such an address, with admissible operations, is
+  matched by a violation; the
   emission proof uses the canonical `callIn fa [] ops`, which matches
   every machine call in there. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
@@ -1067,9 +1072,16 @@ assumes of the other code in the process:
   accesses is one `.mem xchg accs` event, holding its accesses in order
   with their addresses, widths and, when determined, bytes
   (`Abi.liftAccesses`). `AccsMatch` matches them to the source's
-  volatile events in order, of the same kind, address and bytes, and
-  lets any other access through only if it touches no range of
-  `Ctx.volRanges`. **Known restriction: the ranges are addresses, not
+  volatile events in order, of the same kind, address and bytes; a
+  memory `xchg` (the event's `xchg` tag) may instead match its read and
+  write together to one source volatile write (`AccsMatch.xchg`). Any
+  other access matches nothing if it touches no range of
+  `Ctx.volRanges`; one that touches a range unmatched matches only
+  `forbidden`, which ends the block (no C step on a trace from startup
+  produces it, `openLTS_abiEvents`). The guarantee is about our
+  instructions' accesses on the matched part of the trace: the
+  environment's operations (an `EnvOp.read` of a volatile range, say)
+  are matched with its events by `AbiMatch`, not by `AccsMatch`. **Known restriction: the ranges are addresses, not
   objects** (the coordinator's ruling Q1:a during PR C2's planning).
   `Main.ImageMem` pins only the revealed blocks to their link addresses,
   so the source may place an unshared `static volatile` object at
@@ -1201,10 +1213,13 @@ assumes of the other code in the process:
   `Open.extOf`): the names of the functions declared with external
   linkage that no unit defines, in a unit that uses them (`C.usedSyms`),
   whatever their type. They carry no signature: a call's arguments are
-  matched by `AbiMatch` at the call, so the boundary has no arity bound
-  and an unused header declaration with seven parameters asks nothing.
-  The loader assumption places each in foreign `.text`, at an address
-  of its own (`declsFit` (c), `Boundary.extInj`), so that our call to it
+  matched by `AbiMatch` at the call, so the open boundary
+  (`Open.Boundary`) has no arity bound and an unused header declaration
+  with seven parameters asks nothing (the loader assumption's
+  `X64.Boundary.arity` still bounds the link's externs with arity
+  metadata, until #552). The loader assumption places each in foreign
+  `.text`, at an address of its own among `Iface.extNames` (`declsFit`
+  (c), `Open.Boundary.extInj`), so that our call to it
   is a call out and its address is no return address.
 - **The source's initial state** (`Main.ImageStart`, `Main.ImageMem`;
   PR 21's second review): the statements choose the source's startup
@@ -1762,8 +1777,8 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with C units' interface, that every declared
 foreign function the units call is declared (`--foreign=NAME:ARITY`)
 with the arity of their prototype (`arityProblems`, over
-`ImageCheck.protosOf`; PR 21's third review; PR C3 replaces it with the
-link's arity gates). The driver runs one-pass versions of four of these checks (the
+`ImageCheck.protosOf`; PR 21's third review; it stays until PR C3
+removes the arity-dependent checks). The driver runs one-pass versions of four of these checks (the
 image check, the read-back, the relocations and our branches' targets:
 `checkFast`, `readBackProblemsFast`, `relocProblemsFast` and
 `callTargetProblemsFast`; `Target/ImageFast.lean`, issues #70, #94 and
