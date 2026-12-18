@@ -1864,10 +1864,10 @@ Each PR is reported before it starts.
    send through the local alias, makes its pair a PIE-mode test of what
    the linker and the reader make of a direct call to an export) and
    mutants; docs/TRUST.md, *Shared objects*,
-   records the premises of 4a's checks that PR 5's statement takes (the
-   relocation premises, the conditions before the modelled start and
-   those on import destinations at each use stay with their scheduled
-   work above). PR 4b, implemented: the relocation rules
+   records the premises of 4a's checks that PR 5's statement takes. PR 4b
+   records the relocation premises, the conditions before the modelled
+   start and those on import destinations at each use there too, for
+   PR 5's D4. PR 4b, implemented: the relocation rules
    (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
    only for names with no definition in `.dynsym`; `Elf.File.dynamicErrors`:
    each initialiser and finaliser tag at most once; `Elf.File.selfObjects` has no object of a

@@ -2312,6 +2312,22 @@ theorem shared_relocs : True := by
   -- Relocation and dynamic sections by their tags and type, not their
   -- names: a COPY in a renamed `.rela.dyn`, a defined slot in a renamed
   -- `DT_JMPREL` table, a repeated tag in a renamed `.dynamic`.
+  -- A COPY of a strong definition, its table before `DT_JMPREL`'s.
+  run_tac do
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with dynsyms := g.dynsyms.map (fun d => if d.index == 2 then { d with bind := 1 } else d) }
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.reverse }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  -- The slot's own defined symbol an object, or hidden.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with type := 1 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with other := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A repeated tag in a library with no relocation table.
+  run_tac do
+    let g := sharedF (tags := (sharedTags.filter fun (t, _) => ![2, 7, 8, 9, 20, 23].contains t) ++ [(12, 0x400050), (12, 0x400058)])
+    let g : Elf.File := { g with dynRelocs := [] }
+    expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
   -- A COPY into a zero-filled (`SHT_NOBITS`) destination.
   run_tac do
     let g := sharedF (dynRel := copy5)

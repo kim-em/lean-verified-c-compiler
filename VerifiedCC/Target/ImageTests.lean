@@ -1794,6 +1794,20 @@ theorem shared_slots : True := by
       (soMetaMsg ".dynsym" "0x4100" "0x4130")
     expectEq (((loaderFileProblems f { sections := [], symbols := [] } none).map toString).filter
       (·.startsWith "the dynamic loader's metadata")) (soMetaMsg ".dynsym" "0x4100" "0x4130")
+  -- A bad first slot before a protected second.
+  run_tac expectEq ((sharedLoadProblems (soLoadF 0x2ff8 (more := [0x3ff8]))).map toString) (soSlotMsg "0x2ff8")
+  -- A header that protects no page (`[0x3dc8, 0x3ed0)`) protects nothing,
+  -- by both entry points.
+  run_tac do
+    let f := soLoadF 0x3ff8 (relro := false)
+      (segs := [{ soRelroSeg with offset := 0x3dc8, vaddr := 0x3dc8, filesz := 0x108, memsz := 0x108 }])
+    expectEq ((sharedLoadProblems f).map toString) (soSlotMsg "0x3ff8")
+    expectEq (((dynamicProblems f fixtureL).map toString).filter (·.startsWith "the R_X86_64_JUMP_SLOT")) (soSlotMsg "0x3ff8")
+    expectEq (((loaderFileProblems f { sections := [], symbols := [] } none).map toString).filter
+      (·.startsWith "the R_X86_64_JUMP_SLOT")) (soSlotMsg "0x3ff8")
+  -- Writable metadata in the first of two writable loads.
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x4100) (segs := [soRwLoadAt 0x6000 0x100]))).map toString)
+    (soMetaMsg ".dynsym" "0x4100" "0x4130"))
   -- A slot is found by its type, whatever its relocation section's name.
   run_tac (expectEq ((sharedLoadProblems { soLoadF 0x4000 with
       dynRelocs := (soLoadF 0x4000).dynRelocs.map fun rs => { rs with name := ".rela.other" } }).map toString) (soSlotMsg "0x4000"))
@@ -1958,9 +1972,10 @@ def soExecNobits : Elf.Section :=
 def soDataNobits : Elf.Section :=
   { sec0 with index := 8, name := ".bss", type := 8, flags := 3, addr := 0x7000, size := 0x10 }
 
-/-- A writable section over `[0x400ff0, 0x401020)`, across our `main`. -/
-def soAcrossMain : Elf.Section :=
-  { sec0 with index := 9, name := ".data.x", type := 1, flags := 3, addr := 0x400ff0, size := 0x30 }
+/-- A writable section over `[0x402ff0, 0x403010)`, across our data
+piece at `0x403000`. -/
+def soAcrossData : Elf.Section :=
+  { sec0 with index := 9, name := ".data.x", type := 1, flags := 3, addr := 0x402ff0, size := 0x20 }
 
 /-- A shared object for `initFiniProblems`: `fixtureL`'s `.text`
 (`textSec`, `main` ours at `0x401000`, `helper` foreign at `0x401010`),
@@ -1977,10 +1992,14 @@ def soInitF (tags : List (Nat × Nat)) (rel : List (Nat × Int) := []) (n : Nat 
 def soInitWhy (f : Elf.File) : List String := (initFiniProblems f fixtureL).map toString
 
 /-- `fixtureL` with a second text piece of ours, a copy of `main` at
-`0x401018` (inside `.text`, after `helper`). -/
+`0x401100`, in `soTextB`. -/
 def soTwoTextL : Linked :=
   { fixtureL with pieces := fixtureL.pieces ++
-      ((fixtureL.pieces.filter fun p => !p.foreign && p.kind == .text).map fun p => { p with base := 0x401018 }) }
+      ((fixtureL.pieces.filter fun p => !p.foreign && p.kind == .text).map fun p => { p with base := 0x401100 }) }
+
+/-- An executable section `[0x401100, 0x401120)` for `soTwoTextL`'s second piece. -/
+def soTextB : Elf.Section :=
+  { sec0 with index := 10, name := ".text.b", type := 1, flags := 6, addr := 0x401100, size := 0x20 }
 
 def soInitMsg (w why : String) : List String := [s!"the shared object's {w}: {why}"]
 
@@ -2068,8 +2087,11 @@ theorem shared_init_fini : True := by
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401010), (0x3000, 0x401012)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       -- A table starting before our `main` and meeting it at its second
       -- entry; a table in a section with no file contents.
-      expectEq (soInitWhy (soInitF [(t, 0x400ff8), (tsz, 16)] [(0x400ff8, 0x401010), (0x401000, 0x401010)] (more := [soAcrossMain])))
-        (soInitMsg nm "the table at 0x400ff8 meets our pieces")
+      expectEq (soInitWhy (soInitF [(t, 0x402ff8), (tsz, 16)] [(0x402ff8, 0x401010), (0x403000, 0x401010)] (more := [soAcrossData])))
+        (soInitMsg nm "the table at 0x402ff8 meets our pieces")
+      -- Entry 0 bad, entry 1 good.
+      expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 16)] [(0x3000, 0x401000), (0x3008, 0x401010)]))
+        (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
       expectEq (soInitWhy (soInitF [(t, 0x7000), (tsz, 8)] [(0x7000, 0x401010)] (more := [soDataNobits])))
         (soInitMsg nm "the table at 0x7000 of 8 bytes is not inside one allocated section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3001, 0x401010)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
@@ -2098,11 +2120,13 @@ theorem shared_init_fini : True := by
   -- And for an array with neither direct tag.
   run_tac (expectEq (((dynamicProblems (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x401000)]) fixtureL).map toString).filter
     (·.startsWith "the shared object's")) (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x401000 is in our pieces"))
-  -- A target in a second text piece of ours, by a tag and by an entry.
-  run_tac (expectEq ((initFiniProblems (soInitF [(13, 0x401018)]) soTwoTextL).map toString)
-    (soInitMsg "DT_FINI" "its target 0x401018 is in our pieces"))
-  run_tac (expectEq ((initFiniProblems (soInitF [(25, 0x3000), (27, 8)] [(0x3000, 0x401018)]) soTwoTextL).map toString)
-    (soInitMsg "DT_INIT_ARRAY entry 0" "its target 0x401018 is in our pieces"))
+  -- A target in either of two text pieces of ours, by a tag and by an entry.
+  run_tac do
+    for a in [0x401000, 0x401100] do
+      expectEq ((initFiniProblems (soInitF [(13, a)] (more := [soTextB])) soTwoTextL).map toString)
+        (soInitMsg "DT_FINI" s!"its target {Elf.hex a} is in our pieces")
+      expectEq ((initFiniProblems (soInitF [(25, 0x3000), (27, 8)] [(0x3000, a)] (more := [soTextB])) soTwoTextL).map toString)
+        (soInitMsg "DT_INIT_ARRAY entry 0" s!"its target {Elf.hex a} is in our pieces")
   trivial
 
 end VerifiedCC.Target.ImageTests

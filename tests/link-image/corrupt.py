@@ -44,7 +44,7 @@ usage: corrupt.py IN OUT KIND ARG...
   dynpad TAG V      turn the last entry of the dynamic section, a DT_NULL after the
                     first, into (TAG, V): past the terminator
   dynend TAG SECTION  set the value of every dynamic-section entry with tag TAG to the
-                    end address of SECTION (sh_addr + sh_size)
+                    end address of SECTION (sh_addr + sh_size), before the first DT_NULL
   interpvaddr D     add D to p_vaddr of PT_INTERP
   hashloop          in .hash, make the chain of the first nonempty bucket's symbol y
                     point back to y (a cycle reachable from a bucket)

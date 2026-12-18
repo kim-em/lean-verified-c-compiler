@@ -1476,8 +1476,9 @@ lookup, whatever `v` points at) and, in a PIE that is not a shared
 object, every `R_X86_64_64` for which `selfObjectIn` finds a qualifying
 definition of the executable's (a global object, by section, version
 and lookup; a weak one such as `environ` stays symbolic;
-`v = st_value + r_addend`: glibc looks the symbol up, and the
-executable's own definition winning that lookup is the trusted fact;
+`v = st_value + r_addend`: that glibc resolves the reference to the
+executable's own definition, by direct binding or by name lookup, is
+the trusted fact;
 `selfObjects`). None in an
 `ET_EXEC` file, which the loader does not move. -/
 def biasRelocs : List (Nat × Int) :=

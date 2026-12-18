@@ -1971,7 +1971,8 @@ facts it trusts, are recorded here for that statement.
     `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
     the last relocation write), and the checked
     pieces, filled slots, metadata, PLT bytes and the relocation records
-    the loader has yet to apply are preserved until the modelled start,
+    the loader has yet to apply are preserved until the modelled start
+    (apart from the loader's own relocation and `.dynamic` writes),
     with the mappings and permissions the loader set up still in place
     then (a dependency's IFUNC resolver runs during relocation without
     calling us, and could change any of them). `.dynsym`, its string table,
