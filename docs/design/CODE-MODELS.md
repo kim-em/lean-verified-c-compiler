@@ -873,12 +873,14 @@ names another, and that PR may refine, merge or replace them.
   premises, so it is part of the D4 statement. PR 4's check relies on
   that shape, so PR 4's report (each PR is reported before it starts)
   puts it to Kim with the D4 shape, under PLAN.md's review gate for
-  the main theorems' statements. A plain
-  `gcc -shared -Wl,-z,now` link, with no custom entry or
-  return label, is among the fixtures (plain `gcc -shared` sets neither
-  `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). The loaded
-  runs (tests/link-image.sh) use the dependency, pointer and `e_entry`
-  fixtures linked the same way, not `plain.so` itself: an executable
+  the main theorems' statements. A
+  `gcc -shared -Wl,-z,now,-z,relro -Wl,-Bsymbolic-functions` link, with
+  no custom entry or return label, is among the fixtures (plain
+  `gcc -shared` sets neither `DF_BIND_NOW` nor `DF_1_NOW`, so the check
+  refuses it). The loaded runs (tests/link-image.sh) use the dependency,
+  pointer and `e_entry` fixtures, linked with the same flags (the
+  `e_entry` one also with `-Wl,-e,0x12345678`, an entry its run shows is
+  not used), not `plain.so` itself: an executable
   opens each, calls an export and gets the result back, a loaded
   call-and-return trace, not only the checker's acceptance.
 * **The environment calls our entries.** The executable, the other

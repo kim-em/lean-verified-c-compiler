@@ -1053,8 +1053,10 @@ relocation: docs/TRUST.md)
   this check's (for the arrays, the full check's `initFiniProblems`
   checks that each lies in one section with file contents, and the
   reader that the section is backed by a load). These ranges are:
-  - the lookup tables: `.dynsym`, its string table, the hash tables and
-    `.gnu.version` (through `l_versyms`), which glibc's lookups reread,
+  - the lookup tables: `.dynsym`, its string table, the hash table in
+    use (GNU hash where both are present; the checker protects both
+    types) and `.gnu.version` (through `l_versyms`), which glibc's
+    lookups reread,
     and `.gnu.version_d` and `.gnu.version_r`, from which it builds the
     version records once (and walks a provider's `.gnu.version_d` again
     when a later `dlopen` brings a consumer of its versions);

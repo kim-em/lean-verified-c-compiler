@@ -1976,7 +1976,7 @@ theorem shared_meta : True := by
       [soRelaSec 8 ".rela.dyn" [{ offset := 0x4800, type := 6, sym := 1, addend := 0 }, { offset := 0x4808, type := 1, sym := 1, addend := 0 }]] }).map toString)
     [])
   -- The protected pages of a header over `[0x3100, 0x4100)`: a table
-  -- below `0x3100` passes, one at `0x4000` inside the header does not.
+  -- below `0x3100` passes, one at `0x4010` inside the header does not.
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x3008) (segs := [soRelroOddSeg]) (relro := false))).map toString)
     [])
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (ds := 0x4010) (segs := [soRelroOddSeg]) (relro := false))).map toString)
@@ -2180,8 +2180,7 @@ theorem shared_init_fini : True := by
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, -8)])) (soInitMsg s!"{nm} entry 0" "a negative target -8")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] (sym := [(0x3000, 0)]))) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
-      -- A relative relocation one byte into the entry is not the entry's;
-      -- two at the entry are not one.
+      -- Two relative relocations at the entry are not one.
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401010), (0x3000, 0x401012)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       -- A table starting before our data piece at `0x403000` and meeting
       -- it at its second entry; a table in a section with no file contents.
@@ -2192,11 +2191,13 @@ theorem shared_init_fini : True := by
         (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
       expectEq (soInitWhy (soInitF [(t, 0x7000), (tsz, 8)] [(0x7000, 0x401010)] (more := [soDataNobits])))
         (soInitMsg nm "the table at 0x7000 of 8 bytes is not inside one allocated section with file contents")
-      -- A table in `SHT_PROGBITS` storage has its entries checked; an
+      -- A table in `SHT_PROGBITS` storage has its entries checked, and
+      -- passes with a foreign target; an
       -- entry relocated to 0 is no code; a middle entry of three is
       -- checked; a size of 1 is refused.
       expectEq (soInitWhy (soInitF [(t, 0x7c00), (tsz, 8)] [(0x7c00, 0x401000)] (more := [soProgbitsAt7c])))
         (soInitMsg s!"{nm} entry 0" "its target 0x401000 is in our pieces")
+      expectEq (soInitWhy (soInitF [(t, 0x7c00), (tsz, 8)] [(0x7c00, 0x401010)] (more := [soProgbitsAt7c]))) []
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0)]))
         (soInitMsg s!"{nm} entry 0" "its target 0x0 is in no allocated executable section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 24)] [(0x3000, 0x401010), (0x3008, 0x401000), (0x3010, 0x401010)] (n := 24)))
@@ -2206,6 +2207,7 @@ theorem shared_init_fini : True := by
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401010)] (more := [soDataNobits]))) []
       expectEq (soInitWhy (soInitF [(t, 0x7800), (tsz, 8)] [(0x7800, 0x401010)] (more := [soDataNoAlloc])))
         (soInitMsg nm "the table at 0x7800 of 8 bytes is not inside one allocated section with file contents")
+      -- A relative relocation one byte into the entry is not the entry's.
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3001, 0x401010)])) (soInitMsg s!"{nm} entry 0" "not relocated by exactly one R_X86_64_RELATIVE (the check needs one to fix its target at every admitted bias)")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 8)] [(0x3000, 0x401020)])) (soInitMsg s!"{nm} entry 0" "its target 0x401020 is in no allocated executable section with file contents")
       expectEq (soInitWhy (soInitF [(t, 0x3000), (tsz, 12)] [(0x3000, 0x401010)])) (soInitMsg nm "its size 12 is not a multiple of 8")

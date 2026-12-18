@@ -1591,6 +1591,10 @@ if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
       && premise "nodeplazy.so: lazy binding" lazybind nodeplazy; then
       if got=$(runso nodeplazy call_dep l5 0 2>&1) && [ -z "$got" ]; then pass "shared object: the same import linked -z lazy loads (the eager binding's control)"
       else fail "shared object: loaded run of nodeplazy.so must load: $got"; fi
+      # Its first call does the lookup, which fails: dep_inc is unresolved.
+      if got=$(runso nodeplazy call_dep l5 1 2>&1); then fail "shared object: nodeplazy.so's first call must fail its lookup: $got"
+      elif [[ $got == *"undefined symbol: dep_inc"* ]]; then pass "shared object: under -z lazy the unresolved import fails at its first call"
+      else fail "shared object: nodeplazy.so's first call: wrong failure: $got"; fi
     fi
   else fail "shared object: fixture usedep: $(head -3 "$so/link-err")"; fi
   if [ "$ptr_ok" = 1 ]; then
