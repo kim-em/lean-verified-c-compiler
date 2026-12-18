@@ -2319,7 +2319,7 @@ def rawSymbols : R (List RawSym) := do
   -- against a different winner. No supported link localises a weak
   -- definition of ours beside a foreign one of its name; if one is
   -- supported later, it needs the binding's provenance first.
-  if f.isShared then
+  if f.isShared || f.isDynamic then
     let secs := f.sections.toArray
     let mut taken : Std.HashSet String := {}
     for s in f.symbols do

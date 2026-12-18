@@ -280,37 +280,26 @@ inductive Problem where
   reserved names (a restriction: round 9 of PR #469, and the ruling
   before its round 11). -/
   | hiddenCallTarget (name : Label)
-  /-- In a position-independent image (`ET_DYN`), a name one of our units
-  makes hidden is a function that unit defines with a local alias
-  (`aliasedNames`: a `-fpic` or `-fPIC` compile, docs/design/CODE-MODELS.md,
-  D1), through which the unit's own calls bind: where the unit calls
-  it and GCC emits the call (an optimised compile may inline it away),
-  GCC calls it through an `R_X86_64_PLT32` relocation instead,
-  which makes GNU ld localise the hidden definition in a PIE, so the
-  linked visibility would differ from GCC's (round 10 of PR #469).
-  Refused conservatively for every such function, called or not (the
-  alias is placed before every external function definition of a PIC
-  unit, `main` included; an uncalled one is `GLOBAL HIDDEN` in GCC's PIE
-  too, unless something else localises it, `--export-dynamic` say,
-  `hiddenLocalized`): a restriction, link with `-no-pie`. -/
-  | hiddenAliased (name : Label)
-  /-- A name one of our units makes hidden is defined in the image by a
-  local symbol only: the linker made the hidden definition local in the
-  output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
-  with a dynamic symbol table, for a hidden symbol it would otherwise
-  consider exporting: under `--export-dynamic`, every hidden definition;
-  in a position-independent executable, one an `R_X86_64_PLT32`
-  relocation refers to (a call's or a tail call's branch); lld does so
-  always (measured with the executables of tests/visibility). These are
-  examples: in a dynamically linked executable, an export selection or a
-  localisation rule naming the symbol (`--export-dynamic-symbol`,
-  `--dynamic-list`, a version script's `local:`) makes it local too (a
-  static non-PIE link keeps it global under them). Not supported yet: the
-  check reads our definitions from the image's global symbols (issue
-  #245's second part). Whatever the link kind, an image whose hidden
-  definitions stay global passes this check (the image is checked when
-  it is otherwise supported: a static PIE, say, is refused at intake). -/
+  /-- A name one of our units makes hidden is defined in a shared object
+  by a local symbol only: the linker made the hidden definition local in
+  the output's `.symtab` (`STB_LOCAL`), as GNU ld 2.41 and lld do. Not
+  supported yet in a shared object (the shared-object slice after PIC PR
+  5); in a dynamically linked executable such a definition is checked at
+  its address (`hiddenLocalUnwitnessed` otherwise). -/
   | hiddenLocalized (name : Label)
+  /-- A name one of our units makes hidden is defined in an executable by
+  a local symbol only (the linker made it local: GNU ld 2.41 under
+  `--export-dynamic`, or in a position-independent executable for a
+  symbol an `R_X86_64_PLT32` relocation refers to; lld always), and that
+  local symbol cannot be shown to be ours: the image is statically linked
+  (`Elf.File.isDynamic` false; the reader reads localised definitions of
+  dynamically linked files only, `Elf.File.rawSymbols`), or the name is
+  on another local symbol too, or on one of `.dynsym`, or the symbol is
+  not a function or object of nonzero size inside its allocated section
+  (`Elf.File.localCandidate`). A localised definition the reader keeps is
+  compared at the model's address, with its size and type
+  (`LinkCheck.symErrors`). -/
+  | hiddenLocalUnwitnessed (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
   | reloc (addr type : Nat)
@@ -452,10 +441,10 @@ instance : ToString Problem where
       s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
     | .hiddenCallTarget n =>
       s!"our units make {n} hidden, a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (replace an explicit visibility(\"hidden\") with visibility(\"default\"); under -fvisibility=hidden, give a definition without an attribute visibility(\"default\"))"
-    | .hiddenAliased n =>
-      s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to; where a unit calls it, GCC calls it through an R_X86_64_PLT32 relocation instead, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility could differ from GCC's; the check refuses every such function in a position-independent image, called or not, conservatively (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
-      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab), as when the linker made the hidden definition local ( GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
+      s!"our units make {n} hidden, and the shared object defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local, as GNU ld and lld do), which the check does not support yet in a shared object (issue #245)"
+    | .hiddenLocalUnwitnessed n =>
+      s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab: the linker made the hidden definition local), which the check cannot show to be ours: the image is statically linked (the check reads localised definitions of dynamically linked images only), or another local symbol, or a dynamic symbol, has the name {n}, or the symbol is not a function or object of nonzero size inside its section (issue #245): link dynamically, rename the other symbol, or give {n} the default visibility"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -602,14 +591,19 @@ def unitDiscarded (ix : SymIndex) (u : CompiledUnit) : Except Problem Bool := do
     | none, some l => throw (.discardDefined u.name l)
     | none, none => pure true
 
-/-- A unit's anchor retained in the image (`ix`) as a defined local
+/-- A unit's local anchor retained in the image (`ix`) as a defined local
 symbol: the witness that the image's local symbols were not stripped (`ld -x`),
 so that a unit whose local anchors are gone was discarded. A unit the
 link kept part of witnesses it too (it is refused all the same); a
-discarded unit has no anchor in the image. -/
+discarded unit has no anchor in the image. An anchor that is a name the
+unit defines is no witness, even when the image has it as a local
+symbol: the linker makes a hidden definition local (GNU ld in a PIE or
+under `--export-dynamic`, lld always), and `-x`, which strips the input
+objects' local symbols, keeps such a localised definition (GNU ld 2.41
+and lld, measured; #245). -/
 def localWitness (ix : SymIndex) (u : CompiledUnit) : Bool :=
   u.pieces.any fun p => match p.anchor? with
-    | some l => ix.localDefs.contains l
+    | some l => ix.localDefs.contains l && !u.defs.any (·.name == l)
     | none => false
 
 /-- A unit the image carries `n` identical records of (two copies of one
@@ -977,16 +971,6 @@ def libraryName (n : String) : Bool :=
   reservedName n || libraryNames.contains n || LeanCFrontend.Ast.libcBuiltinNames.contains n ||
     mathNames.any fun b => n == b || n == b ++ "f" || n == b ++ "l"
 
-/-- The names whose definition label follows a local alias in one of the
-unit's pieces (a `.Lv…_a` label, `Seq.aliasLabel`, directly before the
-symbol's label, as `Emit.entryLabels` places it): the functions a PIC
-compile gives a local alias. -/
-def aliasedNames (u : CompiledUnit) : List Label :=
-  u.pieces.flatMap fun p => (p.dirs.zip p.dirs.tail).filterMap fun (a, b) =>
-    match a.directive, b.directive with
-    | .label la, .label lb => if la.startsWith ".Lv" && la.endsWith "_a" then some lb else none
-    | _, _ => none
-
 /-- **The visibility of our external symbols** (issue #245): for every
 name one of our units defines (a strong definition, which wins:
 `symTypeProblems`) or makes hidden (`CompiledUnit.hidden`), the image's
@@ -1006,20 +990,24 @@ A name our units make hidden must also be defined hidden by one of our
 units (`hiddenByReference`): otherwise only a hidden declaration's
 reference makes it hidden, and whether a compiler keeps that reference
 is not fixed by the source.
-Nor may it be a name GCC calls on its own (`hiddenCallTarget`), nor, in
-a position-independent image (`pic`, `ET_DYN`), a function its unit
-defines with a local alias (`hiddenAliased`).
+Nor may it be a name GCC calls on its own (`hiddenCallTarget`).
 Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image
 is `LinkCheck.symErrors`'s, not this check's. A hidden definition
-must be `GLOBAL` in `.symtab` (GNU ld 2.41 keeps it so, in the links measured, in a
-static non-PIE executable (a static PIE under `--export-dynamic` makes
-it local), in a dynamically linked non-PIE one without
-`--export-dynamic` and without an export selection or localisation rule (in such a link)
+is `GLOBAL HIDDEN` in `.symtab`, or, in a dynamically linked executable,
+a local symbol the reader keeps as a localised definition
+(`localised`: `Elf.File.rawSymbols`, a function or object of nonzero
+size inside its allocated section whose name no other local symbol, no
+non-local symbol and no dynamic symbol has), which `LinkCheck.symErrors`
+compares at the model's address with the model's size and type (GNU ld
+2.41 keeps a hidden definition global in the links measured, in a static
+non-PIE executable, in a dynamically linked non-PIE one without
+`--export-dynamic` and without an export selection or localisation rule
 naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
-refers to it; otherwise it, and lld, make it local, which
-`hiddenLocalized` refuses); in an executable, a hidden one is never in
+refers to it; otherwise it, and lld always, make it local). Any other
+local-only definition is refused (`hiddenLocalUnwitnessed`; in a shared
+object every one, `hiddenLocalized`, for now). In an executable, a hidden one is never in
 `.dynsym`, which `dynamicProblemsWith` checks of every definition in our
 pieces (`dynExport`; a shared object's exports are
 `sharedExportProblems`'). So the link model's rule that hidden symbols are
@@ -1031,7 +1019,7 @@ intake (`Slice.checkAttrs`) and link admission (`C.Linked.WF`'s
 `visOnly` and `visDef`), and `srcOf` does not read `hiddenDefault`
 (docs/design/LINKING.md, *Symbol visibility*). -/
 def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component)
-    (pic : Bool := false) : List Problem :=
+    (shared : Bool := false) (localised : Std.HashSet String := {}) : List Problem :=
   -- In hash maps: a list scan per name would make the check quadratic in
   -- the number of our definitions.
   let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
@@ -1041,10 +1029,6 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   let hiddenDefs : Std.HashSet String := units.foldl (fun h u =>
     let uh : Std.HashSet String := u.hidden.foldl (·.insert ·) {}
     (u.defs.filter fun d => !d.weak && uh.contains d.name).foldl (fun h d => h.insert d.name) h) {}
-  -- Our hidden functions with a local alias (only read in a
-  -- position-independent image).
-  let aliased : Std.HashSet String := if pic then
-    units.foldl (fun h u => (aliasedNames u).foldl (·.insert ·) h) {} else {}
   let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
     if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
   let localDef : Std.HashSet String := syms.foldl (fun h s =>
@@ -1057,7 +1041,6 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
     if hidden.contains l && libraryName l then some (.hiddenCallTarget l) else
-    if pic && hidden.contains l && aliased.contains l then some (.hiddenAliased l) else
     match globalDef[l]? with
     | some s =>
       if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)
@@ -1065,7 +1048,11 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
       else if s.vis == want then none else some (.visibility l want s.vis)
     | none =>
       if !hidden.contains l then none
-      else if localDef.contains l then some (.hiddenLocalized l)
+      else if localDef.contains l then
+        if !hiddenDefs.contains l then some (.hiddenByReference l)
+        else if shared then some (.hiddenLocalized l)
+        else if localised.contains l then none
+        else some (.hiddenLocalUnwitnessed l)
       else some (.hiddenUndefined l)
 
 /-- Our units' pieces with the bases `place` gave them: each piece's
@@ -1106,7 +1093,26 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- Linker-defined symbols past the end of a section (`_end`, ...) label
   -- no foreign byte and are left out.
   let inForeign (v : Nat) := !inOurs v && R.sections.any fun s => s.addr ≤ v && v < s.addr + s.size
-  let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value
+  -- The reader's localised definitions (`Elf.File.rawSymbols`: in a
+  -- dynamically linked file, a local symbol whose name no other symbol of
+  -- either table has): the names `R` has that a defined local symbol of
+  -- `.symtab` has, and no global or weak symbol of it, defined or not,
+  -- nor an entry of `.dynsym`.
+  let localNames : Std.HashSet String := syms.foldl (fun h s =>
+    if s.bind == Elf.STB_LOCAL then h.insert s.name else h) {}
+  let nonLocal : Std.HashSet String := f.symbols.foldl (fun h s =>
+    if s.index != 0 && s.bind != Elf.STB_LOCAL then h.insert s.name else h) {}
+  let dynNames : Std.HashSet String := f.dynsyms.foldl (fun h s => if s.index != 0 then h.insert s.name else h) {}
+  let localised : Std.HashSet String := R.symbols.foldl (fun h s =>
+    if localNames.contains s.name && !nonLocal.contains s.name && !dynNames.contains s.name then h.insert s.name
+    else h) {}
+  -- In an executable, a localised definition stands only for one of our
+  -- hidden definitions (`visProblems`), never for a foreign definition:
+  -- a reference of ours must not bind to a foreign file-scope `static`
+  -- that happens to have a unique name. A shared object's are kept as
+  -- the reader gives them (PIC PR 4b).
+  let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value &&
+    (f.isShared || !localised.contains s.name)
   -- A declared foreign function is a function with its contract's arity
   -- when the ELF type of the symbol the reader selected is a function's
   -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`
@@ -1132,7 +1138,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    visProblems syms units (ours ++ [fc]) (f.header.type == Elf.ET_DYN) ++
+    visProblems syms units (ours ++ [fc]) f.isShared localised ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with
