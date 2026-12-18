@@ -6,10 +6,12 @@
    the generic helpers' contracts are not yet the semantics'
    (docs/design/CONCURRENCY.md, 2.6). The driver's frontend profile has
    no atomics (Driver/Frontend.lean, frontendProfile), so the driver
-   refuses the builtin during elaboration, before the slice check;
-   tests/lean/IntakeTests.lean checks the slice's own refusal of the
-   unprofiled tree, and VerifiedCC/IR/Lc/LowerTests.lean (checkSlice)
-   that this file's tree is refused.
+   refuses the builtin during elaboration, before the slice check. This
+   file is the driver-profile check. The slice's own refusal is checked
+   by tests/lean/IntakeTests.lean, on this source elaborated without the
+   profile: exactly one generated call, and exactly that slice.atomic
+   diagnostic. (VerifiedCC/IR/Lc/LowerTests.lean, checkSlice, asks only
+   that this file's unprofiled tree be refused somehow.)
    expect: profile.atomics (frontend) */
 int x;
 int f(int order) { return __atomic_load_n(&x, order); }

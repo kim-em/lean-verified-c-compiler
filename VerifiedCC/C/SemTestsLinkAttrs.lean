@@ -327,6 +327,20 @@ def LCallW : Linked := LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .e
 def calleeNull : Ast.Expr :=
   .mk (.conv .functionDecay (nullDesig fnTyW .lvalue default) false false) fnPtrTyW .rvalue default
 
+/-- `callW`, flagged as a call the frontend generates (`ExprNode.call`'s
+`generated`, lean-c-frontend#228). -/
+def callWGen : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "w")) fnTyW .lvalue default) false false) fnPtrTyW .rvalue
+    default) #[] voidFty true)
+
+/-- Resolution rewrites the callee and keeps the flag: the intake's
+refusal of a generated call (`slice.atomic`) still sees it after the
+rewrite. -/
+theorem weak_call_resolved_keeps_generated :
+    mainBodyOf ((LOf [unitOf #[] #[wFun, mainFd { mainRet0 with body := .expr callWGen }]]).resolveWith
+      (undefEnv "w") noInl) = some (.expr (ex (.call calleeNull #[] voidFty true))) :=
+  rfl
+
 /-- **Calling an undefined weak function, resolved, is undefined**: the
 resolved call's callee is `*(int (*)(void))0` decayed, which evaluates
 to a null pointer (`Red.conv`, `Red.deref`, `Red.funDecay`), and the

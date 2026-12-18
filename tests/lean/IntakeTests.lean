@@ -31,6 +31,13 @@ private def elab? (src : String) : Option Ast.Program :=
   let (p, ds') := Elab.elaborate {} sys tu
   if ds'.any (·.severity == .error) then none else some p
 
+/-- `elab?` with Clang's elementwise builtins accepted. -/
+private def elabEw? (src : String) : Option Ast.Program :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { elementwiseBuiltins := true } sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
 /-- The rejection identifiers of `check`, or `none` if elaboration failed. -/
 private def ids? (src : String) : Option (List String) :=
   (elab? src).map fun p => (check p).toList.map (·.id)
@@ -612,6 +619,16 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
 #guard (elab? "struct S { int n; int a[]; }; struct S s = {2, {3, 4}};").map (fun p =>
   (p.globals.toList.map (·.init.map (·.flexCount)), ((check p).toList.filter (·.id == "slice.init")).map (·.message)))
   == some ([some 2], ["the initialiser of the global 's' gives its flexible array member elements (a GNU extension), outside the slice"])
+-- One element: both refusals, the initialiser's and the type's.
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {1, {3}};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)),
+    let ids := (check p).toList.map (·.id); ids.contains "slice.init" && ids.contains "slice.type"))
+  == some ([some 1], true)
+-- No elements: the type's refusal alone.
+#guard (elab? "struct S { int n; int a[]; }; struct S s = {1};").map (fun p =>
+  (p.globals.toList.map (·.init.map (·.flexCount)),
+    let ids := (check p).toList.map (·.id); (ids.contains "slice.init", ids.contains "slice.type")))
+  == some ([some 0], (false, true))
 #guard (elab? "struct S { int n; int a[]; }; struct S s = {2};").map (fun p =>
   (p.globals.toList.map (·.init.map (·.flexCount)), ((check p).toList.map (·.id)).contains "slice.init"))
   == some ([some 0], false)
@@ -1827,6 +1844,8 @@ private def floatsOnly (src : String) : Bool :=
 -- tests/intake/reject/builtin-fabsf.c); `fabs` on `double` keeps its
 -- refusal and no other.
 #guard idsAt? true "float f(float x) { return __builtin_fabsf(x); }" == some ["slice.expr"]
+#guard (elab? "long double f(long double x) { return __builtin_fabsl(x); }").map (fun p =>
+  (checkAt true p).toList.any (·.id == "slice.expr")) == some true
 -- The builtins with nodes the semantics has no rule for: the roundings to
 -- an integral value, `copysign` and Clang's elementwise minimum and
 -- maximum (`slice.builtin`; tests/intake/reject/builtin-rounding.c and
@@ -1838,6 +1857,41 @@ private def floatsOnly (src : String) : Bool :=
   == some "slice.builtin"
 #guard (ExprNode.forbidden? (.builtin (.toIntegral .trunc) #[] "__builtin_truncf" false)).map (·.1)
   == some "slice.builtin"
+-- The same from source: `__builtin_truncf` at `float`, and an elementwise
+-- minimum, which the frontend elaborates only with its option
+-- (`Options.elementwiseBuiltins`).
+#guard (elab? "float f(float x) { return __builtin_truncf(x); }").map (fun p =>
+  (checkAt true p).toList.any (·.id == "slice.builtin")) == some true
+#guard (elabEw? "double f(double x, double y) { return __builtin_elementwise_minimum(x, y); }").map
+  (fun p => (checkAt true p).toList.map (·.id)) == some ["slice.builtin"]
+
+/-- The refusals of the lean-c-frontend#228, #230 and #195 nodes, on the
+nodes themselves: a call flagged as generated (`slice.atomic`; the same
+call unflagged is not refused), and the roundings to an integral value,
+`copysign` and the elementwise minimum and maximum (`slice.builtin`). -/
+theorem new_nodes_forbidden :
+    ((ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) intQ .rvalue (at_ "t.c")) #[] default false)).map (·.1),
+      (ExprNode.forbidden? (.call (.mk (.var (.global "g" none)) intQ .rvalue (at_ "t.c")) #[] default true)).map (·.1),
+      (ExprNode.forbidden? (.builtin (.toIntegral .floor) #[] "__builtin_floor" false)).map (·.1),
+      (ExprNode.forbidden? (.builtin .copysign #[] "__builtin_copysign" false)).map (·.1),
+      (ExprNode.forbidden? (.builtin (.elementwise .maximum) #[] "__builtin_elementwise_maximum" false)).map (·.1)) =
+    (none, some "slice.atomic", some "slice.builtin", some "slice.builtin", some "slice.builtin") := by
+  decide +kernel
+
+/-- A global `int g` whose initialiser gives `n` elements of a flexible
+array member (`GlobalInit.flexCount`). -/
+private def flexG (n : Nat) : GlobalVar :=
+  { name := "g", symbol := "g", type := intQ, linkage := .external, status := .definition, threadLocal := false,
+    align := 4, loc := at_ "t.c", init := some { typed := .string #[104, 105, 0], flat := #[], flexCount := n } }
+
+/-- GCC's static initialiser of a flexible array member is refused
+(`slice.init`) from one element on, and not with none. -/
+theorem flex_init_rejected :
+    (idsOf (checkGlobal (flexG 1)).rejections, idsOf (checkGlobal (flexG 2)).rejections,
+      idsOf (checkGlobal (flexG 0)).rejections) =
+    (["slice.init"], ["slice.init"], []) := by
+  decide +kernel
+
 #guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
 -- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
 -- any state (`fenvPragmas`): the frontend does not flag an implicit truth

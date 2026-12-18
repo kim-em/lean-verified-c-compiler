@@ -622,7 +622,7 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
     Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m
         (.val (.f64 zero64) [⟨false, 0, 0, 8, true, true, false, .plain⟩]) m ∧
       (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
-  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel), fun h => ?_⟩
+  refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel) rfl, fun h => ?_⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fltBuiltin hb _ hp =>
@@ -651,8 +651,8 @@ theorem sqrt_step (m : Mem) :
       (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
       ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
       ¬ RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m := by
-  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel),
-    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), ?_, ?_, ?_, ?_⟩
+  refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl,
+    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel) rfl, ?_, ?_, ?_, ?_⟩
   · intro r m' h
     cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -708,13 +708,60 @@ theorem fltb_indet_ub (m : Mem) :
 def fabsfN : ExprNode :=
   .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default]⟩ "" false
 
-/-- `fabsf` has no rule (`Red.fltBuiltin` is on `double`), and its redex is
-not in the slice (`NodeInSlice` asks `fabs` for `double`): stuck, outside
-the semantics, not undefined, whatever its `float` operand. -/
-theorem fabsf_not_in_slice (v : Val) (fp : Footprint) :
-    ¬ RedInSlice T (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) := by
-  rintro ⟨-, h⟩
-  cases h
+/-- `__builtin_fabsl(x)`, the `fabs` node at `long double`. -/
+def fabslN : ExprNode :=
+  .builtin .fabs ⟨[.mk (.var (.local "x")) (.mk (.float .longDouble) {} none) .rvalue default]⟩ "" false
+
+/-- A `fabs` node at another type than `double` (`fabsf`, `fabsl`) has no
+step whatever its operand's value, a `.f64` included (a `long double` of
+`double`'s format, `Target.x86_64_linux_ldbl64`), no undefinedness of its
+own (`RedUB`), and is not in the slice (`NodeInSlice` asks `fabs` for
+`double`): stuck, outside the semantics, not undefined. -/
+theorem fabs_off_double_stuck (X : Ctx) {args nm fe} {ty : QualType} (hty : ty.ty ≠ .float .double)
+    (v : Val) (fp : Footprint) (m : Mem) :
+    (¬ ∃ r m', Red X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op (.builtin .fabs args nm fe) ty [.val v fp]) m ∧
+      ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+  refine ⟨?_, ?_, ?_⟩
+  · rintro ⟨r, m', h⟩
+    cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | fltBuiltin _ _ _ hd => exact hty hd
+    | builtin hb => simp [bitBuiltin] at hb
+  · intro h
+    have hns : ¬ RedInSlice X.L.target (.op (.builtin .fabs args nm fe) ty [.val v fp]) := by
+      rintro ⟨-, h⟩
+      exact hty h
+    cases h with
+    | placed _ hs _ => exact hns hs
+    | nullptrAccess hn _ _ => exact hn
+    | bitField _ hb _ => cases hb
+    | volObj ha => simp [accessed] at ha
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => simp [vaAccessed] at ha
+    | volAgg ha => simp [accessed] at ha
+  · rintro ⟨-, h⟩
+    exact hty h
+
+/-- `fabsf` and `fabsl` (on every operand value): stuck. -/
+theorem fabsf_fabsl_stuck (X : Ctx) (v : Val) (fp : Footprint) (m : Mem) :
+    ((¬ ∃ r m', Red X (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op fabsfN (.mk (.float .float) {} none) [.val v fp]) m) ∧
+    ((¬ ∃ r m', Red X (.op fabslN (.mk (.float .longDouble) {} none) [.val v fp]) m r m') ∧
+      ¬ RedUB X (.op fabslN (.mk (.float .longDouble) {} none) [.val v fp]) m) :=
+  ⟨⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩,
+    ⟨(fabs_off_double_stuck X (fun h => by cases h) v fp m).1, (fabs_off_double_stuck X (fun h => by cases h) v fp m).2.1⟩⟩
+
+/-- The operand-evaluation boundary of the nodes without a rule: `kidsOf`
+unfolds `fabs`'s operand at every type (`fabsf`'s is evaluated, then the
+node is stuck), but not the operands of `__builtin_copysign`, the
+roundings to an integral value or the elementwise minimum and maximum. -/
+theorem nodes_without_rule_kids :
+    kidsOf fabsfN = some [.mk (.var (.local "x")) (.mk (.float .float) {} none) .rvalue default] ∧
+      (∀ args nm fe, kidsOf (.builtin .copysign args nm fe) = none) ∧
+      (∀ o args nm fe, kidsOf (.builtin (.toIntegral o) args nm fe) = none) ∧
+      (∀ o args nm fe, kidsOf (.builtin (.elementwise o) args nm fe) = none) := by
+  refine ⟨rfl, ?_, ?_, ?_⟩ <;> intros <;> rfl
 
 /-- Both builtins unfold to their operand; `fltBuiltinOp` maps each to its
 own operation. -/
