@@ -351,7 +351,8 @@ For where a block may lie, see `Block.Fits`,
 `Consistent` and `ValidAddr` (issue #309, docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
 
-/-- **A block fits the address space** on its own (issue #309). -/
+/-- **The address-space bound on a block** (for a placement of a memory, see
+`Mem.Consistent` and `Block.fits_of_le`; issue #309). -/
 def _root_.VerifiedCC.C.Block.Fits (blk : Block) : Prop :=
   0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
 
@@ -371,8 +372,8 @@ theorem _root_.VerifiedCC.C.Block.placed_of_le {blk : Block} {x : Nat} (h₀ : x
     x % blk.align = 0 ∧ 0 < x ∧ blk.Fits ∧ ∀ a, blk.addr = some a → x = a :=
   ⟨h₀, h₁, Block.fits_of_le h₀ h₁ h₂ h₃, h₃⟩
 
-/-- `pl` is a placement of all the blocks of `m` consistent with
-everything observed (see `Block.Fits`). -/
+/-- `pl` places all the blocks of `m` (see `Block.Fits`; for the placements
+the observations use, `Mem.Placement`). -/
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
