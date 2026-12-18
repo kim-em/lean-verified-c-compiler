@@ -2440,7 +2440,7 @@ The intake of `__builtin_add_overflow`, `__builtin_sub_overflow` and
 
 ## Milestone 4, `__builtin_memcpy`: the semantics (B-4a)
 
-`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
+`Red.memcpy` and `Red.memcpyZero` (`C/Expr.lean`), `Mem.ZeroArg`, `Mem.ZeroDst` and `Mem.ZeroPick` (`C/Mem.lean`), `builtinKids` and `NodeInSlice`, checked
 by `C/SemTestsMemcpy.lean`. The compiler's slice accepts the builtin
 since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 
@@ -2459,19 +2459,47 @@ since B-4b (*`__builtin_memcpy`, lowered: the intake*).
 | `m4-mc-settle` | C/Expr | Red.memcpy: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_count_settled` | not measured |
 | `m4-mc-offsets` | C/Expr | Red.memcpy: the source's and the destination's offsets are swapped | C/SemTestsMemcpy `memcpy_partial` | not measured |
 | `m4-mc-src-bound` | C/Expr | Red.memcpy: only the first byte of the source need be in bounds (1 byte resolved) | C/SemTestsMemcpy `memcpy_src_oob_ub` | not measured |
-| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an empty copy commits an ambiguous destination | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
+| `m4-mc-zero-commit` | C/Expr | Red.memcpyZero: an extra commit of the raw destination after the checks forces the upper choice when its class is still unchosen (killed on a destination valid under both candidates) | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-guard` | C/Expr | Red.memcpy: also for 0 bytes, so an empty copy may commit | C/SemTestsMemcpy `memcpy_zero_keeps_amb` | not measured |
 | `m4-mc-zero-null` | C/Expr | Red.memcpyZero: the destination need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_ub` | not measured |
-| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
+| `m4-mc-zero-writable` | C/Expr | Red.memcpyZero: an empty copy into a read-only object is defined (the destination is checked as a source, `ZeroArg`, not `ZeroDst`) | C/SemTestsMemcpy `memcpy_zero_readonly_ub` | not measured |
 | `m4-mc-zero-null-src` | C/Expr | Red.memcpyZero: the source need not be a valid pointer | C/SemTestsMemcpy `memcpy_zero_null_src_ub` | not measured |
 | `m4-mc-zero-value` | C/Expr | Red.memcpyZero: the value is the source pointer | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-settle` | C/Expr | Red.memcpyZero: the operands' accesses are not settled on return | C/SemTestsMemcpy `memcpy_zero_result` | not measured |
 | `m4-mc-zero-amb-lo` | C/Mem | Mem.ZeroArg: an ambiguous pointer cannot be taken as just past its lower block | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
 | `m4-mc-zero-bound` | C/Mem | Mem.ZeroArg: a pointer beyond just past its object is valid | C/SemTestsMemcpy `memcpy_zero_beyond_ub` | not measured |
+| `mz-lo-wrong-side` | C/Mem | Mem.ZeroPick.lo: a pointer valid only as just past its lower block records the upper choice | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `mz-hi-wrong-side` | C/Mem | Mem.ZeroPick.hi: a pointer valid only at the start of its upper block records the lower choice | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-both-one-premise` | C/Mem | Mem.ZeroPick.both: a pointer valid under its lower candidate only may also keep both, leaving the choice unrecorded | C/SemTestsMemcpy `memcpy_zero_amb_lo_ok` | not measured |
+| `mz-no-pick` | C/Expr | Red.memcpyZero: the memory after the copy is the memory before it, so a pick is not recorded | C/SemTestsMemcpy `memcpy_zero_amb_hi_commits` | not measured |
+| `mz-src-writable` | C/Expr | Red.memcpyZero: the source must be writable too (ZeroDst), so a source with one read-only candidate is picked and one with two is rejected | C/SemTestsMemcpy `memcpy_zero_src_keeps_amb` | not measured |
 | `m4-mc-adjacent-up` | C/Expr | Red.memcpy: a destination just below the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-adjacent-down` | C/Expr | Red.memcpy: a destination just above the source counts as overlapping | C/SemTestsMemcpy `memcpy_adjacent_ok` | not measured |
 | `m4-mc-commit-d` | C/Expr | Red.memcpy: the destination's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
 | `m4-mc-commit-s` | C/Expr | Red.memcpy: the source's use does not pick its block | C/SemTestsMemcpy `memcpy_commits_amb` | not measured |
+
+Two changes to the empty copy's picks have no mutation. Giving the
+source's pick, still run in `m₁` after the destination's, the pointer
+`m.norm s` rather than `m₁.norm s` is equivalent: a destination pick is
+valid for the source too (`ZeroDst` implies `ZeroArg`; a source linked
+to the destination has the same ordered pair of candidates, since a link
+joins only ambiguities at the same boundary, `SameObj.ambLink`), and
+`Mem.commit` keeps an existing choice, so both record the same choices
+and have the same steps (`memcpy_zero_same_amb` checks the result). Running the
+source's pick itself in `m` drops the destination's pick; on reachable
+inputs a source's pick records nothing (after `Mem.norm` an unresolved
+ambiguity's candidates are both live objects, so `ZeroArg` holds for
+both and the pick is `both`), so it returns the memory `mz-no-pick` does, so it is not a separate
+mutation, and `memcpy_zero_pick_result` is a further regression of
+`mz-no-pick`. And `InstrStep.copyZero`
+(`IR/Instr/Sem.lean`) is not trusted code: that it takes the same picks
+as `Red.memcpyZero` is what the lowering proof
+(`Proof/Lower/ExprMemcpy.lean`) uses in both directions, and
+`IR/Lc/SemTests.lean` `lc_copyZero_pick` checks it on a fixture. A
+commit keyed on the identifier rather than its representative is
+`c440-commit-key-self` (#440 PR 2); `memcpy_zero_linked_alias` fails
+under that edit too, and is a regression of it for the empty copy
+rather than a second mutation.
 
 ## Milestone 4, `__builtin_memcpy`, lowered: the intake (B-4b)
 
@@ -4381,12 +4409,12 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
-| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-objects` | Target/ImageCheck | retired (issue #244, foreign RELRO): every object our units do not mention may lie under PT_GNU_RELRO; `relro-foreign-unmentioned` mutates the rule | — | — |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (only one starting strictly inside the range is still refused; one at its start passes) | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
-| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
-| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-name` | Target/ImageCheck | retired (issue #244, foreign RELRO): the `__dso_handle` exemption is subsumed | — | — |
+| `m6-relro-dso-used` | Target/ImageCheck | retired (issue #244, foreign RELRO): `relro-foreign-mentioned` mutates the mention rule for every object | — | — |
+| `m6-relro-dso-pie` | Target/ImageCheck | retired (issue #244, foreign RELRO): a non-PIE's unmentioned `__dso_handle` is exempt too | — | — |
 
 ## Milestone 6, PIC PR 4a (shared objects)
 
@@ -6472,6 +6500,34 @@ read-only data (`LinkCheck.codeUnmappedOk`, tested by LinkTests
 | `link-rank-data-ro` | Link | SecKind.rank: .data shares the read-only rank, so a .data piece below .rodata links | LinkTests `data_before_rodata` | not measured |
 | `link-rank-bss-data` | Link | SecKind.rank: .bss shares .data's rank, so a .bss piece below .data links | LinkTests `bss_before_data` | not measured |
 
+## Issue #244: foreign objects under `PT_GNU_RELRO`
+
+`ImageCheck.dynamicProblemsWith` refuses a candidate `PT_GNU_RELRO`
+range (a nonempty page-rounded range a header describes, read
+independently of the model's kept ranges, `Linked.relro`) that meets an
+object our units mention (or, for one of modeled size 0, starts below
+the range's end), and no longer one our units do not mention
+(docs/TRUST.md, *The dynamic loader*). This retires `m6-relro-objects`,
+`m6-relro-dso-name`, `m6-relro-dso-used` and `m6-relro-dso-pie` (the
+`__dso_handle` exemption is subsumed). Two mutants change the mention
+filter: one widens the exemption to every object, one removes the
+filter. The mention filter's removal is close to the rule before this
+PR but not the same: that rule also exempted an unmentioned 8-byte
+`__dso_handle` in an `ET_DYN` file (`f.isPie`), and refused an unmentioned object of size 0 only when
+it started in the range. Three more move a boundary by one (#550's
+fourth review): the last protected byte for each kind of extent, and
+the size-0 cutoff (a mentioned one-byte object taken as of unknown
+extent); one drops the function exclusion (#550's fifth review).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `relro-foreign-mentioned` | Target/ImageCheck | dynamicProblems: an object our units mention may lie under PT_GNU_RELRO, as an unmentioned foreign one may | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-unmentioned` | Target/ImageCheck | dynamicProblems: the mention filter removed, so a foreign object our units do not mention is refused under PT_GNU_RELRO (and one of size 0 below the range) | Target/ElfTests `relro_foreign_objects` | tests/run.sh `lake` (not measured) |
+| `relro-foreign-funcs` | Target/ImageCheck | dynamicProblems: functions our units mention are taken as objects, so a called function of size 0 refuses a range above it | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-foreign-last-byte` | Target/ImageCheck | dynamicProblems: an object of positive size our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_foreign_objects` | not measured |
+| `relro-unknown-last-byte` | Target/ImageCheck | dynamicProblems: an object of size 0 our units mention is refused only when it starts before the range's last byte | Target/ElfTests `relro_unknown_extent` | not measured |
+| `relro-unknown-size-one` | Target/ImageCheck | dynamicProblems: a one-byte object our units mention is taken as of unknown extent, so one ending at the range's start is refused | Target/ElfTests `relro_foreign_objects` | not measured |
+
 ## Milestone 14: function specifications
 
 The C-level function specifications (#239; `C/CallSpec.lean`, and the
@@ -6544,7 +6600,7 @@ mutated with the proofs that the semantics keeps the baseline invariant
 (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`, below) and a user-invariant
 test of `KeepsInv.yield` (`y_breaks_priv`); the return of a nested
 callback (`CallInTotal.ret`'s `invDepth` premise) with the callback
-fixtures stacked on it.
+fixtures (below).
 `cs-minv-bounded` mutates `MInv` itself, its
 `bounded` clause, which no specification test needs on its own
 (`cs-minv-died` and `cs-minv-consistent` its other two clauses, by
@@ -6649,3 +6705,73 @@ each killed by the named test.
 | `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
 | `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |
 | `cs-startup-nook` | C/CallSpec | StartupEstablishes: every startup memory, not only one passing the startup checks | C/SemTestsCallSpec `startup_needs_ok` | not measured |
+
+### Callbacks, environment turns and observing specifications
+
+The callback fixtures (#239, 2a″) add 21 mutants. Their tests are in
+two modules. `VerifiedCC/C/SemTestsCallSpecCb.lean` imports only the shared
+fixtures (`SemTestsCallSpecBase`), not `SemTestsCallSpec`: some of these
+mutants break `h_total` or `g_diverges` there first, which
+`mutation_check.py` would count as `ELSEWHERE`, and the layout lets
+every named test be reached. Its tests are:
+
+* a call with a callback (`int p() { asm ("nop"); return 7; }`, whose
+  block's contract admits a callback of `q`, which returns 8; of the block's labelled
+  responses the environment allows only those and an `exit` before the
+  callback), called after an earlier call and with an output operation:
+  `pq_nested` proves its `CallInTotal` for a specification whose `post`
+  holds only of `p`'s own return of 7, whose `ends` and `trap` hold only
+  of the block's `exit` and traps with that entry (trace before the
+  call, operations, memory) and the invocation's trace; the block may
+  idle for ever (`Step.asmIdle`), which the progress premise of `total`
+  excuses;
+* an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
+  (`pq_keeps`), while in a later top-level call of `p` the environment
+  writes the byte with the call's entry and `p` then yields
+  (`pq_later_breaks`): a yield of a later invocation does not count;
+* undefined behaviour at entry (an unplaceable parameter) and inside the
+  callback (a `_Noreturn` `q`);
+* the environment's placement failure during an external call
+  (`ep_nested`): `p` is called back while a call of `g` is pending, with
+  a read of a shared byte holding a fragment of a pointer to an object
+  that can get no address (the placed blocks fill every eligible address,
+  `[1, 2 ^ 47)`);
+  the call in is `Step.envPlaceUB` from a waiting state whose stack is
+  not the top level's, which `safe` excuses (`EnvPlaceStep`);
+* executions with environment turns, against `Progress`: a loop of fresh
+  blocks at one depth (`w_loops_rejected`, through `CallInTotal.total`),
+  one block idling for ever, one calling back for ever, a callback
+  looping in the units, and one waiting for ever in a deeper block
+  (`p_cb_excused`, a test no mutant names).
+
+`VerifiedCC/C/SemTestsCallSpecObs.lean` imports `SemTestsCallSpec`,
+which none of its mutants breaks. It checks the entry's trace,
+operations and memory, the memory after the return and the trace that
+`post` receives. The 21 identifiers were run together
+(`python3 scripts/mutation_check.py -j 4` followed by the 21
+identifiers, with `LAKE_ARTIFACT_CACHE=false`): 21/21 killed by the
+named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-ret-nested` | C/CallSpec | CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-safe-entry` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked | C/SemTestsCallSpecCb `k_entry_unsafe` | not measured |
+| `cs-safe-nested` | C/CallSpec | CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked | C/SemTestsCallSpecCb `pqN_unsafe` | not measured |
+| `cs-ret-mem-entry` | C/CallSpec | CallInTotal.ret: post receives the entry memory, not the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-trace-drop` | C/CallSpec | CallInTotal.ret: post's trace drops the matching retOut | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-log` | C/CallSpec | CallInTotal.ret: post's entry has an empty trace before the call | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-ops` | C/CallSpec | CallInTotal.ret: post's entry drops the callIn's operations | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-ret-entry-mem` | C/CallSpec | CallInTotal.ret: post's entry memory is the memory after the return | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `cs-halt-trace-drop` | C/CallSpec | CallInTotal.halt: ends receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-log` | C/CallSpec | CallInTotal.halt: ends receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-halt-entry-ops` | C/CallSpec | CallInTotal.halt: ends receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-trace-drop` | C/CallSpec | CallInTotal.trap: trap receives no trace | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-log` | C/CallSpec | CallInTotal.trap: trap receives an empty trace before the call | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-trap-entry-ops` | C/CallSpec | CallInTotal.trap: trap receives no operations of the call in | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-envplace-toplevel` | C/CallSpec | EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call | C/SemTestsCallSpecCb `ep_nested` | not measured |
+| `cs-keepsinv-yield-incall` | C/CallSpec | KeepsInv.yield: yields after the invocation has closed are asked about too | C/SemTestsCallSpecCb `pq_keeps` | not measured |
+| `cs-total-turn-none` | C/CallSpec | CallInTotal.total: the progress premise counts no state as the environment's turn | C/SemTestsCallSpecCb `pq_nested` | not measured |
+| `cs-progress-nodrop` | Sem/Progress | InfExec.Progress: infinitely many turns at a depth fail it even when the depth drops below between them | C/SemTestsCallSpecCb `w_loops_rejected` | not measured |
+| `cs-progress-strict` | Sem/Progress | InfExec.Progress: only turns below the depth count, which the depth bound rules out, so the premise holds of every execution | C/SemTestsCallSpecCb `idle_excused` | not measured |
+| `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
+| `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |

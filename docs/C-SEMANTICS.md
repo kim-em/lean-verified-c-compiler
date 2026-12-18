@@ -99,6 +99,9 @@ summarised here, not re-argued.
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
+| `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
+| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), an invariant checked at yields while the invocation is open and at its matching return, undefined behaviour at entry and in a callback, the environment's placement failure in a call in during an external call (excused), and which divergences are excused |
+| `SemTestsCallSpecObs.lean` | a postcondition that observes the entry (a byte before the environment's entry write), the memory after the matching return, and the invocation's trace |
 | `SemTestsMInv.lean` | the memory invariant `MInv`, clause by clause: definitions-only tests |
 | `SemTestsCallSpecInv.lean` | function specifications from the invariant proofs: `CImplements` from `CallInTotal` alone, and startups establishing `Mem.EnvClosed` |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
@@ -790,20 +793,71 @@ Both pointers must reach `n` bytes of a live object (`Mem.Resolve`, at
 alignment 1; `memcpy_oob_ub`, `memcpy_src_oob_ub`). The destination must
 be writable (6.7.3p6), and the ranges must not overlap (7.24.2.1p2;
 `memcpy_overlap_ub`; `memcpy_adjacent_ok`, the destination just above
-the source and just below it). A copy picks the block of an
+the source and just below it). A nonempty copy picks the block of an
 ambiguous pointer, as an access does (`Mem.commit`). **A copy of 0
 bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
 valid pointers (`Mem.ZeroArg`), so a null or dangling pointer, or one
-beyond just past an object, is undefined and a pointer just past an
-object is not (`memcpy_zero_null_ub`, `memcpy_zero_beyond_ub`,
-`memcpy_zero_past_ok`), but the memory is unchanged. An ambiguous
-pointer is valid if either of its blocks makes it so, just past the
-lower one or at the start of the upper one, and keeps both, by the
-first-use rule (`docs/design/MEMORY-SPIKE.md`): it may be a destination
-just past a writable object although the next object is read-only
-(`memcpy_zero_amb_lo_ok`), and a later `p - 1` stays defined
-(`memcpy_zero_keeps_amb`). The value is `d` with the operands
-settled (`memcpy_zero_result`). The source must be valid too
+beyond just past an object, is undefined, and a pointer just past an
+object is not, by the model's reading (C17 does not say whether it is a
+valid argument; 6.5.6p8 lets it be formed) (`memcpy_zero_null_ub`,
+`memcpy_zero_beyond_ub`, `memcpy_zero_past_ok`), but no byte is
+accessed. Validity is judged on
+the pointer after `Mem.norm`: an ambiguous pointer with no recorded
+choice is valid if either of its blocks makes it so, just past the lower
+one or at the start of the upper one (`Mem.ZeroArg`; for the
+destination, in a writable block, `Mem.ZeroDst`, which judges a pointer
+just past an object by that object's writability, the model's reading:
+C17 does not say how 7.1.4p1's restriction to modifiable storage applies
+to a one-past argument of a copy that accesses nothing). Valid
+under both, it keeps both, so later uses still have both
+interpretations: a `p - 1` defined without the copy stays defined
+(`memcpy_zero_keeps_amb`: one byte back into the 16-byte block 1, memory
+unchanged). The source needs no writability: a source still ambiguous
+after the destination's check keeps both interpretations when one or
+both of its candidates are read-only (`memcpy_zero_src_keeps_amb`,
+`memcpy_zero_src_two_ro`; IR `lc_copyZero_src_keeps`,
+`lc_copyZero_src_readonly`).
+When exactly one candidate is valid as the destination, the use tells the candidates apart (TS 6010 user
+disambiguation), and that pick is recorded, as an access records the
+block it reads (`Mem.ZeroPick`, `Mem.commit`): a destination just past a
+writable object whose next object is read-only commits to the lower one
+(`memcpy_zero_amb_lo_ok`), one at the start of a writable object after a
+read-only one to the upper, after which `p - 1` has no step
+(`memcpy_zero_amb_hi_commits`); with both candidates read-only the copy
+has no step (`memcpy_zero_amb_none_writable`). The pick reaches an alias
+linked to it (`memcpy_zero_linked_alias`, by the representative,
+*Pointer operations*) and no unlinked identifier at the same address
+(`memcpy_zero_unlinked_kept`), and it reaches the next state
+(`memcpy_zero_pick_step`). An already committed pointer is taken as the
+block it normalises to and is not picked again, whichever side was
+recorded (`memcpy_zero_committed`, `memcpy_zero_committed_upper_ro`).
+Lifetimes follow `Mem.norm`. A recorded pick outlives the picked block:
+after it dies the pointer is dangling, not the surviving candidate
+(`memcpy_zero_commit_then_free`, `memcpy_zero_lo_then_free`). An
+unpicked pointer with one dead candidate is the live one: just past the
+live lower block when the upper died (`memcpy_zero_lo_then_free`; a
+read-only lower block is then an invalid destination,
+`memcpy_zero_dst_upper_died`), the start of the live upper block when
+the lower died (`memcpy_zero_dead_candidates`). With both dead it is one
+past the dead lower block, invalid in either position
+(`memcpy_zero_dead_candidates`). A function block is no valid source
+(`memcpy_zero_fn_src_ub`). In `memcpy(p, p, 0)` the destination's check
+comes first and the source is normalised after it: when the destination
+records a pick, the source is the picked block, the start of the upper
+one (`memcpy_zero_same_amb`) or just past the lower one
+(`memcpy_zero_same_amb_lo`); when both destination candidates pass,
+nothing is recorded and the source stays ambiguous too. IR
+`InstrStep.copyZero` takes the same picks in the same order, by its
+premises, and records the same choice (`lc_copyZero_pick`,
+`lc_copyZero_pick_lo`). A volatile candidate is picked the same
+way, with no volatile access (`memcpy_volatile_zero_amb`). The value is
+`d` with the operands settled (`memcpy_zero_result`; on a step that
+records a pick, `memcpy_zero_pick_result`), and conflicting operands
+are undefined there too (`memcpy_zero_pick_conflict_ub`,
+`memcpy_zero_pick_src_count_conflict_ub`). A source further than just
+past its object is undefined as a destination is
+(`memcpy_zero_src_beyond_ub`), and so is an address with no provenance in
+either position, in any memory (`memcpy_zero_addr_ub`). The source must be valid too
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written
@@ -10336,6 +10390,32 @@ another function's block at the address `SymAddr` is asked about;
 `n`'s object (alignment 4) has no placement and the call is undefined
 at entry (`pU_callInUB`);
 `startup_needs_ok` assumes the startup checks (`StartupOK`).
+`SemTestsCallSpecCb.lean` has callbacks and environment turns, and
+imports only the shared fixtures (`SemTestsCallSpecBase.lean`):
+`pq_nested` proves `int p() { asm ("nop"); return 7; }`, whose block's
+contract admits a callback of `q`, which returns 8, totally correct, called after an
+earlier call and with an output operation: its `post` holds only of the
+invocation's own return, its `ends` and `trap` only of the block's
+`exit` and traps with that entry and trace, and the block may idle for
+ever, which `total` excuses; `pq_keeps` proves that `p`'s invocation keeps
+an invariant that the environment breaks with a later top-level call's entry, before `p` yields.
+`k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
+(`k_entry_ub`; `pqN_runs`, then `pqN_ub`) reach undefined behaviour at the entry
+(`callInUB`) and inside a callback (`safe`), `ep_nested` proves a
+call in during an external call of `g` totally correct though its read
+of a shared pointer fragment fails for want of an address
+(`Step.envPlaceUB`, which `safe` excuses as `EnvPlaceStep` from a
+waiting state whose stack is not the top level's), `w_loops_rejected`
+rejects `while (1) asm ("nop");` (fresh operations at a reused depth:
+the environment makes progress), `g_cb_progress` finds progress in a
+callback that loops in the units, and `idle_excused`,
+`cb_forever_excused` and `p_cb_excused` find none in a block that idles
+for ever, one that calls back for ever, and a callback whose own block
+idles for ever. `SemTestsCallSpecObs.lean` proves `h` against a
+specification of the trace before the call, its operations, the byte
+they write (0 before the operation, 1 in the memory after the matching
+return), and the invocation's trace
+(`flag_observed`).
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
 takes a real startup (`SemTestsTls.LV_boots`) to an `EnvClosed` memory.

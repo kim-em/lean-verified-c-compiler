@@ -1024,8 +1024,20 @@ are written to be read.
   assumed; a call that binds a parameter is admitted; another
   function's block at the address is not the symbol's; a call whose
   entry to an `asm` block breaks an invariant as it yields does not
-  keep it; the
-  startup checks are assumed), and
+  keep it; the startup checks are assumed),
+  `VerifiedCC/C/SemTestsCallSpecCb.lean` (a call with a callback is
+  totally correct: a nested callback's return is not the invocation's,
+  a process end and a trap are checked with the entry and trace, and a
+  block idling for ever is excused; an invariant is asked at the
+  yields while the invocation is open and at its matching return, not
+  at a later call's; undefined behaviour at entry and inside a
+  callback is rejected; the environment's placement failure in a call in
+  during an external call is excused; fresh operations at a reused depth and a
+  callback looping in the units are not excused, an operation idling or
+  calling back for ever, and a callback whose deeper operation idles for ever, are),
+  `VerifiedCC/C/SemTestsCallSpecObs.lean` (a postcondition of the entry's
+  trace, operations and memory, the memory after the return and the
+  invocation's trace), and
   `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a
   real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.
@@ -1997,21 +2009,56 @@ executables*) passes the linked-image check when the reader
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
     stays writable; PR 21's fifth review). The model adds it
     to its read-only ranges (`Image.readOnly`, `Linked.relro`, above), and the check keeps our pieces,
-    every object the model has a symbol for (`L.symbols`: ours, and the
-    foreign definitions the image's global and weak symbols give; a
-    foreign unit's local objects, such as `.data.rel.ro.local`, may lie
-    there, *What the open target semantics assumes of the environment*) (but a PIE's `__dso_handle`, startup metadata, when our
-    units do not mention it, so that nothing of ours reaches it; #169's
-    fifteenth review; any other object of size 0 is refused. The reason
-    given on #169's eighteenth review, that a foreign function could
-    announce its address as writable storage, no longer holds alone:
-    with `Linked.relro` read-only, `Open.Ops.alloc` refuses an
-    announcement whose span holds a protected byte, whatever the
-    symbol's size. The refusal is kept as a
-    conservative rule, apart from the separate concern about an object
-    our units mention whose symbol records `st_size = 0`, so that its
-    extent is unknown (an assembly definition without `.size`): `dynamicProblems` refuses a range when
-    such an object starts below the range's end, wherever it starts) and
+    every object of the model's symbol table that our units mention
+    (`L.symbols`, ours or foreign, whose name an instruction or data
+    word of our pieces refers to; the check treats one whose modeled
+    size is 0, after the reader's symbol processing
+    (`Elf.File.dsoHandleSize`), as of unknown extent, its size being
+    unavailable for an assembly definition without `.size`, say (the
+    rule reads the resolved symbol's modeled size, not a C
+    declaration's bound: an array declared with unknown size may
+    resolve to a definition of known size), and
+    `dynamicProblems` refuses the range when it starts below the
+    range's end, wherever it starts) (an object our units do not
+    mention may lie there, as a foreign unit's local objects may (a
+    `static const char *const tab[]` of pointers to string literals,
+    say, which the GCC profile's gcc, 11.5 with `-O2 -fPIE`, was observed
+    to emit in the input section `.data.rel.ro.local`), *What the open target
+    semantics assumes of the environment*: foreign `.data.rel.ro`, the
+    Lean runtime's C++ typeinfo and vtables, a PIE's `__dso_handle`.
+    What must not happen is a write our code may make, by the source
+    semantics, to a protected byte: one needs a pointer with provenance
+    for a writable block whose in-bounds bytes include it, however the
+    pointer was obtained (from foreign memory, from the environment, or
+    rebuilt by our code). No such block has its bytes there at the
+    addresses the image gives its blocks (a source placement the image
+    cannot have, as when an internal block's address is revealed
+    elsewhere than its link address, is outside the guarantee:
+    docs/C-SEMANTICS.md, *Restrictions*, 9). Our objects are in our
+    pieces, which the range may not meet (above); automatic storage is
+    on the stack, apart from the image. A block of a declaration a unit
+    keeps (`C.unitSyms`: an unused declaration contributes none; a unit
+    may keep one without naming the object in code, `(void)&tab;`; and
+    under any name the object has, an alias's too) that covers a
+    protected byte is read-only if the declaration is `const`
+    (`C.InitBlock.objEnv`, C17 6.7.3p6); if not, its resolved writable
+    extent (`Component.writable`) meets the range, and, when the link
+    otherwise succeeds (a writable extent in `.rodata` is refused first,
+    `LinkError.readOnlyObject`), the link drops the range
+    (`Linked.relroKept`), which the check refuses
+    (`Problem.relroDropped`). An object no unit keeps a declaration of
+    has no block of its own: the image theorems' startup-memory premise
+    (`Main.ImageStart`, `Main.ImageMem`; docs/C-SEMANTICS.md,
+    *Restrictions*, 7) gives foreign startup memory no block and no
+    pointer to one (its nonempty modeled extent is in the
+    footprint, `Open.footprint`, so announcing it is a contract
+    violation, docs/C-SEMANTICS.md, *Restrictions*, 8 (d)), and an
+    environment allocation of a kept range's byte is refused at the
+    target (`Open.Ops.alloc`, 8 (a); a fact about the matched target
+    operations, the source's own `Mem.EnvOps.alloc` not being
+    constrained by it); `Image.perms` refuses our write there in any
+    case. This replaces #169's `__dso_handle`
+    exemption, which it subsumes; issue #244) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
     permission; an empty one maps nothing, PR 21's tenth review) out
