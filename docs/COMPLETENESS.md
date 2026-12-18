@@ -144,7 +144,8 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   Lifting the POSIX part needs the POSIX contracts (#371); the GNU
   `_np` names stay refused unless a later ruling admits them;
 * a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__ctype_b_loc`, `__ctype_tolower_loc`, `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted where the call resolves to the external libc function), which C17 defines for the macro forms;
-* a reference to `strerror` (CONCURRENCY.md, 2.3: the pinned glibc frees an unknown error number's message when the calling thread ends; a foreign-supplied pointer to it is `envBad`, `docs/TRUST.md`), which C17 defines;
+* a reference to `__libc_single_threaded` (CONCURRENCY.md, 2.2: the pinned `pthread_create` clears it before allocating the stack, a write no contract models), a GNU extension C17 does not define;
+* a reference to `strerror` (CONCURRENCY.md, 2.3: the pinned glibc frees an unknown error number's message when the calling thread ends; a foreign-supplied pointer to it, or into such a message, is `envBad`, `docs/TRUST.md`), which C17 defines;
 * every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
   the refused forms; the round-139 ruling): calls to, and the address
   of, every function with a `FILE *` parameter or result and every
@@ -160,8 +161,8 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   `mtx_init` other than as a direct callee; and a `call_once` whose
   first argument is not the expression `&f` for a static-storage
   `once_flag f` whose definition, initialised with `ONCE_FLAG_INIT`, is in
-  the same unit (a pointer to such an `f` included, an `extern` flag
-  another unit defines refused), whose function argument is not an identifier (a source check: `c ? init_a : init_b` refused) naming a
+  the same unit and is the definition the link resolves `f` to (a pointer to such an `f` included, an `extern` flag
+  another unit defines refused, and a weak flag that another unit's or a foreign component's strong definition overrides refused by the link-time check, `HelperRefsOK`, CONCURRENCY.md 6.2), whose function argument is not an identifier (a source check: `c ? init_a : init_b` refused) naming a
   function defined in a linked unit (a link-time check, `HelperRefsOK`, CONCURRENCY.md 6.2: an inline-only definition refused), or that
   is not a direct call, any other use of a `once_flag` object, and any
   type with a `once_flag` member or element. These include
