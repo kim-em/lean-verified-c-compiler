@@ -90,8 +90,10 @@ the step stored it, in the same cases. A byte the memory it is taken
 from does not map is not determined either, even for a read no write
 of the step precedes. Every byte is determined when the step ends in a
 successor state, writes no byte twice and has every byte of its spans
-mapped before and after it (`liftAccesses_isSome`); the open step's
-permissions keep the spans they grant mapped. An access's bytes are `none` if any of its
+mapped before and after it (`liftAccesses_isSome`); in the open step,
+the permissions grant only spans mapped in the memory before the
+instruction, and the instruction keeps the mapping, so they are mapped
+after it too. An access's bytes are `none` if any of its
 bytes is (docs/design/ABI-MATCH.md, section 2). -/
 
 /-- The number of the writes among `accs` that cover the byte at `x`. -/

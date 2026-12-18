@@ -975,8 +975,9 @@ its boundary assumes of the other code in the process:
   (mutant `c1-accs-unread`).
   `Event.forbidden` is never produced by a C step. `AbiVal.unread`,
   `Event.callInUncovered` and `Event.forbidden` are C-side vocabulary
-  for the trusted `Abi.EvMatch` relation (`AbiMatch` for one event,
-  `AccsMatch` for an instruction's accesses), so they are trusted text. The
+  for the trusted `Abi.EvMatch` relation (`AccsMatch` for a machine
+  memory event, an instruction's accesses; `AbiMatch` for every other
+  machine event), so they are trusted text. The
   relation has cases for all three since PR C2a: `ArgsInAt` matches an
   `unread` argument exactly to a stack slot that is not readable, the
   `callInUncovered` case a machine call in at the same address with the

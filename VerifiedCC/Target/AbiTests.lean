@@ -893,7 +893,11 @@ theorem abiTy_unread_narrow :
       abiTy (.unread false 16) = some (.scalar (.int .b2 false)) ∧
       abiTy (.unread false 32) = some (.scalar (.int .b4 false)) := ⟨rfl, rfl, rfl⟩
 
-/-- ... and a spilled one is placed by its value bytes: with only the
+/-- ... but no other width does, in either class. -/
+theorem abiTy_unread_unsupported : abiTy (.unread false 24) = none ∧ abiTy (.unread true 128) = none :=
+  ⟨rfl, rfl⟩
+
+/-- A spilled narrow `unread` argument is placed by its value bytes: with only the
 padding `[0x100C, 0x1010)` of the seventh slot mapped, an `unread`
 `char`, `short` or `int` there matches ... -/
 def pad : DataMem := fill (fun _ => 0) ∅ 0x100C 4
@@ -1511,6 +1515,33 @@ theorem evMatch_forbidden_write : EvMatch X (.mem false [.write 0x3000 4 (some [
 theorem evMatch_forbidden_straddle : EvMatch X (.mem false [.read 0x2fff 2 (some [0, 0])]) [.forbidden] :=
   .mem (.forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩)
 
+/-- ... after an ordinary access skipped before it (a `movsb` from
+ordinary memory into the object, with no source event) ... -/
+theorem accsMatch_forbidden_skip :
+    AccsMatch X false [.read 0x1000 1 (some [0]), .write 0x3000 1 (some [0])] [.forbidden] := by
+  refine .skip ?_ (.forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩)
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr, Access.width] at h1 h2
+
+/-- ... with the tag set, whatever accesses touching the range follow
+the cut ... -/
+theorem accsMatch_forbidden_xchg :
+    AccsMatch X true [.read 0x3000 4 none, .write 0x3000 4 (some [1, 0, 0, 0])] [.forbidden] :=
+  .forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- An access to the second of two volatile ranges ends its block too,
+and cannot be skipped. -/
+def X2 : Ctx := { X with volRanges := [(0x3000, 0x3004), (0x4000, 0x4004)] }
+
+theorem accsMatch_forbidden_second : AccsMatch X2 false [.read 0x4001 1 none] [.forbidden] :=
+  .forbidden ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _), by decide, by decide, by decide, by decide⟩
+
+theorem not_accsMatch_second_skip : ¬ AccsMatch X2 false [.read 0x4001 1 (some [0])] [] := by
+  intro h
+  cases h with
+  | skip ht _ =>
+    exact ht ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _), by decide, by decide, by decide, by decide⟩
+
 /-- ... after the matched accesses before it ... -/
 theorem accsMatch_forbidden_after :
     AccsMatch X false [.write 0x3000 4 (some [1, 0, 0, 0]), .read 0x3000 4 none] [.vol true 0x3000 (.mk 32 1), .forbidden] :=
@@ -1551,15 +1582,24 @@ theorem accsMatch_xchg_old :
     AccsMatch X true [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] :=
   .xchg rfl .nil rfl (by decide) (by decide)
 
-/-- An `xchg` that touches no volatile range performs no event: both
-accesses are skipped, tag or not ... -/
+/-- An `xchg` that touches no volatile range may perform no event: both
+accesses may be skipped, tag or not, so it can match `[]` (it can also
+match a volatile write there, of an automatic object) ... -/
 theorem accsMatch_xchg_skip :
     AccsMatch X true [.read 0x4000 4 none, .write 0x4000 4 (some [1, 0, 0, 0])] [] := by
   refine .skip ?_ (.skip ?_ .nil) <;>
   · rintro ⟨r, hr, -, -, h1, h2⟩
     simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
 
-/-- ... but not when the write's bytes are not determined ... -/
+/-- A tagged access list matches the ordinary volatile events too: the
+tag permits the joint match, it does not replace the ordinary one ... -/
+theorem accsMatch_xchg_vol :
+    AccsMatch X true [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])]
+      [.vol false 0x3000 (.mk 32 7), .vol true 0x3000 (.mk 32 1)] :=
+  .vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide)
+
+/-- ... but an `xchg` does not match one volatile write when the write's
+bytes are not determined ... -/
 theorem not_accsMatch_xchg_none :
     ¬ AccsMatch X true [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 none] [.vol true 0x3000 (.mk 32 1)] := by
   intro h

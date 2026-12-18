@@ -45,7 +45,7 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
   order (an `xchg`'s read and write of one span together performing one
   volatile write), and none is missing; an unmatched access to one ends
   the matched part (`forbidden`). The ranges are addresses: until #29
-  pins every block to its link address, the source may place an
+  pins each symbol's block to its link address, the source may place an
   unshared static volatile object at another's address, so the guarantee
   is per address, not per object (docs/design/ABI-MATCH.md §7). For an
   automatic volatile object, and a
