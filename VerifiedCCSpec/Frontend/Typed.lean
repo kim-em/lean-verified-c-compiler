@@ -491,10 +491,13 @@ def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
 
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
-value of its type; a zero initialisation zeroes an object of the slice
-(a scalar, a structure or union, or an array of either) with no volatile
-part (`C.hasVolatile`: the slice has no volatile objects, and zeroing one
-is a volatile write, `C.Step.initZeroVol`). -/
+value of its type; a zero initialisation's subobject satisfies
+`!C.hasVolatile` (see there; for the rule see `C.Step.initZero`; for the
+intake's refusals see `Slice.checkObjTy`
+for a volatile-qualified object and `Slice.checkCompObj` for an
+aggregate with a volatile member); a string step's array is
+`fits` and admitted by `Slice.strArrOk` (see there; for the semantic
+rule see `C.Step.initString`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → Bool
   | .store path e, false => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&
@@ -508,7 +511,10 @@ def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) �
   | .zero path, _ => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
     | none => false
-  | .string _ _ _, _ => false
+  -- An array initialised from a string literal (`C.Step.initString`).
+  | .string path units count, _ => match C.subobject X.T X.P.composites ty path.toList with
+    | some (off, sty) => fits X ty off sty && Slice.strArrOk X.P.composites ty path sty units count
+    | none => false
 
 mutual
 /-- The ranges of the `case` labels of a statement, outside nested

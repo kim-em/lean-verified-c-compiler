@@ -196,9 +196,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- step, whose place in the list is unknown (Codex round 3): refused.
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int f(void) { struct S s = {.b = (s.a.x = 9, 2), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]
--- (String initialisers are outside the slice too, `slice.init`.)
-#guard (ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }").map
-  (·.contains "slice.init-order") == some true
+-- (The string step itself is in the slice; only the order is refused.)
+#guard ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }" ==
+  some ["slice.init-order"]
 -- The object's address passed to a call, which may write through it.
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int set(int *p); int f(void) { struct S s = {.b = set(&s.a.x), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]
@@ -226,6 +226,15 @@ private def intake? (src : String) : Option (List String × List String) :=
   if ds'.any (·.severity == .error) then none else
   let (q, rs) := intake sys.contains p
   some (rs.toList.map (·.id), q.functions.toList.map (·.symbol))
+
+-- Brace elision through a nested structure: the frontend records an
+-- unreferenced literal while probing the enclosing structure, which
+-- `prune` removes (docs/design/SLICES.md), automatic and static: the
+-- raw unit is refused (`slice.string`), the pruned one accepted.
+#guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
+#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some true
+#guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
+#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
 
 /-- A header with a helper outside the slice (a `double` parameter), one
 calling it, and a static object outside the slice. -/
@@ -567,6 +576,153 @@ theorem string_unit_rejected :
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
+
+/-! Arrays initialised from string literals (the strings slice, C17
+6.7.9p14, p15) are in: a string step of an automatic array
+(`InitStep.string`, checked by `compInitStep` and `strArrOk`) and the
+typed string initialiser of a static one (`StaticInit.string`, the code
+units retained for the destination, see `LeanCFrontend.Elab.toStatic`;
+the startup bytes are `GlobalInit.flat`). Such
+an initialiser carries the code units and references no literal object;
+an unreferenced `Program.strings` entry the elaboration may still record
+(brace elision into a nested member) is removed by `prune`; for the
+unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` see
+`Slice.compInitStep` and `Slice.strArrOk` (the rule is
+`C.Step.initString`); for a static array's `StaticInit.string` see
+`Slice.checkStaticInit` and `Slice.checkGlobal`. -/
+
+#guard ids? "int f(void) { char b[] = \"ok\"; return b[0]; }" == some []
+#guard ids? "int f(void) { char b[8] = \"hi\"; unsigned char c[3] = \"abc\"; return b[7] + c[2]; }" == some []
+#guard ids? "struct S { int n; char s[4]; }; int f(void) { struct S x = { 1, \"ab\" }; return x.s[1]; }" == some []
+#guard ids? "int f(void) { int w[3] = L\"ab\"; unsigned short u[] = u\"a\"; return w[0] + u[0]; }" == some []
+#guard ids? "char g[] = \"hey\"; static char h[9] = \"x\"; int f(void) { return g[1] + h[8]; }" == some []
+-- const arrays from literals (the qualifiers slice), automatic and static.
+#guard ids? "const char g[] = \"ok\"; int f(void) { const unsigned char s[4] = \"ab\"; return s[0] + g[1]; }" == some []
+-- A member of a volatile object (C17 6.5.2.3p3, 6.7.3p9: the member's
+-- `char` elements are volatile; `C.volAbove` detects the enclosing
+-- qualification): refused by the string step, the same member
+-- of a non-volatile object accepted.
+#guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
+  (·.contains "slice.init") == some true
+#guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
+-- The wide case (C17 6.7.9p15): the same refusal.
+#guard (ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
+-- The string step's refusal is reported at the declaration (its `loc`),
+-- not at the statement before it.
+#guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
+  (fun p => ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))) == some [some 4]
+-- So is a zero step's (the implicit zero of the rows `m`, C17 6.7.9p21).
+#guard (elab? "struct S { char m[2][4]; int n; };\nint f(void) {\n  int k = 0;\n  k++;\n  struct S s = { .n = 1 };\n  return k;\n}").map
+  (fun p => let l := ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))
+    !l.isEmpty && l.all (· == some 5)) == some true
+-- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): no
+-- array of enumerations is in the slice (`slice.type`), at file scope or
+-- automatic, where the string step is refused too.
+#guard (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";").map (·.contains "slice.type") == some true
+#guard (ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
+-- For its `slice.init` message see `Slice.strWhy` and `QualType.show`.
+#guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
+  ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a destination of type '" &&
+    (m.message.splitOn "enum").length > 1 &&
+    m.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
+-- A static volatile array, or a volatile structure with a string member,
+-- at file scope or `static`: flattened startup data, no string step, so
+-- `slice.type` and no `slice.init` (the driver's `bounds.volatile` is a
+-- separate check, `Compile.sourceCheck`).
+#guard (ids? "int f(void) { static volatile char a[3] = \"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
+#guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
+  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
+-- A retained pointer initialiser from a literal stays outside.
+#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
+
+private def chQ : QualType := .mk (.int .char) {} none
+private def arrOf (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
+private def sVar (ty : QualType) : LocalVar := { name := "s", source := "s", type := ty, align := 1, loc := at_ "t.c" }
+/-- `int f(void) { T s = ...; return 0; }`, the initialiser's steps `steps`. -/
+private def withS (ty : QualType) (steps : Array InitStep) : Program :=
+  unit #[mkFn "f" "t.c" .external [] #[sVar ty] (.block #["s"] #[.init "s" steps, .ret (some i0)])]
+
+/-- The elaborated forms of `char s[] = "ok"` (its bound completed to 3),
+`char s[8] = "hi"` (zero-filled) and `char s[3] = "abc"` (the null
+dropped) are accepted; the source fixture checks the inferred bound. -/
+theorem string_init_accepted :
+    (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[111, 107, 0] 3])),
+      idsOf (check (withS (arrOf chQ 8) #[.string #[] #[104, 105, 0] 3])),
+      idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 98, 99, 0] 3]))) = ([], [], []) := by
+  decide +kernel
+
+/-- String steps with counts `Slice.strArrOk` refuses (see there and
+`C.Step.initString`) are refused. -/
+theorem string_init_counts :
+    (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 1])),
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 99, 0] 2])),
+      idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 3])),
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 0] 3]))) =
+      (["slice.init"], ["slice.init"], ["slice.init"], ["slice.init"]) := by
+  decide +kernel
+
+/-- `strArrOk` refuses an array with a volatile element type, and one
+inside a volatile array (`C.volAbove`). The second is a synthetic AST
+that isolates `volAbove`: the qualifier on the outer array node, the row
+passed unqualified. The frontend elaborates C17's `volatile char
+a[2][3]` with the qualifier on the elements (C17 6.7.3p9); the source
+case is the volatile structure guard above. -/
+theorem string_arr_volatile :
+    (strArrOk #[] (arrOf (.mk (.int .char) { volatile := true } none) 3) #[]
+        (arrOf (.mk (.int .char) { volatile := true } none) 3) #[97, 0] 2,
+      strArrOk #[] (arrOf (arrOf chQ 3) 2 { volatile := true }) #[.element 0] (arrOf chQ 3) #[97, 0] 2,
+      strArrOk #[] (arrOf (arrOf chQ 3) 2) #[.element 0] (arrOf chQ 3) #[97, 0] 2) = (false, false, true) := by
+  decide +kernel
+
+/-- `strArrOk` refuses elements of a kind outside the slice (`__int128`). -/
+theorem string_arr_kind :
+    (strArrOk #[] (arrOf (.mk (.int .int128) {} none) 2) #[] (arrOf (.mk (.int .int128) {} none) 2) #[97, 0] 2,
+      strArrOk #[] (arrOf (.mk (.int .int) {} none) 2) #[] (arrOf (.mk (.int .int) {} none) 2) #[97, 0] 2) =
+      (false, true) := by
+  decide +kernel
+
+/-- A string step whose path names no subobject (a member of `char[3]`),
+or a member that does not fit in its object (an `initFits` test on a
+synthetic layout: a structure of 2 bytes with a `char[3]` member, which
+no C layout gives, C17 6.7.2.1p15, 6.5.3.4p4), is refused,
+each with its own reason, though its units and count are valid. -/
+private def shortS : Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "a", type := arrOf chQ 3, offset := 0, align := 1 }],
+    size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+
+#guard ((check (withS (arrOf chQ 3) #[.string #[.member 0 0] #[97, 0] 2])).toList.filter (·.id == "slice.init")).map (·.message) =
+  ["an initialiser of this subobject is outside the slice"]
+#guard ((check { withS (.mk (.composite 0) {} none) #[.string #[.member 0 0] #[97, 0] 2] with
+    composites := #[shortS] }).toList.filter (·.id == "slice.init")).map (·.message) =
+  ["a string initialiser of a destination of type 'array of char' that does not fit in its object is outside the slice"]
+
+/-- A string step into a row of an array of arrays is refused by
+`compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
+the same step into a one-dimensional array is accepted. -/
+theorem string_init_rows :
+    (idsOf (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+      (["slice.init"], []) := by
+  decide +kernel
+
+-- A path through the rows that names no subobject (row 2 of a
+-- `char[2][3]`) gets the missing-subobject reason, and a valid row the
+-- row reason.
+#guard ((compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+    (·.message)) =
+  (["an initialiser of this subobject is outside the slice"],
+   ["a string initialiser into or through an array of arrays is outside the slice"])
+
+/-- A static array's typed string initialiser node (`StaticInit.string`)
+is accepted. -/
+theorem static_string_init_accepted :
+    idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
+  decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a

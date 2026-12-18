@@ -105,8 +105,9 @@ system headers (`Slice.intake`, `Slice.prune`), which the frontend's
 change the host compiler's own predefined macros (`-O…`, ...) do not
 reach the frontend, whose predefined macros are its own
 (`docs/PREPROCESSING.md` of `lean-c-frontend`), except the code model's:
-`-fpie`, `-fPIE` and `-fno-pie` select `__pie__`, `__PIE__`, `__pic__`
-and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
+the code-model flags select `__pie__`, `__PIE__`, `__pic__` and
+`__PIC__` (`pieMacros`: all four under PIE, `__pic__` and `__PIC__`
+alone under `-fpic` or `-fPIC`), which the frontend leaves undefined.
 -/
 
 namespace Driver
@@ -268,14 +269,19 @@ def undefName (v : String) : String :=
 
 /-- The code model's macros, as GCC predefines them (lean-c-frontend
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
-`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
-`-fno-pie` (0). Without any of these the level is the host gcc's
-compile default (`Options.hostPieLevel`), so
-the host preprocessing pass, which gets the user's flags and gcc's own
-default, agrees. -/
-def pieMacros (level : Nat) : Array LeanCFrontend.MacroOption :=
-  if level == 0 then #[] else
+`__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); for `-fpic` (PIC
+level `pic` 1) or `-fPIC` (2) without PIE, `__pic__` and `__PIC__` only,
+each `pic`; none when the last of the eight code-model flags is one of
+the four cancellations (`-fno-pie`, `-fno-PIE`, `-fno-pic`,
+`-fno-PIC`: level 0). With no code-model flag the level is
+the host gcc's compile default (`Options.hostPieLevel`), so the host
+preprocessing pass, which gets the user's flags and gcc's own default,
+agrees. -/
+def pieMacros (level pic : Nat) : Array LeanCFrontend.MacroOption :=
+  if level != 0 then
     #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
+  else if pic != 0 then #["__pic__", "__PIC__"].map fun m => .define s!"{m}={pic}"
+  else #[]
 
 /-- The edition of C (`VerifiedCC.C.Std`) the options `o` compile C input
 under (`editionOf` of `-std=`), or the refusal of the dialect when it is
@@ -369,7 +375,7 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (undefName (dropS a 2))) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let macros := frontendMacros ++ pieMacros o.pieLevel
+  let macros := frontendMacros ++ pieMacros o.pieLevel o.picLevel
   let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
