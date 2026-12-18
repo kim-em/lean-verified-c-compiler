@@ -63,7 +63,7 @@ jobs:
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
+            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd jq \
             autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
           # GCC 11 under the plain names every test and lean-cc itself use
           # (/usr/local/bin comes first on PATH); the image has no other gcc.
