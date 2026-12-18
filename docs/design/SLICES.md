@@ -660,10 +660,12 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
   7.24.1p3) hides its conversion, as both checks follow a pointer value
   only as far as a load or a call result, and still apply to what they
-  see; it is docs/C-SEMANTICS.md's *Not yet
-  kept out* case, whose remaining gap is a later relational comparison
-  of distinct unresolved ambiguous pointers that share a candidate under
-  which it is defined (#440); a full expression with the copy and a `++`,
+  see; it is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* case,
+  whose former gap, a later relational comparison of distinct unresolved
+  ambiguous pointers that share a candidate (the condition taken after
+  `Mem.norm` at the comparison; docs/C-SEMANTICS.md restriction 3 gives
+  the supported shapes), is now defined as TS 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
+  `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
