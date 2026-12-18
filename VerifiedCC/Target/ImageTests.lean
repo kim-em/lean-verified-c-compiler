@@ -882,9 +882,9 @@ reader gives a dynamically linked file's symbols (a local `y` of a name
 no other symbol has is kept as a localised definition,
 `Elf.File.rawSymbols`). -/
 def yRaw : RawImage :=
-  { alignRaw with symbols := [{ name := "main", value := 0x401000, size := 8, func := true },
-      { name := envRetL, value := 0x401010, size := 0, func := true },
-      { name := "y", value := 0x403000, size := 4, func := false }] }
+  { alignRaw with symbols := [{ name := "main", value := 0x401000, size := 8, func := true, obj := false },
+      { name := envRetL, value := 0x401010, size := 0, func := true, obj := false },
+      { name := "y", value := 0x403000, size := 4, func := false, obj := true }] }
 
 /-- Whether `model` links `roMain` against `yFile bind`. -/
 def yLinks (bind : Nat) : Bool :=
