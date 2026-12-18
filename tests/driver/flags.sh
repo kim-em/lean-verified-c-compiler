@@ -164,7 +164,7 @@ for f in -fpie -fPIE -fno-pie -fno-PIE -fno-pic -ffunction-sections -fdata-secti
          -ffreestanding -fno-plt -fno-semantic-interposition -fasynchronous-unwind-tables \
          -fno-asynchronous-unwind-tables -fexceptions -fno-ident -ffile-prefix-map=/a=/b \
          -fdebug-prefix-map=/a=/b -fmacro-prefix-map=/a=/b -fno-stack-protector \
-         -fcf-protection=none -fno-stack-clash-protection -fsigned-char -ffp-contract=off \
+         -fcf-protection=none -fno-stack-clash-protection -fstack-clash-protection -fsigned-char -ffp-contract=off \
          -fexcess-precision=standard -fno-fast-math -fmath-errno -fstrict-overflow -fwrapv-pointer; do
   case $f in -fwrapv-pointer) continue ;; esac
   macros_as_gcc "$f"
@@ -173,7 +173,7 @@ same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
          -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
          -fms-extensions -fopenmp -fpic -fPIC -fstack-protector -fstack-protector-strong \
-         -fstack-protector-all -fstack-clash-protection -fcf-protection -fcf-protection=full \
+         -fstack-protector-all -fstack-check -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
          -finstrument-functions -ftls-model=initial-exec -fexec-charset=latin1 -frounding-math \
          -fsignaling-nans -fmerge-all-constants; do
@@ -197,7 +197,7 @@ echo "# code-generation settings reach the backend"
 # carry out is refused before anything runs, never accepted unseen
 # (docs/DRIVER.md, Code-generation settings). C inputs go through the
 # verified backend (compileUnit).
-for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-sections -g -g3 \
+for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
          -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fno-omit-frame-pointer \
          "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -209,11 +209,24 @@ for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-s
   else pass "$f refused by the verified backend, which does not carry it out"; fi
 done
 for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables \
-         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt; do
+         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt \
+         -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   (cd "$work" && "$cc" "$f" -c a.c -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
     && pass "$f honoured by the verified backend" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
+
+# Honoured as no-ops, so the assembly is the same as without them:
+# -ffunction-sections and -fdata-sections (layout requests; one section of
+# each kind per unit, docs/DRIVER.md), -fstack-clash-protection (the dated
+# exception of decision 62:b: no further stack probes before milestone 11;
+# the probes every frame already has are kept), and -O3, which means -O2.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -O2 -S a.c -o base.s && "$cc" -O2 -ffunction-sections -fdata-sections -S a.c -o sec.s \
+      && "$cc" -O2 -fstack-clash-protection -S a.c -o scp.s && "$cc" -O3 -S a.c -o o3.s) 2>"$out/cg.err" \
+   && cmp -s "$work/base.s" "$work/sec.s" && cmp -s "$work/base.s" "$work/scp.s" && cmp -s "$work/base.s" "$work/o3.s"; then
+  pass "-ffunction-sections, -fdata-sections and -fstack-clash-protection leave the assembly as it is, and -O3 gives -O2's"
+else fail "the no-op settings or -O3 change the assembly: $(head -1 "$out/cg.err")"; fi
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \

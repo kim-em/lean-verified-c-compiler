@@ -1136,16 +1136,18 @@ information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note with its source path, `UnitRecord.noteAsm`, which no
 code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, per-function or
-per-object sections, keeping the frame pointer, either kind of unwind
-tables, `-fexceptions` and `-fno-plt`. -/
+information, a visibility other than `default`, keeping the frame
+pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
+Per-function and per-object sections (`-ffunction-sections`,
+`-fdata-sections`) are layout requests, honoured as no-ops: one section
+of each kind per unit, which is what the flags allow when nothing is
+split (`Codegen.functionSections`). `-fstack-clash-protection` is
+accepted under its dated exception (`Codegen.stackClashProtection`). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
     | .default => #[] | .hidden => #["-fvisibility=hidden"]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
-  (if c.functionSections then #["-ffunction-sections"] else #[]) ++
-  (if c.dataSections then #["-fdata-sections"] else #[]) ++
   (if c.omitFramePointer == some false then #["-fno-omit-frame-pointer"] else #[]) ++
   (if c.unwindTables == some true then #["-funwind-tables"] else #[]) ++
   (if c.asyncUnwindTables == some true then #["-fasynchronous-unwind-tables"] else #[]) ++

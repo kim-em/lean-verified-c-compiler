@@ -2460,7 +2460,7 @@ try:
           and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
                            "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
           == "pic"
-          and gen.classify("driver.option", "'-ffunction-sections' is not supported: the verified backend that "
+          and gen.classify("driver.option", "'-fno-plt' is not supported: the verified backend that "
                            "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
           == "codegen-settings"
           and gen.classify("driver.option", "'-mfoo' is not supported: it changes the ABI", ru46_) == "unsupported")

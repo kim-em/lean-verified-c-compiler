@@ -2085,6 +2085,16 @@ and its call reaches the compiled `main` of the checked model, so a
   stack for its frame, its probe faults, the behaviour is
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
+- **`-fstack-clash-protection`, a temporary exception (decision 62:b,
+  2026-12-17; PLAN.md, *Hardening options*).** Until milestone 11 the
+  driver accepts the flag, which `leanc` always passes, and emits no
+  further stack probes for it (`Driver.Codegen.stackClashProtection`,
+  docs/DRIVER.md). Nothing above depends on the flag: the probes every
+  frame already has are kept (each growth step is at most `guardSize`,
+  `Backend/X64/Frame.lean`), so exhaustion stays a witnessed fault. What
+  is not yet given is the flag's own guarantee, that the probes never
+  skip the guard page whatever the frame; the exception ends when
+  milestone 11 gives it.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,

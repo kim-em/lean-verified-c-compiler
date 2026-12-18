@@ -279,8 +279,32 @@ private def refusal (args : List String) : Option String :=
   (ok args).bind fun o => o.inputs.findSome? (verifiedRefusal o.codegen)
 #guard refusal ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"] == none
 #guard (refusal ["f.c", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend") == some true
-#guard (refusal ["f.c", "-ffunction-sections"]).map (·.startsWith "lean-cc: '-ffunction-sections' is not supported") == some true
-#guard (refusal ["f.c", "-fdata-sections"]).isSome
+-- Per-function and per-object sections are layout requests, honoured as
+-- no-ops (one section of each kind per unit; the split is #244's).
+#guard refusal ["f.c", "-ffunction-sections"] == none
+#guard refusal ["f.c", "-fdata-sections"] == none
+#guard refusal ["f.c", "-ffunction-sections", "-fdata-sections", "-fno-function-sections"] == none
+-- -fstack-clash-protection: accepted under the dated exception of
+-- decision 62:b (no further stack probes until milestone 11), recorded.
+#guard refusal ["f.c", "-fstack-clash-protection"] == none
+#guard (cg ["-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
+#guard (cg ["-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map (·.stackClashProtection) == some false
+#guard (cg ["x.c"]).map (·.stackClashProtection) == some false
+-- The other hardening options stay refused until milestone 11.
+#guard (msg ["-fstack-protector-strong", "x.c"]).startsWith "lean-cc: '-fstack-protector-strong' is not supported: the hardening options arrive in milestone 11"
+#guard (msg ["-fstack-check", "x.c"]).startsWith "lean-cc: '-fstack-check' is not supported: the hardening options arrive in milestone 11"
+-- The flags `leanc --print-cflags` gives at v4.37.0, with Lake's
+-- `-O3 -DNDEBUG`: all accepted by the verified backend except `-fPIC`
+-- (PIC PR 6) and `-fvisibility=hidden` (#245).
+private def leancFlags : List String :=
+  ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
+   "-ffunction-sections", "-fPIC", "-fvisibility=hidden", "-O3", "-DNDEBUG"]
+#guard (msg (leancFlags ++ ["f.c"])).startsWith "lean-cc: '-fPIC' is not supported"
+#guard (refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported") == some true
+#guard refusal ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["-fPIE", "f.c"]) == none
+-- `-O3` means `-O2`: it is recorded as given, and no optional
+-- optimisation is specific to it.
+#guard (cg ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["x.c"])).map (·.optLevel) == some .O3
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
 #guard (refusal ["f.c", "-fasynchronous-unwind-tables"]).isSome

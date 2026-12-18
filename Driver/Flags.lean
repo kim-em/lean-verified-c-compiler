@@ -31,8 +31,9 @@ message:
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
 * it asks for a guarantee that a later milestone provides (`-fPIC`:
-  milestone 6; the hardening options: milestone 11; `-ftls-model=`:
-  milestone 9);
+  milestone 6; the hardening options: milestone 11, except
+  `-fstack-clash-protection`, accepted before then under the dated
+  exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
   (`-fsanitize=`, `-fprofile-arcs`, `-pg`, …);
 * it is unknown. Unknown flags are rejected because they may change
@@ -68,8 +69,20 @@ structure Codegen where
   code is the same at every level for one elaborated unit. -/
   pie : Option Nat := none
   visibility : Visibility := .default
+  /-- `-ffunction-sections` and `-fdata-sections`: layout requests, which
+  do not change what a program means (they let the linker drop unused
+  sections). The verified backend honours them as no-ops: it emits one
+  section of each kind per unit, as without the flags (docs/DRIVER.md,
+  *Code-generation settings*; the per-symbol split is #244's). -/
   functionSections : Bool := false
   dataSections : Bool := false
+  /-- `-f[no-]stack-clash-protection`. Accepted before milestone 11 under
+  a dated exception (decision 62:b, PLAN.md *Hardening options*;
+  docs/TRUST.md, *The finite stack*): no further stack probes are emitted
+  for it. The probes the compiler already emits are kept: every frame
+  grows in probed steps no larger than the guard page. The exception
+  ends when milestone 11 gives the flag its guarantee. -/
+  stackClashProtection : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none
   /-- `-f[no-]unwind-tables`: (synchronous) unwind tables. Kept apart from
@@ -250,12 +263,16 @@ def classifyF (a body : String) : Verdict :=
   | "excess-precision=standard" | "excess-precision=fast" | "no-allow-store-data-races"
   | "delete-null-pointer-checks" | "aggressive-loop-optimizations" | "no-gnu89-inline"
   | "no-merge-all-constants" | "no-stack-protector" | "cf-protection=none"
-  | "no-stack-clash-protection" | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
+  | "no-stack-check" | "no-split-stack" | "no-sanitize=all"
   | "no-profile-arcs" | "no-test-coverage" | "no-instrument-functions" | "no-openmp"
   | "extended-identifiers" | "dollars-in-identifiers" | "input-charset=UTF-8"
   | "input-charset=utf-8" | "exec-charset=UTF-8" | "exec-charset=utf-8" | "no-lto"
   | "no-ms-extensions" | "no-plan9-extensions" | "no-short-enums" | "no-short-wchar"
   | "no-pack-struct" | "no-leading-underscore" | "no-fast-math-only" => acc id
+  -- `leanc` always passes it, so `lean-cc` accepts it before milestone 11
+  -- under the dated exception of decision 62:b (`Codegen.stackClashProtection`).
+  | "stack-clash-protection" => acc fun c => { c with stackClashProtection := true }
+  | "no-stack-clash-protection" => acc fun c => { c with stackClashProtection := false }
   | "visibility=default" => acc fun c => { c with visibility := .default }
   | "visibility=hidden" => acc fun c => { c with visibility := .hidden }
   | "visibility=internal" => acc fun c => { c with visibility := .internal }
@@ -280,7 +297,7 @@ def classifyF (a body : String) : Verdict :=
   | "short-enums" | "short-wchar" | "pcc-struct-return" | "reg-struct-return"
   | "leading-underscore" | "strict-volatile-bitfields" | "no-strict-volatile-bitfields" => rej whyAbi
   | "stack-protector" | "stack-protector-strong" | "stack-protector-all"
-  | "stack-protector-explicit" | "stack-clash-protection" | "stack-check" | "cf-protection"
+  | "stack-protector-explicit" | "stack-check" | "cf-protection"
   | "cf-protection=full" | "cf-protection=branch" | "cf-protection=return"
   | "split-stack" => rej whyHardening
   | "profile-arcs" | "test-coverage" | "instrument-functions" | "branch-probabilities"
