@@ -1877,7 +1877,7 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
-### Shared objects (milestone 6, PIC PR 4a)
+### Shared objects (milestone 6, PIC PRs 4a and 4b)
 
 The reader and the check of a shared object (`gcc -shared
 -Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
@@ -1946,19 +1946,56 @@ facts it trusts, are recorded here for that statement.
     alias included.
   Other defined names, outside our pieces (the CRT's and those GNU ld
   adds), carry no promise: they are the environment's.
+- **Relocations, protection and initialisers** (PIC PR 4b):
+  - **The relocations** (`Elf.File.dynRelocErrors`): no
+    `R_X86_64_COPY`, and an `R_X86_64_JUMP_SLOT` only for a name the
+    library does not define (D1), whatever PLT entry uses it;
+    `R_X86_64_GLOB_DAT` fields, like every symbolic one, meet none of
+    our pieces (`ImageCheck.dynamicProblems`).
+  - **Protected slots and lookup metadata**
+    (`ImageCheck.sharedLoadProblems`): every `R_X86_64_JUMP_SLOT`
+    field lies wholly on the pages the one `PT_GNU_RELRO` range
+    protects, so the slot keeps its eager binding after relocation
+    (every slot, not only those of modelled calls: a restriction of the
+    checker's profile, which `-z relro -z now` meets and `-z norelro`
+    does not, docs/COMPLETENESS.md); `.dynsym`, its string table, the
+    hash tables and the version tables meet no writable loadable
+    segment, or lie on the protected pages.
+  - **Initialisers and finalisers** (`ImageCheck.initFiniProblems`):
+    the targets of `DT_INIT`, `DT_FINI` and each entry of
+    `DT_INIT_ARRAY` and `DT_FINI_ARRAY` (an entry's target the addend of
+    the one `R_X86_64_RELATIVE` at it) are in executable sections
+    outside our pieces: `ld.so` runs them outside any call in, so none
+    is our code. Each of those tags and the two size tags occurs at most
+    once (`Elf.File.initFiniTags`; glibc reads the last), a table comes
+    with its size, a multiple of 8, inside one allocated section with
+    file contents and meeting none of our pieces. Not checked here: that they are GCC's CRT code, the
+    authenticated objects the driver links. That is PR 6's, with the link
+    map (`link.shared.foreign`); until then the standalone check trusts
+    the foreign code those tags name as the environment's.
 - **Trusted, beyond the PIE case:**
+  - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
+    (`mprotect(PROT_READ)`, `_dl_protect_relro`) after relocating it and
+    before running its initialisers, as for an executable, so the slots
+    and metadata `sharedLoadProblems` places there are read-only from
+    then on (and the ongoing premise below keeps them so).
   - **`ld.so` maps a shared object** at one bias of its choosing, a
     multiple of the page, every `PT_LOAD` at `p_vaddr` plus the bias
     (the relative layout kept), below `2 ^ 47`; upstream glibc 2.34
-    guarantees no larger alignment for a shared object, so the check
-    does not rely on `p_align` beyond the page. It writes each
-    `R_X86_64_RELATIVE` field as for a PIE, the bias plus its addend.
-    The reader's other PIE rule, an `R_X86_64_64` naming the file's own
-    object taken for a bias relocation (`Elf.File.selfObjects`), is
-    reused for a shared object provisionally: a default-visible object
-    a shared object defines can be preempted by the executable's, so
-    that rule is not a fact about a library, and PR 4b's relocation
-    rules replace it.
+    guarantees no larger alignment for a shared object
+    (`_dl_map_segments` maps the whole span with one `mmap`, which the
+    kernel places at a page boundary), so the check does not rely on
+    `p_align` beyond the page. `Elf.File.BiasOk` states this fact: a
+    bias is a multiple of `Elf.File.biasAlign`, the page for a shared
+    object (docs/design/CODE-MODELS.md, section 10), and
+    `PieTransfer.checkFile_nil_at` carries a passing check to every
+    such bias (the entry point's facts only for an executable). It
+    writes each `R_X86_64_RELATIVE` field as for a PIE, the bias plus
+    its addend. An `R_X86_64_64` naming the file's own object is not a
+    bias relocation in a shared object (`Elf.File.selfObjects` has
+    none there): a default-visible object a library defines can be
+    preempted by the executable's, so the loader may resolve it
+    elsewhere, and our address words must be `R_X86_64_RELATIVE` alone.
   - **GNU ld 2.41 localises a hidden definition**: an external
     definition made hidden by its visibility or a version script is an
     `STB_LOCAL` symbol of `.symtab` at its address and is left out of
@@ -2004,15 +2041,14 @@ facts it trusts, are recorded here for that statement.
     (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
     run.
-- **Not yet checked** (PR 4b): the relocation rules of a shared object
-  (`R_X86_64_JUMP_SLOT` only for names it does not define,
-  `R_X86_64_GLOB_DAT` only outside our pieces), the `JUMP_SLOT` slots a
-  modelled call uses and the lookup metadata on protected pages, the
-  targets of the initialiser and finaliser tables, and a loaded run; the
-  library's bias transfer (a `PieTransfer.checkFile_nil_at` that reads
-  no entry point; today's needs `isShared = false`). The refusal of a
-  foreign object other than GCC's authenticated CRT objects
-  (`link.shared.foreign`) is the driver's, with the link map (PR 6).
+- **Not yet checked**: the refusal of a foreign object other than
+  GCC's authenticated CRT objects (`link.shared.foreign`), which also
+  authenticates the initialiser and finaliser targets, is the
+  driver's, with the link map (PR 6). `tests/link-image.sh` loads
+  checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
+  from a separate dependency, an unresolved import failing at load
+  time, our relocated `R_X86_64_RELATIVE` word), which tests these
+  facts on this host and proves nothing.
 
 ### Foreign thread-local storage (issue #290, item 2)
 

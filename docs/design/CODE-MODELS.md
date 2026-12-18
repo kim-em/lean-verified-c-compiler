@@ -1716,9 +1716,10 @@ Each PR is reported before it starts.
    `_dl_relocate_object` from honouring `DT_BIND_NOW` under
    `RTLD_LAZY`. Checking the library alone cannot rule out the host's
    tags. A first PLT
-   call therefore never enters the resolver. Each `JUMP_SLOT` slot that
-   a modelled call uses must also lie wholly on protected pages, within
-   the single `PT_GNU_RELRO` range. `-z now` fixes when glibc fills a
+   call therefore never enters the resolver. Each `JUMP_SLOT` slot (every
+   one, not only those a modelled call uses: the coordinator's ruling)
+   must also lie wholly on protected pages, within the single
+   `PT_GNU_RELRO` range. `-z now` fixes when glibc fills a
    slot, not whether it stays read-only, and a foreign constructor
    could otherwise change its destination after binding. A refusal
    fixture uses a layout that leaves a slot writable. The same holds
@@ -1817,12 +1818,25 @@ Each PR is reported before it starts.
    records the premises of 4a's checks that PR 5's statement takes (the
    relocation premises, the conditions before the modelled start and
    those on import destinations at each use stay with their scheduled
-   work above). PR 4b: the relocation
-   rules, the slots and lookup metadata on protected pages, the
-   initialiser and finaliser targets, the library's bias transfer
-   without an entry point, and the loaded-run fixtures. The refusal of
-   other foreign objects (`link.shared.foreign`) needs the link map and
-   goes with the driver (PR 6).
+   work above). PR 4b, implemented: the relocation rules
+   (`Elf.File.dynRelocErrors`: no `R_X86_64_COPY`, `R_X86_64_JUMP_SLOT`
+   only for undefined names; `Elf.File.selfObjects` has no object of a
+   shared object, so an `R_X86_64_64` naming the library's own object is
+   not a bias relocation), every `JUMP_SLOT` slot and the lookup
+   metadata on protected pages (`ImageCheck.sharedLoadProblems`; every
+   slot, the coordinator's ruling, so `-z norelro` is a recorded
+   refusal, docs/COMPLETENESS.md), the initialiser and finaliser
+   targets in foreign code outside our pieces
+   (`ImageCheck.initFiniProblems`, each tag at most once), the bias
+   transfer of a library (`Elf.File.BiasOk` a multiple of `biasAlign`,
+   the page for a shared object, and `PieTransfer.checkFile_nil_at` for
+   every `isPie` file, the entry point's facts an executable's), and the
+   loaded-run fixtures of `tests/link-image.sh` (an import from a
+   separate dependency under `RTLD_LAZY`, an unresolved import failing
+   at `dlopen`, and our relocated `R_X86_64_RELATIVE` word). The refusal
+   of other foreign objects (`link.shared.foreign`), which also
+   authenticates the initialiser and finaliser targets as GCC's CRT
+   code, needs the link map and goes with the driver (PR 6).
 5. The library statement (D4), through Kim's review.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`

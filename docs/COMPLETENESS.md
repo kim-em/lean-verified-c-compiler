@@ -83,6 +83,11 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   configuration (`Main.LinkedFrom`);
 * final placement (relocation ranges, the linked image's bytes):
   `LinkCheck.check`, which `lean-cc` runs on the linked image (lane F);
+  its profile refuses some layouts GNU ld can produce, among them a
+  shared object with an `R_X86_64_JUMP_SLOT` slot off the pages its
+  `PT_GNU_RELRO` range protects (`-z norelro`;
+  `ImageCheck.sharedLoadProblems`, whose diagnostic asks for
+  `-z relro -z now`; docs/design/CODE-MODELS.md, section 10);
 * host resource limits.
 
 ## Current behaviour

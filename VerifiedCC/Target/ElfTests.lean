@@ -1521,13 +1521,15 @@ theorem pie_reader : True := by
 /-! ### Shared objects (milestone 6, PIC PR 4a)
 
 docs/design/CODE-MODELS.md, section 10: `pieF` without its program
-interpreter and its `PT_PHDR`, and without `DF_1_PIE`. -/
+interpreter and its `PT_PHDR`, and without `DF_1_PIE`; its dynamic
+relocation a relative one (`rel8`), since a shared object has no
+`R_X86_64_COPY` (PIC PR 4b). -/
 
 /-- `DT_FLAGS_1` with `DF_1_NOW` alone. -/
 def sharedTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 1)]
 
-def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) : Elf.File :=
-  let f := pieF (tags := tags) (phdr := false) (type := type)
+def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) (dynRel : Elf.Reloc := rel8) : Elf.File :=
+  let f := pieF (tags := tags) (phdr := false) (type := type) (dynRel := dynRel)
   let segments := f.segments.filter (·.type != Elf.PT_INTERP)
   { f with segments, header := { f.header with phnum := segments.length } }
 
@@ -2229,6 +2231,45 @@ theorem pie_data_at_bias : True := by
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403008)) (some 7)
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB 0x403008) none
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] 0 0x403001) (some 0x20)
+  trivial
+
+/-! ### Shared objects (PIC PR 4b): the relocation rules
+
+docs/design/CODE-MODELS.md, section 10. -/
+
+/-- `pieG` as a shared object: without its `PT_INTERP` and `PT_PHDR`, and
+`DT_FLAGS_1` `DF_1_NOW` alone. -/
+def sharedG : Elf.File :=
+  let f := pieG
+  let segments := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_PHDR
+  { f with segments, header := { f.header with phnum := segments.length },
+           dynamic := f.dynamic.map fun (t, v) => if t == 0x6ffffffb then (t, 1) else (t, v) }
+
+/-- `dynSyms` with `labs` (the `R_X86_64_JUMP_SLOT`'s symbol) defined at
+`0x400050`. -/
+def defSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 1 then { d with shndx := 1, value := 0x400050 } else d
+
+/-- **A shared object's relocations**: an `R_X86_64_64` naming an object
+the library defines is not a bias relocation (the executable's object
+can preempt it), where in a PIE it is; an `R_X86_64_COPY` is refused,
+where a PIE's passes; an `R_X86_64_JUMP_SLOT` for a name the library
+defines is refused, where a PIE's is the PLT check's; and an initialiser
+or finaliser tag may occur once, where an executable's may repeat. -/
+theorem shared_relocs : True := by
+  run_tac expectEq ((sharedG).isShared, (sharedG).biasRelocs, (pieG).biasRelocs) (true, [], [(0x400180, 0x400184)])
+  run_tac expectEq ((sharedG).selfObjects.size, (pieG).selfObjects.size) (0, 1)
+  run_tac expectEq (dynErr (sharedF (dynRel := copy5))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  run_tac expectEq (dynErr (pieF)) none
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object defines")))
+  run_tac expectEq (dynErr { pieF with dynsyms := defSlotSyms }) none
+  run_tac (expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (12, 0x400050)])))
+    (some (.dynamic "dynamic tag 0xc more than once")))
+  run_tac (expectEq (dynErr (sharedF (tags := sharedTags ++ [(28, 8), (28, 8)])))
+    (some (.dynamic "dynamic tag 0x1c more than once")))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (13, 0x400050)]))) none
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(12, 0x400050), (12, 0x400050)]))) none
   trivial
 
 /-! ### Foreign thread-local storage

@@ -4444,6 +4444,49 @@ tell it from a walk per export; it is not tested.
 | `so-ranges-bisect` | Target/ImageCheck | lastAtOrBelow: a range starting at the address is passed over | Target/ImageTests `shared_ranges` | |
 | `so-ranges-end` | Target/ImageCheck | inRanges: a range's end is inside it | Target/ImageTests `shared_ranges` | |
 
+## Milestone 6, PIC PR 4b (a shared object's relocations, protection and initialisers)
+
+The rules PIC PR 4b adds to the check of a shared object
+(`docs/design/CODE-MODELS.md`, section 10): no `R_X86_64_COPY`, an
+`R_X86_64_JUMP_SLOT` only for an undefined name, no `R_X86_64_64` taken
+for a bias relocation, and the initialiser and finaliser tags at most
+once, in `Target/Elf`; every slot and the lookup metadata on protected
+pages (`sharedLoadProblems`, in the full check and `--loader-only`) and
+the initialiser and finaliser targets (`initFiniProblems`) in
+`Target/ImageCheck`. One mutation per rule. `Elf.File.BiasOk`, now a
+multiple of `biasAlign`, has none: it is a `Prop` no test evaluates, and
+`PieTransfer.checkFile_nil_at` is what uses it (a mutant back to
+`loadAlign` breaks that proof, not a test). tests/link-image.sh links and
+loads shared objects with GCC's toolchain and covers these rules on real
+files too.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sb-copy` | Target/Elf | dynRelocErrors: an R_X86_64_COPY passes in a shared object | Target/ElfTests `shared_relocs` | |
+| `sb-slot-defined` | Target/Elf | dynRelocErrors: a shared object's R_X86_64_JUMP_SLOT may name a definition of its own | Target/ElfTests `shared_relocs` | |
+| `sb-self-objects` | Target/Elf | selfObjects: a shared object's R_X86_64_64 naming its own object is a bias relocation | Target/ElfTests `shared_relocs` | |
+| `sb-initfini-once` | Target/Elf | dynamicErrors: a shared object's initialiser and finaliser tags may repeat | Target/ElfTests `shared_relocs` | |
+| `sb-slot-relro` | Target/ImageCheck | sharedLoadProblems: a JUMP_SLOT slot need not be on the protected pages | Target/ImageTests `shared_slots` | |
+| `sb-slot-end` | Target/ImageCheck | sharedLoadProblems: a slot need only start on the protected pages | Target/ImageTests `shared_slots` | |
+| `sb-slot-norelro` | Target/ImageCheck | sharedLoadProblems: with no PT_GNU_RELRO range, every slot passes | Target/ImageTests `shared_slots` | |
+| `sb-load-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's slots and metadata are not checked | Target/ImageTests `shared_slots` | |
+| `sb-load-loader` | Target/ImageCheck | loaderFileProblems: the loader's view does not check a shared object's slots and metadata | Target/ImageTests `shared_slots` | |
+| `sb-meta` | Target/ImageCheck | sharedLoadProblems: the lookup metadata may be in a writable segment | Target/ImageTests `shared_meta` | |
+| `sb-meta-relro` | Target/ImageCheck | sharedLoadProblems: lookup metadata on the protected pages is refused too | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab` | Target/ImageCheck | sharedLoadProblems: .dynsym's string table is not lookup metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-strtab-any` | Target/ImageCheck | sharedLoadProblems: every allocated string table is lookup metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-hash` | Target/ImageCheck | sharedLoadProblems: .gnu.hash is not lookup metadata | Target/ImageTests `shared_meta` | |
+| `sb-init-ours` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser may be our code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code` | Target/ImageCheck | initFiniProblems: an initialiser or finaliser need not be in an executable section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-reloc` | Target/ImageCheck | initFiniProblems: a table entry without one relative relocation passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-size` | Target/ImageCheck | initFiniProblems: a table size need not be a multiple of 8 | Target/ImageTests `shared_init_fini` | |
+| `sb-init-section` | Target/ImageCheck | initFiniProblems: a table need not lie inside one section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-table-ours` | Target/ImageCheck | initFiniProblems: a table may meet our pieces | Target/ImageTests `shared_init_fini` | |
+| `sb-init-pair` | Target/ImageCheck | initFiniProblems: a table without its size tag (or the reverse) passes | Target/ImageTests `shared_init_fini` | |
+| `sb-init-fini` | Target/ImageCheck | initFiniProblems: DT_FINI is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-finiarray` | Target/ImageCheck | initFiniProblems: DT_FINI_ARRAY is not checked | Target/ImageTests `shared_init_fini` | |
+| `sb-init-wired` | Target/ImageCheck | dynamicProblemsWith: a shared object's initialisers and finalisers are not checked | Target/ImageTests `shared_init_fini` | |
+
 ## Milestone 9, atomics: the C semantics
 
 

@@ -1325,8 +1325,92 @@ fi
 if solink call callplt && relocs callplt \
   && premise "callplt.so: a JUMP_SLOT for twice" grep -qE 'R_X86_64_JUMP_SLOT .* twice( |$)' "$so/callplt.rel"; then
   reject "shared object: a call to our own export through the PLT (no -Bsymbolic-functions)" \
-    "of twice: its function is defined in the shared object" checkso callplt call
+    "R_X86_64_JUMP_SLOT for a name the shared object defines" checkso callplt call
 fi
+
+# Shared objects, PIC PR 4b (docs/design/CODE-MODELS.md, section 10):
+# the relocation rules, the slots and lookup metadata on protected pages,
+# the initialiser and finaliser targets, and loaded runs.
+if [ -e "$so/plain.so" ]; then
+  # `segs SO` writes `readelf -lW` of SO.so to SO.seg, or fails.
+  segs() { readelf -lW "$so/$1.so" > "$so/$1.seg" 2>"$so/readelf-err" || { fail "shared object: readelf -l $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
+  # Every R_X86_64_JUMP_SLOT on the PT_GNU_RELRO pages: -z norelro leaves
+  # the CRT's __cxa_finalize slot writable (a recorded restriction).
+  if solink lib norelro $B -Wl,-z,norelro && relocs norelro \
+    && premise "norelro.so: a JUMP_SLOT" grep -qE 'R_X86_64_JUMP_SLOT' "$so/norelro.rel" \
+    && segs norelro && premise "norelro.so: no PT_GNU_RELRO" nomatch 'GNU_RELRO' "$so/norelro.seg"; then
+    reject "shared object: a JUMP_SLOT slot not protected (-z norelro)" "is not on the pages the shared object's PT_GNU_RELRO range protects" \
+      checkso norelro lib
+  fi
+  # The lookup metadata in a writable segment is ImageTests.shared_meta's:
+  # making the segment writable here changes the model's layout first.
+  # The initialiser and finaliser targets: GNU ld's -init and -fini name
+  # an export of ours; DT_INIT at 0 is no code; an .init_array entry
+  # relocated to an export.
+  if solink lib initadd $B -Wl,-init,add && premise "initadd.so: DT_INIT at add" \
+       test "$(readelf -dW "$so/initadd.so" | awk '$2 == "(INIT)" { print $3 }' | sed 's/^0x0*//')" = "$(sohex initadd add .symtab | sed 's/^0*//')"; then
+    reject "shared object: DT_INIT at an export (-init add)" "DT_INIT: its target" checkso initadd lib
+  fi
+  if solink lib finitwice $B -Wl,-fini,twice && premise "finitwice.so: DT_FINI at twice" \
+       test "$(readelf -dW "$so/finitwice.so" | awk '$2 == "(FINI)" { print $3 }' | sed 's/^0x0*//')" = "$(sohex finitwice twice .symtab | sed 's/^0*//')"; then
+    reject "shared object: DT_FINI at an export (-fini twice)" "DT_FINI: its target" checkso finitwice lib
+  fi
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/init0.so" dyntag 12 0 2>"$so/corrupt-err" \
+    && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no executable section" checkso init0 lib \
+    || fail "shared object: fixture init0: $(head -3 "$so/corrupt-err")"
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/initarr.so" relaaddend .rela.dyn .init_array twice 2>"$so/corrupt-err" \
+    && reject "shared object: an .init_array entry relocated to an export" "DT_INIT_ARRAY entry 0: its target" checkso initarr lib \
+    || fail "shared object: fixture initarr: $(head -3 "$so/corrupt-err")"
+fi
+# An R_X86_64_64 naming an object the library defines is not resolved
+# into it (the executable's object can preempt it): our address word of
+# counter has no bias relocation.
+printf 'int counter;\nstatic int *p = &counter;\nint get(void) { return *p; }\n' > "$so/ptrext.c"
+if "$cc" --emit-c-unit="$so/ptrext.c" -fPIE -o "$so/ptrext.s" && solink ptrext ptrext $B && relocs ptrext \
+  && premise "ptrext.so: an R_X86_64_64 for counter" grep -qE 'R_X86_64_64 .* counter \+ 0' "$so/ptrext.rel"; then
+  reject "shared object: our address word of a preemptible object of ours (R_X86_64_64)" "no bias relocation relocates it" checkso ptrext ptrext
+fi
+# Loaded runs: a gcc host loads a checked library with dlopen(RTLD_LAZY)
+# and calls an export, with no profiling or auditing.
+cat > "$so/host.c" <<'HOST'
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+  if (argc != 5) return 3;
+  void *h = dlopen(argv[1], RTLD_LAZY);
+  if (!h) { printf("dlopen: %s\n", dlerror()); return 2; }
+  void *f = dlsym(h, argv[2]);
+  if (!f) { printf("dlsym: %s\n", dlerror()); return 2; }
+  int n = atoi(argv[4]);
+  for (int i = 0; i < n; i++) {
+    if (argv[3][0] == 'l') printf("%ld\n", ((long (*)(long))f)(atol(argv[3] + 1)));
+    else printf("%d\n", ((int (*)(void))f)());
+  }
+  return 0;
+}
+HOST
+runso() { env -u LD_PROFILE -u LD_AUDIT LD_LIBRARY_PATH="$so" "$so/host" "$so/$1.so" "${@:2}"; }
+if gcc -o "$so/host" "$so/host.c" 2>"$so/link-err"; then
+  printf 'long dep_inc(long a) { return a + 10; }\n' > "$so/dep.c"
+  printf 'long dep_inc(long);\nlong call_dep(long a) { return dep_inc(a) + 1; }\n' > "$so/usedep.c"
+  if gcc -shared -fPIC -Wl,-z,now "$so/dep.c" -o "$so/libdep.so" 2>"$so/link-err" \
+    && "$cc" --emit-c-unit="$so/usedep.c" -fPIE -o "$so/usedep.s" && solink usedep usedep $B -L"$so" -ldep; then
+    acceptso "an import from a separate dependency (dep_inc)" usedep usedep
+    if got=$(runso usedep call_dep l5 1 2>&1) && [ "$got" = 16 ]; then pass "shared object: loaded run, an import from a dependency (RTLD_LAZY)"
+    else fail "shared object: loaded run of usedep.so: want 16, got: $got"; fi
+    # Unresolved at load time under -z now, though dlopen asks RTLD_LAZY.
+    if solink usedep nodep $B && acceptso "an unresolved import, checked alone" nodep usedep; then
+      if got=$(runso nodep call_dep l5 1 2>&1); then fail "shared object: loaded run of nodep.so must fail at dlopen: $got"
+      elif [[ $got == "dlopen: "*"undefined symbol: dep_inc"* ]]; then pass "shared object: an unresolved strong import fails at dlopen, not at the first call"
+      else fail "shared object: loaded run of nodep.so: wrong failure: $got"; fi
+    fi
+  else fail "shared object: fixture usedep: $(head -3 "$so/link-err")"; fi
+  if [ -e "$so/ptr.so" ]; then
+    if got=$(runso ptr bump v 2 2>&1) && [ "$got" = $'1\n2' ]; then pass "shared object: loaded run, our relocated R_X86_64_RELATIVE word (bump, bump)"
+    else fail "shared object: loaded run of ptr.so: want 1 and 2, got: $got"; fi
+  fi
+else fail "shared object: build the dlopen host: $(head -3 "$so/link-err")"; fi
 
 # The independent disassembler must agree with the model: a wrong listing
 # (one instruction's mnemonic, an operand, a branch target, an instruction

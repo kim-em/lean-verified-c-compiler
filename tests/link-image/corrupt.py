@@ -48,6 +48,8 @@ usage: corrupt.py IN OUT KIND ARG...
   relrodup          turn PT_GNU_STACK into a copy of PT_GNU_RELRO (a second header)
   reladdat RELA SYM D  add D to r_addend of the relocation of RELA whose r_offset is SYM's value
   relmove RELA SYM SYM2  set r_offset of the relocation of RELA at SYM's value to SYM2's value
+  relaaddend RELA SECTION SYM  set r_addend of the relocation of RELA whose r_offset is
+                    SECTION's address to the value of SYM (.symtab)
   phdrnull          set the type of PT_PHDR to PT_NULL
   phdrswap          swap the first two program headers (PT_PHDR, then the next one)
   symword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V
@@ -337,6 +339,15 @@ def main():
         else:
             to, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
             struct.pack_into("<Q", b, o, to)
+    elif kind == "relaaddend":
+        h = section(b, args[0])
+        at = section(b, args[1])["addr"]
+        value, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
+        o = next((h["off"] + 24 * i for i in range(h["size"] // 24)
+                  if struct.unpack_from("<Q", b, h["off"] + 24 * i)[0] == at), None)
+        if o is None:
+            raise SystemExit(f"no relocation of {args[0]} at {args[1]}")
+        struct.pack_into("<q", b, o + 16, value)
     elif kind in ("phdrnull", "phdrswap"):
         phoff, = struct.unpack_from("<Q", b, 32)
         phnum, = struct.unpack_from("<H", b, 56)
