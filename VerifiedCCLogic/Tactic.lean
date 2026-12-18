@@ -35,8 +35,11 @@ namespace VerifiedCC.Logic
 
 open Lean Meta Elab Tactic
 
-/-- The default discharger of `c_exec`'s side conditions. -/
-macro "c_disch" : tactic => `(tactic| first | assumption | rfl | decide | (simp [*]; done))
+/-- The default discharger of `c_exec`'s side conditions. `omega` runs
+with `BlockId` unfolded (an abbreviation of `Nat` that `omega` does not
+see through). -/
+macro "c_disch" : tactic => `(tactic| first | assumption | rfl | decide | (simp [*]; done) |
+  (simp only [VerifiedCC.Spike.BlockId] at *; omega))
 
 namespace CExec
 

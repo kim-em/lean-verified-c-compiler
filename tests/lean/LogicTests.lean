@@ -41,12 +41,14 @@ def twiceBody : FunctionBody := { params := #[{ var := lvN, incoming := tInt }],
 
 /-! ### The frontend's AST -/
 
-def parse (src : String) : Except (List String) Ast.Program :=
+def parse' (file src : String) : Except (List String) Ast.Program :=
   let opts : LeanCFrontend.Options := {}
-  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "twice.c" src
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect file src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def parse (src : String) : Except (List String) Ast.Program := parse' "twice.c" src
 
 /-- The frontend gives `twiceSrc` the body `twiceBody`. -/
 def frontendBody? : Option FunctionBody :=
@@ -334,5 +336,52 @@ def sameBodies : Option Bool := do
 -- `f`): the bindings differ.
 #guard (twoUnits.map fun L => ((bindingsOf L 0 ["x"]).globals.map (·.2.1), (bindingsOf L 1 ["x"]).globals.map (·.2.1)))
   == some ([some 0], [some 2])
+
+
+/-! ### Integer conversions and unsigned remainder
+
+`return (int)((unsigned long)n % 10);`, as the frontend gives it: the
+casts and the usual arithmetic conversion of `10` are `pureVal`'s. -/
+
+def posD (c : Nat) : SrcPos := { file := "d.c", line := 1, col := c, offset := c - 1 }
+def tUL : QualType := .mk (.int .ulong) {} none
+def digitE : Expr :=
+  .mk (.conv .cast
+    (.mk (.arith .rem (.unsigned 64)
+      (.mk (.conv .cast (.mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue (posD 44)) false false) tInt .rvalue
+        (posD 44)) true false) tUL .rvalue (posD 44))
+      (.mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue (posD 48)) false false) tUL .rvalue (posD 48)) false)
+      tUL .rvalue (posD 46)) true false) tInt .rvalue (posD 46)
+
+def digitBody? : Option Stmt :=
+  match parse' "d.c" "int d(int n) { return (int)((unsigned long)n % 10); }" with
+  | .ok p => ((p.functions.toList.find? (·.name == "d")).bind (·.body)).map (·.body)
+  | .error _ => none
+
+#guard digitBody? == some (.block #[] #[.ret (some digitE)])
+
+theorem digit_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {n : Int}
+    (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : 0 ≤ n) (h1 : n < 2 ^ 31) :
+    pureVal ⟨L, a⟩ m digitE = some (n % 10) := by
+  have h1 : intTy tInt = true := rfl
+  have h2 : intTy tUL = true := rfl
+  have h3 : tInt.ty = .int .int := rfl
+  have h4 : tUL.ty = .int .ulong := rfl
+  have wl : Target.x86_64_linux.intWidth .ulong = 64 := by decide
+  have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
+  have hu : ∀ x : Int, 0 ≤ x → x < 2 ^ 31 → convInt Target.x86_64_linux .ulong x = x := fun x a b =>
+    convInt_unsigned (by decide) (by decide) a (by rw [wl]; omega)
+  have hs : ∀ x : Int, 0 ≤ x → x < 10 → convInt Target.x86_64_linux .int x = x := fun x a b =>
+    convInt_signed (by decide) (by decide) (by decide) (by rw [wi]; omega) (by rw [wi]; omega)
+  simp [digitE, pureVal, hr, intConvKind, Ast.Expr.ty, arithIntOf, intArith, hT, h1, h2, h3, h4,
+    hu n h0 (by omega), hu 10 (by decide) (by decide)]
+  exact hs _ (Int.emod_nonneg _ (by decide)) (Int.emod_lt_of_pos _ (by decide))
+
+/-- `return (int)((unsigned long)n % 10);` returns `n % 10`. -/
+theorem digit_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    (hT : L.target = Target.x86_64_linux) {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : 0 ≤ n)
+    (h1 : n < 2 ^ 31) :
+    Exec L E log (fun st => st = .ret (.int (n % 10)) k a stk m) (.stmt (.ret (some digitE)) k a stk m) :=
+  exec_ret (digit_val hT hr h0 h1) (.done rfl)
 
 end VerifiedCC.LogicTests
