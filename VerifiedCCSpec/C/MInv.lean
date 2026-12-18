@@ -11,9 +11,10 @@ import VerifiedCCSpec.C.Mem
 placement is consistent. Every memory that has it has a snapshot
 (`snapOK_snapOf`, `VerifiedCC/Proof/CStep/Snap.lean`). The operations
 of the C semantics keep it only from states that meet the semantics'
-state invariants (a return frees its scopes' blocks only when they are
-live and distinct, `freeAll_pres` and `LiveDistinct`;
-`VerifiedCC/Proof/CStep/Mem.lean`), not from arbitrary ones, so it
+state invariants, not from arbitrary ones (a return frees its scopes'
+blocks with `freeAll`, which also frees a dead block again; its
+preservation lemma `freeAll_pres` has the hypothesis `LiveDistinct`
+that the blocks are live and distinct; `VerifiedCC/Proof/CStep/Mem.lean`), so it
 holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`, `VerifiedCC/Proof/Progress/Pres.lean`).
 It is stated here because the function specifications assume it of an

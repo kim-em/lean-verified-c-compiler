@@ -492,19 +492,19 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
     all_goals first | (refine .inr (.inr (.inl ?_)); simp [EndOK]; done) | skip
     case callIn =>
       obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
-      · cases h2
+      · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
-        · cases ‹Mem.EnvOps _ _ _ _›; cases ‹OfAbiList _ _ _ _ _ _ _ _›; cases ‹BindParams _ _ _ _ _ _ _ _›
+        · cases ‹OfAbiList _ _ _ _ _ _ _ _›; cases ‹BindParams _ _ _ _ _ _ _ _›
           exact .inl .q0
       · cases h1
       · cases h2
     case callInUB =>
       obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
-      · cases h2
+      · cases h2; cases ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨h, -⟩ | ⟨-, rfl, rfl, rfl⟩
         · cases h
-        · cases ‹Mem.EnvOps _ _ _ _›; cases ‹OfAbiList _ _ _ _ _ _ _ _›
+        · cases ‹OfAbiList _ _ _ _ _ _ _ _›
           neg_hyp ⟨_, _, _, .nil⟩
       · cases h1
       · cases h2
@@ -514,8 +514,12 @@ theorem pq_step {log r s t l s'} (hr : PQ r s t) (h : Step LPQ cbE log s l s') :
       · cases h1
       · cases h2; exact .inr (.inr (.inl rfl))
     case callInVol =>
-      rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
-      all_goals exact absurd ‹hasVolParam _ = true› (by decide)
+      obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, -⟩ | ⟨-, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _›
+      · cases h2; cases ‹Mem.EnvOps _ _ _ _›
+        rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
+        all_goals exact absurd ‹hasVolParam _ = true› (by decide)
+      · cases h1
+      · cases h2
     case asmIdle => exact .inr (.inl ⟨rfl, rfl, trivial, rfl⟩)
     case envPlaceUB => place_ok
     all_goals not_allowed
@@ -599,18 +603,19 @@ theorem pq_entry {log tr c} (h : Star SPQ (.wait [] pqMem, log) (.callIn 64 [] p
       cases h1
       all_goals first | exact .inr trivial | skip
       case callIn =>
+        obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, rfl, rfl, rfl⟩ | ⟨h, -⟩
-        · obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
-          cases ‹OfAbiList _ _ _ _ _ _ _ _›; cases ‹BindParams _ _ _ _ _ _ _ _›
+        · cases ‹OfAbiList _ _ _ _ _ _ _ _›; cases ‹BindParams _ _ _ _ _ _ _ _›
           exact .inl .p0
         · cases h
       case callInUB =>
+        obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, rfl, rfl, rfl⟩ | ⟨h, -⟩
-        · obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
-          cases ‹OfAbiList _ _ _ _ _ _ _ _›
+        · cases ‹OfAbiList _ _ _ _ _ _ _ _›
           neg_hyp ⟨_, _, _, .nil⟩
         · cases h
       case callInVol =>
+        obtain rfl := pqOps_mem ‹Mem.EnvOps _ _ _ _›
         rcases pq_target ‹CallInTarget _ _ _ _ _ _› with ⟨-, -, rfl, rfl⟩ | ⟨-, -, rfl, rfl⟩
         all_goals exact absurd ‹hasVolParam _ = true› (by decide)
       case envPlaceUB => cases ‹envRespOps _ = some _›; neg_hyp ⟨pqMem, .output .nil⟩
