@@ -124,8 +124,8 @@ def high : Ptr := .addr (BitVec.ofNat 64 (2 ^ 47 + 1))
 theorem mCmp_consistent : Mem.Consistent mCmp (fun _ => 1) := by unfold mCmp; mem_cases
 theorem mCmp_bounded : Mem.Bounded mCmp (fun _ => 1) := by unfold mCmp; mem_cases
 
-/-- **`&x == (char *)((1UL << 47) + 1UL)` is false** (issue #309; see
-`Mem.Placement`). -/
+/-- **In `mCmp`, `Mem.PtrEq` of block 0 and `high` is false** (issue #309;
+see `Mem.PtrEq` and `Mem.Placement`). -/
 theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false := by
   cases h with
   | known _ _ _ h1 _ => simp [Mem.ptrAddr, mCmp, memOf, ublk] at h1
@@ -346,8 +346,8 @@ theorem unbounded_reveal : ∃ m', mU.Reveal 2 m' 8 :=
       simp [rblk, ublk] at ha' <;> subst ha' <;> simp [rblk, ublk],
     plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, rfl⟩⟩
 
-/-- **In `mU`, `(char *)&y == (char *)((1UL << 47) + 8UL)` may be true**
-(`PlaceWith`, issue #309). -/
+/-- **In `mU`, `Mem.PtrEq` of block 3 and the address `2 ^ 47 + 8` may be
+true** (see `Mem.PtrEq` and `PlaceWith`; issue #309). -/
 theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
   .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩

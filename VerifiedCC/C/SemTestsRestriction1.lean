@@ -120,7 +120,7 @@ def table : List (Name × Class) := [
   (``RedUB.litStoreUB, neither),  -- a failed store, which reveals nothing
   (``RedUB.litStoreBFUB, reveal),
   (``RedUB.litZeroBFUB, reveal),
-  (``RedUB.sqrtOperand, neither),  -- an operand that is not a `double`
+  (``RedUB.sqrtOperand, neither),  -- no `.f64` operand value
   (``RedUB.volObj, neither),  -- a volatile object touched (C17 6.7.3p6)
   (``RedUB.earlyVolObj, neither),  -- a volatile object touched (C17 6.7.3p6)
   (``RedUB.volCopy, neither),  -- a volatile object touched (C17 6.7.3p6)
