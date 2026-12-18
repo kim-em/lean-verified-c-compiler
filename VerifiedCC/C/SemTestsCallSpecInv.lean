@@ -18,9 +18,9 @@ specifications*).
 * `h_seven_of_total`: `CImplements` for `int h() { return 7; }` from its
   `CallInTotal` alone (`cImplements_of_total`), with no proof of
   `KeepsInv`;
-* `lv_envClosed`: a startup of real units (`SemTestsTls.LV`, whose
-  startup memory `mV` holds an exported pointer) satisfies the baseline
-  invariant (`envClosed_of_init`), and so do the startups of any units
+* `lv_envClosed`: a startup of real units (`SemTestsTls.LV`, booting to
+  the waiting memory `mV`) satisfies the baseline invariant
+  (`envClosed_of_init`), and so do the startups of any units
   (`StartupEstablishes`).
 -/
 
