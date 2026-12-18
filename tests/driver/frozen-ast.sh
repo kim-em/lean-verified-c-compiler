@@ -407,6 +407,13 @@ frozen a fa pkg fl.o -fPIE -fvisibility=default -ffunction-sections -fdata-secti
   && [ "$(member fl.o.vcc.json config.codegen.functionSections)" = False ] && [ "$(member fl.o.vcc.json config.codegen.dataSections)" = False ] \
   && pass "settings: -fvisibility=default, and -fno-function-sections, -fno-data-sections after the enabling flags" \
   || fail "settings: visibility and sections: $(tail -1 fl.log)"
+# Each section flag alone, recorded in its own field.
+for c in "-ffunction-sections True False" "-fdata-sections False True"; do
+  set -- $c
+  frozen a fa pkg fl.o -fPIE $1 > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.functionSections)" = $2 ] \
+    && [ "$(member fl.o.vcc.json config.codegen.dataSections)" = $3 ] \
+    && pass "settings: $1 alone recorded (functionSections $2, dataSections $3)" || fail "settings: $1 alone: $(tail -1 fl.log)"
+done
 
 # The staged object's checks and the object's synchronisation, with the
 # host tools altered on PATH: each refused, the record not published.
@@ -590,7 +597,20 @@ if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -o gcclinked 2>/dev/nul
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
     || { has "frozen-AST unit" < l2.log && pass "check-image: refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
+  # --loader-only replays no note: it reaches the loader check, which
+  # this lazily bound image fails, and an image linked -z now passes.
+  "$cc" --check-image=gcclinked --loader-only > l2b.log 2>&1 && fail "check-image: --loader-only accepted a lazily bound image" \
+    || { has "lazy binding" < l2b.log && ! has "frozen-AST unit" < l2b.log && pass "check-image: --loader-only checks the loader, not the frozen note" \
+         || fail "check-image: --loader-only: $(tail -1 l2b.log)"; }
+  if gcc main.o a.o -Wl,-z,now -o nowlinked 2>/dev/null; then
+    "$cc" --check-image=nowlinked --loader-only > l2c.log 2>&1 && pass "check-image: --loader-only accepts a -z now image with a frozen unit" \
+      || fail "check-image: --loader-only, -z now: $(tail -1 l2c.log)"
+  else fail "check-image: gcc cannot link the fixture with -z now"; fi
 else fail "check-image: gcc cannot link the fixture"; fi
+# The mode is the first argument only: an -o operand spelled
+# --compile-frozen is an ordinary compile's output.
+"$cc" -### -c -fno-pie main.c -o --compile-frozen > l0.log 2>&1 && has -F '"-o" "--compile-frozen"' < l0.log \
+  && pass "mode: --compile-frozen as an -o operand, not first, plans an ordinary compile with that output" || fail "mode: not first: $(tail -1 l0.log)"
 # A partial link replays no note: it neither checks nor refuses the
 # frozen one, which it keeps.
 "$cc" -r a.o -o part.o > l3.log 2>&1 && LC_ALL=C readelf -x .note.vcc.unit a.o > note-a.txt 2>&1 \

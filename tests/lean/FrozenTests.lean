@@ -40,6 +40,11 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 #guard FrozenIntake.roleOf manifest "h.h" (some "sys/") 0 "sys/h.h" == .beside "sys/"
 -- `#include_next` from after `sys`: not the `sys` entry.
 #guard FrozenIntake.roleOf manifest "h.h" none 3 "sys/h.h" == .user
+-- A quoted search whose includer's directory has no candidate falls back
+-- to the search list (C17 6.10.2p3): `"h.h"` from `src/m.c`, found in
+-- `sys`, is that system entry's, and the header is system.
+#guard FrozenIntake.roleOf manifest "h.h" (some "src/") 0 "sys/h.h" == .entry true
+#guard sys #[find "h.h" true (some "src/") "sys/h.h"] == #["sys/h.h"]
 
 -- An aliased system include (`<./h.h>`) and a quoted include beside it:
 -- both system (the second through its includer, by the fixed point).

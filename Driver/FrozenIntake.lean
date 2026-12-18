@@ -50,7 +50,12 @@ of the manifest and the record alone, so it replays exactly
 * the primary file (`Record.main`) is user;
 * the roles are the lookup roles: a user-root header that
   `#pragma GCC system_header` makes a system header, and the files it
-  includes beside itself, stay user (their definitions kept);
+  includes beside itself, stay user (their definitions kept); and,
+  conversely, a system header whose GNU linemarker without the flag `3`
+  makes the pinned preprocessor treat it as user code stays system, as
+  do the files it then includes beside itself, which can then lose
+  unused definitions the source path keeps (docs/LVCC-COMPILE.md,
+  *Frozen units*, states the limitation);
 * a path the record names with conflicting roles, or whose role it does
   not show (an unrecognised `#line` or GNU linemarker name, whatever the
   marker's system flag, a file found by no recorded search), is user (a

@@ -414,6 +414,7 @@ import json
 r = json.load(open("fnv1a.rec")); r["config"]["unitTag"]["namespace"] = "Foo"
 open("ns.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a C source unit tag with a namespace" "namespace and root must be null" --check-ast-record=ns.rec fnv1a.o
+refused_by "a C source unit tag with a root" "namespace and root must be null" fnv1a.rec fnv1a.o 'r["config"]["unitTag"]["root"] = "src"'
 # The profile's members in another order: the same profile.
 py '
 import json
