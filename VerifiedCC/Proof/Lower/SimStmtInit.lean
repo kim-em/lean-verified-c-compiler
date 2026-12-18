@@ -13,9 +13,10 @@ import VerifiedCC.Proof.Lower.SimStmtExpr
 * `initNil_init`, `initStore_init`: the end of the steps (`initNil`), an
   initialiser (`initStore`, which starts its full expression);
 * `zero_instr`: lowered initialisation code still to run (`StRAt.zero`,
-  `ZeroRun`): a zero store after C's `initZero`, or, after C's `initV`
-  of an initialiser, its address calculation and `init`. It has a step,
-  and every step keeps the run.
+  `ZeroRun`), as after C's `initV` of an explicit initialiser, its
+  address calculation and `init` (`done_init`). It has a step, and every
+  step keeps the run. (An omitted subobject's zeroing after C's
+  `initZero` is the loop `StRAt.zeroS`, from `ZeroSubHAt`.)
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -90,8 +91,8 @@ theorem initNil_init {EM : EMatch} (hS : SettingAt fl ps us) {n : Nat} (IH : Stm
     (.stmt hA hX hV (.run (LowSAt.null (n := 0)) hk (by simpa [flatS] using hc) hm) hi hstk hd) hinv h
 
 /-- The subobjects the initialiser's match admits (`initTy fl`: the first
-slice's scalar types and, at `true`, unqualified `float` and `double`)
-are not structures or unions. -/
+slice's scalar types and, at `true`, unqualified `float` and `double` of
+default alignment) are not structures or unions. -/
 theorem initTy_notComp {fl : Bool} {q : QualType} (h : initTy fl q = true) : ∀ c, q.ty ≠ .composite c := by
   cases fl with
   | false => exact Progress.slice_notComp h

@@ -1258,11 +1258,13 @@ the rest of the assembly and the pin flip are open:
   statement step lemmas (`SimStmt*`, `stmt_reach`), the zero
   initialisations' (`zeroH`, `ZeroHAt fl`) and the facts of the
   expression match the assembly takes (`ExprFactsAt fl`, with
-  `CallReadyAt fl`) are at the flag. An initialiser's step takes the
-  subobject's `styOf?` at the flag. The subobjects the initialiser's
-  match admits (`initTy fl`) are the first slice's scalar types and, at
-  `true`, also unqualified `float` and `double`; none is a structure or
-  union (`initTy_notComp`), as C's `initStore` asks of the proof. `stmtAt_reach` is the statement
+  `CallReadyAt fl`) are at the flag. An initialiser's step that stores
+  an expression's value (`initStore_init`) takes the subobject's
+  `styOf?` at the flag. The subobjects that step's match admits
+  (`initTy fl`) are the first slice's scalar types and, at `true`, also
+  unqualified `float` and `double` of default alignment. None is a
+  structure or union (`initTy_notComp`), so C's `initStore` premise on
+  a composite subobject's volatility holds vacuously. `stmtAt_reach` is the statement
   simulation for `exprMatchAt fl`. It takes the start and the step of
   the expression match at the flag (`exprFactsAt`: `exprMatch_start`,
   `exprMatch_step_all`) and, as hypotheses still to prove at `true`,

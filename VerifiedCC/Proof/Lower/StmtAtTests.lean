@@ -15,7 +15,8 @@ the floats slice (`fl = true`):
   `true` (`MSAt`, `InvAt true`, `ReachAt true`) and the setting at `true`
   (`SettingAt true`). Its only hypotheses are the code's first statement
   (`ExprCodeOKH true`), the calls' readiness (`ExprCallH true`) and the
-  step of a ready call (`CallHAt true`);
+  step of a ready call (`CallHAt true`); the same theorem is the
+  statement simulation at `false` (`exprMatch`, `MS`, `Inv`, `Reach`);
 - the facts of the expression match at `true` (`exprFactsAt`) take only
   the same two facts: their start and step are the flag's;
 - an initialiser's step at `true` (`initStore_init`) takes a floating
@@ -43,6 +44,16 @@ example (hcode : ExprCodeOKH true) (hcall : ExprCallH true)
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.stmt s k a stk m, log) l t' :=
+  stmtAt_reach hcode hcall hready hS hms hinv h
+
+/-- The statement simulation at `false` too, for the expression match at
+`false`. -/
+example (hcode : ExprCodeOKH false) (hcall : ExprCallH false)
+    (hready : ∀ {ps us} [Profiles ps], SettingAt false ps us → ∀ {E}, CallHAt false (exprMatchAt false us) ps us E)
+    {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
+    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
+    (hinv : Inv ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    Reach (exprMatch us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtAt_reach hcode hcall hready hS hms hinv h
 
 example (hcode : ExprCodeOKH true) (hcall : ExprCallH true) :
