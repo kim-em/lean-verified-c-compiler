@@ -2150,8 +2150,10 @@ theorem raw_with_bias : True := by
   trivial
 
 /-- The fixture with a foreign object `far` of size `n` at `base`
-(`0x405100` by default), in a foreign piece of `n` bytes (8 when `n` is
-0). -/
+(`0x405100` by default), in a foreign piece of `max n 8` bytes. The
+piece follows `.bss`, out of `SecKind.rank` order, so this is a
+predicate fixture of `dynamicProblems`, not a link; the whole-reader
+cases are tests/link-image.sh's foreign RELRO ones. -/
 def farL (n : Nat) (base : Nat := 0x405100) : Link.Linked :=
   { LinkTests.fixtureL with
     symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := n }]
@@ -2243,15 +2245,19 @@ PIE's `__dso_handle` too, #169's twenty-fourth review) when its extent
 meets the range, not merely its start (one straddling the range's start
 is refused, one ending at it or starting at its end is not), as is one
 of size 0 our units mention, whose extent is unknown
-(`relro_unknown_extent`). One a unit declares
-non-`const` drops the range from the model, which the check refuses
-(`Problem.relroDropped`; `LinkTests`, D5). -/
+(`relro_unknown_extent`). A resolved writable extent of a unit's
+non-`const` declaration that meets the range drops it from the model,
+which the check refuses (`Problem.relroDropped`; `LinkTests`, D5). -/
 theorem relro_foreign_objects : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 40)) []
+  -- Unmentioned at the lower boundary: one straddling the range's start,
+  -- and one of size 0 below it, pass too.
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 9 0x404ff8)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0 0x404f00)) []
   -- Mentioned by our units: refused.
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoLUsed) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLMentioned 8) (type := 3)) [.relro 0x405000 0x406000]

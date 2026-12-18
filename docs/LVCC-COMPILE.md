@@ -412,9 +412,12 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
   (a unit whose sections it discards, in part or whole, is refused;
   docs/DRIVER.md, *Lean's Lake*). It refuses lazy binding, which Lake's
   default link uses. The Lean runtime's objects in `PT_GNU_RELRO`, which
-  our units do not mention, pass; an object there that our units
-  mention is refused (`ImageCheck.dynamicProblemsWith`; docs/TRUST.md,
-  *The dynamic loader*).
+  our units do not mention, pass. The check refuses an object of the
+  model that our units mention when its extent meets the nonempty
+  page-rounded range glibc protects (not the header's span: a trailing
+  partial page stays writable), or, of modeled size 0 (unknown extent),
+  when it starts below that range's end (`ImageCheck.dynamicProblemsWith`;
+  docs/DRIVER.md, *Lean's Lake*; docs/TRUST.md, *The dynamic loader*).
 
 ### What a consumer trusts at `lvcc-compile`
 

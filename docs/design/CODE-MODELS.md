@@ -479,12 +479,13 @@ The non-PIE check is the case where the file is `ET_EXEC` and only
 `β = 0` is admitted. Its conclusions are unchanged, but the reader's
 validation, shared by both kinds, is stricter, so some `ET_EXEC` files
 it accepted before are now refused: `PT_LOAD` headers out of address
-order, a `DT_GNU_HASH` Bloom shift from 32 to 63, an object of size 0
+order, a `DT_GNU_HASH` Bloom shift from 32 to 63, `DF_1_PIE` in
+`DT_FLAGS_1`, and a nonzero `DT_RELACOUNT`; and the full image check
+(not the reader, so not `--loader-only`) refused an object of size 0
 starting in `PT_GNU_RELRO` (`__dso_handle` was exempt only in a PIE;
 since #244's foreign-RELRO PR only objects our units mention are
-refused there, in either kind, docs/TRUST.md, *The dynamic loader*),
-`DF_1_PIE` in `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT` (#169's
-twenty-fourth review).
+refused there, in either kind, docs/TRUST.md, *The dynamic loader*)
+(#169's twenty-fourth review).
 
 ## 6. The driver
 

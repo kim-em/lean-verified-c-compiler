@@ -4359,7 +4359,7 @@ All 57, and those four, were run once locally: 61 KILLED.
 | `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment that does not divide biasAlign | Target/ImageTests `shared_bias_align` | Target/ElfTests `pie_bias_align` (not measured) |
 | `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
 | `m6-relro-objects` | Target/ImageCheck | retired (issue #244, foreign RELRO): every object our units do not mention may lie under PT_GNU_RELRO; `relro-foreign-unmentioned` mutates the rule | — | — |
-| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (one starting inside the range is still refused) | Target/ElfTests `relro_unknown_extent` | |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: the below-end rule for an object of size 0 that our units mention removed (only one starting strictly inside the range is still refused; one at its start passes) | Target/ElfTests `relro_unknown_extent` | |
 | `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
 | `m6-relro-dso-name` | Target/ImageCheck | retired (issue #244, foreign RELRO): the `__dso_handle` exemption is subsumed | — | — |
 | `m6-relro-dso-used` | Target/ImageCheck | retired (issue #244, foreign RELRO): `relro-foreign-mentioned` mutates the mention rule for every object | — | — |

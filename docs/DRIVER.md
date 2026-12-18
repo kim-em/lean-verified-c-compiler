@@ -947,8 +947,9 @@ or an object of the model's symbol table that our units mention (one
 of modeled size 0, whose extent is unknown, when it starts below the
 range's end). Its other RELRO refusals stand: a range page left
 unmapped (`relroUnmapped`), more than one `PT_GNU_RELRO` header
-(`relroMultiple`), and a range the model drops because a writable
-extent of a unit meets it (`relroDropped`). Why an object our units do
+(`relroMultiple`), and a range the model drops because one of our
+pieces or a resolved writable extent of a unit meets it (`relroDropped`;
+one ending exactly at the range's start does not). Why an object our units do
 not mention may lie there is docs/TRUST.md, *The dynamic loader*.
 
 **No global `LEAN_CC`.** Setting `LEAN_CC=lean-cc` is not supported: it

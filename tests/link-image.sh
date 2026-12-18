@@ -1485,4 +1485,33 @@ else
   else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
 fi
 
+
+# Foreign objects under PT_GNU_RELRO (issue #244, the foreign-RELRO PR),
+# through the reader and the model, not the predicate alone: gcc's
+# relro_tab (relro-tab.c), relocated pointers in a PIE's .data.rel.ro
+# under PT_GNU_RELRO, linked by gcc -pie -z now with a lean-cc unit.
+# One that does not mention it passes from its records and runs; one
+# that reads it is refused, the range meeting an object our units
+# mention (`ImageCheck.dynamicProblemsWith`).
+fr="$out/frelro"; mkdir -p "$fr"
+if gcc -c -O2 -fPIE "$src/relro-tab.c" -o "$fr/tab.o" && "$cc" -c -fPIE "$src/relro-main.c" -o "$fr/main.o" \
+   && "$cc" -c -fPIE "$src/relro-use.c" -o "$fr/use.o" \
+   && gcc -pie -Wl,-z,now "$fr/main.o" "$fr/tab.o" -o "$fr/a" && gcc -pie -Wl,-z,now "$fr/use.o" "$fr/tab.o" -o "$fr/b"; then
+  # relro_tab is in .data.rel.ro, inside the page-rounded range.
+  read -r fv fz fn < <(LC_ALL=C readelf -sW "$fr/a" | awk '$8 == "relro_tab" && $4 == "OBJECT" { print $2, $3, $7 }')
+  frsec=$(LC_ALL=C readelf -SW "$fr/a" | sed -n 's/^ *\[ *\([0-9]*\)\] \([^ ]*\) .*/\1 \2/p' | awk -v n="${fn:-x}" '$1 == n { print $2 }')
+  read -r rv rz < <(LC_ALL=C readelf -lW "$fr/a" | awk '$1 == "GNU_RELRO" { print $3, $6 }')
+  if [ -z "${fv:-}" ] || [ "$frsec" != .data.rel.ro ] || [ -z "${rv:-}" ] \
+     || [ $(( 16#$fv )) -lt $(( rv & ~0xfff )) ] || [ $(( 16#$fv + fz )) -gt $(( (rv + rz) & ~0xfff )) ]; then
+    fail "foreign RELRO: relro_tab (${fv:-none}, size ${fz:-none}, in ${frsec:-none}) is not inside the protected pages (${rv:-none}, ${rz:-none})"
+  else
+    if "$cc" --check-image="$fr/a" > "$fr/a.chk" 2>&1 && [ ! -s "$fr/a.chk" ] && "$fr/a"; then
+      pass "foreign RELRO: a foreign object our unit does not mention under PT_GNU_RELRO passes from the records, runs"
+    else fail "foreign RELRO: the unmentioned relro_tab: $(head -3 "$fr/a.chk")"; fi
+    if "$cc" --check-image="$fr/b" > "$fr/b.chk" 2>&1; then fail "foreign RELRO: a unit reading relro_tab under PT_GNU_RELRO passed"
+    elif has -F "(PT_GNU_RELRO) meets our pieces, code or an object" < "$fr/b.chk"; then
+      pass "foreign RELRO: a foreign object our unit reads under PT_GNU_RELRO is refused"
+    else fail "foreign RELRO: the mentioned relro_tab: $(head -3 "$fr/b.chk")"; fi
+  fi
+else fail "foreign RELRO: cannot build the fixtures"; fi
 [ "$nfail" -eq 0 ]

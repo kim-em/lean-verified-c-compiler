@@ -7667,7 +7667,7 @@ MUTATIONS += [
          test=(ELFTESTS, "relro_foreign_objects")),
     dict(id="m6-relro-unknown",
          what="dynamicProblems: the below-end rule for an object of size 0 that our units mention removed "
-              "(one starting inside the range is still refused)",
+              "(only one starting strictly inside the range is still refused; one at its start passes)",
          file=IMGCHECK,
          hunks=[("if unk then a < hi else", "if false then a < hi else")],
          test=(ELFTESTS, "relro_unknown_extent")),

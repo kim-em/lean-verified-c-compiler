@@ -3532,18 +3532,27 @@ EOF
   else
     lake_bg "$cc" --check-image="$exe" > "$lk/chk-now.log" 2>&1; chk=$?
     lake_bg "$exe" > "$lk/got-now.txt"; run_rc=$?
-    # The page-rounded PT_GNU_RELRO range and the objects meeting it, the
-    # hex fields read by awk digit by digit (mawk has no strtonum).
-    local ra
-    ra=$(LC_ALL=C readelf -lW "$exe" | awk '$1 == "GNU_RELRO" { print $3, $6 }')
-    if [ -n "$ra" ]; then
-      local rlo=$(( ${ra% *} & ~0xfff )) rhi=$(( (${ra% *} + ${ra#* }) & ~0xfff ))
-      nrel=$(LC_ALL=C readelf -sW "$exe" | awk -v lo="$rlo" -v hi="$rhi" '
-        function hx(s,  n, i) { sub(/^0x/, "", s); n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
-        $4 == "OBJECT" && ($5 == "GLOBAL" || $5 == "WEAK") && $7 != "UND" && $8 != "__dso_handle" {
-          v = hx($2); z = ($3 ~ /^0x/) ? hx($3) : $3 + 0
-          if (z > 0 && v < hi && v + z > lo) c++ }
-        END { print c + 0 }')
+    # The exemption is exercised: the file has one PT_GNU_RELRO header,
+    # whose page-rounded range is nonempty, and global or weak objects of
+    # positive size other than __dso_handle, defined in `.data.rel.ro`
+    # (so in the model's symbol table), meet it, among them the runtime's
+    # vtable _ZTVN4lean9exceptionE. The hex fields are read by awk digit
+    # by digit (mawk has no strtonum); each readelf must succeed.
+    local rlo rhi ra
+    if LC_ALL=C readelf -lW "$exe" > "$lk/now.seg" 2>&1 && LC_ALL=C readelf -SW "$exe" > "$lk/now.sec" 2>&1 \
+       && LC_ALL=C readelf -sW "$exe" > "$lk/now.sym" 2>&1 && [ "$(awk '$1 == "GNU_RELRO"' "$lk/now.seg" | wc -l)" -eq 1 ]; then
+      ra=$(awk '$1 == "GNU_RELRO" { print $3, $6 }' "$lk/now.seg")
+      rlo=$(( ${ra% *} & ~0xfff )); rhi=$(( (${ra% *} + ${ra#* }) & ~0xfff ))
+      if [ "$rlo" -lt "$rhi" ]; then
+        sed -n 's/^ *\[ *\([0-9]*\)\] \([^ ]*\) .*/\1 \2/p' "$lk/now.sec" > "$lk/now.secidx"
+        awk -v lo="$rlo" -v hi="$rhi" '
+          function hx(s,  n, i) { sub(/^0x/, "", s); n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
+          FNR == NR { sec[$1] = $2; next }
+          $4 == "OBJECT" && ($5 == "GLOBAL" || $5 == "WEAK") && sec[$7] == ".data.rel.ro" && $8 != "__dso_handle" {
+            v = hx($2); z = ($3 ~ /^0x/) ? hx($3) : $3 + 0
+            if (z > 0 && v < hi && v + z > lo) print $8 }' "$lk/now.secidx" "$lk/now.sym" > "$lk/now.relobjs"
+        if grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(wc -l < "$lk/now.relobjs"); else nrel=0; fi
+      fi
     fi
     if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
        && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt"; then

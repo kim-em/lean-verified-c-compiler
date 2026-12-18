@@ -1777,17 +1777,23 @@ executables*) passes the linked-image check when the reader
     to its read-only ranges (`Image.readOnly`, `Linked.relro`, above), and the check keeps our pieces,
     every object of the model's symbol table that our units mention
     (`L.symbols`, ours or foreign, whose name an instruction or data
-    word of our pieces refers to; one whose modeled size is 0, after
-    the reader's symbol processing (`Elf.File.dsoHandleSize`), has an
-    unknown extent, an assembly definition without `.size`, and
+    word of our pieces refers to; the check treats one whose modeled
+    size is 0, after the reader's symbol processing
+    (`Elf.File.dsoHandleSize`), as of unknown extent, its size being
+    unavailable for an assembly definition without `.size`, say, or one
+    our units declare as an array of unknown size, and
     `dynamicProblems` refuses the range when it starts below the
     range's end, wherever it starts) (an object our units do not
     mention may lie there, as a foreign unit's local objects such as
     `.data.rel.ro.local` may, *What the open target semantics assumes of
     the environment*: foreign `.data.rel.ro`, the Lean runtime's C++
     typeinfo and vtables, a PIE's `__dso_handle`; no source block there
-    is writable. Our code reaches it only through a pointer a foreign
-    function hands it. If no unit keeps a declaration of it (an unused
+    is writable. Our code names no such object, so a pointer to it that
+    our code uses comes from outside our units: from foreign memory (a
+    foreign initializer's pointer bytes, which the model reads as
+    integers, with no provenance; docs/C-SEMANTICS.md, *Restrictions*,
+    7), or from the environment (a foreign function's result, a
+    call-in's argument, `Open.Step.callIn`; 8 (d)). If no unit keeps a declaration of it (an unused
     declaration contributes no symbol, `C.unitSyms`), its nonempty
     modeled extent is in the footprint (`Open.footprint`), so
     announcing it is a contract violation and such a pointer has no

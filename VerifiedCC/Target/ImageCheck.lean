@@ -1012,10 +1012,12 @@ the predicate below refuses (PR 21's fourth and eighth reviews), with
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
-  -- An object of modeled size 0 (after the reader's symbol processing,
-  -- `Elf.File.dsoHandleSize`) that our units mention has an extent the symbol
-  -- table does not record (an array of unknown size declared elsewhere, C17 6.7.6.2p4): it may
-  -- reach any address above its start (#169's first review). Read only
+  -- The check treats an object of modeled size 0 (after the reader's
+  -- symbol processing, `Elf.File.dsoHandleSize`) that our units mention
+  -- as of unknown extent, which may reach any address above its start
+  -- (#169's first review): its size can be unavailable, for an assembly
+  -- definition without `.size`, say, or one our units declare as an
+  -- array of unknown size (C17 6.7.6.2p4). Read only
   -- when some range is protected (#169's twenty-fourth review).
   -- An empty range (both ends on one page) protects nothing: glibc
   -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
@@ -1049,8 +1051,13 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- from anywhere below its end. An object our units do not mention
     -- may (issue #244: the Lean runtime's C++ typeinfo and vtables in
     -- `.data.rel.ro`, a PIE's `__dso_handle`), as a foreign unit's local
-    -- objects may: no source block there is writable. Our code reaches
-    -- it only through a pointer the environment hands it. With no
+    -- objects may: no source block there is writable. Our code names
+    -- no such object, so a pointer to it that our code uses comes from
+    -- outside our units: from foreign memory (a foreign initializer's
+    -- pointer bytes, which the model reads as integers, with no
+    -- provenance; docs/C-SEMANTICS.md, *Restrictions*, 7), or from the
+    -- environment (a foreign function's result, a call-in's argument,
+    -- `Open.Step.callIn`; 8 (d)). With no
     -- declaration a unit keeps (an unused one contributes no symbol,
     -- `C.unitSyms`), its nonempty modeled extent is in the footprint
     -- (`Open.footprint`), so such a pointer has no provenance for that
