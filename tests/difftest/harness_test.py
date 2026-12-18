@@ -64,6 +64,8 @@ def driver_cases():
                   "completed: the program depends on the leniency the frontend gives system "
                   "headers, and elaborated without it, it is rejected (y [e]); "
                   "outside the verified subset")
+    THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
+           "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
     PROBE = "the frontend's preprocessor probe failed: cannot run gcc [cpp.probe]"
     WARN = "warning: ignoring #pragma foo [pragma.unknown]"
 
@@ -81,6 +83,10 @@ def driver_cases():
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
+        ([f"lean-cc: {P}: {THR}", SUM], "out", "the refusal of <threads.h> in a C99 unit is a rejection"),
+        ([f"{P}:1:2: warning: thr-warn [cpp.warning]", f"lean-cc: {P}: {THR}", SUM], "out",
+         "the <threads.h> refusal after the frontend's warnings is a rejection"),
+        ([f"lean-cc: {P}: {THR}; more", SUM], "error", "the <threads.h> refusal with text appended is no rejection"),
         ([f"{P}:1:1: {WARN}", f"lean-cc: {P}:2:12: {REM}", SUM], "out",
          "a subset refusal after the frontend's warnings is a rejection"),
         ([f"{P}:1:9: warning: cannot run until input is ready [pragma.message]", f"lean-cc: {P}:2:12: {REM}", SUM],
@@ -302,6 +308,19 @@ def run(d):
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, f"chk-{want}-{len(body)}-{abs(hash(what))}", body)
         t(f"slice check: {what}", harness.slice_check([chk], good, timeout=3)[0] == want)
+    THR = ("<threads.h> (/usr/include/threads.h) is not supported in a C99 unit: it is the thread support "
+           "library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)")
+    THR2 = THR.replace("/usr/include/threads.h", "/opt/a\u2028b/threads.h")
+    chk = script(d, "chk-exempt-thr", 'printf \'%s\\n\' "$2:2:2: error: #error after_read [cpp.error]" >&2\n'
+                 f'printf \'%s\\n\' "lean-cc: $2: {THR2}" >&2\n'
+                 'printf \'%s\\n\' "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: an exempt diagnostic does not hide the <threads.h> refusal",
+      harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "out")
+    chk = script(d, "chk-exempt-only", 'printf \'%s\\n\' "$2:2:2: error: #error after_read [cpp.error]" >&2\n'
+                 'printf \'%s\\n\' "lean-cc: $2: rejected by lean-c-frontend" >&2\n'
+                 'printf \'%s\\n\' "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: the exempt diagnostic alone is in (the control)",
+      harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "in")
     t("slice check: a checker that cannot be started is a checker error",
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
 

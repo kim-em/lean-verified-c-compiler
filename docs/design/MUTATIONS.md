@@ -5946,6 +5946,56 @@ match.
 | `c1-slice-abi` | Frontend/Slice | checkCovered: a definition outside DefCovered is in the slice | IntakeTests `valist_param_rejected` | not measured |
 | `c1-slice-abi-unchecked` | Frontend/Slice | checkAt: definitions are not checked against DefCovered | IntakeTests `valist_param_check` | not measured |
 
+
+## The ABI relation completed for the switch (decision 50, PR C2a)
+
+The cases of `Target/X64/Abi.lean` added for the switch to machine events
+(`Readable`, `ArgsInAt`, `abiTy` of an `unread` value, `AbiMatch`'s
+`callInUncovered` case, `AccsMatch`'s `xchg` and `forbidden` cases) and
+the access bytes of `Target/X64/Event.lean` (`accByte`, `liftAccess`,
+`liftFrom`; docs/design/ABI-MATCH.md, sections 2 and 4), tested directly
+by `VerifiedCC/Target/AbiTests.lean`. Thirteen PR B and C1 mutants were
+re-anchored on the changed text (`Touches` and `AccsMatch.vol` now read
+the access's width, `AccsMatch` takes the `xchg` tag, a call in reads
+`ArgsInAt`): `m50-callin-addr`, `m50-callin-args`, `m50-callin-ops`,
+`m50-callin-top`, `m50-touches-hi`, `m50-touches-lo`, `m50-touches-empty`,
+`m50-accs-skip`, `m50-accs-bytes`, `m50-accs-width`, `m50-accs-rest`,
+`m50-accs-missing` and `c1-accs-unread`; `m50-inwindow` and
+`m50-inwindow-start` are unchanged: they mutate `InWindow`, which
+`Readable` calls, but their named tests exercise `ArgsAt`; the call-in
+window is tested directly by `c2a-readable-window` (`argsInAt_unread_top`)
+and `m50-callin-top` (`not_abiMatch_callIn_stack_top`). The 38 entries were
+run once each (`scripts/mutation_check.py -j 4`, without the artifact
+cache), each killed by the named test: the other 37 in one batch, and
+`c2a-evmatch-tag`, added after Codex's first review of PR #485, in a
+separate run then.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `c2a-abity-unread-class` | Target/X64/Abi | abiTy: an unread argument is classified by the other class | Target/AbiTests `not_argsInAt_unread_sse` | not measured |
+| `c2a-readable-window` | Target/X64/Abi | Readable: a stack slot reaching past the free stack is readable | Target/AbiTests `argsInAt_unread_top` | not measured |
+| `c2a-readable-mapped` | Target/X64/Abi | Readable: a stack slot with an unmapped byte is readable | Target/AbiTests `argsInAt_unread_hole` | not measured |
+| `c2a-argsin-unread` | Target/X64/Abi | ArgsInAt: an unread argument may be in a readable slot | Target/AbiTests `not_argsInAt_unread_readable` | not measured |
+| `c2a-argsin-readable` | Target/X64/Abi | ArgsInAt: a passed argument may be in an unreadable slot | Target/AbiTests `not_argsInAt_unread_top_value` | not measured |
+| `c2a-argsin-bytes` | Target/X64/Abi | ArgsInAt: a passed argument's slot need not hold its bytes | Target/AbiTests `not_abiMatch_callIn_args` | not measured |
+| `c2a-callin-argsin` | Target/X64/Abi | AbiMatch: a call in's arguments are read as a call out's | Target/AbiTests `abiMatch_callIn_unread` | not measured |
+| `c2a-uncovered-addr` | Target/X64/Abi | AbiMatch: an uncovered call in may be at any address | Target/AbiTests `not_abiMatch_callInUncovered_addr` | not measured |
+| `c2a-uncovered-ops` | Target/X64/Abi | AbiMatch: an uncovered call in may have other operations | Target/AbiTests `not_abiMatch_callInUncovered_ops` | not measured |
+| `c2a-uncovered-none` | Target/X64/Abi | AbiMatch: an uncovered call in matches no machine call in | Target/AbiTests `abiMatch_callInUncovered` | not measured |
+| `c2a-xchg-tag` | Target/X64/Abi | AccsMatch: any instruction's read and write may be one volatile write | Target/AbiTests `not_accsMatch_xchg_plain` | not measured |
+| `c2a-xchg-width` | Target/X64/Abi | AccsMatch: an xchg may write fewer bytes than the value's width | Target/AbiTests `not_accsMatch_xchg_width` | not measured |
+| `c2a-xchg-unread` | Target/X64/Abi | AccsMatch: an xchg may write an unread value | Target/AbiTests `not_accsMatch_xchg_unread` | not measured |
+| `c2a-xchg-bytes` | Target/X64/Abi | AccsMatch: an xchg may write other bytes than the value's | Target/AbiTests `not_accsMatch_xchg_value` | not measured |
+| `c2a-forbidden-touch` | Target/X64/Abi | AccsMatch: an access touching no volatile range may be forbidden | Target/AbiTests `not_accsMatch_forbidden_other` | not measured |
+| `c2a-forbidden-end` | Target/X64/Abi | AccsMatch: events may follow a forbidden access | Target/AbiTests `not_accsMatch_forbidden_more` | not measured |
+| `c2a-forbidden-none` | Target/X64/Abi | AccsMatch: an unmatched access to a volatile range never ends a block | Target/AbiTests `accsMatch_forbidden_after` | not measured |
+| `c2a-evmatch-tag` | Target/X64/Abi | EvMatch: an instruction's accesses are matched as if it were never an xchg | Target/AbiTests `evMatch_xchg` | not measured |
+| `c2a-lift-before` | Target/X64/Event | liftAccesses: a read sees the memory before the step even after a write of the step | Target/AbiTests `lift_write_read` | not measured |
+| `c2a-lift-once` | Target/X64/Event | liftAccesses: a byte written twice is taken from the memory after the step | Target/AbiTests `lift_twice` | not measured |
+| `c2a-lift-after` | Target/X64/Event | liftAccesses: a byte written once is taken from the memory before the step, for the write and for a later read of it | Target/AbiTests `lift_read_write` | not measured |
+| `c2a-lift-prefix` | Target/X64/Event | liftAccesses: the accesses before an access are not counted | Target/AbiTests `lift_write_read` | not measured |
+| `c2a-lift-width` | Target/X64/Event | liftAccess: an access is one byte narrower than its span | Target/AbiTests `lift_read_write` | not measured |
+
 ## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
 
 Each block records the byte ranges of its volatile-qualified subobjects
