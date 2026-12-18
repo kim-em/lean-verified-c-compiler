@@ -436,6 +436,43 @@ theorem lit_bf_zero_bounds_stuck :
     cases hbf.symm.trans bfs_a
     exact noBFInit_small _ hin
 
+/-- **`RedUB.litZeroBFUB`'s witness**, in `SemTestsBitfields.memFr`
+(restriction 1 (b), issue #309). -/
+theorem lit_bf_zero_place_ub : RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) SemTestsBitfields.memFr :=
+  .litZeroBFUB rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ SemTestsBitfields.memFr_frags
+    SemTestsBitfields.memFr_no_bfwrite (slots_open slots_nil)
+
+/-- **No `RedUB` of the literal in `memB [7]`** (see `RedUB.litZeroBFUB`,
+`lit_bf_zero_runs`). -/
+theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) (memB [7]) := by
+  intro h
+  cases h with
+  | litZeroBFUB hl hlv hs hbf _ _ hn _ =>
+    rw [el_bfs] at hlv; cases hlv
+    simp [stB] at hs; obtain ⟨rfl, rfl⟩ := hs
+    cases hbf.symm.trans bfs_a
+    cases hl.symm.trans (rfl : (XV bfsTy).act.locals litName = some 0)
+    exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
+  | _ => first
+    | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
+    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed]
+
+/-- **No `RedUB` of the literal in `SemTestsBitfields.memOob`** (see
+`RedUB.litZeroBFUB`; mutant `rf-litzerobf-inblock`). -/
+theorem lit_bf_zero_oob_not_ub :
+    ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) SemTestsBitfields.memOob := by
+  intro h
+  cases h with
+  | litZeroBFUB hl hlv hs hbf _ hfr _ _ =>
+    rw [el_bfs] at hlv; cases hlv
+    simp [stB] at hs; obtain ⟨rfl, rfl⟩ := hs
+    cases hbf.symm.trans bfs_a
+    cases hl.symm.trans (rfl : (XV bfsTy).act.locals litName = some 0)
+    exact SemTestsBitfields.memOob_frags (hfr _ rfl)
+  | _ => first
+    | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
+    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed]
+
 /-! ### Outside the domain, and sequencing -/
 
 /-- `struct S1` with a `volatile` bit-field `a` (`SemTestsBitfields.s1Vol`). -/

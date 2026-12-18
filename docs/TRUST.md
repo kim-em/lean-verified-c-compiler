@@ -980,9 +980,22 @@ its boundary assumes of the other code in the process:
   parameter; a return or an `asm` block's end carrying one is impossible,
   and `AccsMatch.vol` matches no volatile event of an `unread` value
   (mutant `c1-accs-unread`).
-  `Event.forbidden` is never produced by a C step. Both are C-side
-  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
-  trusted text.
+  `Event.forbidden` is never produced by a C step. `AbiVal.unread`,
+  `Event.callInUncovered` and `Event.forbidden` are C-side vocabulary
+  for the trusted `Abi.EvMatch` relation (`AccsMatch` for a machine
+  memory event, an instruction's accesses; `AbiMatch` for every other
+  machine event), so they are trusted text. The
+  relation has cases for all three since PR C2a: `ArgsInAt` matches an
+  `unread` argument exactly to a stack slot that is not readable (a
+  slot is readable when every value byte, not counting the slot's
+  padding, is mapped and inside the free stack), the
+  `callInUncovered` case a machine call in at the same address with the
+  same operations, and `AccsMatch.forbidden` an unmatched access that
+  touches a range of `Ctx.volRanges` (the static volatile ranges
+  `Open.volRangesOf` selects: those of objects our units define, or
+  declare and use),
+  ending its block. The statements use
+  the relation from PR C2c on.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
@@ -1216,6 +1229,22 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Objects that cannot all be placed below the bound** (issue #309,
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
+  `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
+  `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
+  `EnvBadOps.allocBad` and `ArgsMem.mk` (and the proved lemma
+  `Proof.CStep.alloc_consistent`). The trust is that these rules are the
+  model's, not C17's: C17
+  sets no limit on the number of objects (5.2.4.1 gives minimum
+  capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
+  `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
+  the rules of restriction 1, see `SemTestsRestriction1.table` (issue
+  #313; the legacy per-placement rules, #375). For the target's
+  addresses, see `Bridge.MemInv.placement` and `MemInv.keepsBound`. The
+  statement text of `Correctness.lean` is unchanged (its dependency fingerprints
+  change). Proof-level interfaces, such as the bridge's placement
+  witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the

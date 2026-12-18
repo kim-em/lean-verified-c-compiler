@@ -3573,7 +3573,7 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
     (startMem_grid _ (by omega)) (by simp [startMem, hl]) (by decide) (by decide) rfl
   have hm : ArgsMem (startMem (LMix.resolveWith LinkEnv.plain ch)) [] (argMem (LMix.resolveWith LinkEnv.plain ch))
       ((startMem (LMix.resolveWith LinkEnv.plain ch)).next) :=
-    .mk .nil ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩
+    .mk .nil ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩ (SemTestsMainArgv.keeps_grid _ _ hg rfl)
   have hs : StartupOK (LMix.resolveWith LinkEnv.plain ch) (argMem (LMix.resolveWith LinkEnv.plain ch)) :=
     ⟨fun s hs d hd => by simp [ho s hs] at hd, fun s hs d hd => by simp [ho s hs] at hd⟩
   refine ⟨⟨rfl, by decide, by decide, ⟨ch, mix_ok ch hch, rfl⟩, mix_links ch hch, _, [],

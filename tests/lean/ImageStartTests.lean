@@ -240,8 +240,7 @@ theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.P
         rcases hd with rfl | rfl <;> omega
       · show 0 < (0x405000 : Nat) + b * d
         omega
-      · show (0x405000 : Nat) + b * d + 4 ≤ 2 ^ 47
-        rcases hd with rfl | rfl <;> omega
+      · simp [blkI, Block.Fits, Mem.addrBound]
     · obtain ⟨h2, rfl⟩ := hcase b blk hb
       obtain ⟨h3, rfl⟩ := hcase b' blk' hb'
       have h2n : @LT.lt Nat _ b 2 := h2
@@ -249,13 +248,20 @@ theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.P
       have hne' : @Ne Nat b b' := hne
       show (0x405000 : Nat) + b * d + 4 ≤ 0x405000 + b' * d ∨ (0x405000 : Nat) + b' * d + 4 ≤ 0x405000 + b * d
       rcases hd with rfl | rfl <;> omega
-  exact ⟨⟨_, cons 4 (.inl rfl), by simp [Mem.locOf]⟩, ⟨_, cons 8 (.inr rfl), by simp [Mem.locOf]⟩⟩
+  have bnd : ∀ d, d = 4 ∨ d = 8 → Mem.Bounded mAB (fun b => (0x405000 : Nat) + b * d) := by
+    intro d hd b blk hb
+    obtain ⟨h2, rfl⟩ := hcase b blk hb
+    have h2' : @LT.lt Nat _ b 2 := h2
+    show (0x405000 : Nat) + b * d + 4 ≤ 2 ^ 47
+    rcases hd with rfl | rfl <;> omega
+  exact ⟨⟨_, Mem.placement_of_bounded (cons 4 (.inl rfl)) (bnd 4 (.inl rfl)), by simp [Mem.locOf]⟩,
+    ⟨_, Mem.placement_of_bounded (cons 8 (.inr rfl)) (bnd 8 (.inr rfl)), by simp [Mem.locOf]⟩⟩
 
 /-- **With the image's placement, `&a + 1 == &b` is the image's
 outcome**: no placement of the pinned memory (whatever the memory) puts
 `b` anywhere but right after `a`. -/
 theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_linux unitsAB abL m) (.blk 0 4) (.blk 1 0) false := by
-  rintro ⟨pl, ⟨_, _, hc⟩, h⟩
+  rintro ⟨pl, ⟨⟨_, _, hc⟩, _⟩, h⟩
   have hp : ∀ c ∈ Main.pins .x86_64_linux unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
     intro c hc'
     exact hc c (List.mem_append_left _ hc')
@@ -410,9 +416,9 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
   · intro b blk hb
     rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact ⟨by show 0x403100 % 4 = 0; decide, by show 0 < 0x403100; decide,
-        by show 0x403100 + 4 ≤ 2 ^ 47; decide, fun a ha => by cases ha; rfl⟩
+        by simp [bYr, bY, Block.Fits, Mem.addrBound], fun a ha => by cases ha; rfl⟩
     · exact ⟨by show 0x401000 % 1 = 0; decide, by show 0 < 0x401000; decide,
-        by show 0x401000 + 1 ≤ 2 ^ 47; decide, fun a ha => by cases ha; rfl⟩
+        by simp [bMainY, Block.Fits, Mem.addrBound], fun a ha => by cases ha; rfl⟩
   · intro b b' blk blk' hne hb hb' _ _
     rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rcases mYr_cases b0 b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
