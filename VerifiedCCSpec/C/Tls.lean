@@ -176,22 +176,12 @@ def Mem.threadStart (L : Linked) (m : Mem) : Mem × Nat × TlsMap :=
   let r := Mem.startTls L m L.tlsSyms
   ({ r.1 with clock := m.clock + 1 }, m.clock, r.2)
 
-/-- **A thread's start that the memory can hold**: `Mem.threadStart`,
-when some placement of the memory with the new instances is consistent
-(`Mem.Consistent`), from a memory in which no block is born at the
-current time (every allocation but `Mem.allocTls` advances the clock, so
-this holds unless an instance was allocated outside a thread's start). Not at time zero, the main thread's start (`InitMem` starts the clock
-at one): a thread started then could not end (`TlsExit` refuses time
-zero). Nor below the startup blocks (the symbols' and the string
-literals', `InitMem.next`): the instances are allocated at `m.next` and
-after, so none is a startup block, which `TlsExit` never ends. Nor over
-a block: no block is at `m.next` or after (as `InitMem.noOther` and every
-allocation keep), so `Mem.allocTls` replaces none.
-The tick `m.clock` is then the new thread's alone: the blocks born at it
-are exactly its instances, which is what `TlsExit` ends. Instances that
-no placement can hold are an explicit restriction of the supported
-domain, as for automatic objects (`AllocLocals`, "object too large to
-place"): the start is not a step. The relation a multi-threaded
+/-- **A thread's start that the memory can hold**: `Mem.threadStart`
+(see the premises; issue #309). Why the premises: a thread started at
+time zero could not end (`TlsExit` refuses time zero); `TlsExit` never
+ends a startup block (`InitMem.next`); and the blocks born at the new
+tick must be exactly the thread's instances, which is what `TlsExit`
+ends. The relation a multi-threaded
 semantics uses at a thread's start (giving the memory, the start time
 and the instance map); `Mem.threadStart` is the computation.
 

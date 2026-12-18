@@ -78,6 +78,7 @@ theorem toplevel_zero_envBad :
   | callInUB h => exact absurd h hc
   | envBad => rfl
   | asmBad => rfl
+  | envPlaceUB _ h => exact absurd h hc
 
 /-- **In the most general environment the call is permitted**, into `f`,
 whose body divides by `0`: the safe-program corollary needs the

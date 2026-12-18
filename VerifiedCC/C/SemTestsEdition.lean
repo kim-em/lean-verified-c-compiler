@@ -97,6 +97,7 @@ theorem response_c99_caller_envBad (e : RExpr) (c : ExprCont) (k : Cont) (m : Me
     simp [editionSpec, Lmix, actA, Act.start, Profile.ofStd] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB hops _ _ hf => simp [envRespOps] at hops; subst hops; cases hf
 
 /-- That step exists: the response is the environment's violation
 (`EnvViolation`'s `extRet` case, by the C99 clause), not an impossible
@@ -152,9 +153,11 @@ theorem main_return_c17_no_ub (s' : CState) :
   intro h
   cases h with
   | step hs =>
-    cases hs <;> rename_i h _ _
-    · exact h ⟨_, _, .val (.int rfl)⟩
-    · exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) h
+    cases hs with
+    | retOutUB _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutShareUB _ _ _ hno =>
+      exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+    | retNoreturnUB hn => exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) hn
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
 /-- The environment's operations during the call (`Step.envStep`), with
@@ -173,6 +176,7 @@ theorem envStep_c99_caller_envBad (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem
   | envStep hal => simp [editionSpec, Lmix, actA, Act.start, Profile.ofStd] at hal
   | envBad => rfl
   | asmBad h => simp [AsmViolation] at h
+  | envPlaceUB hops _ _ hf => simp [envRespOps] at hops; subst hops; cases hf
 
 /-- That step exists: the operations are the environment's violation
 (`EnvViolation`'s `envStep` case, by the C99 clause). -/
@@ -229,9 +233,11 @@ theorem main_return_unit1_c17_no_ub (s' : CState) :
   intro h
   cases h with
   | step hs =>
-    cases hs <;> rename_i h _ _
-    · exact h ⟨_, _, .val (.int rfl)⟩
-    · exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) h
+    cases hs with
+    | retOutUB _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutShareUB _ _ _ hno =>
+      exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+    | retNoreturnUB hn => exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) hn
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
 end VerifiedCC.C.SemTestsEdition
