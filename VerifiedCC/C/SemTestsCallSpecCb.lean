@@ -1298,7 +1298,10 @@ theorem ep_no_div : ∀ c₁, Star SEP (.wait [gPend] epMem, []) [.callIn 64 [] 
 /-- **The environment's placement failure during an external call is
 excused** (`CallInTotal.safe`'s `EnvPlaceStep`): the invocation is a
 callback during `g` (the stack `[gPend]`), whose call in takes
-`ep_step`, undefined behaviour of the environment's. -/
+`ep_step`, undefined behaviour of the environment's. A later excused
+step, inside the invoked call, is not exercised (a known limit): at an
+`asm` turn every block is already placed (`Step.asmS0`), so it would
+need the callee's own external call. -/
 theorem ep_nested : CallInTotal LPQ EnvSpec.any anySpec [gPend] epMem [] 64 [] epOps :=
   ⟨ep_safe, ep_noStuck, fun _ _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial,
     ep_no_div⟩
