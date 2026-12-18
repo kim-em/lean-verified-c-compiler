@@ -7,21 +7,21 @@ import VerifiedCC.Proof.Lower.StmtAt
 /-!
 # Tests of the statement simulation at the flag
 
-Regressions for the assembly's first two PRs, the statement step lemmas,
-the calls, the returns and the environment with the floats slice
-(`fl = true`):
+Regressions for the assembly's PRs, the statement step lemmas, the
+calls, the returns, the environment and the code's first statement with
+the floats slice (`fl = true`):
 
 - the statement simulation at `true` (`stmtAt_reach`) is about the
   expression match at `true` (`exprMatchAt true`), the relations at
   `true` (`MSAt`, `InvAt true`, `ReachAt true`) and the setting at `true`
-  (`SettingAt true`). Its only hypothesis is the code's first statement
-  (`ExprCodeOKH true`); the same theorem is the statement simulation at
+  (`SettingAt true`), with no other hypothesis; the same theorem is the
+  statement simulation at
   `false` (`exprMatch`, `MS`, `Inv`, `Reach`). So are the steps of every
   matched state (`msAt_reach`): at an expression, a return or the
   environment;
-- the facts of the expression match at `true` (`exprFactsAt`) take only
-  the same fact: their start, step and calls (`exprMatch_call`) are the
-  flag's;
+- the facts of the expression match at `true` (`exprFactsAt`) take no
+  hypothesis: their start, step, code (`exprMatch_codeOK`) and calls
+  (`exprMatch_call`) are the flag's;
 - the step of a ready call (`call_reach`) holds at `true` from the
   setting, and the returns' (`ret_step`) and the environment's
   (`wait_step`) from the setting, for the expression match at `true`
@@ -52,38 +52,36 @@ open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 
 /-! ### The statement simulation at `true` -/
 
-example (hcode : ExprCodeOKH true)
-    {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i S K a' stk' m' s k a stk m l t'}
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hcode hS hms hinv h
+  stmtAt_reach hS hms hinv h
 
 /-- The statement simulation at `false` too, for the expression match at
 `false`. -/
-example (hcode : ExprCodeOKH false)
-    {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
+example {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : Inv ps (.stmt s k a stk m)) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     Reach (exprMatch us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtAt_reach hcode hS hms hinv h
+  stmtAt_reach hS hms hinv h
 
-example (hcode : ExprCodeOKH true) :
+example :
     ∃ F : ExprFactsAt true, ∀ ps us, F.EM ps us = exprMatchAt true us :=
-  ⟨exprFactsAt hcode, fun _ _ => rfl⟩
+  ⟨exprFactsAt true, fun _ _ => rfl⟩
 
-/-- **The steps of every matched state at `true`**, from the code's
-first statement alone. -/
-example (hcode : ExprCodeOKH true) {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i t s₁ l t'}
+/-- **The steps of every matched state at `true`**, from the setting
+alone. -/
+example {ps us} [Profiles ps] (hS : SettingAt true ps us) {E log i t s₁ l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true ps s₁) (h : Lc.Step us E log t l t') :
     ReachAt true (exprMatchAt true us) ps us E i (s₁, log) l t' :=
-  msAt_reach hcode hS hms hinv h
+  msAt_reach hS hms hinv h
 
 /-- The steps of every matched state at `false` too. -/
-example (hcode : ExprCodeOKH false) {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
+example {ps us} [Profiles ps] (hS : Setting ps us) {E log i t s₁ l t'}
     (hms : MS (exprMatch us) ps us i t s₁) (hinv : Inv ps s₁) (h : Lc.Step us E log t l t') :
     Reach (exprMatch us) ps us E i (s₁, log) l t' :=
-  msAt_reach hcode hS hms hinv h
+  msAt_reach hS hms hinv h
 
 /-! ### Calls, returns and the environment at `true` -/
 

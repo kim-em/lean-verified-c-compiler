@@ -12,7 +12,7 @@ The backward simulation from the lowered units' `Lc.lts` to the C units'
 `C.openLTS`, with the overall relation `Rel` (`Rel.lean`), from its step
 lemmas:
 
-* `Rel.reach`: a target step that every matching C state with the
+* `RelAt.reach`: a target step that every matching C state with the
   invariants reaches (`Reach`, `ExprFacts.lean`) is matched as
   `Sem.BSim.step` asks; the invariants of the C state reached are those
   of the matching state, along C's steps (`InvAt.star`);
@@ -57,10 +57,10 @@ theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {
   · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hp, hi⟩, hr⟩
 
 /-- **From what a target step reaches to the simulation's step.** -/
-theorem Rel.reach (hS : Setting ps us) {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
-    {l : Option C.Event} {t' : Lc.State} (h : Rel EM ps us E i (t, log) s)
-    (hm : ∀ s₁, MS EM ps us i t s₁ → Inv ps s₁ → Reach EM ps us E i (s₁, log) l t') :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', Rel EM ps us E i' (t', log ++ l.toList) s' ∧
+theorem RelAt.reach {fl : Bool} (hS : SettingAt fl ps us) {i : Nat} {t : Lc.State} {log : List C.Event}
+    {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us fl E i (t, log) s)
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl ps s₁ → ReachAt fl EM ps us E i (s₁, log) l t') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨sC, slog⟩ := s
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
@@ -166,10 +166,10 @@ theorem ms_reach (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) {E : C.E
 def bsim (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) (E : C.EnvSpec) :
     BSim (Lc.lts us E) (C.openLTS (srcL ps) E) where
   R := Rel (F.EM ps us) ps us E
-  final := fun h hf => Rel.final h hf
-  ub := fun h hu => Rel.ub h hu
-  envBad := fun h hu => Rel.envBad h hu
-  trap := fun h ht => Rel.trap h ht
+  final := fun h hf => RelAt.final h hf
+  ub := fun h hu => RelAt.ub h hu
+  envBad := fun h hu => RelAt.envBad h hu
+  trap := fun h ht => RelAt.trap h ht
   progress := fun h hf => by
     rcases G.progress hS h hf with h | h | h
     · exact .inl h
@@ -180,7 +180,7 @@ def bsim (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) (E : C.EnvSpec) 
     obtain ⟨t₁, log₁⟩ := t'
     obtain ⟨hst, hl⟩ := hst
     dsimp only at hst hl; subst hl
-    exact Rel.reach hS h fun s₁ hms hinv => ms_reach F G hS hms hinv hst
+    exact RelAt.reach hS h fun s₁ hms hinv => ms_reach F G hS hms hinv hst
 
 /-- **`Lower.correct`**, from the expression match's facts, the
 statement-side step lemmas and the first slice's facts. -/

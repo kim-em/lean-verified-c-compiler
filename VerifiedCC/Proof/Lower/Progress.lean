@@ -14,7 +14,10 @@ gone wrong, or C is stuck, or `Lc` has a step.
   behaviour) unless it is an `exit` with no enclosing construct to leave
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
-  `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
+  `StRAt.allOK`, for an expression match from `ExprFactsAt.codeOK`;
+
+each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
+`RelAt`, `ExprFactsAt fl`).
 * a returning activation: C goes wrong silently, or C is stuck, or `Lc`
   steps (`ret_progress`);
 * the environment, with a call pending, computes silently (or breaks
@@ -30,6 +33,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+  {fl : Bool}
 
 /-- **An `Lc` statement has a step** when the first statement of the
 code it runs is `CodeOK`. -/
@@ -109,8 +113,8 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
 
 /-- A returning activation: C goes wrong silently (`retNoreturnUB`,
 `retOutShareUB`), or C is stuck at the related state, or `Lc` steps. -/
-theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
-    (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
+theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
       (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
@@ -151,7 +155,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retOut _ h₁ h₂ h₃ =>
           rw [retTyR_nonAtomic hrt] at h₁
-          have h₁' := (toAbiRet_c hrt h₁).ext m'.extDefs
+          have h₁' := (toAbiRetAt_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
@@ -161,7 +165,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
-          rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (h.ext _)
+          rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
   · exact .inr ⟨_, _, .retOutUB hn hr⟩
 
 /-- The environment in control, with a frame on the stack, has a step. -/
@@ -172,10 +176,10 @@ theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
   | .internal dst k a :: stk₀, _ => exact ⟨_, _, .exit_ (s := 0) trivial .nil⟩
 
 /-- **Progress of a matching state.** -/
-theorem ms_progress (hR : RetsOK ps)
-    (hcode : ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+theorem ms_progress (hR : RetsOKAt fl ps)
+    (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
-    {i t s₁} (hms : MS EM ps us i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
+    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
     SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨ t = .trapped ∨
       ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
@@ -191,8 +195,8 @@ theorem ms_progress (hR : RetsOK ps)
   | trapped => exact .inr (.inr (.inl rfl))
 
 /-- **The target's progress** (`StmtFacts.progress`). -/
-theorem rel_progress (F : ExprFacts) {ps us} [Profiles ps] (hS : Setting ps us) {E : C.EnvSpec} {i t s}
-    (h : Rel (F.EM ps us) ps us E i t s) (hf : ¬ (Lc.lts us E).final t) :
+theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
+    (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t
