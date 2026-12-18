@@ -341,7 +341,7 @@ def symWeak (name : String) (v : Nat) : Elf.Symbol := { symAt name v with bind :
 /-- What `unitDiscarded` says of `aux` with the image's symbols `syms` and
 dynamic symbols `dyn`. -/
 def auxDiscarded (syms : List Elf.Symbol) (dyn : List Elf.Symbol := []) : Except Problem Bool :=
-  unitDiscarded syms dyn ImageUnits.aux
+  unitDiscarded (SymIndex.of syms dyn) ImageUnits.aux
 
 /-- Both of `aux`'s anchors in the image: kept. -/
 theorem discard_kept : True := by
@@ -391,7 +391,7 @@ def auxState : CompiledUnit :=
 /-- The anchors and external names gone, but the local symbol of one of
 the unit's labels kept: refused. -/
 theorem discard_local_kept : True := by
-  run_tac expectEq (match unitDiscarded [symLocal "aux.state" 0x403004] [] auxState with
+  run_tac expectEq (match unitDiscarded (SymIndex.of [symLocal "aux.state" 0x403004] []) auxState with
     | .error (.discardDefined "aux" "aux.state") => true | _ => false) true
   trivial
 
@@ -405,8 +405,8 @@ def auxNoTextAnchor : CompiledUnit :=
 `place` to refuse (`noAnchor`), even when its other anchors are gone;
 and a unit with no pieces (declarations alone) is kept. -/
 theorem discard_no_anchor : True := by
-  run_tac expectEq (unitDiscarded [] [] auxNoTextAnchor).toOption (some false)
-  run_tac expectEq (unitDiscarded [] [] { ImageUnits.aux with pieces := [] }).toOption (some false)
+  run_tac expectEq (unitDiscarded (SymIndex.of [] []) auxNoTextAnchor).toOption (some false)
+  run_tac expectEq (unitDiscarded (SymIndex.of [] []) { ImageUnits.aux with pieces := [] }).toOption (some false)
   trivial
 
 /-- A unit `bux` whose `.text` piece is placed by the local `bux_t`. -/
@@ -428,12 +428,14 @@ theorem discards_some : True := by
   run_tac expectEq (discardsSay true [symLocal "bux_t" 0x401000, symAt "bux" 0x401000] [ImageUnits.aux, bux]).2.isEmpty true
   trivial
 
-/-- `bux` kept by its global symbol alone, its local anchor gone (`ld
--x`): no witness, so `aux` is not taken for discarded, and the link is
-refused. -/
+/-- `bux` with its piece anchored at its global symbol: a synthetic kept
+unit with no local anchor, so no witness (tests/link-image.sh has a link
+with `ld -x`). -/
 def buxGlobal : CompiledUnit :=
   { bux with pieces := [{ kind := .text, dirs := [⟨.label "bux", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }] }
 
+/-- Only `buxGlobal` kept: no unit witnesses the image's local symbols, so
+`aux` is not taken for discarded, and the link is refused. -/
 theorem discards_unwitnessed : True := by
   run_tac expectEq (match discardsSay true [symAt "bux" 0x401000] [ImageUnits.aux, buxGlobal] with
     | ([false, false], [.discardUnwitnessed ["aux"]]) => true | _ => false) true
@@ -491,7 +493,7 @@ theorem layout_why : True := by
 /-- An empty piece whose base is inside the previous piece. -/
 theorem layout_why_empty : True := by
   run_tac expectEq ((linkProblems lwImage [lwText, { lwOver with dirs := [] }] [.layout 0x401008]).map toString) <|
-    ["link: the piece at 0x401008 is out of the model's layout: our .text piece [0x401008, 0x401008) (section .text), empty, starts inside a foreign .text piece [0x401000, 0x401010) (section .text)"]
+    ["link: the piece at 0x401008 is out of the model's layout: our .text piece [0x401008, 0x401008), empty, starts inside a foreign .text piece [0x401000, 0x401010) (section .text)"]
   trivial
 
 /-- Three pieces at one base: the two layout errors at it name the two

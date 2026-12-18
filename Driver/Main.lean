@@ -642,9 +642,16 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- before any way out of the check (PR 61's third review).
         if free then
           if let some e := CLinkCheck.mainProblem (us.map (·.prog)) then die s!"lean-cc: {out}: {e}"
+        -- One tag per unit: two units with one tag (one file compiled
+        -- twice) have ambiguous anchors. Over every unit, before the
+        -- discards are read: the classification tells units apart by
+        -- their anchors' names (#467's third review).
+        if let some u := us.find? fun u => (us.filter (·.obj.tag == u.obj.tag)).length > 1 then
+          die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
         -- The units the link discarded whole (`--gc-sections`; issue
         -- #244) are no part of the checked program: each is named, by its
-        -- record, on standard output, and the check runs over the others.
+        -- record, on standard output, once per note of it in the image
+        -- (two copies of one object), and the check runs over the others.
         -- A unit the link kept part of, or a link that seems to have
         -- discarded every unit, is refused, after the established
         -- discards are listed (`ImageCheck.discards`).
@@ -652,7 +659,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         for (u, gone) in us.zip ds do
           if gone then
             match UnitRecord.decode u.record with
-            | .ok d => IO.println (CheckImage.discardedLine out d)
+            | .ok d => for _ in [0:max 1 (outRecs.count u.record)] do IO.println (CheckImage.discardedLine out d)
             | .error e => die s!"lean-cc: {out}: {e}"
         unless ps.isEmpty do
           die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map fun p => s!"  {p}"))
@@ -673,10 +680,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             die s!"lean-cc: -fvcc-require-image-check: {out}: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the image"
           notChecked.set (some "its lean-cc units have no code or data (declarations alone), so the check would compare nothing")
           return
-        -- One tag per unit: two units with one tag (one file compiled
-        -- twice) have ambiguous anchors.
-        if let some u := us.find? fun u => (us.filter (·.obj.tag == u.obj.tag)).length > 1 then
-          die s!"lean-cc: {out}: two lean-cc units with the tag {u.obj.tag} ({", ".intercalate ((us.filter (·.obj.tag == u.obj.tag)).map (·.path))}): the same source compiled twice; their anchors would be ambiguous in the image"
         do
           -- The source units link (`C.Linked.WF`, a premise of the
           -- refinement theorem), checked by `CLinkCheck.wfCheck`

@@ -396,51 +396,78 @@ def UnitPiece.labels (p : UnitPiece) : List Label :=
     | .label l => some l
     | _ => none
 
+/-- The image's symbols as the discard classification asks for them
+(`unitDiscarded`, `localWitness`), indexed once (#467's third review: a
+unit with many labels in an image with many symbols must not cost their
+product): the names of the symbol table `syms`, of any binding; the
+names of its and the dynamic symbol table `dynsyms`'s defined global and
+weak symbols (`globalDef`); and the names of `syms`'s defined local
+symbols (`localDef`). -/
+structure SymIndex where
+  names : Std.HashSet String
+  globalDefs : Std.HashSet String
+  localDefs : Std.HashSet String
+
+/-- A defined global or weak symbol (an undefined weak one is a
+reference, not a definition). -/
+def SymIndex.globalDef (s : Elf.Symbol) : Bool := s.defined && s.isGlobal
+
+/-- A defined local symbol. -/
+def SymIndex.localDef (s : Elf.Symbol) : Bool := s.defined && s.bind == Elf.STB_LOCAL
+
+/-- The index of the symbol table `syms` and the dynamic symbol table
+`dynsyms`. -/
+def SymIndex.of (syms dynsyms : List Elf.Symbol) : SymIndex where
+  names := Std.HashSet.ofList (syms.map (·.name))
+  globalDefs := Std.HashSet.ofList (((syms ++ dynsyms).filter SymIndex.globalDef).map (·.name))
+  localDefs := Std.HashSet.ofList ((syms.filter SymIndex.localDef).map (·.name))
+
 /-- **Whether the link discarded a unit** (`--gc-sections`; issue #244),
-from the image's defined symbols `syms` (its symbol table) and `dynsyms`
-(its dynamic symbol table). `false` (kept) when every piece has an
-anchor (`UnitPiece.anchor?`) and every anchor names a symbol of `syms`,
-of any binding, or when a piece has no anchor (`place` refuses it; this
-takes precedence over the rules below). A unit with no pieces
-(declarations alone) is kept: it has nothing to discard. `true`
-(discarded whole) when no anchor names a symbol of `syms` and nothing
-else of the unit is in either table: no defined global or weak symbol
-in `syms` or `dynsyms` of a name the unit defines (`CompiledUnit.defs`,
-its external definitions), and no defined local symbol in `syms` of a
-label of its pieces other than those names (its internal-linkage objects
-and functions, whose labels its tag qualifies). Anything else is refused: some anchors in
+from the image's symbols, indexed (`SymIndex`, `ix`). `false` (kept) when
+every piece has an anchor (`UnitPiece.anchor?`) and every anchor names a
+symbol of the symbol table, of any binding, or when a piece has no
+anchor (`place` refuses it; this takes precedence over the rules below).
+A unit with no pieces (declarations alone) is kept: it has nothing to
+discard. `true` (discarded whole) when no anchor names a symbol of the
+symbol table and nothing else of the unit is in either table: no defined
+global or weak symbol, in the symbol table or the dynamic one, of a name
+the unit defines (`CompiledUnit.defs`, its external definitions), and no
+defined local symbol in the symbol table of a label of its pieces other
+than those names (its internal-linkage objects and functions, whose
+labels its tag qualifies). Anything else is refused: some anchors in
 the image and others not (`discardPartial`: the link kept part of the
 unit, which the statements' `LinkedFrom` cannot describe: it places
 every section of every object), or no anchor but one of the unit's
 symbols (`discardDefined`). Whether a unit discarded so is really gone
 rests on the image's symbol tables being the linker's: `discardsOf`
-asks for a witness that its local symbols were not stripped. -/
-def unitDiscarded (syms dynsyms : List Elf.Symbol) (u : CompiledUnit) : Except Problem Bool := do
+asks for a witness that its local symbols were not stripped, and the
+caller that the units' tags are distinct (two units of one tag share
+their anchors' names). -/
+def unitDiscarded (ix : SymIndex) (u : CompiledUnit) : Except Problem Bool := do
   let anchors := u.pieces.map UnitPiece.anchor?
   if anchors.any Option.isNone then return false
   let anchors := anchors.filterMap id
-  let present (l : Label) : Bool := syms.any (·.name == l)
+  let present (l : Label) : Bool := ix.names.contains l
   match anchors.find? present, anchors.find? (!present ·) with
   | _, none => pure false
   | some k, some m => throw (.discardPartial u.name k m)
   | none, some _ =>
+    let defNames := Std.HashSet.ofList (u.defs.map (·.name))
     let labels := u.pieces.flatMap UnitPiece.labels
-    let ext (s : Elf.Symbol) : Bool := s.defined && s.isGlobal && u.defs.any (·.name == s.name)
-    let loc (s : Elf.Symbol) : Bool :=
-      s.defined && s.bind == Elf.STB_LOCAL && labels.contains s.name && !u.defs.any (·.name == s.name)
-    match (syms ++ dynsyms).find? ext, syms.find? loc with
-    | some s, _ => throw (.discardDefined u.name s.name)
-    | none, some s => throw (.discardDefined u.name s.name)
+    match u.defs.find? (ix.globalDefs.contains ·.name),
+        labels.find? fun l => ix.localDefs.contains l && !defNames.contains l with
+    | some d, _ => throw (.discardDefined u.name d.name)
+    | none, some l => throw (.discardDefined u.name l)
     | none, none => pure true
 
-/-- A unit's anchor that is a local symbol of the image (`syms`): the
-witness that the image's local symbols were not stripped (`ld -x`), so
-that a unit whose local anchors are gone was discarded. A unit the link
-kept part of witnesses it too (it is refused all the same); a discarded
-unit has no anchor in the image. -/
-def localWitness (syms : List Elf.Symbol) (u : CompiledUnit) : Bool :=
+/-- A unit's anchor that is a defined local symbol of the image (`ix`):
+the witness that the image's local symbols were not stripped (`ld -x`),
+so that a unit whose local anchors are gone was discarded. A unit the
+link kept part of witnesses it too (it is refused all the same); a
+discarded unit has no anchor in the image. -/
+def localWitness (ix : SymIndex) (u : CompiledUnit) : Bool :=
   u.pieces.any fun p => match p.anchor? with
-    | some l => syms.any fun s => s.name == l && s.bind == Elf.STB_LOCAL
+    | some l => ix.localDefs.contains l
     | none => false
 
 /-- **The units the link discarded** (`unitDiscarded`), one flag per unit
@@ -459,14 +486,15 @@ so the established discards can still be listed. -/
 def discardsOf (hasSymtab : Bool) (syms dynsyms : List Elf.Symbol) (units : List CompiledUnit) :
     List Bool × List Problem :=
   if !hasSymtab then (units.map fun _ => false, []) else
-  let rs := units.map (unitDiscarded syms dynsyms)
+  let ix := SymIndex.of syms dynsyms
+  let rs := units.map (unitDiscarded ix)
   let ps := rs.filterMap fun | .error p => some p | .ok _ => none
   let ds := rs.map fun | .ok b => b | .error _ => false
   let gone := ((units.zip ds).filter (·.2)).map (·.1.name)
   let kept := units.map fun _ => false
   if gone.isEmpty then (ds, ps)
   else if ds.all id then (kept, ps ++ [.allDiscarded gone])
-  else if !units.any (localWitness syms) then
+  else if !units.any (localWitness ix) then
     (kept, ps ++ [.discardUnwitnessed gone])
   else (ds, ps)
 
@@ -479,9 +507,11 @@ def kindName : SecKind → String
   | .text => ".text" | .rodata => ".rodata" | .data => ".data" | .bss => ".bss"
 
 /-- A piece, for diagnostics: whose, its kind, its range, and the image's
-section at its base. -/
+section that holds its first byte. An empty piece has none, and none is
+named: the section at its base may be the next one, not its anchor's
+(#467's third review). -/
 def pieceWhat (R : RawImage) (p : Piece) : String :=
-  let sec := match R.sectionAt p.base with
+  let sec := match if p.size == 0 then none else R.sectionAt p.base with
     | some s => s!" (section {s.name})"
     | none => ""
   s!"{if p.foreign then "a foreign" else "our"} {kindName p.kind} piece [{Elf.hex p.base}, {Elf.hex p.hi}){sec}"
