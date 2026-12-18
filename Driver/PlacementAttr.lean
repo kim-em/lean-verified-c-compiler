@@ -5,21 +5,24 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanCFrontend.Frontend
 
 /-!
-# Placement attributes the frontend drops
+# Placement and symbol attributes the frontend drops
 
 GCC has attributes that change where an object (or a function) is
-placed in the object file. The pinned lean-c-frontend keeps `section`
-and `used` (`Ast.SymbolAttrs`) and `common`/`nocommon`
-(`GlobalVar.common`), which the intake checks on every definition and on
-every declaration that a definition refers to (`[slice.attribute]`,
-`[slice.global]`), except when they are written in the pointer part of a
-declarator, after a `*`: there the frontend's `declarator` keeps only
-`aligned`, and GCC applies them to the declaration
-(`int * __attribute__((section(".bank"))) x;` is in `.bank`). So those
-four are refused in that position (`pointerAttrs`). It discards `noinit`, `persistent` and `retain`
-wherever they are written: its `processAttr` falls through to "attribute
-ignored", with at most a warning (none in some positions, such as on a
-label). GCC 11.5 and 14 on x86-64 honour them on some of the
+placed in the object file, or how its symbol is emitted. The pinned
+lean-c-frontend keeps `section` and `used` (`Ast.SymbolAttrs`) and
+`common`/`nocommon` (`GlobalVar.common`), which the intake checks on
+every definition and on every declaration that a definition refers to
+(`[slice.attribute]`, `[slice.global]`), except when they are written in
+the pointer part of a declarator, after a `*`: there the frontend's
+`declarator` keeps only `aligned`, and GCC applies them to the
+declaration (`int * __attribute__((section(".bank"))) x;` is in
+`.bank`). So those four, and the other symbol attributes the frontend
+keeps elsewhere (`weak`, `alias`, `visibility`, `tls_model`,
+`gnu_inline`: GCC makes `int * __attribute__((weak)) x;` weak), are
+refused in that position (`pointerAttrs`). The frontend discards
+`noinit`, `persistent` and `retain` wherever they are written: its
+`processAttr` falls through to "attribute ignored", with at most a
+warning (none in some positions, such as on a label). GCC 11.5 and 14 on x86-64 honour them on some of the
 declarations they can be written on:
 
 * `noinit` can put an object with static storage and no explicit
@@ -86,14 +89,23 @@ def placementAttrs : List (String × String) :=
    ("persistent", "can put an initialised object with static storage in .persistent"),
    ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections does not discard, possibly a section of its own such as .data.x or .text.f")]
 
-/-- The placement attributes the frontend keeps elsewhere but discards
-when they are written after a pointer declarator's `*` (its `declarator`
-keeps only `aligned` there), which GCC applies to the declaration. -/
+/-- The placement and symbol attributes the frontend keeps elsewhere but
+discards when they are written after a pointer declarator's `*` (its
+`declarator` keeps only `aligned` there), which GCC applies to the
+declaration: every symbol attribute the frontend keeps other than
+`aligned` (`Ast.SymbolAttrs`, `GlobalVar.common`, the TLS model and
+`gnu_inline`). The function hints `noinline`, `always_inline` and
+`noreturn` are not refused there: dropping them changes no symbol. -/
 def pointerAttrs : List (String × String) :=
   [("section", "applies it after a pointer declarator's '*' and can put the object or function in the named section"),
    ("used", "applies it after a pointer declarator's '*' and then emits an unreferenced object or function"),
    ("common", "applies it after a pointer declarator's '*' and can make the object a common symbol"),
-   ("nocommon", "applies it after a pointer declarator's '*' and can make the object an ordinary definition")]
+   ("nocommon", "applies it after a pointer declarator's '*' and can make the object an ordinary definition"),
+   ("weak", "applies it after a pointer declarator's '*' and can make the symbol weak"),
+   ("alias", "applies it after a pointer declarator's '*' and can make the symbol an alias of another"),
+   ("visibility", "can apply symbol attributes after a pointer declarator's '*', and this one would change the symbol's visibility (GCC 11.5 and 14 ignore it there, with a warning; refused all the same)"),
+   ("tls_model", "applies it after a pointer declarator's '*' and can change how a thread-local object is accessed"),
+   ("gnu_inline", "applies it after a pointer declarator's '*' and can make an inline definition emit no symbol")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
 `Elab.normAttrName`). -/

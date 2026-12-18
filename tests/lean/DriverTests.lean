@@ -1159,10 +1159,12 @@ theorem placement_attrs_pragmas : True := by
   trivial
 
 /-- After a pointer declarator's `*` (and its qualifiers and other
-groups), `section`, `used`, `common` and `nocommon` are refused too;
-elsewhere, and `aligned` there, they are not. -/
+groups), `section`, `used`, `common`, `nocommon`, `weak`, `alias`,
+`visibility`, `tls_model` and `gnu_inline` are refused too; elsewhere
+they are not, nor `aligned` and the function hints there. -/
 theorem placement_attrs_pointer : True := by
   run_tac expectEq (placementLines "int * __attribute__((section(\".b\"))) x;\nint * const __attribute__((aligned(8))) volatile __attribute__((used, __common__)) y;\nint *z __attribute__((section(\".b\"), nocommon));\nint a = 2 * (int)sizeof (int __attribute__((used)));") [(1, "section"), (2, "used"), (2, "common")]
+  run_tac expectEq (placementLines "int * __attribute__((weak)) a;\nint *y; extern int * __attribute__((alias(\"y\"))) b;\nint * __attribute__((visibility(\"hidden\"), tls_model(\"local-exec\"))) c;\nextern inline int * __attribute__((gnu_inline, noinline, always_inline, noreturn)) d(void);\nint *e __attribute__((weak));") [(1, "weak"), (2, "alias"), (3, "visibility"), (3, "tls_model"), (4, "gnu_inline")]
   trivial
 
 /-- Inside the arguments of a C23 attribute the parser keeps as tokens

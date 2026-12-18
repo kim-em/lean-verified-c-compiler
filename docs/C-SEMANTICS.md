@@ -11124,7 +11124,9 @@ are checked by the intake on definitions and on declarations that a
 definition refers to, `[slice.attribute]`, `[slice.global]`, except
 after a pointer declarator's `*`, where the frontend keeps only
 `aligned` and GCC applies them to the declaration: there the driver
-refuses them too, `[slice.placement-attribute]`); a
+refuses them, and the other symbol attributes the frontend keeps
+elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
+too, `[slice.placement-attribute]`); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) whose type is volatile-qualified or an array
 of such a type (`Slice.QualType.volatileHeld`; `Driver/VolInit.lean`,

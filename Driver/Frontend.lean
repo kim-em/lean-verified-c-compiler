@@ -580,7 +580,7 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
   (PlacementAttr.placementAttrsIn d file text prov?).toArray.map fun (pos, n, why) =>
     { id := "slice.placement-attribute", loc := some pos,
-      message := s!"the attribute '{n}' is outside the slice: GCC {why}, and lean-c-frontend discards it, so lean-cc could place the object or function differently from GCC" }
+      message := s!"the attribute '{n}' is outside the slice: GCC {why}, and lean-c-frontend discards it, so lean-cc could place or emit the object or function differently from GCC" }
 
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
