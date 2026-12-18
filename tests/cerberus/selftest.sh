@@ -286,8 +286,8 @@ else expect "stalling host cc after an Error record: killed at the bound, runner
 # A deeply nested JSON record (json raises RecursionError, not ValueError).
 # From Python 3.14 the recursion check is on the C stack's size, so the
 # depth json reaches grows with the stack limit (100000 levels parse
-# under 16 MB, and 10^6 under an unlimited stack): the witness runs here
-# with its stack limit at most 8 MB (the usual default, which a runner may
+# under 16 MiB, and 10^6 under an unlimited stack): the witness runs here
+# with its stack limit at most 8 MiB (8192 KiB, the usual default, which a runner may
 # raise: a larger or unlimited soft limit is lowered to it, and a limit
 # that cannot be read or lowered fails the case) and the record is 10^6 levels
 # deep, so that json fails on every Python.
@@ -296,7 +296,7 @@ fake deepjson 'python3 -c "print(\"[\" * 1000000 + \"]\" * 1000000)"'
  if [ "$s" = unlimited ] || [ "$s" -gt 8192 ]; then ulimit -S -s 8192 || exit 99; fi
  helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"); rc=$?
 if [ "$rc" -eq 98 ]; then fail "deeply nested JSON record: the stack limit cannot be read"
-elif [ "$rc" -eq 99 ]; then fail "deeply nested JSON record: the stack limit ($(ulimit -S -s)) cannot be lowered to 8 MB"
+elif [ "$rc" -eq 99 ]; then fail "deeply nested JSON record: the stack limit ($(ulimit -S -s)) cannot be lowered to 8 MiB"
 else expect "deeply nested JSON record: runner error" 2 $rc 'non-JSON output line'; fi
 # An EXPECTED file that is not UTF-8: a setup error (2), not a traceback.
 printf '\xff\xfe\n' > "$t/BADEXP"

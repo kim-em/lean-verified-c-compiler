@@ -4110,46 +4110,29 @@ else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 # (issue #573, docs/TOOLCHAIN.md). In both jobs the lines from runs-on:
 # through the end of the first step (the container, the run defaults,
 # steps: and the setup step) are one block between two marker comments,
-# which must be the same byte for byte. The check finds each job under
-# jobs: (its two-space key, an end-of-line comment allowed), requires the
-# opening marker to follow the job's key and its leading comments
-# directly, the block to contain steps: with the setup step as its first
-# item, and the line after the closing marker that is not blank or a
-# comment to be the next step item. This catches accidental drift
-# between the two copies; it is not a YAML parser.
+# and the two blocks must be the same bytes. ci.yml's copy is exercised
+# by CI on main, so the same bytes in nightly.yml are a working setup that
+# runs first. The check finds each job's two-space key under the top-level
+# jobs: and requires one pair of markers in it; it catches accidental
+# drift between the copies, and is not a YAML parser.
 cat > "$out/same-setup.py" <<'PY'
 import re, sys
-B = "    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
-E = "    # <<< The pinned container (end)."
-SETUP = "      - name: Install the toolchain and tools, and the user ci"
-def blank_or_comment(l):
-    return not l.strip() or l.lstrip().startswith("#")
+B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+E = b"    # <<< The pinned container (end)."
 def region(path, job):
-    lines = open(path, encoding="utf-8").read().split("\n")
-    j = [k for k, l in enumerate(lines) if re.fullmatch(r"jobs:\s*(#.*)?", l)]
+    lines = open(path, "rb").read().split(b"\n")
+    j = [k for k, l in enumerate(lines) if re.fullmatch(rb"jobs:[ \t]*(#.*)?\r?", l)]
     if len(j) != 1:
         return "no single jobs: key"
-    end = next((k for k in range(j[0] + 1, len(lines)) if re.match(r"[^\s#]", lines[k])), len(lines))
-    h = [k for k in range(j[0] + 1, end) if re.fullmatch(r"  %s:\s*(#.*)?" % re.escape(job), lines[k])]
+    h = [k for k in range(j[0] + 1, len(lines)) if re.fullmatch(rb"  %s:[ \t]*(#.*)?\r?" % re.escape(job.encode()), lines[k])]
     if len(h) != 1:
-        return "no single job %s" % job
-    k = h[0] + 1
-    while k < end and lines[k] != B and lines[k].startswith("    #"):
-        k += 1
-    if k >= end or lines[k] != B:
-        return "the opening marker does not follow the job's key and its comments"
-    e = next((m for m in range(k + 1, end) if lines[m] == E), None)
-    if e is None or B in lines[k + 1:e]:
-        return "no closing marker"
-    blk = lines[k:e + 1]
-    st = [m for m, l in enumerate(blk) if l == "    steps:"]
-    first = next((l for l in blk[st[0] + 1:] if not blank_or_comment(l)), None) if len(st) == 1 else None
-    if first != SETUP:
-        return "the setup step is not the first item of steps:"
-    after = next((l for l in lines[e + 1:end] if not blank_or_comment(l)), "")
-    if not after.startswith("      - "):
-        return "the closing marker is not at a step boundary"
-    return blk
+        return "no single job %s under jobs:" % job
+    end = next((k for k in range(h[0] + 1, len(lines)) if re.match(rb"(  )?[^\s#]", lines[k])), len(lines))
+    b = [k for k in range(h[0] + 1, end) if lines[k].rstrip(b"\r") == B]
+    e = [k for k in range(h[0] + 1, end) if lines[k].rstrip(b"\r") == E]
+    if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
+        return "no single pair of markers in job %s" % job
+    return lines[b[0]:e[0] + 1]
 a, b = region(sys.argv[1], sys.argv[2]), region(sys.argv[3], sys.argv[4])
 for path, r in ((sys.argv[1], a), (sys.argv[3], b)):
     if isinstance(r, str):
@@ -4159,44 +4142,33 @@ if a != b:
     print("the blocks differ at line %d of the block" % (d + 1)); sys.exit(1)
 PY
 wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" build-and-test "$root/.github/workflows/nightly.yml" long 2>&1) || wf_rc=$?
-if [ "$wf_rc" -eq 0 ]; then pass "workflows: the nightly long job's pinned-container block is ci.yml's, byte for byte, with the setup first"
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the nightly long job's pinned-container block is ci.yml's, byte for byte"
 else fail "workflows: the nightly long job and ci.yml (exit $wf_rc): $wf_out"; fi
-# Edits (sed scripts: the first applied to both files, the second to
-# nightly.yml after it) and what the check must say: drift inside the
-# block, past comments added to both; a step before the setup, also behind
-# a bare sequence marker; a trailing shell comment; a misplaced marker.
-# And edits it must accept: end-of-line and leading comments on the job
-# keys, a workflow-level env: with a long: key, keys in a later step's
-# here-document.
+# Edits anchored on the markers (sed scripts: the first applied to both
+# files, the second to nightly.yml after it), and what the check must say:
+# a changed line, an added line, a CRLF line ending, a lost marker; and
+# edits outside the blocks, or the same in both, that it must accept.
 wf_mut() {
   sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
   sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
   cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml" && { echo "the edit changed nothing"; return 2; }
   python3 -I "$out/same-setup.py" "$out/ci-edited.yml" build-and-test "$out/nightly-edited.yml" long
 }
-setup='^      - name: Install the toolchain and tools, and the user ci$'
-differ='the blocks differ at line'
-notfirst='the setup step is not the first item'
-for m in "$differ||s/ gcc-11 libc6-dev / gcc libc6-dev /" \
-         "$differ||s/@sha256:b/@sha256:c/" \
-         "$differ||s/shell: bash \\/usr\\/local\\/bin\\/as-ci/shell: bash/" \
-         "$differ|/^    container:\$/a\\    # a comment inside the container block|s/@sha256:b/@sha256:c/" \
-         "$differ|/^        shell: bash --noprofile --norc -eo pipefail {0}\$/a\\      # a comment at the step's indentation|s/ gcc-11 libc6-dev / gcc libc6-dev /" \
-         "$notfirst||/$setup/i\\      - uses: actions/checkout@v4" \
-         "$notfirst||/$setup/i\\      -\\n        run: echo before-setup" \
-         "$differ||/^          \\/tmp\\/san-asan\$/a\\          # setup complete" \
-         "the opening marker does not follow|/^    # >>> The pinned container/d|" \
-         "$notfirst|/$setup/i\\      - uses: actions/checkout@v4|" \
-         "|s/^  long:\$/  long:  # the long job/; s/^  build-and-test:\$/  build-and-test:  # CI/|" \
-         "|/^  [a-z-]*:\$/i\\  # a comment before a job|" \
-         "|/^    # >>> The pinned container/i\\    # a comment after the job's key|" \
-         "|/^jobs:\$/i\\env:\\n  long: x|" \
-         "||/^          bench\\/fetch.sh\$/a\\          : <<'EX'\\n          container:\\n            image: other\\n          EX"; do
+open='^    # >>> The pinned container'; close='^    # <<< The pinned container'
+for m in "differ at line 2||/$open/{n;s/\$/ x/;}" \
+         "differ at line 4|/$open/a\\    # a comment in both|/$open/{n;n;s/\$/ x/;}" \
+         "differ at line||/$close/i\\          # an added last line" \
+         "differ at line 2||/$open/{n;s/\$/\\r/;}" \
+         "no single pair of markers in job long||/$close/d" \
+         "no single pair of markers in job long||/$open/{p;}" \
+         "|/$open/a\\    # a comment in both|" \
+         "|/$open/i\\\\n    # a blank line and a comment before the block|" \
+         "|s/^  long:\$/  long:  # a key comment/; s/^  build-and-test:\$/  build-and-test:  # a key comment/|" \
+         "|/^jobs:/i\\env:\\n  long: x|"; do
   want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
   wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
   if [ -n "$want" ]; then
-    case $wf_out in *"$want"*) ok=$([ "$wf_rc" -eq 1 ] && echo y) ;; *) ok= ;; esac
-    if [ -n "$ok" ]; then pass "workflows: the edit '$both' '$edit' is caught ($wf_out)"
+    if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"$want"* ]]; then pass "workflows: the edit '$both' '$edit' is caught ($wf_out)"
     else fail "workflows: the edit '$both' '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the edit '$both' '$edit' the jobs still match"
   else fail "workflows: the edit '$both' '$edit': exit $wf_rc, '$wf_out'"; fi

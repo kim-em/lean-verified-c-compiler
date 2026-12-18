@@ -139,8 +139,9 @@ binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
 summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
 `ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
 kernel's mmap randomisation). Of the hosted nightly jobs (`nightly.yml`),
-`long`, which runs the whole suite (with the pinned real projects; without
-MSan, as `ci.yml`'s job), runs in the same container, set up as `ci.yml`'s
+`long`, which runs every area of `tests/run.sh` (with the pinned real
+projects required; without MSan, as `ci.yml`'s job, and with actionlint
+only if present), runs in the same container, set up as `ci.yml`'s
 job is (on `ubuntu-latest` itself it failed on the same drift: `as -s`, and
 GCC 15.2 accepting a function declared in a `for` clause 1 under `-std=c17`
 and not mapping `__FILE__` in an `#include` under `-fmacro-prefix-map`, as
