@@ -245,6 +245,21 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
       exact local_pos (hps p hp).1
     · exact local_pos (hls v h)
 
+/-- At either flag, the received types of the parameters of a
+definition of a unit that lowers slice as the declared ones
+(`Slice.checkFunction`). -/
+theorem defIncomingAt {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody}
+    (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
+    ∀ p ∈ body.params.toList, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type := by
+  obtain ⟨U, hU⟩ : ∃ U, lowerAt fl P = .ok U := by
+    rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+    · rw [h1] at hP; cases hP
+    · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
+  obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
+  have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
+  exact checkFunction_incoming hb (check_functionAt hc hd (by simp [hb]))
+
 /-- A definition of a unit that lowers is in the ABI relation's domain
 (`slice.abi`). -/
 theorem defCovered {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .ok us) {u : Nat} {P : Program}

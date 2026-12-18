@@ -793,4 +793,14 @@ def objNoAsMismatch (e : Except VerifiedCC.Compile.CompileError Obj) : Bool :=
   stRsp 8 .rdx ++ ldRsp .rax 0 ++ stRsp 127 .rax ++ ldRsp .rax 128 ++ leaRsp .rcx (2 ^ 31) ++
   ldRsp .rax (2 ^ 63) ++ grow (3 * 4096 + 5))
 
+/-! The backend's CFI limits (`cfiFitsN`, docs/TRUST.md, *Call frame
+information*): a frame below `2 ^ 31` bytes, code of `len`
+directives with `15 * len < 2 ^ 31` (at most 143,165,576), at each exact
+cutoff. -/
+
+#guard cfiFitsN (2 ^ 31 - 16) 0
+#guard !cfiFitsN (2 ^ 31) 0
+#guard cfiFitsN 16 143165576
+#guard !cfiFitsN 16 143165577
+
 end VerifiedCC.Proof.Emit.Tests
