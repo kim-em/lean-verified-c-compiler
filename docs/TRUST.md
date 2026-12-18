@@ -967,7 +967,8 @@ its boundary assumes of the other code in the process:
   no function may be called (`CallInTarget` fails: the middle of a
   function, or a static function's address the environment never saw)
   is the environment's violation with any arguments, as before decision
-  50. This is the case "call-in at a non-exported entry; removed by C2
+  50 (for the memory the target is judged in, see `EnvViolation`'s
+  arms, issue #487). This is the case "call-in at a non-exported entry; removed by C2
   via AbiMatch": the trusted `Open.entriesOf` still offers static
   functions as entries, and until `AbiMatch` relates machine call ins
   to C events, this excused violation is how such a call in is matched.

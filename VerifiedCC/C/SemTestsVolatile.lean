@@ -1159,6 +1159,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
   cases h with
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
   | callInUB _ ht _ hops hv hno =>
+    cases hops
     obtain ⟨b, blk, f, hb, -, -, ha, hk, hd, -⟩ := ht
     by_cases h0 : b = 0
     · subst h0
@@ -1166,7 +1167,6 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
       subst hb
       cases hk
       cases hd
-      cases hops
       cases hv with
       | cons h₁ h₂ =>
         cases h₂
@@ -1195,15 +1195,20 @@ argument has the right shape and the forbidding contract decides. -/
 theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
     (hc : ¬ E.topLevel log (.callIn 64 [.sse 64 d2p24p1] [])) :
     EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] []) :=
-  ⟨.inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
-    .inr ⟨mK, .nil, .inl hc⟩⟩
+  .inr ⟨mK, .nil, .inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
+    .inl hc⟩
 
 /-- **The same callback with an SSE `float` is impossible**, not a
 violation, whatever the contract: `g`'s `float` parameter is received as
 a `double`, so a 32-bit SSE argument has the wrong shape. -/
 theorem knr_float_callIn_sse32_impossible (E : EnvSpec) (log : List Event) (x : BitVec 32) :
     ¬ EnvViolation LK E log [] mK (.callIn 64 [.sse 32 x] []) := by
-  rintro ⟨hn | ⟨u, d, body, h, -, hsh⟩, -⟩
+  intro hv
+  have hsh : CallInShape LK mK 64 [.sse 32 x] := by
+    rcases hv with ⟨hsh, -⟩ | ⟨m₁, hops, hsh, -⟩
+    · exact hsh
+    · cases hops; exact hsh
+  rcases hsh with hn | ⟨u, d, body, h, -, hsh⟩
   · exact hn ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · obtain ⟨rfl, rfl, rfl⟩ := knr_target_unique h
     rw [show [AbiVal.sse 32 x].map (fun a => some a.shape) = [some (AbiVal.sse 32 0).shape] from rfl] at hsh
