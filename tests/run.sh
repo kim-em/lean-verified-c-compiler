@@ -29,7 +29,7 @@ area_list=(
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
   "workflows: tests/workflow_check.py on .github/workflows"
-  "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243)"
+  "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
 )
@@ -4408,7 +4408,8 @@ if area lake; then
 #     [lean-toolchain-v4-37-0]) compiles the C file of its extern_lib with
 #     lean-cc, selected per target through buildO's compiler argument,
 #     under an unmodified Lake; Lake links it (its bundled clang with lld)
-#     into a lean_exe, which runs and checks the results. The package's
+#     into a lean_exe, which runs and checks the results; --check-image
+#     refuses its lazy link and passes its -z now link (#244). The package's
 #     Lean files are written here, under /var/tmp, from the heredocs below:
 #     the repository tracks no Lean file with the FFI attribute
 #     (scripts/audit_source.py). The C file is scalar-only: it includes no
@@ -4597,6 +4598,9 @@ ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.realpath(os.path.dirn
 sys.exit(0 if ok and same(got[3], src) else 1)
 PY
   }
+  # The link's extra arguments (moreLinkArgs): none until the image check
+  # below asks for eager binding.
+  lake_link=()
   write_lakefile() { # TRACEARG...: the include path is the weakArgs
     cat > "$lk/pkg/lakefile.lean" <<EOF
 import Lake
@@ -4608,6 +4612,7 @@ lean_lib Fx
 
 @[default_target] lean_exe lakefx where
   root := \`Main
+  moreLinkArgs := $(lean_arr "${lake_link[@]}")
 
 -- lean-cc (here, a launcher of it) for this target only, through
 -- buildO's compiler argument; the named file's digest is in the trace,
@@ -4669,6 +4674,58 @@ EOF
   if [ "$b3" = 0 ] && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
     pass "lake: the traced compiler file with other bytes (same size and time) recompiles the C file"
   else fail "lake: a changed compiler ($before / $after, cmp $differ, build exit $b3): $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
+  # The image check of Lake's link (issue #244): Lake's default link is
+  # lazy, which the check refuses (exit 1, its diagnostic); with
+  # moreLinkArgs -z now it passes, silently, though the Lean runtime has
+  # objects in PT_GNU_RELRO (its C++ typeinfo and vtables, which our unit
+  # does not mention). That the exemption is exercised is checked too:
+  # some global or weak object of the image other than __dso_handle, of
+  # positive size, meets the page-rounded range (one the check before
+  # #244's foreign-RELRO PR refused). Both checks and the run go through
+  # lake_bg (its timeout and session cleanup).
+  local exe="$lk/pkg/.lake/build/bin/lakefx" chk=none lz=none nrel=none run_rc=none
+  if [ ! -x "$exe" ]; then fail "lake: no executable $exe after the earlier builds, for the lazy-link check"
+  else
+    lake_bg "$cc" --check-image="$exe" > "$lk/chk-lazy.log" 2>&1; lz=$?
+    if [ "$lz" = 1 ] && has -F "lazy binding" < "$lk/chk-lazy.log"; then pass "lake: --check-image refuses Lake's default (lazy) link"
+    else fail "lake: Lake's lazy link: check exit $lz, not 1 with the lazy-binding diagnostic: $(head -2 "$lk/chk-lazy.log" | tr '\n' ' ')"; fi
+  fi
+  lake_link=(-Wl,-z,now)
+  write_lakefile "${interim[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
+  lake_run lake build > "$lk/b5.log" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: the eager Lake link: build exit $r: $(tail -3 "$lk/b5.log" | tr '\n' ' ')"
+  else
+    lake_bg "$cc" --check-image="$exe" > "$lk/chk-now.log" 2>&1; chk=$?
+    lake_bg "$exe" > "$lk/got-now.txt"; run_rc=$?
+    # The exemption is exercised: the file has one PT_GNU_RELRO header,
+    # whose page-rounded range is nonempty, and global or weak objects of
+    # positive size other than __dso_handle, defined in `.data.rel.ro`
+    # (so in the model's symbol table), meet it, among them the runtime's
+    # vtable _ZTVN4lean9exceptionE. The hex fields are read by awk digit
+    # by digit (mawk has no strtonum); each readelf must succeed.
+    local rlo rhi ra
+    if LC_ALL=C readelf -lW "$exe" > "$lk/now.seg" 2>&1 && LC_ALL=C readelf -SW "$exe" > "$lk/now.sec" 2>&1 \
+       && LC_ALL=C readelf -sW "$exe" > "$lk/now.sym" 2>&1 && [ "$(awk '$1 == "GNU_RELRO"' "$lk/now.seg" | wc -l)" -eq 1 ]; then
+      ra=$(awk '$1 == "GNU_RELRO" { print $3, $6 }' "$lk/now.seg")
+      rlo=$(( ${ra% *} & ~0xfff )); rhi=$(( (${ra% *} + ${ra#* }) & ~0xfff ))
+      if [ "$rlo" -lt "$rhi" ]; then
+        local scan=0
+        sed -n 's/^ *\[ *\([0-9]*\)\] \([^ ]*\) .*/\1 \2/p' "$lk/now.sec" > "$lk/now.secidx" || scan=1
+        awk -v lo="$rlo" -v hi="$rhi" '
+          function hx(s,  n, i) { sub(/^0x/, "", s); n = 0; for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
+          FNR == NR { sec[$1] = $2; next }
+          $4 == "OBJECT" && ($5 == "GLOBAL" || $5 == "WEAK") && sec[$7] == ".data.rel.ro" && $8 != "__dso_handle" {
+            v = hx($2); z = ($3 ~ /^0x/) ? hx($3) : $3 + 0
+            if (z > 0 && v < hi && v + z > lo) print $8 }' "$lk/now.secidx" "$lk/now.sym" > "$lk/now.relobjs" || scan=1
+        if [ "$scan" = 0 ] && grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
+      fi
+    fi
+    if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
+       && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt"; then
+      pass "lake: Lake's link of the Lean executable with -z now passes --check-image ($nrel runtime objects in PT_GNU_RELRO) and runs"
+    else fail "lake: the eager Lake link: check exit $chk, objects in PT_GNU_RELRO $nrel, run exit $run_rc: $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
+  fi
+  lake_link=()
   # With the exact set, Lake's build of the object stops at lean-cc's
   # refusal of the gated flag, with its diagnostic, and no object.
   # This flips when the gates land (#243's exit).

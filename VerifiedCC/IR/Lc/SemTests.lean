@@ -489,6 +489,153 @@ theorem lc_amb_alias :
       simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr] at hs
       cases hs
 
+/-- `irM` with block 0 read-only: `.amb 0 1 0` is a valid destination of
+an empty copy only at the start of block 1. -/
+def blkRO : Block := { blkAt 0x100 with kind := .object false }
+
+abbrev irZ : Mem :=
+  { irM (fun _ => none) with
+    blocks := (fun b => if b = 0 then some blkRO else (irM fun _ => none).blocks b) }
+
+/-- **`copyZero` takes the pick `Red.memcpyZero` takes**, in every step:
+`*p := *p` for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the
+read-only block 0 and the writable block 1 records the upper choice for
+the destination (`Mem.ZeroPick.hi`), and the rule's premises normalise
+the source after it (`InstrStep.copyZero`); the theorem shows that the
+copy steps and that every step records exactly the upper choice. -/
+theorem lc_copyZero_pick :
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρI (irZ.commit (.amb 0 1 0) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZ ρ' m' →
+        m' = irZ.commit (.amb 0 1 0) true := by
+  have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have h1 : (irZ.commit (.amb 0 1 0) true).norm (.amb 0 1 0) = .blk 1 0 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, irM]
+  have bad : ¬ Mem.ZeroDst irZ (.amb 0 1 0) 0 := fun ⟨_, _, hb, hw⟩ => by
+    simp at hb; subst hb; simp [blkRO, Block.isWritable] at hw
+  have ok : Mem.ZeroDst irZ (.amb 0 1 0) 1 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .hi bad ok)
+    (by rw [h1]; exact .blk (.blk rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.1] at hd hs; cases hd; cases hs
+    rw [hn] at hZd
+    cases hZd with
+    | both h₁ => exact absurd h₁ bad
+    | lo h₁ => exact absurd h₁ bad
+    | hi => rw [h1] at hZs; cases hZs; rfl
+
+/-- `irM` with block 1 read-only: `.amb 0 1 0` is a valid destination of
+an empty copy only just past block 0. -/
+abbrev irZlo : Mem :=
+  { irM (fun _ => none) with
+    blocks := (fun b => if b = 1 then some { blkAt 0x110 with kind := .object false } else (irM fun _ => none).blocks b) }
+
+/-- **`copyZero` takes the lower pick too**, in every step: `*p := *p`
+for 0 bytes with `p` the ambiguity `.amb 0 1 0` between the writable
+block 0 and the read-only block 1 records the lower choice for the
+destination (`Mem.ZeroPick.lo`), and the source, normalised after it, is
+just past block 0, a valid source under the model's one-past reading
+(`memcpy_zero_same_amb_lo`). -/
+theorem lc_copyZero_pick_lo :
+    InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρI (irZlo.commit (.amb 0 1 0) false) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨1⟩) (.temp ⟨1⟩) 0) irZlo ρ' m' →
+        m' = irZlo.commit (.amb 0 1 0) false := by
+  have hn : irZlo.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have h1 : (irZlo.commit (.amb 0 1 0) false).norm (.amb 0 1 0) = .blk 0 16 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
+  have bad : ¬ Mem.ZeroDst irZlo (.amb 0 1 0) 1 := fun ⟨_, _, hb, hw⟩ => by
+    simp at hb; subst hb; simp [Block.isWritable] at hw
+  have ok : Mem.ZeroDst irZlo (.amb 0 1 0) 0 := ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩
+  refine ⟨.copyZero ρI_eval.1 ρI_eval.1 (by rw [hn]; exact .lo ok bad)
+    (by rw [h1]; exact .blk (.blk (blk := blkAt 0x100) rfl rfl rfl (by decide))), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.1] at hd hs; cases hd; cases hs
+    rw [hn] at hZd
+    cases hZd with
+    | both _ h₂ => exact absurd h₂ bad
+    | lo => rw [h1] at hZs; cases hZs; rfl
+    | hi h _ => exact absurd ok h
+
+/-- **`copyZero`'s source needs no writability**, in every step: `*q :=
+*p` for 0 bytes with the destination `q` the ambiguity `.amb 1 2 2`
+between the writable blocks 1 and 2 and the source `p` the ambiguity
+`.amb 0 1 0` between the read-only block 0 and the writable block 1:
+both are valid under both candidates, so neither is picked and the
+memory is unchanged (`Red.memcpyZero`, `memcpy_zero_src_keeps_amb`). -/
+theorem lc_copyZero_src_keeps :
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρI irZ ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ ρ' m' → m' = irZ := by
+  have hn : irZ.norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have h4 : irZ.norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have d1 : Mem.ZeroDst irZ (.amb 1 2 2) 1 := ⟨.ambLo rfl rfl rfl, _, rfl, rfl⟩
+  have d2 : Mem.ZeroDst irZ (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have s0 : Mem.ZeroArg irZ (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
+  have s1 : Mem.ZeroArg irZ (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
+  refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .both (b := 1) d1 d2 (.inl rfl))
+    (by rw [hn]; exact .both (b := 0) s0 s1 (.inl rfl)), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.2.2.1] at hd; rw [ρI_eval.1] at hs; cases hd; cases hs
+    rw [h4] at hZd
+    cases hZd with
+    | both =>
+      rw [hn] at hZs
+      cases hZs with
+      | both => rfl
+      | lo _ h => exact absurd s1 h
+      | hi h _ => exact absurd s0 h
+    | lo _ h => exact absurd d2 h
+    | hi h _ => exact absurd d1 h
+
+/-- `irZ` with block 1 read-only too: only block 2 is writable. -/
+abbrev irZ2 : Mem :=
+  { irZ with blocks := (fun b => if b = 1 then some { blkAt 0x110 with kind := .object false } else irZ.blocks b) }
+
+/-- **`copyZero` takes a source whose candidates are both read-only**,
+in every step: `*q := *p` for 0 bytes with the destination `q`
+`.amb 1 2 2` (valid only at the start of the writable block 2, so its
+upper choice is recorded) and the source `p` `.amb 0 1 0` between the
+read-only blocks 0 and 1, valid under both and left unpicked
+(`memcpy_zero_src_keeps_amb` for a C step, `memcpy_zero_src_two_ro` for
+every step). -/
+theorem lc_copyZero_src_readonly :
+    InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρI (irZ2.commit (.amb 1 2 2) true) ∧
+      ∀ ρ' m', InstrStep ctxArr ρI (.copy (.temp ⟨4⟩) (.temp ⟨1⟩) 0) irZ2 ρ' m' →
+        m' = irZ2.commit (.amb 1 2 2) true := by
+  have h4 : irZ2.norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have hn : (irZ2.commit (.amb 1 2 2) true).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.commit, Mem.choiceOf, irM, Mem.aliveB, blkAt, blkRO, arr]
+  have bad : ¬ Mem.ZeroDst irZ2 (.amb 1 2 2) 1 := fun ⟨_, _, hb, hw⟩ => by
+    simp at hb; subst hb; simp [Block.isWritable] at hw
+  have ok : Mem.ZeroDst irZ2 (.amb 1 2 2) 2 := ⟨.ambHi rfl rfl rfl, _, rfl, rfl⟩
+  have s0 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 0 := .ambLo rfl rfl rfl
+  have s1 : Mem.ZeroArg (irZ2.commit (.amb 1 2 2) true) (.amb 0 1 0) 1 := .ambHi rfl rfl rfl
+  refine ⟨.copyZero ρI_eval.2.2.1 ρI_eval.1 (by rw [h4]; exact .hi bad ok)
+    (by rw [hn]; exact .both (b := 0) s0 s1 (.inl rfl)), fun ρ' m' h => ?_⟩
+  cases h with
+  | copy hpos => exact absurd hpos (by decide)
+  | copyZero hd hs hZd hZs =>
+    rw [ρI_eval.2.2.1] at hd; rw [ρI_eval.1] at hs; cases hd; cases hs
+    rw [h4] at hZd
+    cases hZd with
+    | both h₁ => exact absurd h₁ bad
+    | lo h₁ => exact absurd h₁ bad
+    | hi =>
+      rw [hn] at hZs
+      cases hZs with
+      | both => rfl
+      | lo _ h => exact absurd s1 h
+      | hi h _ => exact absurd s0 h
+
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the
 structure (`Red.member`). -/
