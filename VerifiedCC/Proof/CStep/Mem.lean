@@ -9,7 +9,9 @@ import VerifiedCCSpec.C.MInv
 # Memory invariants of the C semantics
 
 Shared C-step helper lemmas (lanes A2 and A3): a memory invariant of
-`C.Mem` that every operation of the C semantics keeps (`MInv`, stated
+`C.Mem` that the operations of the C semantics keep, from states meeting
+the semantics' state invariants (`freeAll_pres` needs `LiveDistinct`)
+(`MInv`, stated
 in `VerifiedCCSpec/C/MInv.lean`: blocks are
 below `next`, live blocks have not died, and some placement is
 consistent). The sharing closure need not exist: a block it reaches may

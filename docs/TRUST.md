@@ -858,8 +858,8 @@ are written to be read.
   moved unchanged from `VerifiedCC/Proof/CStep/Mem.lean`): every block
   is below `next`, live blocks have not died, and some placement is
   consistent (`Mem.Consistent`). It is trusted only as a premise of
-  `C.CImplementsFrom` (the entry memory of an admitted call), which a
-  return's snapshot needs; the proofs that the semantics keeps it
+  `C.CImplementsFrom` (the entry memory of an admitted call),
+  a uniform premise under which a return's snapshot always exists; the proofs that the semantics keeps it
   (`Proof/CStep`) are untrusted. A stronger `MInv` would narrow the
   configurations the function specifications cover, so changing it is
   a trusted change.
@@ -869,7 +869,8 @@ are written to be read.
   premise `Sem.InfExec.Progress` in `VerifiedCCSpec/Sem/Progress.lean`;
   docs/design/IMAGE-CHECK.md, section 3). The C-level statements a user
   proves about the units: `C.CallInTotal` (total correctness of one call
-  in from a waiting configuration: no undefined behaviour and no stuck
+  in from a waiting configuration: no undefined behaviour but the
+  environment's placement fallback, which it excuses, and no stuck
   state inside the call, its return meets `post`, an `exit` or `abort`
   meets `ends`, a trap meets `trap`, and, under the progress premise, no
   divergence), `C.CImplementsFrom` (every admitted call in to a symbol,
@@ -895,12 +896,13 @@ are written to be read.
     (`Mem.envView`): the whole source memory but the definitions
     external calls bound (`extDefs`), private blocks included,
     until the shared projection of memory-aware contracts (#237)
-    replaces it for both (the response checks, `Contract.allowed`, see
-    no memory);
+    replaces it for both (the response checks, `Contract.allowed`,
+    receive no `Mem` argument, though they may see a `retOut`'s
+    snapshot in the trace);
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
-    a return's snapshot, `Mem.SnapOK`, needs it, since with two live
+    a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`: with two live
     shared objects at one address holding different bytes none exists
     and the return has no step; every memory reachable from startup has
     it), and every outcome of whose call
@@ -912,8 +914,9 @@ are written to be read.
     precondition, the state it reads may hold anything.
     `KeepsInv` asks for `Inv` at each `Yields` event inside the
     invocation (an external call, or an `asm` block with `asmMemory`;
-    a memory operand alone does not make one, an `asm` block whose
-    only accesses are its operands is none; nested callbacks' included,
+    permission, not actual access, decides: a memory operand alone does
+    not make one, an `asm` block permitted to access only its operands
+    is none; nested callbacks' included,
     even where the contract forbids
     callbacks) and at the invocation's own return (a nested callback's
     return is its own specification's); the environment's operations

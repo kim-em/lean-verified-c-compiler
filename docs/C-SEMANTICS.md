@@ -10100,15 +10100,16 @@ are about the open semantics `openLTS` in an environment `E`.
   and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
   internal one (`CallerStack`) and whose memory is well formed (`MInv`,
-  which a return's snapshot needs and every reachable memory has), every
+  a uniform premise under which a return's snapshot always exists, which every reachable memory has), every
   outcome of whose call operations
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
-  parameter list; that is the memory the `callIn` steps decode in, and
-  no fixture currently separates it from the memory before them: scalar
-  decoding always succeeds, `EnvOps` keeps the bindings consistent, and
+  parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
+  `Step.callInUB` decode in, and no fixture currently separates it from
+  the memory before them: a valid scalar encoding decodes in either,
+  `EnvOps` keeps the bindings consistent, and
   unrevealed placements are not bounded by `addrBound`; `pre`, `CallAdmits` and `Inv` are
   hypotheses the contract need not enforce), is `CallInTotal`, and
   re-establishes `Inv` (`KeepsInv`): at each event inside the call
@@ -10165,8 +10166,10 @@ after the call's operations, which make it true; `h_pre_false` assumes
 the precondition; `hg_not_h_at_64` puts
 another function's block at the address `SymAddr` is asked about;
 `p_admits` admits a call to `void p(int n)` that binds `n`, and
-`p_admits_used` needs the admission condition, at a memory where `n`'s
-object has no placement, so the call is undefined at entry;
+`p_admits_used` needs the admission condition, at a well-formed memory
+(`MInv`) where a recorded comparison puts the next block at 65, so
+`n`'s object (alignment 4) has no placement and the call is undefined
+at entry (`pU_callInUB`);
 `startup_needs_ok` assumes the startup checks (`StartupOK`).
 `SemTestsCallSpecInv.lean` uses the proofs: `h_seven_of_total` proves
 `h`'s `CImplements` from its `CallInTotal` alone, and `lv_envClosed`
