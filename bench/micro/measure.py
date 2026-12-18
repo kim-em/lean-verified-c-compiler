@@ -171,10 +171,6 @@ class Failed(Exception):
         self.detail = detail
 
 
-class Overflow(Exception):
-    """More standard output than the caller's bound."""
-
-
 class Interrupted(BaseException):
     """SIGINT or SIGTERM: the script stops (exit 128 + the signal)."""
 

@@ -932,6 +932,9 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   lv_link "an -O0 object linked with a source compiled at -O1 in the same invocation" "$lv/app0c" -O1 "$lv/a0.o" "$lv/b.c"
   check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  #   And from the published image's records alone: b's note, written by
+  #   the link that compiled it, names -O1 (a note at -O0 would fail).
+  check_lv "--check-image of the same-invocation link from its records alone replays b at -O1" ok "$lv/app0c"
   #   Recordless images (the unit notes removed): the explicit levels alone.
   for app in app01 app10; do
     if objcopy --remove-section=.note.vcc.unit "$lv/$app" "$lv/$app-n" && readelf -SW "$lv/$app-n" > "$lv/$app-n.sec" \
@@ -3045,9 +3048,9 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-3: the PIE level is field 8, the count field 11; Codex round
-# 25 on PR #206.)
-assert fs[0] == b"vcc-unit-3", fs[:1]
+# (vcc-unit-4: the PIE level is field 8, the optimisation level field 9,
+# the count field 12; Codex round 25 on PR #206, #424.)
+assert fs[0] == b"vcc-unit-4", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -3057,14 +3060,16 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
 assert fs[7] in (b"", b"w"), fs[7]
 assert fs[8] in (b"0", b"1", b"2"), fs[8]
+# A compile with no level is at -O0 (the default level).
+assert fs[9] == b"O0", fs[9]
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[11] == b"0" and len(fs) == 12, fs[11:]
+assert fs[12] == b"0" and len(fs) == 13, fs[12:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
+assert len(fs) >= 13 and len(fs) == 13 + int(fs[12]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325

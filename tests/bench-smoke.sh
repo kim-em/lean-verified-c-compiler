@@ -675,7 +675,8 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   as -o "$cb/two.o" "$cb/two.s"
   stub twotext "cp '$cb/two.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub warnpanic "echo 'x.c:1:2: warning: PANIC is just a warning [-W#warnings]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
-  # The level (`--level`): forwarded to every compile as -L, O0 by
+  # The level (`--level`): forwarded to every compile as -<level> (-O2,
+  # say), O0 by
   # default, named in the TOTAL row; an unknown level is refused.
   # (Its own stub, since `stub`'s body runs after the arguments are read.)
   { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n' "$cb/flags.log"
@@ -1134,7 +1135,8 @@ BODY
 # MPERF_NOSTATUS runs the workload without the wrapper (no status file).
 # MPERF_TRUNC leaves a truncated status record (`0`, no newline).
 # MPERF_HELPER leaves a process of its own (`sleep 1000`, its PID in
-# $MM/helper.pid) in the group, independent of the wrapper and workload.
+# $MM/helper-EXE.pid, per executable) in the group, independent of the
+# wrapper and workload.
 # MPERF_NPROC runs the wrapper with a process limit of 1 (RLIMIT_NPROC),
 # so that its fork fails (EAGAIN) before the workload runs.
 # MPERF_PMU=NAME names the events by that PMU (a hybrid host's
@@ -1147,7 +1149,7 @@ cat > "$mm/bin/perf" <<'PERF'
 o=$5; shift 7
 [ -n "${MPERF_FAIL:-}" ] && { echo "Error: access to performance monitoring and observability operations is limited." >&2; exit 255; }
 [ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
-[ -n "${MPERF_HELPER:-}" ] && { sleep 1000 & echo $! > "$MM/helper.pid"; }
+[ -n "${MPERF_HELPER:-}" ] && { sleep 1000 & echo $! > "$MM/helper-${3##*/}.pid"; }
 if [ -n "${MPERF_NOSTATUS:-}" ]; then "$3"; rc=$?
 elif [ -n "${MPERF_TRUNC:-}" ]; then "$@"; rc=$?; printf 0 > "$2"
 elif [ -n "${MPERF_NPROC:-}" ]; then (ulimit -u 1 && exec "$@"); rc=$?
@@ -1172,10 +1174,10 @@ chmod +x "$mm/bin/perf"
 # size, except that under MSIZE_RC it gives its report and exits with
 # that status, under MSIZE_EMPTY it succeeds with no report, under
 # MSIZE_NOTEXT with a report that has no .text row, and under MSIZE_HANG
-# it records its PID and does not finish.
+# it records its PID (in $MM/size-EXE.pid, per executable) and does not finish.
 # Under MSIZE_REAL, an executable that is a script around $exe.real
 # (cc-phase's) has the size of $exe.real.
-printf '#!/usr/bin/env bash\n[ -n "${MSIZE_RC:-}" ] && { %q "$@"; exit "$MSIZE_RC"; }\n[ -n "${MSIZE_EMPTY:-}" ] && exit 0\n[ -n "${MSIZE_HANG:-}" ] && { echo $$ > "$MM/size.pid"; exec sleep 1000; }\n[ -n "${MSIZE_NOTEXT:-}" ] && { printf "x  :\\nsection   size   addr\\n.data   16   0\\nTotal   16\\n"; exit 0; }\n[ -n "${MSIZE_REAL:-}" ] && [ -e "${*: -1}.real" ] && set -- "${@:1:$#-1}" "${*: -1}.real"\nexec %q "$@"\n' "$(command -v size)" "$(command -v size)" > "$mm/bin/size"
+printf '#!/usr/bin/env bash\n[ -n "${MSIZE_RC:-}" ] && { %q "$@"; exit "$MSIZE_RC"; }\n[ -n "${MSIZE_EMPTY:-}" ] && exit 0\n[ -n "${MSIZE_HANG:-}" ] && { l=${*: -1}; echo $$ > "$MM/size-${l##*/}.pid"; exec sleep 1000; }\n[ -n "${MSIZE_NOTEXT:-}" ] && { printf "x  :\\nsection   size   addr\\n.data   16   0\\nTotal   16\\n"; exit 0; }\n[ -n "${MSIZE_REAL:-}" ] && [ -e "${*: -1}.real" ] && set -- "${@:1:$#-1}" "${*: -1}.real"\nexec %q "$@"\n' "$(command -v size)" "$(command -v size)" > "$mm/bin/size"
 chmod +x "$mm/bin/size"
 # gone PID: the process has exited (a zombie not yet reaped counts),
 # waiting up to 5 s for the kill to land.
@@ -1332,10 +1334,10 @@ rm -f "$mm/exec.log" "$mm/hang.pid"
 MPHASE_K=4 mrun script --cc "$mm/cc-phase" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-size" "$mm/script.err" \
   && pass "micro measure: an executable whose size cannot be read is 'no-size'" || fail "micro measure: no size (rc=$mrc): $(tail -n 2 "$mm/script.err")"
-rm -f "$mm/helper.pid"
+rm -f "$mm"/helper-*.pid
 mrc=0; MPERF_HELPER=1 MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 2 --cc "$mm/cc-phase" --levels O1 --out "$mm/phang.tsv" fib 2> "$mm/phang.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/phang.err" && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" \
-  && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
+  && [ -s "$mm/helper-fib-lean-cc-O1.pid" ] && gone "$(cat "$mm/helper-fib-lean-cc-O1.pid")" \
   && pass "micro measure: a program hanging under perf is 'timeout', and the group is killed (the workload, and a process perf left beside it)" || fail "micro measure: perf timeout (rc=$mrc)"
 # An interruption kills the running program's group too. (An
 # asynchronous command ignores SIGINT; restore it before the exec.)
@@ -1351,12 +1353,12 @@ kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
 # wrapper): the whole group goes, perf, the wrapper and the workload (a
 # descendant, not the direct child) and a process perf left beside them,
 # well before the run's deadline.
-rm -f "$mm/hang.pid" "$mm/helper.pid"
+rm -f "$mm/hang.pid" "$mm"/helper-*.pid
 MPERF_HELPER=1 MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/pint.tsv" fib 2> "$mm/pint.err" &
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 t0=$(date +%s); kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
-[ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
+[ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ -s "$mm/helper-fib-lean-cc-O1.pid" ] && gone "$(cat "$mm/helper-fib-lean-cc-O1.pid")" \
   && [ $(( $(date +%s) - t0 )) -lt 10 ] && [ ! -e "$mm/pint.tsv" ] \
   && pass "micro measure: one SIGTERM during the profiled run kills the workload under perf and the wrapper, exits 143 and writes no report" || fail "micro measure: SIGTERM under perf (rc=$mrc): $(tail -n 2 "$mm/pint.err")"
 # Two signals back to back (SIGINT, then SIGTERM, unsynchronised): the
@@ -1678,9 +1680,9 @@ MSIZE_EMPTY=1 mrun nosize --cc "$mm/cc-good" --levels O1 fib
 MSIZE_NOTEXT=1 mrun notext --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-size (no .text row" "$mm/notext.err" \
   && pass "micro measure: a size report without a .text row is 'no-size'" || fail "micro measure: no .text row (rc=$mrc)"
-rm -f "$mm/size.pid"
+rm -f "$mm"/size-*.pid
 mrc=0; MSIZE_HANG=1 PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 3 --cc "$mm/cc-good" --levels O1 --out "$mm/sizehang.tsv" fib 2> "$mm/sizehang.err" || mrc=$?
-[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-size" "$mm/sizehang.err" && [ -s "$mm/size.pid" ] && gone "$(cat "$mm/size.pid")" \
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-size" "$mm/sizehang.err" && [ -s "$mm/size-fib-lean-cc-O1.pid" ] && gone "$(cat "$mm/size-fib-lean-cc-O1.pid")" \
   && pass "micro measure: a size that does not finish is 'no-size', and killed" || fail "micro measure: size hang (rc=$mrc)"
 # A program that prints without end is cut off at the reference's length.
 MPHASE_K=1 MPHASE_MODE=flood mrun flood --cc "$mm/cc-phase" --levels O1 fib
