@@ -61,8 +61,10 @@ instance (signed : Bool) (width : Nat) (x : Int) : Decidable (FitsBits signed wi
 and `__builtin_sqrt`, on `double` (for which the frontend converts the
 operand to `double`; `Red.fltBuiltin` steps only a node of type `double`
 on a `double` operand, so `fabsf` and `fabsl`, the `fabs` node at `float`
-and `long double`, have no step, a `long double` of `double`'s format
-included, and are outside `NodeInSlice`). -/
+and `long double`, have no step once their operand is a value, a `long
+double` of `double`'s format included, and are outside `NodeInSlice`;
+their operand is still evaluated first, and may itself step or be
+undefined). -/
 def fltBuiltinOp : Builtin → Option IEEEFloat.C.UnOp
   | .fabs => some .fabs
   | .sqrt => some .sqrt

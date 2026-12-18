@@ -1362,7 +1362,9 @@ format has no rule). -/
   `RedUB.sqrtOperand`). The operand's accesses are settled when the
   builtin returns, as for the other builtins (C17 6.5.2.2p10). The node's
   type is `double`: `fabsf` and `fabsl` (the `fabs` node at `float` and
-  `long double`, lean-c-frontend#230) have no step, also where `long
+  `long double`, lean-c-frontend#230) have no step once their operand is
+  a value (the operand is evaluated first, and may itself step or be
+  undefined), also where `long
   double` has `double`'s format and its value is a `.f64`
   (`Target.x86_64_linux_ldbl64`). There `fabsl` of a `.f64` would compute
   the right value, so the premise makes the rule more conservative, not more
@@ -2567,7 +2569,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- semantics (stuck); on an indeterminate operand it is undefined
   -- (`RedUB.sqrtOperand`). Not `fabsf` or `fabsl` either, the same node
   -- at `float` or `long double` (lean-c-frontend#230), which have no rule:
-  -- they are outside the slice (stuck, not undefined), and the intake
+  -- with a value operand they are outside the slice (stuck, not
+  -- undefined; the operand is evaluated first and can be), and the intake
   -- refuses them (`slice.expr`, as `fabs` at every type).
   | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
