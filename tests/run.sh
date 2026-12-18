@@ -528,24 +528,30 @@ else fail "code model: probes with an explicit -fPIC: $(head -3 "$out/fakepie/er
 # The host preprocessing pass (-MD) follows the last code-model flag
 # and the user's -U, as the frontend does: -fPIE -fpic is PIC level 1,
 # and -fPIC -U__PIC__ leaves __PIC__ undefined and __pic__ 2 (still PIC,
-# no PIE macro: any other combination is an #error); the dependency file
-# names the header of that branch, and the program its value.
+# no PIE macro: any other combination is an #error), in either order (the
+# macros are seeded before every -U, wherever it is); the dependency file
+# names the header of that branch, and the program its value; and the
+# explicit-source check (--c-unit, its own option collector) replays the
+# image with the same flags.
 mkdir -p "$out/fakepie/pm"
 printf '#if defined __PIE__ || defined __pie__\n#error PIE\n#elif __PIC__ == 1 && __pic__ == 1\n#include "one.h"\n#elif __PIC__ == 2 && __pic__ == 2\n#include "two.h"\n#elif !defined __PIC__ && __pic__ == 2\n#include "none.h"\n#else\n#error unexpected\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pm/pm.c"
 printf '#define V 1\n' > "$out/fakepie/pm/one.h"; printf '#define V 2\n' > "$out/fakepie/pm/two.h"; printf '#define V 5\n' > "$out/fakepie/pm/none.h"
 pm_ok=1; pm_err=
-for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2"; do
+for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-U__PIC__ -fPIC:none.h:5" "-fpic -fPIC:two.h:2"; do
   fl=${c%%:*} hd=${c#*:}; hd=${hd%%:*} rc=${c##*:}
   rm -f "$out/fakepie/pm/pm.o" "$out/fakepie/pm/pm.d" "$out/fakepie/pm/pm"
   # shellcheck disable=SC2086
   if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err"; then
     pm_ok=0; pm_err="$pm_err [$fl: the compile or link failed: $(head -1 "$out/fakepie/err")]"; continue; fi
+  # shellcheck disable=SC2086
+  if ! (cd "$out/fakepie/pm" && fp -no-pie "$cc" --check-image=pm --c-unit=pm.c $fl) 2>"$out/fakepie/err"; then
+    pm_ok=0; pm_err="$pm_err [$fl: --check-image --c-unit refused: $(head -1 "$out/fakepie/err")]"; fi
   pm_hd=$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')
   "$out/fakepie/pm/pm"; pm_rc=$?
   if [ "$pm_hd" != "$hd " ] || [ "$pm_rc" != "$rc" ]; then
     pm_ok=0; pm_err="$pm_err [$fl: want $hd and exit $rc; the dependency file names '$pm_hd', the program exits $pm_rc]"; fi
 done
-[ $pm_ok = 1 ] && pass "code model: -MD follows the last code-model flag and -U (-fPIE -fpic, -fPIC -U__PIC__, -fpic -fPIC): the dependency file and the program take one branch" \
+[ $pm_ok = 1 ] && pass "code model: -MD follows the last code-model flag and -U (-fPIE -fpic, -fPIC -U__PIC__, -U__PIC__ -fPIC, -fpic -fPIC): the dependency file and the program take one branch, and --c-unit replays it" \
   || fail "code model: -MD with mixed code-model flags:$pm_err"
 # Without -fpic or -fPIC, no aliases: the code model is the PIE level's.
 if fp -pie "$cc" -S "$out/fakepie/pc.c" -o "$out/fakepie/pc-def.s" 2>"$out/fakepie/err" \
@@ -567,7 +573,7 @@ cat > "$out/fakepie/c99pic.c" <<'EOF'
 int helper(int v) { return v + 1; }
 int main(void) { return helper(1) - 2; }
 EOF
-app="$out/fakepie/c99pic"; rm -f "$app" "$app.o" "$app.s" "$app.rec"
+app="$out/fakepie/c99pic"; rm -f "$app" "$app.o" "$app.s" "$app.rec" "$out/fakepie/c99pic.err"
 if fp -pie "$cc" -std=c99 -fPIC -c "$out/fakepie/c99pic.c" -o "$app.o" -fvcc-ast-record="$app.rec" 2>"$out/fakepie/err" \
    && [ "$(cm_word "$app.o")" = pic2 ] \
    && fp -pie "$cc" -std=c99 -fPIC -S "$out/fakepie/c99pic.c" -o "$app.s" 2>>"$out/fakepie/err" \
@@ -587,7 +593,7 @@ assert j["source"]["std"] == "c99" and j["source"]["pie"] == 0 and j["source"]["
    && ! fp -no-pie "$cc" --check-image="$app" --c-unit="$out/fakepie/c99pic.c" -fPIC 2>"$out/fakepie/c99pic.err" \
    && has 'not C99 at PIC level 2' < "$out/fakepie/c99pic.err"; then
   pass "code model: a -std=c99 -fPIC unit replays under its edition and the pic model (checked link, record-only image check, AST record); without -std=c99 its source replay is refused"
-else fail "code model: -std=c99 -fPIC replay: $(head -3 "$out/fakepie/err")"; fi
+else fail "code model: -std=c99 -fPIC replay: $(head -3 "$out/fakepie/err"); the control without -std=c99: $(head -3 "$out/fakepie/c99pic.err" 2>/dev/null || echo 'not run')"; fi
 # The AST record's replay is under the recorded model: the record of a
 # -fPIC compile with its PIC level changed to 0 names other assembly.
 app="$out/fakepie/pc-pie-fPIC"

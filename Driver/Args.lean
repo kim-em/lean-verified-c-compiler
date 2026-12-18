@@ -150,8 +150,10 @@ else, with none of them, the host gcc's compile default
 (`hostPieLevel`). -/
 def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
 
-/-- The PIC level the compile predefines and compiles under: that of a
-last `-fpic` (1) or `-fPIC` (2) (`Codegen.pic`), else 0. The driver accepts only
+/-- The PIC-only level: that of a last `-fpic` (1) or `-fPIC` (2)
+(`Codegen.pic`), else 0. When nonzero it seeds `__pic__` and `__PIC__`
+as it and selects the `pic` model; at 0 the PIE level alone decides
+the macros (`-fPIE` seeds `__PIC__` at 2 with this level 0). The driver accepts only
 a non-PIC or a PIE compile default (`Driver.hostPieLevel` refuses a
 PIC-only one when it probes), so the default has no part here. -/
 def Options.picLevel (o : Options) : Nat := o.codegen.pic

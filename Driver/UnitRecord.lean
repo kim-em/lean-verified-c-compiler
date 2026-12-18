@@ -70,9 +70,10 @@ structure Record where
   2), resolved from the flags and the host gcc's default then, which the
   replay predefines again (#187's first review). -/
   pie : Nat := 0
-  /-- The PIC level the compile predefined and compiled under
-  (`Options.picLevel`: 0, or 1 for `-fpic` and 2 for `-fPIC`, which come
-  with PIE level 0), replayed with it: the code-model kind beside the
+  /-- The compile's PIC-only level (`Options.picLevel`: 0, or 1 for
+  `-fpic` and 2 for `-fPIC`, which come with PIE level 0; when nonzero it
+  seeds `__pic__` and `__PIC__` as it, at 0 the PIE level alone decides
+  the macros), replayed with it: the code-model kind beside the
   level (docs/design/CODE-MODELS.md, section 10, PR 6). -/
   pic : Nat := 0
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
