@@ -70,7 +70,7 @@ theorem correct_of_open (hstep : ExprStepH) : CorrectStatement :=
     (stmtFacts_of _ (stmtFacts_stmt _
       (by
         intro ps us _ hS E
-        unfold CallH
+        unfold CallHAt
         intro log i dst f sig args K a' stk' m' e c k a stk m l t' hms hinv hR h
         exact call_reach hS hms hinv hR h)
       (fun hS => zeroH hS)))

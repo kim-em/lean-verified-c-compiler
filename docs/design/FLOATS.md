@@ -1251,8 +1251,23 @@ are open:
   `Slice.QualType.flt?`; not a `const double` member), whose access is
   its format's chunk (`accessOf_initTy`, in `done_init`). The paths of a `switch`'s jumps are at the flag
   too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
-  simulation (`SimStmt*`) stays at `false`: it is the assembly's;
-- the assembly (open): the statement simulation (`SimStmt*`), the
+  simulation (`SimStmt*`) stayed at `false`: it is the assembly's;
+- the assembly, part A: the statement simulation at either flag. The
+  statement step lemmas (`SimStmt*`, `stmt_reach`), the zero
+  initialisations' (`zeroH`, `ZeroHAt fl`) and the facts of the
+  expression match the assembly takes (`ExprFactsAt fl`, with
+  `CallReadyAt fl`) are at the flag. An initialiser's step takes the
+  subobject's `styOf?` at the flag, and its subobject is not a
+  structure or union by `initTy` (`initTy_notComp`), so at `true` a
+  `double` or `float` one. `stmtAt_reach` is the statement
+  simulation for `exprMatchAt fl`. It takes the start and the step of
+  the expression match at the flag (`exprFactsAt`: `exprMatch_start`,
+  `exprMatch_step_all`) and, as hypotheses still to prove at `true`,
+  the code's first statement (`ExprCodeOKH`, `exprMatch_codeOK` at
+  `false`), the calls' readiness (`ExprCallH`, `exprMatch_call` at
+  `false`) and the step of a ready call (`CallHAt fl`, `call_reach` at
+  `false`). Its tests are `StmtAtTests`;
+- the assembly, the rest (open): the
   calls' match and step (`exprMatch_call`, `call_reach`), the returns'
   and the environment's steps (`ret_step`, `wait_step`), the startup
   memory's object sizes (`objPos_init`) and the target's progress
@@ -1298,12 +1313,13 @@ start), floating constants and calls included. Nor do the redex steps
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The proofs toward them that hold at
-`floats = false` only include the statement simulation (`SimStmt*`), the
+`floats = false` only include the
 calls' match (`exprMatch_call`), the target's progress
 (`exprMatch_codeOK`, `rel_progress`), `sliceFacts_setting` and
 `Lower.total`;
-the expression step (`exprMatch_step_all`) holds at either flag
-(3b-2h4). Before
+the expression step (`exprMatch_step_all`) and the statement
+simulation (`stmtAt_reach`, from the calls' facts) hold at either flag
+(3b-2h4 and the assembly's part A). Before
 the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
