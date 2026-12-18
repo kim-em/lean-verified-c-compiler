@@ -19,18 +19,38 @@ fails=0; passes=0
 # fixture sleeper still running is killed, whether or not its PID file
 # survived (several fixtures reuse one). A sleeper is identified by its
 # command line (`sleep 300`) and by this run's token in its environment
-# (inherited from here through the scripts and stubs), so another
-# session's process, or a reused PID, is left alone. The sleepers also
-# end on their own.
+# (inherited from here through the scripts and stubs), read through a
+# pidfd opened first, so another session's process, or a reused PID, is
+# left alone. The sleepers also end on their own.
 VCC_BENCH_SMOKE_TOKEN="$$.$RANDOM.$RANDOM.$(date +%s%N)"; export VCC_BENCH_SMOKE_TOKEN
-sweep() {
-  local d
-  for d in /proc/[0-9]*; do
-    [ -O "$d" ] || continue
-    { [ "$(tr '\0' ' ' < "$d/cmdline")" = "sleep 300 " ] \
-      && tr '\0' '\n' < "$d/environ" | has -xF "VCC_BENCH_SMOKE_TOKEN=$VCC_BENCH_SMOKE_TOKEN" \
-      && kill -KILL "${d#/proc/}"; } 2>/dev/null
-  done
+sweep() {  # a pidfd per process, opened before it is validated and signalled through, so a reused PID is never signalled
+  python3 -I -c '
+import os, signal, sys
+tok = ("VCC_BENCH_SMOKE_TOKEN=" + sys.argv[1]).encode()
+for d in os.listdir("/proc"):
+    if not d.isdigit():
+        continue
+    try:
+        fd = os.pidfd_open(int(d))
+    except OSError:
+        continue
+    try:
+        if os.stat(f"/proc/{d}").st_uid != os.getuid():
+            continue
+        with open(f"/proc/{d}/cmdline", "rb") as f:
+            cmd = f.read()
+        with open(f"/proc/{d}/environ", "rb") as f:
+            env = f.read().split(b"\0")
+        # Still alive after the reads (signal 0 through the pidfd), so the
+        # /proc entry read was its own: its PID cannot have been reused.
+        signal.pidfd_send_signal(fd, 0)
+        if cmd == b"sleep\0" + b"300\0" and tok in env:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+' "$VCC_BENCH_SMOKE_TOKEN" 2>/dev/null
   return 0
 }
 trap sweep EXIT
@@ -1402,6 +1422,32 @@ mrc=0; MICRO_TEST_SIGNAL_AFTER_SPAWN=cc-slowpid PATH="$mm/bin:$mm/gccbin:$PATH" 
 wpid=$(sed -n 's/^measure: test hook: SIGTERM after starting PID \([0-9]*\)$/\1/p' "$mm/window.err")
 [ $mrc -eq 143 ] && [ -n "$wpid" ] && gone "$wpid" && [ ! -e "$mm/window.tsv" ] \
   && pass "micro measure: a SIGTERM while a child is being started kills its group" || fail "micro measure: start-up window (rc=$mrc, pid ${wpid:-none})"
+# A failure of the setup after the launch (the selector's creation,
+# made to raise ENFILE): the error propagates, and the child, already
+# started, is killed and reaped all the same.
+mrc=0; python3 -I -c '
+import os, selectors, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import measure
+def boom():
+    raise OSError(23, "injected ENFILE")
+selectors.DefaultSelector = boom
+pids = []
+spawn = measure._spawn
+def spy(a, e):
+    p = spawn(a, e); pids.append(p.pid); return p
+measure._spawn = spy
+try:
+    measure.run_group(["sleep", "300"], 30)
+    sys.exit("run_group returned")
+except OSError as e:
+    assert "injected ENFILE" in str(e), e
+assert len(pids) == 1 and not os.path.exists(f"/proc/{pids[0]}"), pids
+assert measure._active[0] is None
+' "$root/bench/micro" 2> "$mm/selfail.err" || mrc=$?
+[ $mrc -eq 0 ] && pass "micro measure: a setup failure after the launch (the selector) propagates, the child killed and reaped" \
+  || fail "micro measure: setup failure after launch: $(tail -n 2 "$mm/selfail.err")"
 # A second signal while the first is being reported (the test hook sends
 # SIGTERM from the handler of the SIGINT) changes nothing: exit 130, no
 # traceback.

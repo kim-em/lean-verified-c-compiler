@@ -294,8 +294,12 @@ not of their digests. A link's identity is the ordered list of its
 units'. `unit.document` is taken as it is: a caller compares records the
 check accepted (whose documents are canonical) or documents it encoded
 itself (`Ast.JsonCodec.encodeChecked`); two encodings of one AST spelled
-differently have different identities. -/
-def identity (j : Json) : Except String String := do
+differently have different identities.
+
+This is the encoding alone, of members a caller supplies as theorem
+inputs (no format or version is read): a record is compared by
+`identity`, which first requires this lean-cc's format and version. -/
+def identityOfInputs (j : Json) : Except String String := do
   unless noRepeats j do throw "the record repeats a member name"
   let doc ← strField j ["unit", "document"]
   let some prof := profileOf? (← field j ["config", "profile"])
@@ -308,6 +312,19 @@ def identity (j : Json) : Except String String := do
                     ("profile", profileJson prof),
                     ("codeModel", .str (codeModelName (CUnit.codeModelOf pie pic))),
                     ("optLevel", .str (optLevelName lvl))])]).render
+
+/-- **The proof identity of a record** (`identityOfInputs`), for a record
+of this lean-cc's format and version only: the members of another
+version have another meaning (version 2's `config.codegen.optLevel` was
+provenance, its `-O0` unit compiled with the optional rules, so it is
+not version 3's `-O0` input), and are not read as this version's. -/
+def identity (j : Json) : Except String String := do
+  unless noRepeats j do throw "the record repeats a member name"
+  unless (match j.get? "format" with | some (.str f) => f == formatName | _ => false) do
+    throw "the file is not an AST record"
+  unless isNat j ["version"] formatVersion do
+    throw s!"an AST record of another version than this lean-cc's ({formatVersion}) has no identity here"
+  identityOfInputs j
 
 /-- Do two records name the same unit (`identity`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)

@@ -36,8 +36,10 @@ inductive CompileError where
 /-- The optimisation level (`-O0`, `-O1`, …; docs/design/OPT.md, F2): one
 value for each level the driver accepts, so that no level is silently
 identified with another. `O0` runs no optional optimisation (no
-middle-end pass and no optional selection rule); until a level gets its
-own pass list, every other level runs the same ones. -/
+optional middle-end pass and no optional selection rule; the mandatory
+pipeline, linearisation and SSA construction among it, runs at every
+level); until a level gets its own pass list, every other level runs
+the same ones. -/
 inductive OptLevel where
   | O0 | O1 | O2 | O3 | Os | Og
   deriving Repr, BEq, DecidableEq, Inhabited

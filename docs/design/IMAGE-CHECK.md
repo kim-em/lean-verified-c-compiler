@@ -558,7 +558,8 @@ certified records. A unit's part of it is `Driver.AstRecord.identity`
 canonical encoding and its `Compile.Opts`) and what it leaves out as
 provenance. The check checks it in two steps: the ordered programs
 and profiles against the certificate the consumer supplies, and then
-the full list, rebuilt with the records' tags and code models, as the
+the full list, rebuilt with the records' tags, code models and
+optimisation levels, as the
 exact input of placement and `toImage`. The C proof is about the post-intake programs and the
 source-model settings (what `verified_extern`'s reader extracts from
 `LeanCImplements`), not the package-derived tags, so one C proof can
@@ -566,8 +567,9 @@ serve builds with different namespaces: the checker forms the tagged
 list from the proof's programs and the records' `Compile.Opts` and
 checks that each record's semantic profile is the proof's source-model
 setting. So the certificate supplies the ordered programs and their
-profiles, from the C proof. The records supply each unit's tag and
-code model, which the checker adopts after checking that they are the
+profiles, from the C proof. The records supply each unit's tag,
+code model and optimisation level (an `-O1` unit is not an `-O0` one:
+they select different code for a scaled index), which the checker adopts after checking that they are the
 accepted configuration (section 5). The checker returns the whole list,
 and `toImage` is instantiated with exactly that list. Provenance is not
 a direct field of the identity, but the namespace and the PIE level

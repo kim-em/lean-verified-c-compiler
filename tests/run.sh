@@ -136,15 +136,17 @@ fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-u
 #     (-fvcc-require-image-check), and by ld itself from
 #     separately compiled objects, checked with lean-cc --check-image.
 check_run() { # name exe [SECS]   (stdout compared byte for byte, and the exit status)
-  # With SECS, the run is bounded (`timeout`), and a run still going
-  # after SECS seconds is a failure of its own.
-  local rc
+  # With SECS, the run is bounded (`timeout`, SIGKILL 10 s after its
+  # SIGTERM). Its status 124 or 137 is also what a program exiting 124
+  # or killed by SIGKILL gives, so it is compared as any other status,
+  # and a mismatch names both readings.
+  local rc why=
   if [ -n "${3:-}" ]; then
     timeout --kill-after=10 "$3" "$2" > "$out/stdout.txt"; rc=$?
-    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then fail "$1 (timed out after $3 s)"; return; fi
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then why="; the $3 s deadline passed, or the program exited $rc itself"; fi
   else "$2" > "$out/stdout.txt"; rc=$?; fi
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
-  else fail "$1 (stdout/exit differ: rc=$rc)"; fi
+  else fail "$1 (stdout/exit differ: rc=$rc$why)"; fi
 }
 # check_run is shared by every area, so it stays outside the fixtures
 # area; so is the host's code-model default, read only for the areas
@@ -1216,6 +1218,18 @@ for l in O O2 O3 Os Og; do "$cc" -$l -S "$lv/a.c" -o "$lv/a-$l.s" && lvl_s "$lv/
 #     --emit-c-unit takes the level.
 "$cc" --emit-c-unit="$lv/a.c" -O0 -o "$lv/e0.s" && "$cc" --emit-c-unit="$lv/a.c" -O1 -o "$lv/e1.s" && lvl_s "$lv/e0.s" O0 && lvl_s "$lv/e1.s" O1 \
   && pass "level: --emit-c-unit -O0 and -O1 emit each level's code" || fail "level: --emit-c-unit with a level"
+#     And all of it: each standalone output is the same level's -S text up
+#     to its unit note, and carries no note itself.
+before_note() {  # the -S text before its note, less the blank line `noteAsm` opens with
+  sed '/^\t\.section \.note\.vcc\.unit/,$d' "$1" | sed '${/^$/d}'
+}
+eok=1
+for l in 0 1; do
+  grep -qF '.note.vcc.unit' "$lv/a$l.s" && ! grep -qF '.note.vcc.unit' "$lv/e$l.s" \
+    && cmp -s <(before_note "$lv/a$l.s") "$lv/e$l.s" || eok=0
+done
+[ $eok = 1 ] && pass "level: --emit-c-unit -O0 and -O1 print exactly the -S text of that level before its unit note, with no note" \
+  || fail "level: --emit-c-unit at -O0 or -O1 differs from the -S text of that level before its note (or carries a note)"
 "$cc" --emit-c-unit="$lv/a.c" -o "$lv/en.s" && lvl_s "$lv/en.s" O0 && "$cc" --emit-c-unit="$lv/a.c" -O -o "$lv/eo.s" && lvl_s "$lv/eo.s" O1 \
   && rm -f "$lv/e4.s" && ! "$cc" --emit-c-unit="$lv/a.c" -O4 -o "$lv/e4.s" 2>/dev/null && [ ! -e "$lv/e4.s" ] \
   && pass "level: --emit-c-unit with no level is -O0, -O is -O1, and -O4 is refused" || fail "level: --emit-c-unit's default level, -O or -O4"
@@ -1226,18 +1240,18 @@ printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endi
 #     __OPTIMIZE_SIZE__ not (status 4), at every level; -D still overrides.
 mac_ok=1
 for l in O0 O1 O2 O3 Os Og; do
-  if "$cc" -$l "$lv/mac.c" -o "$lv/mac-$l"; then timeout 60 "$lv/mac-$l"; r=$?; [ $r = 4 ] || { mac_ok=0; fail "level: the level macros at -$l give status $r, not 4"; }
+  if "$cc" -$l "$lv/mac.c" -o "$lv/mac-$l"; then timeout --kill-after=10 60 "$lv/mac-$l"; r=$?; [ $r = 4 ] || { mac_ok=0; fail "level: the level macros at -$l give status $r, not 4"; }
   else mac_ok=0; fail "level: the macro fixture does not compile at -$l"; fi
 done
-"$cc" -O2 -D__OPTIMIZE__ "$lv/mac.c" -o "$lv/mac-d" && { timeout 60 "$lv/mac-d"; r=$?; [ $r = 5 ]; } || { mac_ok=0; fail "level: -D__OPTIMIZE__ does not override the default"; }
-"$cc" -O2 -U__NO_INLINE__ "$lv/mac.c" -o "$lv/mac-u" && { timeout 60 "$lv/mac-u"; r=$?; [ $r = 0 ]; } || { mac_ok=0; fail "level: -U__NO_INLINE__ does not override the default"; }
+"$cc" -O2 -D__OPTIMIZE__ "$lv/mac.c" -o "$lv/mac-d" && { timeout --kill-after=10 60 "$lv/mac-d"; r=$?; [ $r = 5 ]; } || { mac_ok=0; fail "level: -D__OPTIMIZE__ does not override the default"; }
+"$cc" -O2 -U__NO_INLINE__ "$lv/mac.c" -o "$lv/mac-u" && { timeout --kill-after=10 60 "$lv/mac-u"; r=$?; [ $r = 0 ]; } || { mac_ok=0; fail "level: -U__NO_INLINE__ does not override the default"; }
 [ $mac_ok = 1 ] && pass "level: __OPTIMIZE__ and __OPTIMIZE_SIZE__ undefined and __NO_INLINE__ defined at every level (-O0 … -Og), and -D and -U override"
 lv_link() {  # NAME OUT ARGS...: the link of ARGS is checked (the check runs) and its program exits 0
   local name=$1 o=$2; shift 2
   if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
     fail "level: $name: the check did not run"
   elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$o" ] \
-     && "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] && timeout 60 "$o"; then
+     && "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] && timeout --kill-after=10 60 "$o"; then
     pass "level: $name, checked"
   else fail "level: $name: $(head -3 "$out/stage.err")"; fi
 }
@@ -1287,12 +1301,14 @@ assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
   #   code depends on a shared -DK=1 (and is compiled at -O1), so its
   #   recordless image checks with -DK=1 and fails on the model with -DK=2.
   printf 'long at_d(long *p, long i) { return p[i + K]; }\n' > "$lv/d.c"
-  printf 'long at_d(long *p, long i);\nlong w[3] = { 1, 2, 3 };\nint main(void) { return at_d(w, 1) == 2 + K ? 0 : 1; }\n' > "$lv/e.c"
+  #   (e.c does not depend on K, so the -DK=2 mismatch is d.c's
+  #   recompile; w has four elements, so K=2's w[3] is in bounds.)
+  printf 'long at_d(long *p, long i);\nlong w[4] = { 1, 2, 3, 4 };\nint main(void) { return at_d(w, 1) == 3 ? 0 : 1; }\n' > "$lv/e.c"
   if "$cc" -DK=1 -O0 -c "$lv/e.c" -o "$lv/e0.o" 2>"$out/stage.err" && "$cc" -DK=1 -O1 -c "$lv/d.c" -o "$lv/d1.o" 2>>"$out/stage.err" \
-     && "$cc" -fvcc-require-image-check "$lv/e0.o" "$lv/d1.o" -o "$lv/appde" 2>>"$out/stage.err" && timeout 60 "$lv/appde" \
+     && "$cc" -fvcc-require-image-check "$lv/e0.o" "$lv/d1.o" -o "$lv/appde" 2>>"$out/stage.err" && timeout --kill-after=10 60 "$lv/appde" \
      && objcopy --remove-section=.note.vcc.unit "$lv/appde" "$lv/appde-n"; then
     check_lv "a recordless image of e at -O0 and d at -O1, both under -DK=1, checks with -DK=1 -O0 e.c -O1 d.c" ok "$lv/appde-n" -DK=1 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
-    check_lv "the same image fails on the model with -DK=2 (the -O1 unit's code depends on K)" mismatch "$lv/appde-n" -DK=2 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
+    check_lv "the same image fails on the model with -DK=2 (only the -O1 unit, d.c, depends on K)" mismatch "$lv/appde-n" -DK=2 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
   else fail "level: the -DK=1 mixed-level fixture: $(head -3 "$out/stage.err")"; fi
   check_lv "a recordless image of a at -O1 and b at -O0 checks with -O1 a.c -O0 b.c (an explicit -O0 resets the level)" ok "$lv/app10-n" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
   check_lv "the level persists over --c-units: -O1 a.c b.c fails on the model (b is -O0 there)" mismatch "$lv/app10-n" -O1 --c-unit="$lv/a.c" --c-unit="$lv/b.c"
@@ -1369,11 +1385,11 @@ else fail "level: the reversed foreign call-in fixture: $(head -3 "$out/stage.er
 #     is kept to 1 MiB.
 mok=1
 for p in fib sieve matmul collatz interp isort; do
-  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout 120 "$lv/$p-ref" | head -c 1048577 > "$lv/$p.ref" \
+  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout --kill-after=10 120 "$lv/$p-ref" | head -c 1048577 > "$lv/$p.ref" \
     && [ "$(wc -c < "$lv/$p.ref")" -le 1048576 ] || { mok=0; fail "micro suite: gcc -O0 of $p (or more than 1 MiB of output)"; continue; }
   n=$(( $(wc -c < "$lv/$p.ref") + 1 ))
   for l in -O0 -O1; do
-    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout 120 "$lv/$p$l" | head -c "$n" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
+    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout --kill-after=10 120 "$lv/$p$l" | head -c "$n" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
       || { mok=0; fail "micro suite: $p at $l (or no output within 120 s): $(head -2 "$out/stage.err")"; }
   done
 done

@@ -183,7 +183,12 @@ The comparison is of the encodings, not of their digests. A link's
 identity is the ordered list of its units' identities. The version names
 the record's members as this lean-cc writes them (see `format`, `version`), not the identity's rendering: identities are
 compared as one lean-cc computes them, not persisted across lean-cc
-versions.
+versions. `identity` reads only a record of this lean-cc's format and
+version (another version's members have another meaning: version 2's
+`optLevel` was provenance, and its `-O0` unit selected the optional
+rules), so a version-2 record has no identity to compare; the encoding
+of theorem inputs a caller supplies directly, with no version, is
+`identityOfInputs`.
 
 **Fields that depend on the producer.** `producer.input`, the `kind` of
 `intakeInputs` and its other members, `config.unitTag`'s `namespace`

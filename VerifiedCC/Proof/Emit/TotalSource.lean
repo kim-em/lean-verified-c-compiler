@@ -9,9 +9,15 @@ import VerifiedCC.Proof.Ssa.Preserve
 /-!
 # Emission's premises, from the source
 
-`Emit.total'` takes, of the selected unit `m = selectWith opt (middle q)` (any optional rules `opt`) of a
-lowered unit `q`, `NamesOk'` and emission's checks `unitChecks`. This
-file proves the instruction-level parts from the lowering's facts
+This file proves, of the selected unit `m = selectWith opt (middle q)`
+(any optional rules `opt`) of a lowered unit `q`, the facts behind
+`NamesOk'` and emission's checks `unitChecks`. `Emit.total'` takes
+those premises of the *prepared* unit `prepare m` (preparation, which
+destroys SSA block parameters, can change the code and so the sections
+`unitChecks` reads), and `Main/Total.lean` supplies them by the
+transport lemmas `Proof.Destruct.prepare_ok`,
+`Proof.Destruct.namesOk'_prepare` and `Proof.Destruct.unitChecks_prepare`
+from the facts on `m`. This file proves the instruction-level parts from the lowering's facts
 (`EmitFacts.lean`, `LinChecks.lean`): SSA construction keeps them
 (`BlockGood.rw`), and selection keeps the symbols of the `Cfg` code
 (`selInstr_syms`) and its calls' callees, widths and argument counts
