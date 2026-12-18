@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.Profile
 
 /-!
 # Events, the environment's operations, and external contracts
@@ -283,6 +284,27 @@ function was never given a pointer to, allocation and deallocation
 `EnvOp.input`, in the operations of the responses, so in the trace) are
 all constraints on the responses.
 
+The library clauses are edition-indexed (decision 70(b)): `pre`,
+`allowed` and `diverge` take the edition (`Std`) of the calling unit,
+`(L.profile u).std` for the unit `u` the call is made from, so a C99 unit
+and a C11/17 unit calling the same function are held to the contract of
+their own edition, as the environment supplies them (N1256 clause 7 for
+`.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`).
+One such difference is `realloc` of a size of zero for which no new
+object is allocated: C17 makes it implementation-defined whether the old
+object is freed (N2176 7.22.3.5p3), where N1256 7.20.3.4p3 keeps it
+whenever the new object cannot be allocated. A contract states each
+edition's clause in full, from N1256 7.20.3.4 and N2176 7.22.3.5
+themselves; other branches can differ too (which pointers `realloc`
+accepts: those `calloc`, `malloc` or `realloc` returned in N1256, those
+of any memory management function, `aligned_alloc` among them, in
+C17).
+A response, and the divergence clause, are judged at the edition
+of the pending call they answer, the one its call was judged at. The
+definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is
+not edition-indexed: it is the environment's one definition of the
+symbol, shared by every unit whatever its edition.
+
 TODO (cross-repo, PLAN.md *External functions*): the format is to be
 shared with lean-c-frontend's interpreter libc model, which does not
 exist yet at the pinned commit; this is the proposal. -/
@@ -307,25 +329,25 @@ structure Contract where
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
   units. Meaningful only with `type`. -/
   knr : Bool := false
-  /-- The units' precondition on a call (`pre log args m`): given the
+  /-- The units' precondition on a call (`pre std log args m`): given the
   trace of the execution before the call (`log`, as for `allowed`: a
   second call of `exit`, from an `atexit` handler during the first, is
   undefined, C11 7.22.4.4p2, and `log` has the first), the arguments, as
   unit values with their provenance, and the memory at the call as the
   environment sees it (`Mem.envView`: without the definitions earlier
   calls bound, which the program does not observe). -/
-  pre : List Event → List Val → Mem → Prop := fun _ _ _ => True
-  /-- The environment's permitted responses: `allowed log args hist e`. -/
-  allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
+  pre : Std → List Event → List Val → Mem → Prop := fun _ _ _ _ => True
+  /-- The environment's permitted responses: `allowed std log args hist e`. -/
+  allowed : Std → List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
-  silently for ever instead of responding (`diverge log args hist`): an
+  silently for ever instead of responding (`diverge std log args hist`): an
   obligation of the environment, part of the contract format shared with
   the frontend interpreter's libc model. The semantics does not check it
   (`Step.envIdle` needs no permission): computing for a while is never
   a violation, and a forbidden infinite idle is a silent divergence of
   the source (`Beh.diverge`), which permits only a target that diverges
   silently after the same trace, never one that returns. -/
-  diverge : List Event → List AbiVal → List Event → Prop := fun _ _ _ => True
+  diverge : Std → List Event → List AbiVal → List Event → Prop := fun _ _ _ _ => True
 
 /-- The contract of a function about which nothing is known: any
 response, or none (divergence), and no precondition. -/
