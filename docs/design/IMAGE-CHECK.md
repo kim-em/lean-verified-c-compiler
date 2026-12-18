@@ -1,8 +1,8 @@
 # The AST-only image check and `CImplements.toImage` (milestone 14, split from #236)
 
 Status: design note, for the coordinator's approval before any trusted
-definition changes. Decision: `.decisions/resolved/79-issue-290-eta.md`
-(79:b): this part of milestone 14 goes ahead of the rest of the FFI
+definition changes. Decision 79:b (Kim's, recorded on #290 and in this
+PR's settled rulings): this part of milestone 14 goes ahead of the rest of the FFI
 rollout. It was part of #236 (PLAN.md milestone 14, decisions 55 and
 59–64), which keeps the rest of the milestone and cites this note for
 what it owns. Requested by `verified_extern` for its full `lvcc` level
@@ -373,7 +373,11 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   primary file (`Pinned.Record.main`) enters as a user file with no
   search lookup, so it is seeded as a user occurrence and that role
   propagates through the identity mapping (a primary file also
-  included through a system entry has conflicting roles). So is a
+  included through a system entry has conflicting roles). The record
+  stores only the primary file's read, not its canonical identity, so a
+  definition whose role depends on that identity (a primary file that
+  is a symbolic link to a file also found through a system root) is
+  kept. So is a
   file whose role the record cannot recover: a quoted include found
   beside its includer inherits the includer's role, which the recorded
   query (directory and found path) does not keep, so a file reached
@@ -415,7 +419,8 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
 the intake inputs suffice for are run by every AST-only entry and by
 replay, each at the stage the source path runs it (before or after
 pruning). The others need source text, tokens or the preprocessor (GNU
-case ranges are refused from the preprocessed text). They protect the
+case ranges are refused from the preprocessed text, a policy refusal of
+the slice). Those that remain protect the
 correspondence between source and AST, which for a frozen unit is
 outside the theorem. Some of them also enforce the documented
 GCC-compatible profile of the source path, which the theorem about the
@@ -443,7 +448,11 @@ So the frozen API and its replay accept only the existing configuration
 PIE levels the driver accepts) and refuse other settings, until visibility (#245) and
 per-symbol sections (#236) give them their meaning.
 
-**The unit record.** One format serves both producers: the
+**The unit record.** One format serves both producers. This note
+describes the reviewed baseline, version 1. PRs 5–6 use the shared
+schema version and every `Compile.Opts` field at their implementation
+revision; #424 may move both producers to version 2 and make the
+optimisation level an option (`docs/design/OPT.md`). The format is the
 `vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
 -fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`,
 `docs/LVCC-COMPILE.md`, `Driver/AstRecord.lean`), and this API
@@ -481,13 +490,19 @@ CLI's namespace and root null); duplicates are a link error naming
 both. The namespace is only as distinct as its inputs: two packages
 with the same name, the same canonical manifest and the same relative
 source path get the same tag even with different C units, and such a
-link is refused; a link of two units needs distinct package names or
-manifest digests.
+link is refused. The full tag must be unique across the linked units,
+so two files of one package are distinct by their paths, and distinct
+package names or manifest digests are needed only for units with the
+same logical root and path. A frozen replay keeps the producer's
+executable digest as provenance, not as an equality with the checker:
+an independently built checker of the same sources and pins is
+allowed, under section 6's trusted premise on the effective
+definitions.
 
 Exit: the API on a scalar fixture and on an aliased system include
 (`<./h.h>`) whose unused helper is pruned, a link test of two separately
-compiled units with the same root name and relative path in packages
-with distinct manifest digests (accepted), the same with identical
+compiled units with the same package name, root name and relative
+path in packages that differ only in their manifest digests (accepted), the same with identical
 package names and manifests (refused, naming both), and a test that the classification of a replayed unit equals the
 original's. A unit including the pinned `lean.h` is not an exit
 criterion here: on the pinned toolchain `lean.h` includes `<math.h>`,
@@ -567,7 +582,9 @@ depend on the tags) is the consumer's step, exercised in PR 7. This repository e
 (`Driver.AstRecord.identity`, `sameIdentity`) and, from PR 6, the
 ordered-list comparison, the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
-ordered programs and profiles to equal the proof's exactly, by canonical encoding (a
+ordered programs and profiles to equal the proof's exactly, by the
+structural comparison of the trust boundary below (canonical text is
+only a fast path, and a
 digest is only a lookup key); a record of an input outside that list,
 such as an ordinary source record, is refused in the first version
 (modelling such an object as foreign code is later work), since an extra unit could turn an external call governed by `E` into an
@@ -615,8 +632,11 @@ document to the proof's program also needs `decode (encode p) = p`,
 and that is false for the pinned codec: it writes an enum's compatible
 integer kind by name, so a `.bits` width is lost (`wEnumInfo`), and two
 programs that differ there, which `C.Linked.WF` can tell apart, share
-one document. So it is not trusted. It is checked instead, with
-`Ast.Program`'s `DecidableEq`. The consumer's handoff decodes the
+one document. So it is not trusted. It is checked instead, by a
+structural comparison with `Ast.Program`'s derived `BEq` (the pinned
+`Program` derives no `DecidableEq`). That comparison runs in the
+executed, trusted checker unless a `LawfulBEq` proof is supplied, and
+the same comparison serves production and the handoff. The consumer's handoff decodes the
 replayed documents and compares them structurally with the programs
 taken from its proof. The frozen API checks `decode (encode p) = p` on
 its input before it publishes a record, and refuses a program the codec
@@ -650,7 +670,7 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 **Theorem options and driver settings.** The identity compares
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
 which is what the theorem takes and what `compileProgram` uses. The
-other recorded driver settings (the optimisation level among them,
+other recorded driver settings (at the reviewed baseline, the optimisation level among them,
 which does not change what `compileProgram` does today, and the PIE
 level beyond its code model) are provenance: replay checks that they
 are the accepted configuration (section 5) and match the record, not
@@ -668,8 +688,9 @@ bytes (an unused user declaration added), a replayed list with an extra
 or missing unit or a different order, an extra linked object whose
 source record is visible but absent from the certificate (refused), a
 changed semantic profile, a tag change that invalidates placement, a
-digest collision simulated by a substituted record, and a duplicate
-tag.
+digest collision injected at the lookup boundary (both documents
+otherwise valid, rejected by the theorem-input comparison), and a
+duplicate tag.
 
 ## 7. The loaded-call fixture
 
@@ -704,7 +725,7 @@ path.
 | intake prerequisites for `lean.h` (string-literal arrays, #226, and the others #236 lists; `void *` and pointer conversions landed in #221) | a later `lean.h` fixture (with #236's pinned header tree and the frontend's overlay), not this design's exits; the scalar fixture needs none |
 
 Not needed: lcf#200's outstanding deliverables (`elaboratePinned`, the
-occurrence list with origins, the sidecar resolver), #215, PIE (#266),
+occurrence list with origins, the sidecar resolver), #215, the PIC shared-library slice (#266; PIE executables have landed),
 the foreign `PT_TLS` reader, and the Lake integration. Each is needed by
 #236's later exits or by a Lake-linked `verified_extern` image, not by
 this part.
@@ -717,8 +738,9 @@ for Kim's review.
 1. **#36's snapshot part**: the memory at `retOut` in the matched
    events, through the IRs and the target, with its refinement proofs,
    first, so the trusted statement can state the memory-aware guarantee.
-2. **TRUSTED: `ImageGuarantee`** with #239's statements, if #239 has not
-   landed, in `VerifiedCCSpec`; statement only, after (or with) PR 1.
+2. **TRUSTED: `ImageGuarantee`**, in `VerifiedCCSpec`, in either order
+   with #239 (with #239's statements alongside it if those have not
+   landed); statement only, after (or with) PR 1.
 3. **The call-local refinement theorem** (#240, part 1), with its
    continuation invariant, the entry-memory correspondence included,
    established from `ImageStart`.
