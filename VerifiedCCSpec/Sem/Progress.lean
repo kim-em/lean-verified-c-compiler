@@ -36,7 +36,8 @@ turns at each depth: it satisfies the premise, and is the units'
 divergence.
 
 The premise is stated for any LTS, given a depth of each state (the
-number of frames: a pending operation is the frame at its depth) and
+number of frames, internal ones included; where the environment has a
+turn at a depth, the frame there is a pending operation) and
 which states are the environment's turns, so that the C semantics and
 the target state it with the same definition. The reading above needs
 two things of the instantiation, which the C one has: the depth counts
@@ -59,7 +60,9 @@ variable {σ ε : Type}
 `depth` of each state and which states are the environment's turns
 (`turn`): no depth `D` that the execution never drops below from some
 step `i` on (under the stack discipline of the module documentation,
-the operation pending at `D` stays pending for ever) has
+the frame at `D` stays for ever: a pending operation, if the environment
+has turns there, or an internal call in which the units loop, which
+meets the condition with no turn at `D`) has
 infinitely many turns at exactly `D`. This says both halves of the
 premise (module documentation): infinitely many consecutive turns of one
 operation keep its depth, and so do infinitely many callbacks that each

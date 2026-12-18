@@ -297,6 +297,8 @@ theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) 
 
 theorem bumpAmb_pres (m : Mem) : Pres m m.bumpAmb := pres_of_blocks rfl rfl rfl
 
+theorem link_pres (m : Mem) (i j : Nat) : Pres m (m.link i j) := pres_of_blocks rfl rfl rfl
+
 theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
     Pres m (m.bindExt sym h t knr) := pres_of_blocks rfl rfl rfl
 
@@ -576,6 +578,9 @@ theorem sameObj_pres {m m' : Mem} {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} (h
   | firstAmb => exact commit_pres _ _ _
   | secondAmb => exact commit_pres _ _ _
   | ambSame => exact Pres.refl m
+  | ambLink => exact link_pres _ _ _
+  | ambUpLow => exact (commit_pres _ _ _).trans (commit_pres _ _ _)
+  | ambLowUp => exact (commit_pres _ _ _).trans (commit_pres _ _ _)
 
 /-! ### Allocation and deallocation -/
 

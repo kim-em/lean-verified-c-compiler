@@ -304,7 +304,9 @@ admissible at once. It alone does not make a callback that the
 contract admits only later in the same foreign turn start from `Inv`
 (the environment's steps in between may break it); with the next
 premise, which covers those steps, such a callback also starts from
-`Inv`, even while an outer call has it broken. And it needs either a
+`Inv`, even while an outer invocation is suspended (an invocation may
+break `Inv` during its own computation, but restores it at each yield).
+And it needs either a
 proof that `Inv` is determined by a private-state projection that
 environment transitions leave unchanged (an unescaped address alone is
 not enough: a permitted `EnvOp.alloc` can rule out a placement of an

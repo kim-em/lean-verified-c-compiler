@@ -62,6 +62,9 @@ holds either way).
   `rk_not_admits` (the call's own read makes `p` callable);
 * `SymAddr` judges the target after the operations:
   `after_reads_symAddr`;
+* `SymAddr`, `CallAdmits` and the invariant premise ask about every
+  outcome of the operations (a read that reveals a block at either of
+  two addresses): `fu_not_symAddr`, `o5_not_admits`, `o_inv_used`;
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
   with no waiting state, so the environment makes progress:
   `CallInTotal.total`);
@@ -729,7 +732,7 @@ def hBlk : Block := blk0 1 1 (.function (some 0) "h") .unit (some 64) true
 /-- `h`'s block and a second block `b₁`. -/
 def hMem2 (b₁ : Block) : Mem :=
   { blocks := fun b => if b = 0 then some hBlk else if b = 1 then some b₁ else none, next := 2, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem hMem2_block {b₁ : Block} {b : BlockId} {blk : Block} (h : (hMem2 b₁).blocks b = some blk) :
     (b = 0 ∧ blk = hBlk) ∨ (b = 1 ∧ blk = b₁) := by
@@ -916,7 +919,7 @@ placement makes consistent, which `EnvPlaceStep` is stated for). -/
 def mFrI : Mem :=
   { blocks := fun b => if b = 0 then some SemTestsDeep.bigSh else if b = 1 then some SemTestsDeep.fragSh
       else if b = 2 then some SemTestsDeep.oneBlk else if b = 3 then some intSh else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 4, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem mFrI_no_reveal : ¬ ∃ m' a, mFrI.Reveal 2 m' a := by
   rintro ⟨m', a, h⟩
@@ -1129,10 +1132,11 @@ theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
 
 `void cb(enum u x)` (`SemTestsEnumAbi.cbDecl`): a definition with a
 parameter of enumerated type is outside the ABI relation's domain
-(`DefCovered`), so a call in to it is `callInUncovered`: the
-environment's violation where its operations have an outcome or a
-violation (`EnvOps` or `EnvBadOps` of the whole list, as with no
-operations), and no step where the list has neither. `CallAdmits` checks no
+(`DefCovered`), so a call in to it is `callInUncovered`. Here `cb` is
+callable before any operations, and with none the list has an outcome
+(`EnvOps.nil`), so the call is the environment's violation (for which
+memory `EnvViolation` judges the target in, after an outcome or after a
+violation of the list, see `EnvViolation`). `CallAdmits` checks no
 binding for it. -/
 
 open SemTestsEnumAbi in
@@ -1147,7 +1151,7 @@ def unplacedBlk : Block := blk0 Mem.addrBound 1 (.object true) .unit none false
 def ucMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "cb") .unit (some 64) true)
       else if b = 1 then some unplacedBlk else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 open SemTestsEnumAbi in
 theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 0 ∧ d = cbDecl ∧ body = cbBody := by
@@ -1566,7 +1570,7 @@ def hgMem : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 80) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- `g`'s block and `h`'s both at 64: an arbitrary memory in which a
 call in at 64 may start either. -/
@@ -1574,7 +1578,7 @@ def hgMem64 : Mem :=
   { blocks := fun b =>
       if b = 0 then some (blk0 1 1 (.function (some 0) "g") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 0) "h") .unit (some 64) true) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 2, clock := 1, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call in at 64 in `hgMem64` may start `h`. -/
 theorem hg64_h : CallInTarget LHG hgMem64 64 0 hF hBody := ⟨1, _, "h", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -1634,6 +1638,256 @@ theorem after_reads_symAddr : SymAddr SemTestsCallInVis.LF EnvSpec.any m₀ [.re
     · exact ⟨rfl, hd, hbody⟩
     · simp [Linked.funDefIn, SemTestsCallInVis.LF] at hdef
 
+/-! ### Two outcomes of one read
+
+`fuMem` is `SemTestsCallInVis.m₀` with `p`'s block unrevealed: a read of
+the buffer's first byte, a fragment of a pointer to it, reveals it at
+64 or at 320 (the low byte of both is 64), then exposes and shares it. -/
+
+section TwoOutcomes
+open SemTestsCallInVis
+
+/-- `p`'s block, live, with no address yet, neither exposed nor shared. -/
+def fuBlk : Block := { SemTestsCallInVis.fBlk with addr := none, kind := .function (some 0) "p" }
+
+def fuMem : Mem := SemTestsCallInVis.mem fuBlk
+
+/-- After a read revealed `p`'s block at `a`, exposed and shared it. -/
+def fuAt (a : Nat) : Mem := SemTestsCallInVis.mem { fuBlk with addr := some a, exposed := true, shared := true }
+
+/-- The blocks of `SemTestsCallInVis.mem f`. -/
+theorem cv_mem_block {f : Block} {b : BlockId} {blk : Block} (h : (SemTestsCallInVis.mem f).blocks b = some blk) :
+    (b = 0 ∧ blk = f) ∨ (b = 1 ∧ blk = SemTestsCallInVis.bufBlk) := by
+  by_cases h0 : b = 0
+  · subst h0; simp [SemTestsCallInVis.mem] at h; exact .inl ⟨rfl, h.symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp [SemTestsCallInVis.mem] at h; exact .inr ⟨rfl, h.symm⟩
+    · simp [SemTestsCallInVis.mem, h0, h1] at h
+
+/-- Any address at least 1, below `addrBound` and clear of the buffer is
+valid for `p`'s block in `fuMem`. -/
+theorem fu_valid {a : Nat} (h0 : 0 < a) (hlt : a + 1 ≤ Mem.addrBound) (hd : a + 1 ≤ 128 ∨ 144 ≤ a) :
+    Mem.ValidAddr fuMem 0 fuBlk a := by
+  refine ⟨by simp [fuBlk, SemTestsCallInVis.fBlk, Nat.mod_one], h0, by simpa [fuBlk, SemTestsCallInVis.fBlk] using hlt,
+    fun b' blk' a' hne hb' ha' _ => ?_, fun b => if b = 0 then a else 128, ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_,
+      fun c hc => by simp [fuMem, SemTestsCallInVis.mem] at hc⟩, fun _ b blk hb => ?_⟩, by simp⟩
+  · have h1 : b' = 1 := Classical.byContradiction fun h1 => by simp [fuMem, SemTestsCallInVis.mem, hne, h1] at hb'
+    subst h1; simp [fuMem, SemTestsCallInVis.mem] at hb'; subst hb'
+    simp [SemTestsCallInVis.bufBlk] at ha'; subst ha'
+    simp [fuBlk, SemTestsCallInVis.fBlk, SemTestsCallInVis.bufBlk]; omega
+  · by_cases h0' : b = 0
+    · subst h0'; simp [fuMem, SemTestsCallInVis.mem] at hb; subst hb
+      simp [fuBlk, SemTestsCallInVis.fBlk, Block.Fits, Mem.addrBound] at hlt ⊢; omega
+    · have h1 : b = 1 := Classical.byContradiction fun h1 => by simp [fuMem, SemTestsCallInVis.mem, h0', h1] at hb
+      subst h1; simp [fuMem, SemTestsCallInVis.mem] at hb; subst hb
+      simp [SemTestsCallInVis.bufBlk, Block.Fits, Mem.addrBound]
+  · rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases cv_mem_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact absurd rfl hne
+    · simp [fuBlk, SemTestsCallInVis.fBlk, SemTestsCallInVis.bufBlk]; omega
+    · simp [fuBlk, SemTestsCallInVis.fBlk, SemTestsCallInVis.bufBlk]; omega
+    · exact absurd rfl hne
+  · rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simpa [fuBlk, SemTestsCallInVis.fBlk] using hlt
+    · simp [SemTestsCallInVis.bufBlk, Mem.addrBound]
+
+/-- **The read reveals `p`'s block at any valid `a` whose low byte is
+64**, exposes it and the closure shares it. -/
+theorem fu_read {a : Nat} (hv : Mem.ValidAddr fuMem 0 fuBlk a)
+    (hlow : Mem.intByte ((fuMem.update 0 { fuBlk with addr := some a }).update 0 { fuBlk with addr := some a, exposed := true })
+      (SemTestsCallInVis.bufBlk.contents 0) = some 64) :
+    Mem.ReadOK fuMem 128 64 (fuAt a) := by
+  refine ⟨1, SemTestsCallInVis.bufBlk, 128,
+    (fuMem.update 0 { fuBlk with addr := some a }).update 0 { fuBlk with addr := some a, exposed := true },
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl hlow, ?_⟩
+  · exact .fragLive ⟨fuBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.fresh rfl rfl rfl hv) rfl)) .nil
+  · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+    have hm : ((fuMem.update 0 { fuBlk with addr := some a }).update 0 { fuBlk with addr := some a, exposed := true }).update 0
+        { fuBlk with addr := some a, exposed := true, shared := true } = fuAt a := by
+      simp only [fuAt, fuMem, SemTestsCallInVis.mem, Mem.update, Mem.mk.injEq, and_true]
+      funext b; by_cases h0 : b = 0 <;> simp [h0]
+    rw [hm]
+    refine .done fun b blk _ hb => ?_
+    rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- One outcome of the read: `p` at 64. -/
+theorem fu_read64 : Mem.ReadOK fuMem 128 64 (fuAt 64) :=
+  fu_read (fu_valid (by decide) (by decide) (.inl (by decide))) (by decide)
+
+/-- Another outcome of the same read: `p` at 320, whose low byte is
+also 64. -/
+theorem fu_read320 : Mem.ReadOK fuMem 128 64 (fuAt 320) :=
+  fu_read (fu_valid (by decide) (by decide) (.inr (by decide))) (by decide)
+
+/-- **`SymAddr` asks about every outcome of the operations**: the read of
+the buffer's first byte reveals `p`'s block at 64 in one outcome
+(`fu_read64`, where `p` is the only target at 64, `fu_target64`) and at
+320 in another (`fu_read320`, where nothing is at 64), so 64 is not
+`p`'s address for that call. With one favourable outcome sufficing it
+would be. -/
+theorem fu_not_symAddr : ¬ SymAddr LP EnvSpec.any fuMem [.read 128 64] pSym 64 := by
+  rintro ⟨u, d, body, -, hT⟩
+  obtain ⟨⟨b, blk, f, hb, -, -, ha, -⟩, -⟩ := hT _ (.read fu_read320 .nil)
+  rcases cv_mem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [SemTestsCallInVis.bufBlk] at ha
+
+/-- In the outcome at 64, `p` is the target there. -/
+theorem fu_target64 : CallInTarget LP (fuAt 64) 64 0 pF pBody := ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩
+
+/-! #### An object revealed at one of two addresses
+
+`oMemOf o cs e`: `p`'s block at 64, shared; a shared buffer at 128
+holding a pointer to block 2 at stride 2; block 2, `o`, a byte; the
+recorded comparisons `cs` and external definitions `e`. With `o`
+unrevealed (`oBlk`), a read of the buffer's first byte (68) reveals it
+at 68 or at 324, whose low byte is 68 too. -/
+
+/-- A live byte with no address yet, neither exposed nor shared. -/
+def oBlk : Block := blk0 1 1 (.object true) .unit none false
+def oBuf : Block :=
+  { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0) (j / 2) else .int 0 }
+def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "p") .unit (some 64) true)
+      else if b = 1 then some oBuf else if b = 2 then some o else none,
+    next := 3, clock := 1, constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+/-- After the read revealed `o` at `a`, exposed and shared it. -/
+def oAt (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) (a : Nat) : Mem :=
+  oMemOf { oBlk with addr := some a, exposed := true, shared := true } cs e
+/-- A placement of `oMemOf` with `o` at `a` and block 3 at 68. -/
+def oPl (a : Nat) : BlockId → Nat := fun b => if b = 0 then 64 else if b = 1 then 128 else if b = 2 then a else 68
+
+/-- The blocks of `oMemOf`. -/
+theorem oMem_block {o : Block} {cs e} {b : BlockId} {blk : Block} (h : (oMemOf o cs e).blocks b = some blk) :
+    (b = 0 ∧ blk = blk0 1 1 (.function (some 0) "p") .unit (some 64) true) ∨ (b = 1 ∧ blk = oBuf) ∨ (b = 2 ∧ blk = o) := by
+  by_cases h0 : b = 0
+  · subst h0; simp [oMemOf] at h; exact .inl ⟨rfl, h.symm⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp [oMemOf] at h; exact .inr (.inl ⟨rfl, h.symm⟩)
+    · by_cases h2 : b = 2
+      · subst h2; simp [oMemOf] at h; exact .inr (.inr ⟨rfl, h.symm⟩)
+      · simp [oMemOf, h0, h1, h2] at h
+
+/-- An address of `o` clear of the other blocks, under recorded
+comparisons `oPl` meets, is valid. -/
+theorem o_valid {cs e} {a : Nat} (h0 : 65 ≤ a) (hlt : a + 1 ≤ Mem.addrBound) (hd : a + 1 ≤ 128 ∨ 144 ≤ a)
+    (hcs : ∀ c ∈ cs, decide (Mem.locOf (oPl a) c.p = Mem.locOf (oPl a) c.q) = c.eq) :
+    Mem.ValidAddr (oMemOf oBlk cs e) 2 oBlk a := by
+  refine ⟨by simp [oBlk, blk0, Nat.mod_one], by omega, by simpa [oBlk, blk0] using hlt,
+    fun b' blk' a' hne hb' ha' _ => ?_, oPl a, ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, hcs⟩,
+      fun _ b blk hb => ?_⟩, by simp [oPl]⟩
+  · rcases oMem_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [blk0] at ha'; subst ha'; simp [oBlk, blk0]; omega
+    · simp [oBuf, SemTestsCallInVis.bufBlk] at ha'; subst ha'; simp [oBlk, blk0, oBuf, SemTestsCallInVis.bufBlk]; omega
+    · exact absurd rfl hne
+  · rcases oMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [oPl, blk0, Block.Fits, Mem.addrBound]
+    · simp [oPl, oBuf, SemTestsCallInVis.bufBlk, Block.Fits, Mem.addrBound]
+    · simp [oPl, oBlk, blk0, Block.Fits, Mem.addrBound] at hlt ⊢; omega
+  · rcases oMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      rcases oMem_block hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      first | exact absurd rfl hne | (simp [oPl, oBlk, blk0, oBuf, SemTestsCallInVis.bufBlk] <;> omega)
+  · rcases oMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · simp [oPl, blk0, Mem.addrBound]
+    · simp [oPl, oBuf, SemTestsCallInVis.bufBlk, Mem.addrBound]
+    · simpa [oPl, oBlk, blk0] using hlt
+
+/-- **The read reveals `o` at any valid `a` whose low byte is 68**,
+exposes it, and the closure shares it. -/
+theorem o_read {cs e} {a : Nat} (hv : Mem.ValidAddr (oMemOf oBlk cs e) 2 oBlk a)
+    (hlow : Mem.intByte (((oMemOf oBlk cs e).update 2 { oBlk with addr := some a }).update 2
+      { oBlk with addr := some a, exposed := true }) (oBuf.contents 0) = some 68) :
+    Mem.ReadOK (oMemOf oBlk cs e) 128 68 (oAt cs e a) := by
+  refine ⟨1, oBuf, 128, ((oMemOf oBlk cs e).update 2 { oBlk with addr := some a }).update 2
+      { oBlk with addr := some a, exposed := true },
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl hlow, ?_⟩
+  · exact .fragLive ⟨oBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.fresh rfl rfl rfl hv) rfl)) .nil
+  · refine .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+    have hm : (((oMemOf oBlk cs e).update 2 { oBlk with addr := some a }).update 2
+        { oBlk with addr := some a, exposed := true }).update 2 { oBlk with addr := some a, exposed := true, shared := true }
+        = oAt cs e a := by
+      simp only [oAt, oMemOf, Mem.update, Mem.mk.injEq, and_true]
+      funext b; by_cases h2 : b = 2 <;> simp [h2]
+    rw [hm]
+    refine .done fun b blk _ hb => ?_
+    rcases oMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- A recorded comparison putting block 3, the next block, at 68. -/
+def cs5 : List PlaceCon := [⟨.blk 3 0, .addr (BitVec.ofNat 64 68), true⟩]
+
+/-- With `cs5`, the read can still reveal `o` at 68 ... -/
+theorem o5_read68 : Mem.ReadOK (oMemOf oBlk cs5 (fun _ => none)) 128 68 (oAt cs5 (fun _ => none) 68) :=
+  o_read (o_valid (by decide) (by decide) (.inl (by decide)) (by simp [cs5, oPl, Mem.locOf])) (by decide)
+
+/-- ... or at 324. -/
+theorem o5_read324 : Mem.ReadOK (oMemOf oBlk cs5 (fun _ => none)) 128 68 (oAt cs5 (fun _ => none) 324) :=
+  o_read (o_valid (by decide) (by decide) (.inr (by decide)) (by simp [cs5, oPl, Mem.locOf])) (by decide)
+
+/-- In the outcome at 68, `n`'s object, block 3, must be at 68 (`cs5`),
+where `o` is: no binding of `p`'s parameter exists. -/
+theorem o5_no_bind {vs} :
+    ¬ ∃ a' m₃ bs, BindParams LP (Act.start 0 pF pBody) (oAt cs5 (fun _ => none) 68) pBody.params.toList vs a' m₃ bs := by
+  rintro ⟨a', m₃, bs, hb⟩
+  have key : ∀ n vr k pl, 0 < n → ¬ Mem.Consistent ((oAt cs5 (fun _ => none) 68).alloc n pN.var.align vr k).1 pl := by
+    intro n vr k pl hn ⟨hc, hdis, hk⟩
+    have h2 := (hc 2 _ (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl)).2.2.2 68 rfl
+    have h3 := hk ⟨.blk 3 0, .addr (BitVec.ofNat 64 68), true⟩ (by simp [Mem.alloc, Mem.update, oAt, oMemOf, cs5])
+    have hd := hdis 2 3 _ _ (by decide) (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl)
+      (by simp [Mem.alloc, Mem.update, oAt, oMemOf]; rfl) (by simp [Mem.lifetimesOverlap]) (by simp [Mem.lifetimesOverlap, oBlk, blk0])
+    simp [Mem.locOf] at h3
+    simp [oBlk, blk0] at hd
+    omega
+  cases hb with
+  | cons hsz _ hpl _ _ =>
+    obtain ⟨pl, hc⟩ := hpl
+    have hn : _ = some 4 := hsz.symm.trans (by decide)
+    exact key _ _ _ pl (by cases hn; decide) hc
+  | consFlt hsz _ hpl _ _ _ =>
+    obtain ⟨pl, hc⟩ := hpl
+    have hn : _ = some 4 := hsz.symm.trans (by decide)
+    exact key _ _ _ pl (by cases hn; decide) hc
+  | consAgg _ _ _ hn hpl _ _ _ => obtain ⟨pl, hc⟩ := hpl; exact key _ _ _ pl hn hc
+
+/-- **`CallAdmits` asks about every outcome of the operations**: the read
+reveals `o` at 68 (`o5_read68`), where `n` has no placement
+(`o5_no_bind`), or at 324 (`o5_read324`), where `n` can be placed at 68;
+the condition fails for the call. With one outcome with a binding
+sufficing it would hold. -/
+theorem o5_not_admits : ¬ CallAdmits LP EnvSpec.any (oMemOf oBlk cs5 (fun _ => none)) 64 [.mk 32 7] [.read 128 68] :=
+  fun h => o5_no_bind (h 0 pF pBody _ _ [.int 7] ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, p_def, rfl⟩ (by decide +kernel)
+    (.read o5_read68 .nil) (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil))
+
+/-- An invariant of the user's: block 2 is at 68. -/
+def AtSixtyEight (m : Mem) : Prop := ∀ blk, m.blocks 2 = some blk → blk.addr = some 68
+
+/-- A specification about one call only: the call in at 64 with the
+argument 7 and the read at 128 from `oMemOf oBlk [] _`. -/
+def oSpec : CallSpec where
+  pre c := c.args = [.mk 32 7] ∧ c.ops = [.read 128 68] ∧ c.mem = (oMemOf oBlk [] fun _ => none).envView
+  post _ _ _ _ := True
+  ends _ _ := True
+  trap _ _ := True
+
+/-- A memory is its environment view with its external definitions. -/
+theorem eq_envView_extDefs (m : Mem) : m = { m.envView with extDefs := m.extDefs } := by cases m; rfl
+
+/-- **The invariant must hold in every outcome of the operations**
+(`CImplementsFrom`): the only call `oSpec` admits reads the buffer, which
+may reveal `o` at 324, where `AtSixtyEight` fails, so no call is
+admitted and the statement holds. Were one outcome satisfying the
+invariant enough (the reveal at 68), the call would be admitted, and
+`p`'s return after the reveal at 324 would break the invariant
+(`KeepsInv.ret`). -/
+theorem o_inv_used : CImplementsFrom LP EnvSpec.any AtSixtyEight pSym oSpec := by
+  intro stk m log fa args ops _ _ hinv _ _ hpre _
+  obtain ⟨rfl, rfl, hm⟩ := hpre
+  have hm' : m = oMemOf oBlk [] m.extDefs := by
+    rw [eq_envView_extDefs m]; simp only at hm; rw [hm]; rfl
+  rw [hm'] at hinv
+  have h := hinv _ (.read (o_read (o_valid (by decide) (by decide) (.inr (by decide)) (by simp))
+      (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)) .nil)
+    { oBlk with addr := some 324, exposed := true, shared := true } rfl
+  simp at h
+
+end TwoOutcomes
+
 /-- Two units that both define an external `h`: no `Linked.WF`, which
 `CImplementsFrom` does not assume. -/
 def LHH : Linked := { LH with units := [unitH, unitH] }
@@ -1642,6 +1896,16 @@ def LHH : Linked := { LH with units := [unitH, unitH] }
 one-definition clause), even where only one of them is a call-in target
 (only unit 0's block is at 64 in `hMem`). -/
 theorem hh_not_symAddr : ¬ SymAddr LHH EnvSpec.any hMem [] hSym 64 := by
+  rintro ⟨u, d, body, hdefs, -⟩
+  have hd : LHH.funDefs hSym = [(0, hF, hBody), (1, hF, hBody)] := rfl
+  rw [hd] at hdefs
+  simp at hdefs
+
+/-- **The one-definition clause holds whatever the operations**: with
+operations that have no outcome (`.threadStart` is never permitted,
+`Mem.EnvOps`), `SymAddr`'s target clauses hold vacuously, but `h`'s two
+definitions in `LHH` still rule it out. -/
+theorem hh_not_symAddr_noOutcome : ¬ SymAddr LHH EnvSpec.any hMem [.threadStart] hSym 64 := by
   rintro ⟨u, d, body, hdefs, -⟩
   have hd : LHH.funDefs hSym = [(0, hF, hBody), (1, hF, hBody)] := rfl
   rw [hd] at hdefs

@@ -217,8 +217,10 @@ def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) 
 in at an eligible `CallInTarget` that is not covered is
 `callInUncovered`, which carries no arguments: the environment's
 violation where its whole operation list has an outcome, `Mem.EnvOps`,
-or a violation, `Mem.EnvBadOps`, and no step where it has neither, such
-as a list whose first disagreement is a read that does not match
+and the definition is an uncovered target in that outcome, or has a
+violation, `Mem.EnvBadOps`, and it is an uncovered target in the memory
+before the operations (`EnvViolation`); otherwise it has no step, as
+for a list whose first disagreement is a read that does not match
 memory), every
 successful decoding of the arguments in the memory after the
 operations (`m₁`, the memory `Step.callIn`, `Step.callInVol` and
@@ -376,9 +378,12 @@ condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
-(`Step.retOut`'s `Mem.SnapOK`: in a memory with two live shared objects
-at one address holding different integer bytes, no snapshot exists and
-a return has no step; every `MInv` memory has one, `snapOK_snapOf`).
+(`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return
+frees its scopes and shares its result's closure: if two live shared
+objects at one address hold different integer bytes there, no snapshot
+exists and the return has no step; a conflict only in the callee's
+freed locals does not block it; every `MInv` memory has a snapshot,
+`snapOK_snapOf`).
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=

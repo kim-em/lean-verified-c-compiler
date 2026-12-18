@@ -92,7 +92,7 @@ theorem objPos_storeAgg {m m' : Mem} {n al p bs b off} (h : m.StoreAgg n al p bs
     exact objPos_setBytes (objPos_commit hp _ _) (by rw [commit_blocks]; exact hb) _ _
 
 theorem objPos_sameObj {m m' : Mem} {p q bk o₁ o₂} (h : m.SameObj p q m' bk o₁ o₂) (hp : ObjPos m) : ObjPos m' := by
-  cases h <;> first | exact hp | exact objPos_commit hp _ _
+  cases h <;> first | exact hp | exact objPos_commit hp _ _ | exact objPos_commit (objPos_commit hp _ _) _ _ | exact objPos_of_blocks rfl hp
 
 theorem objPos_conv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') (hp : ObjPos m) :
     ObjPos m' := by

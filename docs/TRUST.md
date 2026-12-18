@@ -905,9 +905,11 @@ are written to be read.
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;
-    a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`: with two live
-    shared objects at one address holding different bytes none exists
-    and the return has no step; every `MInv` memory has one,
+    a uniform premise under which a return's snapshot always exists, `Mem.SnapOK`, checked of
+    the memory after the return frees its scopes and shares its
+    result's closure: with two live shared objects at one address
+    holding different bytes there none exists and the return has no
+    step; every `MInv` memory has one,
     `snapOK_snapOf`; it holds of every state reachable from startup in
     a program whose units meet `UnitsAt`, `SInvAt.star`), and every outcome of whose call
     operations (every memory `EnvOps` permits after them) satisfies
