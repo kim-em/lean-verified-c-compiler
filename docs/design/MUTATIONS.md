@@ -113,12 +113,11 @@ elaborate far enough to write an ilean of its own: a mutation changes
 trusted code, not a test file, and one whose named test is in the file
 it changes must change it only wholly before the test, on lines before
 its first line (not the line break ending them) without adding or
-removing a line (`la-section-decls`), or wholly after it, from the start
-of the next recorded declaration on (text between the test's end and
-that start could continue the test, an indented tactic say)
-(`after_range`), so that the test's coordinates and extent do not
-change; any other, or such a file holding a CR, is a setup error (name
-a test in another file).
+removing a line (`before_test`; `la-section-decls`), so that the test's
+coordinates and extent do not change. A hunk after the test is refused,
+even one at the next declaration: text there could continue the test
+(an indented tactic, say). Any other, or such a file holding a CR, is a
+setup error (name a test in another file).
 
 The ranges are exact for the forms Lean accepts: strings,
 interpolations, escaped identifiers, comments, raw strings, syntax
@@ -148,14 +147,15 @@ numbers, each range non-empty, the name's inside the declaration's) or
 not matching the source is a setup error (exit 2) after the baseline
 build, before any mutant is built. A named-test file that does not
 exist makes the baseline build itself fail (`BASELINE FAIL`, exit 1)
-if setup reaches the build: a stale hunk anywhere stops the run before
-it (exit 2), and so does a named test's earlier ilean or trace that
-cannot be removed from the private copy.
+if setup reaches the build: a stale hunk in a repository file stops the
+run before it (exit 2), and so does a named test's earlier ilean or
+trace that cannot be removed from the private copy; a package's hunks
+are checked after the baseline build, as under `NOPATCH`.
 
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the range
 reader on synthetic ileans (private and namespaced names, a duplicate,
 a nested helper, UTF-16 columns, Lean's lines and a lone CR's column,
-each refused ilean and name), `after_range`, the classifier by
+each refused ilean and name), `before_test`, the classifier by
 position (the range's ends, the same line before and after it,
 another file, errors in both), the driver (each mutant's own range),
 and, end to end, ranges Lean writes (`lean -R ... -i`, no build) for
@@ -178,11 +178,13 @@ The ranges can also be read outside a run, in the checkout itself:
 `mc.test_ranges(".", mc.MUTATIONS)` from `scripts/` on the path (the
 one-off sweep of #468, which gave every named test one range and no
 setup error). Build the test modules first (`lake build` of them): the
-checkout's ileans are whatever its last build left, and one older than
-its source is refused as stale (a record that does not fit, or a name
-position that does not spell the name), as it should be. A run itself
-needs no such step, since it rebuilds the named tests' modules in its
-private copy.
+checkout's ileans are whatever its last build left, and the sweep's
+ranges are only as fresh as they are. The stale checks (a record that
+does not fit, or a name position that does not spell the name) catch
+some ileans older than their source, not all: an edit that keeps the
+name's position and the file's extent (a test's body shortened, its
+namespace renamed) passes them. A run itself needs no such step, since
+it rebuilds the named tests' modules in its private copy.
 
 Before the mutations, the unmutated copy must build every test module
 (`BASELINE`). The working tree is never modified. `--full` also runs a
@@ -194,9 +196,10 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 mutation identifiers as arguments select a subset (of the shard, if one
 is given).
 
-It is not part of `tests/run.sh`. The whole list takes about two hours
-of four cores (about 40 s per mutant per core), so locally one runs the
-mutations of the definitions one changed (by identifier) or a shard.
+It is not part of `tests/run.sh`. The whole list, 2733 mutations at
+about 40 s per mutant per core, takes about 7.6 hours of four cores, so
+locally one runs the mutations of the definitions one changed (by
+identifier) or a shard.
 
 CI runs it weekly, off the critical path (no pull request or push runs
 it): `.github/workflows/mutation-weekly.yml` (hosted `ubuntu-latest`, on
@@ -224,7 +227,10 @@ imports only `Spike.Lang`, and checks the definitions directly. Likewise
 guard checks of `CodegenProof/Guard.lean` sit behind the codegen proofs,
 which survive the X64 mutations named against them.
 
-A mutation must keep the mutated file itself compiling: `Spike/Mem.lean`
+A mutation must keep the mutated file itself compiling, unless its named
+test is in that file and is what rejects it (`la-section-decls`, which
+`resolveOK_plain` kills in the file it changes). For example,
+`Spike/Mem.lean`
 proves `reveal_of_consistent` from `Consistent` and `ValidAddr`, so a
 change to one of their clauses that this proof does not survive (for
 example making overlapping live blocks need not be disjoint) is rejected

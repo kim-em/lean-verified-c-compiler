@@ -7,6 +7,8 @@ copies (copy_private, copy_file), sharding (shard_of), the scope of
 the mutations (trusted) and that every hunk applies (hunk_errors). Prints one PASS/FAIL line per
 test; exits non-zero if any fails.
 Usage: python3 -I tests/mutation_check_test.py"""
+import contextlib
+import io
 import os
 import shutil
 import sys
@@ -60,13 +62,12 @@ try:
             json.dump(data, f)
         return base
 
-    def rng(base, name="t", tfile="T/X.lean", follow=False):
-        """decl_range's range (with FOLLOW, also the next declaration's start)."""
+    def rng(base, name="t", tfile="T/X.lean"):
+        """decl_range's range, or its refusal."""
         try:
-            r = mc.decl_range(base, tfile, name)
+            return mc.decl_range(base, tfile, name)
         except mc.SpanError as e:
             return "refused: " + str(e)
-        return r if r is None or follow else r[:2]
 
     src = "theorem t : True := trivial\nnamespace N\ntheorem u : True := trivial\nend N\n"
     T0, U0 = [0, 0, 0, 27, 0, 8, 0, 9], [2, 0, 2, 27, 2, 8, 2, 9]
@@ -80,7 +81,8 @@ try:
     check("decl_range: a name in a namespace is found by its last components",
           rng(b, "u") == ((3, 0), (3, 27)) and rng(b, "N.u") == ((3, 0), (3, 27)))
     check("decl_range: a name is not a suffix of a longer component",
-          rng(b, "N.uu") is None and rng(tree("r1b", src, {"ut": T0}), "t") is None)
+          rng(b, "N.uu") is None
+          and rng(tree("r1b", "theorem ut : True := trivial\n", {"ut": [0, 0, 0, 28, 0, 8, 0, 10]}), "t") is None)
     check("decl_range: a name spelled with «» or _root_ is refused, not missed",
           "spell it as Lean prints it" in str(rng(b, "«t»")) and "spell it as" in str(rng(b, "_root_.t")))
     b = tree("ctor", "inductive S where\n  | t\ntheorem t : True := trivial\n",
@@ -88,6 +90,12 @@ try:
              refs=[[0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
                    [0, "T.X", "t"], {"definition": [2, 8, 2, 9], "usages": []}])
     check("decl_range: a constructor (a reference naming its parent, no range) is no candidate",
+          rng(b) == ((3, 0), (3, 27)))
+    b = tree("ctor2", "inductive S where\n  | t\ntheorem t : True := trivial\n",
+             {"S.t": [1, 4, 1, 5, 1, 4, 1, 5], "t": [2, 0, 2, 27, 2, 8, 2, 9]},
+             refs=[[0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
+                   [0, "T.X", "t"], {"definition": [2, 8, 2, 9], "usages": []}])
+    check("decl_range: a constructor with a range of its own, naming its parent, is no candidate",
           rng(b) == ((3, 0), (3, 27)))
     check("decl_range: a defined name with no recorded range is None (no recorded range)",
           rng(tree("noref", src, {"N.u": U0}, defined=["t"])) is None)
@@ -114,10 +122,10 @@ try:
                    [0, "T.X", "B.t"], {"definition": [4, 8, 4, 9, "B.t"], "usages": []}])
     check("decl_range: a reference naming itself as its parent is a candidate (here a duplicate)",
           str(rng(b)).startswith("refused: t is declared more than once"))
-    b = tree("abut", "theorem t : True := trivialtheorem u : True := trivial\n",
-             {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [0, 27, 0, 54, 0, 35, 0, 36]})
-    check("decl_range: a next declaration starting at the test's end is the next one",
-          rng(b, follow=True) == ((1, 0), (1, 27), (1, 27)))
+    b = tree("abut", "theorem t : True := (True.intro)theorem u : True := trivial\n",
+             {"t": [0, 0, 0, 32, 0, 8, 0, 9], "u": [0, 32, 0, 59, 0, 40, 0, 41]})
+    check("decl_range: a declaration starting at the test's end does not cross it",
+          rng(b) == ((1, 0), (1, 32)) and rng(b, "u") == ((1, 32), (1, 59)))
     b = tree("r4", "theorem 𝔸 : True := trivial theorem t : True := trivial\n", {"t": [0, 29, 0, 56, 0, 37, 0, 38]})
     check("decl_range: UTF-16 columns become code-point columns (an astral character before)",
           rng(b) == ((1, 28), (1, 55)))
@@ -175,6 +183,16 @@ try:
             ("a reference whose usages are no list",
              tree("ru", one, {"t": T0}, refs=[[0, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": None}]),
              "is malformed"),
+            ("a stale ilean whose name a Coptic letter continues in the source",
+             tree("cop", "theorem t϶ : True := trivial\n", {"t": [0, 0, 0, 28, 0, 8, 0, 9]}), "a stale ilean"),
+            ("a stale ilean whose name a Coptic letter precedes in the source",
+             tree("cop2", "theorem ϶t : True := trivial\n", {"t": [0, 0, 0, 28, 0, 9, 0, 10]}), "a stale ilean"),
+            ("a reference with a tag other than 0 or 1",
+             tree("rt2", one, {"t": T0}, refs=[[2, "T.X", "N.t"], {"definition": [0, 0, 0, 1], "usages": []}]),
+             "is malformed"),
+            ("a reference with a usage that is no location",
+             tree("run", one, {"t": T0}, refs=[[0, "T.X", "t"], {"definition": [0, 8, 0, 9], "usages": [None]}]),
+             "is malformed"),
             ("a stale ilean whose name ends the source's",
              tree("suf", "theorem xt : True := trivial\n", {"t": [0, 0, 0, 28, 0, 9, 0, 10]}), "a stale ilean"),
             ("an empty range", tree("fe", one, {"t": [0, 0, 0, 0, 0, 8, 0, 9]}), "is malformed"),
@@ -216,32 +234,25 @@ try:
     check("test_ranges: a test file missing beside its ilean is a setup error, not a traceback",
           len(bad) == 1 and "T/NoSrc.lean" in bad[0] and "cannot be read" in bad[0])
 
-    # A mutation of its test's own file must change it only after the
-    # test's range, or on earlier lines keeping their count; any other, or
-    # such a file holding a CR, is refused.
+    # A mutation of its test's own file must change it only on earlier
+    # lines, keeping their count; any other, or such a file holding a CR,
+    # is refused.
     gsrc = "def gate : Bool := true\ntheorem t : True := (True.intro)\ndef after : Bool := true\n"
     G3 = {"gate": [0, 0, 0, 23, 0, 4, 0, 8], "t": [1, 0, 1, 32, 1, 8, 1, 9], "after": [2, 0, 2, 24, 2, 4, 2, 9]}
-    b = tree("same", gsrc, G3)
-    check("decl_range: the next declaration's start", rng(b, follow=True) == ((2, 0), (2, 32), (3, 0)))
 
     def same(hunks, file="T/X.lean"):
         _, bad = mc.test_ranges(b, [dict(id="s", file=file, hunks=hunks, test=("T/X.lean", "t"))])
         return bad
-    check("after_range: hunks after the test's range pass, in turn",
-          same([("def after : Bool := true", "def after : Bool := false"), (":= false", ":= false\n")]) == [])
-    check("after_range: a hunk between the test's end and the next declaration is refused (it may continue "
-          "the test: an indented tactic)",
-          same([("\ndef after", "\n  exact True.intro\ndef after")]) != [] and same([(")\n", ") \n")]) != [])
-    check("after_range: a hunk at the next declaration's start passes",
-          same([("def after", "def later")]) == [])
-    b = tree("lastdecl", "theorem t : True := (True.intro)\n-- end\n", {"t": [0, 0, 0, 32, 0, 8, 0, 9]})
-    check("after_range: with no declaration after the test, a hunk after it is refused",
-          same([("-- end", "-- the end")]) != [])
+    b = tree("byp1", "theorem t : True := by\n  trivial\ndef later : Nat := 0\n",
+             {"t": [0, 0, 1, 9, 0, 8, 0, 9], "later": [2, 0, 2, 20, 2, 4, 2, 9]})
+    check("before_test: a hunk at the next declaration that continues the test is refused (r4's input)",
+          len(same([("def later", "  exact True.intro\ndef later")])) == 1)
     b = tree("same", gsrc, G3)
-    check("after_range: a hunk on earlier lines keeping their count passes, as does one after it in turn",
+    check("before_test: a hunk on earlier lines keeping their count passes, as do two in turn",
           same([("gate : Bool := true", "gate : Bool := false")]) == []
-          and same([("gate : Bool := true", "gate : Bool := false"), ("def after", "def later")]) == [])
+          and same([("gate : Bool := true", "gate : Bool := false"), ("false", "true ")]) == [])
     for label, hunks in [("before the range adding a line", [(":= true\ntheorem", ":= false\n\ntheorem")]),
+                         ("wholly on earlier lines, adding a line", [("def gate : Bool := true", "def gate : Bool :=\n  true")]),
                          ("before the range removing a line", [("true\ntheorem", "true theorem")]),
                          ("ending on the test's first line", [("\ntheorem", "\n theorem")]),
                          ("changing the line break before the test's first line",
@@ -251,14 +262,18 @@ try:
                          ("ending on the test's first line, keeping the line count",
                           [("true\ntheorem t", "false\ntheorem t")]),
                          ("inside the range", [("(True.intro)", "trivial")]),
-                         ("after the range, then before it adding a line", [("def after", "def later"), ("gate :", "gate\n :")])]:
+                         ("after the range", [("def after : Bool := true", "def after : Bool := false")]),
+                         ("between the test's end and the next declaration", [(")\n", ") \n")]),
+                         ("at the next declaration's start", [("def after", "def later")]),
+                         ("before the range, then after it", [("gate : Bool := true", "gate : Bool := false"),
+                                                              ("def after", "def later")])]:
         e = same(hunks)
-        check(f"after_range: a hunk {label} is refused, naming the mutation",
+        check(f"before_test: a hunk {label} is refused, naming the mutation",
               len(e) == 1 and e[0].startswith("s changes its named test's own file T/X.lean other than wholly before t "))
-    check("after_range: another file's mutation is not checked", same([("x", "y")], "F.lean") == [])
+    check("before_test: another file's mutation is not checked", same([("x", "y")], "F.lean") == [])
     b = tree("samecr", gsrc.replace("def after : Bool := true", "def after : Bool := true\r"), G3)
-    check("after_range: a same-file mutation of a file holding a CR is refused",
-          len(same([("def after", "def later")])) == 1)
+    check("before_test: a same-file mutation of a file holding a CR is refused",
+          len(same([("gate : Bool := true", "gate : Bool := false")])) == 1)
 
     # classify: by position inside the half-open range; another file
     # never counts.
@@ -336,7 +351,9 @@ try:
         "end N\n"
         "theorem 𝔸 : True := trivial theorem t15 : True := trivial\n"  # 25 an astral character
         "theorem t16 : True := (True.intro)#guard true\n"  # 26 a command right after the range's end
-        "theorem 𝔸𝔹 : True := (True.intro)#guard 1 = 1\n")  # 27 the same after astral characters
+        "theorem 𝔸𝔹 : True := (True.intro)#guard 1 = 1\n"  # 27 the same after astral characters
+        "@[simp]\n"                                             # 28 a leading attribute on its own line
+        "private theorem t28 : (0 : Nat) + 0 = 0 := rfl\n")
     with open(os.path.join(e2e, "T", "E.lean"), "w", encoding="utf-8") as f:
         f.write(fixture)
     il = mc.ilean_path(e2e, "T/E.lean")
@@ -349,7 +366,7 @@ try:
             "t9": ((18, 0), (18, 45)), "t10": ((19, 5), (19, 34)), "r11": ((20, 0), (20, 26)),
             "t12": ((20, 27), (20, 56)), "p13": ((21, 0), (21, 37)), "t14": ((23, 0), (23, 29)),
             "𝔸": ((25, 0), (25, 27)), "t15": ((25, 28), (25, 57)), "t16": ((26, 0), (26, 34)),
-            "𝔸𝔹": ((27, 0), (27, 33))}
+            "𝔸𝔹": ((27, 0), (27, 33)), "t28": ((28, 0), (29, 46))}
     if p.returncode == 0:
         got = {n: rng(e2e, n, "T/E.lean") for n in want}
         for n in want:
@@ -359,20 +376,24 @@ try:
     # Lean's messages (as Lake prints them) count for t6 and t15 only.
     badsrc = (fixture.replace('" theorem t6 : True := trivial', '" theorem t6 : True := (rfl : 1 = 2)')
               .replace("theorem t15 : True := trivial", "theorem t15 : (2 : Nat) = 3 := rfl")
-              .replace("#guard true", "#guard false").replace("#guard 1 = 1", "#guard 1 = 2"))
+              .replace("#guard true", "#guard false").replace("#guard 1 = 1", "#guard 1 = 2")
+              .replace("@[simp]\n", "@[simp, nosuchattr]\n"))
     with open(os.path.join(e2e, "Bad.lean"), "w", encoding="utf-8") as f:
         f.write(badsrc)
     q = lean_run([os.path.join(e2e, "Bad.lean")], ok=False)
     out = "".join(f"error: T/E.lean:{g.group(1)}:{g.group(2)}: x\n" for g in
                   (re.match(r".*?Bad\.lean:(\d+):(\d+): error", ln) for ln in q.stdout.split("\n")) if g)
-    check("end to end: the erroneous copy has errors on lines 15 and 25, and at 26:34 and 27:33 (code points)",
-          q.returncode != 0 and ":15:" in out and ":25:" in out and ":26:34:" in out and ":27:33:" in out)
+    check("end to end: the erroneous copy has errors on lines 15, 25 and 28 (the attribute), and at 26:34 "
+          "and 27:33 (code points)",
+          q.returncode != 0 and ":15:" in out and ":25:" in out and ":26:34:" in out and ":27:33:" in out
+          and ":28:" in out)
     if p.returncode == 0:
         res = {n: mc.classify(got[n], dict(test=("T/E.lean", n)), 1, out)[0]
-               for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹")}
-        check("end to end: the errors are t6's and t15's, not s5's, 𝔸's, t16's or 𝔸𝔹's",
+               for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹", "t28")}
+        check("end to end: the errors are t6's, t15's and t28's (on its attribute's line), not s5's, 𝔸's, "
+              "t16's or 𝔸𝔹's",
               res == {"s5": "ELSEWHERE", "t6": "KILLED", "𝔸": "ELSEWHERE", "t15": "KILLED", "t16": "ELSEWHERE",
-                      "𝔸𝔹": "ELSEWHERE"})
+                      "𝔸𝔹": "ELSEWHERE", "t28": "KILLED"})
     # #410's declaration heads, in a `module` file (where a declaration
     # not `public` is private).
     with open(os.path.join(e2e, "T", "M.lean"), "w", encoding="utf-8") as f:
@@ -1087,19 +1108,22 @@ try:
     check("pinned_source: the fixtures leave the repository's HEAD as it was",
           head_after.returncode == head_before.returncode and head_after.stdout == head_before.stdout)
 
-    # drop_test_metadata unlinks a named test's ilean and trace in a copy
-    # (a read-only file too, as a cache hardlink would be) and refuses the
-    # source checkout.
+    # drop_test_metadata unlinks each named test module's ilean, ilean
+    # hash and trace in a copy (read-only ones too, as cache hardlinks
+    # would be) and refuses the source checkout.
+    META = (".ilean", ".ilean.hash", ".trace")
+
+    def metadata(base, *tfiles):
+        return [mc.ilean_path(base, t)[:-len(".ilean")] + ext for t in tfiles for ext in META]
     dm = os.path.join(work, "dm")
-    il = mc.ilean_path(dm, "T/H.lean")
-    os.makedirs(os.path.dirname(il))
-    for ext in (".ilean", ".trace"):
-        with open(il[:-len(".ilean")] + ext, "w", encoding="utf-8") as f:
+    for path in metadata(dm, "T/H.lean", "T/G.lean"):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
             f.write("{}")
-        os.chmod(il[:-len(".ilean")] + ext, 0o444)
-    mc.drop_test_metadata(dm, [dict(test=("T/H.lean", "t"))])
-    check("drop_test_metadata: unlinks the module's ilean and trace, read-only ones too",
-          not os.path.exists(il) and not os.path.exists(il[:-len(".ilean")] + ".trace"))
+        os.chmod(path, 0o444)
+    mc.drop_test_metadata(dm, [dict(test=("T/H.lean", "t")), dict(test=("T/G.lean", "v"))])
+    check("drop_test_metadata: unlinks every named module's ilean, ilean hash and trace, read-only ones too",
+          not any(os.path.exists(p) for p in metadata(dm, "T/H.lean", "T/G.lean")))
     fake_root = os.path.join(work, "checkout")  # stands in for the source checkout, with sentinels
     il = mc.ilean_path(fake_root, "T/H.lean")
     os.makedirs(os.path.dirname(il))
@@ -1126,6 +1150,8 @@ try:
     os.makedirs(os.path.join(dtree, ".lake", "packages", "D"))
     with open(os.path.join(dtree, "T", "H.lean"), "w", encoding="utf-8") as f:
         f.write("theorem t : True := trivial\ntheorem u : True := trivial\n")
+    with open(os.path.join(dtree, "T", "G.lean"), "w", encoding="utf-8") as f:
+        f.write("theorem v : True := trivial\n")
     with open(os.path.join(dtree, "T", "F.lean"), "w", encoding="utf-8") as f:
         f.write("def f := 1\n")
     with open(os.path.join(dtree, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
@@ -1134,26 +1160,27 @@ try:
     saved = (mc.make_copy, mc.run, mc.check, mc.MUTATIONS)
 
     builds, stub = [], dict(rc=0, ilean=True)
-    stale = mc.ilean_path(dtree, "T/H.lean")  # an earlier build's, which the baseline must not read
-    os.makedirs(os.path.dirname(stale), exist_ok=True)
-    for ext in (".ilean", ".trace"):
-        with open(stale[:-len(".ilean")] + ext, "w", encoding="utf-8") as f:
+    for path in metadata(dtree, "T/H.lean", "T/G.lean"):  # an earlier build's, which the baseline must not read
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
             f.write("{}")
 
     def fake_run(cmd, cwd):
         calls.append(cmd[:2])
         if cmd[:2] == ["lake", "build"]:
-            builds.append((cmd, os.path.exists(mc.ilean_path(cwd, "T/H.lean"))
-                           or os.path.exists(mc.ilean_path(cwd, "T/H.lean")[:-len(".ilean")] + ".trace")))
+            builds.append((cmd, [os.path.relpath(p, cwd) for p in metadata(cwd, "T/H.lean", "T/G.lean")
+                                 if os.path.exists(p)]))
             if stub["rc"] or not stub["ilean"]:
                 return stub["rc"], "stub"
             with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
                 f.write("def pinned := 1\n")
-            il = mc.ilean_path(cwd, "T/H.lean")  # what building T.H writes
-            os.makedirs(os.path.dirname(il), exist_ok=True)
-            with open(il, "w", encoding="utf-8") as f:
-                json.dump({"version": 6, "module": "T.H", "references": [],
-                           "decls": {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [1, 0, 1, 27, 1, 8, 1, 9]}}, f)
+            for mod, decls in [("T.H", {"t": [0, 0, 0, 27, 0, 8, 0, 9], "u": [1, 0, 1, 27, 1, 8, 1, 9]}),
+                               ("T.G", {"v": [0, 0, 0, 27, 0, 8, 0, 9]})]:
+                if mod in cmd:  # what building the module writes
+                    il = mc.ilean_path(cwd, mod.replace(".", "/") + ".lean")
+                    os.makedirs(os.path.dirname(il), exist_ok=True)
+                    with open(il, "w", encoding="utf-8") as f:
+                        json.dump({"version": 6, "module": mod, "references": [], "decls": decls}, f)
         return 0, ""
     try:
         mc.make_copy = lambda dest: shutil.copytree(dtree, dest, symlinks=True)
@@ -1167,22 +1194,30 @@ try:
         calls.clear()
         stub["ilean"] = False
         mc.MUTATIONS = [dict(id="g", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what="")]
-        rc = mc.main(["g"])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["g"])
         check("main: a named test whose ilean is missing after a baseline build that passes stops the run, "
-              "before any mutant (status 2)",
-              rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls)
+              "before any mutant (status 2), saying which",
+              rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls
+              and "setup error: T/H.lean: " in err.getvalue() and "H.ilean cannot be read" in err.getvalue())
         calls.clear()
         saved_drop = mc.drop_test_metadata
 
         def bad_drop(base, muts):
             raise PermissionError(13, "Permission denied", "x.ilean")
         mc.drop_test_metadata = bad_drop
+        err = io.StringIO()
         try:
-            rc = mc.main(["g"])
+            with contextlib.redirect_stderr(err):
+                rc = mc.main(["g"])
         finally:
             mc.drop_test_metadata = saved_drop
-        check("main: an earlier ilean that cannot be removed stops the run before the baseline build (status 2)",
-              rc == 2 and ["lake", "build"] not in calls)
+        check("main: an earlier ilean that cannot be removed stops the run before the baseline build (status 2), "
+              "saying why",
+              rc == 2 and ["lake", "build"] not in calls
+              and "cannot remove a named test's earlier ilean or trace" in err.getvalue()
+              and "Permission denied" in err.getvalue() and "x.ilean" in err.getvalue())
         stub.update(rc=1, ilean=True)
         calls.clear()
         ranges_called = []
@@ -1198,20 +1233,25 @@ try:
         calls.clear()
         mc.MUTATIONS = [dict(id="n", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "gone"),
                              what="")]
-        rc = mc.main(["n"])
-        check("main: a named test missing from its file stops the run after the baseline build (status 2)",
-              rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = mc.main(["n"])
+        check("main: a named test missing from its file stops the run after the baseline build (status 2), "
+              "naming it",
+              rc == 2 and ["lake", "build"] in calls and ["mutant"] not in calls
+              and "setup error: no recorded range for gone in T/H.lean's ilean" in err.getvalue())
         calls.clear()
         builds.clear()
         seen = []
         mc.check = lambda *a: seen.append((a[2]["id"], a[5])) or (a[2], "KILLED", "", 0)
         mc.MUTATIONS = [dict(id="k1", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what=""),
-                        dict(id="k2", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "u"), what="")]
-        rc = mc.main(["k1", "k2"])
-        check("main: the baseline builds the test modules, an earlier build's ilean and trace removed first, "
-              "and each mutant gets its own test's range",
-              rc == 0 and builds == [(["lake", "build", "T.H"], False)]
-              and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27)))])
+                        dict(id="k2", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "u"), what=""),
+                        dict(id="k3", file="T/F.lean", hunks=[("def f", "def f")], test=("T/G.lean", "v"), what="")]
+        rc = mc.main(["k1", "k2", "k3"])
+        check("main: the baseline builds every test module, each one's earlier ilean, ilean hash and trace "
+              "removed first, and each mutant gets its own test's range",
+              rc == 0 and builds == [(["lake", "build", "T.G", "T.H"], [])]
+              and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27))), ("k3", ((1, 0), (1, 27)))])
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
             calls.clear()
