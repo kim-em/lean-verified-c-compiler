@@ -145,9 +145,13 @@ class Config:
         conversions, so a reducer could
         turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
         intake refuses, and keep a cut-compile-fail for the wrong reason:
-        a +voidptr case is reduced under the real slice check only."""
-        if self.slice_argv is None and "voidptr" in self.features:
-            return "a +voidptr case is reduced only under the real slice check (lean-cc -fsyntax-only)"
+        a +voidptr case is reduced under the real slice check only. So is
+        a +strinit case: the strinit allowance admits its forms in
+        contexts the intake refuses (see `check_slice.strinit_ok`; a
+        `sizeof LIT` call in an array bound, a declaration jumped over)."""
+        for f in ("voidptr", "strinit"):
+            if self.slice_argv is None and f in self.features:
+                return f"a +{f} case is reduced only under the real slice check (lean-cc -fsyntax-only)"
         return None
 
 

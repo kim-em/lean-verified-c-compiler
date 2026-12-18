@@ -60,7 +60,8 @@ import sys
 # (`PLAIN_BYTES`), every function header and parameter list is one the
 # generator writes (`headers_ok`, `nested_def`, `block_fn_decl`), and no spelling the token
 # walk does not model appears anywhere, comments and literals included:
-# a line splice (C17 5.1.1.2p1 phase 2), a digraph (6.4.6p3) or a
+# a line splice (C17 5.1.1.2p1 phase 2, a backslash then a newline; gcc
+# also splices with spaces or tabs between them), a digraph (6.4.6p3) or a
 # trigraph (5.2.1.1) (`ALT_SPELLING`).
 PLAIN_BYTES = re.compile(r"[\x20-\x7e\n\t]*")
 ALT_SPELLING = re.compile(r"\\[ \t]*\n|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")

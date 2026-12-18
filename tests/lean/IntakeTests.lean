@@ -614,7 +614,7 @@ passes. For an automatic array's `InitStep.string` see
   (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
 -- Its `slice.init` names the element type, not the fit (`Slice.strWhy`).
 #guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
-  ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a subobject of type '" &&
+  ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a destination of type '" &&
     (m.message.splitOn "enum").length > 1 &&
     m.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
 -- A static volatile array, or a volatile structure with a string member,
@@ -625,7 +625,7 @@ passes. For an automatic array's `InitStep.string` see
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
 #guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
--- The literal itself, as an expression, stays outside.
+-- A retained pointer initialiser from a literal stays outside.
 #guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
 
 private def chQ : QualType := .mk (.int .char) {} none
@@ -689,7 +689,7 @@ private def shortS : Composite :=
   ["an initialiser of this subobject is outside the slice"]
 #guard ((check { withS (.mk (.composite 0) {} none) #[.string #[.member 0 0] #[97, 0] 2] with
     composites := #[shortS] }).toList.filter (·.id == "slice.init")).map (·.message) =
-  ["a string initialiser of a subobject of type 'array of char' that does not fit in its object is outside the slice"]
+  ["a string initialiser of a destination of type 'array of char' that does not fit in its object is outside the slice"]
 
 /-- A string step into a row of an array of arrays is refused by
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;

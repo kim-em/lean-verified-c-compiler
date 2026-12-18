@@ -2526,7 +2526,7 @@ the array (an enumerated element type has no size in the semantics, so
 the volatility, then the counts. -/
 def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
     (units : Array Nat) (count : Nat) : String :=
-  let what := s!"a string initialiser of a subobject of type '{QualType.show sty}'"
+  let what := s!"a string initialiser of a destination of type '{QualType.show sty}'"
   match sty.ty with
   | .array (.mk (.int k) _ _) (.fixed n) =>
     if !intKindOk k then s!"{what} is outside the slice (its element type)"
@@ -2802,8 +2802,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- literal the frontend records though it folds the `sizeof`; `prune`
   -- keeps only the literal objects its kept definitions designate, so it
   -- also removes those the frontend recorded unreferenced, of a folded
-  -- `sizeof` or of brace elision). A literal
-  -- as an expression is refused where it is too (`slice.expr`). An array
+  -- `sizeof` or of brace elision). For a literal as an expression see
+  -- `checkExpr`, `prune` and `InSlice.strings`. An array
   -- initialised from one references no literal object (`prune` removes
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with

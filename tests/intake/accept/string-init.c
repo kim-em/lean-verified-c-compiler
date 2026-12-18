@@ -16,7 +16,8 @@ int ext_sum(char *s, int n);
 int ext_ok(unsigned char *s);
 void ext_poke(char *s);
 /* A later designator overriding an element of a string-initialised array
-   (C17 6.7.9p19): the frontend expands the literal into element stores. */
+   (C17 6.7.9p19): the frontend expands the literal into element
+   initialisers. */
 struct S4 { char a[4]; };
 struct S4 gso = { .a = "ab", .a[2] = 'x' };
 /* sizeof of a literal at file scope, folded: no literal object left. */

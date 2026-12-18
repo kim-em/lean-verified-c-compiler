@@ -568,6 +568,19 @@ def run(d):
     t("reducer: a +voidptr case under the lexical check has no interestingness test",
       cfgv.lexical_unreducible() is not None
       and raises(lambda: difftest.make_checker(os.path.join(cdv, "meta.json"), d)))
+    # Likewise +strinit: `goto L; char a[] = "x"; L: ...` passes the
+    # allowance, and the intake refuses it (slice.jump-init).
+    cfgs = difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d)
+    cds = os.path.join(d, "case-strinit")
+    os.makedirs(cds, exist_ok=True)
+    with open(os.path.join(cds, "meta.json"), "w") as f:
+        json.dump({"config": cfgs.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: a +strinit case under the lexical check has no interestingness test, under the real check it is reducible",
+      difftest.membership(wfile("jumpinit.c", "int main(void) { goto L; char a[] = \"x\"; L: return 0; }\n"), cfgs)[0] == "in"
+      and cfgs.lexical_unreducible() is not None
+      and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
+      and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
+                          slice_argv=["lean-cc"]).lexical_unreducible() is None)
     cfgvr = difftest.Config(["gcc"], gen_slice.parse_features("+voidptr"), "small", 10, [], None, d,
                             slice_argv=["lean-cc"])
     t("reducer: a +voidptr case under the real slice check is reducible", cfgvr.lexical_unreducible() is None)
@@ -872,8 +885,10 @@ def run(d):
       and not check_slice.check("signed char a[2];\n", ("ints", "strinit"))
       and bool(check_slice.check("const char a[] = \"x\";\n", ("const", "strinit")))
       and not check_slice.check("const int a = 1;\n", ("const", "strinit")))
-    # A line splice (C17 5.1.1.2p1) would hide a token from gcc that the
-    # physical-line tokenizer sees: such a unit gets no strinit allowance.
+    # A line splice (C17 5.1.1.2p1, a backslash then a newline; gcc also
+    # splices with spaces or tabs between them) would hide a token from gcc
+    # that the physical-line tokenizer sees: such a unit gets no strinit
+    # allowance.
     t("lexical slice check: --allow strinit takes nothing from a unit with a line splice",
       all(bool(check_slice.check(x, al)) for x, al in (
           ("int main(void) { // open \\\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n", ("strinit",)),
@@ -973,8 +988,8 @@ def run(d):
           "static int f(const int *restrict a, const int *restrict b);\n"))
       and not check_slice.check("static char f(int x) { return x; }\nstatic int g(char x) { return x; }\n"
                                 "static int h(const int *p) { return *p; }\n" + P, ("ints", "const", "strinit")))
-    # An earlier declaration would give a file-scope `NAME[]` its bound
-    # (C17 6.2.7p3, p4); the fallback conservatively withholds the
+    # An earlier visible declaration with a known bound would give a
+    # file-scope `NAME[]` that bound (C17 6.2.7p3, p4); the fallback conservatively withholds the
     # allowance for any other declarator of the name (a later one, a
     # block-scope one, one after a compound literal), see
     # `check_slice.declarators`. Uses in calls and initialisers, and

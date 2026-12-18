@@ -300,6 +300,7 @@ token (`check_slice.strinit_ok`), and nothing it would have to parse:
   literal's say, do not change it),
   the token prefix `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`;
   `f(sizeof LIT)` is refused);
+
 where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every
@@ -661,7 +662,8 @@ hold:
   cannot tell an identity pointer cast from a permitted pointer
   conversion, as it does not know the operand's type (for the
   operands of the casts `--allow voidptr` admits, see `check_slice.py`), so the identity cast
-  `*(int *)&x`, which the intake refuses, would pass it);
+  `*(int *)&x`, which the intake refuses, would pass it; so is a
+  `+strinit` case, see `difftest.Config.lexical_unreducible`);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted

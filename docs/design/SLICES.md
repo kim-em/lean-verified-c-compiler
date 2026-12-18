@@ -937,9 +937,9 @@ a nested structure (`struct S { struct { char a[2]; } inner; } s = {
 the enclosing structure, then uses only the code units for the member.
 `prune`, not the elaboration, removes such an entry, as it removes the
 literal of `sizeof "abc"`. `InSlice.strings` (see there, and `prune`) is unchanged: `slice.string` refuses the
-entries that survive `prune`. A literal as an
-expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
-(`slice.string`, `slice.expr`): its object needs the start memory to
+entries that survive `prune`. For a literal as an
+expression see `Slice.checkExpr`, `Slice.prune` and `InSlice.strings`
+(`char *p = "hi";` is refused, `slice.string` and `slice.expr`): its object needs the start memory to
 place the literal's block at its label, which the main statements'
 `ImageMem` does not yet say (ledger decision 49; the next PRs).
 

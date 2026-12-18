@@ -140,7 +140,7 @@ CALLER = -1
 class Var:
     def __init__(self, name, kind, depth, lifetime=None, assignable=True, addressable=True):
         self.name = name
-        self.kind = kind            # "int", "ptr", "fnptr", "arr", "str" (a string-initialised array, +strinit)
+        self.kind = kind            # "int", "ptr", "cptr", "fnptr", "arr", "str" (a string-initialised array, +strinit)
         self.depth = depth          # GLOBAL for globals, else block depth
         # For "ptr": the longest pointee lifetime it may hold (an upper
         # bound on the depth of the pointee's block).

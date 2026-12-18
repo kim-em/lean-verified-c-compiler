@@ -8096,9 +8096,8 @@ address. The statements' initial states (`Main.ImageMem`) are unchanged.
 They count only the symbols' blocks (`m.next = syms.length`), which is
 exact for every unit the intake accepts, since such a unit has no
 retained literal objects (see `InSlice.strings` and `strs_nil_of_lower`). For a
-unit with retained literal objects (see `C.InitMem` and `Main.ImageMem`)
-no startup memory matches an image, so the statements say
-nothing of it. Placing literals in the image (at their units' labels
+unit with retained literal objects see `Main.RefinesAt`, `Main.ImageStart`
+and `strs_nil_of_lower`. Placing literals in the image (at their units' labels
 `tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
 the intake, together with the compiler's emission of them.
 
