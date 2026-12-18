@@ -107,8 +107,8 @@ def st1a : PendStore := ⟨0, 0, Mem.getBytes blk1 0 4, false⟩
 /-- `g.i++` from `0`, its store made (`Red.incDec`). -/
 theorem inc_step : Red X incR (uMem 0) (.val (.int 0) [rI, wI]) incMem :=
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
-    (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
-      (decode_ints [0, 0, 0, 0] (by decide)))
+    (.ofLoad (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
+      (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
     (by decide) (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl rfl rfl) (by simp [WriteClash])
 
@@ -138,7 +138,7 @@ theorem load_b0 {m : Mem} {blk : Block} (k : BitVec 8) (fp : Footprint) (hb : m.
     (hr : m.Resolve (m.norm (.blk 0 0)) 1 1 0 0) (hk : Mem.getBytes blk 0 1 = [.int k])
     (hw : ¬ WriteClash fp rB) :
     Red X (loadB fp) m (.val (.int (intOfBytes true [k])) (fp ++ [rB])) (m.commit (.blk 0 0) true) :=
-  .load (c := .int 1 true) (al := 1) rfl rfl (.mk hr hb (decode_ints [k] hk)) hw
+  .load (c := .int 1 true) (al := 1) rfl rfl (.ofLoad (.mk hr hb (decode_ints [k] hk)) (by simp)) hw
 
 /-! ### Postfix `++`: the read before or after the store -/
 
@@ -298,7 +298,7 @@ theorem cN_held_inner :
       ((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)) (.val (.int 1) [wIs, rB, wB]) heldM :=
   .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
     ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide)))
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide))) (by simp))
     (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by unfold WriteClash Touch.Same; decide)
@@ -320,7 +320,7 @@ theorem order_compound_early :
     ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) m' :=
   ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl, _, cN_held_step⟩
+      (.ofLoad (uMem_low_byte 0 0 (by decide) (by decide)) (by simp)) rfl rfl rfl, _, cN_held_step⟩
 
 /-- **...and its store may be deferred** (`Red.defer` of the step on the
 held byte): the value is 1, from the byte read early, while the object
@@ -466,6 +466,7 @@ theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 
   | compound _ hacc hnc hl =>
     have : accessOf X.L.target SemTestsCharMember.derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr =>
       cases hr with
@@ -590,6 +591,25 @@ theorem early_read_vol_expose_not_ub :
       cases hd with
       | int hx _ => exact vfrag_expose_changes _ hx rfl
       | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
+
+/-- A never-written volatile byte, not `register`-like, placed. -/
+def vcBlk : Block := { SemTests.blk0 1 1 (.object true) .unit (some 16) false .undef with volatile := [(0, 1)] }
+def vcMem : Mem := SemTests.mem1 vcBlk
+
+/-- **The early volatility judgement where the early read would pick**
+(`RedUB.earlyVolObj`, whose load is `Mem.Load`, committing no pick):
+`*(char *)q += (g.i = 2, 1)` with `q` pointing to the never-written
+volatile `vcBlk`. `Red.compoundRead` does not read the byte early (its
+read would pick), but the order with the early read is one C17 allows
+(6.5.16.2p3), and in it the access is undefined (6.7.3p6) whatever byte
+it reads, so the redex is undefined before the right operand's events. -/
+theorem early_read_vol_pick_ub :
+    RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) vcMem :=
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := vcBlk) rfl rfl rfl
+    (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl
+    (show VolHit _ _ _ from ⟨by decide, (0, 1), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
 /-- `*(int **)q += _`, through a pointer, on an `int *` object. -/
 def cNp : ExprNode :=
@@ -1065,6 +1085,8 @@ theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
     subst he
     simp only [compoundLhs, SemTestsR2.compNode, Option.some.injEq] at hl; subst hl
     cases ha
+    cases hld with
+    | other _ hld =>
     cases hld with
     | mk hres hb hd =>
       cases hres

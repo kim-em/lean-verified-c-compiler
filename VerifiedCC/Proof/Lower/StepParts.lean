@@ -336,7 +336,7 @@ structure StepPartsAt (fl : Bool) : Prop where
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →
     C.accessOf L.target e.ty = some (c, al) → ChunkR c t →
-    CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al) m ρ' m') →
+    CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (charRead L.target e.ty)) m ρ' m') →
     Wrongs L a (.op (.conv .lvalue e cf fe) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}

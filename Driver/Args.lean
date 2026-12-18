@@ -98,7 +98,8 @@ structure Options where
   /-- Code-generation settings recorded from the flags (`Driver/Flags.lean`). -/
   codegen : Codegen := {}
   /-- Dependency-file options (`-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`,
-  `-MQ`, `-MP`, `-MG`), in order. -/
+  `-MQ`, `-MP`, `-MG`), in order, as given (the host preprocessor is given
+  `-M` and `-MD` for `-MM` and `-MMD`, `allDeps`). -/
   depArgs : Array String := #[]
   /-- Options of the preprocessor's output (`-dM`, `-dD`, `-dN`, `-dI`,
   `-dU`, `-C`, `-CC`, `-P`, `-H`): with `-E`, and wherever the host gcc
@@ -143,6 +144,13 @@ structure Options where
   hostPieLevel : Nat := 2
   deriving Repr, Inhabited
 
+
+/-- The dependency option that lists every header: `-MM` lists what `-M`
+lists and `-MMD` what `-MD` lists, system headers too, where GCC leaves
+those out. A deliberate departure from GCC (docs/DRIVER.md, *Dependency
+files*): a dependency file that lists more is never stale. -/
+def allDeps (w : String) : String :=
+  if w == "-MM" then "-M" else if w == "-MMD" then "-MD" else w
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the
 last of the eight code-model flags decides it (`-fpie` 1, `-fPIE` 2,
 the others 0: `-fpic` and `-fPIC` give their level in `picLevel`), or
@@ -294,9 +302,11 @@ it sees what lean-c-frontend's profile (`Frontend.frontendProfile`) gives
 the compiled program: no Annex F (`__GCC_IEC_559` and
 `__GCC_IEC_559_COMPLEX` 0, so that glibc's `stdc-predef.h` defines no
 `__STDC_IEC_559__`), and no variable length arrays, atomics, complex
-types or threads (C17 6.10.8.3; `Frontend.frontendMacros`). The pass writes the dependency file and the `.i`
-of `-save-temps` and `-E`, which must follow the same conditional
-inclusions as the compiled program. The driver refuses a user's `-D` or
+types or threads (C17 6.10.8.3; `Frontend.frontendMacros`). The pass writes the `.i`
+of `-save-temps` and `-E`, which should follow the same conditional
+inclusions as the compiled program for these macros (the dependency file
+of compiled C is written from the frontend's own preprocessing,
+`Driver/DepFile.lean`). The driver refuses a user's `-D` or
 `-U` of these macros for C input (`Frontend.profileMacroNames`). -/
 def profileCppArgs : Array String :=
   #["-U__GCC_IEC_559", "-D__GCC_IEC_559=0", "-U__GCC_IEC_559_COMPLEX", "-D__GCC_IEC_559_COMPLEX=0",
