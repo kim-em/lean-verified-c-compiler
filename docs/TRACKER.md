@@ -567,9 +567,9 @@ shape check):
   each the newest 100 statuses), newest first: a row must name the
   `github-pages` environment and a 40-hex SHA, and each status its own
   deployment (`deployment_url`). A record is read by its
-  latest status, or, when that is `inactive` (GitHub can mark an earlier
-  deployment of the environment inactive when a later one succeeds, unless
-  that one was created with `auto_inactive` false), by its newest status
+  latest status, or, when that is `inactive` (GitHub marks the earlier
+  deployments of an environment inactive when a later one's success status
+  is created, unless that status sets `auto_inactive` to false), by its newest status
   that is not: that status decides, and one other than a success makes
   the revision unknown.
   A success whose environment URL is this repository's page URL with

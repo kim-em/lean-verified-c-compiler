@@ -4094,11 +4094,28 @@ check("tracker.yml: the deploy job's environment URL carries the collected revis
 scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
             for k in ("current", "build", "ready", "deploy") if len(newer_steps.get(k, [])) == 1}
 script_ = scripts_.get("deploy", "")
-finals_ = {k: re.findall(r"(?m)^          FINAL: (\S+)$", newer_steps[k][0])
-           for k in ("current", "build", "ready", "deploy") if len(newer_steps.get(k, [])) == 1}
-check("tracker.yml newer: FINAL is true in the deploy job only, and the script runs under bash with pipefail",
-      finals_ == dict(current=["false"], build=["false"], ready=["false"], deploy=["true"])
-      and all("        shell: bash\n        run: |\n" in newer_steps[k][0] for k in finals_))
+# Each `newer` step's own keys (any line at the step's indentation, a
+# quoted key or a multiline value's first line included) are env, shell
+# and run, in that order, and its env mapping is exactly the four
+# bindings: a binding moved elsewhere (into a multiline name, say) or a
+# condition of its own fails, and the replay below takes FINAL from it.
+def step_env_(st_):
+    """The env bindings of step ST_ (its text after `- id: newer`), as a
+    dict, or None unless its keys are exactly env, shell and run."""
+    keys_ = re.findall(r"(?m)^        (\S.*?)\s*:(?:\s|$)", st_)
+    m_ = re.match(r"        env:\n((?:          [A-Z_]+: .*\n)+)        shell: bash\n        run: \|\n", st_)
+    if keys_ != ["env", "shell", "run"] or not m_:
+        return None
+    return dict(re.fullmatch(r"          ([A-Z_]+): (.*)", ln).groups() for ln in m_.group(1).splitlines())
+envs_ = {k: step_env_(newer_steps[k][0]) for k in ("current", "build", "ready", "deploy")
+         if len(newer_steps.get(k, [])) == 1}
+finals_ = {k: (v or {}).get("FINAL") for k, v in envs_.items()}
+check("tracker.yml newer: FINAL is true in the deploy job only, each step's env is its four bindings, and the "
+      "script runs under bash with pipefail",
+      finals_ == dict(current="false", build="false", ready="false", deploy="true")
+      and all(v is not None and sorted(v) == ["FINAL", "GH_TOKEN", "REPO", "SHA"]
+              and v["SHA"] == REV_ and v["GH_TOKEN"] == "${{ github.token }}" and v["REPO"] == "${{ github.repository }}"
+              for v in envs_.values()))
 jq_ = shutil.which("jq")
 check("tracker.yml newer: jq is installed for the stand-in gh (CI installs it)", jq_ is not None)
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
@@ -4123,12 +4140,15 @@ try:
     def cmp_(x, y):
         return f"repos/o/r/compare/{x}...{y}?per_page=1"
 
-    def cmpj_(base, status):
-        """A compare body as GitHub's: for `ahead`, a positive ahead_by, no
-        behind_by, the base and merge base BASE."""
+    def cmpj_(base, status, head=None):
+        """A compare body BASE...HEAD as GitHub's: for `ahead`, a positive
+        ahead_by, no behind_by, the base and merge base BASE; for `behind`,
+        HEAD (an ancestor of BASE) the merge base; for `diverged`, another
+        commit."""
         by_ = dict(ahead=(3, 0), behind=(0, 2), diverged=(1, 1), identical=(0, 0)).get(status, (0, 0))
+        mb_ = base if status in ("ahead", "identical") else head if status == "behind" and head else D_
         return dict(status=status, ahead_by=by_[0], behind_by=by_[1], base_commit=dict(sha=base),
-                    merge_base_commit=dict(sha=base if status in ("ahead", "identical") else D_))
+                    merge_base_commit=dict(sha=mb_))
 
     def st(state, url="", run="17", job="9"):
         """A status as GitHub's (its deployment_url is filled in by world)."""
@@ -4151,7 +4171,7 @@ try:
         if head is not None:
             w[HEAD_] = dict(ref="refs/heads/main", object=dict(sha=head, type="commit"))
         if on_main is not None:
-            w[cmp_(sha, head)] = cmpj_(sha, on_main) if isinstance(on_main, str) else on_main
+            w[cmp_(sha, head)] = cmpj_(sha, on_main, head) if isinstance(on_main, str) else on_main
         if deps is not None:
             w[DEPS_] = (deps if isinstance(deps, (str, dict))
                         else [dict(id=i, sha=s, environment="github-pages") for i, s, _ in deps])
@@ -4161,7 +4181,7 @@ try:
                                          **x_) if isinstance(x_, dict) else x_ for x_ in sts]
                                    if isinstance(sts, list) else sts)
         for p_, r_ in (rels if rels is not None else {A_: "ahead"}).items():
-            w[cmp_(p_, sha)] = cmpj_(p_, r_) if isinstance(r_, str) else r_
+            w[cmp_(p_, sha)] = cmpj_(p_, r_, sha) if isinstance(r_, str) else r_
         return dict(answers=w, rcs=rcs or {}, sha=sha)
 
     last_calls_ = {}
@@ -4170,13 +4190,14 @@ try:
         """The scripts' common verdict in world W (JOBS: those whose
         copies run, default all four); if they disagree, each job's."""
         jobs = jobs or ["current", "build", "ready", "deploy"]
-        got = {k: newer1(scripts_[k], w, finals_[k] == ["true"], k) for k in jobs}
+        got = {k: newer1(scripts_[k], w, finals_[k] or "", k) for k in jobs}
         vals = set(got.values())
         return vals.pop() if len(vals) == 1 else repr(got)
 
     calls_seen_ = set()
 
     def newer1(script, w, final, job):
+        """Run SCRIPT, job JOB's copy, in world W with FINAL as its env binds it."""
         data = os.path.join(nb, "data")
         shutil.rmtree(data, ignore_errors=True)
         os.makedirs(data)
@@ -4195,7 +4216,7 @@ try:
                             stdin=subprocess.DEVNULL,
                             env=dict(PATH=nb + os.pathsep + "/usr/bin:/bin", GITHUB_OUTPUT=out_, DATA=data,
                                      JQ=jq_ or "jq", RUNNER_TEMP=nb, REPO="o/r", SHA=w["sha"],
-                                     GITHUB_RUN_ID=RUN_, FINAL="true" if final else "false"),
+                                     GITHUB_RUN_ID=RUN_, FINAL=final),
                             capture_output=True, check=False)
         calls_ = []
         if os.path.exists(os.path.join(data, "calls")):

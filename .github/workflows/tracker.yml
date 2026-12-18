@@ -36,7 +36,10 @@ jobs:
   # gap between merges, so a rule requiring main's head starved the page
   # for a day. When the page's revision cannot be read, only main's
   # current head publishes; an API error otherwise publishes nothing. The
-  # page usually lags main by about one CI run, and never goes back.
+  # page usually lags main by about one CI run, and never goes back
+  # (given the premises in docs/TRACKER.md, Deployment: a complete,
+  # newest-first deployment history, and each Pages deployment settled
+  # before its job ends).
   current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
@@ -500,7 +503,8 @@ jobs:
   # the page's revision unknown). Since deploy jobs are serialised and the
   # check runs inside the job, a job that passes deploys before any later
   # job starts its own check, and the page only ever moves forward along
-  # main (docs/TRACKER.md). A pending job may be replaced by a later one
+  # main (docs/TRACKER.md, with its premises: each Pages deployment
+  # settled when its job ends, and a complete history). A pending job may be replaced by a later one
   # (GitHub's default for a group); the later one checks for itself.
   deploy:
     needs: ready
