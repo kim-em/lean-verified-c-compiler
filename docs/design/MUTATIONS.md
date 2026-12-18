@@ -4470,10 +4470,11 @@ six tags repeated (`tagN`, refused in both modes). The writable lookup
 and version tables, the `R_X86_64_COPY` and an unrelocated entry are
 covered by the Lean tests alone.
 
-After the first 40, a sweep of single-edit narrowings of each of these
-guards (first-only, last-only, one-type-only, one-section-only, a
-dropped conjunct, and the endpoint-only and rounded forms of each) added
-the 104 rows from `sb-copy-weak` on, all killed by their named tests.
+After the first 40, a sweep of narrowings of each of these guards
+(first-only, last-only, one-type-only, one-section-only, a dropped
+conjunct or case, a bound moved by one byte, and some endpoint and
+rounding cases) added the 134 rows from `sb-copy-weak` on, all killed by
+their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4621,6 +4622,36 @@ the 104 rows from `sb-copy-weak` on, all killed by their named tests.
 | `sb-init-meets-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last bytes are tested against our pieces | Target/ImageTests `shared_init_fini` | |
 | `sb-meta-dynseg-last` | Target/ImageCheck | sharedLoadProblems: only the last program header is looked at for PT_DYNAMIC | Target/ImageTests `shared_slots` | |
 | `sb-full-noarr` | Target/ImageCheck | dynamicProblemsWith: the arrays are not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-prot-lo-by1` | Target/ImageCheck | sharedLoadProblems: the protected range's lower bound one byte lower | Target/ImageTests `shared_slots` | |
+| `sb-prot-hi-by1` | Target/ImageCheck | sharedLoadProblems: the protected range's upper bound one byte higher | Target/ImageTests `shared_slots` | |
+| `sb-meta-tab-size1` | Target/ImageCheck | sharedLoadProblems: a one-byte lookup table is not metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-dynseg-by1` | Target/ImageCheck | sharedLoadProblems: PT_DYNAMIC's range one byte short | Target/ImageTests `shared_meta` | |
+| `sb-meta-arr-size1` | Target/ImageCheck | sharedLoadProblems: a one-byte array is not metadata | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-lo-by1` | Target/ImageCheck | sharedLoadProblems: a range starting on a writable load's last byte does not meet it | Target/ImageTests `shared_meta` | |
+| `sb-meta-wr-hi-by1` | Target/ImageCheck | sharedLoadProblems: a range ending on a writable load's first byte does not meet it | Target/ImageTests `shared_meta` | |
+| `sb-init-ours-size1` | Target/ImageCheck | initFiniProblems: a one-byte piece of ours does not count | Target/ImageTests `shared_init_fini` | |
+| `sb-init-code-lo-by1` | Target/ImageCheck | initFiniProblems: the byte before an executable section is code | Target/ImageTests `shared_init_fini` | |
+| `sb-init-neg-by1` | Target/ImageCheck | initFiniProblems: a target of -1 is not negative | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-lo-by1` | Target/ImageCheck | initFiniProblems: a table may start one byte before its section | Target/ImageTests `shared_init_fini` | |
+| `sb-init-sec-hi-by1` | Target/ImageCheck | initFiniProblems: a table may end one byte past its section | Target/ImageTests `shared_init_fini` | |
+| `sb-full-nodynseg` | Target/ImageCheck | dynamicProblemsWith: PT_DYNAMIC is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynseg` | Target/ImageCheck | loaderFileProblems: PT_DYNAMIC is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nodynsym` | Target/ImageCheck | dynamicProblemsWith: .dynsym is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynsym` | Target/ImageCheck | loaderFileProblems: .dynsym is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nostrtab` | Target/ImageCheck | dynamicProblemsWith: the string table is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nostrtab` | Target/ImageCheck | loaderFileProblems: the string table is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nohash` | Target/ImageCheck | dynamicProblemsWith: .hash is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nohash` | Target/ImageCheck | loaderFileProblems: .hash is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nognuhash` | Target/ImageCheck | dynamicProblemsWith: .gnu.hash is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nognuhash` | Target/ImageCheck | loaderFileProblems: .gnu.hash is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noversym` | Target/ImageCheck | dynamicProblemsWith: .gnu.version is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noversym` | Target/ImageCheck | loaderFileProblems: .gnu.version is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noverdef` | Target/ImageCheck | dynamicProblemsWith: .gnu.version_d is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noverdef` | Target/ImageCheck | loaderFileProblems: .gnu.version_d is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-noverneed` | Target/ImageCheck | dynamicProblemsWith: .gnu.version_r is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-noverneed` | Target/ImageCheck | loaderFileProblems: .gnu.version_r is not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-full-nodynamic` | Target/ImageCheck | dynamicProblemsWith: .dynamic is not the full check's protected metadata | Target/ImageTests `shared_slots` | |
+| `sb-loader-nodynamic` | Target/ImageCheck | loaderFileProblems: .dynamic is not the loader's metadata | Target/ImageTests `shared_slots` | |
 
 ## Milestone 9, atomics: the C semantics
 

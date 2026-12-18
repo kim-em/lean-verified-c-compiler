@@ -1433,7 +1433,9 @@ if [ -e "$so/plain.so" ]; then
   done
   # A second DT_INIT past the terminator is not read: it passes.
   if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tagpad.so" dynpad 12 "0x$(symhex plain twice)" 2>"$so/corrupt-err" \
-    && premise "tagpad.so: its bytes differ from plain.so's" differs "$so/plain.so" "$so/tagpad.so"; then
+    && premise "tagpad.so: its bytes differ from plain.so's" differs "$so/plain.so" "$so/tagpad.so" \
+    && premise "tagpad.so: a DT_INIT at twice past the terminator" \
+      python3 -I "$src/corrupt.py" "$so/tagpad.so" "$so/tagpad.chk" dynpadis 12 "0x$(symhex plain twice)"; then
     acceptso "a DT_INIT past the DT_NULL terminator (not read)" tagpad lib
   else fail "shared object: fixture tagpad: $(head -3 "$so/corrupt-err")"; fi
   # DT_RELACOUNT raised by one, over the first DT_RELA record that is not
@@ -1466,7 +1468,7 @@ if [ -e "$so/plain.so" ]; then
   # addend ADDEND.
   relative_entry() {
     relocs "$1" || return 1
-    awk -v o="$2" -v a="$3" '{ x = $1; sub(/^0+/, "", x); if (x == "") x = "0" } ("x" x) == ("x" o) { n++; t = $3; v = $NF; sub(/^0+/, "", v); if (v == "") v = "0" }
+    awk -v o="$2" -v a="$3" '$1 ~ /^[0-9a-f]+$/ && NF >= 3 { x = $1; sub(/^0+/, "", x); if (x == "") x = "0" } $1 ~ /^[0-9a-f]+$/ && NF >= 3 && ("x" x) == ("x" o) { n++; t = $3; v = $NF; sub(/^0+/, "", v); if (v == "") v = "0" }
       END { exit !(n == 1 && t == "R_X86_64_RELATIVE" && ("x" v) == ("x" a)) }' "$so/$1.rel"
   }
   for arr in init fini; do
@@ -1535,7 +1537,7 @@ int main(int argc, char **argv) {
 }
 HOST
 runso() {
-  (unset LD_PROFILE LD_AUDIT LD_PRELOAD LD_BIND_NOW LD_DEBUG LD_DEBUG_OUTPUT LD_TRACE_LOADED_OBJECTS LD_SHOW_AUXV
+  (unset LD_PROFILE LD_AUDIT LD_PRELOAD LD_BIND_NOW LD_DEBUG LD_DEBUG_OUTPUT LD_TRACE_LOADED_OBJECTS LD_TRACE_PRELINKING LD_SHOW_AUXV
    LD_LIBRARY_PATH="$so" exec "$so/host" "$so/$1.so" "${@:2}")
 }
 # `dynsyms_has SO RE`: SO's .dynsym has a row matching RE.

@@ -43,6 +43,8 @@ usage: corrupt.py IN OUT KIND ARG...
                     keeping a DT_NULL after it
   dynpad TAG V      turn the second-to-last entry of the dynamic section, a DT_NULL
                     after the first and before another, into (TAG, V): past the terminator
+  dynpadis TAG V    fail unless the second-to-last entry of the dynamic section is (TAG, V),
+                    after a DT_NULL and before a last DT_NULL (DST is an unchanged copy)
   dynend TAG SECTION  set the value of every dynamic-section entry with tag TAG to the
                     end address of SECTION (sh_addr + sh_size), before the first DT_NULL
   interpvaddr D     add D to p_vaddr of PT_INTERP
@@ -328,6 +330,13 @@ def main():
         if len(tags) < 3 or tags.index(0) >= len(tags) - 2 or tags[-1] != 0 or tags[-2] != 0:
             raise SystemExit("no two DT_NULL entries after the terminator")
         struct.pack_into("<QQ", b, h["off"] + 16 * (len(tags) - 2), int(args[0], 0), int(args[1], 0))
+    elif kind == "dynpadis":
+        h = next(h for h in sections(b) if h["type"] == 6)
+        ents = [struct.unpack_from("<QQ", b, h["off"] + 16 * i) for i in range(h["size"] // 16)]
+        tags = [t for t, _ in ents]
+        if not (len(ents) >= 3 and 0 in tags and tags.index(0) < len(ents) - 2 and tags[-1] == 0
+                and ents[-2] == (int(args[0], 0), int(args[1], 0))):
+            raise SystemExit(f"the entry before the last DT_NULL is not ({args[0]}, {args[1]}) past the terminator")
     elif kind == "dynend":
         e = section(b, args[1])
         h = next(h for h in sections(b) if h["type"] == 6)
