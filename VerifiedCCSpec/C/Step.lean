@@ -1758,7 +1758,7 @@ inductive Step : State → Option Event → State → Prop
   is in progress. -/
   | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
-  /-- For when a call whose operands are evaluated is undefined, see
+  /-- For when a call is undefined, see
   `CallStep`, `CallUBGuard`, `FltCallOut` and `VaCallOut` (C11 6.5.2.2p1,
   p6, p9, 6.3.2.3p8; the library's clause for a contract's precondition;
   docs/C-SEMANTICS.md, *Restrictions*, 1), and for a read-modify-write in
@@ -2158,7 +2158,7 @@ inductive Step : State → Option Event → State → Prop
       AsmOutsApart L.target m (asmItems info outs ins rs) →
       (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
-  /-- The same for an `asm` statement without operands (`asmS0`). -/
+  /-- The resource fallback of `asmS0`. -/
   | asmS0PlaceUB {info outs ins k a stk m} : outs.size + ins.size = 0 →
       (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
@@ -2306,7 +2306,7 @@ inductive Step : State → Option Event → State → Prop
   non-volatile lvalue that touches an object defined `volatile`
   (`"+r"(*(int *)&v)` for `volatile int v`). The semantics reads it
   before the block (`AsmArgs.outRW`), so the program accesses the object
-  through a non-volatile lvalue (C17 6.7.3p6). For a write-only one, see
+  through a non-volatile lvalue (C17 6.7.3p7). For a write-only one, see
   `asmRetVolUB`. -/
   | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →

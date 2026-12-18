@@ -159,7 +159,7 @@ namespace Mem
 /-- The environment's permitted operations, for the image's area `A`
 (`EnvSpec.imageArea`): see the constructors. An
 allocated object is not volatile: allocated storage has no declared
-type, so it is no object defined with a volatile type (C17 6.7.3p6,
+type, so it is no object defined with a volatile type (C17 6.7.3p7,
 6.5p6). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m

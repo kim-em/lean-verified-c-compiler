@@ -666,8 +666,8 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
   (`Mem.IntToFunPtr`). -/
   | intToFunPtr {src dst q f v p} : dst = .pointer q → q.ty = .function f →
       m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T P m .intToPointer src dst (.int v) m (.ptr p)
-  /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7). For the model's alignment check, see `fromVoidPtr`, `addsQuals`,
-  `ptrAlign` and `Mem.Aligned` (docs/C-SEMANTICS.md, *Alignment*). -/
+  /-- Pointer to pointer. For the model's alignment check, see `fromVoidPtr`, `addsQuals`,
+  `ptrAlign` and `Mem.Aligned` (docs/C-SEMANTICS.md, *Conversions* and *Alignment*). -/
   | ptrToPtr {src dst q p} : dst = .pointer q →
       (fromVoidPtr src = true ∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T P q)) →
       Conv T P m .pointerToPointer src dst (.ptr p) m (.ptr p)

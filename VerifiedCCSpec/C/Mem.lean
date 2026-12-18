@@ -25,8 +25,7 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
   floating formats; integer values are mathematical integers (`Int`),
   their type given by the expression; floating values are bit patterns
   (`Val.f32`, `Val.f64`).
-* **Accesses**: for alignment, see `Aligned` and `Placement`; stores
-  need a writable object.
+* **Accesses**: see `Aligned`, `Placement`, `Store` and `Initialise`.
 * **Relational comparison and subtraction** of pointers (`PtrCmp`,
   `PtrDiff`), which the spike did not have.
 * **The environment** may allocate and free objects of its own
@@ -346,34 +345,33 @@ def locOf (pl : BlockId → Nat) : Ptr → Nat
   | .addr a => a.toNat
   | .amb _ b₂ _ => pl b₂
 
-/-- The bound of the address space: `2 ^ 47` (see `Target.X64.Canonical`).
-For where a block may lie, see `Block.Fits`,
-`Consistent` and `ValidAddr` (issue #309, docs/design/RESOURCE-FAULT.md). -/
+/-- The bound of the address space: `2 ^ 47` (see `Target.X64.Canonical`,
+`Block.Fits`, `Consistent` and `ValidAddr`; issue #309,
+docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
 
-/-- **The address-space bound on a block** (for a placement of a memory, see
-`Mem.Consistent` and `Block.fits_of_le`; issue #309). -/
+/-- **The address-space bound on a block** (see `Mem.Consistent` and
+`Block.fits_of_le`; issue #309). -/
 def _root_.VerifiedCC.C.Block.Fits (blk : Block) : Prop :=
   0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
 
 instance (blk : Block) : Decidable blk.Fits := by unfold Block.Fits; infer_instance
 
-/-- A block placed at `x`, below the bound, fits the address space. -/
+/-- See `Block.Fits`. -/
 theorem _root_.VerifiedCC.C.Block.fits_of_le {blk : Block} {x : Nat} (h₀ : x % blk.align = 0) (h₁ : 0 < x)
     (h₂ : x + blk.size ≤ addrBound) (h₃ : ∀ a, blk.addr = some a → x = a) : blk.Fits := by
   have hal : 0 < blk.align := Nat.pos_of_ne_zero fun h => by rw [h, Nat.mod_zero] at h₀; omega
   have hle : blk.align ≤ x := Nat.le_of_dvd h₁ (Nat.dvd_of_mod_eq_zero h₀)
   exact ⟨hal, by omega, fun a ha => h₃ a ha ▸ h₂⟩
 
-/-- The placement conditions on one block (`Consistent`), from a
-position below the bound. -/
+/-- The placement conditions on one block (see `Consistent`). -/
 theorem _root_.VerifiedCC.C.Block.placed_of_le {blk : Block} {x : Nat} (h₀ : x % blk.align = 0) (h₁ : 0 < x)
     (h₂ : x + blk.size ≤ addrBound) (h₃ : ∀ a, blk.addr = some a → x = a) :
     x % blk.align = 0 ∧ 0 < x ∧ blk.Fits ∧ ∀ a, blk.addr = some a → x = a :=
   ⟨h₀, h₁, Block.fits_of_le h₀ h₁ h₂ h₃, h₃⟩
 
-/-- `pl` places all the blocks of `m` (see `Block.Fits`; for the placements
-the observations use, `Mem.Placement`). -/
+/-- `pl` places all the blocks of `m` (see `Block.Fits` and
+`Mem.Placement`). -/
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
@@ -579,8 +577,7 @@ inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat �
 
 /-! ### Alignment and resolution of accesses -/
 
-/-- **`p` is aligned to `al`** (see `Placement`). The placement is
-unspecified, so the program cannot rely on any one (C11 6.5.3.2p4;
+/-- **`p` is aligned to `al`** (see `Placement`; C11 6.5.3.2p4;
 docs/C-SEMANTICS.md, *Alignment*; `SemTestsPlacement.forced_aligned`). -/
 def Aligned (m : Mem) (p : Ptr) (al : Nat) : Prop :=
   ∀ pl, Placement m pl → locOf pl p % al = 0
