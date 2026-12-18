@@ -1978,13 +1978,16 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl
   | .ret (some e), fl =>
-    -- `return e` with a `void` `e` as a node (C17 6.8.6.4p1 makes it a
-    -- constraint violation). The pinned frontend never gives this node:
+    -- `return e` with a `void` `e` as a node (in a `void` function, C17
+    -- 6.8.6.4p1 makes it a constraint violation; in a non-`void` one the
+    -- frontend refuses the conversion, 6.3.2.2p1 and 6.8.6.4p3,
+    -- `conv.incompatible`). The pinned frontend never gives this node:
     -- in a `void` function, where GNU extensions are allowed (a GNU
     -- dialect, an `__extension__` region, a system header), it elaborates
     -- `return e;` with a `void` `e` (a GNU extension, lean-c-frontend#231)
     -- to the two statements `e; return;`, which this check does not see,
-    -- and elsewhere it refuses it (`stmt.return-value`). Its checker refuses
+    -- and elsewhere, in a `void` function, it refuses it
+    -- (`stmt.return-value`). Its checker refuses
     -- the raw node too (`StmtWT.retSome`). The refusal here is defensive.
     (match e.ty.ty with
       | .void => reject "slice.return-void" e.loc "a return statement with a void expression is outside the slice"

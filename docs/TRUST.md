@@ -120,19 +120,21 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
-  under `XDG_CACHE_HOME` or `HOME`'s `.cache`), for the external
-  preprocessor only: at lean-c-frontend `f8a2f9da` the built-in
-  preprocessor, the default, serves the bundled headers from memory and
-  never reads that directory (`Env.frontendPath?`), and the external one
-  searches it as a system directory, so the frontend requires it to hold
-  the bundled headers alone. It rewrites each header whose text differs
-  (`Headers.materialiseIn`), refuses the run if any other entry is there,
-  naming it (`strangers`; an extra `site-length.h` is an error, not an
-  include), and checks the directory again before and after each run of
-  the host compiler (`Headers.validate`, `ExternalCpp.run`). What is
-  trusted is that nothing changes it between those checks and the host
-  compiler's reads, at a compile and at the linked-image check's replay
-  alike;
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
+  frontend's probe fails, `cpp.probe`). At lean-c-frontend `f8a2f9da`,
+  in both preprocessor modes, the probe writes the directory: it
+  rewrites each bundled header whose text differs
+  (`Headers.materialiseIn`) and refuses the run if any other entry is
+  there, naming it (`strangers`; an extra `site-length.h` is an error,
+  not an include). The built-in preprocessor, the default, then answers a
+  lookup in the directory from its bundled headers in memory, never from
+  the disk (`Env.frontendPath?`, `onDisk`), so what it reads does not
+  depend on the directory. The external one searches the directory as a
+  system directory and checks it again before and after each run of the
+  host compiler (`Headers.validate`, `ExternalCpp.run`). What is trusted,
+  for the external preprocessor, is that nothing changes the directory
+  between those checks and the host compiler's reads, at a compile and at
+  the linked-image check's replay alike;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
