@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.Assemble
 # Step lemmas: statements, the common part
 
 The steps of the lowered code from a state matched to a C statement
-(`MSAt.stmt`), in the terms of `StR`:
+(`MSAt.stmt`), in the terms of `StRAt fl`:
 
 * the target's stuttering steps (`seq`, `skip` before a `seq`) keep the
   code it runs (`cfg`), so the same C state matches, with a smaller index

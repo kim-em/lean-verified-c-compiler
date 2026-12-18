@@ -42,6 +42,13 @@ theorem StmtIHAt.via {n : Nat} (IH : StmtIHAt fl EM ps us E n) (hS : SettingAt f
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
   Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs hst hinv) h)
 
+/-- `StmtIHAt.via` without the floats slice. -/
+theorem StmtIH.via {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us) {log i S K a' stk' m' s₀ s k a stk m l t'}
+    (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
+    (hms : MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
+  StmtIHAt.via IH hS hst hlt hms hinv h
+
 theorem skip_of_cfg_nil {S : St} {K B : Lc.Cont} (hn : ¬ Stutter S K) (h : cfg S K = ([], B)) : S = .skip ∧ K = B := by
   rcases atom_cfg hn with ⟨rfl, -, hc⟩ | ⟨-, -, hc⟩ <;> rw [hc] at h
   · cases h; exact ⟨rfl, rfl⟩
@@ -66,6 +73,11 @@ theorem InvAt.goodK {s k a stk m} (hinv : InvAt fl ps (.stmt s k a stk m)) :
     ∃ P B, Progress.GoodSAt fl P a B s ∧ (Progress.GoodKAt fl P a B k ∨ (k = .stop ∧ s = .null)) := by
   obtain ⟨-, -, P, B, -, hs, hk⟩ := hinv.sinv
   exact ⟨P, B, hs, hk⟩
+
+/-- `InvAt.goodK` without the floats slice. -/
+theorem Inv.goodK {s k a stk m} (hinv : Inv ps (.stmt s k a stk m)) :
+    ∃ P B, Progress.GoodS P a B s ∧ (Progress.GoodK P a B k ∨ (k = .stop ∧ s = .null)) :=
+  InvAt.goodK hinv
 
 theorem goodK_seq {P a B rest k} (h : Progress.GoodKAt fl P a B (.seq rest k)) : Progress.GoodKAt fl P a B k := h.2
 

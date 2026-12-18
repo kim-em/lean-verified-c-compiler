@@ -153,6 +153,14 @@ theorem StmtIHAt.via_any {EM : EMatch} {n : Nat} (IH : StmtIHAt fl EM ps us E n)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : ReachAt fl EM ps us E i (s₀, log) l t' :=
   Reach.prepend_step hst (IH hlt hms (InvAt.cstep hS.units hS.objs hst hinv) h)
 
+/-- `StmtIHAt.via_any` without the floats slice. -/
+theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us)
+    {log i i' S K a' stk' m' s₀ s k a stk m l t'}
+    (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
+    (hms : MS EM ps us i' (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
+  StmtIHAt.via_any IH hS hst hlt hms hinv h
+
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/
 theorem init_case (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallHAt fl (F.EM ps us) ps us E) (hZ : ZeroHAt fl ps us E)

@@ -39,9 +39,9 @@ def ExprCodeOKH (fl : Bool) : Prop :=
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt fl us).cur X e c k a m mL code B a' →
     CodeOK a'.fn code B
 
-/-- A call instruction's operands are ready in C, or C hands off to the
-statements, for the expression match at the flag `fl`
-(`ExprFactsAt.call`). -/
+/-- At a call instruction, C silently goes wrong, or its operands are
+ready (both `CallReadyAt fl`), or C hands off to the statements, for
+the expression match at the flag `fl` (`ExprFactsAt.call`). -/
 def ExprCallH (fl : Bool) : Prop :=
   ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →

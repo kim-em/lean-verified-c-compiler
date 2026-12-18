@@ -21,7 +21,11 @@ the floats slice (`fl = true`):
 - an initialiser's step at `true` (`initStore_init`) takes a floating
   subobject: a `double`'s type lowers at `true` only (`styOf?`), its
   subobject is one an initialiser matches (`initTy`), and it is not a
-  structure or union (`initTy_notComp`), as C's `initStore` asks;
+  structure or union (`initTy_notComp`), so the premise of C's
+  `initStore` about a composite subobject's volatility holds vacuously;
+- a ready call at `true` (`CallReadyAt true`) has its arguments related
+  at `true` (`AbiTyRAt true`, which relates a `double` at `true` only)
+  and its signature from `sigOf?` at `true`;
 - the zero initialisations hold at `true` with no hypothesis but the
   setting (`zeroH`).
 -/
@@ -29,7 +33,7 @@ the floats slice (`fl = true`):
 namespace VerifiedCC.Proof.Lower.StmtAtTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
-open VerifiedCC
+open VerifiedCC VerifiedCC.Sem
 
 /-! ### The statement simulation at `true` -/
 
@@ -84,5 +88,26 @@ example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' :=
   initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; decide) hal hl ho his hk hc hm hi hstk hd hlt hinv h
+
+/-! ### A ready call at `true` -/
+
+/-- **A ready call at `true` relates its arguments at `true` and takes its
+signature from `sigOf?` at `true`.** -/
+example {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log dst f sig args K a' m'
+      e c k a stk m}
+    (h : CallReadyAt true EM ps us E log dst f sig args K a' m' e c k a stk m)
+    (hb : ¬ SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log)) :
+    ∃ (tys : List CType) (fty : FunType),
+      Pw (AbiTyRAt true Target.x86_64_linux) tys (args.map (·.1)) ∧
+      sigOf? Target.x86_64_linux fty true = some sig := by
+  rcases h with h | ⟨-, -, -, cargs, fty, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpw, -, hsig, -⟩
+  · exact absurd h hb
+  · exact ⟨_, fty, hpw, hsig⟩
+
+/-- A `double` argument is related at `true` only. -/
+example : AbiTyRAt true Target.x86_64_linux dblQ.ty (.flt .f64) ∧
+    ¬ AbiTyRAt false Target.x86_64_linux dblQ.ty (.flt .f64) := by
+  refine ⟨⟨by decide, ?_, by decide⟩, fun h => absurd h.1 (by decide)⟩
+  intro q h; cases h
 
 end VerifiedCC.Proof.Lower.StmtAtTests
