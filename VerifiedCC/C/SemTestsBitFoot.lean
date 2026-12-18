@@ -324,8 +324,8 @@ theorem load_byte_bf_defined :
     Red X (.op (.conv .lvalue sByteE false false) ucharTy [.loc (.blk 0 0) incA]) (memB incS1)
       (.val (.int 58) (incA ++ [⟨false, 0, 0, 1, false, false, true, .plain⟩])) (memB incS1) :=
   .load (c := .int 1 false) (al := 1) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
-      rfl (.int (ints := [58]) (exposeFrags_ints _ _ (by decide)) (by decide)))
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+      rfl (.int (ints := [58]) (exposeFrags_ints _ _ (by decide)) (by decide))) (by simp))
     (by unfold WriteClash; decide)
 
 /-- **`u.c = 1 + u.a++` is defined** for the union `U2`: the store to the
@@ -383,8 +383,8 @@ theorem union_member_bf_steps :
     Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl rfl (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
     .load (c := .int 1 false) (al := 1) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
-        rfl (.int (ints := [0xfd]) (exposeFrags_ints _ _ (by decide)) (by decide)))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+        rfl (.int (ints := [0xfd]) (exposeFrags_ints _ _ (by decide)) (by decide))) (by simp))
       (by simp [WriteClash]),
     .arith rfl ?_ (by decide)⟩
   intro i j f g hij hf hg hc
@@ -411,8 +411,8 @@ theorem union_member_bf_steps_read_first :
   have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0) bfU 0 0 :=
     ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
   refine ⟨.load (c := .int 1 false) (al := 1) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
-        rfl (.int (ints := [0xf8]) (exposeFrags_ints _ _ (by decide)) (by decide)))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+        rfl (.int (ints := [0xf8]) (exposeFrags_ints _ _ (by decide)) (by decide))) (by simp))
       (by simp [WriteClash]),
     Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl rfl (by decide) noConflict_nil
       (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),

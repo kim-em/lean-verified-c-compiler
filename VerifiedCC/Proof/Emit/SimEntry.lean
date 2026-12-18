@@ -304,11 +304,10 @@ theorem placed_func_run {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {
   · exact .inr hz
   · refine .inl ?_
     rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz'
-    · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
-      refine ⟨i, hdc, hat, ?_, hP.noVol⟩
-      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
-      · exact hext g sig hg ha
-      · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
+    · obtain ⟨hat, hours, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
+      refine ⟨i, hdc, hat, hours, ?_⟩
+      rintro ⟨sv, ra, ctl', rfl, hra⟩
+      exact instr_ne_foreignRet hat hfor (henv sv ra ctl' rfl) hra
     · exact absurd hz' hz
 
 theorem allI_growStep (k : Nat) : AllI (growStep k) := AllI.two _ _
@@ -796,23 +795,24 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
 
 section EvRun
 
-variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap} {σ : Type} {S : LTS σ C.Event}
-  {M : Open.OState → σ → Prop} {s₀ : σ}
+variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap} {σ : Type}
+  {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
 
 /-- **A run to states that are `EvI` of the same source state is `EvI`**,
 with an invariant `Inv` of the open process's states kept by its steps. -/
-theorem evI_of_oreach {Inv : Open.OState → Prop} (hInv : ∀ t l t', Inv t → Open.Step I t l t' → Inv t')
-    {Q : MachineState → Prop} (hQ : ∀ t, Q t → Inv (.run t ctl h) → EvI (Open.lts I) S M s₀ (.run t ctl h)) :
+theorem evI_of_oreach (hq : ∀ {l}, Quiet l → LblBy EM l []) {Inv : Open.OState → Prop}
+    (hInv : ∀ t l t', Inv t → Open.Step I t l t' → Inv t')
+    {Q : MachineState → Prop} (hQ : ∀ t, Q t → Inv (.run t ctl h) → EvI EM (Open.lts I) S M s₀ (.run t ctl h)) :
     ∀ {n : Nat} {t : MachineState}, OReach I ctl h Q n t → Inv (.run t ctl h) →
-      EvI (Open.lts I) S M s₀ (.run t ctl h)
-  | _, _, .done hq, hi => hQ _ hq hi
+      EvI EM (Open.lts I) S M s₀ (.run t ctl h)
+  | _, _, .done hq', hi => hQ _ hq' hi
   | _, t, .step h₁ h₂ h₃, hi => by
     refine EvI.mk (fun hf => by simp [Open.lts] at hf) (fun _ => .inl ?_) fun l t' hs => ?_
-    · obtain ⟨t', ht'⟩ := h₃; exact ⟨none, t', ht'⟩
-    · obtain ⟨rfl, ht'⟩ := h₁ l t' hs
+    · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
+    · obtain ⟨hl, ht'⟩ := h₁ l t' hs
       rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨rfl, .inl trivial⟩
-      · exact .inr ⟨rfl, .inr (evI_of_oreach hInv hQ (h₂ s' hs) (hInv _ _ _ hi hs))⟩
+      · exact .inr ⟨hq hl, .inl trivial⟩
+      · exact .inr ⟨hq hl, .inr (evI_of_oreach hq hInv hQ (h₂ l s' hs) (hInv _ _ _ hi hs))⟩
 
 end EvRun
 
@@ -852,7 +852,7 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   have hsh : MemShape E.I s.data.dmem := hi.1
   have key : ∀ t, (BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
       MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) t.data.dmem m) →
-      OInv E.I (.run t ctl h) → EvI E.tgt E.src (Match E) (.run a code term stk m) (.run t ctl h) := by
+      OInv E.I (.run t ctl h) → EvI E.EM E.tgt E.src (Match E) (.run a code term stk m) (.run t ctl h) := by
     rintro t ⟨hbody, htdf, htMA⟩ hti
     rcases hB t ctl h a code term stk m l b k hb hcode hterm hk hhp (htdf.trans hdf) htMA hti hbody with h' | h'
     · exact absurd h' hsb
@@ -861,8 +861,8 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   · obtain ⟨hk0, hl, -⟩ := id hent
     subst hk0; subst hl
     obtain ⟨n, hr⟩ := entry_reach hP hI hPF hRa hMA hsh hb hent
-    exact evI_of_oreach (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
   · obtain ⟨n, hr⟩ := cont_reach hP hRa hMA hsh hcont
-    exact evI_of_oreach (fun t l t' => hSh t l t') key hr hi
+    exact evI_of_oreach (fun h => ECtx.quiet h) (fun t l t' => hSh t l t') key hr hi
 
 end VerifiedCC.Proof.Emit

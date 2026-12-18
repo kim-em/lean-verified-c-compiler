@@ -12,10 +12,13 @@
 #            with a letter or digit; also the details page's file name)
 #   title    shown on the page
 #   kind     "benchmark", "software" or "classic"
-#   bench    benchmark programs: the bench/run.py workloads this program
-#            is the build of; sources, include directories, defines and
-#            libraries are bench/run.py's (WORKLOADS), so the two agree.
-#            Every listed workload must have the same build.
+#   bench    the bench/run.py workloads this program is the build of;
+#            sources, include directories, defines and libraries are
+#            bench/run.py's (WORKLOADS), so the two agree, and srcs,
+#            root, record and the like are not given. Every listed workload
+#            must have the same build. A program with bench is always
+#            linked (link is not read). A classic with bench (fib, hanoi)
+#            keeps its run, args, stdin and unset_env
 #   record   other programs: the tests/MANIFEST record, or "repo" for this
 #            repository's own files
 #   root     the directory srcs and incs are relative to: under
@@ -347,28 +350,22 @@ srcs = ["hello.c"]
 link = true
 run = true
 
+# fib and hanoi are also bench/run.py workloads (docs/BENCHMARKS.md), so
+# their build (sources, defines) is the workload's, sized for runs of
+# about 0.5 s at gcc -O1 on the pinned machine; they are still run and
+# checked as classics.
 [[program]]
 name = "fib"
 title = "Recursive Fibonacci"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["fib.c"]
-# Large enough for its run to be timed (about 0.2 s at gcc -O1).
-defs = ["-DFIB_MAX=36"]
-link = true
+bench = ["fib"]
 run = true
 
 [[program]]
 name = "hanoi"
 title = "Towers of Hanoi"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["hanoi.c"]
-# Large enough for its run to be timed (about 0.2 s at gcc -O1).
-defs = ["-DDISCS=26"]
-link = true
+bench = ["hanoi"]
 run = true
 
 [[program]]
@@ -497,3 +494,304 @@ srcs = ["vfilter.c"]
 link = true
 run = true
 witness = "abi-domain"
+
+# --- Real programs and libraries (docs/TRACKER.md, Packages, *Real
+# programs*): small, permissively licensed third-party code, each a
+# tests/MANIFEST record, pinned and fetched by checksum. The rows with a
+# driver of ours (scripts/tracker/packages/) are linked and run; the rest
+# are compiled only, the backlog of real code that lean-cc does not take
+# yet, each shown with what blocks it. When an unblocker lands, re-survey
+# them and give each one that now compiles a driver.
+
+[[program]]
+name = "bcon-md5"
+title = "Brad Conte's crypto-algorithms: MD5"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["md5.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/md5-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-sha1"
+title = "Brad Conte's crypto-algorithms: SHA-1"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["sha1.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/sha1-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-sha256"
+title = "Brad Conte's crypto-algorithms: SHA-256"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["sha256.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/sha256-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-md2"
+title = "Brad Conte's crypto-algorithms: MD2"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["md2.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/md2-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-arcfour"
+title = "Brad Conte's crypto-algorithms: ARCFOUR (RC4)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["arcfour.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/arcfour-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-base64"
+title = "Brad Conte's crypto-algorithms: Base64"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["base64.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/base64-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "bcon-rot13"
+title = "Brad Conte's crypto-algorithms: ROT-13"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["rot-13.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/rot-13-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "wjcrypt-aes"
+title = "WjCryptLib: AES"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Aes.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/crypto/wjaes-driver.c"]
+link = true
+run = true
+
+[[program]]
+name = "zlib-adler32"
+title = "zlib 1.3.1: Adler-32"
+kind = "software"
+record = "zlib"
+root = "zlib/unpacked/zlib-1.3.1"
+srcs = ["adler32.c"]
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/zlib-adler32/driver.c"]
+defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
+link = true
+run = true
+
+# The backlog: compiled only.
+
+[[program]]
+name = "bcon-aes"
+title = "Brad Conte's crypto-algorithms: AES (library)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["aes.c"]
+incs = ["."]
+
+[[program]]
+name = "bcon-blowfish"
+title = "Brad Conte's crypto-algorithms: Blowfish (library)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["blowfish.c"]
+incs = ["."]
+
+[[program]]
+name = "bcon-des"
+title = "Brad Conte's crypto-algorithms: DES (library)"
+kind = "software"
+record = "b-con-crypto"
+root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
+srcs = ["des.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-aes-modes"
+title = "WjCryptLib: AES-CBC, AES-CTR, AES-OFB (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-md5"
+title = "WjCryptLib: MD5 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Md5.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-rc4"
+title = "WjCryptLib: RC4 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Rc4.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-sha1"
+title = "WjCryptLib: SHA-1 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Sha1.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-sha256"
+title = "WjCryptLib: SHA-256 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Sha256.c"]
+incs = ["."]
+
+[[program]]
+name = "wjcrypt-sha512"
+title = "WjCryptLib: SHA-512 (library)"
+kind = "software"
+record = "wjcryptlib"
+root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
+srcs = ["WjCryptLib_Sha512.c"]
+incs = ["."]
+
+[[program]]
+name = "siphash"
+title = "SipHash reference (library)"
+kind = "software"
+record = "siphash"
+root = "siphash/unpacked/SipHash-32d067603b93b47828700880649198e0bfbbcffa"
+srcs = ["siphash.c"]
+incs = ["."]
+
+[[program]]
+name = "halfsiphash"
+title = "HalfSipHash reference (library)"
+kind = "software"
+record = "siphash"
+root = "siphash/unpacked/SipHash-32d067603b93b47828700880649198e0bfbbcffa"
+srcs = ["halfsiphash.c"]
+incs = ["."]
+
+[[program]]
+name = "blake2b"
+title = "BLAKE2b reference (library)"
+kind = "software"
+record = "blake2"
+root = "blake2/unpacked/BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/ref"
+srcs = ["blake2b-ref.c"]
+incs = ["."]
+
+[[program]]
+name = "blake2s"
+title = "BLAKE2s reference (library)"
+kind = "software"
+record = "blake2"
+root = "blake2/unpacked/BLAKE2-ed1974ea83433eba7b2d95c5dcd9ac33cb847913/ref"
+srcs = ["blake2s-ref.c"]
+incs = ["."]
+
+[[program]]
+name = "monocypher"
+title = "Monocypher 4.0.3 (library)"
+kind = "software"
+record = "monocypher"
+root = "monocypher/unpacked/Monocypher-4.0.3/src"
+srcs = ["monocypher.c"]
+incs = ["."]
+
+[[program]]
+name = "tiny-aes"
+title = "tiny-AES-c (library)"
+kind = "software"
+record = "tiny-aes"
+root = "tiny-aes/unpacked/tiny-AES-c-23856752fbd139da0b8ca6e471a13d5bcc99a08d"
+srcs = ["aes.c"]
+incs = ["."]
+
+[[program]]
+name = "tiny-regex"
+title = "tiny-regex-c (library)"
+kind = "software"
+record = "tiny-regex"
+root = "tiny-regex/unpacked/tiny-regex-c-f2632c6d9ed25272987471cdb8b70395c2460bdb"
+srcs = ["re.c"]
+incs = ["."]
+
+[[program]]
+name = "heatshrink"
+title = "heatshrink 0.4.1 (library)"
+kind = "software"
+record = "heatshrink"
+root = "heatshrink/unpacked/heatshrink-0.4.1"
+srcs = ["heatshrink_encoder.c", "heatshrink_decoder.c"]
+incs = ["."]
+
+[[program]]
+name = "jsmn"
+title = "jsmn (library)"
+kind = "software"
+record = "jsmn"
+root = "jsmn/unpacked/jsmn-25647e692c7906b96ffd2b05ca54c097948e879c"
+srcs = []
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/jsmn/unit.c"]
+
+[[program]]
+name = "branchless-utf8"
+title = "branchless-utf8 (library)"
+kind = "software"
+record = "branchless-utf8"
+root = "branchless-utf8/unpacked/branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1"
+srcs = []
+incs = ["."]
+repo_srcs = ["scripts/tracker/packages/branchless-utf8/unit.c"]
+
+[[program]]
+name = "amosnier-sha256"
+title = "sha-2 (amosnier): SHA-256 (library)"
+kind = "software"
+record = "sha-2"
+root = "sha-2/unpacked/sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c"
+srcs = ["sha-256.c"]
+incs = ["."]

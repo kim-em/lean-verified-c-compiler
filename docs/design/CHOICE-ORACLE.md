@@ -149,14 +149,14 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | for an automatic structure or union with an initialiser list: any value for the padding and other-member bytes of an explicitly initialised object or subobject; zero padding for an omitted subobject; any value for unnamed bit-fields; for an omitted union, the bytes only another member covers keep any value | **fixed**: zero prefill for a declared object; for a compound literal, indeterminate bytes no step covers zeroed and earlier determinate bytes kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | zero where p10 applies; any value for an explicitly initialised object's or subobject's padding, for an initialised union's other-member bytes, and for unnamed bit-fields | all of them: σ_gcc permits every byte C17 permits, so the frontend's flattened bytes are admitted wherever C17 leaves them free, and must be zero where C17 requires zero (the `Linked.WF` check, section 6); the pinned frontend writes zero throughout |
 | `atomic.weakCas` | 7.17.7.4p3, p4, p5 | the outcome relation of 7.17.7.4p3–p5, apart from strict ISO argument validity (7.1.4p1, 7.17.7.4p2), which is S_std's, while lvcc keeps its branch-specific write-back check (section 11): with equal representations a weak operation succeeds or fails and a strong one succeeds; with unequal ones, both fail | all of them |
-| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once the object it points to or just past has died, yields any byte, and repeated reads with no write between may differ; a detached copy (bytes copied into storage that is not a pointer object, such as an `unsigned char` array) made while the pointee lived keeps the address byte, while a copy into another pointer object becomes indeterminate with it | **partly fixed**, once the pre-PR-3 fix lands: a never-written byte chosen at the first read and kept; a dead pointer object's byte fixed to that byte of its address under the run's placement (rulings 17′, 27) |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once the object it points to or just past has died, yields any byte, and repeated reads with no write between may differ; a detached copy (bytes copied into storage outside any pointer object or pointer subobject, such as an `unsigned char` array) made while the pointee lived keeps the address byte when the pointee dies (padding bytes among it still follow the padding rules at later stores), while a pointer object a copy writes into becomes indeterminate when the pointer its resulting bytes represent is to or just past the dead object; a copy of the pointer object's own byte made after the pointee died is indeterminate (DR 451), and repeated reads of that copy with no write between may differ; a later copy of a detached copy keeps its byte | **partly fixed**: for a C scalar character read (`Mem.LoadV`) of a byte stored as `.undef` in a block whose `regLike` is false, the byte chosen at the first read and kept (`Mem.LoadChar.pick`; a foreign `.read` of the byte, an external function's or an `asm` block's, reports a value of its own and leaves the byte `.undef`, so a later C read picks independently; the indeterminate-read fix's C1, section 10); once its C2 lands, the byte of a live pointer object whose pointee died, and a copy of it made after the death, fixed to that byte of its address under the run's placement (rulings 17′, 27; for the copy, more defined than DR 451, an anchor C2's PR owns); until then a byte read while it still holds the fragment of a pointer that, normalised, is into a dead block (the pointer object's own byte or a copy of it) decodes `undef` (an integer byte stored over it keeps its value), docs/C-SEMANTICS.md's `c17-144` (the pointer object's own byte, and a copy of it made after the pointee died) and `c17-143` (a detached copy made while the pointee lived), #514 |
 | `strings` | 6.4.5p7, 6.5.2.5p7 | string literals and const-qualified compound literals with equal elements distinct, or sharing storage where their overlapping elements agree (one object for equal ones, an overlap at any position otherwise, a suffix being one example), each keeping its own bounds (6.4.5p6) and its own storage duration (6.5.2.5p5: `(const char []){"abc"} == "abc"` may be true inside a function), the sharing valid while both live | **fixed**: distinct (lvcc's choice; GCC may merge) |
 | `inline` | 6.7.4p7 | per evaluation of a call of a function with an inline definition in the unit, direct or through a pointer: either definition | **fixed** per run: σ_gcc admits each of today's link resolutions, and each resolution fixes one body per direct call position for the whole run (`c17-74`); a call through a pointer takes the external definition (ruling 25) |
 | `vlaSizeof` | 6.7.6.2p5 | a size expression in a `sizeof` operand whose value cannot affect the result: evaluated or not | **fixed**: the frontend's choice (`c17-119`) |
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
 | `placement` | 6.2.4p2, 6.5.9p6 | any assignment of addresses to the block origins no premise pins; whether an assignment is consistent with a run's actual blocks (their sizes and lifetimes, `Mem.Consistent`) is checked by the guards against the witness memory, not by `Sound` | all of them; revealed blocks at their load addresses (`ImageMem`) |
 | `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, which 7.12.7.2p2 and 6.5.3.3p3 do not give for a NaN (5.2.4.2.2p3 tells NaNs from floating-point numbers; the exact operations are the dialect's, FLOATS.md) (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the runtime propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is outside the `nan` field (ruling 24): the dialect's existing relation supplies its runtime outcomes (both signs for `0.0 / 0.0`), and S_std makes the operation undefined (6.5p5; 6.5.5p5 for a zero divisor). A static initialiser's NaN is **fixed** to the frontend's folded bytes (the intake refuses initialisers marked `freeFloat`, `checkGlobal`); widening it needs the frontend to keep the operation, so that a quiet-NaN propagation (5.2.4.2.2p3) can be told from a folded exceptional operation (6.5p5, 6.5.5p5) |
-| `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them) |
+| `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them); character reads that pick them can rebuild a list's bytes, so that particular later operations (`va_copy` once `gp_offset`'s bytes are picked, `va_arg` once the fields it needs are) accept the bytes as a list again: usability recovered for those operations, while the ended state, `Mem.vaLive`, stays false, a refinement (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 Core C does not define such operations (5.2.4.2.2p3 says only that a
@@ -358,7 +358,7 @@ not σ.**
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`), on the modelled two's-complement target, where the quotient is not representable | undefined, by decision 70(b) (N1256 6.5.5p6 states its identity only when the quotient is representable) | undefined, 6.5.5p6 | undefined in both: no change |
-| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions (a use undefined whatever the value, such as `1 / (0 * x)`, is undefined in C99 too): more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
+| uninitialised automatic object that could have been declared `register` (6.3.2.1p2: never addressed, not declared with an initializer, no assignment before the use; 6.7.5p2: no alignment specifier) | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | for the objects `C.regLikeIn` takes as `register`-like (its scan over-approximates, within the syntax the frontend keeps, the objects C17 excludes from the `register`-like case, so the set it takes is within C17's: an assignment anywhere, even after the read, excludes the object; the frontend-erased uses of `c17-140`, docs/C-SEMANTICS.md, are the exception, and C1 takes the case per block, so a character member of such an aggregate is in it too, `c17-146`), a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions (a use undefined whatever the value, such as `1 / (0 * x)`, is undefined in C99 too): more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value reads `std` |
 | `realloc(p, 0)`, as an obligation on a supplied library contract (`EnvSpec.contract` is caller-supplied and defaults to `Contract.any`) | valid nonnull `p`: implementation-defined, a null pointer or a pointer that may not be used to access an object (N1256 7.20.3p1); null `p`: `malloc(0)`; invalid `p`: undefined whatever the size (7.20.3.4p3) | the same (7.22.3p1, 7.22.3.5p3); C17 alone adds that whether the old object is deallocated when no new one is allocated is implementation-defined, which N1570 lacks; the shared `.c17` contract follows C17's text for `-std=c11` too, C17 being C11 with its defects corrected | no edition-gated rule; undefined for valid nonnull `p` only in C23, which comes with C23 |
 
@@ -861,11 +861,17 @@ it should meet:
   C17 does not specify the builtin), and the spurious distinct-member
   conflict UB, which exceeds C17;
 * indeterminate `unsigned char` arithmetic being undefined, which
-  exceeds C17 too.
+  exceeds C17 too (the indeterminate-read fix's C1 removes it for a
+  character read of a byte stored as `.undef` in a block whose `regLike`
+  is false; it stays for a `register`-like block's byte that is still
+  `.undef`, through any member's lvalue, `c17-146`, and for a byte holding a dead pointer's
+  fragment, C2).
 
 The C99-only departure (`c17-127`: in C99 units, the uses that need a
-determinate value of a never-address-taken uninitialised `unsigned
-char` object, which C99 leaves defined) is not among them: the indeterminate-read fix keeps it,
+determinate value of an uninitialised `unsigned char` object in the
+`register`-like case, `C.regLikeIn`: never addressed, assigned or
+declared with an initialiser, and declared with no alignment, `_Alignas`
+or GNU `aligned`; uses which C99 leaves defined) is not among them: the indeterminate-read fix keeps it,
 and the widening decides it, by an lvcc-side C99 rule or an explicit
 exclusion. An exclusion is carried through the premises of the internal
 bridge `S_lvcc ⊑ S_std` and of the widened statements as well as the
@@ -878,8 +884,16 @@ a defined C99 behaviour.
 * the bytes that 6.2.6.1p6 and p7 make unspecified (padding, and a
   union's other-member bytes after a member store) yield byte-wise
   unspecified values for a read of any type, chosen once and then kept;
-* a character read of a never-written object yields an unspecified
-  value (`indet.charRead`), except in the 6.3.2.1p2 case, whose copy
+* a character read of an indeterminate byte (`.undef`: never written,
+  or since made so by a copy, `va_end`, an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or a
+  declaration reached again, `Step.initIndet`) yields an
+  unspecified value (`indet.charRead`), except in the 6.3.2.1p2 case
+  as C1 takes it (`C.regLikeIn`, a static over-approximation of the
+  objects C17 excludes, except the frontend-erased uses of `c17-140`,
+  which it takes as `register`-like, and the per-block reading of
+  `c17-146`, which takes a character member of such an aggregate as in
+  the case too; the strict rule, `S_std`'s, is
+  C17's own condition), whose copy
   and discarded value stay defined when no read or write in the
   operation needs a determinate value (a volatile source or destination
   does) and a use that needs a determinate value goes `wrong`; σ_gcc chooses it at the first
@@ -892,12 +906,49 @@ a defined C99 behaviour.
   unstable rule behind its σ guard, which σ_gcc does not pass; no definedness test reads σ's
   permission for the value, though ordinary checks read the values
   permitted choices produce;
-* a character read of a pointer-fragment byte, live or dead, yields that
+* a decode through `Mem.intBytes` of a pointer-fragment byte, live or
+  dead, yields that
   byte of the pointer's address under the run's placement, stable across
-  the lifetime boundary; for a live pointee that is today's result, and a
+  the lifetime boundary, for every such decode: a character read, a
+  `_Bool` read (whose 0-or-1 check `Decode.bool` then applies to the
+  resolved byte; `SemTestsLostFrag.bool_dead`), a wider integer load
+  (`wide_dead`) and a floating one (`Decode.flt`, `Decode.cplx`;
+  `float_dead`; the compiler's default intake refuses floating objects and loads
+  today, `slice.type`) (part C2 of the fix; part C1, #532, is the
+  stored indeterminate bytes above; C2 removes docs/C-SEMANTICS.md's
+  `c17-143`, #514, a detached copy's byte lost when its pointee dies, and
+`c17-144`, a pointer object's own byte read once its pointee is dead
+and a `__builtin_memcpy` copy of it made then; C2 must
+  give the same byte on the environment-boundary paths as well as the
+  character and wider integer loads, with one byte-agreement rule for the normal, the
+  violation and the resource-failure paths alike: `Mem.ReadOK`'s
+  `intByte = none` branch, VerifiedCCSpec/C/Mem.lean around line 895,
+  `Mem.AsmOps.read` and `Mem.AsmBadOps.read`, VerifiedCCSpec/C/Asm.lean
+  around lines 146 and 169 (the latter before `Step.asmBad` classifies
+  a response), `EnvPlaceFail.readClosure`, VerifiedCCSpec/C/Env.lean
+  around line 241, and `Mem.SnapOK` at a return, Mem.lean around line 910,
+  used by `Step.retOut`, VerifiedCCSpec/C/Step.lean around line 1921;
+  `SemTestsLostFrag.bnd_read_any` pins today's `ReadOK`); for a live pointee that is today's result on the
+  character load and on the boundary reads that expose the pointee
+  (`Mem.SnapOK` exposes nothing, so a snapshot may carry a byte no
+  placement gives, #554), and a
   dead block's address legitimises nothing about the dead block (ruling
   17′); the widening also admits unstable bytes for the original pointer
-  object after the object it points to or just past dies (ruling 27);
+  object after the object it points to or just past dies (ruling 27),
+  and for a copy of such a byte made after that death (DR 451, as the
+  `indet.charRead` row reads it);
+  C2 also resolves a dead fragment's byte before PR 4's partial
+  bit-field write fills its untouched bits (unreachable today: the
+  intake refuses bit-field accesses);
+  C2 makes a post-death copy's byte stable, which is more defined than
+  DR 451; C2's PR adds a more-defined anchor for it, or, if #532 has
+  merged, extends `c17-145` and its row (a byte fixed by the placement,
+  boundary reads included, not chosen at the first C read) before citing
+  it; C2 also covers the direct `Mem.intBytes` consumers outside
+  `Mem.Decode`'s integer cases (`Mem.BFRead`, and the non-whole pointer
+  decodes `Decode.ptrInts` and `ptrIndet`; `wholePtr` takes no byte
+  values), and a partly indeterminate result (`mixed`, through
+  `Mem.intAByte`) keeps the resolved byte;
 * in `S_std`, indeterminacy propagates through assignment and arithmetic
   (DR 451: `a[0] = a[0]`, `a[0] += 0`);
 * non-character reads of never-written objects are out of scope
@@ -977,6 +1028,26 @@ and each PR chooses its fixtures, reviewed there.
 5. **The over-approximation fixes** (section 9), one PR each, except
    #29, which is item 6; the
    indeterminate-read fix comes before PR 3.
+
+   > Note (2026-12-18, the split of the indeterminate-read fix, #267):
+   > it lands in three PRs. **C1**, the character read of an indeterminate (`.undef`) byte
+   > (`Mem.LoadChar`: picked once and kept outside the 6.3.2.1p2 case,
+   > `Block.regLike`; `RedUB.picked`, judged at the redex's own
+   > character read). C1 takes the 6.3.2.1p2 case per block, so a
+   > character member of a `register`-like structure or union whose byte is
+   > still `.undef` (not zeroed by `Step.initAgg`) reads as `.undef`, and,
+   > if volatile, its read goes `wrong` for its event (`c17-146`, less defined than C17, kept out by
+   > `slice.init`); a distinction between a whole-object and a member
+   > read in `Mem.LoadChar` (the lvalue's designated object) would lift
+   > it. **C2**, a dead pointer object's bytes read as
+   > characters, the matching byte of its address under the run's
+   > placement; it starts after #494 merges, which changes `Mem.norm`.
+   > **C3**, the 6.2.6.1p6, p7 bytes (padding, a union's other-member
+   > bytes) read at any type; it starts after the 6.2.6.1p7 union
+   > learning PR (B), whose member identity it needs for writes through
+   > converted pointers. PR 3's choice record (D) depends on C1 and C2, and its
+   > `indet.charRead` and padding fields are laid out so that C3's picks
+   > extend them without a change of format.
 6. **The planned milestone** (section 9): placement pinning (#29, a
    statement change), then the widening.
 

@@ -607,7 +607,7 @@ the target of its simulation).
   failure an internal error (see `emit` and decision D5;
   `checkCodeModel .nonPic` is not run: see *Open points*). The frame and call sequences move to the asm
   library's proved frames and calls when they are on its `main`
-  (kim-em/lean-x86-64-asm#5); until then they are this lane's, behind
+  (kim-em/lean-verified-asm#5); until then they are this lane's, behind
   `Backend/X64/Frame.lean`, so the switch is local.
 * **Relation** (generalising `Spike/CodegenProof/Sim.lean`): at each
   `Mx` instruction boundary `rsp` is the flat stack pointer, each
@@ -1087,7 +1087,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
 6. **Waiting on other repositories:** `WellTyped` (lean-c-frontend 5, 6)
    for the final form of Theorem 1 (lane A's `Typed` bridges the gap;
    done: `Main.compile_total_wt`);
-   the asm library's frames and calls (lean-x86-64-asm 5) for lane E's
+   the asm library's frames and calls (lean-verified-asm 5) for lane E's
    switch to its building blocks; neither blocks starting.
 
 ## 8. Open points
@@ -1108,11 +1108,15 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   an intercepted external (`I.ext`; `Open.ForeignRet`, lane G3, found by
   lane E; see it, and TARGET-SEMANTICS.md, *Known gaps*, for the
   reason). Lane E's `RetNotExt` is
-  `ForeignRet`'s second half.
+  `ForeignRet`'s second half. (Since decision 50's PR C2c, `ForeignRet`
+  excludes the foreign function symbols and the addresses of the labels
+  our placed pieces mention (`ourRefs`) instead, and `RetNotExt`, `Image.ext`, `Open.extOf` and
+  `Open.extOf_lookup` are gone: docs/design/ABI-MATCH.md, section 3.)
 * The target's interface ties `Image.ext` to the units' declarations
   (lane G3): `Open.extOf` takes some of the units' declarations (see
   its definition), and `Open.extOf_lookup` gives, under its premises
-  (see it), the `Image.ext` entry of such a declaration. That a compiled call's
+  (see it), the `Image.ext` entry of such a declaration (until decision
+  50's PR C2c, which left only the names, `Iface.extNames`). That a compiled call's
   argument widths are its callee's declared parameter widths is the
   lowering's and selection's (lanes A, D, E: the chain from the C call
   through `Mx.callExt`'s `abiArgs`).
@@ -1140,7 +1144,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   meets its contracts) as a restriction of the target's responses, or a
   closed source that keeps `envBad`; lane G states it once that is
   decided.
-* `checkCodeModel .nonPic` (lean-x86-64-asm) treats an undefined
+* `checkCodeModel .nonPic` (lean-verified-asm) treats an undefined
   symbol of default visibility as preemptible, reachable only through the
   GOT; our link model (LINKING.md) has no GOT and resolves every
   reference directly, so emission's calls and `rip`-relative references to

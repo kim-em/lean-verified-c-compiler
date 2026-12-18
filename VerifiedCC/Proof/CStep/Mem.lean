@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.MemRep
 import VerifiedCCSpec.C.MInv
 
 /-!
@@ -43,17 +44,18 @@ theorem update_ne (m : Mem) {b b' : BlockId} (blk : Block) (h : b' ≠ b) : (m.u
   simp [h]
 
 /-- The block `alloc` creates. -/
-def newBlock (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) : Block :=
+def newBlock (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner)
+    (regLike : Bool := false) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-    died := none, kind, owner, volatile }
+    died := none, kind, owner, volatile, regLike }
 
-theorem alloc_blocks (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) (b : BlockId) :
-    (m.alloc n al v k o).1.blocks b = if b = m.next then some (newBlock m n al v k o) else m.blocks b := rfl
+theorem alloc_blocks (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} (b : BlockId) :
+    (m.alloc n al v k o rl).1.blocks b = if b = m.next then some (newBlock m n al v k o rl) else m.blocks b := rfl
 
-@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) : (m.alloc n al v k o).2 = m.next := rfl
+@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} : (m.alloc n al v k o rl).2 = m.next := rfl
 
-@[simp] theorem alloc_next (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) :
-    (m.alloc n al v k o).1.next = m.next + 1 := rfl
+@[simp] theorem alloc_next (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
+    (m.alloc n al v k o rl).1.next = m.next + 1 := rfl
 
 theorem free_blocks (m : Mem) (b : BlockId) (blk : Block) (b' : BlockId) :
     (m.free b blk).blocks b' = if b' = b then some { blk with alive := false, died := some m.clock } else m.blocks b' :=
@@ -174,10 +176,10 @@ block's position `pl m.next`. That holds when the comparisons refer only
 to allocated blocks. -/
 theorem alloc_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
     (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
-    {o : Owner} (hal : 0 < align) (hfit : align + size ≤ addrBound)
+    {o : Owner} {rl : Bool} (hal : 0 < align) (hfit : align + size ≤ addrBound)
     (hcon : ∀ c ∈ m.constraints, ∀ x, locOf (fun b => if b = m.next then x else pl b) c.p = locOf pl c.p ∧
       locOf (fun b => if b = m.next then x else pl b) c.q = locOf pl c.q) :
-    ∃ pl', Consistent (m.alloc size align vr k o).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
+    ∃ pl', Consistent (m.alloc size align vr k o rl).1 pl' ∧ pl' m.next = align * (placedEnd m pl m.next + 1) ∧
       ∀ b, b ≠ m.next → pl' b = pl b := by
   let X := align * (placedEnd m pl m.next + 1)
   have hX : placedEnd m pl m.next < X :=
@@ -288,6 +290,11 @@ theorem commit_pres (m : Mem) (p : Ptr) (s : Bool) : Pres m (m.commit p s) := by
   unfold Mem.commit; split
   · split <;> rfl
   · rfl
+
+theorem zeroPick_pres {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : Pres m m' := by
+  rcases h.memEq with rfl | ⟨q, c, rfl⟩
+  · exact Pres.refl _
+  · exact commit_pres _ _ _
 
 theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) := by
   unfold Mem.commitAdd
@@ -586,8 +593,8 @@ theorem sameObj_pres {m m' : Mem} {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} (h
 
 /-- Allocating a block keeps the invariant if the result has a consistent
 placement. -/
-theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner}
-    (hc : ∃ pl, Consistent (m.alloc n al v k o).1 pl) : Pres m (m.alloc n al v k o).1 := by
+theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner} {rl : Bool}
+    (hc : ∃ pl, Consistent (m.alloc n al v k o rl).1 pl) : Pres m (m.alloc n al v k o rl).1 := by
   intro hw
   refine ⟨⟨fun b hb => ?_, fun b blk hb hal => ?_, hc⟩, fun b blk hb => ⟨blk, ?_, rfl, rfl, fun h _ => h⟩⟩
   · have hb' : m.next + 1 ≤ b := hb
@@ -599,8 +606,8 @@ theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind
     · exact hw.died b blk hb hal
   · rw [alloc_blocks]; simp only [(Nat.ne_of_lt (hw.lt_next hb)), ↓reduceIte]; exact hb
 
-theorem alloc_new (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) :
-    (m.alloc n al v k o).1.blocks m.next = some (newBlock m n al v k o) := by
+theorem alloc_new (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) {rl : Bool} :
+    (m.alloc n al v k o rl).1.blocks m.next = some (newBlock m n al v k o rl) := by
   simp only [alloc_blocks, ↓reduceIte]
 
 /-- Freeing a live block keeps the invariant, and every other block. -/

@@ -1100,7 +1100,9 @@ both programs are in the slice), and its own test runner (`make check`,
 `ctest`, `meson test`). Each is built with gcc (the control) and with
 lean-cc. With lean-cc it must configure with the configuration header
 gcc's gets, build with every object lean-cc's (listed), pass its tests,
-keep the dependency information gcc's gives and rebuild after a header
+keep the dependency information gcc's gives, but gcc's implicit
+`<stdc-predef.h>`, which the frontend does not read (issue #540; the
+sources include no system header), and rebuild after a header
 changes (Autoconf and Meson only: Automake's `.deps`, Ninja's deps log;
 CMake writes no `-MD` files for a compiler it does not identify, so its
 dependency tracking is not compared), and both programs must pass

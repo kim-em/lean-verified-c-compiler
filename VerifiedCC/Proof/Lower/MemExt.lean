@@ -174,6 +174,26 @@ theorem ZeroArg.ext {m : Mem} {p b} (h : ZeroArg m p b) : ZeroArg (m.withExt d) 
   | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
   | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
 
+theorem ZeroArg.ext_iff {m : Mem} {p b} : ZeroArg (m.withExt d) p b ↔ ZeroArg m p b := by
+  refine ⟨fun h => ?_, ZeroArg.ext d⟩
+  cases h with
+  | blk h1 h2 h3 h4 => exact .blk h1 h2 h3 h4
+  | ambLo h1 h2 h3 => exact .ambLo h1 h2 h3
+  | ambHi h1 h2 h3 => exact .ambHi h1 h2 h3
+
+theorem ZeroDst.ext_iff {m : Mem} {p b} : ZeroDst (m.withExt d) p b ↔ ZeroDst m p b := by
+  simp only [ZeroDst, ZeroArg.ext_iff, withExt_blocks]
+
+/-- A zero-length check's pick, under the extended definitions: the same
+pick, for a validity predicate that agrees on every pointer. -/
+theorem ZeroPick.ext {m m' : Mem} {ok ok' : Ptr → BlockId → Prop} (hok : ∀ q b, ok' q b ↔ ok q b) {p b}
+    (h : ZeroPick m ok p b m') : ZeroPick (m.withExt d) ok' p b (m'.withExt d) := by
+  cases h with
+  | blk h1 => exact .blk ((hok _ _).2 h1)
+  | both h1 h2 h3 => exact .both ((hok _ _).2 h1) ((hok _ _).2 h2) h3
+  | lo h1 h2 => rw [commit_ext]; exact .lo ((hok _ _).2 h1) (fun h => h2 ((hok _ _).1 h))
+  | hi h1 h2 => rw [commit_ext]; exact .hi (fun h => h1 ((hok _ _).1 h)) ((hok _ _).2 h2)
+
 theorem Store.ext {m m' : Mem} {c al p v b off} (h : Store m c al p v b off m') :
     Store (m.withExt d) c al p v b off (m'.withExt d) := by
   cases h with

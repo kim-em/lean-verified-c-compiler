@@ -307,6 +307,7 @@ theorem incomplete_enum_stuck (m : Mem) :
     exact absurd hs.2 (show ¬ ConvInSlice T .cast (.float .double) (.enum 3) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
+  | picked _ hr => simp [RedReadsChar, readTarget, cv] at hr
   | bitField _ hb => cases hb
   | volObj ha => simp [accessed, cv] at ha
   | volBitField ha => simp [bfAccessed, cv] at ha
@@ -331,6 +332,7 @@ theorem benum_from_double_stuck (m : Mem) :
     exact absurd hs.2 (show ¬ ConvInSlice T .assign (.float .double) (.enum 4) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
+  | picked _ hr => simp [RedReadsChar, readTarget, cv] at hr
   | bitField _ hb => cases hb
   | volObj ha => simp [accessed, cv] at ha
   | volBitField ha => simp [bfAccessed, cv] at ha
@@ -348,6 +350,7 @@ theorem enum_to_double_not_ub (m : Mem) :
     exact absurd hs.2 (show ¬ ConvInSlice T .cast (.enum 0) (.float .double) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame, CplxConvInSlice, IsCplx])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
+  | picked _ hr => simp [RedReadsChar, readTarget, cv] at hr
   | bitField _ hb => cases hb
   | volObj ha => simp [accessed, cv] at ha
   | volBitField ha => simp [bfAccessed, cv] at ha
@@ -394,6 +397,7 @@ theorem enumFlt_ub_kinds (m : Mem) :
     exact absurd hs.2 (show ¬ ConvInSlice T .toBool (.enum 0) (.float .double) by
       simp [ConvInSlice, IsScalar])
   | nullptrAccess hn => simp [NullptrRedex, cv] at hn
+  | picked _ hr => simp [RedReadsChar, readTarget, cv] at hr
   | bitField _ hb => cases hb
   | volObj ha => simp [accessed, cv] at ha
   | volBitField ha => simp [bfAccessed, cv] at ha

@@ -92,15 +92,20 @@ theorem addrNat_rebase {L : Linked} (hwf : L.wfErrors = []) {β : Nat} (hβ : Re
     show some ((a + Int64.ofNat β).toBitVec.toNat) = some (a.toBitVec.toNat + β)
     rw [(addr_nat hwf hβ ha).2.1]
 
+theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebase β) = Open.ourMentionsOf L := by
+  simp only [Open.ourMentionsOf, linked_pieces, List.filter_map, List.flatMap_map, Function.comp_def,
+    piece_foreign, piece_mentions]
+
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
     (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2.1 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
   have hA := addrNat_rebase hwf hβ
   unfold Open.declsFit at h ⊢
+  rw [ourMentions_rebase]
   simp only [hA, Bool.and_eq_true, List.all_eq_true, linked_symbols, linked_externs, linked_pieces,
     List.any_map] at h ⊢
-  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
-  refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, fun l hl => by simpa using h5 l hl⟩
   · intro x hx
     have h1x := h1 x hx
     have hd := hal x hx
@@ -129,12 +134,12 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   · intro g hg
     have := h3 g hg
     cases e : Open.addrNat L g with
-    | none => simp
+    | none => simp [e] at this
     | some a =>
       simp only [e, Option.map_some, List.any_eq_true, Function.comp_def, Bool.and_eq_true, decide_eq_true_eq,
-        piece_foreign, piece_kind, piece_base, piece_hi] at this ⊢
-      obtain ⟨p, hp, ⟨hf, hb⟩, hh⟩ := this
-      exact ⟨p, hp, ⟨hf, by simp; omega⟩, by omega⟩
+        piece_foreign, piece_kind, piece_base, piece_hi, piece_labels] at this ⊢
+      obtain ⟨⟨p, hp, ⟨hf, hb⟩, hh⟩, hs⟩ := this
+      exact ⟨⟨p, hp, ⟨hf, by simp; omega⟩, by omega⟩, hs⟩
   · intro x hx
     have h4x := h4 x hx
     have hd := hal' x hx
