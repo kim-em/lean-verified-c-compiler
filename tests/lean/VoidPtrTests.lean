@@ -383,6 +383,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (alignDetails "struct lo { char c; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["1 below 4; struct lo to struct hi"]
   run_tac expectEq (alignDetails "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["1 below 4; struct lo to struct hi"]
   run_tac expectEq (alignDetails "struct __attribute__((aligned(16))) s { int a; }; struct s *f(long *p) { return (struct s *)p; }") ["8 below 16; to struct s"]
+  run_tac expectEq (alignDetails "union u { double d; char c; }; union u *f(int *p) { return (union u *)p; }") ["4 below 8; to union u"]
+  run_tac expectEq (alignDetails "struct lo { char c; }; union hi { int x; }; union hi *f(struct lo *p) { return (union hi *)p; }") ["1 below 4; struct lo to union hi"]
+  run_tac expectEq (alignDetails "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") ["1 below 4; to struct s"]
   run_tac expectEq (reasons "struct lo { char c[4]; }; struct hi { int x; }; struct hi *f(struct lo *p) { return (struct hi *)p; }") ["slice.conv/align"]
   run_tac expectEq (rejections "struct s { int a, b; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
   run_tac expectEq (reasons "struct s { int a; }; struct s (*f(char *c))[2] { return (struct s (*)[2])c; }") ["slice.type", "slice.type", "slice.conv/align"]
@@ -394,7 +397,7 @@ theorem voidptr_outside : True := by
   run_tac expectEq (reasons "union u { double d; char c; }; union u *f(int *p) { return (union u *)p; }") ["slice.conv/align"]
   run_tac expectEq (reasons "struct s { int a; }; struct t; struct s *f(struct t *p) { return (struct s *)p; }") ["slice.conv/align"]
   run_tac expectEq (rejections "struct b { int t; }; struct d { struct b b; long x; }; struct b *f(struct d *p) { return (struct b *)p; }") []
-  run_tac expectEq (rejections "struct s { int a; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
+  run_tac expectEq (rejections "struct s { int a; }; union u { int x; char c; }; union u *f(struct s *p) { return (union u *)p; }") []
   run_tac expectEq (rejections "struct t; struct t *f(char *c) { return (struct t *)c; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void *v) { return (struct s *)v; }") []
   -- The unit's table is the whole unit's: a tag completed after the cast

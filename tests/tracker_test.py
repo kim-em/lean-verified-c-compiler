@@ -263,17 +263,6 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "void-ptr")
-# The message template Slice.checkCompCast emits (its `reject` in its own
-# definition, interpolations filled in) classifies as the alignment rule's.
-with open(os.path.join(ROOT, "VerifiedCCSpec/Frontend/Slice.lean"), encoding="utf-8") as f_:
-    slice_src = f_.read()
-cc_body = slice_src.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
-cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
-check("classify: Slice.checkCompCast's emitted template is the alignment rule's (bounds)",
-      cc_msg is not None and cc_msg.group(1) == "slice.conv"
-      and gen.classify(cc_msg.group(1), re.sub(r"\{[^}]*\}", "x", cc_msg.group(2)), rules) == "bounds"
-      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
-              and r["code"] == "slice.conv" and r["match"].search(cc_msg.group(2)) for r in rules))
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 the catch-all. The intake tests in
@@ -400,6 +389,15 @@ def lean_code_(src_):
             out_.append(src_[i_]); i_ += 1
     return "".join(out_)
 slice_code_ = lean_code_(slice_src_)
+# The message template Slice.checkCompCast emits (its `reject` in its own
+# definition, interpolations filled in) classifies as the alignment rule's.
+cc_body = slice_code_.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
+cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
+check("classify: Slice.checkCompCast's emitted template is the alignment rule's (bounds)",
+      cc_msg is not None and cc_msg.group(1) == "slice.conv"
+      and gen.classify(cc_msg.group(1), re.sub(r"\{[^}]*\}", "x", cc_msg.group(2)), rules) == "bounds"
+      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
+              and r["code"] == "slice.conv" and r["match"].search(cc_msg.group(2)) for r in rules))
 LIT_ = r'"(?:[^"\\]|\\.)*"'
 LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
 # A message expression: string literals joined by ++, optionally in

@@ -28,7 +28,10 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   (`aligned_ptr_conv`, at 8 and 16);
 * variable length arrays of structures, unions and enumerated types
   (#157 round 12): `vla_struct_conv_ub`, `vla_union_conv_ub`,
-  `vla_enum_conv_ub`;
+  `vla_enum_conv_ub`, and of unspecified size (`vla_unspec_conv`); a
+  fixed array with an outer `aligned` typedef (`aligned_arr_conv`); an
+  incomplete pointee keeping `Quals.align` (`incomplete_aligned_conv`);
+  one past the end of a block (`blk_struct_conv_end`);
 * a plain structure incomplete in its unit (no kept `Quals.align`) asks
   nothing, its natural alignment falling back to 1 (more defined than
   C17 where another unit completes it compatibly with a stricter
@@ -242,6 +245,13 @@ theorem aligned_typedef_conv_ub (m' : Mem) (v : Val) : ¬ CharTo a16QT 4 m' v �
 theorem aligned_typedef_conv_ok : CharTo a16QT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 
+/-- `typedef int A4[4] __attribute__((aligned(32)))` as the immediate
+pointee: a fixed array keeps its outer `Quals.align` (32, above `int`'s 4). -/
+def a32ArrQT : QualType := .mk (.array intTy (.fixed 4)) { align := 32 } none
+theorem aligned_arr_conv (m' : Mem) (v : Val) :
+    ¬ CharTo a32ArrQT 16 m' v ∧ CharTo a32ArrQT 32 Mem.empty.bumpAmb (.ptr (.addr 32)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 /-- `int * __attribute__((aligned(16)))`, the pointee of `(int *
 __attribute__((aligned(16))) *)p`: an `aligned` pointer declarator keeps
 16 on the pointer type, which a conversion to a pointer to it asks. -/
@@ -265,6 +275,13 @@ theorem vla_union_conv_ub (m' : Mem) (v : Val) : ¬ CharTo (vla uQT) 4 m' v := b
 
 theorem vla_enum_conv_ub (m' : Mem) (v : Val) : ¬ CharTo (vla eQT) 2 m' v := by no_conv
 
+/-- `struct S (*)[*]`, a VLA of unspecified size (C17 6.7.6.2p4): the
+element's alignment too. -/
+theorem vla_unspec_conv (m' : Mem) (v : Val) :
+    ¬ CharTo (.mk (.array sQT .unspecified) {} none) 2 m' v ∧
+      CharTo (.mk (.array sQT .unspecified) {} none) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 /-- ... and no more: the element's own alignment does, whatever the length. -/
 theorem vla_conv_ok :
     CharTo (vla sQT) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧ CharTo (vla eQT) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧
@@ -285,6 +302,14 @@ alignment above 1 (C17 6.2.7p1), 6.3.2.3p7 asks that alignment, and the
 model is more defined (the two-unit case: `incomplete_linked_conv`). -/
 theorem incomplete_conv_ok : CharTo iQT 1 Mem.empty.bumpAmb (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+
+/-- An incomplete pointee that keeps `Quals.align := 16` (an AST case: the
+pinned frontend refuses an `aligned` typedef of an incomplete type) asks
+16: the natural 1 is maxed with it. -/
+theorem incomplete_aligned_conv (m' : Mem) (v : Val) :
+    ¬ CharTo (.mk (.composite 2) { align := 16 } none) 8 m' v ∧
+      CharTo (.mk (.composite 2) { align := 16 } none) 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
 
 /-! ### The exemptions come first -/
 
@@ -310,6 +335,13 @@ theorem blk_struct_conv_ok :
   .ptrToPtr rfl (.inr (.inr (by
     simp only [Mem.norm]
     exact aligned_of intObj 0 _ 0 4 rfl (by decide) (Nat.dvd_zero _))))
+
+/-- One past the end (offset 8, C17 6.5.6p8), aligned: converts. -/
+theorem blk_struct_conv_end :
+    Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 8)) intObj (.ptr (.blk 0 8)) :=
+  .ptrToPtr rfl (.inr (.inr (by
+    simp only [Mem.norm]
+    exact aligned_of intObj 0 _ 8 4 rfl (by decide) (by decide))))
 
 theorem blk_struct_conv_ub (m' : Mem) (v : Val) :
     ¬ Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 1)) m' v := by

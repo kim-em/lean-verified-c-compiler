@@ -478,8 +478,8 @@ behaviour; the semantics makes the access undefined in that case. For a
 pointer into an object whose alignment is a multiple of `al`, the
 condition is just that `al` divides the offset (`misaligned_int_ub`,
 `byte_access_unaligned_ok`). The same holds at a checked pointer
-conversion (`Conv.ptrToPtr`), for scalar and for structure, union and
-array pointees alike: for `struct S { int x; };`, in `char a[8]; void *v
+conversion (`Conv.ptrToPtr`), for every checked conversion (scalar,
+structure, union, array and atomic aggregate pointees, for example): for `struct S { int x; };`, in `char a[8]; void *v
 = a; int *p = v; struct S *s = (struct S *)p;` (and with `(unsigned
 *)p`), `a`'s block has alignment 1 and its address is unrevealed, so the
 conversion has no step and is undefined in every execution. In C17 the
@@ -10488,7 +10488,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
 | [Not yet kept out](#the-decision-72-refusals) (byte, member and union views through converted pointers) | 6.7.2.1p16, 6.2.6.1p4–5, 6.5p7, 7.24.2.1p2 | none yet: not yet kept out, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
-| [Alignment](#c17-129) (a checked pointer conversion, scalar or structure, union or array pointee, whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
+| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 

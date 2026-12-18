@@ -6053,7 +6053,8 @@ was run once and killed by its named test.
 from its composite table, an enumerated type's from its compatible type
 (the frontend's layout of the unit), and the pointee's own `Quals.align`;
 the natural alignment falls back to 1 where neither gives one (an
-incomplete structure, union or GNU enumerated type, an `_Atomic` of one).
+incomplete structure, union or GNU enumerated type, an `_Atomic` of an
+incomplete structure or union).
 `Slice.checkCompCast` refuses a conversion to a pointer to a structure or
 union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
 pointee type is less aligned as `Slice.srcAlign` estimates it (falling
