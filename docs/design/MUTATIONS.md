@@ -76,7 +76,10 @@ replaces a short distinctive piece of text in one definition, runs
 * `COPYFAIL`: the mutant's scratch copy could not be made of private
   files (see below);
 * `NOSPAN`: the named test's span cannot be determined (see below;
-  normally refused as a setup error before any mutant runs).
+  normally refused as a setup error before any mutant runs);
+* `NOTEST`: the file cannot be read, or a scan of it that completes
+  finds the named test declared nowhere (a scan that refuses first
+  gives `NOSPAN`; likewise normally a setup error).
 
 The copies share no file with the working tree or with each other: the
 baseline copy and every mutant's copy of it are made with every symlink
@@ -100,8 +103,9 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause, `with`, `by`, `:=`, a closing bracket, a `--` comment or a
-  plain `/-` comment). Any other column-0 line starts a command
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--`
+  comment or a plain `/-` comment). Any other column-0 line, a
+  `deriving` line aside (it has its own rule, below), starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
   needed there (twenty-first review; before it, a list of commands missed
@@ -110,7 +114,7 @@ commands, so two kinds of line end a span:
   modifiers, is a keyword that only starts a command: `theorem`, `def`,
   `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
   `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
-  `macro`, `syntax`, `notation`, `elab`, `deriving instance`, ...
+  `macro`, `syntax`, `notation`, `elab`, ...
   (`COMMAND` in the script). No term, tactic or clause of a declaration
   starts with one (twenty-second review: an indented `opaque` after the
   named theorem used to stay in its span, so an error there was
@@ -146,9 +150,94 @@ as if that token began the line: in column 0 if the line where the
 comments began does, indented otherwise. So `/- note -/ opaque other`
 ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
-that is only comments continues it. A span that runs into a block
-comment (or string) never closed by the end of the file has no
-determinable end and is refused like an ambiguous line.
+that is only comments continues it.
+
+Four forms are refused rather than lexed (#411; no test file uses
+any). If a file holds one anywhere, every span in it is refused, naming
+the form and its line:
+
+* a raw string literal: an `r"`, `r#"`, ... outside comments and strings
+  as the quote toggling reads them, whatever precedes the `r` (so an
+  identifier ending in `r` directly before a string is refused too), or
+  the text `r#"`, `r##"`, ... anywhere, comments and strings included
+  (the error names the text found). A hashless `r"` inside a string
+  (`"+r"`, an asm constraint), outside an interpolation's `{...}`, is
+  text to the toggling and is not detected;
+* a block comment still open at the end of the line where it opened, if
+  a token comes before it on that line (`trivial /- note` followed by
+  `-/ theorem u`) or the line began inside a comment or a string (at
+  any depth: an inner `/-` in a comment counts). The line-based scan
+  would not see a command after it, or would take a constructor named
+  after a keyword for one. Outside a block comment, a doc comment's
+  opener `/--` or `/-!` is three characters (`/--/` does not close
+  itself); inside one, `/--/` is a nested `/-` and its closer, as in
+  Lean. A leading comment,
+  alone on its lines, is judged as above;
+* a `'"'` (or `'\"'`) after anything but a space, an opening bracket (`(`, `[`, `{`,
+  `⟨`), a comma, a semicolon or `=`: it is a
+  character literal after a prefix operator or notation (`!'"'`,
+  `²'"'`) but an identifier's apostrophe before a string after an
+  identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
+  which, so a string may be misplaced;
+* a `/-`, `--`, `r#`, a `'"'` or `'\"'`, or an `r"` after no identifier character, inside
+  the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
+  as the toggling reads it (a conservative text trigger, best effort:
+  #417 lists the interpolation forms it misses): there (`s!"{1 /- note "`) that text opens a
+  comment or a raw string, or holds a quote, which the toggling takes for string text, so
+  a quote in it would be misread. An ordinary string holding C code
+  (`"{ n--; }"`) is no interpolation and is not refused.
+
+A line beginning with `deriving`, in column 0 or indented, is judged
+alone: `deriving instance` and `deriving noncomputable instance`, with
+only spaces between the words, are commands and end the span. A
+clause `deriving C, ...` continues it in column 0 and is refused when
+indented, both as on main. The rule decides the `deriving` line only:
+the lines after it are judged by the rules above, as on main (so a
+class list continued on an indented line continues the span if that
+line passes the usual continuation checks, and one continued in
+column 0, `deriving Repr,` then `BEq`, ends it there).
+A column-0 identifier such as `deriving.x` or `deriving'` continues the
+span, as before; a non-ASCII character next to `deriving` or
+`deriving instance` (`deriving℀`, `derivingα`, `deriving§`,
+`deriving instanceα`) may continue an identifier and is refused.
+Any other spelling (a comment, a line break or whitespace other than
+spaces after `deriving` or `noncomputable`) is refused. This rule
+comes before the column-0 rule above: a column-0 `deriving` line that it
+refuses is not taken for a command.
+
+Strings are lexed as by main's parser: outside a recognised character
+literal (`'"'` after a space or bracket), a quote opens one and the next
+unescaped quote closes it, whatever introduces it (`s!"..."` included;
+its `{...}` terms are not lexed). That toggling misplaces text in an
+escaped identifier `«...»`, in an interpolation's `{...}`, in a
+syntax quotation `` `(...) `` and in a `raw⟦...⟧` term, where the `deriving` rules could act on
+text; and a file may declare syntax that makes a command's spelling a
+term (a notation `deriving noncomputable instance ...`, a
+`@[term_parser]`). So main's parser before #411, kept verbatim in the
+script (`_main_decl_span_lines`) and run on the same lines (Lean's: see
+below), referees the files the whole-file refusals above leave (they
+are checked first, so a raw string refuses a file that also declares a
+name twice). Its refusal of a duplicate declaration always stands. In a file that holds a `«`, a `` `( `` or a
+`⟦` (anywhere, comments included), a `{` inside an ordinary string as the
+toggling reads it (not in a comment), or a word that declares syntax
+(`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
+`declare_syntax_cat`, an attribute such as `term_parser` or
+`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `#eval`,
+`parserExtension` or `Parser`, which may register syntax; anywhere,
+with no left boundary: comments, qualified names (`Lean.Parser.node`)
+and a word glued to a literal (`0notation`) included), a span other
+than main's is refused. So the `deriving` rules give a span of their
+own only in files the toggling reads as Lean does, with Lean's own
+syntax; elsewhere the result is main's or a refusal. Syntax a file
+imports is not seen: no module of the repository declares a notation
+spelled like a command.
+
+Lines are counted as Lean counts them, by both parsers: a line ends at
+LF (CRLF is one break), not at a lone CR inside a string.
+
+A span that runs into a block comment (or string) never closed by the
+end of the file has no determinable end and is refused like an
+ambiguous line.
 
 An indented line that may start either a command or a part of the
 declaration (`open ... in` and `set_option ... in`, which are also
@@ -156,9 +245,11 @@ tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
 alone, which may begin a structure field; a `#` command such as
 `#guard`, which may also be a tactic) is not guessed at: if one occurs
 inside a named test's span, or the test's name is declared more than
-once or not at all, the script refuses to run (setup error, exit 2,
+once or not at all, or the span check finds its file missing,
+unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
-`NOSPAN`. The test files are written so that this does not happen (none
+`NOSPAN` (`NOTEST` for a file that cannot be read, or a completed scan
+that finds the name nowhere). The test files are written so that this does not happen (none
 of the current named tests needs it). An error in the following
 declaration, whatever it is, is thus never attributed to the named test.
 `tests/mutation_check_test.py`, run by `tests/run.sh`, tests the span
@@ -171,7 +262,9 @@ commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
 `initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
 comment delimiter or other non-identifier character written directly
 after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
-tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
+tactic, term and identifier lines that continue a span; the refused
+forms, the referee against main's parser, the `deriving` command
+spellings, Lean's line counting and an unreadable named-test file) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module
@@ -912,6 +1005,19 @@ With the milestone-3 branches together on `main`'s semantics (Kraken
 230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
 in `CONT_WORDS` (identifiers that begin continuation lines of the new
 tests; none is a command).
+
+#### The signed left shift (#451)
+
+Added with GCC's two's-complement signed `<<` (docs/C-SEMANTICS.md,
+c17-137), after the compiler's proofs came to use `intArith`. Each is
+killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-shl-signed-checked` | C/Value | intArith: a signed left shift whose product is not representable is undefined (checkS, not GCC's two's complement) | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-negative` | C/Value | intArith: a signed left shift of a negative value is undefined | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-unreduced` | C/Value | intArith: a signed left shift is not reduced into the type's range | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-negative-count` | C/Value | intArith: a left shift by a negative amount is defined | C/SemTestsInts `shift_signed_gcc` | not measured |
 
 ### PR 10 review 1, C semantics
 
@@ -2872,6 +2978,8 @@ both were run once, each killed in `cplx_part_update_touches`.
 After merging #173, `cx-scalar`'s hunk follows `IsScalar` to the
 definition now after it (`arrayBase`); rerun once, killed in
 `slice_convs`.
+After PR #441 (issue #418) removed `arrayBase`, the hunk follows
+`IsScalar` to `runtimeArray`, now after it.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3846,7 +3954,7 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 
 ## Arrays of arrays in the C semantics (semantics first)
 
-`objSize`, `objAlign`, `arrayBase` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
+`objSize`, `objAlign`, `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
 `subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
 `C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays,
@@ -3860,7 +3968,7 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
-| `md-ptralign-depth` | C/Value | ptrAlign: a pointer to an array of arrays asks no alignment | C/SemTestsMultidim `cast_mat_ptr_align` | |
+| `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
 
@@ -4067,9 +4175,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-extent-valign` | C/Expr | arrayExtent: an array of variable or unknown length asks only its element's own alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-rowsize` | C/Expr | rowSize: an array of fixed rows has no static size, so it asks one byte | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
 | `vla-extent-fixalign` | C/Expr | arrayExtent: an array of statically sized rows asks only the row's own alignment | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
-| `vla-ptralign` | C/Value | ptrAlign: a pointer to a VLA type asks only alignOf of its innermost element, without the frontend's layout (long double) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
-| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
-| `vla-inneralign` | C/Value | innerAlign: the alignment of the outermost element only | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
+| `vla-rowalign-outer` | C/Value | rowAlign: the immediate element's scalarAlign, 1 without one (no recursion, no frontend layout) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
 | `vla-alloc-sizeok` | C/Step | Step.vlaAllocV: a wrapped or too large size is allocated | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_no_alloc` | not measured |
 | `vla-alloc-ub-size` | C/Step | Step.vlaAllocUB: a wrapped size is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
 | `vla-sizeok-exact` | C/Step | VlaSizeOk: the computed size need not be the exact size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
@@ -4079,10 +4186,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-boundval` | C/Expr | boundVal: only the low four bytes of the bound are read | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
 | `vla-decay-min` | C/Expr | decayExtent: an exact size of 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_decay_zero_size_one_byte` | not measured |
 | `vla-decay-exact` | C/Expr | decayExtent: a VLA designator asks only one row, not its exact size | VerifiedCC/C/SemTestsVla `vla_decay_short_no_step` | not measured |
-| `vla-rowalign-quals` | C/Expr | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-rowalign-quals` | C/Value | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-extent-quals` | C/Expr | arrayExtent: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
-| `vla-inneralign-quals` | C/Value | innerAlign: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
-| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the VLA type itself is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the pointee type itself is not asked (also of a VLA type) | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-ret-stmtexpr-refused` | Frontend/Slice | Slice: a `return` with a statement expression in a VLA's scope is not refused for itself | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
 | `vla-anynode-complit` | Frontend/Slice | Slice.Expr.anyNode: a compound literal's initialiser is not searched | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
 | `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
@@ -4119,10 +4225,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
 | `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
 | `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
-| `vla-inneralign-layout` | C/Value | innerAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
 | `vla-rowsize-enum` | C/Expr | rowSize: the frontend's layout without the unit's enumeration table | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
 | `vla-rowsize-layout` | C/Expr | rowSize: an element the slice has no values of has no size, so its rows ask one byte | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
-| `vla-rowalign-layout` | C/Expr | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowalign-layout` | C/Value | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
 | `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
 | `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
 | `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
@@ -5941,3 +6046,38 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## Issue #418: conversions to pointers to structures, unions and enumerated types
+
+`C.ptrAlign` takes the unit's program: a structure's or union's alignment
+from its composite table, an enumerated type's from its compatible type
+(the frontend's layout of the unit), and the pointee's own `Quals.align`;
+the natural alignment falls back to 1 where neither gives one (an
+incomplete structure, union or GNU enumerated type, an `_Atomic` of an
+incomplete structure or union).
+`Slice.checkCompCast` refuses a conversion to a pointer to a structure or
+union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
+pointee type is less aligned as `Slice.srcAlign` estimates it (falling
+back to 1 where `objAlign` has no layout; PR #441).
+
+The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
+hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules
+they mutate are unchanged): they follow it and were not rerun.
+`c-r1-conv-align` follows `ptrAlign`'s new argument. `md-ptralign-depth`,
+`vla-rowalign-outer` (was `vla-inneralign`) and `vla-ptralign-quals` are
+retargeted to `rowAlign` and `ptrAlign`'s new body, and `vla-rowalign-layout`
+and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
+`vla-runtimearray` is now killed by a decay (`ptrAlign` no longer asks
+`runtimeArray`). `vla-ptralign`, `vla-inneralign-layout` and
+`vla-inneralign-quals` are retired with `innerAlign` and `arrayBase`:
+`vla-rowalign-layout` and `vla-rowalign-quals` mutate the same rules.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ca-rowalign-comp` | C/Value | rowAlign: a structure or union asks no alignment, so a misaligned char * converts to a structure pointer | C/SemTestsConvAlign `struct_conv_ub` | not measured |
+| `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
+| `ca-red-conv-unit` | C/Expr | Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
+| `ca-red-conv-unit0` | C/Expr | Red.conv: converts with unit 0's program, not the acting unit's | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
+| `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
