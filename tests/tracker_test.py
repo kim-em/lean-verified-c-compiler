@@ -5,8 +5,10 @@ run by tests/run.sh): collect.py's diagnostic parsing, path display and
 deduplication; generate.py's classification, escaping and output; the
 checked-in tables (programs.toml, unblockers.toml, which must have a rule
 for every intake diagnostic code in the Lean sources); and the deploy
-workflow's triggers, permissions and action pins. Needs no Lean build and
-no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
+workflow's triggers, permissions and action pins; and, with a built lean-cc
+(VCC_TRACKER_LEAN_CC, or .lake/build/bin/lean-cc, as tests/run.sh
+requires), that every only-blocker demo is refused for its witness alone.
+Needs no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
@@ -43,12 +45,24 @@ fails = 0
 DEMOS = {
     "collatz": ("collatz.c", "varargs-calls"),
     "fizzbuzz": ("fizzbuzz.c", "strings"),
-    "roman": ("roman.c", "string-init"),
-    "listsort": ("listsort.c", "void-ptr"),
     "mandel": ("mandel.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
+    **{n_: (n_ + ".c", w_) for n_, w_ in (
+        ("arena", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
+        ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
+        ("lcg", "names"), ("states", "driver"), ("cells", "d72-ptr-bytes"), ("endian", "d72-unions"),
+        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
+        ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
+        ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
+        ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
+# The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
+# skips, their construct being GNU C's (some, such as hooks and barrier,
+# happen to pass it too).
+NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap", "packet"}
 
 
 def check(name, ok):
@@ -274,16 +288,210 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
                        "included)", rules) == "void-ptr")
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
-# 'double' would match), __int128 the catch-all. The intake tests in
-# tests/run.sh pin the emitted wording.
+# 'double' would match), __int128 and long double unsupported (PLAN.md,
+# Language scope; not floats, which 'long double' would match), an
+# enumerated type enums-abi. The intake tests in tests/run.sh pin the
+# emitted wording.
 cmp_ = "a comparison of '{}' values outside the supported integer and pointer comparisons"
 check("classify: a refused comparison goes by its operands' type (floats, complex, the catch-all)",
       gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
       and gen.classify("slice.expr", cmp_.format("float"), rules) == "floats"
       and gen.classify("slice.expr", cmp_.format("double _Complex"), rules) == "complex"
-      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "aggregates")
+      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "unsupported"
+      and gen.classify("slice.expr", cmp_.format("long double"), rules) == "unsupported"
+      and gen.classify("slice.expr", cmp_.format("an enumerated type"), rules) == "enums-abi")
+# The types' own refusals and conversions go the same way (the messages
+# lean-cc gives: tests/tracker_test.py's demos check them through lean-cc).
+ty_ = ("'x' in 'main' has type '{}', outside the slice (only the integer types other than __int128, pointers "
+       "to slice types and to structures and unions, const or not, not volatile)")
+check("classify: long double, __int128 and enumerated types, their objects and conversions, are unsupported, "
+      "unsupported and enums-abi; a complex conversion is complex; an array's decay is aggregates",
+      [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
+       ("long double", "__int128", "unsigned __int128", "an enumerated type", "double", "int *")]
+      == ["unsupported", "unsupported", "unsupported", "enums-abi", "floats", "aggregates"]
+      and gen.classify("slice.conv", "a cast from 'long double' to 'int' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a cast from '__int128' to 'int' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a integer promotion from 'an enumerated type' to 'unsigned int' is outside "
+                       "the slice", rules) == "enums-abi"
+      and gen.classify("slice.conv", "a conversion from 'int' to 'double _Complex' is outside the slice",
+                       rules) == "complex"
+      and gen.classify("slice.conv", "an array-to-pointer decay of 'array of int' is outside the slice",
+                       rules) == "aggregates"
+      # Only a quoted type, not the slice's own list in its message (a
+      # synthetic control: the intake admits this conversion).
+      and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
+                       "other than __int128)", rules) == "aggregates")
+# Codex #642 round 1: nested and qualified unsupported types; a
+# conversion's own named reason (alignment, size, provenance) before its
+# operand types; an explicitly aligned array; a volatile string
+# initialiser; the frontend's unsupported.long-double; an identifier
+# containing 'variadic' is not the reason (the messages are lean-cc's,
+# checked by hand at the pinned compiler).
+CONVM_ = ("a conversion from 'pointer to {}' to 'pointer to a structure or union type', from a pointer other than "
+          "'void *', to a structure or union of a stricter alignment (4 below 8) is outside the slice")
+check("classify: unsupported types nested or qualified, reasoned conversions, aligned arrays, volatile string "
+      "initialisers, unsupported.long-double, an identifier named like a reason",
+      [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
+       ("const __int128", "pointer to __int128", "array of __int128", "const long double", "pointer to long double",
+        "aligned(32) array of int")]
+      == ["unsupported"] * 5 + ["attributes"]
+      and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to __int128' to "
+                       "'pointer to char' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to long double' "
+                       "to 'pointer to char' is outside the slice", rules) == "unsupported"
+      and gen.classify("slice.conv", CONVM_.format("float _Complex"), rules) == "bounds"
+      and gen.classify("slice.conv", CONVM_.format("an enumerated type"), rules) == "bounds"
+      and gen.classify("slice.conv", "an array-to-pointer decay of 'aligned(32) array of int' is outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
+                       "outside the slice (a volatile array, or one inside a volatile object)", rules) == "volatile"
+      and gen.classify("unsupported.long-double", "long double _Complex values are not supported",
+                       rules) == "unsupported"
+      and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
+                       rules) == "functions"
+      and gen.classify("slice.function", "function 'f' is variadic; varargs are a later slice",
+                       rules) == "varargs-calls")
+# Codex #642 round 2: a diagnostic whose quoted type names two restricted
+# features counts under both (`also` rules), so neither is the only
+# blocker; the first match is unchanged.
+ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
+VF0_ = "function '{}' is variadic; varargs are a later slice"
+alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
+with open(alone_bad_, "w") as f:
+    f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
+            '[[rule]]\ncode = ["slice.type"]\nunblocker = "unclassified"\nalso = true\nalone = true\n')
+check("classify_all: a quoted type naming two restricted features needs both unblockers",
+      ca_("slice.type", ty_.format("pointer to double _Complex volatile")) == ["volatile", "complex"]
+      and ca_("slice.type", ty_.format("pointer to long double _Complex")) == ["unsupported"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to long double _Complex' to "
+              "'pointer to char' is outside the slice") == ["unsupported"]
+      and ca_("slice.expr", cmp_.format("long double _Complex")) == ["unsupported"]
+      and ca_("slice.type", ty_.format("pointer to volatile __int128")) == ["volatile", "unsupported"]
+      and ca_("slice.type", ty_.format("volatile an enumerated type")) == ["volatile", "enums-abi"]
+      and ca_("slice.type", ty_.format("aligned(16) array of pointer to void")) == ["attributes"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
+              "'pointer to char' is outside the slice") == ["attributes"]
+      and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
+      and ca_("slice.function", "function 'volatile_x' is variadic; varargs are a later slice") == ["varargs-calls"]
+      and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
+      and ca_(None, "x") == ["unclassified"])
+# Codex #642 round 3, the messages lean-cc gives (checked by hand at the
+# pinned compiler): an array shape, a floating type or a function type
+# beside another restricted feature counts too; pragma text and names
+# (quoted, but not types) add nothing.
+check("classify_all: array shapes, floating and function types beside another feature; not pragma text or names",
+      ca_("slice.type", ty_.format("array of array of an enumerated type")) == ["enums-abi", "aggregates"]
+      and ca_("slice.type", ty_.format("pointer to array of __int128")) == ["unsupported", "aggregates"]
+      and ca_("slice.type", ty_.format("array of array of long double")) == ["unsupported", "aggregates"]
+      and ca_("slice.type", ty_.format("pointer to const array of int")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of int")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("aligned(16) float")) == ["attributes", "floats"]
+      and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
+      and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
+      # Codex #653 round 1: a row of a two-dimensional array passed to
+      # memcpy (Blowfish), and a flexible array member's decay (heatshrink).
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to array of unsigned int' "
+              "to 'pointer to void' is outside the slice (only between pointer types of the slice, 'void *' "
+              "included)") == ["aggregates"]
+      and ca_("slice.conv", "an array-to-pointer decay of 'array of unsigned char' is outside the slice")
+      == ["aggregates"]
+      and ca_("slice.conv", "a integer promotion from 'an enumerated type' to 'int' is outside the slice")
+      == ["enums-abi"]
+      and ca_("slice.type", ty_.format("pointer to double _Complex")) == ["complex"]
+      and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
+              "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
+      and ca_("slice.function", "function 'my_Complex_log' is variadic; varargs are a later slice")
+      == ["varargs-calls"]
+      and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
+              "relation's domain, outside the slice") == ["varargs-defs"])
+# Codex #642 round 4: a GNU name with '$' is a name, not a type; a
+# refusal naming its own cause (alignment, size, provenance, a volatile
+# string destination) takes no other unblocker.
+check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
+      ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
+      == ["aggregates"]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'v$float'")) == ["aggregates"]
+      and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
+      and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
+      and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
+              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
+              "slice") == ["bounds"]
+      and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
+              "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
+      and raises(lambda: gen.load_unblockers(alone_bad_))
+      # Codex #642 round 5: names with extended characters, a missing-
+      # initialiser refusal quoting only names (Slice.lean's template), and
+      # a custom table's quoted-name rule, which keeps matching names.
+      and ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'x\u0301__int128'"))
+      == ["aggregates"]
+      and ca_("slice.type", ty_.format("int").replace("'x'", "'caf\u00e9$_Atomic'")) == ["aggregates"]
+      and ca_("slice.init", "'x\u0301float' in 'f' is a structure or union (or an array of them) without an "
+              "initialiser; such an object needs one in this step (= {0} will do)") == ["aggregates"]
+      and gen.classify("slice.function", VF0_.format("printf"),
+                       [dict(code="slice.function", match=None, quoted=re.compile("^printf$"), unblocker="strings",
+                             also=False),
+                        dict(code="slice.function", match=None, quoted=None, unblocker="functions",
+                             also=False)]) == "strings")
+p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+             diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
+                               file="a.c", line=1, col=1)])
+check("reasons: a diagnostic needing two unblockers is under both",
+      sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
+# A variadic definition's two refusals at its location (#335): the
+# slice.function one is the definition's, varargs-defs, not a call's; a
+# call's, elsewhere, or the same message with no slice.abi beside it, or
+# beside another function's, stays varargs-calls.
+VF_ = "function '{}' is variadic; varargs are a later slice"
+VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
+       "the slice")
+
+
+def vrs_(*ds):
+    return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                                   diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
+                                                for c_, m_, f_, l_, k_ in ds]), rules))
+check("reasons: a variadic definition's slice.function refusal at its slice.abi refusal's location is "
+      "varargs-defs; a call's is varargs-calls",
+      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
+      == ["varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5),
+               ("slice.function", VF_.format("t"), "a.c", 9, 2)) == ["varargs-calls", "varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("u"), "a.c", 3, 5))
+      == ["varargs-calls", "varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "b.c", 3, 5))
+      == ["varargs-calls", "varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-calls"]
+      and vrs_(("slice.function", VF_.format("t"), None, None, None),
+               ("slice.abi", VD_.format("t"), None, None, None)) == ["varargs-calls", "varargs-defs"])
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
+# With a table that sends the slice.abi refusal elsewhere (a custom
+# --unblockers), the definition's slice.function goes with it, and no
+# unblocker the table lacks is made up.
+cru_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="frontend", also=False),
+        dict(code="slice.function", match=None, quoted=None, unblocker="frontend", also=False)]
+check("reasons: the variadic definition's slice.function goes where the table sends its slice.abi",
+      sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                              diagnostics=[dict(code="slice.function", message=VF_.format("t"), file="a.c", line=3,
+                                                col=5),
+                                           dict(code="slice.abi", message=VD_.format("t"), file="a.c", line=3,
+                                                col=5)]), cru_)) == ["frontend"])
+# Codex #642 rounds 3 and 4: distinct primaries, so that skipping the
+# co-location is caught (the definition's slice.function moves to the
+# ABI category, a call's stays), and an `also` rule matching the
+# replaced primary is kept.
+cru2_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="definitions", also=False),
+         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=False),
+         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=True)]
+vr2_ = lambda *ds: {u_: sorted((d_["line"] for g_ in v_.values() for d_ in g_))
+                    for u_, v_ in gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                                                   diagnostics=[dict(code=c_, message=m_, file="a.c", line=l_, col=5)
+                                                                for c_, m_, l_ in ds]), cru2_).items()}
+check("reasons: in a custom table the co-located definition moves to the ABI category, a call stays, and an "
+      "also rule matching the replaced primary is kept",
+      vr2_(("slice.function", VF_.format("t"), 3), ("slice.abi", VD_.format("t"), 3),
+           ("slice.function", VF_.format("t"), 9)) == {"definitions": [3, 3], "calls": [3, 9]})
 # lean-c-frontend's own refusals, each in its named unblocker with its
 # issue there (ledger decision 76); any other code stays in the catch-all.
 fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "computed-goto"),
@@ -336,9 +544,11 @@ check("classify: a structure's boilerplate list of reasons is not a const qualif
       and gen.classify("slice.type", "'ap' in 'sum' has the type 'array of a structure or union type' of a "
                        "structure or union outside the slice (incomplete, a const, volatile member)", rules)
       == "aggregates")
-check("classify: a string initialiser is string-init (#226), not the expression uses' strings",
-      gen.classify("slice.init", "string initialisers are outside the slice", rules) == "string-init"
-      and 226 in ubs["string-init"]["prs"] and 226 not in ubs["strings"]["prs"])
+# string-init (#226) and const (#222) landed and are retired: nothing the
+# intake emits maps to them.
+check("unblockers.toml: string-init and const are retired",
+      "string-init" not in ubs and "const" not in ubs and all(r_["unblocker"] not in ("string-init", "const")
+                                                           for r_ in rules))
 check("classify: a string literal in an expression is strings",
       gen.classify("slice.expr", "string literals are outside the slice", rules) == "strings")
 check("classify: an indirect call is fn-ptr",
@@ -476,12 +686,14 @@ for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
             text_ = f.read()
             codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', text_))
             codes |= set(re.findall(r'\[((?:slice|bounds|names)\.[a-z0-9-]+)\]', text_))
-catch_all = {r["code"] for r in rules if r["match"] is None and r["quoted"] is None}
+catch_all = {c for r in rules if not r["also"] and r["match"] is None and r["quoted"] is None and r["type"] is None
+             for c in gen.rule_codes(r)}
 uncovered = sorted(c for c in codes
                    if c not in catch_all and not any(p.endswith(".*") and c.startswith(p[:-1]) for p in catch_all))
 check(f"unblockers.toml: a catch-all rule for each of the {len(codes)} intake codes"
       + (f" (missing: {', '.join(uncovered)})" if uncovered else ""), len(codes) > 20 and not uncovered)
-check("unblockers.toml: a final '*' rule", rules[-1]["code"] == "*" and rules[-1]["match"] is None)
+check("unblockers.toml: a final '*' rule", gen.rule_codes(rules[-1]) == ("*",) and not rules[-1]["also"]
+      and rules[-1]["match"] is None and rules[-1]["quoted"] is None and rules[-1]["type"] is None)
 work = tempfile.mkdtemp(prefix="vcc-tracker-test-")
 try:
     bad = os.path.join(work, "bad.toml")
@@ -649,11 +861,14 @@ try:
     rows_by_name_ = {p_["name"]: p_ for p_ in progs}
     for name_, (src_, wit_) in DEMOS.items():
         r_ = rows_by_name_.get(name_, {})
-        check(f"demos: {name_} is a linked, run classic of {src_} alone, witness {wit_}",
-              r_ == dict(name=name_, title=r_.get("title"), kind="classic", record="repo",
-                         root="scripts/tracker/classics", srcs=[src_], link=True, run=True, witness=wit_)
+        # Linked and run, but for a library unit (trace, compiled alone).
+        lr_ = (False, False) if name_ == "trace" else (True, True)
+        check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run unless a library unit",
+              {k_: v_ for k_, v_ in r_.items() if k_ not in ("title", "defs")}
+              == dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics", srcs=[src_],
+                      link=lr_[0], run=lr_[1], witness=wit_)
               and isinstance(r_.get("title"), str) and r_["title"].strip() != ""
-              and r_["link"] is True and r_["run"] is True)
+              and all(isinstance(d_, str) and d_.startswith("-") for d_ in r_.get("defs", [])))
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
@@ -1138,76 +1353,17 @@ try:
         check("demos: run_bounded: a leader done while its child holds the output returns at once; "
               "the child is killed and reaped by run_bounded", held_output_())
 
-        def demo_tokens(src):
-            """SRC's code as compiled: preprocessed without its #include
-            lines (so no header's declarations), so comments and #if 0 are
-            gone; character constants become 0, string literals stay."""
-            with open(os.path.join(demo_dir_, src), encoding="utf-8") as f:
-                text = "".join(ln for ln in f if not ln.lstrip().startswith("#include"))
-            try:
-                r = run_bounded(["gcc", "-std=c17", "-E", "-P", "-x", "c", "-"], 60, input=text, text=True)
-            except subprocess.TimeoutExpired:
-                return None
-            if r.returncode != 0:
-                return None
-            return re.sub(r"'(\\.|[^'\\])'", "0", r.stdout)
-        LIT_ = r'"(?:\\.|[^"\\])*"'
-        FLOAT_ = (r"(?<![\w.])(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*[pP][+-]?\d+)"
-                  r"|\b(float|double|float_t|double_t)\b")
-        VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
-        # What each unblocker's construct looks like in a demo, and the
-        # demos' constructs that the others stay clear of. A limited textual
-        # convention, not the intake's classification, which generate.py
-        # checks (off_target).
-        # An array initialised from a string literal, braced or not (C17
-        # 6.7.9p14); a pointer initialised from one is the strings case.
-        ARRINIT_ = r"\[[^\]]*\]\s*=\s*\{?\s*" + LIT_
-        uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
-                 "string-init": ARRINIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
-                 "floats": r"\bdouble\b",
-                 "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;",
-                 "abi-domain": r"\bstatic\s+int\s+keep\s*\(\s*unsigned\s+n\s*,\s*va_list\s+options\s*\)\s*\{"}
-        for name_, (src_, wit_) in DEMOS.items():
-            code_ = demo_tokens(src_) or ""
-            lits_ = re.findall(LIT_, code_)
-            bad_ = []
-            if not code_:
-                bad_.append("does not preprocess (gcc -E failed or timed out)")
-            if not re.search(uses_[wit_], code_):
-                bad_.append("its own construct")
-            # The printf and scanf families only: a header's variadic
-            # declaration (open, fcntl) is not seen here.
-            if wit_ != "varargs-calls" and re.search(r"\b\w*(printf|scanf)\b", code_):
-                bad_.append("a printf or scanf")
-            if wit_ == "strings" and re.search(ARRINIT_, code_):
-                bad_.append("an array initialised from a string literal")
-            if wit_ == "string-init" and (len(lits_) != len(re.findall(ARRINIT_, code_))):
-                bad_.append("a string literal other than an array's initialiser")
-            if wit_ not in ("strings", "string-init") and lits_:
-                bad_.append("a string literal")
-            if wit_ != "floats" and re.search(FLOAT_, code_):
-                bad_.append("a floating type or constant")
-            if wit_ != "volatile" and re.search(r"\bvolatile\b", code_):
-                bad_.append("volatile")
-            if wit_ != "abi-domain" and re.search(r"\bva_list\b", code_):
-                bad_.append("va_list")
-            if re.search(r"\bva_(start|arg|end|copy)\b|\.\.\.", code_):
-                bad_.append("a variadic ellipsis or a <stdarg.h> macro")
-            if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
-                                       or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
-                bad_.append("void *")
-            check(f"demos: {src_} spells its own construct and none of the others' (a convention on its code, "
-                  "not the intake's verdict)"
-                  + (f": {bad_}" if bad_ else ""), not bad_)
         strict_bad_ = []
-        for s_, _ in DEMOS.values():
+        for n_, (s_, _) in DEMOS.items():
+            if n_ in NOT_STRICT:
+                continue
             try:
                 if run_bounded(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
                                 os.path.join(demo_dir_, s_)], 60).returncode != 0:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1308,18 +1464,21 @@ try:
         if shutil.which("clang"):
             compilers_ += [("clang", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
 
-        def demo_run(src, cc, lv):
-            """(stdout bytes, exit status, what failed) of SRC built by CC at LV."""
+        def demo_run(src, cc, lv, defs=(), link=True):
+            """(stdout bytes, exit status, what failed) of SRC built by CC at LV
+            with DEFS (its row's), compiled alone (-c) unless LINK."""
             bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir=work)
             try:
                 exe = os.path.join(bd, "a.out")
                 try:
-                    b = run_bounded([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe], 300,
-                                    text=True)
+                    b = run_bounded([cc, "-std=gnu17", lv, *defs, *([] if link else ["-c"]),
+                                     os.path.join(demo_dir_, src), "-o", exe], 300, text=True)
                 except subprocess.TimeoutExpired:
                     return None, None, f"{cc} {lv}: the compile timed out"
                 if b.returncode != 0:
                     return None, None, f"{cc} {lv}: {b.stderr.strip()[:200]}"
+                if not link:
+                    return b"", 0, ""
                 try:
                     r = run_bounded([exe], 60)
                 except subprocess.TimeoutExpired:
@@ -1327,15 +1486,33 @@ try:
                 return r.stdout, r.returncode, (f"{cc} {lv}: exit {r.returncode}" if r.returncode else "")
             finally:
                 shutil.rmtree(bd, ignore_errors=True)
-        for name_, (src_, _) in DEMOS.items():
-            want_ = refs_[name_]().encode("ascii")
-            wrong_ = []
+        # The references: the Python ones above, else the demo's
+        # classics/NAME.expected (written from gcc's run, and checked here
+        # against gcc's and clang's at every level); a library unit (not
+        # linked) has none, and is only compiled.
+        def expected_(name):
+            if name in refs_:
+                return refs_[name]().encode("ascii")
+            path_ = os.path.join(demo_dir_, name + ".expected")
+            if not os.path.exists(path_):
+                return None
+            with open(path_, "rb") as f:
+                return f.read()
+        for name_ in list(DEMOS) + ["roman", "listsort"]:
+            row_ = rows_by_name_.get(name_, {})
+            src_ = (row_.get("srcs") or [name_ + ".c"])[0]
+            link_ = row_.get("link", False) is True
+            want_ = expected_(name_)
+            wrong_ = [] if (want_ is not None) == link_ else ["a reference output, though not linked and run"
+                                                             if link_ is False else "no reference output"]
             for cc_, lv_ in compilers_:
-                out_, st_, why_ = demo_run(src_, cc_, lv_)
-                if why_ or out_ != want_:
+                if wrong_:
+                    break
+                out_, st_, why_ = demo_run(src_, cc_, lv_, row_.get("defs", []), link_)
+                if why_ or (link_ and out_ != want_):
                     wrong_.append(why_ or f"{cc_} {lv_}: output differs")
-            check(f"demos: {src_} prints its reference output and exits 0 under "
-                  + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
+            check(f"demos: {src_} " + ("prints its reference output and exits 0" if link_ else "compiles alone")
+                  + " under " + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
                   + (f": {wrong_[:3]}" if wrong_ else ""), not wrong_)
 
     # --- generate.py: output and escaping ------------------------------------
@@ -1461,7 +1638,6 @@ try:
         "collatz": [("slice.function", "function 'printf' is variadic; varargs are a later slice")],
         "fizzbuzz": [("slice.string", "string literals are outside the slice"),
                      ("slice.expr", "string literals are outside the slice")],
-        "roman": [("slice.init", "string initialisers are outside the slice")],
         "listsort": [("slice.type", f"a call has type 'pointer to void', outside the slice ({V_})"),
                      ("slice.type", f"a parameter of 'free' has type 'pointer to void', outside the slice ({V_})"),
                      ("slice.type", "the conversion between different pointer types has type 'pointer to void', "
@@ -1491,14 +1667,18 @@ try:
     def demo_fix_(name, pairs):
         # diagnostics_total as collect.py writes it: the kept diagnostics'
         # repeats, nothing dropped.
-        return dict(refused_(name), witness=DEMOS[name][1], diagnostics_total=len(pairs),
+        return dict(refused_(name), witness=fix_wit_[name], diagnostics_total=len(pairs),
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
-    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in DEMOS])
+    # Their witnesses (listsort was void-ptr's demo before #221 let it
+    # compile; its old refusals still classify so).
+    fix_wit_ = dict(collatz="varargs-calls", fizzbuzz="strings", listsort="void-ptr", ticks="volatile",
+                    vfilter="abi-domain", mandel="floats")
+    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
-    check("analyse: each demo's refusals make its witness the "
+    check("analyse: each demo fixture's refusals make its witness the "
           "only blocker, and no demo is off target",
-          sorted(dfpp_) == sorted(DEMOS)
-          and all(set(dfpp_[n_]) == {DEMOS[n_][1]} for n_ in DEMOS)
+          sorted(dfpp_) == sorted(fix_wit_) == sorted(demo_diags_)
+          and all(set(dfpp_[n_]) == {fix_wit_[n_]} for n_ in fix_wit_)
           and gen.off_target(dfx_, dfpp_, wubs_) == [])
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
@@ -1944,6 +2124,16 @@ try:
                    results={"gcc": {"-O1": dict(status="ok", run="unstable",
                                                 runtime=dict(median=None, samples=[], failed="crashed"))}}),
               dict(results, levels=["-O1"]), {}, ubs, {}, "https://github.com/x/y"))
+    # Codex #642 round 3: one diagnostic under two unblockers counts once
+    # in a row without diagnostics_total (its repeats counted).
+    vrow_ = dict(name="v", title="V", kind="classic", record="repo", units=[], other_errors=[],
+                 results={"lean-cc": {"-O1": dict(status="refused", units={})}},
+                 diagnostics=[dict(code="slice.type", message=ty_.format("pointer to volatile __int128"),
+                                   file="a.c", line=1, col=1, repeats=3)])
+    vhtml_ = gen.program_html(vrow_, dict(results, levels=["-O1"]), {}, ubs, gen.reasons(vrow_, rules),
+                              "https://github.com/x/y")
+    check("generate: a diagnostic under two unblockers counts once in the fallback total",
+          "3 diagnostics at -O1" in vhtml_ and "6 diagnostics" not in vhtml_ and "2 diagnostics" not in vhtml_)
     check("generate: a run's verdict shown at a level other than -O1 (lean-cc -O0 differs)",
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num">300 ms</td>',
                     text["p/fib.html"]) is not None)
@@ -4167,6 +4357,70 @@ check("tracker.css: the programs and unblockers tables' text cells wrap, so they
           for c in ("wrap", "tags", "name", "codes"))
       and all(re.search(r"td\." + c + r" \{[^}]*overflow-wrap: anywhere", tcss) for c in ("wrap", "name", "codes"))
       and "table th.num, table td.num { padding-left: 0.5em; padding-right: 0.5em; }" in tcss)
+
+# --- The only-blocker demos through lean-cc (docs/TRACKER.md, Unblockers) ---------
+# Every unblocker has a demo, or says why none can exist (no_demo); and,
+# through collect.py and lean-cc, each demo is refused at -O1 for its
+# witness alone, so that every unblocker with a demo is some program's only
+# blocker, and generate.py --check-witnesses passes. A demo that lean-cc
+# compiles fails here: its unblocker has landed (retire it from
+# unblockers.toml) or needs a new demo. lean-cc is the built one
+# (VCC_TRACKER_LEAN_CC, else .lake/build/bin/lean-cc), which tests/run.sh
+# and the gate build first.
+ubs_d_, rules_d_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+no_demo_ = {u_ for u_, d_ in ubs_d_.items() if "no_demo" in d_}
+witnesses_ = {w_ for _, w_ in DEMOS.values()}
+check("unblockers.toml: every unblocker has an only-blocker demo or a no_demo reason, never both"
+      + ("" if witnesses_ == set(ubs_d_) - no_demo_ else
+         f" (no demo: {sorted(set(ubs_d_) - no_demo_ - witnesses_)}; both: {sorted(witnesses_ & no_demo_)})"),
+      witnesses_ == set(ubs_d_) - no_demo_ and "unclassified" in no_demo_)
+lean_cc_ = os.environ.get("VCC_TRACKER_LEAN_CC") or os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
+if not (os.path.isfile(lean_cc_) and os.access(lean_cc_, os.X_OK) and shutil.which("gcc")):
+    check(f"demos through lean-cc: lean-cc ({lean_cc_}) and gcc are there (build lean-cc first)", False)
+else:
+    ldir_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-demos-")
+    try:
+        lout_ = os.path.join(ldir_, "results.json")
+        try:
+            # Bounded in a process group of its own (procgroup.py), its
+            # scratch (TMPDIR) under this test's directory, so a timeout
+            # leaves neither compilers nor files behind.
+            ltmp_ = os.path.join(ldir_, "tmp")
+            os.makedirs(ltmp_)
+            lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                       "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
+                                       "--run-reps", "1", "--only", ",".join(DEMOS), "--out", lout_],
+                                      3600, input=None, text=True, tmpdir=ltmp_,
+                                      taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
+                                      env=dict(os.environ, TMPDIR=ltmp_))
+            lres_ = None
+            if lr_.returncode == 0:
+                with open(lout_, encoding="utf-8") as f:
+                    lres_ = json.load(f)
+        except subprocess.TimeoutExpired:
+            lr_, lres_ = None, None
+        check("demos through lean-cc: collect.py collects them"
+              + ("" if lres_ else f": {(lr_.stderr[-300:] if lr_ else 'timed out')!r}"), lres_ is not None)
+        if lres_ is not None:
+            lper_, lust_, _ = gen.analyse(lres_, ubs_d_, rules_d_)
+            got_ = {p_["name"]: (gen.program_status(p_), sorted(lper_.get(p_["name"], {})))
+                    for p_ in lres_["programs"]}
+            off_ = {n_: got_.get(n_) for n_, (_, w_) in DEMOS.items() if got_.get(n_) != ("refused", [w_])}
+            badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
+                     if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
+            check("demos through lean-cc: each collected row carries its declared witness"
+                  + ("" if not badw_ else f": {badw_}"), not badw_)
+            check("demos through lean-cc: each is refused at -O1 for its witness alone"
+                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(DEMOS))
+            nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
+            check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
+                  + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as lerr_:
+                lrc_ = gen.main(["--results", lout_, "--out", os.path.join(ldir_, "site"), "--check-witnesses"])
+            check(f"demos through lean-cc: generate.py --check-witnesses exits 0 (got {lrc_})"
+                  + ("" if lrc_ == 0 else f": {lerr_.getvalue()[-300:]!r}"), lrc_ == 0)
+    finally:
+        shutil.rmtree(ldir_, ignore_errors=True)
 
 # --- The workflow ------------------------------------------------------------------
 wf_path = os.path.join(ROOT, ".github", "workflows", "tracker.yml")

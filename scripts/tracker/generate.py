@@ -15,7 +15,8 @@ Run with python3 -I. Usage:
   generate.py --results FILE --out DIR [--bench FILE...] [--unblockers FILE]
               [--repo-url URL] [--check-witnesses]
 With --check-witnesses it exits 3, after writing every page, when an
-unblocker that blocks some program is the only blocker of none.
+unblocker that blocks some program is the only blocker of none, or an
+only-blocker demo is off target.
 """
 import argparse
 import html
@@ -47,6 +48,11 @@ STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "ban
 # The quoted parts of a diagnostic ('pointer to const char'), paired from
 # the left.
 QUOTED = re.compile(r"'([^']*)'")
+# The quoted types of the intake's messages, by the words its templates put
+# before a type (Slice.lean, QualType.show: "has type 'T'", "of type 'T'",
+# "from 'T' to 'U'", "a cast of 'T'", "decay of 'T'", "a comparison of 'T'
+# values"), not the names they quote ("'x' in 'f'", "function 'f'").
+TYPE_QUOTED = re.compile(r"(?:\btype|\bfrom|\bto|\bcast of|\bdecay of|\bcomparison of) '([^']*)'")
 QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
 # C17 6.4.1's keywords: a quoted keyword names a type or construct, not an
 # identifier, and is kept (`'double'`, `'return'`).
@@ -92,6 +98,8 @@ def load_unblockers(path):
                 raise DataError(f"{path}: {uid}: {k} must be positive integers")
         if not isinstance(u.get("order"), int):
             raise DataError(f"{path}: {uid}: order must be an integer")
+        if "no_demo" in u and not (isinstance(u["no_demo"], str) and u["no_demo"].strip()):
+            raise DataError(f"{path}: {uid}: no_demo must be a reason")
         if u.get("plan") and not re.match(r"^[a-z0-9-]+$", u["plan"]):
             raise DataError(f"{path}: {uid}: plan must be a heading slug")
         ubs[uid] = u
@@ -99,28 +107,69 @@ def load_unblockers(path):
     for r in t.get("rule", []):
         if r.get("unblocker") not in ubs:
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
-        rules.append(dict(code=r["code"], match=re.compile(r["match"]) if r.get("match") else None,
+        if "also" in r and r["also"] is not True:
+            raise DataError(f"{path}: rule for {r.get('code')!r}: also must be true")
+        if "alone" in r and (r["alone"] is not True or r.get("also")):
+            raise DataError(f"{path}: rule for {r.get('code')!r}: alone must be true, on a rule without also")
+        code = r.get("code")
+        codes = code if isinstance(code, list) else [code]
+        if not codes or not all(isinstance(c, str) and c for c in codes):
+            raise DataError(f"{path}: rule for {code!r}: code must be a code or a nonempty list of them")
+        if r.get("also") and any(c == "*" or c.endswith(".*") for c in codes):
+            raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
+        rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
                           quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
-                          unblocker=r["unblocker"]))
+                          type=re.compile(r["type"]) if r.get("type") else None,
+                          unblocker=r["unblocker"], also=r.get("also") is True,
+                          alone=r.get("alone") is True))
     if "unclassified" not in ubs:
         raise DataError(f"{path}: no 'unclassified' unblocker")
     return ubs, rules
 
 
-def classify(code, message, rules):
-    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that fits."""
+def rule_codes(r):
+    """The codes rule R names: its code, or each of its list."""
+    return tuple(r["code"]) if isinstance(r["code"], list) else (r["code"],)
+
+
+def fits(r, code, message):
+    """Whether rule R fits the diagnostic CODE/MESSAGE."""
+    if not any(c == "*" or c == code or (c.endswith(".*") and code.startswith(c[:-1])) for c in rule_codes(r)):
+        return False
+    if r["match"] is not None and not r["match"].search(message):
+        return False
+    if r.get("type") is not None and not any(r["type"].search(t) for t in TYPE_QUOTED.findall(message)):
+        return False
+    return r["quoted"] is None or any(r["quoted"].search(q) for q in QUOTED.findall(message))
+
+
+def first_rule(code, message, rules):
+    """The first rule without `also` that fits the diagnostic, or None."""
     if not code:
-        return "unclassified"
-    for r in rules:
-        c = r["code"]
-        fits = (c == "*" or c == code or
-                (c.endswith(".*") and code.startswith(c[:-1])))
-        if not fits or (r["match"] is not None and not r["match"].search(message)):
-            continue
-        if r["quoted"] is not None and not any(r["quoted"].search(q) for q in QUOTED.findall(message)):
-            continue
-        return r["unblocker"]
-    return "unclassified"
+        return None
+    return next((r for r in rules if not r.get("also") and fits(r, code, message)), None)
+
+
+def classify(code, message, rules):
+    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that
+    fits, of those without `also`."""
+    r = first_rule(code, message, rules)
+    return r["unblocker"] if r else "unclassified"
+
+
+def classify_all(code, message, rules, primary=None):
+    """The unblocker ids of the diagnostic CODE/MESSAGE: its first match
+    (classify; or PRIMARY, when the caller has chosen it), then each other
+    unblocker an `also` rule that fits adds, in table order. A first match
+    whose rule is marked `alone` (a refusal naming its own cause) takes no
+    others."""
+    r0 = first_rule(code, message, rules)
+    out = [primary if primary is not None else r0["unblocker"] if r0 else "unclassified"]
+    if code and not (r0 and r0.get("alone")):
+        for r in rules:
+            if r.get("also") and r["unblocker"] not in out and fits(r, code, message):
+                out.append(r["unblocker"])
+    return out
 
 
 # An optimisation option, in a plain spelling: -O, -O0 to -O3, -Os, -Oz,
@@ -463,12 +512,42 @@ def program_status(p):
     return r.get("status", "error") if r else "missing"
 
 
-def reasons(p, rules):
-    """{unblocker: {(code, normalised message): [diagnostics]}} of P."""
+# A variadic definition gets two refusals at its own location (#335): the
+# slice.abi one, which says it is a definition, and slice.function's "is
+# variadic", which a call of a variadic function gets too (at the call).
+VARIADIC_DEF = re.compile(r"^the function '([^']*)' is variadic, and a variadic definition ")
+VARIADIC_FN = re.compile(r"^function '([^']*)' is variadic; ")
+
+
+def variadic_defs(diags, rules):
+    """{(file, line, col, name): unblocker} of each variadic definition
+    DIAGS refuse (slice.abi), with a location: the unblocker the table
+    gives that slice.abi diagnostic."""
     out = {}
+    for d in diags:
+        m = VARIADIC_DEF.match(d.get("message", "")) if d.get("code") == "slice.abi" else None
+        if m and d.get("file") is not None and d.get("line") is not None:
+            out[(d.get("file"), d.get("line"), d.get("col"), m.group(1))] = classify(d["code"], d["message"], rules)
+    return out
+
+
+def reasons(p, rules):
+    """{unblocker: {(code, normalised message): [diagnostics]}} of P. A
+    slice.function "is variadic" refusal at the location of the slice.abi
+    refusal of the same function's variadic definition is that definition's
+    (the unblocker the table gives that slice.abi refusal: varargs-defs),
+    not a call's. A diagnostic counts under each unblocker it needs
+    (classify_all)."""
+    out = {}
+    defs = variadic_defs(p.get("diagnostics", []), rules)
     for d in p.get("diagnostics", []):
-        u = classify(d.get("code"), d.get("message", ""), rules)
-        out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
+        us = classify_all(d.get("code"), d.get("message", ""), rules)
+        m = VARIADIC_FN.match(d.get("message", "")) if d.get("code") == "slice.function" else None
+        key = (d.get("file"), d.get("line"), d.get("col"), m.group(1)) if m else None
+        if key in defs:
+            us = classify_all(d.get("code"), d.get("message", ""), rules, primary=defs[key])
+        for u in us:
+            out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
     if program_status(p) != "refused":
         # An error or a failed link is not a refusal: its messages are shown
         # on its page, and it adds nothing to the refusal tables.
@@ -538,7 +617,7 @@ COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
 
 def check_witness_rows(results, ubs):
     """A DataError unless every demo row (a row with `witness`) names an
-    unblocker that can be witnessed, its results and their lean-cc entry
+    unblocker that can be witnessed (not unclassified, no no_demo), its results and their lean-cc entry
     are objects where present and, if its lean-cc -O1 key is present, it
     has a record with one of the collector's verdicts (collect.py). That
     holds beside missing inputs too: they take precedence in the verdict
@@ -551,7 +630,7 @@ def check_witness_rows(results, ubs):
         w = p["witness"]
         # `unclassified` is not an unblocker a demo can be written for
         # (docs/TRACKER.md), so it is no demo's witness.
-        if not isinstance(w, str) or w not in ubs or w == "unclassified":
+        if not isinstance(w, str) or w not in ubs or w == "unclassified" or "no_demo" in ubs[w]:
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         res = p.get("results", {})
         lean = res.get("lean-cc", {}) if isinstance(res, dict) else None
@@ -1092,7 +1171,9 @@ def program_html(p, results, bench, ubs, rs, repo):
 
     # Reasons.
     if rs:
-        total = p.get("diagnostics_total", sum(len(v) for g in rs.values() for v in g.values()))
+        # One diagnostic can be under two unblockers (classify_all): the
+        # total counts the row's diagnostics, not their placements.
+        total = p.get("diagnostics_total", sum(d.get("repeats", 1) for d in p.get("diagnostics", [])))
         out.append(f"<h2>Why lean-cc refuses it</h2><p>{esc(total)} diagnostics at -O1, by unblocker.</p>")
         for u in sorted(rs, key=lambda u: ub_order(ubs, u)):
             ub = ubs[u]
