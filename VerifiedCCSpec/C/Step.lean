@@ -2113,7 +2113,7 @@ inductive Step : State → Option Event → State → Prop
   `volRMW` does not make it), as `volRMWReadConflictUB` is within one
   expression. -/
   | asmVolRMWConflictUB {e r r' e' info outs ins res i k a stk m m' evs eR} :
-      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' →
+      ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.prog a.unit) r m evs r' m' →
       (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
   /-- Every operand evaluated, and the block cannot start: an operand's
@@ -2199,14 +2199,14 @@ inductive Step : State → Option Event → State → Prop
   alone, at the same position, `Plug2`, has no conflict, nor with an
   `asm` operand evaluated before, `ExprCont.asmConflict`). -/
   | volRMW {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e → Plug2 e r r' e' (rmwAfterRead r') eR →
-      VolRMW L.target r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →
+      VolRMW L.target (L.prog a.unit) r m evs r' m' → ¬ ExprConflict eR → ¬ c.asmConflict eR.touched →
       Step (.expr e c k a stk m) none (.emit evs (.expr e' c k a (evs.foldl recordEv stk) m'))
   /-- One whose read conflicts with an unsequenced access (C11 6.5p2: in
   `(v = 4) + v++`, once the assignment is made) is undefined once the
   read is made, as an access is once it conflicts (`exprConflictUB`):
   after the read's event, without the write. -/
   | volRMWReadConflictUB {e r r' e' c k a stk m m' evs eR} : ¬ ExprConflict e →
-      Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target r m evs r' m' → ExprConflict eR →
+      Plug2 e r r' e' (rmwAfterRead r') eR → VolRMW L.target (L.prog a.unit) r m evs r' m' → ExprConflict eR →
       Step (.expr e c k a stk m) none (.emit (evs.take 1) .wrong)
   /-- One with no step, also once more addresses are revealed
   (`Mem.RevealMore`, as `Step.volUB`), is undefined, after the read's
@@ -2214,7 +2214,7 @@ inductive Step : State → Option Event → State → Prop
   comes after it, as in `v += INT_MAX` with `v` holding 1). As for the
   other redexes, not once a conflict is there (`exprConflictUB`). -/
   | volRMWUB {e r r' e' c k a stk m m₁ evs} : ¬ ExprConflict e → Plug e r r' e' → VolRMWRedex L.target r → Mem.RevealMore m m₁ →
-      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target r m₁ evs' r'' m') →
+      VolRMWReadEvs L.target r m₁ evs → (¬ ∃ evs' r'' m', VolRMW L.target (L.prog a.unit) r m₁ evs' r'' m') →
       Step (.expr e c k a stk m) none (.emit evs .wrong)
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*).
   /-- A declaration without an initialiser (`init x #[]`, lean-c-frontend

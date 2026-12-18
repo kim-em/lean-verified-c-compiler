@@ -40,7 +40,7 @@ message:
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
 * it asks for a guarantee that a later milestone provides (`-shared`:
-  milestone 6's shared-library check; the hardening options: milestone
+  milestone 6's checked `-shared` link, PIC PR 6b; the hardening options: milestone
   11, except `-fstack-clash-protection`, accepted before then under the
   dated exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
@@ -168,7 +168,7 @@ def whySemantics : String := "it changes the meaning of programs (PLAN.md: flags
 def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow Annex F with the default MXCSR"
 def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
-def whyPic : String := "a shared library is checked as one only from milestone 6's shared-library check, the checked -shared link of PIC PR 6b (after its prerequisites, the reader and the library statement of PIC PRs 4 and 5; docs/design/CODE-MODELS.md section 10); -fpic and -fPIC objects for executables are accepted"
+def whyPic : String := "lean-cc's own shared-library link waits for milestone 6's checked -shared link, PIC PR 6b (after PIC PRs 4b and 5; PIC PR 4a's --check-image already checks a shared object linked elsewhere; docs/design/CODE-MODELS.md section 10); -fpic and -fPIC objects for executables are accepted"
 def whyStaticPie : String := "lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
 def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, milestone 6's planned GNU ld -Bsymbolic-functions link (docs/design/CODE-MODELS.md section 10, PR 6b)"
 def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"

@@ -566,7 +566,7 @@ json.dump(r, open(sys.argv[2], "w"))' "$app.rec" "$app.bad.rec" \
 else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2" 2>/dev/null)"; fi
 # A shared library is still refused, with -fPIC as without.
 if ! fp -pie "$cc" -fPIC -shared "$out/fakepie/pc.c" -o "$out/fakepie/pc.so" 2>"$out/fakepie/err" \
-   && has -F "'-shared' is not supported: a shared library is checked as one only from milestone 6's shared-library check" < "$out/fakepie/err" \
+   && has -F "'-shared' is not supported: lean-cc's own shared-library link waits for milestone 6's checked -shared link" < "$out/fakepie/err" \
    && [ ! -e "$out/fakepie/pc.so" ]; then
   pass "code model: -fPIC -shared is refused (the checked shared link is PIC PR 6b, after PRs 4 and 5)"
 else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi

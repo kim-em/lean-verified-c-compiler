@@ -1092,7 +1092,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
 # A separate signed size is no size to ld: -G +8 is a shared request and
 # an input +8; joined, -G+8 is a size (Codex round 16 on PR #155).
 printf 'INPUT(x.o)\n' > "$tmpl/+8"
-refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "a shared library is checked as one only from milestone 6's shared-library check" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
+refused_with "-Wl,-G,+8 (a shared request, +8 an input)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib -Wl,-e,f f.s -Wl,-G,+8 -o g1
 rm -f "$tmpl/+8"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null) \
@@ -1143,7 +1143,7 @@ refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a
 refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
-refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "a shared library is checked as one only from milestone 6's shared-library check" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
+refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "lean-cc's own shared-library link waits for milestone 6's checked -shared link" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
 for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter; do
   refused_with "-### -Wl,-${w%%:*} (ld's -${w#*:}, which the table leaves out, not a short option joined)" "ld reads '-${w%%,*}' as its option --${w#*:}, which lean-cc does not support" -### -nostdlib f.s -Wl,-${w%%:*} -o f
 done

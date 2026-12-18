@@ -51,8 +51,8 @@ open VerifiedCC.Proof.CStep
 def IntConv (k : ConvKind) : Prop :=
   k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast
 
-theorem conv_int_inv {T : Target} {m m' : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} {v v' : C.Val}
-    (hk : IntConv k) (h : C.Conv T m k (.int k₁) (.int k₂) v m' v') :
+theorem conv_int_inv {T : Target} {P : LeanCFrontend.Ast.Program} {m m' : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} {v v' : C.Val}
+    (hk : IntConv k) (h : C.Conv T P m k (.int k₁) (.int k₂) v m' v') :
     ∃ xi, v = .int xi ∧ m' = m ∧ v' = .int (C.convInt T k₂ xi) := by
   cases h with
   | int _ h₁ h₂ => cases h₁; cases h₂; exact ⟨_, rfl, rfl, rfl⟩
@@ -64,8 +64,8 @@ theorem conv_int_inv {T : Target} {m m' : C.Mem} {k : ConvKind} {k₁ k₂ : Int
   | fltToWide _ h => cases h
   | _ => first | contradiction | (rcases hk with h | h | h | h | h <;> cases h)
 
-theorem conv_int {T : Target} {m : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : IntConv k) (xi : Int) :
-    C.Conv T m k (.int k₁) (.int k₂) (.int xi) m (.int (C.convInt T k₂ xi)) :=
+theorem conv_int {T : Target} {P : LeanCFrontend.Ast.Program} {m : C.Mem} {k : ConvKind} {k₁ k₂ : IntKind} (hk : IntConv k) (xi : Int) :
+    C.Conv T P m k (.int k₁) (.int k₂) (.int xi) m (.int (C.convInt T k₂ xi)) :=
   .int hk rfl rfl
 
 /-! ### Temporaries -/

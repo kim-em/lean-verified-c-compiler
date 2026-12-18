@@ -49,6 +49,8 @@ the frontend's nodes for the same expressions.
 
 namespace VerifiedCC.C.SemTestsFltCompound
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
@@ -378,7 +380,7 @@ theorem fcompound_volatile_out :
 of: the `double` sum `0.0 + y`, converted back to `int`. -/
 theorem fcompound_int_parts {y : BitVec 64} {r' : RExpr} {m' : Mem}
     (h : Red ctxA (.op (caN .add .double intTy dQT) intTy [.loc (.blk 0 0) [], .val (.f64 y) []]) dObj r' m') :
-    ∃ z m₃ z', FltArith .f64 .add (.f64 0) (.f64 y) z ∧ Conv T dObj .assign (.float .double) (.int .int) z m₃ z' := by
+    ∃ z m₃ z', FltArith .f64 .add (.f64 0) (.f64 y) z ∧ Conv T (ctxA.L.prog ctxA.act.unit) dObj .assign (.float .double) (.int .int) z m₃ z' := by
   obtain ⟨_, _, h, hnp⟩ := VerifiedCC.C.nonPend_of_imm (by simp [RExpr.done]) (by simp) h
   cases h with
   | defer => exact absurd rfl (hnp _ _)
@@ -623,7 +625,7 @@ theorem fcompound_div :
 
 /-- A quiet NaN has no `int` value: no conversion of it back. -/
 theorem qnan_no_int (m m₃ : Mem) (z' : Val) :
-    ¬ Conv T m .assign (.float .double) (.int .int) (.f64 qnan64') m₃ z' := by
+    ¬ Conv T P m .assign (.float .double) (.int .int) (.f64 qnan64') m₃ z' := by
   intro hc
   cases hc with
   | fltToInt _ hs hf hd _ _ hr =>

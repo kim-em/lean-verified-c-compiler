@@ -85,6 +85,8 @@ end VerifiedCC.C
 
 namespace VerifiedCC.C.SemTests
 
+variable {P : LeanCFrontend.Ast.Program}
+
 open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
@@ -444,7 +446,7 @@ def highObj : Mem := mem1 (blk0 4 4 (.object true) .unit (some 4294967296) true)
 /-- Converting a pointer whose address does not fit `int` to `int` is
 undefined (C11 6.3.2.3p6): no conversion. -/
 theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
-    ¬ Conv T highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P highObj .pointerToInt (.pointer intTy) (.int .int) (.ptr (.blk 0 0)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
