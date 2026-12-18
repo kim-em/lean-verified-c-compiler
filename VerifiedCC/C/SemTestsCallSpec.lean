@@ -1897,6 +1897,16 @@ theorem hh_not_symAddr : ¬ SymAddr LHH EnvSpec.any hMem [] hSym 64 := by
   rw [hd] at hdefs
   simp at hdefs
 
+/-- **The one-definition clause holds whatever the operations**: with
+operations that have no outcome (`.threadStart` is never permitted,
+`Mem.EnvOps`), `SymAddr`'s target clauses hold vacuously, but `h`'s two
+definitions in `LHH` still rule it out. -/
+theorem hh_not_symAddr_noOutcome : ¬ SymAddr LHH EnvSpec.any hMem [.threadStart] hSym 64 := by
+  rintro ⟨u, d, body, hdefs, -⟩
+  have hd : LHH.funDefs hSym = [(0, hF, hBody), (1, hF, hBody)] := rfl
+  rw [hd] at hdefs
+  simp at hdefs
+
 /-- **The symbol's address is a premise** (`CImplementsFrom`): `LGd`
 defines no `h`, so no call is a call of `h`, and the units implement
 `retSpec seven` for `h` vacuously; the call in at 64 to `g`, which

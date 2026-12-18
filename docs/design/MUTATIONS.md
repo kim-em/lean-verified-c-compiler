@@ -6424,7 +6424,9 @@ either of two addresses with the same low byte. `cs-symaddr-some` is
 killed by `fu_not_symAddr` (`p`'s block at 64 or 320),
 `cs-admits-some` by `o5_not_admits` (an object at 68, where `n` must
 be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (the invariant
-holds after the reveal at 68, not at 324).
+holds after the reveal at 68, not at 324). `cs-symaddr-onedef-inside`
+asks the one-definition clause only of the outcomes, so that operations
+with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
 `cs-admits-none` makes
 `CallAdmits` reject every call whose arguments decode for a covered
 target; where none does, `CallAdmits` holds either way
@@ -6447,10 +6449,10 @@ invariant and a user-invariant test of `KeepsInv.yield`
 `died_not_minv` and `cons_not_minv`):
 `bnd_not_minv` (VerifiedCC/C/SemTestsMInv.lean, which imports only the
 definitions) takes a memory with a live block at its `next` that meets
-the other clauses. The 42
+the other clauses. The 43
 identifiers of the table were run together in one batch (`python3
-scripts/mutation_check.py -j 4` followed by the 42 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`): 42/42 killed by the named test.
+scripts/mutation_check.py -j 4` followed by the 43 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 43/43 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
@@ -6496,6 +6498,7 @@ its own fixture and mutant in #519.
 | `cs-admits-target-before` | C/CallSpec | CallAdmits: the target is judged before the call's operations, so a call whose own read makes its callee callable is not constrained | C/SemTestsCallSpec `rk_not_admits` | not measured |
 | `cs-symaddr-before` | C/CallSpec | SymAddr: the target and its uniqueness are judged before the call's operations, so a callback the call's own read makes callable is not a call of the symbol | C/SemTestsCallSpec `after_reads_symAddr` | not measured |
 | `cs-symaddr-some` | C/CallSpec | SymAddr: one outcome of the call's operations in which the symbol is the only target suffices | C/SemTestsCallSpec `fu_not_symAddr` | not measured |
+| `cs-symaddr-onedef-inside` | C/CallSpec | SymAddr: the one-definition clause is asked only of the operations' outcomes, so with none every symbol has every address | C/SemTestsCallSpec `hh_not_symAddr_noOutcome` | not measured |
 | `cs-admits-some` | C/CallSpec | CallAdmits: one outcome of the call's operations whose decodings bind suffices | C/SemTestsCallSpec `o5_not_admits` | not measured |
 | `cs-cimpl-inv-some` | C/CallSpec | CImplementsFrom: one outcome of the call's operations satisfying the invariant suffices | C/SemTestsCallSpec `o_inv_used` | not measured |
 | `cs-cimpl-minv-drop` | C/CallSpec | CImplementsFrom: the entry memory need not be well formed (`MInv`), so a return may have no snapshot and be stuck | C/SemTestsCallSpec `h_seven` | not measured |
