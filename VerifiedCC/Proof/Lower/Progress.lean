@@ -15,9 +15,10 @@ gone wrong, or C is stuck, or `Lc` has a step.
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
   `StRAt.allOK`, for an expression match from `ExprFactsAt.codeOK`;
+  it takes no flag;
 
-each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
-`RelAt`, `ExprFactsAt fl`).
+and, each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
+`RelAt`, `ExprFactsAt fl`):
 * a returning activation: C goes wrong silently, or C is stuck, or `Lc`
   steps (`ret_progress`);
 * the environment, with a call pending, computes silently (or breaks

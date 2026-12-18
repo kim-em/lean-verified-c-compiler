@@ -22,7 +22,8 @@ double f(double x, int n) {
 as the frontend elaborates it (written out here, with its `__va_list_tag`
 composite and its declarations' locations dropped),
 with a floating parameter and a floating local, a floating initialiser, a
-floating test, a floating compound assignment, a `switch` on a
+comparison of `double` operands (an `int` result, C17 6.5.8p6, so the
+`if` is not a floating controlling expression), a floating compound assignment, a `switch` on a
 conversion of a `double` to `int` (`ftoi`), a floating product, a
 conversion of an `int` to `float` (`itof`), and a call of an external
 function with `double` and `float` arguments and a `double` result. The
@@ -36,8 +37,8 @@ environment contract violation after a prefix of its trace.
 
 On that setting, entering `f` with `x = -0.0` binds C's parameters as
 the lowered binding does (`actR_entry`), `-0.0` stored with its sign.
-The lowered unit's declarations of `g` agree with the call's signature
-(`Lc.ExtSigOK`). A second unit, defining `double d0 = -0.0;`, lowers at
+The lowered call of `g` in `f` has the signature of every lowered
+declaration of `g` (`Lc.ExtSigOK`). A second unit, defining `double d0 = -0.0;`, lowers at
 `true` only, and a startup memory of it has objects of positive sizes
 (`objPos_init`).
 -/
@@ -178,9 +179,11 @@ def negZero64 : BitVec 64 := 0x8000000000000000
 parameters to the same values (`C.BindParams`, from `actR_entry` on the
 closed setting), with the activations related at `true`; `-0.0` is its
 own value at entry (`C.entryVal`, a prototyped `double` parameter), so
-C initialises the parameter object of `x` with it at the chunk of a
-binary64 (`C.accessOf`), whose eight little-endian bytes end in `0x80`,
-the sign (`C.Mem.encode`); the lowering gives `x` slot 0 as binary64. -/
+C's binding initialises the parameter object of `x` with it at the
+chunk of a binary64 (`C.accessOf`), whose encoding is eight
+little-endian bytes ending in `0x80`, the sign (`C.Mem.encode`); the
+lowering gives `x` slot 0 as binary64. This checks the binding relation,
+the chunk and the encoding, not the bytes of the resulting memory. -/
 example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
     (h : BindParams fn.slots (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
@@ -197,12 +200,32 @@ example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true 
 
 /-! ### The external call's signature -/
 
-/-- **The lowered unit's declarations of `g` agree with the call's
-signature** (`Lc.ExtSigOK`, which `Lc.CallStep.external` asks), decided
-by the kernel on the lowered unit, and there is such a declaration. -/
-example : Lc.ExtSigOK (cLcs.map (·.decls)) "g" ⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩ ∧
-    ∃ ds ∈ cLcs.map (·.decls), ∃ d ∈ ds, d.name = { name := "g", internal := false } :=
-  ⟨by unfold Lc.ExtSigOK; decide +kernel, by decide +kernel⟩
+/-- The signatures of a statement's call instructions, in order. -/
+def callSigs : Lc.Stmt → List Sig
+  | .instr (.call _ _ sig _) => [sig]
+  | .seq a b | .ite _ a b => callSigs a ++ callSigs b
+  | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b => callSigs b
+  | _ => []
+
+/-- The signatures of the calls in the lowered bodies of the functions
+named `f`. -/
+def callSigsOf (us : List Lc.Unit) (f : String) : List Sig :=
+  (us.flatMap (·.funcs)).flatMap fun fn => if fn.name.name == f then callSigs fn.body else []
+
+/-- **The lowered call of `g` and the lowered declarations of `g`
+agree**: the one call in `f`'s lowered body has the signature
+`(binary64, binary32) → binary64`, and every lowered declaration of
+`g` has that signature (`Lc.ExtSigOK`, which `Lc.CallStep.external`
+asks), and there is one; all decided by the kernel on the lowered unit. -/
+example : callSigsOf cLcs "f" = [⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩] ∧
+    (∀ sig ∈ callSigsOf cLcs "f", Lc.ExtSigOK (cLcs.map (·.decls)) "g" sig) ∧
+    ∃ ds ∈ cLcs.map (·.decls), ∃ d ∈ ds, d.name = { name := "g", internal := false } := by
+  have hc : callSigsOf cLcs "f" = [⟨[.flt .f64, .flt .f32], some (.flt .f64)⟩] := by decide +kernel
+  refine ⟨hc, ?_, by decide +kernel⟩
+  rw [hc]
+  intro sig hs
+  rw [List.mem_singleton] at hs; subst hs
+  unfold Lc.ExtSigOK; decide +kernel
 
 /-! ### A floating object at startup -/
 
@@ -231,7 +254,8 @@ instance : Profiles [dUnit] := ⟨fun _ => C.Profile.base⟩
 
 /-- **A startup memory of a unit defining a `double` object** has
 objects of positive sizes (`objPos_init` at `true`, through
-`objDef_pos` at the `double`'s size, 8 bytes). -/
+`objDef_pos`); the `double`'s object size is 8 bytes. This checks the
+type's size, not the size of `d0`'s block in `m₀`. -/
 example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
     CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
   ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩

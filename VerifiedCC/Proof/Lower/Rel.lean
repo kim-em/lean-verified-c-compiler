@@ -58,7 +58,7 @@ objects (`StateObjs`, `ScopeObjs.lean`), and the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`).
 
-`Rel.step` turns a step lemma's result (`Matched`: C takes a step with
+`RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a
 matching state with the invariants) into the step clause of `Sem.BSim`.
 

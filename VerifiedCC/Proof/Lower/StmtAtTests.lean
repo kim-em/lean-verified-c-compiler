@@ -49,8 +49,8 @@ the floats slice (`fl = true`):
   argument list becomes one ordered ABI list in C and in the target,
   the memory unchanged, and no other on either side (`toAbiList_c`,
   `toAbiList_lc`); a binary32
-  `-0.0` result and a `float` function's closing brace (`missingFlt`,
-  any 32 bits of class SSE, C17 6.9.1p12) go out alike in C and in the
+  `-0.0` result and a `float` function's missing result (`missingFlt`,
+  any 32 bits of class SSE, C17 6.9.1p12) are encoded alike in C and in the
   target (`toAbiRetAt_c`), and bits of class INTEGER are neither; a
   pending `float` call's SSE response resumes its caller with its bits
   in the destination (`Lc.Step.extRet`), an INTEGER one of the same
@@ -329,18 +329,21 @@ example {tb : Array Composite} {te : Array EnumInfo} {m m' : C.Mem} :
   rcases h with _ | ⟨h1, -⟩
   cases h1
 
-/-- **A binary32 `-0.0` result** goes to the environment as SSE with its
-sign, in C and in the target at `true` (`toAbiRetAt_c`). -/
+/-- **A binary32 `-0.0` result's ABI encoding**: as SSE with its sign,
+in C and in the target at `true` (`toAbiRetAt_c`). This checks the
+encoding relation (`ToAbiRet`), not a `retOut` transition. -/
 example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} :
     C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) ∧
       Cfg.ToAbiRet m (some (.flt .f32)) (.f32 negZero32) m (some (.sse 32 negZero32)) := by
   have hc : C.ToAbiRet (srcL ps) tb te m fltQ.ty (.f32 negZero32) m (some (.sse 32 negZero32)) := .val (.f32 rfl)
   exact ⟨hc, toAbiRetAt_c (fl := true) (rt := fltQ) (.inr ⟨_, rfl, by decide, fun q h => (by cases h), by decide⟩) hc⟩
 
-/-- **The closing brace of a `float` function** (its result unused by
-the caller, C17 6.9.1p12) gives the environment any 32 bits of class SSE
-(`missingFlt`), in C and in the target, for every payload `a`; bits of
-class INTEGER are no such result. -/
+/-- **The ABI encoding of a `float` function's missing result** (the
+`.void` its closing brace returns, a result the caller must not use,
+C17 6.9.1p12): any 32 bits of class SSE (`missingFlt`), in C and in the
+target, for every payload `a`; bits of class INTEGER are no such
+result. This checks the encoding relation (`ToAbiRet`), not the
+fallthrough transition. -/
 example {ps : List Program} [Profiles ps] {tb : Array Composite} {te : Array EnumInfo} {m : C.Mem} (a : BitVec 32) :
     C.ToAbiRet (srcL ps) tb te m fltQ.ty .void m (some (.sse 32 a)) ∧
       Cfg.ToAbiRet m (some (.flt .f32)) .void m (some (.sse 32 a)) ∧
@@ -391,16 +394,22 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
 /-- **A callback with mixed INTEGER and SSE arguments**: an `int`, a
 binary32 `-0.0` and a binary64 NaN fit `(int, float, double)`
 (`ArgsFit`), and read as those values, bits unchanged, in C and in the
-target (`ofAbiListAt_c`); with the binary32 value as INTEGER they do not
-fit. -/
+target (`ofAbiListAt_c`), the target reading no others (the NaN keeps
+its payload); with the binary32 value as INTEGER they do not fit. The
+transition-level shape rule of a call in (`CallInShape` in
+`EnvViolation`) is not exercised here. -/
 example {m : C.Mem} {tb : Array Composite} {te : Array EnumInfo} :
     Cfg.ArgsFit (mixLc.map (·.1)) mixAbi ∧
       ¬ Cfg.ArgsFit (mixLc.map (·.1)) [.mk 32 (BitVec.ofInt 32 (-7)), .mk 32 negZero32, .sse 64 nanPay64] ∧
       Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m (mixLc.map (·.2)) ∧
-      C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) := by
+      C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) ∧
+      (∀ {m' vs}, Cfg.OfAbiList m (mixLc.map (·.1)) mixAbi m' vs → m' = m ∧ vs = mixLc.map (·.2)) := by
   have hc : C.OfAbiList Target.x86_64_linux tb te m (mixC.map (·.1)) mixAbi m (mixC.map (·.2)) :=
     .cons (.int (n := 4) (by decide) (by decide) (by decide)) (.cons (.f32 rfl) (.cons (.f64 rfl) .nil))
-  exact ⟨by decide, by decide, ofAbiListAt_c mix_abiTy hc, hc⟩
+  refine ⟨by decide, by decide, ofAbiListAt_c mix_abiTy hc, hc, fun {m' vs} h => ?_⟩
+  rcases h with _ | ⟨h1, h⟩; rcases h with _ | ⟨h2, h⟩; rcases h with _ | ⟨h3, h⟩; cases h
+  cases h1; cases h2; cases h3
+  exact ⟨rfl, by decide⟩
 
 /-- **The callback, during a pending call**: a function of the units at
 `fa` with parameters `(int, float, double)` is called in with the mixed

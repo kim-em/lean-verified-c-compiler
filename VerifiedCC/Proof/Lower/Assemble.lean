@@ -9,11 +9,11 @@ import VerifiedCC.Proof.Lower.Statement
 # The assembly of `Lower.correct`
 
 The backward simulation from the lowered units' `Lc.lts` to the C units'
-`C.openLTS`, with the overall relation `Rel` (`Rel.lean`), from its step
+`C.openLTS`, with the overall relation `RelAt fl` (`Rel.lean`), from its step
 lemmas:
 
 * `RelAt.reach`: a target step that every matching C state with the
-  invariants reaches (`Reach`, `ExprFacts.lean`) is matched as
+  invariants reaches (`ReachAt fl`, `ExprFacts.lean`) is matched as
   `Sem.BSim.step` asks; the invariants of the C state reached are those
   of the matching state, along C's steps (`InvAt.star`);
 * `Matched.reach`: the step lemmas of the environment and of returns
