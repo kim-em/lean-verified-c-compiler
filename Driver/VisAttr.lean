@@ -45,7 +45,8 @@ an allowlist; it refuses:
   it to the entity (`int (__attribute__((visibility("hidden"))) x);`,
   `int [[gnu::visibility("hidden")]] x;`), and some where GCC honours
   it (`int x [[gnu::visibility("hidden")]];`, a block-scope
-  declaration); also one nested in another attribute, a GNU and a C23
+  declaration, one after a tag's name before a pointer declarator,
+  `struct S __attribute__((visibility("hidden"))) *p;`); also one nested in another attribute, a GNU and a C23
   specifier side by side, and a specifier with a pragma the parser
   keeps;
 * an attribute with no argument, or an argument that is not one string;
@@ -115,8 +116,8 @@ def closeOf (toks : Array Token) (i : Nat) : Nat := Id.run do
     j := j + 1
   return toks.size
 
-/-- The value of an attribute argument, the tokens strictly between
-`lo` and `hi`: adjacent string literals, concatenated (C17 5.1.1.2p1,
+/-- The value of an attribute argument, the tokens from `lo` inclusive
+to `hi` exclusive: adjacent string literals, concatenated (C17 5.1.1.2p1,
 phase 6), within any number of enclosing pairs of parentheses, as the
 frontend's `strOfExpr?` reads it. `none` for anything else (a call of a
 string, `("hid")("den")`, too). -/

@@ -96,10 +96,15 @@ if "$cc" -fvisibility=hidden -c "$src/discard.c" -o "$out/discard.o" && globals 
   if [ "$rc" = 1 ]; then pass "discard.c: no hidden undefined symbol for a discarded address"
   elif [ "$rc" = 0 ]; then fail "discard.c: a hidden undefined symbol: $(tr '\n' ' ' < "$out/discard.g")"
   else fail "discard.c: grep failed ($rc)"; fi
+  # No relocation of the object refers to x or y.
+  if LC_ALL=C readelf -rW "$out/discard.o" > "$out/discard.r"; then
+    awk '$5 == "x" || $5 == "y" || $5 ~ /^(x|y)[+-]/' "$out/discard.r" > "$out/discard.rx"
+    [ ! -s "$out/discard.rx" ] && pass "discard.c: no relocation refers to x or y"       || fail "discard.c: relocations to x or y: $(head -2 "$out/discard.rx" | tr '\n' ' ')"
+  else fail "discard.c: readelf -r"; fi
   # A toolchain probe, not a C program (x and y are defined nowhere):
-  # GNU ld accepts the default undefined symbols, with no relocation.
+  # GNU ld accepts the default undefined symbols.
   gcc -no-pie "$out/discard.o" -o "$out/discard" 2>"$out/discard.err" && [ "$(runrc "$out/discard")" = 0 ] \
-    && pass "discard.c: GNU ld links lean-cc's object with x and y defined nowhere (no hidden undefined symbol, no relocation to them)" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
+    && pass "discard.c: GNU ld links lean-cc's object with x and y defined nowhere" || fail "discard.c: gcc link: $(head -2 "$out/discard.err")"
 else fail "discard.c: compile"; fi
 # gcc's reference: no symbol for x or y at all, and none hidden undefined.
 if gcc -fvisibility=hidden -c "$src/discard.c" -o "$out/gcc-discard.o" && globals "$out/gcc-discard.o" > "$out/gcc-discard.g"; then
@@ -144,6 +149,54 @@ else fail "hinstr: gcc link or readelf"; fi
 globals "$out/lean-hobj.o" | has -x "hx GLOBAL HIDDEN UND" \
   && pass "hobj.c: a hidden object referred to only by an initialiser's address is hidden and undefined" \
   || fail "hobj.c: hx"
+# A hidden reference only in an unused definition of a system header
+# (round 9 of PR #469): gcc -O0 keeps the definition and emits x hidden
+# and undefined, which would make the linked x hidden; lean-cc prunes it
+# (Slice.prune) and so refuses the unit, for a function (pruned-f.c) and
+# an object (pruned-g.c). The control (pruned-k.c): main reads x too, the
+# reference survives, and lean-cc's object has gcc's hidden undefined x.
+for f in pruned-f pruned-g pruned-k; do
+  if C_INCLUDE_PATH="$src/sys" gcc -O0 -fno-pie -c "$src/$f.c" -o "$out/gcc-$f.o" && globals "$out/gcc-$f.o" > "$out/gcc-$f.g"; then
+    has -x "x GLOBAL HIDDEN UND" < "$out/gcc-$f.g" && pass "$f.c: gcc -O0 emits x hidden and undefined" \
+      || fail "$f.c: gcc's symbols: $(tr '\n' ' ' < "$out/gcc-$f.g")"
+  else fail "$f.c: gcc compile"; fi
+  if [ "$f" = pruned-k ]; then
+    C_INCLUDE_PATH="$src/sys" "$cc" -c "$src/$f.c" -o "$out/lean-$f.o" 2>"$out/$f.err" && globals "$out/lean-$f.o" > "$out/lean-$f.g" \
+      && cmp -s "$out/gcc-$f.g" "$out/lean-$f.g" && pass "$f.c: accepted, every global symbol as gcc's (x hidden and undefined)" \
+      || fail "$f.c: $(head -2 "$out/$f.err") $(tr '\n' ' ' < "$out/lean-$f.g" 2>/dev/null)"
+  elif C_INCLUDE_PATH="$src/sys" "$cc" -c "$src/$f.c" -o "$out/lean-$f.o" 2>"$out/$f.err"; then
+    fail "$f.c: a hidden reference the pruning removes must be refused"
+  else has "an unused definition of a system header refers to x" < "$out/$f.err" \
+    && pass "$f.c: refused (the pruning would remove the hidden reference)" || fail "$f.c: $(head -2 "$out/$f.err")"; fi
+done
+# A hidden declaration of memset (round 9 of PR #469): gcc discards the
+# written call and lowers the loop to a call of its own, whose undefined
+# memset is default; lean-cc refuses the attribute on a name GCC may call
+# on its own (ImageCheck.gccCallTarget).
+if gcc -c "$src/hid-memset.c" -o "$out/gcc-hm.o" && globals "$out/gcc-hm.o" > "$out/gcc-hm.g"; then
+  has -x "memset GLOBAL DEFAULT UND" < "$out/gcc-hm.g" && pass "hid-memset.c: gcc's memset is default and undefined" \
+    || fail "hid-memset.c: gcc's symbols: $(tr '\n' ' ' < "$out/gcc-hm.g")"
+else fail "hid-memset.c: gcc compile"; fi
+if "$cc" -c "$src/hid-memset.c" -o "$out/lean-hm.o" 2>"$out/hm.err"; then
+  fail "hid-memset.c: a hidden memset must be refused"
+else has 'the visibility("hidden") of memset is outside the verified subset' < "$out/hm.err" \
+  && pass "hid-memset.c: refused (a name GCC may call on its own)" || fail "hid-memset.c: $(head -2 "$out/hm.err")"; fi
+# A definition of memset (an assembler name) hidden by the flag: in
+# gcc's PIE, wipe.c's loop becomes a PLT32 call to it, and GNU ld makes
+# it LOCAL DEFAULT; the image check refuses a hidden memset in any image
+# (hiddenCallTarget), here a non-PIE.
+if gcc -O2 -fPIE -fvisibility=hidden -c "$src/wipe.c" -o "$out/gcc-wipe.o" \
+   && gcc -O0 -fPIE -fvisibility=hidden -c "$src/rtfill.c" -o "$out/gcc-rtfill.o" \
+   && gcc -pie "$out/gcc-wipe.o" "$out/gcc-rtfill.o" -o "$out/gcc-wr" && LC_ALL=C readelf -sW "$out/gcc-wr" > "$out/gcc-wr.s"; then
+  awk '$8 == "memset" { print $5, $6 }' "$out/gcc-wr.s" > "$out/gcc-wr.x"
+  has -x "LOCAL DEFAULT" < "$out/gcc-wr.x" && [ "$(runrc "$out/gcc-wr")" = 0 ] \
+    && pass "wipe.c+rtfill.c: gcc's PIE calls memset and makes it LOCAL DEFAULT" \
+    || fail "wipe.c+rtfill.c: gcc's memset: $(tr '\n' ' ' < "$out/gcc-wr.x")"
+else fail "wipe.c+rtfill.c: gcc link"; fi
+if "$cc" -fvcc-require-image-check -fvisibility=hidden -no-pie "$src/wipe.c" "$src/rtfill.c" -o "$out/wr" 2>"$out/wr.err"; then
+  fail "wipe.c+rtfill.c: a hidden memset must be refused"
+else has "our units make memset hidden, and GCC may emit calls of that name on its own" < "$out/wr.err" \
+  && pass "wipe.c+rtfill.c: refused (hiddenCallTarget)" || fail "wipe.c+rtfill.c: $(head -3 "$out/wr.err")"; fi
 # The internal symbols (tagged in lean-cc's objects): local and default,
 # with and without the flag, also with a visibility attribute.
 for vis in -fvisibility=hidden ""; do
@@ -228,8 +281,9 @@ else fail "checked link -pie, piehid: $(head -3 "$out/piehid.err")"; fi
 # Without the flag: helper hidden by its attribute only.
 "$cc" -fvcc-require-image-check -no-pie "$src/api.c" "$src/lib.c" "$out/foreign.o" -o "$out/exe-nf" 2>"$out/nf.err" \
   && [ ! -s "$out/nf.err" ] && [ "$(runrc "$out/exe-nf")" = 23 ] \
-  && globals "$out/exe-nf" | has -x "main GLOBAL DEFAULT DEF" \
-  && pass "checked link without the flag: main default, runs (23)" || fail "checked link without the flag: $(head -3 "$out/nf.err")"
+  && globals "$out/exe-nf" > "$out/exe-nf.g" && has -x "main GLOBAL DEFAULT DEF" < "$out/exe-nf.g" \
+  && has -x "helper GLOBAL HIDDEN DEF" < "$out/exe-nf.g" \
+  && pass "checked link without the flag: main default, helper hidden, runs (23)" || fail "checked link without the flag: $(head -3 "$out/nf.err")"
 # A hidden object referred to by an initialiser: linked with its lean-cc
 # definition (7), and refused with only a foreign one (visDef).
 "$cc" -fvcc-require-image-check -no-pie "$src/hobj.c" "$src/hdef.c" -o "$out/hobj" 2>"$out/hobj.err" \
@@ -248,6 +302,8 @@ else has "'hx' is declared with hidden visibility and referred to, but no C unit
 # --export-dynamic too (no dynamic symbol table): checked, and runs.
 "$cc" -nostdlib -fvcc-require-image-check -fvisibility=hidden -Wl,--export-dynamic "$src/hidmain.c" "$src/lib.c" -o "$out/freexd" 2>"$out/freexd.err" \
   && [ ! -s "$out/freexd.err" ] && [ "$(runrc "$out/freexd")" = 5 ] \
+  && globals "$out/freexd" > "$out/freexd.g" && has -x "helper GLOBAL HIDDEN DEF" < "$out/freexd.g" \
+  && has -x "main GLOBAL HIDDEN DEF" < "$out/freexd.g" \
   && pass "a freestanding static link with --export-dynamic keeps the hidden definitions global, checked (5)" \
   || fail "freestanding --export-dynamic: $(head -3 "$out/freexd.err")"
 # --export-dynamic: GNU ld exports no hidden definition, and makes each

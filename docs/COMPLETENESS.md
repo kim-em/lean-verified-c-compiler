@@ -183,9 +183,12 @@ concern). The refusal message
 says how to compile such a unit: one value throughout. For definitions,
 `LEAN_EXPORT`'s default with `-fvisibility=hidden` for the rest. The
 flag does not replace a hidden declaration of a symbol defined in
-another unit (its undefined symbol stays default): such a declaration
-goes in a unit whose explicit visibility is hidden, or the definition is
-made hidden in its own unit, which makes the linked symbol hidden.
+another unit (its undefined symbol stays default). For this rule alone,
+such a declaration can move to a unit whose explicit visibility is
+hidden; a checked link then also needs the symbol's definition hidden
+in its own checked unit (the next entry), so the choices that link are:
+make the definition hidden in its own unit, or remove the declaration's
+attribute.
 Lean's generated C passes.
 Lifted by per-declaration tracking of visibility attributes in a later
 PR (a frontend that keeps each declaration's attributes, or the driver
@@ -193,14 +196,45 @@ checking per declaration).
 
 **Refused: a definition made hidden only by another unit's hidden
 declaration** (#245, `ImageCheck.hiddenByReference`, round 8 of PR
-#469). A checked link in which a unit declares `x` hidden and refers to
-it, while `x`'s definition (another unit's, or foreign) is not hidden,
-is refused: the reference would make the linked definition hidden, and
-GCC, which drops references in code it discards (`(void)x`, `0 &&
-f()`, `if (0) f();`, an unused `static inline` body), can leave it
-default. Workaround: give the definition the same hidden visibility
-(`visibility("hidden")` or `-fvisibility=hidden` in its unit), or drop
-the attribute from the declaration.
+#469). A checked link in which a checked unit *emits* a hidden
+undefined symbol for `x` (a reference its code or data keeps), while no
+checked unit defines `x` hidden (its definition is another unit's
+default one, or foreign, hidden or not), is refused: the reference would
+make the linked definition hidden, and GCC, which drops references in
+code it discards (`(void)x`, `0 && f()`, `if (0) f();`, an unused
+`static inline` body), can leave it default. This is the image check's,
+on the emitted symbols; link admission (`C.Linked.WF.visDef`) reads the
+source's references, so a unit whose only use is discarded (`(void)&x`)
+passes admission, emits no hidden reference, and this check does not
+apply. Workaround: give the definition the same hidden visibility
+(`visibility("hidden")` or `-fvisibility=hidden` in its checked unit),
+or drop the attribute from the declaration.
+
+**Refused: a hidden reference only in an unused definition of a system
+header** (#245, `Driver.prunedHiddenRef`, round 9 of PR #469). The
+intake leaves out the unused definitions of system headers with
+internal linkage (`Slice.prune`); GCC at `-O0` emits them. When such a
+definition is the unit's only reference to a symbol the unit declares
+hidden and does not define, GCC's object has the hidden undefined symbol
+and lean-cc's none, so the linked definition's visibility would differ:
+the unit is refused. Workaround: remove the declaration's attribute, or
+give the symbol's definition the hidden visibility in its own unit.
+
+**Refused: hidden visibility on a name GCC may call on its own** (#245,
+`ImageCheck.gccCallTarget`, round 9 of PR #469): `memset`, `memcpy`,
+`memmove`, `memcmp` and the other string, output, allocation and math
+functions of `gccCallNames`, and every name with a leading underscore
+(reserved, C17 7.1.3: libgcc's helpers). GCC can discard a call the
+source writes and lower a loop to a call of its own, whose undefined
+symbol is default whatever the declaration's attribute (GCC 11,
+measured with `memset` and `memcpy` at `-O2`); and in a
+position-independent executable GNU ld makes a hidden definition local
+when such a call refers to it. So the intake refuses an explicit hidden
+attribute on such a name (`Driver.hiddenCallTarget`), and the image
+check any such name our units make hidden, `-fvisibility=hidden`'s
+definitions included (`hiddenCallTarget`). Workaround: leave the symbol
+default (`visibility("default")` on its definition, or its unit without
+`-fvisibility=hidden`).
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
 `Driver.VisAttr`, settled ruling 10 of PR #469). The check is an
@@ -217,6 +251,7 @@ alike. GCC 11's meaning, measured:
 | `int (__attribute__((visibility("hidden"))) x);` (parenthesised declarator) | ignored, warning; `x` default | the attribute at the declaration's start |
 | `int *__attribute__((visibility("hidden"))) p;` (after a `*`) | ignored, warning; `p` default | the attribute at the declaration's start |
 | `struct __attribute__((visibility("hidden"))) S {...} s;`, `struct S {...} __attribute__((visibility("hidden"))) s;` (on a tag) | ignored on types, warning | the attribute at the declaration's start, or after the declarator |
+| after a tag's name, before a pointer declarator, `struct S; struct S __attribute__((visibility("hidden"))) *p;` | honoured: `p` hidden | the attribute at the declaration's start |
 | after a tag and a qualifier, `struct S {...} const __attribute__((visibility("hidden"))) s = {1};`, `struct S const __attribute__((visibility("hidden"))) s;` | honoured: `s` hidden | the attribute at the declaration's start, or after the declarator |
 | `typedef int T __attribute__((visibility("hidden")));` | ignored, warning | the attribute on the declarations of objects and functions |
 | a parameter's, a cast's, one in `sizeof` or `typeof` | ignored, warning | remove it |

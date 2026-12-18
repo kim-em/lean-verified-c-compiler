@@ -392,26 +392,16 @@ hidden under `-fvisibility=hidden` (every external definition without a
 stays local and default) or a `visibility("hidden")` attribute (also on
 a declaration, whose undefined symbol is then hidden when the emitted
 code or data refers to it; issue #245). A checked link of hidden code
-needs a linker that keeps the hidden definitions global in `.symtab`:
-GNU ld without `--export-dynamic` in a dynamically linked executable
-(where it makes every hidden definition local; a static non-PIE,
-freestanding link keeps them global, `--export-dynamic` or not, and so
-do the export and localisation options below), in a dynamically linked
-one without an export selection or localisation rule naming one
-(`--export-dynamic-symbol`, `--dynamic-list`, a version script's
-`local:` make it local there; measured with GNU ld 2.41), and in a PIE only when no `R_X86_64_PLT32` relocation (a call's
-or a tail call's branch) refers to a hidden definition (GNU ld makes such a one local; lld
-makes every one local); the
-check refuses a localised one for now, by name
-(docs/design/LINKING.md, *Symbol visibility*). The requirement is the
-definition's `GLOBAL HIDDEN` in `.symtab`; the cases measured with GNU
-ld 2.41 are examples: a non-PIE executable without `--export-dynamic` keeps every hidden
-definition `GLOBAL HIDDEN`; a PIE makes `LOCAL DEFAULT` one that an
-`R_X86_64_PLT32` relocation (a call's or a tail call's branch) refers to and keeps `GLOBAL HIDDEN` one that is
-unreferenced or referred to only by address (RIP-relative or in data);
-in a dynamically linked executable, `--export-dynamic`, PIE or not,
-makes every hidden definition `LOCAL DEFAULT` (a static non-PIE link
-keeps them `GLOBAL HIDDEN`); lld makes every one `LOCAL HIDDEN`. Accepting localised hidden
+needs every hidden definition `GLOBAL HIDDEN` in `.symtab`; the check
+refuses a localised one for now, by name (docs/design/LINKING.md,
+*Symbol visibility*). GNU ld 2.41 keeps one global, in the links
+measured, in a static non-PIE executable, and in a dynamically linked
+one when no `--export-dynamic`, no export selection and no
+localisation rule naming it (`--export-dynamic-symbol`,
+`--dynamic-list`, a version script's `local:`) applies and, in a PIE,
+no `R_X86_64_PLT32` relocation (a call's or a tail call's branch)
+refers to it; otherwise it makes it `LOCAL DEFAULT`. lld makes every
+one `LOCAL HIDDEN`. Accepting localised hidden
 definitions is #245's second part (coordinator ruling on PR #469). It emits no debug
 information, no CFI, no `.ident` and no path; and it gives no library
 function its library semantics. So:

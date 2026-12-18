@@ -387,18 +387,24 @@ of the symbols a unit contributes). -/
 def Linked.DeclUsed (L : Linked) (d : Nat × GlobalVar) : Prop :=
   d.2.status ≠ .declaration ∨ ∃ P, L.units[d.1]? = some P ∧ d.2.symbol ∈ usedSyms P
 
-/-- The symbol attributes `Linked.WF` admits: none, or a visibility, the
-default or hidden (`-fvisibility=hidden` and `LEAN_EXPORT`'s
-`visibility("default")`). -/
+/-- The symbol attributes `Linked.WF` admits: none, or a visibility
+attribute, `visibility("default")` (`LEAN_EXPORT`'s) or
+`visibility("hidden")`. `-fvisibility=hidden` is an emission option
+(`Opts.hiddenDefault`), not an attribute: an unannotated definition
+compiled with it has none. -/
 def _root_.LeanCFrontend.Ast.SymbolAttrs.visOnly (a : SymbolAttrs) : Bool :=
   decide (a = {}) || decide (a = { visibility := some .default }) || decide (a = { visibility := some .hidden })
 
-/-- Unit `u` refers to the symbol named `n` (`usedSyms`, the source's
-syntactic references). For an external declaration, a compiler emits an
-undefined symbol, and with it the declaration's visibility, only for a
-reference its emitted code or data keeps, which may be fewer (GCC drops
-references in code it discards; the image check refuses a definition
-made hidden only by such a reference, `ImageCheck.hiddenByReference`).
+/-- Unit `u` refers to the symbol named `n` (`usedSyms`, the references
+the elaborated AST retains: the global references of function bodies
+and the addresses of flattened initialisers; an operand the frontend
+drops, as `_Generic`'s controlling expression, is none). For an external
+declaration, a compiler may emit an undefined symbol whether or not it
+is referred to (lean-cc's assembly can leave a default one), but makes
+it hidden, with the declaration's visibility, only for a reference its
+emitted code or data keeps, which may be fewer (GCC drops references in
+code it discards; the image check refuses a definition made hidden only
+by such a reference, `ImageCheck.hiddenByReference`).
 An external definition of the compiler's slice is emitted whether or
 not it is used (GCC may omit an unused internal inline one). -/
 def Linked.unitUses (L : Linked) (u : Nat) (n : String) : Bool :=

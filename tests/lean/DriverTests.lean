@@ -1689,7 +1689,9 @@ theorem unused_tls_decl_links : True := by
 `default` and `hidden` link; `protected` and `internal` do not; a hidden
 declaration of a symbol no unit defines is refused when its unit refers
 to it, by a call or by an address in an initialiser (`WF.visDef`), and
-links once another unit defines it (a tentative definition too); an
+passes source link admission (`wfCore`) once another unit defines it (a
+tentative definition too; with a default definition, a surviving hidden
+reference then fails the image check, `ImageCheck.hiddenByReference`); an
 unused hidden declaration does not count, also when another unit's
 default declaration refers to the name. -/
 def wfOf? (srcs : List String) : Option Bool :=
@@ -1890,9 +1892,11 @@ def hidTypedLinked : VerifiedCC.C.Linked :=
 `visDef` reads the source's references (`usedSyms`, the flattened
 initialiser's), so it admits the link (`wfCore`), while resolution's
 `visDef` (`Linked.visOK`) reads typed initialisers too and refuses it:
-such a link has no resolution. The driver never makes one: it refuses
-every initialiser that could convert a pointer to `_Bool`
-(`Driver.BoolInit`). The source of this AST, with `t` declared and not
+such a link has no resolution. The driver refuses this typed-reference
+case, an integer object's initialiser that could convert a pointer to
+`_Bool` (`Driver.BoolInit`); a pointer object's initialiser whose
+`_Bool` conversion the frontend folds away retains no typed reference
+(docs/C-SEMANTICS.md). The source of this AST, with `t` declared and not
 defined, is tests/visibility/typed-only.c, which elaborates and which
 the driver refuses there (`Driver.BoolInit`). -/
 theorem visibility_typed_only : True := by
@@ -2841,6 +2845,45 @@ theorem vol_designators_pruned : True := by
   -- `section`: the helper may be reached through its section (Codex's
   -- second review of PR #135), so it is kept and checked too.
   run_tac do expectEq (← volHeaderIntake false "__attribute__((section(\".text.vh\"))) ") "designator"
+  trivial
+
+/-- The intake's result for a unit including a header marked as a system
+header with the text `hdr` (as `headerIntake`) and whose `main` returns
+`ret`: `ok`, `pruned` (`Driver.prunedHiddenRef`), `callTarget`
+(`Driver.hiddenCallTarget`), or another refusal. -/
+def hiddenHeaderIntake (hdr ret : String) : IO String := do
+  let d ← scratchDir "hvis"
+  try
+    IO.FS.writeFile (d ++ "/h.h") s!"# 1 \"h.h\" 3\n{hdr}\n"
+    IO.FS.writeFile (d ++ "/m.c") s!"#include \"h.h\"\nint main(void) \{ return {ret}; }\n"
+    match ← frontendSlice {} (d ++ "/m.c") (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e =>
+      return if e.contains "an unused definition of a system header refers to" then "pruned"
+        else if e.contains "is outside the verified subset: GCC may emit calls of that name" then "callTarget"
+        else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+def hfHidden : String := "__attribute__((visibility(\"hidden\"))) int hf(void);\n"
+
+/-- **Hidden references and the pruning** (#245, round 9 of PR #469): a
+hidden function declaration referred to only by an unused definition of
+a system header (a function's body, an object's initialiser) is refused,
+since GCC at `-O0` emits the definition and its hidden undefined symbol
+(`Driver.prunedHiddenRef`); referred to by `main` too, or not hidden, it
+is accepted. A hidden declaration of a name GCC may call on its own
+(`memset`, a reserved `__` name) is refused (`Driver.hiddenCallTarget`);
+the same name without the attribute is accepted. -/
+theorem visibility_pruned_ref : True := by
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int uncalled(void) { return hf(); }") "0") "pruned"
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int (*uncalled)(void) = hf;") "0") "pruned"
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int uncalled(void) { return hf(); }") "hf()") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int uncalled(void) { return hf(); }" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "__attribute__((visibility(\"hidden\"))) void *memset(void *, int, unsigned long);" "0") "callTarget"
+  run_tac do expectEq (← hiddenHeaderIntake "__attribute__((visibility(\"hidden\"))) int __vh(void);" "__vh()") "callTarget"
+  run_tac do expectEq (← hiddenHeaderIntake "void *memset(void *, int, unsigned long);" "0") "ok"
   trivial
 
 /-- Whether a link wrote its output (`linkProduced`; Codex round 6 on PR

@@ -15,6 +15,7 @@ import LeanCFrontend.Syntax.Print
 import LeanCFrontend.Syntax.Lexer
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
+import VerifiedCC.Target.ImageCheck
 
 /-!
 # C input through `lean-c-frontend`
@@ -723,6 +724,47 @@ the system `<threads.h>` (`threadsHeaderIn`) cannot be told. -/
 def threadsUnknownRefusal (path : String) : String :=
   s!"lean-cc: {path}: a C99 unit preprocessed by the host preprocessor (--cpp=external) is not supported: the intake has no record of the files that pass reads, so whether the unit reads <threads.h> (C11 7.26, which C99 does not have) cannot be told; use the built-in preprocessor"
 
+/-- The symbols the unit `P` gives an explicit hidden visibility
+attribute (`SymbolAttrs.visibility`, on a declaration or a definition). -/
+def explicitHidden (P : Ast.Program) : Std.HashSet String :=
+  let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
+  P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
+
+/-- The global symbols the definitions of `P` refer to (`C.usedSyms`),
+with those of the other names' bodies (`sharedFunctions`, which
+`Slice.prune` keeps or removes with their symbol). -/
+def unitRefs (P : Ast.Program) : Std.HashSet String :=
+  let h : Std.HashSet String := (VerifiedCC.C.usedSyms P).foldl (·.insert ·) {}
+  P.sharedFunctions.foldl (fun h f => (VerifiedCC.Frontend.Slice.funRefs f).foldl (·.insert ·) h) h
+
+/-- **A hidden reference the pruning removes** (issue #245, round 9 of
+PR #469): a symbol the elaborated unit `p` declares hidden and does not
+define, that the definitions of `p` refer to and those of the pruned
+unit `q` (`Slice.prune`) do not. The pruning removes an unused
+definition of a system header with internal linkage; GCC at `-O0` emits
+it, and with it the hidden undefined symbol, which makes the linked
+definition hidden, where lean-cc's unit emits none and the definition
+stays default. Refused, conservatively (a restriction). -/
+def prunedHiddenRef (p q : Ast.Program) : Option String :=
+  let hid := explicitHidden p
+  if hid.isEmpty then none else
+  let defined : Std.HashSet String :=
+    let h := q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+    q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) h
+  let kept := unitRefs q
+  (unitRefs p).toList.find? fun n => hid.contains n && !defined.contains n && !kept.contains n
+
+/-- **A hidden visibility on a name GCC may call on its own**
+(`ImageCheck.gccCallTarget`: `memset`, `memcpy`, ..., and the names
+C17 7.1.3 reserves): the unit `P` gives one an explicit hidden
+attribute. GCC can lower code to a call of such a name (a loop to
+`memset`) and drop a call the source writes, and the undefined symbol
+of a call it makes itself is default whatever the declaration's
+attribute (GCC 11, measured: round 9 of PR #469), so the object's
+visibility would depend on GCC's optimisation. Refused (a restriction). -/
+def hiddenCallTarget (P : Ast.Program) : Option String :=
+  (explicitHidden P).toList.find? VerifiedCC.Target.ImageCheck.gccCallTarget
+
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
 `sysFile = true` (whose presumed file is a system header by its include
@@ -872,7 +914,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- A visibility the elaborated unit does not show: the frontend keeps
   -- the last one written, GCC the first (`Driver.VisAttr`).
   if let some pos := (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "")).head? then
-    return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of one string, at file scope and only where GCC and the frontend both give it to the declared entity: a GNU __attribute__ outside every parenthesis, not after a *, not on a tag (struct, union or enum, its name or its closing brace, qualifiers looked through) and not in a typedef. Refused besides: one nested in another attribute, one in a block, a specifier holding a pragma the parser keeps (#pragma GCC diagnostic), and an explicit hidden in a unit with a possible assembler label (an __asm__ after a declarator, or, counted conservatively, an asm statement after a parenthesis) (GCC 11 emits the undefined symbol of an asm-named declaration, int x __asm__(\"y\") with the storage-class keyword for external linkage and used, default whatever its attribute; refused for the whole unit, definitions included) (GCC keeps a symbol's first visibility, the frontend its last, and the frontend gives some attributes GCC ignores to the entity, so the elaborated unit could differ from GCC's; issue #245, docs/COMPLETENESS.md). To compile it, write each visibility attribute at the start of its declaration (__attribute__((visibility(\"hidden\"))) int x;), or remove one GCC ignores, and give every visibility attribute of the unit the same value. For definitions, keep LEAN_EXPORT's visibility(\"default\") and hide the other definitions with -fvisibility=hidden instead of visibility(\"hidden\"). A hidden declaration of a symbol defined elsewhere cannot be replaced by the flag (an undefined symbol stays default under -fvisibility=hidden): put it in a unit whose explicit visibility is hidden, or give the symbol's definition hidden visibility in its own unit, which makes the linked symbol hidden. (#pragma GCC visibility is refused by the frontend.)"
+    return .error s!"lean-cc: {pos}: this visibility attribute is outside the verified subset: lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of one string, at file scope and only where GCC and the frontend both give it to the declared entity: a GNU __attribute__ outside every parenthesis, not after a *, not on a tag (struct, union or enum, its name or its closing brace, qualifiers looked through) and not in a typedef. Refused besides: one nested in another attribute, one in a block, a specifier holding a pragma the parser keeps (#pragma GCC diagnostic), and an explicit hidden in a unit with a possible assembler label (an __asm__ after a declarator, or, counted conservatively, an asm statement after a parenthesis) (GCC 11 emits the undefined symbol of an asm-named declaration, int x __asm__(\"y\") with the storage-class keyword for external linkage and used, default whatever its attribute; refused for the whole unit, definitions included) (GCC keeps a symbol's first visibility, the frontend its last, and the frontend gives some attributes GCC ignores to the entity, so the elaborated unit could differ from GCC's; issue #245, docs/COMPLETENESS.md). To compile it, write each visibility attribute at the start of its declaration (__attribute__((visibility(\"hidden\"))) int x;), or remove one GCC ignores, and give every visibility attribute of the unit the same value. For definitions, keep LEAN_EXPORT's visibility(\"default\") and hide the other definitions with -fvisibility=hidden instead of visibility(\"hidden\"). A hidden declaration of a symbol defined elsewhere cannot be replaced by the flag (an undefined symbol stays default under -fvisibility=hidden): for this check alone it can move to a unit whose explicit visibility is hidden, but a checked link also needs the symbol's definition hidden in its own checked unit, so give the definition the hidden visibility there, or remove the declaration's attribute. (#pragma GCC visibility is refused by the frontend.)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,
@@ -880,6 +922,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds ∧ Names
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
+  if let some n := hiddenCallTarget p then
+    return .error s!"lean-cc: {path}: the visibility(\"hidden\") of {n} is outside the verified subset: GCC may emit calls of that name on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls the names C17 7.1.3 reserves), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of {n} would depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute"
+  if let some n := prunedHiddenRef p q then
+    return .error s!"lean-cc: {path}: an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune) and emits no reference to {n}, where GCC at -O0 emits it, and its hidden undefined symbol makes the linked definition of {n} hidden, so the visibility would differ from GCC's (issue #245, docs/COMPLETENESS.md); outside the verified subset: remove the attribute from the declaration, or give {n}'s definition the hidden visibility in its own unit and remove the declaration's attribute"
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static

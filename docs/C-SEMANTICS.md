@@ -8783,16 +8783,20 @@ tests/visibility/typed-only.c, C17 6.3.1.2p1) makes the link not plain,
 and resolution's `ResolveOK.visDef` can refuse it. The driver refuses
 `protected` and `internal` wherever they are written
 (`Driver.VisAttr`). It admits a `visibility` of
-`default` or `hidden` (`SymbolAttrs.visOnly`; `-fvisibility=hidden` and
-Lean's `LEAN_EXPORT`). Visibility decides whether a link is admitted,
+`visibility("default")` or `visibility("hidden")`
+(`SymbolAttrs.visOnly`; Lean's `LEAN_EXPORT` is the first;
+`-fvisibility=hidden` is an emission option, not an attribute: an
+unannotated definition compiled with it has no attribute). Visibility decides whether a link is admitted,
 and nothing after: an external symbol a unit declares hidden and refers
 to must be defined by a unit (`Linked.WF.visDef`, so `openInit`, which
 takes `Linked.WF`, has no start state for a link that breaks it; a
 hidden declaration its unit does not refer to does not count), and
 resolution states the same (`ResolveOK.visDef`). The two read a unit's
-references differently: `WF.visDef` reads the source's (`usedSyms`: a
-call, an address in a function body, an address in a flattened
-initialiser), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
+references differently: `WF.visDef` reads those the elaborated AST
+retains (`usedSyms`: the global references of function bodies, a call,
+a load or an address, and the addresses of flattened initialisers; an
+operand the frontend drops, as `_Generic`'s controlling expression,
+C17 6.5.1.1p3, is none of them), so a discarded address (`(void)&x;`: C17 6.8.3p2 discards the value, though 6.9p5 still asks
 for an external definition somewhere in the program of an identifier
 with external linkage used in an expression, other than as part of the
 operand of a `sizeof` or `_Alignof` operator whose result is an integer

@@ -176,7 +176,8 @@ definition of its name in the link; on the paths that run
 `CLinkCheck` (the driver's link, `--check-image` with C units only) a
 hidden reference no C unit defines is refused, not bound, and the image
 check establishes, on every path, a strong hidden definition within the
-static link, whatever supplies it, and a foreign object linked into the image may still call
+static link that a unit of ours makes hidden itself (`hiddenUndefined`
+and `hiddenByReference` together), and a foreign object linked into the image may still call
 it, as `CallInTarget` admits by address), so `Link.lean` does not
 model it. The linked-image check establishes the rest of the rule of
 the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
@@ -186,14 +187,16 @@ to the most constraining, ELF gABI, so a foreign object that makes one of
 our default definitions hidden is refused; our weak definitions and the
 foreign symbols our units refer to with the default visibility are not
 compared: the checked set is the names our units define strongly and
-those they make hidden); a hidden definition is never
-in `.dynsym` (no definition in our pieces is, `dynExport`), so no other
-image can resolve it by name; and a name our units make hidden has a
+those they make hidden); in an executable, a hidden definition is never
+in `.dynsym` (no definition in our pieces is, `dynExport`; a shared
+object's exports are `sharedExportProblems`'), so no other image can
+resolve it by name; and a name our units make hidden has a
 strong global (`STB_GLOBAL`) definition in the image, so it binds within
 the static link, never to a shared library. What GNU ld 2.41 does with
 a hidden definition is a matter of its output binding in `.symtab`: it
-keeps it `GLOBAL HIDDEN` in a non-PIE executable without
-`--export-dynamic`; in the dynamically linked executables measured
+keeps it `GLOBAL HIDDEN` in a static non-PIE executable, and in a
+dynamically linked non-PIE one without `--export-dynamic` and without
+an export selection or localisation rule naming it; in the dynamically linked executables measured
 (tests/visibility), under `--export-dynamic` (PIE or not) it makes every
 hidden definition local (`LOCAL DEFAULT`), referred to or not; in a PIE
 without it, it makes local one that an `R_X86_64_PLT32` relocation
@@ -216,7 +219,15 @@ pieces) is #245's second part, with #244's `lld` support. A name our
 units make hidden must also be one a unit of ours defines hidden
 (`hiddenByReference`): a hidden declaration's reference alone would make
 a default definition hidden, and whether a compiler keeps the reference
-is not fixed by the source (GCC drops one in code it discards).
+is not fixed by the source (GCC drops one in code it discards). Nor
+may it be a name GCC may call on its own (`hiddenCallTarget`,
+`gccCallTarget`: `memset`, `memcpy`, a reserved name): GCC lowers a loop
+to such a call, whose undefined symbol it emits default, and in a PIE
+the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
+The intake refuses the same names' explicit hidden attribute
+(`Driver.hiddenCallTarget`), and a hidden reference that only an unused
+system-header definition holds, which the intake prunes and GCC at
+`-O0` emits (`Driver.prunedHiddenRef`).
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with

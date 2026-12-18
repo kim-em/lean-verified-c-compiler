@@ -400,11 +400,22 @@ theorem visibility_checked : True := by
   -- Hidden only by another unit's reference (round 8): `aux` defined
   -- default by `aux`, made hidden by a unit that only refers to it, and
   -- linked hidden, is refused; so is a hidden reference to a definition
-  -- no unit of ours has (`ext`, global in the image).
+  -- no unit of ours has (`ext`, global and hidden in the image: a foreign
+  -- hidden definition does not satisfy the reference either).
   run_tac (expectEq (visProblems (auxVis 2) [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
       (auxPlaced (auxVis 2))) [.hiddenByReference "aux"])
   run_tac (expectEq (visProblems ({ symAt "ext" 0x401100 with other := 2 } :: auxVis 0)
       [{ ImageUnits.aux with hidden := ["ext"] }] (auxPlaced (auxVis 0))) [.hiddenByReference "ext"])
+  -- A hidden name GCC may call on its own (round 9 of PR #469): refused,
+  -- whether one of our units defines it or not; a default one is not.
+  run_tac (expectEq (visProblems ({ symAt "memset" 0x401100 with other := 2 } :: auxVis 0)
+      [{ ImageUnits.aux with hidden := ["memset"] }] (auxPlaced (auxVis 0))) [.hiddenCallTarget "memset"])
+  run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["__divti3"] }] (auxPlaced (auxVis 0)))
+    [.hiddenCallTarget "__divti3"])
+  run_tac (expectEq (visProblems ({ symAt "memcpy" 0x401100 with other := 0 } :: auxVis 0)
+      [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
+  run_tac (expectEq (gccCallTarget "_aux", gccCallTarget "memmove", gccCallTarget "aux", gccCallTarget "memsetx")
+    (true, true, false, false))
   trivial
 
 /-! ### Our pieces' alignment (PR 21's first review) -/
@@ -459,7 +470,7 @@ def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
 
 /-- The problem is about visibility (`visProblems`'). -/
 def Problem.isVis : Problem → Bool
-  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenLocalized _ => true
+  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenCallTarget _ | .hiddenLocalized _ => true
   | _ => false
 
 /-- **`model` checks our symbols' visibility** (`visProblems`, #245): it

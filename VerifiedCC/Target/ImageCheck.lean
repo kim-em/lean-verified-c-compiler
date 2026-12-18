@@ -213,16 +213,20 @@ inductive Problem where
   /-- A name one of our units makes hidden has no strong global
   (`STB_GLOBAL`) definition in the image: a hidden reference binds only
   within the static link, never to a shared library's definition. This
-  check establishes a strong hidden definition within the static link,
-  whatever supplies it (a C unit, an assembly object, `--defsym`); that
-  a checked C unit supplies it is `C.Linked.WF.visDef`'s, on the paths
-  that run `CLinkCheck` (the driver's link, `--check-image` with C units
-  only; a mix with registry units does not, `CheckImage`). A weak
-  definition is outside `SymbolAttrs.visOnly` (`visProblems`). -/
+  problem alone asks for a strong definition within the static link,
+  whatever supplies it (a C unit, an assembly object, `--defsym`); the
+  image is admitted only when besides a unit of ours defines the name
+  hidden itself (`hiddenByReference`). That a checked C unit defines it
+  is also `C.Linked.WF.visDef`'s, on the paths that run `CLinkCheck`
+  (the driver's link, `--check-image` with C units only; a mix with
+  registry units does not, `CheckImage`). A weak definition is outside
+  `SymbolAttrs.visOnly` (`visProblems`). -/
   | hiddenUndefined (name : Label)
   /-- A name our units make hidden only by a hidden declaration's
   undefined reference: no unit of ours defines it hidden (its definition
-  is a default one of ours, or foreign), yet the reference makes the
+  is a default one of ours, or foreign, hidden or not: the admitted image
+  needs a unit of ours to supply the strong hidden definition), yet the
+  reference makes the
   linked definition hidden (the linker merges a symbol's visibilities to
   the most constraining). Whether a compiler emits the reference is not
   fixed by the source: GCC drops one in code it discards (`(void)x`,
@@ -230,6 +234,16 @@ inductive Problem where
   default, so the linked visibility would depend on the compiler;
   refused (a restriction: round 8 of PR #469). -/
   | hiddenByReference (name : Label)
+  /-- A name one of our units makes hidden is one GCC may call on its own
+  (`gccCallTarget`): GCC can lower a loop to a call of `memset` or
+  `memcpy` in a unit whose source calls neither, and in a
+  position-independent executable GNU ld makes a hidden definition local
+  when such a call (`R_X86_64_PLT32`) refers to it; an undefined
+  reference GCC makes itself is default whatever the declaration's
+  visibility (GCC 11, measured). The linked visibility would depend on
+  what GCC emits for the other units; refused, in every image
+  (a restriction: round 9 of PR #469). -/
+  | hiddenCallTarget (name : Label)
   /-- A name one of our units makes hidden is defined in the image by a
   local symbol only: the linker made the hidden definition local in the
   output's `.symtab` (`STB_LOCAL`). GNU ld 2.41 does so in an executable
@@ -357,7 +371,9 @@ instance : ToString Problem where
     | .hiddenUndefined n =>
       s!"our units make {n} hidden, but the image has no strong global (STB_GLOBAL) definition of it (a hidden reference binds only within the static link)"
     | .hiddenByReference n =>
-      s!"our units make {n} hidden only by a hidden declaration's reference, and no unit of ours defines it hidden: the linked definition would be hidden or default as the compiler keeps or drops the reference (GCC drops one in code it discards), so the check refuses it (issue #245): give the definition the same hidden visibility (visibility(\"hidden\") or -fvisibility=hidden in its unit), or drop the attribute from the declaration"
+      s!"our units make {n} hidden only by a hidden declaration's reference: the check needs a unit of ours to define {n} hidden itself, since the visibility of another definition would depend on whether the compiler keeps the reference (GCC drops one in code it discards) (issue #245): define {n} in a checked C unit with the hidden visibility (visibility(\"hidden\") or -fvisibility=hidden there), or drop the attribute from the declaration"
+    | .hiddenCallTarget n =>
+      s!"our units make {n} hidden, and GCC may emit calls of that name on its own (it lowers loops to memset or memcpy, and calls the names C17 7.1.3 reserves), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
     | .hiddenLocalized n =>
       s!"our units make {n} hidden, and the linker made its definition local (STB_LOCAL in .symtab: GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
@@ -540,6 +556,30 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
+/-- The names GCC 11 may emit calls of on its own, in code whose source
+calls none of them (GCC's manual, *C Language Standards*: a freestanding
+environment must provide `memcpy`, `memmove`, `memset` and `memcmp`):
+the string, memory and output functions its builtins lower to or from,
+the allocation and math functions it combines calls into, and every
+external identifier C17 7.1.3 reserves for the implementation (every
+one with a leading underscore: libgcc's helpers, `__stack_chk_fail`).
+A list kept conservatively broad. -/
+def gccCallNames : List String :=
+  ["memset", "memcpy", "memmove", "memcmp", "bcmp", "bzero", "mempcpy",
+   "strlen", "strnlen", "strcpy", "stpcpy", "strncpy", "stpncpy", "strcat", "strncat",
+   "strchr", "strrchr", "strcmp", "strncmp", "strstr", "strpbrk", "strspn", "strcspn",
+   "puts", "putchar", "fputs", "fputc", "putc", "fwrite", "printf", "fprintf",
+   "vprintf", "vfprintf", "sprintf", "snprintf",
+   "malloc", "calloc", "realloc", "free", "abort", "exit",
+   "sincos", "sincosf", "sincosl", "cexp", "cexpf", "cexpl", "cabs", "cabsf", "cabsl",
+   "sqrt", "sqrtf", "sqrtl", "pow", "powf", "powl", "exp", "expf", "expl",
+   "exp2", "exp2f", "exp2l", "exp10", "exp10f", "exp10l"]
+
+/-- Is `n` a name GCC may call on its own (`gccCallNames`, or reserved
+by C17 7.1.3)? -/
+def gccCallTarget (n : String) : Bool :=
+  n.startsWith "_" || gccCallNames.contains n
+
 /-- **The visibility of our external symbols** (issue #245): for every
 name one of our units defines (a strong definition, which wins:
 `symTypeProblems`) or makes hidden (`CompiledUnit.hidden`), the image's
@@ -555,6 +595,7 @@ A name our units make hidden must also be defined hidden by one of our
 units (`hiddenByReference`): otherwise only a hidden declaration's
 reference makes it hidden, and whether a compiler keeps that reference
 is not fixed by the source.
+Nor may it be a name GCC calls on its own (`hiddenCallTarget`).
 Not compared: our weak definitions, and the foreign symbols our units
 refer to with the default visibility (an ordinary import such as a
 library function); a default definition of ours missing from the image
@@ -565,9 +606,10 @@ it local), in a dynamically linked non-PIE one without
 `--export-dynamic` and without an export selection or localisation rule (in such a link)
 naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
 refers to it; otherwise it, and lld, make it local, which
-`hiddenLocalized` refuses); a hidden one is never in
+`hiddenLocalized` refuses); in an executable, a hidden one is never in
 `.dynsym`, which `dynamicProblemsWith` checks of every definition in our
-pieces (`dynExport`). So the link model's rule that hidden symbols are
+pieces (`dynExport`; a shared object's exports are
+`sharedExportProblems`'). So the link model's rule that hidden symbols are
 not preemptible (nothing of ours is, in the executables checked: the
 model's `pre` is constant false) holds of the image, and a hidden
 reference binds within the static link. The target link model has no
@@ -579,9 +621,12 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
   -- In hash maps: a list scan per name would make the check quadratic in
   -- the number of our definitions.
   let hidden : Std.HashSet String := units.foldl (fun h u => u.hidden.foldl (·.insert ·) h) {}
-  -- The names a unit of ours defines strongly and makes hidden itself.
+  -- The names a unit of ours defines strongly and makes hidden itself
+  -- (each unit's hidden names in a set: a list scan per definition would
+  -- be quadratic).
   let hiddenDefs : Std.HashSet String := units.foldl (fun h u =>
-    (u.defs.filter fun d => !d.weak && u.hidden.contains d.name).foldl (fun h d => h.insert d.name) h) {}
+    let uh : Std.HashSet String := u.hidden.foldl (·.insert ·) {}
+    (u.defs.filter fun d => !d.weak && uh.contains d.name).foldl (fun h d => h.insert d.name) h) {}
   let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
     if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
   let localDef : Std.HashSet String := syms.foldl (fun h s =>
@@ -593,6 +638,7 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
     ((∅ : Std.HashSet String), ([] : List Label))).2.reverse
   names.filterMap fun l =>
     let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
+    if hidden.contains l && gccCallTarget l then some (.hiddenCallTarget l) else
     match globalDef[l]? with
     | some s =>
       if hidden.contains l && s.bind != Elf.STB_GLOBAL then some (.hiddenUndefined l)

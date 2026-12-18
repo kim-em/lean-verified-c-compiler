@@ -1700,7 +1700,10 @@ written, `Driver.VisAttr`, below). What is trusted:
   a foreign or shared-library definition the semantics does not see is
   refused). Visibility thus decides whether a link is admitted (through
   `Linked.WF`, a premise of `openInit`); the steps and `ExportReach` do
-  not read it. `WF.visDef` reads the source's references (`usedSyms`):
+  not read it. `WF.visDef` reads the references the elaborated AST
+  retains (`usedSyms`: the global references of function bodies and the
+  addresses of flattened initialisers; an operand the frontend does not
+  keep, as `_Generic`'s controlling expression, is none of them):
   a discarded address (`(void)&x;`) still needs a definition, a
   restriction, though the compiler, as GCC, emits no relocation and no
   hidden symbol for it (`Emit.undefVis`). Resolution's `visDef` also
@@ -1737,8 +1740,9 @@ written, `Driver.VisAttr`, below). What is trusted:
   not compare our weak definitions (none in the slice), or the foreign
   symbols our units refer to with the default visibility (an ordinary
   import), and a default definition of ours missing from the image is
-  `LinkCheck.symErrors`'s to refuse. The dynamic check already refuses
-  every definition of ours in `.dynsym`. The ELF reader's visibility
+  `LinkCheck.symErrors`'s to refuse. In an executable, the dynamic
+  check already refuses every definition of ours in `.dynsym`
+  (`dynExport`; a shared object's exports are `sharedExportProblems`'). The ELF reader's visibility
   (`Symbol.vis`, the low two bits of `st_other`) is trusted, and checked
   by `ElfTests.elf_sym_vis`. A hidden definition the linker made local
   in `.symtab` (lld always; GNU ld, in a dynamically linked
@@ -1758,8 +1762,18 @@ written, `Driver.VisAttr`, below). What is trusted:
   `static inline` body) where this compiler may keep it. So the image
   check refuses a name our units make hidden that no unit of ours
   defines hidden itself (`hiddenByReference`; tests/visibility's
-  dref.c with ddef.c): every hidden definition in an admitted image is
-  one its own unit makes hidden, whatever references are kept.
+  dref.c with ddef.c): in an admitted image, the definition of every
+  name our units make hidden is one a unit of ours makes hidden itself,
+  whatever references are kept (a foreign definition of another name may
+  be hidden on its own). Two more such dependencies are refused: a
+  hidden reference only in an unused definition of a system header,
+  which the intake prunes and GCC at `-O0` emits (`Driver.prunedHiddenRef`),
+  and hidden visibility on a name GCC may call on its own (`memset`,
+  `memcpy`, a reserved name: `ImageCheck.gccCallTarget`), whose
+  undefined symbol GCC emits default for a call it makes itself, and
+  whose hidden definition GNU ld makes local in a PIE when such a call
+  refers to it (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget`
+  in the image).
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
