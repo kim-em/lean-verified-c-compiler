@@ -161,7 +161,8 @@ compiles; no internal error occurs across the test suite.
 have more than one value, as `int a __attribute__((visibility("hidden"))),
 b __attribute__((visibility("default")));`; also any value other than
 default or hidden, an argument that is not string literals, and a
-visibility attribute outside the admitted positions (the next entry):
+visibility attribute outside the admitted positions (the entry
+*Refused: a visibility attribute outside the admitted positions*):
 in a type position, where GCC ignores it while the frontend can give it
 to the entity (inside a parenthesis of the code, `int
 (__attribute__((visibility("hidden"))) x);`, a parameter, a cast; after
@@ -226,6 +227,23 @@ conservatively, also when the unit's kept code refers to the symbol too
 Workaround: remove the declaration's attribute (if the symbol must be
 hidden, give its definition the hidden visibility in its own unit).
 
+**Refused: an external reference in an unused system-header definition
+GCC emits** (#245, `Driver.prunedEmittedRef`, round 11 of PR #469).
+This applies when the pruning removes a static function that is not
+`inline`, or a static object, of a system header, and that definition
+refers to a name with external linkage, whatever the name's visibility.
+GCC at `-O0` emits the definition, and its call of the name goes
+through `R_X86_64_PLT32`. In a position-independent executable that
+relocation makes GNU ld localise a hidden definition of the name, in
+this unit or another unit, while lean-cc's image keeps it
+`GLOBAL HIDDEN`. Under a pragma that optimises the definition
+(`#pragma GCC optimize`), GCC can also call a name the source does not
+write (`printf_unlocked` lowered to `puts_unlocked`). Refused
+conservatively. A `static inline` definition is still pruned and
+accepted, because GCC does not emit it unused. glibc's headers and
+Lean's `lean.h` have no such definitions. Workaround: declare the
+header's function `static inline`, or include a header without it.
+
 **Refused: hidden visibility on a library or reserved name** (#245,
 `ImageCheck.libraryName`, rounds 9 and 10 of PR #469 and the ruling
 before its round 11). The names are:
@@ -269,14 +287,15 @@ Workaround: rename the symbol, or leave it default (`visibility("default")`
 on its definition, or its unit without `-fvisibility=hidden`).
 
 **Refused in a position-independent image: a hidden function a PIC unit
-calls through its local alias** (#245, `ImageCheck.hiddenAliased`, round
+defines with a local alias** (#245, `ImageCheck.hiddenAliased`, round
 10 of PR #469). Under `-fpic` or `-fPIC` lean-cc gives each external
 function it defines a local alias, which the unit's own calls bind to;
 GCC calls the function through an `R_X86_64_PLT32` relocation, and in a
 PIE GNU ld makes such a hidden definition local (`LOCAL DEFAULT`), where
-lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses a
+lean-cc's image keeps it `GLOBAL HIDDEN`. The image check refuses every
 hidden function with a local alias in a position-independent image
-(`ET_DYN`); without PIE both keep it `GLOBAL HIDDEN` and the link is
+(`ET_DYN`), conservatively, whether or not a unit calls it (an uncalled
+one, `main` included, is `GLOBAL HIDDEN` in GCC's PIE too); without PIE both keep it `GLOBAL HIDDEN` and the link is
 checked (tests/visibility's `picinner.c`). Workaround: link with
 `-no-pie`.
 

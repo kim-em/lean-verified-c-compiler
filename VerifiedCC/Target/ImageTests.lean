@@ -444,6 +444,11 @@ theorem visibility_checked : True := by
     (true, true, true, true))
   run_tac (expectEq (libraryName "index", libraryName "posix_memalign", libraryName "putc_unlocked")
     (true, true, true))
+  -- Round 11: the generic atomic functions (C17 7.17), Annex K's
+  -- wide-character group (K.3.9), and GCC's puts_unlocked.
+  run_tac (expectEq (libraryName "atomic_load", libraryName "atomic_fetch_add_explicit",
+    libraryName "kill_dependency", libraryName "wcscpy_s", libraryName "vsnwprintf_s",
+    libraryName "puts_unlocked") (true, true, true, true, true, true))
   -- C17 7.1.3p1's names reserved for every use: a leading __, or _ and
   -- an uppercase letter; _ and a lowercase letter is allowed (_lean_main,
   -- #243), and so are the future directions' prefixes (total, string).

@@ -170,6 +170,54 @@ for f in pruned-f pruned-g pruned-d pruned-k; do
   else has "an unused definition of a system header refers to x" < "$out/$f.err" \
     && pass "$f.c: refused (the pruning would remove the hidden reference)" || fail "$f.c: $(head -2 "$out/$f.err")"; fi
 done
+# An external reference in an unused system-header definition gcc -O0
+# emits (round 11 of PR #469): gcc's PIE calls h through R_X86_64_PLT32
+# from the static helper and GNU ld makes h LOCAL DEFAULT. lean-cc prunes
+# the helper, so it refuses the unit (Driver.prunedEmittedRef). The cases:
+# h declared hidden (pruned-c.c), a plain declaration under
+# -fvisibility=hidden (pruned-p.c), h defined hidden in another unit
+# (pruned-q.c, hdef-h.c), and a call gcc makes itself under an optimise
+# pragma (pruned-u.c: printf_unlocked lowered to puts_unlocked; refused
+# for the hidden puts_unlocked first). The control (pruned-i.c): a
+# static inline helper gcc does not emit, h GLOBAL HIDDEN in both PIEs.
+while IFS='|' read -r f flags extra sym; do
+  if C_INCLUDE_PATH="$src/sys" gcc -O0 -fPIE -pie $flags "$src/$f.c" ${extra:+"$src/$extra.c"} -o "$out/gcc-$f" \
+     && LC_ALL=C readelf -sW "$out/gcc-$f" > "$out/gcc-$f.s"; then
+    awk -v s="$sym" '$8 == s { print $5, $6 }' "$out/gcc-$f.s" > "$out/gcc-$f.x"
+    if [ "$f" = pruned-i ]; then want="GLOBAL HIDDEN"; else want="LOCAL DEFAULT"; fi
+    has -x "$want" < "$out/gcc-$f.x" && pass "$f.c: gcc's PIE has $sym $want" \
+      || fail "$f.c: gcc's $sym: $(tr '\n' ' ' < "$out/gcc-$f.x")"
+  else fail "$f.c: gcc link"; fi
+  if [ "$f" = pruned-u ]; then
+    C_INCLUDE_PATH="$src/sys" gcc -O0 -fPIE -c "$src/$f.c" -o "$out/gcc-$f.o" && LC_ALL=C readelf -rW "$out/gcc-$f.o" > "$out/gcc-$f.r" \
+      && awk '$3 == "R_X86_64_PLT32" && $5 == "puts_unlocked" { n++ } END { exit !n }' "$out/gcc-$f.r" \
+      && pass "$f.c: gcc calls puts_unlocked through R_X86_64_PLT32" || fail "$f.c: gcc's relocations"
+  fi
+  if C_INCLUDE_PATH="$src/sys" "$cc" -fvcc-require-image-check -pie $flags "$src/$f.c" ${extra:+"$src/$extra.c"} -o "$out/lean-$f" 2>"$out/$f.err"; then
+    if [ "$f" = pruned-i ]; then
+      LC_ALL=C readelf -sW "$out/lean-$f" | awk '$8 == "h" { print $5, $6 }' | has -x "GLOBAL HIDDEN" \
+        && pass "$f.c: accepted, h GLOBAL HIDDEN as gcc's" || fail "$f.c: lean-cc's h"
+    else fail "$f.c: an external reference the pruning removes must be refused"; fi
+  elif [ "$f" = pruned-i ]; then fail "$f.c: $(head -2 "$out/$f.err")"
+  else
+    case $f in pruned-u) msg='the visibility("hidden") of puts_unlocked is outside the verified subset';;
+      *) msg="an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to h";; esac
+    has "$msg" < "$out/$f.err" && pass "$f.c: refused" || fail "$f.c: $(head -2 "$out/$f.err")"
+  fi
+done <<'EOF2'
+pruned-c|||h
+pruned-p|-fvisibility=hidden||h
+pruned-q||hdef-h|h
+pruned-u|||puts_unlocked
+pruned-i|-fvisibility=hidden||h
+EOF2
+# pruned-u.c without the attribute, under -fvisibility=hidden: refused
+# for the pruned helper's reference (printf_unlocked).
+sed 's/__attribute__((visibility("hidden"))) //' "$src/pruned-u.c" > "$out/pruned-u2.c"
+if C_INCLUDE_PATH="$src/sys" "$cc" -fvisibility=hidden -c "$out/pruned-u2.c" -o "$out/pruned-u2.o" 2>"$out/pruned-u2.err"; then
+  fail "pruned-u2.c: must be refused"
+else has "that GCC at -O0 emits (a static function that is not inline, or a static object) refers to printf_unlocked" < "$out/pruned-u2.err" \
+  && pass "pruned-u2.c: refused (the pruned helper's printf_unlocked)" || fail "pruned-u2.c: $(head -2 "$out/pruned-u2.err")"; fi
 # A hidden declaration of memset (round 9 of PR #469): gcc discards the
 # written call and lowers the loop to a call of its own, whose undefined
 # memset is default; lean-cc refuses the attribute on a name GCC may call

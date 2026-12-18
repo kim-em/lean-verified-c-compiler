@@ -229,10 +229,14 @@ The intake refuses the same names' explicit hidden attribute
 (`Driver.hiddenCallTarget`), the compile a unit's symbol hidden under one
 (`CUnit.hiddenLibrarySymbol`, `-fvisibility=hidden`'s too), and a hidden reference that an unused
 system-header definition holds, which the intake prunes and GCC at
-`-O0` may emit (`Driver.prunedHiddenRef`). In a position-independent
-image, a hidden function a PIC unit calls through its local alias is
-refused (`hiddenAliased`): GCC calls it through `R_X86_64_PLT32`, which
-makes GNU ld localise it.
+`-O0` may emit (`Driver.prunedHiddenRef`), or any external reference
+that such a definition GCC emits (a static function that is not inline,
+a static object) holds (`Driver.prunedEmittedRef`: GCC's call through
+`R_X86_64_PLT32` localises a hidden definition in a PIE). In a
+position-independent image, every hidden function a PIC unit defines
+with a local alias is refused, called or not (`hiddenAliased`): where
+the unit calls it, GCC calls it through `R_X86_64_PLT32`, which makes
+GNU ld localise it.
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with

@@ -250,11 +250,14 @@ inductive Problem where
   /-- In a position-independent image (`ET_DYN`), a name one of our units
   makes hidden is a function that unit defines with a local alias
   (`aliasedNames`: a `-fpic` or `-fPIC` compile, docs/design/CODE-MODELS.md,
-  D1), through which the unit's own calls bind: GCC calls it through an
-  `R_X86_64_PLT32` relocation instead, which makes GNU ld localise the
-  hidden definition in a PIE, so the linked visibility would differ
-  from GCC's (round 10 of PR #469). Refused (a restriction: link with
-  `-no-pie`). -/
+  D1), through which the unit's own calls bind: where the unit calls
+  it, GCC calls it through an `R_X86_64_PLT32` relocation instead,
+  which makes GNU ld localise the hidden definition in a PIE, so the
+  linked visibility would differ from GCC's (round 10 of PR #469).
+  Refused conservatively for every such function, called or not (the
+  alias is placed before every external function definition of a PIC
+  unit, `main` included; an uncalled one is `GLOBAL HIDDEN` in GCC's PIE
+  too): a restriction, link with `-no-pie`. -/
   | hiddenAliased (name : Label)
   /-- A name one of our units makes hidden is defined in the image by a
   local symbol only: the linker made the hidden definition local in the
@@ -387,7 +390,7 @@ instance : ToString Problem where
     | .hiddenCallTarget n =>
       s!"our units make {n} hidden, a name of the C library (C17 Annex B, or a POSIX or glibc function GCC calls) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), and GCC may emit calls of such names on its own (it lowers loops to memset or memcpy), which in a position-independent executable make GNU ld localise the hidden definition: the linked visibility would depend on code the source does not show, so the check refuses it (issue #245): give {n} the default visibility (visibility(\"default\"), or compile its unit without -fvisibility=hidden)"
     | .hiddenAliased n =>
-      s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to: GCC calls it through an R_X86_64_PLT32 relocation, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility would differ from GCC's; the check refuses it in a position-independent image (issue #245): link with -no-pie"
+      s!"our units make {n} hidden and define it with a local alias (-fpic or -fPIC), which its unit's calls bind to; where a unit calls it, GCC calls it through an R_X86_64_PLT32 relocation instead, which in a position-independent executable makes GNU ld localise the hidden definition, so the linked visibility could differ from GCC's; the check refuses every such function in a position-independent image, called or not, conservatively (issue #245): link with -no-pie"
     | .hiddenLocalized n =>
       s!"our units make {n} hidden, and the image defines {n} by a local symbol only (STB_LOCAL in .symtab), as when the linker made the hidden definition local ( GNU ld does under --export-dynamic in a dynamically linked executable, and in a position-independent executable for a symbol an R_X86_64_PLT32 relocation (a call's or a tail call's branch) refers to; lld always), which the check does not support yet (issue #245): the check needs the hidden definition GLOBAL HIDDEN in .symtab, so link with GNU ld, -no-pie, and, in a dynamically linked executable, without --export-dynamic or any export selection or localisation rule naming the symbol (--export-dynamic-symbol, --dynamic-list, a version script's local:)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
@@ -595,6 +598,13 @@ def libraryNames : List String :=
    -- <stdatomic.h>
    "atomic_thread_fence", "atomic_signal_fence", "atomic_flag_test_and_set",
    "atomic_flag_test_and_set_explicit", "atomic_flag_clear", "atomic_flag_clear_explicit",
+   "atomic_init", "kill_dependency", "atomic_is_lock_free", "atomic_store", "atomic_store_explicit",
+   "atomic_load", "atomic_load_explicit", "atomic_exchange", "atomic_exchange_explicit",
+   "atomic_compare_exchange_strong", "atomic_compare_exchange_strong_explicit",
+   "atomic_compare_exchange_weak", "atomic_compare_exchange_weak_explicit",
+   "atomic_fetch_add", "atomic_fetch_add_explicit", "atomic_fetch_sub", "atomic_fetch_sub_explicit",
+   "atomic_fetch_or", "atomic_fetch_or_explicit", "atomic_fetch_xor", "atomic_fetch_xor_explicit",
+   "atomic_fetch_and", "atomic_fetch_and_explicit",
    -- <stdio.h>
    "remove", "rename", "tmpfile", "tmpnam", "fclose", "fflush", "fopen", "freopen", "setbuf",
    "setvbuf", "fprintf", "fscanf", "printf", "scanf", "snprintf", "sprintf", "sscanf",
@@ -640,6 +650,10 @@ def libraryNames : List String :=
    "fprintf_s", "fscanf_s", "printf_s", "scanf_s", "snprintf_s", "sprintf_s", "sscanf_s",
    "vfprintf_s", "vfscanf_s", "vprintf_s", "vscanf_s", "vsnprintf_s", "vsprintf_s",
    "vsscanf_s", "gets_s", "asctime_s", "ctime_s", "gmtime_s", "localtime_s",
+   "fwprintf_s", "fwscanf_s", "snwprintf_s", "swprintf_s", "swscanf_s", "vfwprintf_s",
+   "vfwscanf_s", "vsnwprintf_s", "vswprintf_s", "vswscanf_s", "vwprintf_s", "vwscanf_s",
+   "wprintf_s", "wscanf_s", "wcscpy_s", "wcsncpy_s", "wmemcpy_s", "wmemmove_s", "wcscat_s",
+   "wcsncat_s", "wcstok_s", "wcsnlen_s", "wcrtomb_s", "mbsrtowcs_s", "wcsrtombs_s",
    -- Names of `_` and a lowercase letter that GCC, glibc or its startup
    -- files can bind for a C program (`reservedName` allows the others):
    -- POSIX's `_exit`, glibc's `_setjmp` and `_longjmp` (`<setjmp.h>`'s
@@ -650,7 +664,7 @@ def libraryNames : List String :=
    "_exit", "_setjmp", "_longjmp", "_mcount", "mcount", "_start", "_init", "_fini", "_end",
    "_edata", "_etext", "_tolower", "_toupper",
    -- POSIX and glibc functions GCC may call on its own
-   "bcopy", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
+   "bcopy", "puts_unlocked", "fputs_unlocked", "fputc_unlocked", "putc_unlocked", "putchar_unlocked",
    "fwrite_unlocked", "printf_unlocked", "fprintf_unlocked", "posix_memalign"]
 
 /-- The math functions of C17's `<math.h>` and `<complex.h>`, and those

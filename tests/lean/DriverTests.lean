@@ -2982,7 +2982,8 @@ theorem vol_designators_pruned : True := by
 
 /-- The intake's result for a unit including a header marked as a system
 header with the text `hdr` (as `headerIntake`) and whose `main` returns
-`ret`: `ok`, `pruned` (`Driver.prunedHiddenRef`), `callTarget`
+`ret`: `ok`, `pruned` (`Driver.prunedHiddenRef`), `emitted`
+(`Driver.prunedEmittedRef`), `callTarget`
 (`Driver.hiddenCallTarget`), or another refusal. -/
 def hiddenHeaderIntake (hdr ret : String) : IO String := do
   let d ← scratchDir "hvis"
@@ -2993,6 +2994,7 @@ def hiddenHeaderIntake (hdr ret : String) : IO String := do
     | .ok _ => return "ok"
     | .error e =>
       return if e.contains "an unused definition of a system header refers to" then "pruned"
+        else if e.contains "an unused definition of a system header that GCC at -O0 emits" then "emitted"
         else if e.contains "is outside the verified subset: it is a name of the C library" then "callTarget"
         else s!"other: {e}"
   finally
@@ -3005,7 +3007,8 @@ hidden function declaration referred to only by an unused definition of
 a system header (a function's body, an object's initialiser) is refused,
 since GCC at `-O0` emits the definition and its hidden undefined symbol
 (`Driver.prunedHiddenRef`), also when `main` refers to it too (round
-10); not hidden, or referred to by no pruned definition, it is accepted. A hidden declaration of a name GCC may call on its own
+10); not hidden, or referred to by no pruned definition, it is accepted;
+and any external reference of a pruned definition GCC emits (round 11). A hidden declaration of a name GCC may call on its own
 (`memset`, a reserved `__` name) is refused (`Driver.hiddenCallTarget`);
 the same name without the attribute is accepted. -/
 theorem visibility_pruned_ref : True := by
@@ -3017,7 +3020,16 @@ theorem visibility_pruned_ref : True := by
   run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "static int uncalled(void) { return hf(); }") "((void)hf, 0)") "pruned"
   -- No pruned definition refers to it: accepted.
   run_tac do expectEq (← hiddenHeaderIntake hfHidden "hf()") "ok"
-  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int uncalled(void) { return hf(); }" "0") "ok"
+  -- Round 11: any external reference of a pruned definition GCC -O0
+  -- emits (a static function that is not inline, a static object) is
+  -- refused (`Driver.prunedEmittedRef`), hidden or not; a static inline
+  -- one, which GCC does not emit unused, and an internal reference, are
+  -- accepted.
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int uncalled(void) { return hf(); }" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic int (*uncalled)(void) = hf;" "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake (hfHidden ++ "int hf(void) { return 1; }\nstatic int uncalled(void) { return hf(); }") "0") "emitted"
+  run_tac do expectEq (← hiddenHeaderIntake "int hf(void);\nstatic inline int uncalled(void) { return hf(); }" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake "static int z;\nstatic int *uncalled = &z;" "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake
     "__attribute__((visibility(\"hidden\"))) void *memset(void *, int, unsigned long);" "0") "callTarget"
   run_tac do expectEq (← hiddenHeaderIntake "__attribute__((visibility(\"hidden\"))) int __vh(void);" "__vh()") "callTarget"

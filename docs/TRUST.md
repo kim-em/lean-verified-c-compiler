@@ -1807,9 +1807,14 @@ written, `Driver.VisAttr`, below). What is trusted:
   symbol GCC emits default for a call it makes itself, and whose hidden
   definition GNU ld makes local in a PIE when such a call refers to it
   (`Driver.hiddenCallTarget` at intake, `hiddenCallTarget` in the
-  image); and, in a position-independent image, a hidden function a PIC
-  unit calls through its local alias, which GCC calls through
-  `R_X86_64_PLT32` and GNU ld then localises (`hiddenAliased`).
+  image); in a position-independent image, every hidden function a PIC
+  unit defines with a local alias, called or not (where the unit calls
+  it, GCC calls it through `R_X86_64_PLT32` and GNU ld then localises
+  it: `hiddenAliased`, conservative); and an unused system-header
+  definition GCC at `-O0` emits (a static function that is not inline, a
+  static object) that refers to an external name, which lean-cc prunes
+  and whose call GCC may make through `R_X86_64_PLT32`
+  (`Driver.prunedEmittedRef`).
 * **The frontend's merge (closed by a driver check).** lean-c-frontend
   keeps one visibility per symbol, the last written
   (`Elab.mergeSymbolAttrs`, and the attribute list's accumulation), where
