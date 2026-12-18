@@ -12,8 +12,10 @@ of the edition of each unit (`Profile.std`) and the library clauses that
 read it (`Contract.pre`, `Contract.allowed`; docs/C-SEMANTICS.md,
 *Edition-indexed library clauses*). The fixture is `SemTests.L2`'s two
 units linked with mixed editions, unit 0 (which defines `main`) C99 and
-unit 1 C17 (`Lmix`), and in the other order (`Lswap`), under a
-contract whose clauses tell the editions apart (`editionSpec`):
+unit 1 C17 (`Lmix`), and with the editions exchanged at the same
+indices (`Lswap`); `Lrev` and `Lrev17` reverse the units' order, so that
+`main` is in unit 1. All are under a contract whose clauses tell the
+editions apart (`editionSpec`):
 
 * a response to a pending call is judged at the edition of the unit the
   call was made from, which the pending frame keeps (`ContractOK`):

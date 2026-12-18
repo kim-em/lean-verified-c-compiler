@@ -15,9 +15,13 @@ that matches with the invariants, or to undefined behaviour or a
 contract violation (`Matched`).
 
 * `envIdle_step`, `envStep_step`, `exit_step`,
-  `abort_step`: the same contract decisions (the stacks' pending calls
-  are related, `StkRAt.contractOK`), the same operations on memories equal
-  but for `extDefs` (`EnvOps.ext`);
+  `abort_step`: the same operations on memories equal but for `extDefs`
+  (`EnvOps.ext`); of the contract checks, `Lc` makes only the top-level
+  caller's, so C's verdict implies `Lc`'s (`StkRAt.contractOK`, one
+  way), and where C's library clause forbids the step
+  (a forbidden `envStep` from a C99 pending call, say), C takes it as
+  the environment's violation instead, which the proof matches by C's
+  `envBad`;
 * `envBad_step`: every contract violation of the environment in `Lc` is
   one in C (`envViolation_lc`);
 * `extRet_step`: the innermost external call returns; C reads the ABI

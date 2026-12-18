@@ -27,8 +27,9 @@ relates them:
   in both, and C's result type lowers to `Lc`'s (`RetTyRAt fl`), with the
   ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
 
-The stack relation `StkR` is pointwise. Related stacks have the same
-contracts' verdicts (`StkRAt.contractOK`), record events alike
+The stack relation `StkR` is pointwise. On related stacks a response C's
+contracts allow `Lc`'s allow too (`StkRAt.contractOK`; `Lc` checks only
+the top-level caller's contract, where no call is pending), record events alike
 (`StkRAt.recordEv`), and have a pending call, or an internal caller, on
 top together (`StkRAt.pending`, `StkRAt.notPending`, `StkRAt.notInternal`).
 

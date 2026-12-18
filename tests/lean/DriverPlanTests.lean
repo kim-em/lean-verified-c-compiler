@@ -76,9 +76,11 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-fno-strict-overflow", "x.c"]
 #guard rejected ["-ffast-math", "x.c"]
 #guard rejected ["-Ofast", "x.c"]
--- The profile (docs/DRIVER.md, *The profile*): flags that ask for less
--- defined semantics than the one profile are compiled under it (sound by
--- refinement); `-fwrapv` needs a profile value that does not exist yet.
+-- The profile (docs/DRIVER.md, *The profile*): each choice field has one
+-- value, and flags that ask for less defined semantics are compiled under
+-- it (sound by refinement); `-fwrapv` needs a profile value that does not
+-- exist yet. These tests use the default dialect, so the edition is C17
+-- (`Profile.base`); `-std=c99` gives the same choices at C99.
 #guard (cg ["-ffp-contract=fast", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard (cg ["-ffinite-loops", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard (cg ["-fno-finite-loops", "-fstrict-aliasing", "-fno-strict-aliasing", "x.c"]).map (·.profile) ==

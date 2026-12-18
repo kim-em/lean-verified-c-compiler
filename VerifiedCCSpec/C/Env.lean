@@ -294,8 +294,11 @@ One such difference is `realloc` of a size of zero for which no new
 object is allocated: C17 makes it implementation-defined whether the old
 object is freed (N2176 7.22.3.5p3), where N1256 7.20.3.4p3 keeps it
 whenever the new object cannot be allocated. A contract states each
-clause in full (the other branches of `realloc`, its success and an
-invalid pointer, are the same in both editions).
+edition's clause in full, from N1256 7.20.3.4 and N2176 7.22.3.5
+themselves; other branches can differ too (which pointers `realloc`
+accepts: those `calloc`, `malloc` or `realloc` returned in N1256, those
+of any memory management function, `aligned_alloc` among them, in
+C17).
 A response, and the divergence clause, are judged at the edition
 of the pending call they answer, the one its call was judged at. The
 definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is

@@ -481,8 +481,9 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
     throw "lean-cc: cannot specify -o with -E and multiple files"
   -- C source is preprocessed in a dialect of an edition lean-cc
   -- implements, as it is compiled (`cEdition`), and so is preprocessed
-  -- C (`.i`), which the host's GCC passes through as already
-  -- preprocessed (its compile is refused in `compileToAsm`); assembly
+  -- C (`.i`): lean-cc checks its dialect and delegates to GCC, which
+  -- skips preprocessing of this input (its output is empty; its
+  -- compile is refused in `compileToAsm`); assembly
   -- with preprocessing (`.S`) is the host's.
   if ins.any (fun i => i.lang == .c || i.lang == .cpp_output) then discard <| cEdition o
   let out := match o.output with | some f => #["-o", f] | none => #[]
