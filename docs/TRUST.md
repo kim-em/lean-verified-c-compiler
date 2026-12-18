@@ -2087,21 +2087,26 @@ and its call reaches the compiled `main` of the checked model, so a
   trace.
 - **`-fstack-clash-protection`, a temporary exception (decision 62:b of
   2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18).** Until
-  milestone 11 the driver accepts the flag, which `leanc` always passes,
-  and emits no stack probes for it beyond those every compiled prologue
-  already has (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md).
-  Nothing above depends on the flag. A compiled prologue grows its frame
-  in steps of at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`),
-  each probed, so that under the guard premise (*The guard width*, in
-  section 4) a compiled frame that does not fit faults in the guard
-  (`grow_fault`, `Proof/Emit/SimCallIn.lean`), and exhaustion stays a
-  witnessed fault. What is not given yet is the flag's own guarantee
-  (milestone 11), which this proof does not provide: that the probes
-  never skip the guard page the stack premise assumes, for every frame
-  the flag covers, beyond the compiled prologues and the modelled
-  mapping (the frames of foreign code, and the main thread's stack
-  growth past the mapping are outside it). The exception ends when
-  milestone 11 gives that guarantee.
+  milestone 11 the driver accepts the flag, which `leanc` passes
+  (`v4.37.0` and `v4.38.0-rc1`, x86-64 Linux), and emits no stack probes
+  for it beyond those every compiled prologue already has
+  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md). Nothing above
+  depends on the flag. A compiled prologue grows its frame in steps of
+  at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`), each
+  probed. On a covered entry to a compiled prologue, with the prologue
+  placed and runnable, the memory in the modelled shape (`MemShape`,
+  `Proof/Emit/Correct.lean`), `%rsp` inside the modelled stack and the
+  guard unmapped and at least `guardSize` wide (*The guard width*, in
+  section 4), a frame that
+  does not fit faults in the guard (`grow_fault`,
+  `Proof/Emit/SimCallIn.lean`), so exhaustion stays a witnessed fault.
+  What waits is the flag's own guarantee for the allocations it covers
+  (PLAN.md, *Hardening options*: the probes provably never skip the
+  guard page the stack premise assumes), which milestone 11 gives,
+  ending the exception. Foreign code's frames, and Linux growing the main
+  thread's stack past the modelled mapping, are limits of the current
+  theorem's premises, not of the flag, which governs only the compiled
+  code's allocations.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,

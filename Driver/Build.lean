@@ -1138,12 +1138,13 @@ non-allocated note with its source path, `UnitRecord.noteAsm`, which no
 code-generation flag concerns). So it honours every setting except: debug
 information, a visibility other than `default`, keeping the frame
 pointer, either kind of unwind tables, `-fexceptions` and `-fno-plt`.
-Per-function and per-object sections (`-ffunction-sections`,
-`-fdata-sections`) are layout requests, honoured as no-ops: by this
-project's choice (#243; the split is #244's), the output keeps at most
-one section of each kind per unit, as without them
-(`Codegen.functionSections`). `-fstack-clash-protection` is
-accepted under its dated exception (`Codegen.stackClashProtection`). -/
+Two settings are exceptions to "refused unless carried out", accepted
+though nothing is done for them: per-function and per-object sections
+(`-ffunction-sections`, `-fdata-sections`), object-layout requests for
+which, by this project's choice (#243; the split is #244's), the output
+keeps its layout, at most one section of each kind per unit
+(`Codegen.functionSections`); and `-fstack-clash-protection`, under its
+dated exception (`Codegen.stackClashProtection`). -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with

@@ -294,6 +294,11 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 -- preprocessing and assembly, these as others.
 #guard (ok ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "x.c"]).map (·.cppFlags) ==
   some #["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"]
+-- ... and reach the planned host commands for a user's `.S` input.
+#guard (hostArgs "assemble" ["-c", "-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "m.S"]).map
+  (·.map fun a => ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"].all a.contains) == some #[true]
+#guard (hostArgs "preprocess" ["-S", "-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3", "m.S"]).map
+  (·.map fun a => ["-fstack-clash-protection", "-ffunction-sections", "-fdata-sections", "-O3"].all a.contains) == some #[true]
 #guard (cg ["-fstack-clash-protection", "x.c"]).map (·.stackClashProtection) == some true
 #guard (cg ["-fstack-clash-protection", "-fno-stack-clash-protection", "x.c"]).map (·.stackClashProtection) == some false
 #guard (cg ["x.c"]).map (·.stackClashProtection) == some false
@@ -306,10 +311,10 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
 private def leancFlags : List String :=
   ["-I", "/opt/lean/include", "-fstack-clash-protection", "-ffp-contract=off", "-fdata-sections",
    "-ffunction-sections", "-fPIC", "-fvisibility=hidden", "-O3", "-DNDEBUG"]
-#guard (msg (leancFlags ++ ["f.c"])).startsWith "lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6"
+#guard msg (leancFlags ++ ["f.c"]) == "lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
 #guard (ok ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).isSome
-#guard (refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"])).map
-  (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles") == some true
+#guard refusal ((leancFlags.filter (· != "-fPIC")) ++ ["f.c"]) ==
+  some "lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles 'f.c' does not implement it (docs/DRIVER.md, Code-generation settings)"
 #guard honoured ((leancFlags.filter fun f => f != "-fPIC" && f != "-fvisibility=hidden") ++ ["-fPIE", "f.c"])
 -- `-O3` is recorded as given; that it means `-O2` (no optional
 -- optimisation is specific to it) is checked on the assembly

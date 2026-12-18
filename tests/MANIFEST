@@ -10,7 +10,8 @@
 # 2.0, its commit in its header) (docs/TRACKER.md, *Look*). The Lean rows of the tracker use
 # lean.h and the Lean runtime archives of the toolchain lean-toolchain
 # selects, not a record here (their record gives the pinned Lean sources
-# and the licence). Nothing listed here is committed to this repository:
+# and the licence); the Lake area of tests/run.sh runs another Lean
+# release, recorded below ([lean-toolchain-v4-37-0]). Nothing listed here is committed to this repository:
 # it is fetched at test time (or, for the tracker, at collection time), at
 # the pinned revision, and checked against the sha256 checksums below. CI
 # redistributes nothing listed here (the tracker page publishes the two
@@ -417,3 +418,15 @@ fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/co
 # lines, the licence, and how it was minimised.
 #
 # (none yet)
+
+[lean-toolchain-v4-37-0]
+kind: tool
+upstream: https://github.com/leanprover/lean4
+revision: v4.37.0 (release, the x86_64-unknown-linux-gnu toolchain; lean --githash 8ace68f13a4e75a6379035dc8cb6366221ca8c1d)
+licence: Apache-2.0 (Lean, Lake and leanc), with the bundled third-party components (clang, lld, the C runtime libraries) under the licences the toolchain's LICENSES file lists
+licence-evidence: LICENSE (the Apache License 2.0 text) and LICENSES (each bundled component with its licence) at the root of the installed toolchain, read by hand; their sha256 are recorded below
+redistributed: nothing; elan installs the release on demand (elan run --install), and the test writes and builds a scratch package under /var/tmp, which it deletes
+used-by: tests/run.sh, area lake (a Lake package whose extern_lib C file lean-cc compiles; docs/DRIVER.md, *Lean's Lake*)
+note: Not fetched by bench/fetch.sh (kind tool, and no fetch lines): elan fetches the release. The area refuses a toolchain whose lean --githash or LICENSES checksum is not the one recorded here, before it builds anything.
+file: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE
+file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES

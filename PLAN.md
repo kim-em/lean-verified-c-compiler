@@ -721,8 +721,8 @@ for this project, within these requirements:
     page the stack premise assumes.
     - Dated exception (noted 2026-12-18; decision 62:b of 2026-12-17,
       #236): until milestone 11, `lean-cc` accepts the flag (`leanc`
-      always passes it) and emits no stack probes for it beyond those of
-      its prologues, which grow a frame in probed steps of at most the
+      passes it) and emits no stack probes for it beyond those of its
+      prologues, which grow a frame in probed steps of at most the
       guard's size (docs/TRUST.md, *The finite stack*).
   - `-fcf-protection`: the CET targets and the ELF GNU property bits match
     the selected IBT or shadow-stack mode. A property note alone does not

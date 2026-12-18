@@ -217,19 +217,21 @@ for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables
 done
 
 # Honoured as no-ops, so the assembly is the same as without them:
-# -ffunction-sections and -fdata-sections (layout requests: one section of
-# each kind per unit, docs/DRIVER.md), each alone and together, on a unit
-# of several functions and objects; -fstack-clash-protection and
-# -fno-stack-clash-protection (the dated exception of decision 62:b: no
-# further stack probes before milestone 11), on a frame that grows in
-# several probed steps, which both keep; and -O3, which means -O2, on a
-# unit with a loop and calls.
+# -ffunction-sections and -fdata-sections (layout requests: at most one
+# section of each kind per unit, docs/DRIVER.md), each alone and
+# together, on a unit of several functions and objects of every section
+# kind; -fstack-clash-protection and -fno-stack-clash-protection (the
+# dated exception of decision 62:b: no further stack probes before
+# milestone 11), on a frame that grows in several probed steps, which
+# both keep; and -O3 alone, which means -O2 alone, on a unit with a loop
+# and calls.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 cat > "$work/lay.c" <<'EOF'
 int g1 = 1;
 int g2 = 2;
 static int s1;
-static int helper(int v) { return v * g2 + s1; }
+static const int tbl[3] = {4, 5, 6};
+static int helper(int v) { return v * g2 + s1 + tbl[v & 1]; }
 int fa(int v) { return v + 1; }
 int loop(int n) { int s = 0; for (int i = 0; i < n; i++) s += helper(i); return s + g1; }
 int big(int i) {
@@ -238,20 +240,40 @@ int big(int i) {
   return a[i & 1023] + fa(i);
 }
 EOF
+# probes_ok FILE: every %rsp decrement is at most 4096 bytes and is
+# followed at once by its probe, and some frame takes two full steps.
+probes_ok() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+ls = open(sys.argv[1]).read().split("\n")
+full = 0
+for i, l in enumerate(ls):
+    m = re.fullmatch(r"\tsubq \$(\d+), %rsp", l)
+    if not m: continue
+    if int(m[1]) > 4096 or i + 1 >= len(ls) or ls[i + 1] != "\tcmpb $0, (%rsp)": sys.exit(1)
+    full += int(m[1]) == 4096
+sys.exit(0 if full >= 2 else 1)
+PY
+}
+# sections_ok FILE: one section of each kind the unit populates.
+sections_ok() {
+  [ "$(grep -E '^	\.section \.(text|rodata|data|bss)(\.|,)' "$1" | cut -d, -f1 | tr -d '\t' | paste -sd' ' -)" \
+    = ".section .text .section .rodata .section .data .section .bss" ]
+}
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
-elif [ "$(grep -c '^	subq \$4096, %rsp$' "$work/base.s")" -lt 2 ] || [ "$(grep -c '^	cmpb \$0, (%rsp)$' "$work/base.s")" -lt 2 ]; then
-  nop_ok=0; nop_err="the baseline has no frame grown in several probed steps"
+elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
+elif ! sections_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline has not one .text, .rodata, .data and .bss each"
 else
-  for v in "-ffunction-sections" "-fdata-sections" "-ffunction-sections -fdata-sections" \
-           "-fstack-clash-protection" "-fno-stack-clash-protection" "-O3"; do
+  for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
+           "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
     rm -f "$work/v.s"
     # shellcheck disable=SC2086
-    if ! (cd "$work" && "$cc" -O2 $v -S lay.c -o v.s) 2>"$out/cg.err" || ! cmp -s "$work/base.s" "$work/v.s"; then
+    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s) 2>"$out/cg.err" || ! cmp -s "$work/base.s" "$work/v.s"; then
       nop_ok=0; nop_err="$nop_err [$v: $(head -1 "$out/cg.err")]"; fi
   done
 fi
-[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 leave -O2's assembly as it is (probed frame steps kept)" \
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (one section of each kind; every frame step probed)" \
   || fail "the no-op settings or -O3 change the assembly: $nop_err"
 
 echo "# machine (-m)"

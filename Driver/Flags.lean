@@ -21,8 +21,12 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`); `docs/DRIVER.md` lists what each field promises and which the
-current backend honours.
+`refusal`), with two documented exceptions, accepted though the backend
+does nothing for them: the layout requests `-ffunction-sections` and
+`-fdata-sections` (the backend keeps its layout), and
+`-fstack-clash-protection` (the dated exception of decision 62:b);
+`docs/DRIVER.md` lists what each field promises and which the current
+backend honours.
 
 A rejected flag is rejected for one of these reasons, each with its own
 message:
@@ -69,11 +73,13 @@ structure Codegen where
   code is the same at every level for one elaborated unit. -/
   pie : Option Nat := none
   visibility : Visibility := .default
-  /-- `-ffunction-sections` and `-fdata-sections`: layout requests, which
-  do not change what a program means (they let the linker drop unused
-  sections). The verified backend honours them as no-ops: it emits one
-  section of each kind per unit at most, as without the flags (docs/DRIVER.md,
-  *Code-generation settings*; the per-symbol split is #244's). -/
+  /-- `-ffunction-sections` and `-fdata-sections`: object-layout requests
+  (GCC puts each function or object in its own section, which lets the
+  linker drop unused ones and can change which objects end up adjacent).
+  The verified backend accepts them and leaves its layout as it is
+  without them: at most one section of each kind per unit
+  (docs/DRIVER.md, *Code-generation settings*; the per-symbol split is
+  #244's). -/
   functionSections : Bool := false
   dataSections : Bool := false
   /-- `-f[no-]stack-clash-protection`. Accepted before milestone 11 under
@@ -81,7 +87,8 @@ structure Codegen where
   docs/TRUST.md, *The finite stack*): no stack probes are emitted for it
   beyond those of every compiled prologue, which grows its frame in
   probed steps of at most `guardSize`. That is not the flag's own
-  guarantee, which milestone 11 gives, ending the exception. -/
+  guarantee for the allocations it covers (PLAN.md, *Hardening
+  options*), which milestone 11 gives, ending the exception. -/
   stackClashProtection : Bool := false
   /-- `-fomit-frame-pointer` (true) or `-fno-omit-frame-pointer` (false). -/
   omitFramePointer : Option Bool := none
@@ -269,7 +276,7 @@ def classifyF (a body : String) : Verdict :=
   | "input-charset=utf-8" | "exec-charset=UTF-8" | "exec-charset=utf-8" | "no-lto"
   | "no-ms-extensions" | "no-plan9-extensions" | "no-short-enums" | "no-short-wchar"
   | "no-pack-struct" | "no-leading-underscore" | "no-fast-math-only" => acc id
-  -- `leanc` always passes it, so `lean-cc` accepts it before milestone 11
+  -- `leanc` passes it (v4.37.0 and v4.38.0-rc1, x86-64 Linux), so `lean-cc` accepts it before milestone 11
   -- under the dated exception of decision 62:b (`Codegen.stackClashProtection`).
   | "stack-clash-protection" => acc fun c => { c with stackClashProtection := true }
   | "no-stack-clash-protection" => acc fun c => { c with stackClashProtection := false }
