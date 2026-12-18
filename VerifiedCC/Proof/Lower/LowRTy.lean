@@ -236,11 +236,6 @@ theorem void_flt? {q : QualType} (h : q.ty = .void) : Slice.QualType.flt? q = no
   | none => rfl
   | some k => rw [flt?_ty hk] at h; cases h
 
-/-- The lowered type of a slice type, with the flag. -/
-theorem styOfT_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    styOf? Target.x86_64_linux q.ty true = some (sty τ) := by
-  rw [styOf?_true (slice_not_float h), styOf?_slice h]
-
 theorem styOf_float {T : Target} {k : FloatKind} {t : Sty} (h : styOf? T (.float k) true = some t) :
     ∃ f, t = .flt f := by
   simp only [styOf?, Option.map_eq_some_iff] at h
@@ -289,7 +284,7 @@ theorem valOk_flt {ty : QualType} {f : C.FFmt} {x : Expr (.flt f)} (h : ValOk ty
 /-- A result of the lowering's scalar type of `ty`, with the flag. -/
 theorem valOk_styOfT {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
     ValOk ty (some ⟨t, x⟩) :=
-  valOk_some fun τ hτ => by rw [styOfT_slice hτ] at h; cases h; rfl
+  valOk_some fun τ hτ => by rw [styOf?_sliceFl hτ] at h; cases h; rfl
 
 /-- The lowered result type of a function type, with the flag: that of
 its result type, or none for `void`. -/
@@ -317,6 +312,16 @@ theorem sigOfT_ret {f : FunType} {sig : Sig} (h : sigOf? Target.x86_64_linux f t
 derived beside its `DecidableEq`). -/
 theorem fltKind_beq {a b : Option FloatKind} : (a == b) = true ↔ a = b := by
   rcases a with _ | x <;> rcases b with _ | y <;> (try cases x) <;> (try cases y) <;> decide
+
+/-- `fltKind_beq` on lists. -/
+theorem fltList_beq : ∀ {a b : List (Option FloatKind)}, (a == b) = true → a = b
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | x :: xs, y :: ys, h => by
+    have h' : ((x == y) && (xs == ys)) = true := h
+    rw [Bool.and_eq_true] at h'
+    rw [fltKind_beq.mp h'.1, fltList_beq h'.2]
 
 theorem isSome_flt? {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : Slice.QualType.flt? q = none := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
@@ -626,7 +631,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         exact valOkT_congr ht.1.1.2.1 ht.1.1.2.2 (valOkT_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
         obtain ⟨_, h'⟩ := slice_intTy ht.1.1.2
-        rw [hT, styOfT_slice h'] at hc
+        rw [hT, styOf?_sliceFl h'] at hc
         exact absurd hc (by simp [sty_ne_flt])
     | fincDec _ hs _ _ _ =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _
@@ -639,7 +644,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
             (valOkT_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
         obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.2
-        rw [hT, styOfT_slice h'] at hs
+        rw [hT, styOf?_sliceFl h'] at hs
         exact absurd hs (by simp [sty_ne_flt])
     | callVoid _ _ hsig hr =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
