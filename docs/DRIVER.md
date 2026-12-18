@@ -69,8 +69,8 @@ the standard leaves to the implementation that GCC makes selectable by
 flags (`C.Profile`, `Compile.Opts.profile`, set from `Codegen.profile`;
 docs/C-SEMANTICS.md, *Linking*, *The profile of each unit*). The main
 theorems relate each unit to its source semantics under that profile
-(`Main.srcOf`). The edition (`std`) is the one `-std=` selects
-(*Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
+(`Main.srcOf`). The edition (`std`) is, for a source compile, the one `-std=` selects
+(a frozen unit's is its manifest dialect's, *Frozen units*; *Dialect* below): `c99` for the C99 modes, `c17` for the C11, C17 and
 C18 modes and without `-std=`. Each choice field has one
 value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
@@ -459,15 +459,19 @@ function its library semantics. So:
 
 **Unit tags.** `compileUnit` qualifies the labels of internal-linkage
 symbols with a unit tag (`Opts.unitTag`), which must be a plain label
-(`Opts.TagOk`, a premise of totality). The driver derives it from the
-file's stem, with every character but ASCII letters, digits and `_`
-replaced by `_`, and `u_` in front of one that does not start with a
-letter or `_` (`CUnit.sanitizeTag`: `d-x.c` gives `d_x`, `9x.c` gives
-`u_9x`), then `_` and the hash of the resolved path in hexadecimal
-(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), so that
+(`Opts.TagOk`, a premise of totality). For a C source, the driver
+derives it from the file's stem, then `_` and the hash of the resolved path in hexadecimal
+(`CUnit.tagOf`, `CUnit.canonical`; PR 21's third review), the whole
+with every character but ASCII letters, digits and `_` replaced by `_`,
+and `u_` in front of one that does not start with a letter or `_` or
+that starts with the reserved `__vcc_` (`CUnit.sanitizeTag`: `d-x.c`
+gives `d_x_…`, `9x.c` gives `u_9x_…`, `__vcc.c` gives `u___vcc_…`), so that
 `a/io.c` and `b/io.c` get different tags, also when compiled by separate
 invocations (`-c`). Within one invocation the tags are also made
-distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`).
+distinct (`CUnit.uniqueTag`: the same file given twice gets `_2`). A
+frozen unit's tag hashes logical names instead, its namespace, root and
+path, so that another checkout gives the same tag (`Frozen.tagOf`,
+*Frozen units*).
 
 **Rejections.** A C input outside the slice gets the intake's
 reasons (`file:line:col: error: … [slice.…]`) and `lean-cc: FILE:
@@ -1677,8 +1681,9 @@ version of the file, so a consumer who ties it to a proof must keep
 that version, not read `FILE` again afterwards, which may have been
 replaced.
 
-**Paths in executables.** A record holds build paths (the source, its
-canonical path, the directory, the `-I` arguments), and the linked
+**Paths in executables.** A source unit's record holds build paths (the source, its
+canonical path, the directory, the `-I` arguments; a frozen unit's holds
+only logical names, *Frozen units*), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
 No prefix map rewrites them: `-ffile-prefix-map=` is refused when
 compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
@@ -1742,6 +1747,81 @@ the nested thin member, `mapOwners` on a map ld wrote, `replayCppScript`,
 `relativeSearchPath`, `hasCheckedBytes`, the include-path fields and
 `pickSplit`, `mapLoads` and `isLtransTemp`.
 
+## Frozen units
+
+`lean-cc --compile-frozen`, as the first argument after response-file
+expansion, compiles a program the frontend elaborated in a pinned
+environment without its source; that the AST is that elaboration's is
+the inputs' account, which the command does not replay (it checks the
+manifest against the pinned record, and the AST by the intake's checks
+alone) (docs/LVCC-COMPILE.md, *Frozen units*;
+docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
+program, in the frontend's encoding), `--pinned-record=FILE` and
+`--manifest=FILE` (the pinned record and its manifest, in the frontend's
+formats), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
+last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
+required, each but `-o` given once (a repeat is refused before the input
+documents are read, after response-file expansion, which has read any
+response files given), the PIE level (`-fno-pie`,
+`-fno-PIE`, `-fno-pic` or `-fno-PIC`, `-fpie`, `-fPIE`; the last given;
+required, since there is no host compile whose default it would follow),
+and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og` (no
+other `-O` level), `-f[no-]function-sections`, `-f[no-]data-sections`
+(as the driver takes them: provenance) and
+`-fvisibility=default`; any other argument is refused. The program
+compiled is the one `--ast=` decodes to, and the pinned codec represents
+every program it encodes (#480, lean-c-frontend#276): what a frozen compile refuses by the round trip
+(`Frozen.roundTrip`) is a program or unit with a type-table entry of more than 4096
+nodes as a tree, before anything is written (a frozen compile has no
+form without a record, so the remedy is a type with a smaller expanded
+tree). The library entry `Frozen.compile`, given the elaborated program
+in memory, also refuses one its encoding does not read back as, which
+the pinned codec gives none of (the remedy would be the frontend's
+encoding carrying the field, #480). The destination
+rules and the record's publication are those of `-fvcc-ast-record=`
+with `-c` (*How each step is carried out*), though the host assembler
+writes a private `unit.o`, which the command then writes to the
+destination, synchronises and reads back itself; and neither may be one of the inputs or the
+other output: the same regular file by device and inode, also through
+a descriptor (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, of a file
+since unlinked). Where a destination exists, an input that is a regular
+file whose device and inode cannot be found is refused (the device and
+inode of an existing destination and of each input are read with GNU
+coreutils `stat -L -c %d:%i`, so a rebuild over a regular destination
+needs `stat` on `PATH`, as a fresh compile does not; other spellings
+of a descriptor than these are outside what the check follows); a stream (a
+pipe) aliases no output, and neither output may be a response file the
+arguments were read from (`@FILE`, nested ones included).
+The object is assembled by the host `gcc` in a private directory, after
+the compile succeeded, and must be an ELF64 x86-64 relocatable object
+carrying exactly the unit's record; it is then written, synchronised
+(`sync FILE`) and read back exactly, and only then is the record
+published. If the object cannot be synchronised or does not read back,
+the command fails (exit 1) and the record is not written: the object's
+destination may have been overwritten, and can hold incomplete bytes or
+bytes other than the compiled object's, so it is not to be taken for
+the new object; an earlier record at the record's destination is left
+as it was, and the
+check accepts it with the new object only if the object's SHA-256 and
+size are the ones it names, and the replay's assembly digest and the
+object's note are the record's (that the object's bytes are that
+assembly's rests on the host assembler, docs/LVCC-COMPILE.md); an
+earlier compile of the same inputs, or with other provenance-only
+settings, `-O` or the section flags, can have written such a record. The
+object's unit record is a frozen one (`vcc-unit-frozen-1`). A checked
+link by lean-cc and `--check-image` without explicit units (`--unit=`,
+`--c-unit=`) and without `--loader-only` replay the image's units from
+their source and refuse it by name; the replay of frozen units in images
+is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
+replays no note, and neither checks nor refuses it; an unchecked final
+link replays none either, but its inventory of the output's notes
+(*Checking separate links*: each must be a unit compiled in the
+invocation or one the pre-scan found) refuses a frozen note in the
+output it reads that the pre-scan did not find (an output that reads back empty, such as
+`-o /dev/null`, has no notes to inventory; an output that cannot be read
+fails the link at the inventory). `lean-cc --check-ast-record`
+checks a frozen unit's object against its record.
+
 ## How each step is carried out
 
 `Driver/Build.lean` turns the options into a plan of steps (`planPreprocess`,
@@ -1757,12 +1837,24 @@ then runs it (`execute`), or prints it for `-###`.
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
-| write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
+| write an AST record (`-fvcc-ast-record=FILE`) | the driver, after `-c` of one C file has written its object (`writeAstRecord`, `Driver/Main.lean`; the format is `Driver/AstRecord.lean`'s): the unit's elaborated and post-intake ASTs, the intake's inputs, its `Opts` and settings, the object's digests, the toolchain and pins, and the `lean-cc` executable's digest. Both `FILE` and the object must be absent or regular files; an existing `FILE` must begin with the record prefix (`{"format":"vcc-ast-record"`), it may not be named as the object (`-o`, by real path), and is not replaced if lean-c-frontend's preprocessor read its contents (an `#include`, `#embed` or `__has_embed` of it); it may not be in the directory the frontend writes its own headers into. It is published through a private directory in `FILE`'s directory, synchronised and read back before the rename. A record is written only of a unit whose elaborated program and post-intake unit are exactly what their encodings decode to (`Frozen.roundTrip`, #480): a program the frontend's encoding does not read back as (the pinned codec gives none: it keeps a `bits` width since lean-c-frontend#276, and refuses at encoding the floating constants and depths it cannot keep), or one with a type-table entry of more than 4096 nodes as a tree (4096 levels of pointers, say), fails the compile after its object is written, publishing no new record (an earlier one at the destination is kept, beside the new object), where `-c` without `-fvcc-ast-record=` compiles it. When that refusal fires, compile the unit without `-fvcc-ast-record=` (it has no record a consumer could compare; a frozen compile, which always writes one, refuses the unit instead: *Frozen units*); for the first, should one arise, the frontend's encoding would have to carry the field (#480); for the second, make the type's expanded tree smaller (a typedef is a synonym, C17 6.7.8p3, so renaming one, or spelling it out, changes nothing: fewer levels of function types taking the last, or fewer parameters of it) (docs/COMPLETENESS.md, *Current behaviour*). `lean-cc --check-ast-record=FILE OBJ [--ast=AST]`, as the first argument after response-file expansion, checks a record. Format, invocation and guarantee: docs/LVCC-COMPILE.md |
+| compile a frozen unit (`--compile-frozen`) | the driver (`frozenMain`, `Driver/Main.lean`; `Frozen.compile`, `Driver/Frozen.lean`), then `gcc -c -x assembler` in a private directory: *Frozen units* |
 | check the linked image | the driver, after a successful link (not under `-###`): the post-link gate of `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse first), then the image comparison, the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those of them the link kept (the records replayed, then the units a `--gc-sections` link discarded whole listed and left out; *Checking separate links*); a note instead for a user's `-static` or `-z lazy` link with the host C library (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses; a freestanding (`-nostdlib`) link is first refused without a checked `main` (above), whatever the option. `lean-cc --check-image=FILE`, as the first argument, runs the check on its own; `--emit-unit=NAME` prints a registered test unit as assembly |
 
-Every host preprocessing and assembly step gets `-march=x86-64
--mtune=generic` first, so that the predefined feature macros describe the
-baseline target whatever the host gcc's own default `-march` is.
+Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
+and the host preprocessor of C and `.S`: `Driver.cppCommon`,
+`Driver.hostCpp`), and the assembly of the user's `.s` and `.S` inputs,
+gets `-march=x86-64 -mtune=generic` first (`hostBaseline`), so that
+the predefined feature macros of the steps that preprocess (not a plain
+`.s`, which has none) describe the baseline target whatever the host
+gcc's own default `-march` is. The frontend's own host probe
+(`gcc -dM -E`, with `Target.ccFlags`) is a separate invocation without
+them, so with a gcc whose default is, say, x86-64-v3 it sees that
+default's feature macros; the frontend's built-in preprocessor derives
+its own macros from the frontend's target. The
+assembly of the compiler's own output (`-c` of C, and
+`--compile-frozen`) does not: that text names its instructions, and has
+no macros.
 
 **The backend.** The verified backend is the `compile` function; nothing
 else in the driver depends on it. When C goes through `lean-c-frontend`,
