@@ -534,10 +534,37 @@ try:
                     raise
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
 
+        def group_live_(pg):
+            """Whether process group PG has a member that is not a zombie.
+            A killed member whose parent dies is reparented to PID 1 (or a
+            subreaper), and a PID 1 that never reaps (a container job's
+            `tail -f /dev/null` on the hosted runner) leaves it a zombie
+            for good, which killpg(PG, 0) still finds. Fails closed (live)
+            without /proc."""
+            try:
+                os.killpg(pg, 0)
+            except ProcessLookupError:
+                return False
+            if not os.path.exists("/proc/self/stat"):
+                return True
+            for stat in glob.glob("/proc/[0-9]*/stat"):
+                try:
+                    with open(stat) as f:
+                        data = f.read()
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                # pid (comm) state ppid pgrp ...; comm may hold ") ".
+                fields = data[data.rindex(")") + 2:].split()
+                if int(fields[2]) == pg and fields[0] not in ("Z", "X"):
+                    return True
+            return False
+
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
         def group_left_(how):
             pidf = os.path.join(work, "run-bounded.pid")
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pidf)
             cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 & sleep 77; wait']
 
             def interrupt(*_):
@@ -555,9 +582,7 @@ try:
             with open(pidf) as f:
                 pg = int(f.read())
             for _ in range(50):
-                try:
-                    os.killpg(pg, 0)
-                except ProcessLookupError:
+                if not group_live_(pg):
                     return False
                 time.sleep(0.1)
             os.killpg(pg, signal.SIGKILL)
