@@ -354,7 +354,7 @@ asks of the backend:
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and, with the PIC level, it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf pie pic`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, else `nonPic`). For one elaborated unit `nonPic` and `pie` give the same code, since neither has aliases. `-fpic` and `-fPIC` give level `some 0` here, and their PIC level in `pic` |
-| `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the host's default is never PIC without PIE). It seeds `__pic__` and `__PIC__` as the level, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose image includes no lean-cc unit at all (the list of the units it includes is empty: none compiled in the invocation, none from objects or partial links named directly, and none of the recorded units taken from its archives). `-fvcc-require-image-check` refuses each of those). A shared library (`-shared`) is refused until the shared-library check lands. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
+| `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the host's default is never PIC without PIE). It seeds `__pic__` and `__PIC__` as the level, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those). A shared library (`-shared`) is refused until the shared-library check lands. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls, so library-wide local binding is 6b's planned checked `-Bsymbolic-functions` link, not this compile side's (D1) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | nothing yet: object-layout requests. GCC splits under them (`.text.f`, `.data.x`), which lets the linker drop unused sections and can change which objects are adjacent (so, for example, whether a pointer one past one array equals the start of another, C17 6.5.9p6; docs/C-SEMANTICS.md). The verified backend does not split, by this project's choice (#243): it keeps its layout, at most one section of each kind per unit, as without them. The per-symbol split, with its placement in the checked object model, is #244's |
 | `stackClashProtection` | nothing before milestone 11 (the dated exception above) |
@@ -556,15 +556,16 @@ with the prototype is refused; PR 21's eleventh review).
 code-model flags: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
 `-fno-pic`, `-fno-PIC`) overrides the host default, and `-fpic` or
 `-fPIC` likewise, the last of them winning (`CheckImage.pieArgs`). It
-elaborates the source afresh, so it reproduces the assembly an earlier
-compile wrote before its unit note when it gets the same elaborated
-unit: the same code-model level, the other frontend settings at their
-defaults (a unit compiled with `-DVAL=2` is not reproduced this way),
-the same headers and include-path variables (`CPATH`,
-`C_INCLUDE_PATH`), and the same unit tag: `--emit-c-unit` gives the
-file's own tag, so a compile that gave the file a suffixed one (the
-second of a file given twice, `lean-cc -fPIC -S f.c f.c`) is not
-reproduced. The given `--c-unit`
+elaborates the source afresh and prints its assembly: that is the text an
+earlier compile wrote before its unit note exactly when both have the same
+elaborated unit, code model and unit tag. Whatever changes the
+elaborated unit or the tag breaks that, for example a `-D` the compile
+had (`--emit-c-unit` takes none), other headers or include-path
+variables (`CPATH`, `C_INCLUDE_PATH`), another spelling of the source
+path (`__FILE__`, C17 6.10.8.1), any other translation-time input
+(*Determinism*, docs/LVCC-COMPILE.md), or a suffixed tag (the second of a
+file given twice, `lean-cc -fPIC -S f.c f.c`; `--emit-c-unit` gives the
+file's own). The given `--c-unit`
 units are refused when none of them has code or data
 (`CUnit.hasCheckedBytes`; declarations alone, say), since nothing
 would be compared with the image (#447); one unit with code or data
@@ -823,7 +824,7 @@ third and sixth reviews), decides it, and the check reads the image's
 ELF type. Our own code compiled at level 0 links into a PIE and is
 checked under the PIE rules: the PIE level selects only the macros (it
 seeds them, before the preprocessing options apply), the
-code model, whose code is the same at PIE levels 0, 1 and 2 (`nonPic`
+code model, whose code for a fixed elaborated unit and tag is the same at PIE levels 0, 1 and 2 (`nonPic`
 and `pie`; a nonzero PIC level selects `pic`, whose aliases differ), the levels the
 unit record holds and, with `-fvcc-ast-record=`, the record's
 `config.codegen.pie`, `config.codegen.pic`, `source.pie` and
@@ -971,7 +972,7 @@ passes them itself, as the example and the test do.
 | `-O3` | accepted; it means `-O2` |
 | `-ffunction-sections`, `-fdata-sections` | accepted, as layout no-ops (*Code-generation settings*) |
 | `-fstack-clash-protection` | accepted under the dated exception (*The rule*, decision 62:b) |
-| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake's link of the archive into the package's executable is `clang` with `lld`, not checked by `lean-cc`; an object for a shared library (Lake's `precompileModules` and shared `lean_lib` facets) is outside what is checked until PIC PR 6b's `-shared` link |
+| `-fPIC` | accepted (milestone 6's PIC compile side, PIC PR 6a): the object is compiled under the `pic` code model, for an executable. Lake links the archive into the package's executable with `clang` and `lld`, a link `lean-cc` does not check. Lake's shared facets (`precompileModules`, shared `lean_lib`) are linked by Lake too, so they stay outside `lean-cc`'s checks: PIC PR 6b's planned check is of `lean-cc`'s own GNU `ld` `-shared` link, not of Lake's |
 | `-fvisibility=hidden` | refused until #245 (symbol visibility). Leaving it out, as above, suits the test's executable, whose definitions nothing outside it references, but it changes the objects' ELF visibility, which others can tell apart: an object consumer, an exporting link (`-rdynamic`), a shared library the executable links against that references one of its definitions (the link then exports it), and GNU `ld`'s `--gc-keep-exported` (which the pinned `lld` does not take). C linkage (C17 6.2.2) is the same either way |
 
 So the whole set is not accepted yet; with `-fvisibility=hidden` handled

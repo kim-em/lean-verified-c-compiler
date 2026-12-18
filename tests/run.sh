@@ -443,23 +443,34 @@ assert sum(l.count(",") + 1 for l in body) == int(m.group(1))' "$app.e.s" "$app.
   done
 done
 # The last code-model flag wins in --c-unit and --emit-c-unit, as in a
-# compile: -fPIE -fPIC is -fPIC (the image of the -fPIC compile agrees,
-# and the emitted text is -fPIC's), -fPIC -fPIE is -fPIE (the image does
-# not agree: pc.c takes its __PIE__ branch).
-app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/lw"*.s "$out/fakepie/pcPIE"
-if fp -pie "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" -fPIE -fPIC 2>"$out/fakepie/err" \
-   && fp -pie "$cc" -fPIE -fvcc-require-image-check "$out/fakepie/pc.c" -o "$out/fakepie/pcPIE" 2>>"$out/fakepie/err" \
-   && fp -pie "$cc" --check-image="$out/fakepie/pcPIE" --c-unit="$out/fakepie/pc.c" -fPIC -fPIE 2>>"$out/fakepie/err" \
-   && ! fp -pie "$cc" --check-image="$app" --c-unit="$out/fakepie/pc.c" -fPIC -fPIE 2>"$out/fakepie/lw.err" \
-   && has -F "the linked image does not match" < "$out/fakepie/lw.err" \
-   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIE -fPIC -o "$out/fakepie/lw1.s" 2>>"$out/fakepie/err" \
-   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIC -o "$out/fakepie/lw2.s" 2>>"$out/fakepie/err" \
-   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIC -fPIE -o "$out/fakepie/lw3.s" 2>>"$out/fakepie/err" \
-   && fp -pie "$cc" --emit-c-unit="$out/fakepie/pc.c" -fPIE -o "$out/fakepie/lw4.s" 2>>"$out/fakepie/err" \
-   && cmp -s "$out/fakepie/lw1.s" "$out/fakepie/lw2.s" && cmp -s "$out/fakepie/lw3.s" "$out/fakepie/lw4.s" \
-   && ! cmp -s "$out/fakepie/lw1.s" "$out/fakepie/lw3.s"; then
-  pass "code model: in --c-unit and --emit-c-unit the last code-model flag wins (-fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE: it agrees with the -fPIE image and fails the image check against the -fPIC one)"
-else fail "code model: the last code-model flag in --c-unit or --emit-c-unit: $(head -3 "$out/fakepie/err")"; fi
+# compile, under a non-PIE compile default (so that losing both flags
+# gives neither expected answer), on a unit whose result tells PIE
+# levels 1 and 2 and PIC apart: -fPIE -fPIC is -fPIC, -fPIC -fPIE is
+# -fPIE, and -fPIE -fpie is -fpie; each agrees with the image of its last
+# flag's compile and fails the image check against another's.
+printf 'int helper(int v) { return v + 1; }\nint main(void) {\n#if __PIE__ == 2\n  return 20;\n#elif __PIE__ == 1\n  return 21;\n#elif __PIC__ == 2\n  return helper(4);\n#else\n  return 2;\n#endif\n}\n' > "$out/fakepie/lw.c"
+rm -f "$out/fakepie/lw"*.s "$out/fakepie/lw-"*
+lw_err=
+for f in -fPIC -fPIE -fpie; do
+  fp -no-pie "$cc" $f -fvcc-require-image-check "$out/fakepie/lw.c" -o "$out/fakepie/lw$f" 2>"$out/fakepie/err" \
+    && fp -no-pie "$cc" --emit-c-unit="$out/fakepie/lw.c" $f -o "$out/fakepie/lw$f.s" 2>>"$out/fakepie/err" \
+    || lw_err="$lw_err [$f alone: $(head -1 "$out/fakepie/err")]"
+done
+for c in "-fPIE -fPIC:-fPIC:-fPIE" "-fPIC -fPIE:-fPIE:-fPIC" "-fPIE -fpie:-fpie:-fPIE"; do
+  fl=${c%%:*} last=${c#*:}; last=${last%%:*} wrong=${c##*:}
+  # shellcheck disable=SC2086
+  if ! fp -no-pie "$cc" --check-image="$out/fakepie/lw$last" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/err"; then
+    lw_err="$lw_err [$fl against $last's image: $(head -1 "$out/fakepie/err")]"
+  elif fp -no-pie "$cc" --check-image="$out/fakepie/lw$wrong" --c-unit="$out/fakepie/lw.c" $fl 2>"$out/fakepie/lw.err" \
+       || ! has -F "the linked image does not match" < "$out/fakepie/lw.err"; then
+    lw_err="$lw_err [$fl against $wrong's image, not refused as a mismatch: $(head -1 "$out/fakepie/lw.err")]"
+  elif ! fp -no-pie "$cc" --emit-c-unit="$out/fakepie/lw.c" $fl -o "$out/fakepie/lw-e.s" 2>"$out/fakepie/err" \
+       || ! cmp -s "$out/fakepie/lw-e.s" "$out/fakepie/lw$last.s" || cmp -s "$out/fakepie/lw-e.s" "$out/fakepie/lw$wrong.s"; then
+    lw_err="$lw_err [--emit-c-unit $fl is not $last's text alone: $(head -1 "$out/fakepie/err")]"
+  fi
+done
+[ -z "$lw_err" ] && pass "code model: in --c-unit and --emit-c-unit the last code-model flag wins under a non-PIE default (-fPIE -fPIC is -fPIC, -fPIC -fPIE is -fPIE, -fPIE -fpie is -fpie)" \
+  || fail "code model: the last code-model flag in --c-unit or --emit-c-unit:$lw_err"
 # A -fPIC unit in a freestanding link (-nostdlib: static, the driver's
 # _start calling its main), checked; and in a hosted one, a -fPIC unit
 # making both an alias call of its own function and a call of a libc
@@ -517,8 +528,7 @@ for c in "-fPIE -fpic:one.h:1" "-fPIC -U__PIC__:none.h:5" "-fpic -fPIC:two.h:2";
   rm -f "$out/fakepie/pm/pm.o" "$out/fakepie/pm/pm.d" "$out/fakepie/pm/pm"
   # shellcheck disable=SC2086
   if ! (cd "$out/fakepie/pm" && fp -pie "$cc" $fl -MD -c pm.c -o pm.o && fp -pie "$cc" pm.o -o pm) 2>"$out/fakepie/err" \
-     || ! has -F "$hd" < "$out/fakepie/pm/pm.d" \
-     || [ "$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -cE '^(one|two|none)\.h$')" != 1 ] \
+     || [ "$(tr ' \\' '\n\n' < "$out/fakepie/pm/pm.d" | grep -E '^(one|two|none)\.h$' | tr '\n' ' ')" != "$hd " ] \
      || { "$out/fakepie/pm/pm"; [ $? != "$rc" ]; }; then
     pm_ok=0; pm_err="$pm_err [$fl: $(head -1 "$out/fakepie/err")]"; fi
 done
