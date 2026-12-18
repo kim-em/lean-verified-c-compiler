@@ -272,8 +272,10 @@ source semantics. It has two parts:
   during the call so far (`hist`: the earlier responses, `callIn` events,
   the units' `retOut` events of the callbacks, and the volatile accesses
   the units make in the callbacks and the functions they call, each in
-  the nearest pending external call's `hist` only, `Step.recordEv`; a
-  suffix of `log`). A
+  the nearest pending external call's `hist` only, `Step.recordEv`: the
+  ordered events recorded for that pending frame, which omit those of
+  any external call nested in its callbacks, so not in general a suffix
+  of `log`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
 

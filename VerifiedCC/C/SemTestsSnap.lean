@@ -38,7 +38,8 @@ relates to the memory after the return's sharing closure
   object (`int_return_reveals_nothing`);
 * that a callback's return puts its snapshot in the pending call's
   history, with the wait memory the snapshot's memory
-  (`callback_snapshot_in_hist`), and that the closed semantics forwards
+  (`callback_snapshot_in_hist`), and in no outer call's history
+  (`nested_call_own_hist`), and that the closed semantics forwards
   it, whatever frame it resumes (`closed_callback_retOut`,
   `closed_callback_retOut_any`);
 * that the closed semantics' return from `main` is no `retOut`
@@ -555,6 +556,19 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
     ∃ m', s' = .wait (.pending f args (hist ++ [.retOut r sn]) rt e c k' a' :: stk) m' ∧ m'.SnapOK sn := by
   cases h with
   | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
+
+/-- **A nested external call's events go to its own history only**: a
+callback of the outer call `g`, through an internal call, calls `f`;
+while `f` is pending, an event (here its callback's return) is recorded
+in `f`'s history and `g`'s is unchanged. So `g`'s history holds its own
+responses and the events of the callbacks it runs, but not those of
+the calls they make: it is not a suffix of the trace. -/
+theorem nested_call_own_hist (f g : String) (args args' : List AbiVal) (hf hg : List Event) (rt rt' : LeanCFrontend.Ast.QualType)
+    (e e₀ e' : RExpr) (c c₀ c' : ExprCont) (k k₀ k' : Cont) (a a₀ a' : Act) (r : Option AbiVal) (sn : Snapshot) :
+    recordEv [.pending f args hf rt e c k a, .internal e₀ c₀ k₀ a₀, .pending g args' hg rt' e' c' k' a']
+        (.retOut r sn) =
+      [.pending f args (hf ++ [.retOut r sn]) rt e c k a, .internal e₀ c₀ k₀ a₀,
+        .pending g args' hg rt' e' c' k' a'] := rfl
 
 /-- **The closed semantics forwards a callback's return**, with its
 snapshot, while an external call (`exit` included, as during the
