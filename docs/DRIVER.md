@@ -874,7 +874,9 @@ preprocessor's, and every accepted one is passed on.
 **`<threads.h>` in a C99 unit** (decision 70(b)). A C99 unit (`c99`,
 `gnu99`, `iso9899:1999`) whose preprocessing reads a file that is
 `threads.h` in one of the host's system include directories (the probed
-`#include <...>` search list), by resolved identity, is refused, by compilation, `-fsyntax-only` and every other
+`#include <...>` search list, probed with `CPATH` and `C_INCLUDE_PATH`
+cleared, whose directories can still be searched later and are not
+system directories here), by resolved identity, is refused, by compilation, `-fsyntax-only` and every other
 path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
 `<threads.h>` is C11's thread support library (C11 7.26), which C99 does
 not have, so C99 supplies no ISO contract of its functions
@@ -883,13 +885,16 @@ is asked of the files whose contents the built-in preprocessor read
 while preprocessing the primary input (not that input itself: with the
 header as the primary input, `-std=c99 -fsyntax-only -x c
 /usr/include/threads.h`, this check does not apply), by identity (the resolved
-path, taken just before and just after the read, a path retargeted
-during it counting as either file; so through a symbolic link, `.` or
-`..`, or a relative spelling too), however the header is read (`#include
-<threads.h>`, through another header, `-include`, a path; in a GNU
-dialect also `#embed`, and `__has_embed` when it finds the file and
-accepts its parameters, a `limit(0)` included; one with a parameter it
-does not support answers 0 without reading) and whatever conditional inclusion keeps of it;
+path, as observed just before and just after the read, a path
+retargeted between the two counting as either file; so through a symbolic link, `.` or
+`..`, or a relative spelling too), however the built-in preprocessor reads it (for example `#include
+<threads.h>`, through another header, `-include`, a path,
+`#include_next`, `#import`; in a GNU dialect also `#embed`, and
+`__has_embed`, whose query reads the file when it finds it and accepts
+its parameters, a `limit(0)` included, and answers 0 without a read of
+its own when it rejects a parameter, while a read in the evaluation of
+its operands, a nested `__has_embed`, counts as any other) and whatever
+conditional inclusion keeps of it;
 a header only named in a skipped group, or only looked up
 (`__has_include`), is not read. A file whose identity is that of no
 probed `threads.h` (a user's own `threads.h`, through `-I` or beside

@@ -2944,6 +2944,8 @@ if [ -n "$thr_hdr" ]; then
   printf '#define _THREADS_H 1\n#include <threads.h>\nthrd_t thr_t0;\nint main(void) { return sizeof thr_t0 == 0; }\n' > "$out/thr-skipuse.c"
   if ! thr_cc -std=c11 -fsyntax-only "$out/thr-use.c" 2>"$out/thr.err"; then
     fail "edition: the guard control (thrd_t from <threads.h> in C11): $(head -2 "$out/thr.err")"
+  elif ! thr_cc -std=c11 -fsyntax-only "$out/thr-skipuse.c" 2>"$out/thr.err" && grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
+    fail "edition: the guard control in C11 was refused for <threads.h>: $(head -2 "$out/thr.err")"
   elif thr_cc -std=c11 -fsyntax-only "$out/thr-skipuse.c" 2>"$out/thr.err" \
        || ! grep -F "$out/thr-skipuse.c:3:" "$out/thr.err" | has -F "found identifier 'thr_t0' [parse.expected]"; then
     echo "SKIP: edition: <threads.h> with its body skipped: _THREADS_H does not hide the host's thrd_t (and only it)"
@@ -2954,19 +2956,30 @@ if [ -n "$thr_hdr" ]; then
   if thr_cc -std=c99 -fsyntax-only -x c "$thr_hdr" 2>"$out/thr.err" && ! grep -qF "is not supported in a C99 unit" "$out/thr.err"; then
     pass "edition: <threads.h> as the primary input of a C99 check is accepted"
   else fail "edition: <threads.h> as the primary input: $(head -3 "$out/thr.err")"; fi
-  # Read by the GNU resource extensions (#embed of one byte, a
-  # zero-limit __has_embed): refused in gnu99; a __has_embed with a
-  # parameter it does not support answers 0 without reading: accepted.
+  # Read by the GNU resource extensions (#embed of one byte and of none,
+  # a zero-limit __has_embed, a __has_embed read in the operands of one
+  # with a parameter it does not support): refused in gnu99; a
+  # __has_embed with a parameter it does not support answers 0 without
+  # reading: accepted, its #error not reached. Read by #include_next and
+  # #import: refused in c99.
   printf 'const unsigned char thr_e[] = {\n#embed <threads.h> limit(1)\n};\nint main(void) { return thr_e[0] == 0; }\n' > "$out/thr-emb.c"
+  printf 'int thr_e0[] = { 1,\n#embed <threads.h> limit(0)\n};\nint main(void) { return thr_e0[0] - 1; }\n' > "$out/thr-emb0.c"
   printf '#if __has_embed(<threads.h> limit(0))\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb.c"
-  if thr_cc -std=gnu99 -fsyntax-only "$out/thr-emb.c" 2>"$out/thr.err" || ! thr_has "$out/thr-emb.c" "$out/thr.err"; then
-    fail "edition: #embed <threads.h> in gnu99: $(head -2 "$out/thr.err")"
-  elif thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb.c" 2>"$out/thr.err" || ! thr_has "$out/thr-hemb.c" "$out/thr.err"; then
-    fail "edition: __has_embed(<threads.h>) in gnu99: $(head -2 "$out/thr.err")"
-  elif printf '#if __has_embed(<threads.h> limit(1) vendor::unsupported)\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb2.c" \
-       && ! thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb2.c" 2>"$out/thr.err"; then
-    fail "edition: __has_embed(<threads.h>) with an unsupported parameter must be accepted: $(head -2 "$out/thr.err")"
-  else pass "edition: #embed and __has_embed of <threads.h> refused in gnu99, a __has_embed that does not read it accepted"; fi
+  printf '#if __has_embed(<threads.h> limit(__has_embed(<threads.h>)) vendor::unsupported)\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hembn.c"
+  printf '#if __has_embed(<threads.h> limit(1) vendor::unsupported)\n#error thr-hemb2-nonzero\n#endif\nint main(void) { return 0; }\n' > "$out/thr-hemb2.c"
+  printf '#include_next <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-next.c"
+  printf '#import <threads.h>\nint main(void) { return 0; }\n' > "$out/thr-imp.c"
+  thr_ok=1
+  for thr_f in gnu99:thr-emb gnu99:thr-emb0 gnu99:thr-hemb gnu99:thr-hembn c99:thr-next c99:thr-imp; do
+    thr_s=${thr_f%%:*}; thr_f=$out/${thr_f#*:}.c
+    if [ ! -s "$thr_f" ] || thr_cc -std=$thr_s -fsyntax-only "$thr_f" 2>"$out/thr.err" || ! thr_has "$thr_f" "$out/thr.err"; then
+      thr_ok=0; fail "edition: $(basename "$thr_f") under -std=$thr_s must be refused for <threads.h>: $(head -2 "$out/thr.err")"
+    fi
+  done
+  if [ ! -s "$out/thr-hemb2.c" ] || ! thr_cc -std=gnu99 -fsyntax-only "$out/thr-hemb2.c" 2>"$out/thr.err"; then
+    thr_ok=0; fail "edition: __has_embed(<threads.h>) with an unsupported parameter must be 0 and accepted: $(head -2 "$out/thr.err")"
+  fi
+  [ $thr_ok = 1 ] && pass "edition: <threads.h> read by #embed (also limit(0)), __has_embed (also nested), #include_next and #import refused; a __has_embed that does not read it is 0 and accepted"
   # Named in a skipped group, or only looked up (__has_include, whose
   # answer the unit needs): not read, accepted.
   printf '#if 0\n#include <threads.h>\n#endif\nint main(void) { return 0; }\n' > "$out/thr-if0.c"

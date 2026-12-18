@@ -642,7 +642,9 @@ just before and just after the read, a second entry when the two differ
 (`threadsReadHook`); one that does not resolve stands for itself, by
 its spelling) whose identity is among `sysHeaders` (those of `threads.h`
 in the host's system include directories, the probed `#include <...>`
-search list: `threadsSysHeaders`), which lean-cc refuses (decision 70(b);
+search list, probed with `CPATH` and `C_INCLUDE_PATH` cleared, so that
+their directories, which the later include search can still use, are
+not among them: `threadsSysHeaders`), which lean-cc refuses (decision 70(b);
 docs/DRIVER.md, *`<threads.h>` in a C99 unit*): `<threads.h>` is C11's
 thread support library (C11 7.26), which C99 does not have, so C99
 supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
@@ -677,10 +679,10 @@ def threadsSysHeaders (d : LeanCFrontend.Dialect) (sysDirs : Array String) : IO 
 /-- The built-in preprocessor's `readFile` (`base`) for the
 `<threads.h>` check: when `sysThreads` (the probed headers' identities,
 `threadsSysHeaders`) is not empty, each read that returns contents is
-pushed to `ids` with the identity (`fileIdentity`) of its path taken
-just before and just after the read, both if they differ (a path
-retargeted during its read counts as either file); a read that returns
-none is not pushed. -/
+pushed to `ids` with the identity (`fileIdentity`) of its path as
+observed just before and just after the read, both if they differ (a
+path retargeted between the two counts as either file); a read that
+returns none is not pushed. -/
 def threadsReadHook (sysThreads : List String) (ids : IO.Ref (Array (String × String)))
     (base : String → IO (Option ByteArray)) (p : String) : IO (Option ByteArray) := do
   if sysThreads.isEmpty then return ← base p

@@ -229,10 +229,11 @@ def rejection_ids(text):
     return ids, tagged
 
 
-# lean-cc's own refusals of a C input that lean-c-frontend accepted (a
-# constant it folded that could hide undefined behaviour, a pointer
-# converted to _Bool in a static initialiser, a folded '%'; Driver/
-# Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
+# lean-cc's own refusals of a C input (a constant lean-c-frontend folded
+# that could hide undefined behaviour, a pointer converted to _Bool in a
+# static initialiser, a folded '%', after the frontend accepted it; and,
+# before elaboration, a C99 unit that read the system <threads.h>;
+# Driver/Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
 # not `file:line:col: error:` diagnostics, and -fsyntax-only ends them
 # with this summary line. Only these messages, in full, are subset
 # refusals; the driver's other errors (a failed preprocessor probe, a
@@ -313,7 +314,8 @@ def driver_failed(err, path=None):
 
 def subset_reason(line, path):
     """Is LINE, in full, one of lean-cc's subset refusals of the input
-    PATH? `lean-cc: PATH: ` and one of the overflow messages, or
+    PATH? `lean-cc: PATH: ` and one of the overflow messages or the
+    <threads.h> refusal of a C99 unit (`THREADS_C99`), or
     `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
     or _Bool-initialiser message, to the end of the line."""
     if not line.startswith("lean-cc: "):
