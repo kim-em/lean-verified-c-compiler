@@ -9996,12 +9996,12 @@ are about the open semantics `openLTS` in an environment `E`.
   is the units'. The depth of a state is the length of its stack
   (`State.depth`), its turns the waiting states (`State.IsWait`).
 * **`CImplementsFrom L E Inv sym spec`**: every call in at an address
-  where `sym`'s one definition is the only eligible target (`SymAddr`;
-  coverage, decoding, the operations and the contract are checked after
-  it), from a waiting configuration whose top frame is no internal one
-  (`CallerStack`), every outcome of whose call operations satisfies
-  `Inv`, whose
-  response the contract permits (`ContractOK`, as the `callIn` steps
+  where `sym`'s one definition is the only eligible target (`SymAddr`, a
+  premise, not a step's check: `Step.callIn` may start any target, and
+  its entry checks and their precedence are its own and
+  `EnvViolation`'s), from a waiting configuration whose top frame is no
+  internal one (`CallerStack`), every outcome of whose call operations
+  satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition, every decoding of the
   arguments binds the parameter list; `pre`, `CallAdmits` and `Inv` are
@@ -10028,7 +10028,7 @@ are about the open semantics `openLTS` in an environment `E`.
   before, by exposing a private block). The
   semantics keeps it (#496): at startup, and at every waiting state
   reachable from startup where a callback is admissible. A step that
-  makes a new waiting memory makes it by an `ExposeClosure` (an external
+  makes a new waiting memory where a callback is admissible makes it by an `ExposeClosure` (an external
   call, a return to the environment, an `asm` block with `asmMemory`)
   or by the environment's operations at a waiting state, which keep it;
   the idle steps keep the memory. An `asm` block without `asmMemory`

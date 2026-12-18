@@ -36,11 +36,16 @@ The premise is stated for any LTS, given a depth of each state (the
 number of frames: a pending operation is the frame at its depth) and
 which states are the environment's turns, so that the C semantics and
 the target state it with the same definition. The reading above needs
-a stack discipline, which the C rules have, and a target stating it must
-have too: an operation's completion drops the depth below its frame
-before another operation can take a turn at that depth (a fresh
-operation at the same depth after a return is a new frame, reached only
-after the drop).
+two things of the instantiation, which the C one has: the depth counts
+the pending boundary frames, and keeps counting them through the
+environment's turns (an environment whose depth rose at each of its
+steps would meet the premise without ever transferring control); and an
+operation's completion drops the depth below its frame before another
+operation can take a turn at that depth (a fresh operation at the same
+depth after a return is a new frame, reached only after the drop). The
+C instantiation (`C.CallInTotal.total`) is read inside one invocation:
+from an empty stack, the repeated top-level calls of the environment
+would each be a turn at depth 0.
 -/
 
 namespace VerifiedCC.Sem
@@ -50,7 +55,8 @@ variable {σ ε : Type}
 /-- **Environment progress** of an infinite execution `x`, given the
 `depth` of each state and which states are the environment's turns
 (`turn`): no depth `D` that the execution never drops below from some
-step `i` on (the operation pending at `D` stays pending for ever) has
+step `i` on (under the stack discipline of the module documentation,
+the operation pending at `D` stays pending for ever) has
 infinitely many turns at exactly `D`. This says both halves of the
 premise (module documentation): infinitely many consecutive turns of one
 operation keep its depth, and so do infinitely many callbacks that each

@@ -44,7 +44,9 @@ delimited on the trace, by the nesting of `callIn` and `retOut` events
 `retOut` that closes it, with nested callbacks, into the same symbol
 too, inside it. The entry `callIn`'s operations are environment activity
 before the call (with nothing pending, the environment's top-level
-activity is carried by its next call in): they are part of the entry
+activity is carried by its next event: when that is a call in, by its
+operations; it may also be a process end, `exit` with its operations):
+a call in's operations are part of the entry
 (`CallEntry`), not of the invocation's trace.
 
 **What the specification sees.** The entry: the trace before the call,
@@ -65,8 +67,10 @@ is permitted (`ContractOK`, the check the `callIn` steps make), and, as
 hypotheses of its own, the specification's precondition, the scalar
 admission condition (`CallAdmits`: every decoding of the arguments, for
 a covered definition, binds the parameter list, so the call is no
-`callInUB`) and `Inv`: the contract need not enforce them, and the image
-side establishes them separately (#241). It quantifies over every
+`callInUB`) and `Inv`: the contract need not enforce them. The image
+side establishes the admission checks separately (#241), and `Inv` by
+its own argument through the environment's steps and entry operations
+(docs/design/IMAGE-CHECK.md, the invariant-relative handoff). It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and every memory after whose call operations satisfies `Inv` (every
 outcome `EnvOps` permits), not only
@@ -78,11 +82,12 @@ shares what the environment reaches, its result included (the live
 blocks reachable from them, transitively, in the memory the return step
 closes over).
 
-There is no source configuration parameter: the statements are about a supplied `Linked`
+There is no separate visibility configuration parameter (the per-unit
+profile is part of `Linked`, as `srcOf` copies it): the statements are about a supplied `Linked`
 under `openLTS`, and take no `Linked.WF` premise. The plain link
 `srcOf` takes no configuration and copies the units' ASTs, so it needs
-the plain-link conditions (`Linked.WF`, which constrains the symbol
-attributes, `noFunAttrs`); units with attributes are linked through
+the plain-link conditions (`Linked.WF`, which plain `openInit` checks
+and which constrains the symbol attributes, `noFunAttrs`); units with attributes are linked through
 `Linked.Resolves`.
 -/
 
@@ -155,9 +160,11 @@ structure CallSpec where
 /-- **A call in at `fa` in `m` calls `sym`**: `sym` has one definition,
 in the units, which is a target at `fa` (`CallInTarget`: at least one
 live, shared block of its kind is at `fa`), and it is the only
-definition `CallInTarget` makes eligible there. Whether the call then
-starts it is for the later checks: ABI coverage (`DefCovered`),
-decoding, the operations and the contract. In an arbitrary memory another function's
+definition `CallInTarget` makes eligible there. It is a premise of
+`CImplementsFrom`, not a step's check: `Step.callIn` may start any
+`CallInTarget`, and its entry checks (coverage, the operations, decoding,
+the contract) and their precedence are `Step.callIn`'s and
+`EnvViolation`'s. In an arbitrary memory another function's
 callable block may be at `fa` too; then `fa` is not `sym`'s address.
 Several blocks of `sym`'s own at `fa`, or blocks there that are no call
 target (dead, unshared), do not matter. -/
@@ -169,8 +176,9 @@ def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
 in to one that is not is `callInUncovered`, the environment's
 violation, unless an earlier operation of the call has no outcome), every successful decoding of the arguments after the
-operations binds the whole parameter list, so the call is not undefined
-(`Step.callInUB`). It says nothing where no call in reaches a covered
+operations binds the whole parameter list, which rules out the
+`Step.callInUB` entry case (not undefined behaviour later in the
+body). It says nothing where no call in reaches a covered
 definition, or no decoding succeeds. The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`) does not see. -/
@@ -234,10 +242,11 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
     (∀ k, InCall (x.traceUpTo k)) → ¬ x.Progress (·.1.depth) (·.1.IsWait)
 
 /-- An event that passes control to the environment with a callback
-admissible: an external call, or an `asm` block that may touch memory
-(`asmMemory`: a `"memory"` clobber, or a non-empty basic `asm`; the only
-kind under which `asmRespOK` admits a call in). The contract may still
-forbid every callback there. -/
+admissible: an external call, or an `asm` block that may access memory
+beyond its operands (`asmMemory`: a `"memory"` clobber, or a non-empty
+basic `asm`; the only kind under which `asmRespOK` admits a call in). An
+`asm` block with only memory operands (`"+m"`) is no such event. The
+contract may still forbid every callback there. -/
 def Yields : Event → Prop
   | .extCall .. => True
   | .asm info _ => asmMemory info = true
