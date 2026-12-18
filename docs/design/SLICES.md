@@ -325,8 +325,7 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   offset is below `2 ^ 62`), its value read and written as the member's
   scalar type, and decayed when it is an array; except, by the
   decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
-  decision-72 refusals*), a member access to a union of two or more
-  members holding a pointer at some depth (`slice.ptr-bytes`), the
+  decision-72 refusals*), the
   address of a union's member or a subobject of one other than where it
   is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
   conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
@@ -638,34 +637,20 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
 * The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
-  decision-72 refusals*): two rules, each refusing the copy
-  (`slice.ptr-bytes`). First, when either pointer's target holds a
-  pointer at some depth (an incomplete structure or union counts as
-  one), both must point to the same type up to qualifiers at every level
-  (the same slice type, or the same structure or union; at deeper levels
-  by the x86-64 pointer representation) and `n` be a multiple of its
-  size (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long n` is
-  refused). Second, whatever the targets' types, an operand that is the
-  address of a subobject `e` of a structure or union holding a pointer,
-  as the operand computes it (`&e`, `e` decayed, also through `&*`,
-  `->`, casts, constant pointer arithmetic, comma, assignment and both
-  arms of a conditional), stays within `e` from its offset
-  (`__builtin_memcpy(&s.tag, words, sizeof s)` with `unsigned long tag`
-  and `unsigned long words[2]` is refused). The first rule is checked
-  at every type the operand is computed through (`Slice.memcpyChainOk`),
-  so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
-  char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
-  converted pointer loaded from a variable or returned by a call whose
-  visible pointee type holds no pointer (a character view, or `unsigned
-  long *v = (unsigned long *)&p` copied into with `sizeof p` bytes,
-  7.24.1p3) hides its conversion, as both checks follow a pointer value
-  only as far as a load or a call result, and still apply to what they
-  see; it is docs/C-SEMANTICS.md's *Kept in since #440 PR 2* case,
-  whose former gap, a later relational comparison of distinct unresolved
-  ambiguous pointers that share a candidate (the condition taken after
-  `Mem.norm` at the comparison; docs/C-SEMANTICS.md restriction 3 gives
-  the supported shapes), is now defined as TS 6010 does, at the model's block granularity (`Mem.SameObj.ambLink`,
-  `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
+  decision-72 refusals*): the copy's operands are checked as any
+  expression's (`slice.union-addr`). A copy to or from an object holding
+  a pointer, of any length and through any pointer to it
+  (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long n`, or
+  `__builtin_memcpy(&s.tag, words, sizeof s)` past a member), is
+  admitted since #440 PR 3, which lifted `slice.ptr-bytes`
+  (docs/C-SEMANTICS.md, *Lifted by #440 PR 3*): the same copies were
+  already admitted through a pointer loaded from a variable or returned
+  by a call, and their former gap, a later relational comparison of
+  distinct unresolved ambiguous pointers that share a candidate (the
+  condition taken after `Mem.norm` at the comparison;
+  docs/C-SEMANTICS.md restriction 3 gives the supported shapes), is
+  defined as TS 6010 does since #440 PR 2, at the model's block
+  granularity (`Mem.SameObj.ambLink`, `ambUpLow`, `ambLowUp`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root

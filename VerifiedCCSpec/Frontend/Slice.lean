@@ -154,15 +154,6 @@ docs/design/SLICES.md).
     member, not at its root, with another union member access; or with
     a union member access, a dereference, and a write not at its root
     through a union member or a dereference;
-  - `slice.ptr-bytes`: a member access to a union of two or more
-    members holding a pointer (a one-member union is admitted), and a
-    `__builtin_memcpy` to or from an object holding a pointer (an
-    incomplete structure or union counts as one) other than between
-    objects of one type, up to qualifiers, in a multiple of its size
-    (checked at every type the operand is computed through, down to a
-    pointer read from an object or returned by a call, so a cast such as
-    `(char *)&q` in the operand hides nothing, `memcpyChainOk`), or
-    past a subobject of a structure or union holding one;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a call or builtin, and a write not at the root
@@ -2873,41 +2864,6 @@ def Expr.unionPtr (cs : Array Composite) : Expr → Bool
   termination_by structural x => x
 end
 
-/-- The type is a pointer, or an array (of arrays) of pointers. -/
-def CType.ptrElem : CType → Bool
-  | .pointer _ => true
-  | .array (.mk t _ _) _ => CType.ptrElem t
-  | _ => false
-
-/-- The structure or union `c` holds a pointer by value at some depth (a
-malformed entry counts as one, and so does an incomplete one: another
-unit may complete it with a pointer member). -/
-def compHoldsPtr (cs : Array Composite) (c : Nat) : Bool :=
-  !deepAll cs (fun d => d.complete && d.members.all fun m => !CType.ptrElem m.type.ty) c
-
-/-- An object of type `t` holds a pointer by value: it is one, or an
-array of them, or a structure or union (or an array of them) holding one. -/
-def typeHoldsPtr (cs : Array Composite) (t : QualType) : Bool :=
-  CType.ptrElem t.ty ||
-    match QualType.heldComp? t with
-    | some c => compHoldsPtr cs c
-    | none => false
-
-/-- `[slice.ptr-bytes]`, for unions: a member access to a union of two or
-more members that holds a pointer at some depth. Through such a union a
-pointer can be read from bytes that are not one pointer's (an integer's,
-a character array's): the semantics gives it the provenance of an
-integer-to-pointer conversion (*Pointers through bytes*), which can be
-ambiguous, and then a relational comparison of two different unresolved
-ambiguous pointers is undefined (restriction 3), where TS 6010's user
-disambiguation defines it. -/
-def unionPtrBad (cs : Array Composite) (c : Nat) : Bool :=
-  compIsUnion cs c && (cs[c]?.map (fun d => decide (2 ≤ d.members.size))).getD false && compHoldsPtr cs c
-
-/-- Why a member access to a union is refused (`unionPtrBad`). -/
-def unionPtrMsg : String :=
-  "a member access to a union of two or more members that holds a pointer: a pointer could be read from bytes that are not a pointer's (docs/C-SEMANTICS.md, decision 72)"
-
 /-- `[slice.union-addr]`: the address of `e`, taken by `&` or by an
 array's decay, when `e` is a member of a union or a subobject of one
 (`Expr.unionPath`). -/
@@ -2916,167 +2872,6 @@ def unionAddr (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
     reject "slice.union-addr" loc
       "the address of a member of a union, or of a subobject of one: the semantics cannot tell an access through it from one to the representation of the union's other members, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
   else ok
-
-/-- The type an operand of `__builtin_memcpy` points to, before its
-conversion to `void *`. -/
-def memcpyPointee : Expr → Option QualType
-  | .mk (.conv .pointerToPointer e _ _) _ _ _ =>
-    match e.ty with
-    | .mk (.pointer t) _ _ => some t
-    | _ => none
-  | _ => none
-
-/-- The types a `__builtin_memcpy` operand points to along the way it is
-computed: the pointee of each pointer-typed node through conversions
-(the program's casts and the frontend's), pointer arithmetic, a comma's
-or an assignment's value, and both arms of a conditional, down to the
-address or pointer it starts from (`(char *)&q` gives `char` and `q`'s
-type). The chain ends at any other node: a pointer read from an object
-(also just after an assignment to it in the operand, `(v = (char *)&q,
-v)`) or returned by a call (`id((char *)&q)`) is not followed, and such
-a view is docs/C-SEMANTICS.md's *Not yet kept out* entry (#440). `memcpyPtrOk` asks that, where one of them holds a pointer, all
-of them agree with the type it checks. -/
-def memcpyChain : Expr → List QualType
-  | .mk n ty _ _ =>
-    (match ty with
-     | .mk (.pointer t) _ _ => [t]
-     | _ => []) ++
-    match n with
-    | .conv .pointerToPointer e _ _ | .conv .cast e _ _ | .ptrAdd e _ _ _ | .comma _ e
-    | .assign _ e => memcpyChain e
-    | .cond _ t f => memcpyChain t ++ memcpyChain f
-    | _ => []
-  termination_by structural x => x
-
-/-- `memcpyChain`'s condition for one operand of `__builtin_memcpy`, below
-its conversion to `void *`: if a type along the chain holds a pointer,
-every type along it has the slice type or the structure or union of
-`t`, so no cast to another type (`(char *)&q`, `(unsigned char *)&s`)
-hides a pointer's storage from the type rule. -/
-def memcpyChainOk (cs : Array Composite) (t : QualType) : Expr → Bool
-  | .mk (.conv .pointerToPointer e _ _) _ _ _ =>
-    let ch := memcpyChain e
-    !(ch.any (typeHoldsPtr cs)) ||
-      ch.all fun u =>
-        (QualType.slice? u).isSome && QualType.slice? u == QualType.slice? t ||
-        (QualType.compObject? u).isSome && QualType.compObject? u == QualType.compObject? t
-  | _ => true
-
-/-- `[slice.ptr-bytes]`, for `__builtin_memcpy(d, s, n)`: when either
-side holds a pointer, both point to the same type up to qualifiers (the
-same slice type, `QualType.slice?`, which drops qualifiers, as pointers
-to qualified and unqualified versions of a type have one representation,
-C17 6.2.5p28; at deeper levels, `int **` against `const int **`, by the
-pinned x86-64 representation, one 8-byte form for every object pointer;
-or the same structure or union, `QualType.compObject?`)
-and `n` is a multiple of its size, so that every pointer copied is copied whole, onto a
-pointer. Otherwise the bytes of a pointer can come from an integer's, as
-for `unionPtrBad`. An operand of another form is refused by
-`checkMemcpyPtr`. Each operand's pointee is also checked along the way
-it is computed (`memcpyChainOk`), so a cast to another type below the
-conversion to `void *` does not hide a pointer. -/
-def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
-  match memcpyPointee d, memcpyPointee s with
-  | some td, some ts =>
-    memcpyChainOk cs td d && memcpyChainOk cs ts s &&
-    if typeHoldsPtr cs td || typeHoldsPtr cs ts then
-      ((QualType.slice? td).isSome && QualType.slice? td == QualType.slice? ts ||
-        (QualType.compObject? td).isSome && QualType.compObject? td == QualType.compObject? ts) &&
-        match VerifiedCC.C.objSize Target.x86_64_linux cs td.ty, memcpyLen? n with
-        | some sz, some k => decide (0 < sz) && k % (sz : Int) == 0
-        | _, _ => false
-    else true
-  | _, _ => true
-
-/-- An integer constant, also under one conversion to an integer type
-other than `_Bool` that holds its value (a promotion, a conversion the
-frontend inserts, or the program's own cast): the conversion leaves the
-value unchanged. A
-conversion that would change it (`(int)4294967295u`, an unsigned cast of
-a negative enumeration constant) gives `none`, so `copyWithin` refuses
-rather than measure with the wrong offset. -/
-def Expr.intLit? : Expr → Option Int
-  | .mk (.intConst v) _ _ _ => some v
-  | .mk (.conv _ (.mk (.intConst v) _ _ _) _ _) t _ _ =>
-    match t.ty with
-    | .int k =>
-      if k != .bool && decide (Target.x86_64_linux.intMin k ≤ v) &&
-          decide (v ≤ (Target.x86_64_linux.intMax k : Int)) then some v else none
-    | _ => none
-  | _ => none
-
-mutual
-/-- The lvalue is inside a structure or union holding a pointer
-(`compHoldsPtr`): a member of one at some depth, also through a
-dereference of a pointer the expression itself computes from such an
-lvalue (`Expr.ptrIntoHolder`: `&*(&s.tag)`, `(&s.head)->tag`,
-`s.heads[0].tag`). -/
-def Expr.inPtrHolder (cs : Array Composite) : Expr → Bool
-  | .mk (.member e c _) _ _ _ => compHoldsPtr cs c || Expr.inPtrHolder cs e
-  | .mk (.deref p _) _ _ _ => Expr.ptrIntoHolder cs p
-  | _ => false
-  termination_by structural x => x
-
-/-- The pointer is computed, visibly in the expression, from the address
-of an lvalue inside a structure or union holding a pointer
-(`Expr.inPtrHolder`): through `&`, decay, pointer conversions and
-identity casts, pointer arithmetic, the right operand of a comma or an
-assignment, and either arm of a conditional. A pointer read from an
-object is not followed. -/
-def Expr.ptrIntoHolder (cs : Array Composite) : Expr → Bool
-  | .mk (.addrOf e) _ _ _ | .mk (.conv .arrayDecay e _ _) _ _ _ => Expr.inPtrHolder cs e
-  | .mk (.conv .pointerToPointer e _ _) _ _ _ | .mk (.conv .cast e _ _) _ _ _ => Expr.ptrIntoHolder cs e
-  | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.comma _ q) _ _ _ | .mk (.assign _ q) _ _ _ => Expr.ptrIntoHolder cs q
-  | .mk (.cond _ t f) _ _ _ => Expr.ptrIntoHolder cs t || Expr.ptrIntoHolder cs f
-  | _ => false
-  termination_by structural x => x
-end
-
-/-- A copy of `k` bytes (`none`: not a constant) through the pointer `x`,
-at the byte offset `o` (`none`: unknown) from where `x` points, stays
-within each lvalue inside a structure or union holding a pointer
-(`Expr.inPtrHolder`) whose address `x` is visibly computed from
-(`Expr.ptrIntoHolder`'s forms): `0 ≤ o` and `o + k` at most its size.
-An offset that is not a constant makes it fail for such an lvalue. Both
-arms of a conditional must stay within (where `Expr.ptrIntoHolder` needs
-only one to reach such an lvalue). -/
-def copyWithin (cs : Array Composite) (k : Option Int) : Expr → Option Int → Bool
-  -- `&*p` is `p` (6.5.3.2p3), and an array `*p` decays to `p`'s address:
-  -- the offset is measured on through `p` (`&s.tags[2]`, `&(&s.tag)[1]`).
-  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _, o
-  | .mk (.conv .arrayDecay (.mk (.deref p _) _ _ _) _ _) _ _ _, o => copyWithin cs k p o
-  | .mk (.addrOf e) _ _ _, o | .mk (.conv .arrayDecay e _ _) _ _ _, o =>
-    if Expr.inPtrHolder cs e then
-      match o, k, VerifiedCC.C.objSize Target.x86_64_linux cs e.ty.ty with
-      | some o, some k, some sz => decide (0 ≤ o) && decide (o + k ≤ (sz : Int))
-      | _, _, _ => false
-    else true
-  | .mk (.conv .pointerToPointer e _ _) _ _ _, o | .mk (.conv .cast e _ _) _ _ _, o => copyWithin cs k e o
-  | .mk (.ptrAdd q i sz sub) _ _ _, o =>
-    copyWithin cs k q (match o, Expr.intLit? i with
-      | some o, some v => some (if sub then o - v * sz else o + v * sz)
-      | _, _ => none)
-  | .mk (.comma _ q) _ _ _, o | .mk (.assign _ q) _ _ _, o => copyWithin cs k q o
-  | .mk (.cond _ t f) _ _ _, o => copyWithin cs k t o && copyWithin cs k f o
-  | _, _ => true
-
-/-- `[slice.ptr-bytes]`, for an operand of `__builtin_memcpy(d, s, n)`:
-a copy through the address of a subobject `e` of a structure or union
-holding a pointer, visibly computed in the operand (`&e`, `e` decayed,
-`&*(&s.tag)`, `&s.tag + 0`, `(q = &s.tag)`, `flag ? &s.tag : w`), stays
-within `e` (`copyWithin`). `Red.memcpy` bounds a copy by the complete
-object, the whole-object reading of C17 7.24.2.1p2 this project takes
-(as for character views; for the destination, glibc's fortified
-`memcpy` passes `__glibc_objsize0`, GCC's object-size mode 0, the whole
-object), so a copy past `e` can reach a pointer with an integer's bytes
-though the two pointee types agree (`__builtin_memcpy(&s.tag, words,
-sizeof s)`). `&*p`, and so `&s.a[k]` and `&(&s.tag)[1]`, are measured on
-through `p` (`&*` cancels, 6.5.3.2p3). Conservative: an offset that is
-not a constant is refused (issue #369). A pointer read from an object,
-or returned by a call, aimed at the subobject is not seen
-(docs/C-SEMANTICS.md, *Not yet kept out*). -/
-def memcpyRangeOk (cs : Array Composite) (x n : Expr) : Bool :=
-  copyWithin cs (memcpyLen? n) x (some 0)
 
 /-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
 whatever it then selects. -/
@@ -3510,24 +3305,16 @@ end
 mutual
 /-- The decision-72 refusals of the parts of an expression:
 `[slice.union-addr]` (`unionAddr`) at `&` and at an array's decay,
-unless only dereferenced (`d72Ptr`),
-`[slice.ptr-bytes]` at a member access (`unionPtrBad`) and at
-`__builtin_memcpy` (`memcpyPtrOk`). -/
+unless only dereferenced (`d72Ptr`). -/
 def d72Expr (cs : Array Composite) : Expr → Result
   | .mk node _ _ loc => d72Node cs loc node
   termination_by structural x => x
 
 def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
-  | .member e c _ =>
-    (if unionPtrBad cs c then reject "slice.ptr-bytes" loc unionPtrMsg else ok) ++ d72Expr cs e
+  | .member e _ _ => d72Expr cs e
   | .addrOf e => unionAddr cs loc e ++ d72Expr cs e
   | .conv .arrayDecay e _ _ => unionAddr cs loc e ++ d72Expr cs e
   | .deref p _ => d72Ptr cs p
-  | .builtin .memcpy ⟨[d, s, n]⟩ _ _ =>
-    (if memcpyPtrOk cs d s n && memcpyRangeOk cs d n && memcpyRangeOk cs s n then ok else
-      reject "slice.ptr-bytes" loc
-        "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type (up to qualifiers) in a multiple of its size, or through a member's address past the member within a structure or union holding a pointer: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
-    d72Expr cs d ++ d72Expr cs s ++ d72Expr cs n
   | .builtin _ args _ _ => d72Args cs args
   | .call f args _ _ => d72Expr cs f ++ d72Args cs args
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e
