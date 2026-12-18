@@ -1539,8 +1539,8 @@ for v in "app.d>app|-MD" "app.d>old-app|-MD" "|-MD -MF app"; do
     rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/old-app"; ln -s old-app "$work/app"
     [ -n "$ln_" ] && ln -s "${ln_#*>}" "$work/${ln_%%>*}"
     # shellcheck disable=SC2086
-    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" $args du.c -o app 2>"$out/du.err")
-    else (cd "$work" && "$cc" $args du.c -o app 2>"$out/du.err"); fi
+    if [ $who = gcc ]; then (cd "$work" && LC_ALL=C gcc "${base[@]}" $args du.c -o app 2>"$out/du.err")
+    else (cd "$work" && LC_ALL=C "$cc" $args du.c -o app 2>"$out/du.err"); fi
     rc=$?; grep -q 'undefined reference' "$out/du.err" || rc="$rc, not ld"
     eval "oa_$who=\"exit \$rc: \$(head -1 \"\$work/old-app\" | cut -d' ' -f1-2)\""
   done
@@ -1556,6 +1556,21 @@ for wa in "-Wa,--MD=app.d" "-Wa,-al=app.d"; do
     pass "-MD $wa solo.S du2r.o -o app: app.d holds the preprocessor's rule (a departure)"
   else fail "-MD $wa solo.S du2r.o -o app: app.d $(head -1 "$work/app.d" 2>&1); $(head -1 "$out/du.err")"; fi
 done
+#   An ordinary staged build under a locale whose messages are not UTF-8
+#   (#654's eighth review: the lookups run with LC_ALL=C), where the host
+#   has one.
+nl=$(locale -a 2>/dev/null | grep -i -m1 '^de_DE\.iso8859-*1$')
+if [ -n "$nl" ]; then
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  if (cd "$work" && LC_ALL=$nl "$cc" -MD du2.c solo.S -o app 2>"$out/du.err") && has '^app: ' < "$work/app.d"; then pass "LC_ALL=$nl -MD du2.c solo.S -o app: linked, app.d written"
+  else fail "LC_ALL=$nl -MD du2.c solo.S -o app: $(head -1 "$out/du.err")"; fi
+fi
+#   A relative link target is read from the link's directory:
+#   build/app.d -> app, -o build/app.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/build"; ln -s app "$work/build/app.d"
+if (cd "$work" && "$cc" -MD du.c -o build/app 2>"$out/du.err"); then fail "-MD du.c -o build/app, build/app.d -> app: linked"
+elif grep -q 'undefined reference' "$out/du.err" && [ ! -e "$work/build/app" ] && [ ! -L "$work/build/app" ]; then pass "-MD du.c -o build/app, build/app.d -> app, a link that fails: no build/app is made"
+else fail "-MD du.c -o build/app, build/app.d -> app: build/app $(head -c 60 "$work/build/app" 2>&1)"; fi
 #   Only one link deep (ack 123): through app.d -> x -> app the rule is
 #   written, as documented (unprotected).
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s x "$work/app.d"; ln -s app "$work/x"
@@ -1584,8 +1599,8 @@ for who in gcc lean; do
     [ $v = old ] && printf 'app: old.c\n' > "$work/app.d"
     if [ $v = fail ]; then src=du.c; else src="solo.S du2.c"; fi
     # shellcheck disable=SC2086
-    if [ $who = gcc ]; then (cd "$work" && gcc "${base[@]}" -MD $src -o app 2>"$out/du.err")
-    else (cd "$work" && "$cc" -MD $src -o app 2>"$out/du.err"); fi
+    if [ $who = gcc ]; then (cd "$work" && LC_ALL=C gcc "${base[@]}" -MD $src -o app 2>"$out/du.err")
+    else (cd "$work" && LC_ALL=C "$cc" -MD $src -o app 2>"$out/du.err"); fi
     rc=$?; grep -q '^app: [^ ]*du2*\.c' "$work/app.d" || rc="$rc, no rule"
     [ $v = fail ] && ! grep -q 'undefined reference' "$out/du.err" && rc="$rc, not ld"
     eval "rv_${who}_$v=\"exit \$rc: \$(file -b \"\$work/app\" | cut -d, -f1); \$(file -bL \"\$work/app\" | cut -d, -f1); \$(file -b \"\$work/app.d\" | cut -d, -f1); old rule \$(grep -c 'old\\.c' \"\$work/app.d\")\""

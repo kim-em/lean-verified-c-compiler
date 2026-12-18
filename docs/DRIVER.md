@@ -173,8 +173,8 @@ dependency file is the output (by its name, the user's `-MF` or the
 default one, `-MD x.S -o app.d`, or as another name of it, a symbolic
 link; not `/dev/null`) and is written there (not when it is also a kept
 object, *Dependency files*), its rule as *Dependency files* says, that
-write's changed stamp is taken for the link's output,
-which is then read for records as a written output is (*Checking
+write's changed stamp is taken for the link's output (not for an output
+named `-`, #634), which is then read for records as a written output is (*Checking
 separate links*; so is any other write there before the link, an
 assembler listing `-Wa,-al=app` say); a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
@@ -342,7 +342,13 @@ it, through any link (with `app -> old-app` and `app.d -> app`, a link
 that fails leaves `old-app` holding the rule, as GCC's does). A link
 that succeeds replaces the link `app`, as GCC's does; one that fails
 leaves the link `app` as it was, where GCC's ld removes it, as for any
-staged link that fails. Assembly with
+staged link that fails. (The default dependency file named as the
+output itself, `-MD x.c -o app.d`, is never written, whatever `app.d`
+is: `depNamesLinkOutput`, planned before anything is looked up.) The
+one-level comparison of a dangling link does not establish that the
+kernel could create its target (a read-only directory, say), nor follow
+the kernel's own limits on a lookup; those are outside the protection
+(ack 123, #634). Assembly with
 preprocessing is covered when a forwarded option only sets the mode
 (`-Wp,-M`, `-Wp,-MM`), with `-MD` or with a direct `-MF` (which gcc's
 preprocessor then writes); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
@@ -1482,7 +1488,8 @@ device, inode, size and time changed), so a linker query such as
 exception *Inputs* gives: when an earlier step writes the output, a
 dependency file say (`-MD -MF app main.S -Wl,--version -o app`, the
 default of `-MD main.S -Wl,--version -o app.d`, or another name of it),
-that write's changed stamp is taken for the link's output, so the file
+that write's changed stamp is taken for the link's output (not for an
+output named `-`, whose stamp is read as standard input's, #634), so the file
 (now the dependency file) is read for records as a written output is. At
 `/dev/null`, whose stamp a write does not change, the link counts as
 written unless the linker is given an option after which GNU ld writes

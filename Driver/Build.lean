@@ -243,8 +243,10 @@ inductive Step where
   and a staged link's output, `stagedKeep`), nothing is copied if `dst`
   is one of those files when the step runs (`isKeptFile`: another name of
   it, `sub/../out.o`, a symbolic or hard link: GCC's object replaces the
-  dependency file written there before it; none is planned when the two
-  are the same path, `samePath`). -/
+  dependency file written there before it). The planner plans no copy
+  when a `-c` unit's dependency file is its object by `samePath`, or when
+  a link's default one is its output (`depNamesLinkOutput`); a `-MF` that
+  names a link's output is planned and checked here. -/
   | copy (srcs : Array String) (dst : String) (keep : Array String := #[])
   deriving Repr, BEq, Inhabited
 
@@ -955,7 +957,9 @@ structure CompileOut where
 and inode, symbolic links followed, as `stat -L` reports them (one `stat`
 of `dst`, and one of all of `keep`; those that do not exist give no
 line; a name that is just a dash gets a leading `./`, as GNU `stat`
-takes a lone dash for its standard input). If not, and `dst` is a
+takes a lone dash for its standard input; every lookup runs with
+`LC_ALL=C`, so that a diagnostic is never in a locale's non-UTF-8 bytes,
+#654's eighth review). If not, and `dst` is a
 symbolic link (a dangling one to a staged link's output not yet made;
 #654's reviews, narrowed by ack 123): the link is read once, and its
 target, which must not be a link itself or name a directory
@@ -974,7 +978,7 @@ def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   -- The target of the link `p`, read once (bytes that are not UTF-8: none),
   -- relative to `p`'s directory; none for a name of a directory.
   let linkTarget (p : String) : IO (Option String) := do
-    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", p] } |>.toBaseIO
+    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", p], env := #[("LC_ALL", some "C")] } |>.toBaseIO
     let .ok r := r | return none
     if r.exitCode != 0 then return none
     let t := (r.stdout.dropSuffix "\x00").toString
@@ -991,7 +995,7 @@ def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
     let some leaf := fp.fileName | return none
     let dir := (fp.parent.map (·.toString)).getD "."
     let dir := if dir.isEmpty then "." else dir
-    let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir] }
+    let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir], env := #[("LC_ALL", some "C")] }
     if st.exitCode != 0 then return none
     return some (st.stdout.trimAscii.toString, leaf)
   -- A staged output (`stagedKeep`) that is a symbolic link keeps nothing
@@ -1000,7 +1004,7 @@ def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
     let some (n : String) := (k.dropPrefix? "\x00").map (·.toString) | return some k
     return if ← isLink n then (none : Option String) else some n
   if keep.isEmpty then return false
-  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst] }
+  let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst], env := #[("LC_ALL", some "C")] }
   if d.exitCode != 0 then
     if !(← isLink dst) then return false
     let missing ← keep.filterM absent
@@ -1012,7 +1016,7 @@ def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
       if (← key k) == some kt then return true
     return false
   let id := d.stdout.trimAscii.toString
-  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep.map lit }
+  let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep.map lit, env := #[("LC_ALL", some "C")] }
   return (ks.stdout.splitOn "\n").any (· == id)
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
