@@ -426,7 +426,8 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 - `return-void-expr`: a GNU dialect elaborates returning a `void`
   expression to `e; return;` (lean-c-frontend#231), which the intake
   admits. `stmt.return-value` now refuses only what C17 6.8.6.4p1 forbids
-  (an ISO dialect, or a non-`void` value), and the intake's
+  (an ISO dialect, or a non-`void` value; tests/intake/accept/return-void-expr.c,
+  which tests/run.sh checks under `-std=c17` and `-std=gnu17`), and the intake's
   `slice.return-void`, on the raw node the frontend no longer gives, is
   defensive.
 
