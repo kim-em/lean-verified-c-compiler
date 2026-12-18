@@ -207,7 +207,9 @@ hold for units compiled at any level and for links of units compiled
 at different levels. What the driver is trusted for, and not proved, is
 which level reaches `compileProgram`:
 - that `compileToAsm` passes the level the command line selects
-  (`Codegen.optLevel`); the equations of `main-compiler.txt` cover
+  (`Codegen.optLevel`), and likewise a frozen compile (`frozenArgs`,
+  `Frozen.compile`, which passes `Settings.optLevel` to `CUnit.emitText`
+  and writes it into the frozen note); the equations of `main-compiler.txt` cover
   compiler calls after the level is chosen, as with the tag;
 - the unit records' level: that the record writer (`CUnit.recordOf`)
   stores the level the unit was compiled at, that the replay reader
@@ -219,7 +221,7 @@ which level reaches `compileProgram`:
 - the AST record (`Driver/AstRecord.lean`, docs/LVCC-COMPILE.md): that
   its proof identity's level is the one passed to `Compile.Opts`, that
   its checker recompiles at the identity's level and checks that level
-  against the object's unit note (a consumer's premise names the
+  against the object's unit note (a source unit's or a frozen one's) (a consumer's premise names the
   identity's `Compile.Opts`). It keeps the asm library's printer and
   host-assembler assumptions, and the record writer's association of
   the unit note with the assembler's output, for the object's bytes.

@@ -292,13 +292,22 @@ mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
 if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
    && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
    && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 3 ] \
+   && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
    && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
-  pass "settings: an -O1 frozen unit is compiled at O1 (other assembly than at -O0), recorded as O1, and its check replays it to the same assembly"
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 in a version-3 record, and its check replays it to the same assembly"
 else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
 py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]=sys.argv[2]; json.dump(r,open(sys.argv[3],"w"))' ol1.o.vcc.json O0 ol1e.json
 "$cc" --check-ast-record=ol1e.json ol1.o > ol1e.log 2>&1 && fail "check: an -O1 frozen record edited to O0 accepted" \
   || { has "compiles to other assembly" < ol1e.log && pass "check: an -O1 frozen record edited to O0 is refused by the replayed assembly" \
        || fail "check: -O1 frozen record at O0: $(tail -1 ol1e.log)"; }
+# Two nonzero levels that give one assembly for this unit: an -O1
+# object's record edited to O2 is refused by the note's exact level.
+py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]="O2"; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1o2.json
+frozen ol fol pkg ol2.o -fPIE -O2 > ol2.log 2>&1 && [ "$(member ol2.o.vcc.json object.asmSha256)" = "$(member ol1.o.vcc.json object.asmSha256)" ] \
+  && { "$cc" --check-ast-record=ol1o2.json ol1.o > ol1o2.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < ol1o2.log \
+  && pass "check: an -O1 frozen record edited to O2 (the same assembly) is refused by the object's note" \
+  || fail "check: frozen O1 note edited to O2: $(cat ol2.log ol1o2.log 2>/dev/null | tail -2)"
 # A level that changes nothing in a unit's code (fixture a's): the note.
 frozen a fa pkg on1.o -fPIE -O1 > on.log 2>&1 && frozen a fa pkg on0.o -fPIE > on0.log 2>&1 \
   && [ "$(member on1.o.vcc.json object.asmSha256)" = "$(member on0.o.vcc.json object.asmSha256)" ] \
@@ -772,6 +781,9 @@ gate 'del r["config"]["codegen"]["dataSections"]; r["config"]["codegen"]["pie"]=
 # The optimisation level is no informational setting: the unit is
 # recompiled at it, so a missing or unknown one is refused before the
 # compile, by its own diagnostic.
+gate 'del r["config"]["codegen"]["optLevel"]' g25s.json "has no member 'config.codegen.optLevel'" "a frozen record with no optLevel"
+gate 'r["config"]["codegen"]["optLevel"]="O4"' g26s.json "optimisation level is not one this lean-cc compiles at" "a frozen record with optLevel O4"
+gate 'r["config"]["codegen"]["optLevel"]=1' g26n.json "'config.codegen.optLevel' is not a string" "a frozen record with a numeric optLevel"
 gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g25.json "has no member 'config.codegen.optLevel'" "a frozen record with no optLevel (and another assembly digest)"
 gate 'r["config"]["codegen"]["optLevel"]="O4"; r["object"]["asmSha256"]="0"*64' g26.json "optimisation level is not one this lean-cc compiles at" "a frozen record with optLevel O4 (and another assembly digest)"
 # ... and each informational one, alone, by the settings' own diagnostic.
