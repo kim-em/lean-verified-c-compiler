@@ -11,7 +11,8 @@
 int putchar(int c);
 
 static int a[4] = {1, 2, 3, 4};
-/* A static initializer from an integer constant (6.6p9). */
+/* A static initializer from an integer constant: 6.3.2.3p5's mapping,
+   a bare address here, which 6.6p10 lets the implementation accept. */
 int *fixed = (int *)16;
 
 int main(void) {

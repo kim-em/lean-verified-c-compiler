@@ -984,8 +984,12 @@ type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
 where `Slice.mixedConv` applies); an element access through one
 (`*(int *)n`) is admitted (`Slice.punBase`), and `Slice.checkBackCast`'s
 forms are unchanged (`(struct S *)(int *)n` stays refused). A
-pointer-to-integer conversion in a static initializer is refused
-(`slice.init`, `Slice.checkStaticInit`). The
+pointer-to-integer conversion the frontend retains in a static
+initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
+value it folds is an integer constant), and neither conversion is pure
+for the initialiser checks (`Expr.readsNothing`: an out-of-order list
+with one is `slice.init-order`'s, a GNU range replicating one
+`slice.range`'s). The
 semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
 by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
 guards of tests/lean/IntakeTests.lean.

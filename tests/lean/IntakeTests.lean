@@ -1562,9 +1562,26 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct S { int x; }; struct S *f(unsigned long n) { return (struct S *)n; }" == some []
 #guard ids? "int *p = (int *)16;" == some []
 #guard ids? "int *f(void) { _Bool b = 1; return (int *)b; }" == some []
--- A pointer-to-integer conversion in a static initializer (C17 6.6p10,
--- an extension GCC takes) is refused: the semantics' startup memory does
--- not keep the exposure it makes (`Slice.checkStaticInit`).
+-- A pointer-to-integer conversion the frontend retains in a static
+-- initializer (C17 6.6p10, an extension GCC takes) is refused, also
+-- inside an aggregate and of a null pointer, conservatively: the
+-- semantics' startup memory does not keep the exposure it makes
+-- (`Slice.checkStaticInit`). Not where the value is already refused, and
+-- not a numeric value the frontend folds to a constant; an
+-- integer-to-pointer conversion is admitted (`int *p = (int *)16;` above).
+#guard ids? "int x; struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
+#guard ids? "long t = (long)(int *)0;" == some ["slice.init"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
+#guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
+-- Where a conversion between a pointer and an integer is evaluated
+-- matters (exposure), so it is not pure (`Expr.readsNothing`): an
+-- initialiser list out of layout order with one, and a GNU range
+-- replicating one, are refused; one in layout order is admitted.
+#guard ids? "static int a[1] = {3}, b[1] = {7}; int f(void) { int *p = a + 1, *q = b; if (p != q) return 0; int *v[2] = { [1] = (int *)((unsigned long)a + sizeof a), [0] = (int *)(unsigned long)b }; return *v[1]; }" == some ["slice.init-order"]
+#guard ids? "int a[3]; int f(void) { int *v[2] = { [0 ... 1] = (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.range"]
+#guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some []
+-- `punBase` through a pointer conversion of equal alignment.
+#guard ids? "unsigned f(unsigned long n) { return *(unsigned *)(int *)n; }" == some []
 #guard ids? "static int x = 7; static unsigned long t = (unsigned long)&x; int f(void) { return t != 0; }" == some ["slice.init"]
 #guard ids? "int f(void) { static int x = 7; static unsigned long t = (unsigned long)&x; return t != 0; }" == some ["slice.init"]
 #guard ids? "int f(void) { static int x = 7; unsigned long t = (unsigned long)&x; return t != 0; }" == some []
@@ -1713,12 +1730,21 @@ theorem intToPtr_pun :
 
 private def longQ : QualType := .mk (.int .long) {} none
 
-/-- A pointer-to-integer conversion in a static initializer is refused
-(`slice.init`): startup memory does not keep its exposure. An
-integer-to-pointer one is admitted (#440 PR 3b). -/
+/-- A pointer-to-integer conversion retained in a static initializer is
+refused (`slice.init`), conservatively, here of a null pointer, which
+exposes nothing (the guards above cover an address, whose exposure
+startup memory does not keep). An integer-to-pointer one is admitted
+(#440 PR 3b). -/
 private def ptrToIntE : Expr :=
   ex (.conv .pointerToInt (ex (.conv .nullToPointer i0 false false) ipQ) false false) longQ
 private def intToPtrE : Expr := ex (.conv .intToPointer i0 false false) ipQ
+
+/-- Neither conversion between a pointer and an integer is pure for the
+initialiser checks (`Expr.readsNothing`): where it is evaluated matters
+(#440 PR 3b). -/
+theorem ptr_int_conv_impure :
+    (Expr.readsNothing ptrToIntE, Expr.readsNothing intToPtrE, Expr.readsNothing i0) = (false, false, true) := by
+  decide
 
 theorem static_ptrToInt_rejected :
     (idsOf (check (unitG #[{ mkGlob "t" longQ .definition

@@ -190,7 +190,9 @@ branch), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
-initialiser), function pointers, pointer–integer casts and pointer
+initialiser), function pointers, a pointer-to-integer conversion
+retained in a static initializer (the other conversions between pointers
+and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and pointer
 subtraction). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
@@ -2713,7 +2715,8 @@ Each tagged conversion node of the frontend has one meaning:
   union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block of a pointer with
-  block (or ambiguous) provenance, memory unchanged for a bare address
+  block provenance (of an unresolved ambiguous one, its upper candidate,
+  already exposed), memory unchanged for a bare address
   (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
   block whose address is not yet revealed, see `Mem.PtrToInt` and
@@ -12186,7 +12189,9 @@ environment is exposed too, from startup, `InitMem.exposedShared`, or by
 the sharing, `Mem.Share`). Function pointers stay out both ways (the slice
 has no function pointer type, `slice.type`). The semantics is unchanged:
 a pointer-to-integer conversion gives the address, exposing the block
-when the pointer has block (or ambiguous) provenance and leaving memory
+when the pointer has block provenance (for an ambiguous pointer
+`Mem.norm` has not resolved, its upper candidate, `Mem.PtrToInt.amb`;
+both candidates are exposed already) and leaving memory
 unchanged for a bare address (`(long)(int *)0`, `Mem.PtrToInt.addr`),
 and is undefined for a dead pointer or a result the type cannot
 represent (`Conv.ptrToInt`, `RedUB.ptrToIntRange`; 6.2.4p2, 6.3.2.3p6;
@@ -12198,10 +12203,14 @@ or none (`Conv.intToPtr`, `Mem.IntToPtr`;
 6.3.2.3p5, restriction 3). The comparisons of such pointers are defined
 as for reconstructed ones since #440 PR 2, and their subtraction stays
 refused by `slice.expr`. A static initializer from an integer constant
-(`int *p = (int *)16;`, 6.6p9) is admitted too; a pointer-to-integer
-conversion in a static initializer (`unsigned long t = (unsigned
-long)&x;`, an extension 6.6p10 allows and GCC takes) is refused
-(`slice.init`, `Slice.checkStaticInit`): the semantics checks the
+(`int *p = (int *)16;`: 6.3.2.3p5's mapping, a bare address where no
+object is there, which 6.6p10 lets the implementation accept, as GCC
+does) is admitted too; a pointer-to-integer conversion the frontend
+retains in a static initializer, as it does of an address (`unsigned
+long t = (unsigned long)&x;`, an extension 6.6p10 allows and GCC takes),
+is refused, conservatively (`slice.init`, `Slice.checkStaticInit`; a
+numeric value it folds, `(unsigned char)(void *)256`, is an integer
+constant there and exposes nothing): the semantics checks the
 initializer's evaluation (`InitExprsOK`) but starts from memory that
 does not keep the exposure it makes (`InitMem.exposedShared`), so a
 later integer-to-pointer conversion of the address could give a pointer
@@ -12242,12 +12251,18 @@ round trip it also reaches the recorded byte-value gaps of `c17-143`
 (`__builtin_memcpy(&c, (unsigned char *)(unsigned long)&p, 1)`),
 `c17-144` (`((unsigned char *)(unsigned long)&p)[0]` after the pointee
 dies) and `c17-147` (`*(unsigned *)(unsigned long)&x` of an
-uninitialised `x`), as the spellings through a pointer variable do. A
-GNU range designator (`int *v[2] = { [0 ... 1] = (int *)((unsigned
-long)a + sizeof a) };`) evaluates its value once per element here,
-where GCC evaluates it once, so each element's conversion resolves an
-ambiguity on its own: more defined than one evaluation (an element can
-commit to an object the other did not). Tests (tests/lean/IntakeTests.lean, the #440 PR
+uninitialised `x`), as the spellings through a pointer variable do. Where a conversion between a pointer and an integer is
+evaluated matters (a pointer-to-integer one exposes, an
+integer-to-pointer one takes the provenance of what is exposed then), so
+`Expr.readsNothing` does not count either as pure: an initialiser list
+out of layout order with one (`int *v[2] = { [1] = (int *)((unsigned
+long)a + sizeof a), [0] = (int *)(unsigned long)b };`, where the
+semantics' list order and GCC's layout order expose `b` at different
+times, 6.7.9p23) is refused by `slice.init-order`, and a GNU range
+designator replicating one (`[0 ... 1] = (int *)((unsigned long)a +
+sizeof a)`, evaluated once per element here; GCC's documentation
+promises only that its side effects happen once) by `slice.range`
+(`Slice.checkReplicated`). Tests (tests/lean/IntakeTests.lean, the #440 PR
 3b guards). Tests:
 tests/intake/accept/ptr-int.c; `conv_ptr_int_edges` and the source
 guards in tests/lean/IntakeTests.lean; `voidptr_outside` in

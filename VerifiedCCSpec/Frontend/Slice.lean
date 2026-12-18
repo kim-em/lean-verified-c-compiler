@@ -124,7 +124,10 @@ docs/design/SLICES.md).
   `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
-  subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
+  subtraction (its type is `ptrdiff_t`), a pointer-to-integer conversion
+  retained in a static initializer (`checkStaticInit`; the conversions
+  between pointers and integers are in since #440 PR 3b, `ptrToIntConv`,
+  `intToPtrConv`),
   arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
@@ -467,8 +470,12 @@ with block provenance (or ambiguous provenance) exposes that block (TS
 provenance (`(long)(int *)0`), converts with memory unchanged. A pointer
 to a dead object (6.2.4p2) and a result the type cannot represent
 (6.3.2.3p6, `C.RedUB.ptrToIntRange`) are undefined: there is no rule.
-Admitted since #440 PR 3b, outside a static initializer
-(`checkStaticInit`). -/
+For an ambiguous pointer `Mem.norm` has not resolved, `C.Mem.PtrToInt.amb`
+exposes its upper candidate (both are exposed already); a resolved one
+exposes its block. Admitted since #440 PR 3b, except where the frontend
+retains the conversion in a static initializer (`checkStaticInit`; a
+numeric value it folds to a constant, `(unsigned char)(void *)256`, is
+an integer constant there). -/
 def ptrToIntConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.ptr _), some (.int k) => k != .bool
@@ -739,13 +746,19 @@ mutual
 effect? Built from constants (integer and floating), objects designated but not read (no
 lvalue conversion), and the operators other than assignments, `++`,
 `--` and calls, which the slice admits; every other form is taken to
-read memory. Its value is then fixed for the whole initialiser. -/
+read memory, and so are the conversions between pointers and integers
+(since #440 PR 3b): a pointer-to-integer conversion exposes its block,
+and an integer-to-pointer one gives the provenance of what is exposed
+when it is evaluated (`C.Mem.IntToPtr`), so where it is evaluated matters
+(an out-of-order initialiser list, `checkInitOrder`, and a replicated GNU
+range value, `checkReplicated`, are refused with one). Its value is then
+fixed for the whole initialiser. -/
 def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 
 def ExprNode.readsNothing : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
-  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
+  | .conv k e _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
     Expr.readsNothing a && Expr.readsNothing b
@@ -1510,7 +1523,10 @@ The semantics may perform an initialiser's stores in any order
 `[0 ... 1] = i`, can come between two reads of `i`, giving the elements
 values GCC cannot give them (found while writing PR #174). The slice
 accepts a replicated value only when its evaluations cannot differ: when
-it reads no object and has no side effect (`Expr.readsNothing`). -/
+it reads no object and has no side effect (`Expr.readsNothing`, which
+also excludes a conversion between a pointer and an integer, since #440
+PR 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may
+give its own provenance). -/
 
 
 /-- A read of a temporary the frontend evaluated a value into before the
@@ -2147,24 +2163,31 @@ bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int a;
 int *p = (int *)&a;`, an identity cast, is the address of `a`). A
-pointer-to-integer conversion is refused in a static initializer
-(`slice.init`; GCC accepts `unsigned long t = (unsigned long)&x;`, which
-C17 6.6p10 leaves to the implementation): the semantics checks the
-initializer's evaluation for undefined behaviour (`C.InitExprsOK`) but
-starts from memory that does not keep the exposure the conversion makes
+pointer-to-integer conversion the frontend retains in a static
+initializer, as it does of an address (`unsigned long t = (unsigned
+long)&x;`, which C17 6.6p10 leaves to the implementation and GCC
+accepts), is refused (`slice.init`), conservatively (also of a null
+pointer, which exposes nothing), and only where the value passes the
+expression checks: the semantics checks the initializer's evaluation
+for undefined behaviour (`C.InitExprsOK`) but starts from memory that
+does not keep the exposure the conversion makes
 (`C.InitMem.exposedShared`), so a later integer-to-pointer conversion of
-the address could give a pointer without provenance. An
-integer-to-pointer one is admitted (`int *p = (int *)16;`). An array initialised from a string
+the address could give a pointer without provenance. A numeric value
+the frontend folds is an integer constant here, and an
+integer-to-pointer conversion is admitted (`int *p = (int *)16;`, by
+6.3.2.3p5's mapping, a bare address where no object is there, which
+6.6p10 lets the implementation accept). An array initialised from a string
 literal (`StaticInit.string`) is accepted here (for the object and its
 flattened data see `checkGlobal`); for a literal used as a pointer
 value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
-  | .scalar e, fl => checkExpr e (floats := fl) ++
-    (if Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
+  | .scalar e, fl =>
+    let r := checkExpr e (floats := fl)
+    r ++ (if r.rejections.isEmpty && Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
       reject "slice.init" e.loc
-        "a pointer-to-integer conversion in a static initializer is outside the slice: the semantics' startup memory does not keep the exposure it makes (see Slice.checkStaticInit)"
+        "a pointer-to-integer conversion retained in a static initializer is outside the slice, conservatively: the semantics' startup memory does not keep the exposure it may make (see Slice.checkStaticInit)"
     else ok)
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl
