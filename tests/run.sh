@@ -1045,16 +1045,18 @@ rm -rf "$sl/ep" "$sl/src/gcc" "$sl/src/tools"
 #     replay names it through an alias, so its relative entry is not split
 #     into one the recorded directory resolves (here x/tools, a decoy).
 cp="$sl/cp:x"; rm -rf "$cp" "$sl/src/x"; mkdir -p "$cp/tools" "$sl/src/x/tools"
+case ${TMPDIR:-/tmp} in *:*) echo "SKIP separate link: a ':' caller directory (TMPDIR has a ':' too, refused by design)" ;; *)
 printf '#!/bin/sh\necho decoy >> %s\nexit 1\n' "$(sq "$cp/decoy")" > "$sl/src/x/tools/companion"; chmod +x "$sl/src/x/tools/companion"
 printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$cp/log")" "$(sq "$(abs_cmd gcc)")" > "$cp/tools/companion"
 printf '#!/bin/sh\nexec companion "$@"\n' > "$cp/tools/gcc"; chmod +x "$cp/tools/gcc" "$cp/tools/companion"
 if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$cp/log" ] && [ ! -e "$cp/decoy" ]; then
   check_run "separate link: a caller's directory with ':' and a relative PATH entry: the replay runs the caller's companion" "$cp/app"
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
+;; esac
 rm -rf "$cp" "$sl/src/x"
 #     A PATH entry beginning with '~' is kept as it is: a bash wrapper
-#     reads it as the home directory's from any directory (#442's eighth
-#     review). HOME is a fixture; a decoy helper under the caller's
+#     reads '~/bin' as the home directory's from any directory (#442's
+#     eighth review). HOME is a fixture; a decoy helper under the caller's
 #     literal '~' directory stays unused.
 th="$sl/th"; rm -rf "$th"; mkdir -p "$th/home/bin" "$th/tools" "$th/~/bin"
 printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$th/log")" "$(sq "$(abs_cmd gcc)")" > "$th/home/bin/helper"
@@ -1771,7 +1773,7 @@ done
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
 rm -f "$r6/app" "$r6/last.map"
 rm -f "$r6/ov.json"
-"$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+"$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && has '^Linker script and memory map' < "$r6/last.map" && has -w main < "$r6/last.map" \
   && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
   && pass "delivery: an overridden map name whose lookup fails counts as no directory, as on main; the later map written" || fail "delivery: overridden -Map=hid/maps: $(head -3 "$r6/err")"
 chmod 0700 "$r6/hid"; rm -f "$r6/app"
@@ -1781,7 +1783,7 @@ chmod 0700 "$r6/hid"; rm -f "$r6/app"
 #     left empty.
 for m in "$r6/maps" "$r6/m%.map"; do
   rm -f "$r6/app" "$r6/last.map" "$r6/ov.json"
-  "$cc" -Wl,-Map="$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+  "$cc" -Wl,-Map="$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && has '^Linker script and memory map' < "$r6/last.map" && has -w main < "$r6/last.map" \
     && left=$(ls -A "$r6/maps") && [ -z "$left" ] && ! ls -A "$r6" | has '^m.*\.map$' \
     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
     && pass "delivery: a superseded map (${m##*/}) is not judged; the checked link writes the later map" || fail "delivery: superseded -Map=${m##*/}: $(head -3 "$r6/err")"
@@ -1869,7 +1871,9 @@ if [ -c /dev/full ]; then
   # A unit whose assembly fits in the stdio buffer, so that its write
   # fails only at the flush (#442's seventh review).
   printf 'int f(void) { return 0; }\n' > "$r11/tiny.c"
-  [ "$("$cc" -S "$r11/tiny.c" -o - | wc -c)" -lt 4096 ] || fail "output to /dev/full: tiny.c's assembly does not fit in the buffer"
+  "$cc" -S "$r11/tiny.c" -o "$r11/tiny.s" && n=$(wc -c < "$r11/tiny.s") && [ "$n" -gt 0 ] && [ "$n" -lt 4096 ] \
+    || fail "output to /dev/full: tiny.c's assembly is not between 1 and 4095 bytes"
+  rm -f "$r11/tiny.s"
   full_case "-S -o /dev/full" /dev/null -S "$r11/tiny.c" -o /dev/full
   full_case "-S -o -" /dev/full -S "$r11/tiny.c" -o -
   full_case "-c -MD -MF /dev/full" /dev/null -c -MD -MF /dev/full "$fx/a.c" -o "$r11/full.o"

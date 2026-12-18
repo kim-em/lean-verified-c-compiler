@@ -232,7 +232,9 @@ inherits, so that the probe runs where the built-in preprocessor reads
 the source (no second entry by path). With `path`, the caller's `PATH`
 made absolute (`callerPathAbs`), it sets that `PATH`, so that what `cc`
 runs by name (a wrapper's companion beside it on a relative entry) is
-found as it was from the caller's directory (#442's fourth review). -/
+found as it was from the caller's directory (#442's fourth review), but
+for an entry beginning with `~`, kept for bash's reading of it
+(`absPathEntries`; docs/DRIVER.md states the limits). -/
 def replayCppScript (cc : String) (path : Option String := none) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
     (match path with | some p => s!"PATH={shQuote p}\nexport PATH\n" | none => "") ++
@@ -279,7 +281,8 @@ made absolute: the replay runs it after entering the recorded directory
 would name another directory (#385, a1). The search models the Lean
 runtime's launcher (libuv's) in `hostCCCandidates`, here rather than by a
 shell, whose functions, builtins and default `PATH` differ (#442's second
-review): a name with a `/` is taken as it is; otherwise the first
+review): a name with a `/` is not searched for (a relative one is
+anchored to the caller's directory); otherwise the first
 candidate that is a regular file the caller may execute, checked before
 the replay. A name not found fails here, before the recorded directory
 is entered, where the same search could find another compiler (#442's

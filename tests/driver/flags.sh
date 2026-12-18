@@ -355,6 +355,12 @@ if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -nostdlib -fno-pie -MP a.c -o a
    && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
   pass "-nostdlib -fno-pie -MP a.c: refused before any gcc runs"
 else fail "-nostdlib -fno-pie -MP a.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
+# And with the default PIE level, before its probe runs gcc.
+rm -rf "$work"; cp -a "$tmpl" "$work"; rm -f "$out/glog/log"
+if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -c -MP t.c 2>"$out/mpfree.err") \
+   && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ]; then
+  pass "-c -MP t.c: refused before any gcc runs (the PIE probe too)"
+else fail "-c -MP t.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
 # A C unit including a header not yet generated: -MG names it, without
 # -MG the preprocessor fails.
 printf '#include "gen.h"\nint g;\n' > "$tmpl/mgc.c"

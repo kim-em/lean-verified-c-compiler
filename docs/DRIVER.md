@@ -210,7 +210,8 @@ driver's own, so the write could not be kept private; given directly, the
 same options work, `-MF`, `-MT`, `-MQ`, `-MP` and `-MG` only in a
 dependency mode (`-M`, `-MM`, `-MD`, `-MMD`; `-MG` with `-M` or `-MM`), as
 GCC's preprocessor requires when no dependency variable (refused above)
-supplies a mode; `-MG` needs `-M` or `-MM` even then. When the dependency file has
+supplies a mode; `-MG` needs `-M` or `-MM` even then. A plan (`-###`),
+which preprocesses nothing, is not refused, as GCC's is not. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file; `-MF -` is standard output, never a file named
 `-`. The names are compared lexically when
@@ -1102,11 +1103,16 @@ runs gcc as the caller's `PATH` finds it from the caller's directory
 made absolute against the caller's directory (named through a link in the
 private directory when it has a `:`; a private directory with a `:` too
 is refused, and `TMPDIR` should then name one without), so that a
-wrapper's companion on a relative entry is the caller's (#385, a1). Not
-covered: an absolute path whose meaning depends on the current directory
-(`/proc/self/cwd`, or a link into it), a wrapper that chooses its
-toolchain by the directory of its own `$0`, and a `PATH` that grows past
-the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
+wrapper's companion on a relative entry is the caller's (#385, a1). An
+entry beginning with `~` is kept as it is, for bash, which reads `~/bin`
+as the home directory's from any directory. Not covered: an entry
+beginning with `~` read any other way (literally, as `execvp` does, or
+bash's `~+`), an absolute path whose meaning depends on the current
+directory (`/proc/self/cwd`, or a link into it), a candidate that fails
+with an error other than not being there (a symbolic-link loop), which
+the launcher would stop at and the replay passes over, a wrapper that
+chooses its toolchain by the directory of its own `$0`, and a `PATH`
+that grows past the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
 its own headers) or `TZDIR` (the time zone database of `__DATE__` and
 `__TIME__`) is the caller's: it is read against the driver's directory
 meanwhile. A record's working directory must be absolute
