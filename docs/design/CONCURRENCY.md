@@ -699,7 +699,7 @@ anyway; section 5.3 and 7.2 give the argument.
    another function (observed: the first thread
    exits inside its initialiser, and a second `call_once` reruns it).
    The design follows it (2.2). It binds only the runtime. An execution
-   that takes this reset is outside the C17 corollary (6.2), and a race of the rerun initialiser's accesses with a peer's, `wrong` where C17 runs no rerun, is a decision-72 blocker (12, round 124). The other
+   that takes this reset is outside the C17 corollary (6.2), and what the rerun enables is a decision-72 blocker (this section's end). The other
    reset, by a program write of `ONCE_FLAG_INIT`'s bytes, was removed by
    the round-124 ruling: a unit uses a flag's address only as
    `call_once`'s literal first argument and never accesses its bytes
@@ -716,7 +716,7 @@ anyway; section 5.3 and 7.2 give the argument.
    not have. The design follows the runtime (2.1). It binds only the
    runtime. The nested call may also skip destructors the interrupted
    pass had not invoked (2.1). An execution in which a destructor calls
-   `thrd_exit` is outside the C17 corollary (6.2), and a race of a restarted invocation's accesses with a peer's, `wrong` where C17 makes no such invocation, is a decision-72 blocker (12, round 124).
+   `thrd_exit` is outside the C17 corollary (6.2), and what the restart's extra invocations or a truncated pass's skipped destructors enable is a decision-72 blocker (this section's end).
 31. **The destructor passes clear a null-destructor key's value (follows
    the pinned runtime, decision 43).** 7.26.5.5p2 describes the passes
    for keys with non-null destructors only, so a key created with a null
@@ -768,6 +768,8 @@ anyway; section 5.3 and 7.2 give the argument.
    library call set `errno`; `free`'s read and restore of it is 2.2's).
 38. Removed by the round-136 ruling; units make no stream call (2.6);
    anchor `c17-136` is retired.
+
+**Every `wrong` verdict an execution reaches only by taking one of Part B's runtime departures (items 29 to 36) is a decision-72 blocker** (#477; 12, round 124): C17 has no counterpart for what a departure changes, a call it does not make or one it makes that the runtime skips (29, 30), a clear or an unwritten `*key` (31, 32), or a result or failure it does not give (33 to 36), so the races and undefined operations of an added call's accesses, and of the threads, handlers and branches a departure enables or that a skipped call leaves unordered, are less defined (`envWrong` instead where 3.3 attributes the race to a foreign component's own access). Lifting the blocker leaves in place the 6.2 exclusions of items 29 to 32 and of 35's success; 33, 34, 36 and 35's failure path stay covered only as memory-model executions (6.2).
 
 Tests for this section: deferred to PR C4a, except item 13's (C4c) and
 Part B's departures (items 29 to 36), whose contract tests are C4c's and whose corollary
@@ -4574,7 +4576,7 @@ address outside the units' code is a call-out at that address, matched
 against the source call's address in place of the name. **This path
 needs decision 50:b's switch** (raw registers in `callOut` and
 `extRet`), so it lands after ABI-MATCH's PR C (section 9). **The object
-accesses of such a call have origin `env`**; only its copies to and from
+accesses of such a call have origin `env`** (the `libatomic` one-step premise, `docs/TRUST.md`); only its copies to and from
 the unit's buffers (`*out`, `*val`, `*ret`, `*expected`, `*desired`) have origin
 `prog`. So a race between two such calls' object accesses is the
 environment's (`envWrong`), never the program's undefined behaviour
@@ -5677,10 +5679,10 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); the accesses of a TSS destructor invocation past C17's budget (1.2.30) and of a `call_once` initialiser run after a reset (1.2.29) left out of race determination (#477); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); every `wrong` verdict reached only through a Part B runtime departure (1.2's end, items 29 to 36; #477) not reported `wrong`; a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
-  exclusion (the 1.2.29 and 1.2.30 item lifts only the race verdict; the departures' 6.2 exclusions stay); an intake refusal in its place would discharge the
+  exclusion (the runtime-departure item lifts only the verdicts; the exclusions 6.2 makes for them stay); an intake refusal in its place would discharge the
   decision-72 blocker but not the exclusion, which goes only when the
   corollary's domain is the admitted units' or the semantics changes.
 
@@ -5836,6 +5838,8 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 155: **the model may define some C17 races in exit processing** (a documented departure, `docs/C-SEMANTICS.md` c17-138): part 1's P1 (a release sequence continued across `threadEnd` by a handler's store, ordinary or after a release fence) is P3 under the round-154 freeze, the corollary missing a C17 race, not a C17-defined program made wrong; C6's exclusion checks add both witnesses to 3.1's removal test. Part 1's P3s (the direct `pthread_create` of an exported unit function, `calloc`'s early `ENOMEM` for products that fit, `readRep` for `mremap`'s moved prefix) and part 2's (the seeded `errno` example's `__errno_location` call, TRUST's termination premise for a peer's `abort`, 6.1's silent helper thread under item 16, 7.2's relaxed read before a boundary, the post-#228 generic-symbol gate wording, the `idiv` fault in the Kraken request, the frontend alias test, the once-reset fixture).
+- Round 159: the decision-72 paragraph at 1.2's end covers part 1's P3s (the null-key clear, `tss_set`'s `thrd_nomem`, the early `atexit` failure, `thrd_create`'s `thrd_error`, `aligned_alloc(3, 64)`) and part 2's skipped-destructor race and `envWrong` attribution, each recorded on #477; C6's intake checklist points to 2.3 (the `strerror` and libc TLS-result refusals); SOURCES indexes POSIX.1-2017 `strerror`'s thread-termination provision and the native probe for the refusal.
+- Round 158: the `threads_tls.c` C6 adaptation (exit status, both workers started before either join); the conditional `atomic_init` fixture also requires the initialisation node; §12's opening limits implementation deferral to implementation details; SOURCES lists the normal `start_thread` return and the `pthread_exit` forced unwind separately; the c17-138 costs row and the blockers heading repeat round 157's.
 - Round 157: 1.2.13's lowering path and its C4c/C6 test split; "points into or just past" in 2.1's retained-value and thread-end summaries; "evaluates" for the last-thread TLS rule; C4c exercises `errno` during `__libc_thread_freeres`'s allocator teardown; 2.2 cites N2176 7.22.3.1p2 for `aligned_alloc(64, 65)`; the zero-size sentence's "otherwise valid access to the reserved byte"; C-SEMANTICS indexes c17-138 in its costs table; the milestone-10 blockers move under the blocking follow-ups heading.
 - Round 156: 2.6 points to TRUST's full helper-termination predicate (a peer's `abort` too); the `threads_tls.c` adaptation; C4d's `atomic_init` test expects a relaxed atomic store under D13; the conditional frontend test asserts the initialisation; §12's opening keeps pinned-runtime counterexamples counted; the census names `h_errno`; 1.2.13's intake diagnostics are C6's; 2.2's generation lookup is by live block and offset.
 - Round 154: the `errno` journal at startup; `getpass` as legacy glibc; `Tso.PageMapped` credits `Boundary.guard`; the end-to-end fixtures' paths (`threads_tls.c` adapted); C6 names the driver's `__STDC_NO_ATOMICS__` switch; the `atomic_init` fixture asserts the node; #414 summaries include the bare-`mtx_destroy` relock; the once-reset fixture uses `A` then `B`; "evaluates" for the last-thread TLS summary; the census names the sized test-and-set result gate; SOURCES splits start-routine return from forced unwind; TRUST's `%fs:0` reference is 2.4; C17-PROFILE's #428 summary keeps 3.3's attribution.
