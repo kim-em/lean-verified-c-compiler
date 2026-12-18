@@ -1241,7 +1241,7 @@ a call, aimed past a member of a
 structure or union holding a pointer (the direct forms are
 `slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
 relational comparisons of distinct unresolved ambiguous pointers that
-share a candidate, which
+share a candidate under which the comparison is defined, which
 the byte, member and union views through converted pointers can reach
 (#440).
 
