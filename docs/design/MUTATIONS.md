@@ -202,7 +202,7 @@ is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 On the merge path, `tests/mutation_check_test.py` asserts that every
 registered mutation passes `env_errors`. It needs the build, and it
 restores the test modules' `.olean` files into `.lake/build`
-(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2846 today; 46
+(`LAKE_RESTORE_ARTIFACTS`). It refuses none of the 2869 today; 46
 constants of the repository are roots, all quoting macros.
 
 The static reach cannot see code that evaluates a mutated definition by
