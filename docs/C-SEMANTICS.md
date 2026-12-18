@@ -1063,7 +1063,8 @@ or from the width of its bit-field. Nothing is stored.
     read or written). It may not diverge (`Contract.diverge`). This
     constrains the responses only: as for any pending external call at
     the head of the waiting stack, the
-    environment may also stay idle forever (`Step.envIdle`), which is
+    environment may also stay idle forever (`Step.envIdle`; for an `asm`
+    block at the head, `Step.asmIdle`), which is
     not a response, so a trace that is silent after the call remains
     possible. When `os ≥ n`, the size check
     does not fire, and the call has the unchecked function's
@@ -5544,15 +5545,17 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   pointing to it cannot write it (`vol_ptr_init_private`,
   `vol_ptr_store_private`, `vol_ptr_load_private`,
   `private_ext_no_write`). The access joins the footprint as a read, for
-  the unsequenced-access checks. A read sees the object's bytes in the
-  modelled memory: the last value stored by the units or by the
-  environment's modelled writes: an `EnvOp.write` to a shared object
+  the unsequenced-access checks. A read sees the object's current bytes
+  in the modelled memory: those of the last value stored by the units or
+  by the environment's modelled writes, unless an `asm` block's start
+  made them indeterminate (`asmKill`: the bytes of a write-only memory
+  output that no input covers). The modelled writes are an `EnvOp.write` to a shared object
   (`Mem.EnvOps`) in its responses during an external call, or in the
   operations of the event that ends its turn at the top level (a call
   in, `callIn fa args ops`, `exit` or `abort`); and, during an `asm`
   block, a write in the block's own `asmStep` or `asmRet` to memory the
-  block may access (`Mem.AsmOps`: its memory operands, shared or not,
-  and with `asmMemory` the shared objects), since the block's callbacks,
+  block may write (`Mem.AsmOps`: its memory output operands, shared or
+  not, and with `asmMemory` the writable shared objects), since the block's callbacks,
   `exit` and `abort` carry input and output only (`asmRespOK`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
   handler) are outside the model for now (docs/PROFILE.md, *Volatile*;

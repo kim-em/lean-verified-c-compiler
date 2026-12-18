@@ -310,7 +310,9 @@ theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f ar
 /-! ### Only a call in's arguments may be unread -/
 
 /-- **A result is never unread**: it comes in registers, so a return with
-an `unread` result is impossible, with or without a pending call. -/
+an `unread` result is impossible, whatever the stack: with or without a
+pending call, and with an `asm` block at the head, also above a
+suspended external call (`RetShape` rejects it first). -/
 theorem extRet_unread_impossible (L : Linked) (E : EnvSpec) {stk m ops} (isSse : Bool) (w : Nat) :
     ¬ EnvViolation L E log stk m (.extRet (some (.unread isSse w)) ops) := by
   rintro ⟨h, -⟩

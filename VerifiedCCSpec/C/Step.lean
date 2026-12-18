@@ -37,7 +37,8 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
   with it (`CallInTarget`, within the ABI relation's domain,
   `DefCovered`), and read, write, allocate and free memory as `EnvOps`
   allows (in a block's own responses, as its permissions allow,
-  `Mem.AsmOps`); external contracts (`EnvSpec`) restrict its responses
+  `Mem.AsmOps`; with a block at the head, a callback, `exit` or `abort`
+  carries input and output only, `asmRespOK`); external contracts (`EnvSpec`) restrict its responses
   to each external call and each `asm` block, and the top-level
   caller's contract (`EnvSpec.topLevel`) its responses with nothing
   pending. Breaking a contract leads to `envWrong` (`Sem.Beh.envBad`),
