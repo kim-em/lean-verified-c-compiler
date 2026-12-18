@@ -94,12 +94,12 @@ relies on; #236 cites this section for them.
   after the event's operations, a successful `BindParams` of the whole
   parameter list, not a placement for each parameter separately (see
   `C.Step.callInUB`: a failure to bind after decoding is undefined
-  behaviour). Which failures are the environment's is the model's
-  precedence, not this note's (see `C.EnvViolation` and
-  `C.Step.callInUB`). A response with no valid shape is no source step
-  at all, not an `envBad`. A decoding that fails after permitted
-  operations is an `envBad`. Operations that disagree with memory are no
-  step, so an impossible response never excuses a memory mismatch.
+  behaviour). Which responses are the environment's violations, which
+  are no source step, and in what order the operations are checked is
+  the model's precedence, not this note's: see `C.EnvViolation`
+  (`CallInShape` and `RetShape` for `callIn` and `extRet`,
+  `AsmViolation` for assembly responses), `Mem.EnvBadOps` and
+  `C.Step.callInUB`.
 - **`C.CImplementsFrom`** with **`StartupEstablishes`**: the
   invariant-relative form over a private-state invariant `Inv`.
 
@@ -502,6 +502,13 @@ This is the replay `lean-cc --check-ast-record` already does for one
 #298), extended to the frozen record's intake inputs and to every
 record of a link.
 
+**The C target.** The handoff fixes the C-level target to
+`Target.x86_64_linux`, as `SafeStatement` instantiates `srcOf`. The
+reader accepts only a C proof at that target, compared in full and not
+by name, since `C.Linked.WF` compares target names only, and a target
+with the same name but another plain-`char` signedness would give a
+different source semantics.
+
 **Proof identity.** The theorem is about the post-intake units, so the
 identity is the theorem's complete ordered unit list, `List (Opts ×
 Ast.Program)` as `LinkedFrom` takes it (`VerifiedCCSpec/Correctness.lean`),
@@ -773,3 +780,18 @@ settles it.
   certificate inventory and AST replay before the source-replay loop of
   `postLink`, so a mixed frozen and source link is refused at inventory,
   with the source still available, and before publication.
+- Wording (round 11, ruling 9): a call in at an address that is not a
+  callable definition's is modelled only inside `ourText` with the
+  retained `callIn` guards (`docs/design/ABI-MATCH.md`, section 3).
+  Section 6 names both of the handoff's outputs, `LinkedFrom` and
+  `C.Linked.WF`. Section 8's "PIE (#266)" means #266's PIC slice.
+- PR 6 (round 11): rejection fixtures for `C.Linked.WF` (`int g(int)`
+  against `int g(unsigned int)`) and for a present but inconsistent
+  pre-intake AST (refused at the `intake ast inputs` comparison).
+- PR 3 and PR 7 (round 11): an entry-coverage test of a modelled
+  transfer into the middle of a compiled function, which needs its
+  matched `envBad`. The loaded fixture uses distinct values before the
+  entry operations, at entry and at return.
+- Docs (round 11): describe the volatile-designator guard (the GCC
+  profile) and the `atomic_is_lock_free` guard (C17's argument
+  evaluation) separately.
