@@ -8,9 +8,9 @@ import VerifiedCCSpec.Sem.Progress
 /-!
 # Function specifications: `CallInTotal` and `CImplements` (milestone 14, #239)
 
-The C-level statements a user proves about linked units (PLAN.md,
-milestone 14, *First exit: the C-level part*; docs/design/IMAGE-CHECK.md,
-section 3, which fixes their shapes for `CImplements.toImage`, #240).
+The C-level statements a user proves about linked units (the first exit
+of milestone 14, #236; docs/design/IMAGE-CHECK.md, section 3, which
+fixes their shapes for `CImplements.toImage`, #240).
 They are statements about the open semantics `openLTS` of the units in
 an environment `E`, and mention no image: a proof of them is a proof
 about the units' ASTs, which the C semantics gives their meaning.
@@ -26,10 +26,11 @@ about the units' ASTs, which the C semantics gives their meaning.
   undefined behaviour nor stuck.
 * `CImplementsFrom units E Inv sym spec`: every admitted call to `sym`
   from a waiting configuration that satisfies the private-state
-  invariant `Inv` is `CallInTotal`, and keeps `Inv` (`KeepsInv`) at each
-  point where it yields to the environment with a callback admissible
-  and at its return. `CImplements` is the form with only the baseline
-  invariant `Mem.EnvClosed`, which the semantics itself keeps.
+  invariant `Inv` is `CallInTotal`, and re-establishes `Inv` (`KeepsInv`)
+  at each point where it yields to the environment with a callback
+  admissible and at its return. `CImplements` is the form with only the baseline
+  invariant `Mem.EnvClosed`, which the semantics itself establishes at
+  startup and keeps along its executions.
 * `StartupEstablishes`: source startup establishes `Inv`.
 
 **The invocation.** A call in pushes no source frame: the callee runs on
@@ -46,25 +47,29 @@ activity is carried by its next call in): they are part of the entry
 the arguments as the environment passed them (ABI values), the
 operations of the `callIn`, and the memory of the waiting state before
 them. After a return, the result and the memory of the state the
-`retOut` reaches. Memory is given as the contracts see it
-(`Mem.envView`): the whole source memory but the definitions external
-calls bound, private blocks included, until the shared projection of
-memory-aware contracts (#237) replaces it for both. A specification of
+`retOut` reaches. Memory is given as a contract's precondition sees it
+(`Mem.envView`, as `Contract.pre` receives it; the response checks,
+`Contract.allowed`, see no memory): the whole source memory but the
+definitions external calls bound, private blocks included, until the
+shared projection of memory-aware contracts (#237) replaces it for
+both. A specification of
 source-only facts (block identity, provenance, definedness, private
 blocks) is about the source execution, not about bytes of an image.
 
-**Admission.** `CImplementsFrom` assumes that the environment's contract
-admits the call (`ContractOK`, the check the `callIn` steps make), the
-specification's precondition, and the scalar admission condition
-(`CallAdmits`: every decoding of the arguments binds the parameter list,
-so the call is no `callInUB`). It quantifies over every waiting
-configuration whose stack has no internal frame on top (`CallerStack`)
-and that satisfies `Inv`, not only over reachable ones: reachability
-enters through `StartupEstablishes` and the preservation `KeepsInv`
-gives. A function that reads or writes memory therefore needs a real
-`Inv` describing it; even one that does not needs the baseline
-`Mem.EnvClosed` (`CImplements`), since its return shares what its
-result reaches.
+**Admission.** `CImplementsFrom` assumes that the environment's response
+is permitted (`ContractOK`, the check the `callIn` steps make), and, as
+hypotheses of its own, the specification's precondition, the scalar
+admission condition (`CallAdmits`: every decoding of the arguments, for
+a covered definition, binds the parameter list, so the call is no
+`callInUB`) and `Inv`: the contract need not enforce them, and the image
+side establishes them separately (#241). It quantifies over every
+waiting configuration whose top frame is no internal one (`CallerStack`)
+and whose memory after the call's operations satisfies `Inv`, not only
+over reachable ones: reachability enters through `StartupEstablishes`
+and what `KeepsInv` re-establishes. A function that reads or writes
+memory therefore needs a real `Inv` describing it; even one that does
+not needs the baseline `Mem.EnvClosed` (`CImplements`), since its return
+shares what its result reaches.
 
 There is no source configuration parameter (default visibility, no
 attribute overrides): the linked program `srcOf` takes none, and the
@@ -91,8 +96,9 @@ invocation: no `retOut` in it closes the entry. -/
 def InCall (t : List Event) : Prop := invDepth 0 t ≠ none
 
 /-- The number of frames of a state's stack: a pending external call or
-`asm` block is the frame at its depth (`Sem.InfExec.Progress`). The
-emitted events of a multi-event step do not change it. -/
+`asm` block is the frame at its depth (`Sem.InfExec.Progress`). A state
+with pending events (`.emit`) has the depth of the state after them; a
+terminal state has depth 0. -/
 def State.depth : State → Nat
   | .stmt _ _ _ stk _ | .expr _ _ _ _ stk _ | .ret _ _ _ stk _ | .wait stk _ => stk.length
   | .emit _ s => s.depth
@@ -106,9 +112,11 @@ def State.IsWait : State → Prop
 /-- **A call attempt**: the trace before it (`log`), the arguments
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations (`mem`). The memory after the
-operations is not part of it: the operations determine its bytes, but
-not every choice of the source (which addresses a read reveals), so an
-entry stated after them could not name the one the execution made. -/
+operations is not part of it: the operations constrain it (`EnvOps`
+relates the entry memory to every permitted outcome) but do not fix it
+(which addresses a read reveals, which of two live shared blocks at an
+address a write changes), so an entry stated after them could not name
+the one the execution made. -/
 structure CallEntry where
   log : List Event
   args : List AbiVal
@@ -131,25 +139,34 @@ structure CallSpec where
   invocation's trace up to it. -/
   trap : CallEntry → List Event → Prop
 
-/-- The symbol `sym`'s block is at `fa` in `m`: a call in at `fa` calls
-it (the blocks of the symbols are the first, in `L.syms` order,
-`InitMem.blocks`). -/
+/-- **A call in at `fa` in `m` calls `sym`**: `sym` has one definition,
+in the units, a call in at `fa` may start it (`CallInTarget`), and every
+function such a call may start is it. In an arbitrary memory another
+function's block may be at `fa`, or two live blocks may be; neither is
+`sym`'s address. -/
 def SymAddr (L : Linked) (m : Mem) (sym : Sym) (fa : Nat) : Prop :=
-  ∃ b blk, L.syms[b]? = some sym ∧ m.blocks b = some blk ∧ blk.addr = some fa
+  ∃ u d body, L.funDefs sym = [(u, d, body)] ∧ CallInTarget L m fa u d body ∧
+    ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
 
 /-- **The scalar admission condition** of a call in at `fa` from memory
-`m`: every successful decoding of the arguments after the operations
-binds the whole parameter list, so the call is not undefined
-(`Step.callInUB`). The binding depends on the whole source memory,
-private blocks included, which a contract does not see. -/
+`m`: for a definition in the ABI relation's domain (`DefCovered`; a call
+in to one that is not is `callInUncovered`, the environment's
+violation), every successful decoding of the arguments after the
+operations binds the whole parameter list, so the call is not undefined
+(`Step.callInUB`). It says nothing where no call in reaches a covered
+definition, or no decoding succeeds. The binding depends on the whole
+source memory, private blocks included, which the contract's response
+check (`Contract.allowed`) does not see. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
-  ∀ u d body m₁ m₂ vs, CallInTarget L m fa u d body → m.EnvOps E.imageArea ops m₁ →
+  ∀ u d body m₁ m₂ vs, CallInTarget L m fa u d body →
+    DefCovered L.target (L.comps u) (L.enums u) d.type body = true → m.EnvOps E.imageArea ops m₁ →
     OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
     ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs
 
-/-- A waiting stack the environment can be at: no internal frame on top
-(the frames a waiting state reaches are pending external calls and `asm`
-blocks; with none, the environment is the top-level caller). -/
+/-- A waiting stack the environment can be at: its top frame, if any, is
+no internal one (a waiting state's top frame is a pending external call
+or an `asm` block, with internal frames below it allowed; with none, the
+environment is the top-level caller). -/
 def CallerStack : List Frame → Prop
   | .internal .. :: _ => False
   | _ => True
@@ -181,26 +198,35 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   /-- **No divergence**, under the environment-progress premise: no
   infinite execution after the entry stays inside the call while the
   environment makes progress (`Sem.InfExec.Progress`). An execution in
-  which the environment never makes progress, looping for ever on its
-  own turn (`envIdle`, `envStep`, `asmIdle`) or calling back for ever,
-  fails the premise: it is excused, not the units' fault. A callback
-  that never returns is the units' divergence, which this rules out. -/
+  which a pending operation of the environment never ends, taking turns
+  for ever (`envIdle`, `envStep`, `asmIdle`, `asmStep`), or calling back
+  for ever into the units with each callback returning to it, fails the
+  premise: it is excused, not the units' fault. So does one in which a
+  callback waits for ever in a deeper foreign operation. A callback that
+  never returns because the units compute for ever is the units'
+  divergence, which this rules out. -/
   total : ∀ c₁, Star (openLTS L E) (.wait stk m, log) [.callIn fa args ops] c₁ → ∀ x : InfExec (openLTS L E) c₁,
     (∀ k, InCall (x.traceUpTo k)) → ¬ x.Progress (·.1.depth) (·.1.IsWait)
 
 /-- An event that passes control to the environment with a callback
 admissible: an external call, or an `asm` block that may touch memory
-(`asmMemory`, the only kind whose contract may call back, `asmRespOK`). -/
+(`asmMemory`: a `"memory"` clobber, or a non-empty basic `asm`; the only
+kind under which `asmRespOK` admits a call in). The contract may still
+forbid every callback there. -/
 def Yields : Event → Prop
   | .extCall .. => True
   | .asm info _ => asmMemory info = true
   | _ => False
 
-/-- **The call keeps the invariant `Inv`**: at every point inside the
-invocation where control passes to the environment with a callback
-admissible (`Yields`; the calls nested callbacks make included), so a
-callback that enters then starts from `Inv`, and after the matching
-`retOut`. -/
+/-- **The call re-establishes the invariant `Inv`**: `Inv` holds at every
+point inside the invocation where control passes to the environment
+with a callback admissible (`Yields`; the calls nested callbacks make
+included), at the handoff, whether or not the contract lets the
+environment call back there, and after the matching `retOut`. The
+environment's operations after the handoff (`envStep`, `asmStep`, the
+operations of the next `callIn`) may change memory: a callback starts
+from `Inv` only if they keep it, which `CImplementsFrom` assumes of the
+memory after a call's operations, not here. -/
 structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List Frame) (m : Mem) (log : List Event)
     (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop where
   yield : ∀ t ev c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [ev]) c → InCall t →
@@ -209,13 +235,13 @@ structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List F
     invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'
 
 /-- **The units implement `spec` for `sym` in `E`, relative to the
-invariant `Inv`**: every call in to `sym` from a waiting configuration
-whose stack has no internal frame on top and whose memory after the
-call's operations satisfies `Inv`, admitted by the environment's
-contract (`ContractOK`, the same check the `callIn` steps of `openLTS`
-make, so the specification assumes nothing of the caller that the
-contract does not grant), satisfying `spec.pre` and the scalar admission
-condition, is totally correct (`CallInTotal`) and keeps `Inv`
+invariant `Inv`**: every call in to `sym` (`SymAddr`) from a waiting
+configuration whose top frame is no internal one and whose memory after
+the call's operations satisfies `Inv`, whose response the environment's
+contract permits (`ContractOK`, the same check the `callIn` steps of
+`openLTS` make), and that satisfies `spec.pre` and the scalar admission
+condition (hypotheses of their own, which the contract need not
+enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The configurations are any such, not only reachable ones
 (module documentation). -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
@@ -229,9 +255,11 @@ shared block points to) is shared with it. A return to the environment
 shares what the result reaches (`Step.retOut`, `ExposeClosure`), and
 sharing a block needs a placement for it (`Share`), which an arbitrary
 memory need not allow; where the environment can already reach only
-shared blocks, nothing is left to share. The semantics establishes it at
-startup and keeps it at every waiting state where a callback is
-admissible. -/
+shared blocks, only the blocks the result newly reaches are left to
+share (none for a scalar result that is no pointer; `x` for `return &x`
+of a private `x`). The semantics establishes it at startup and keeps it
+at every waiting state reachable from startup where a callback is
+admissible (#496). -/
 def Mem.EnvClosed (m : Mem) : Prop :=
   ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true
 

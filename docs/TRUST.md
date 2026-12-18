@@ -847,50 +847,68 @@ are written to be read.
   state inside the call, its return meets `post`, an `exit` or `abort`
   meets `ends`, a trap meets `trap`, and, under the progress premise, no
   divergence), `C.CImplementsFrom` (every admitted call in to a symbol,
-  from any waiting configuration satisfying an invariant `Inv`, is
-  `CallInTotal` and keeps `Inv` where it yields with a callback
-  admissible and at its return, `KeepsInv`), `C.CImplements` (the same
-  with the baseline invariant `Mem.EnvClosed` only) and
-  `C.StartupEstablishes`. No main theorem uses them yet; the
-  image-level statement that will (`CImplements.toImage`) is #240. What
-  a reader must check:
+  from any waiting configuration whose memory after the call's
+  operations satisfies an invariant `Inv`, is `CallInTotal` and
+  re-establishes `Inv` where it yields with a callback admissible and at
+  its return, `KeepsInv`), `C.CImplements` (the same with the baseline
+  invariant `Mem.EnvClosed` only) and `C.StartupEstablishes`. No main
+  theorem uses them yet; the image-level statement that will
+  (`CImplements.toImage`) is #240. What a reader must check:
   - the invocation is delimited on the trace by the nesting of `callIn`
     and `retOut` (`invDepth`, `InCall`): a call in pushes no frame;
-  - the specification sees memory as the contracts do (`Mem.envView`):
-    the whole source memory, private blocks included, until the shared
-    projection of memory-aware contracts (#237) replaces it for both;
-  - the configurations are any waiting ones with no internal frame on
-    top (`CallerStack`) whose memory after the call's operations
-    satisfies `Inv`, not only reachable ones. So a function that reads or
-    writes memory needs a real `Inv` that describes it: with only
-    `Mem.EnvClosed`, the private state it reads may hold anything.
+  - the call is the symbol's: `SymAddr` asks that the symbol have one
+    definition and that every function a call in at the address may
+    start be it (in an arbitrary memory another function's block, or a
+    second live block, may be at the address);
+  - the specification sees memory as a contract's precondition does
+    (`Mem.envView`): the whole source memory, private blocks included,
+    until the shared projection of memory-aware contracts (#237)
+    replaces it for both (the response checks, `Contract.allowed`, see
+    no memory);
+  - the configurations are any waiting ones whose top frame is no
+    internal one (`CallerStack`) and whose memory after the call's
+    operations satisfies `Inv`, not only reachable ones. So a function
+    that reads or writes memory needs a real `Inv` that describes it:
+    with only `Mem.EnvClosed`, the private state it reads may hold
+    anything. `KeepsInv` asks for `Inv` at each handoff and at the
+    return; the environment's operations after a handoff may change
+    memory, and the next call's `Inv` premise is after them.
     `CImplements` still needs `Mem.EnvClosed`: a return shares what its
     result reaches (`Step.retOut`'s `ExposeClosure`), which needs a
     placement for each block it shares, and an arbitrary memory need not
-    allow one; where the environment reaches only shared blocks, nothing
-    is left to share. The semantics keeps it at every waiting state where
-    a callback is admissible and establishes it at startup (proved:
-    `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
-    `startupEstablishes_envClosed`), so it costs a user nothing;
-    `CImplementsFrom` is for stronger invariants of the user's (a private
-    `static` the function reads);
-  - the call is admitted by the environment's contract (`ContractOK`,
-    the same check the `callIn` steps make), the precondition, and the
-    scalar admission condition `CallAdmits` (every decoding of the
-    arguments binds the parameter list, so the entry is no `callInUB`);
-    its check by the image (#241) is not part of this statement;
+    allow one; where the environment reaches only shared blocks, only
+    what the result newly reaches is left to share. The semantics
+    establishes it at startup and keeps it at every waiting state
+    reachable from startup where a callback is admissible, so it costs a
+    user nothing (proved: `Proof.CallSpec.keepsInv_envClosed`,
+    `good_star`, `startupEstablishes_envClosed`); `CImplementsFrom` is for stronger
+    invariants of the user's (a private `static` the function reads);
+  - the call's response is permitted by the environment's contract
+    (`ContractOK`, the same check the `callIn` steps make); the
+    precondition and the scalar admission condition `CallAdmits` (for a
+    covered definition, every decoding of the arguments binds the
+    parameter list, so the entry is no `callInUB`) are hypotheses of
+    their own, which the contract need not enforce; their check by the
+    image (#241) is not part of this statement;
   - the safety fields need no progress premise; `total` assumes it: an
-    infinite execution in which the environment never makes progress
-    (loops for ever on its own turn, or calls back for ever) is excused,
-    and a callback that never returns is the units' divergence. The
-    premise is stated over any LTS, with the depth of a state and its
-    turns, so the target can state it the same way;
+    infinite execution in which a pending operation of the environment
+    never ends (taking turns for ever, or calling back for ever with each
+    callback returning), or in which a callback waits for ever in a
+    deeper foreign operation, is excused, and a callback that computes
+    for ever in the units is the units' divergence. The premise is
+    stated over any LTS, with the depth of a state and its turns, so the
+    target can state it the same way;
   - there is no source configuration parameter: the linked program
     takes none, and the symbol attributes are in the units' ASTs.
 
   Tests: `VerifiedCC/C/SemTestsCallSpec.lean` (a correct `int h() {
-  return 7; }` is proved; a wrong specification, a `_Noreturn` return and
-  a diverging loop are rejected); mutants: docs/design/MUTATIONS.md,
+  return 7; }` is proved; a wrong specification, a `_Noreturn` return,
+  a trap, a process end, a stuck return, a broken invariant and a
+  diverging loop are rejected; the invariant is taken after the call's
+  operations; another function's block at the address is not the
+  symbol's; an `asm` block that breaks an invariant before yielding is
+  rejected), and `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs
+  on `h` and on a real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.
 
 ### What the target semantics assumes of the environment
