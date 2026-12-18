@@ -313,7 +313,7 @@ PATH="$PWD/fk-stat0f:$PATH" "$cc" --compile-frozen --ast=fa.ast.json --pinned-re
   -o fr.o -fvcc-ast-record=fr.o.vcc.json -fPIE > r14f.log 2>&1 && [ -s fr.o ] && [ -s fr.o.vcc.json ] \
   && "$cc" --check-ast-record=fr.o.vcc.json fr.o > k14f.log 2>&1 && has "matches" < k14f.log \
   && pass "compile: a fresh compile, with a stat that always fails, writes both outputs, which replay" \
-  || fail "compile: fresh without stat: $(tail -1 r14f.log k14f.log 2>/dev/null)"
+  || fail "compile: fresh without stat: $(cat r14f.log k14f.log 2>/dev/null | tail -1)"
 # A regular input whose device and inode cannot be found (stat failing
 # for it alone) is refused, the input kept.
 mkdir -p fk-stat; realstat=$(command -v stat)

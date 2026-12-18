@@ -15,8 +15,10 @@ which is not allocated (outside the loaded image and the linked-image
 check's model) and has no relocations. The linker concatenates the notes
 of exactly the inputs it links (archive members and partial links
 included), so a linked executable lists its lean-cc units, and the driver
-checks a separate link by recompiling each recorded unit
-(`Driver/Main.lean`, `CheckImage`).
+checks a separate link by recompiling each recorded source unit
+(`Driver/Main.lean`, `CheckImage`); a frozen unit's note is recognised
+there and refused (its check is the AST-only image check,
+docs/design/IMAGE-CHECK.md section 6).
 
 A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
 `FrozenNote`, carries its tag's logical inputs instead, and no source

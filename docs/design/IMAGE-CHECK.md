@@ -389,9 +389,15 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   as provenance (it is not part of the proof identity, section 6). A
   location's path is the lookup path, which can differ from the file's
   canonical identity (a system include `<./h.h>` gives `sys/./h.h`
-  where the identity is `sys/h.h`), so the classification maps each
-  location through the record's lookup-to-identity observations, not
-  by comparing the path with identities directly. The classification is then a function of the
+  where the identity is `sys/h.h`), so the classification decides
+  which recorded lookup paths are system, using the record's
+  lookup-to-identity observations for its vetoes (a lookup path is
+  system only if every lookup path of its identity is, and its identity
+  is not the primary file's, nor, where the record lacks either
+  identity, its bytes the primary file's), and a location is system only if its path is one of
+  those lookup paths, spelled exactly: a `#line` location named
+  `sys/h.h` is user when only `<./h.h>` was found, though `sys/./h.h`
+  resolves to `sys/h.h`. The classification is then a function of the
   frozen literal and that manifest, so it replays exactly. Its
   limitation is `#line`: a user file can give a definition a system
   header's presumed name, and it is then classified as system: pruned if

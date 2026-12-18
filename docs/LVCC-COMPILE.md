@@ -248,41 +248,18 @@ naming the first check that failed (`AstRecord.checkWith`):
    `ast.sha256`, is canonical, passes the frontend's `WellTyped` checker
    (as the driver checks the elaborated program before pruning it), and
    pruned by `intakeInputs.systemFiles` (`Slice.prune`) gives exactly
-   `unit.document`. The driver's source-level refusals read the
-   preprocessed text, its syntax tree, the preprocessor's evaluated
-   feature queries or its file reads, which the record does not hold,
-   so they are not replayed: GNU case ranges, function declarations in a
-   `for` initialiser (C17 6.8.5p3, which elaboration can erase), member
-   alignment specifiers (`_Alignas`) and GNU `aligned` attributes on
-   members, in the unit's own declarations and in system headers, except
-   the exact allowlisted declaration of GCC's `max_align_t` in a system
-   file (an `_Alignas` equal to the natural alignment leaves no trace in the
-   AST, though C17 6.2.7p1 compares member alignment specifiers, the
-   syntax of 6.7.5p1, across units; the GNU `aligned` attribute is not
-   an ISO specifier, and the driver refuses it too, conservatively, as
-   the same kind of declared alignment), with the guard on braces in
-   attribute arguments, overflowing constant
-   expressions, folded or discarded remainder operators (`sizeof (a % b)`), initialisers of static storage that
-   could hide a folded pointer-to-`_Bool` conversion (through casts and
-   aggregate initialisers too), designators in initialisers of automatic objects with a volatile
-   part, the placement attributes (`[slice.placement-attribute]`,
-   `Driver.PlacementAttr`; the full rule is docs/C-SEMANTICS.md,
-   *Refusals kept for agreement with GCC*): `noinit`, `persistent` and
-   `retain`, which the frontend drops, the symbol attributes after a
-   pointer declarator's `*` (`int * __attribute__((section(".bank"))) x;`),
-   and an evaluated `__has_attribute`, `__has_c_attribute` or
-   `__has_cpp_attribute` query on one of these attributes, unscoped or
-   in the `gnu::` or `__gnu__::` namespace (another namespace, as in
-   `__has_c_attribute(project::retain)`, is accepted, and so is an
-   unscoped `__has_attribute(a)` query to which the frontend answers
-   1), and, in a C99 unit,
-   a successful preprocessor read of the contents of a probed system
-   `<threads.h>` (an inclusion, a GNU `#embed`, even `#embed <threads.h>
-   limit(0)`, or an evaluated `__has_embed` that reads it; a
-   `__has_include` lookup alone reads nothing and is accepted, and the
-   initial load of a primary file that is that header is outside the
-   guard; decision 70(b), docs/DRIVER.md)
-   (`frontendSliceFull`, docs/DRIVER.md);
+   `unit.document`. The driver's source-level refusals
+   (`frontendSliceFull`) read the preprocessed text, its syntax tree,
+   the preprocessor's evaluated feature queries or its file reads, which
+   the record does not hold, so none of them is replayed. Among them are
+   GNU case ranges, member alignment specifiers, the placement
+   attributes and their feature queries, and a C99 unit's read of the
+   system `<threads.h>`. This list is not the rule: the authoritative
+   text is docs/DRIVER.md (the `<threads.h>` read, decision 70(b)) and
+   docs/C-SEMANTICS.md (the placement attributes and their queries,
+   under *Refusals kept for agreement with GCC*, and the other
+   refusals with the rules they protect), and the implementation is
+   `frontendSliceFull` in `Driver.Frontend`, with `Driver.PlacementAttr`;
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
    the code model of `config.codegen.pie` and `config.codegen.pic`
    (`CUnit.compileProgram`, the driver's compile function, given
@@ -431,11 +408,10 @@ string literal objects no kept definition designates (`unit.strings`:
 `sizeof "abc"`'s literal, an unevaluated operand, C17 6.5.3.4p2, is
 removed even from a unit with no system header); the checker accepts the
 pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
-it. The driver's source-level refusals (check 5's list, the placement
-attributes and their queries and the C99 `<threads.h>` read included) read the
-preprocessed text, its syntax tree, the preprocessor's evaluated feature
-queries (`__has_attribute(noinit)`, which needs no file read and leaves
-no text) or its file reads, and are not run: the frozen intake sees only the AST they leave (a
+it. The driver's source-level refusals (*Checking a record*, check 5,
+which cross-references their rules) read the preprocessed text, its
+syntax tree, the preprocessor's evaluated feature queries or its file
+reads, and the frozen intake does not run them: the frozen intake sees only the AST they leave (a
 `noinit` object as an ordinary one, say), so a frozen compile can accept
 a unit the source path refuses (IMAGE-CHECK.md section 5). Nor is the source path's elaboration-time profile: the
 driver elaborates with a frontend profile without atomics
