@@ -52,8 +52,9 @@ of the manifest and the record alone, so it replays exactly
   `#pragma GCC system_header` makes a system header, and the files it
   includes beside itself, stay user (their definitions kept);
 * a path the record names with conflicting roles, or whose role it does
-  not show (an unrecognised `#line` name, a file found by no recorded
-  search), is user (a `#line` naming a recorded system lookup path makes
+  not show (an unrecognised `#line` or GNU linemarker name, whatever the
+  marker's system flag, a file found by no recorded search), is user (a
+  `#line` or linemarker naming a recorded system lookup path makes
   its definitions that file's: docs/LVCC-COMPILE.md, *Frozen units*,
   states the limitation);
 * a location's file is the lookup path, mapped through the record's

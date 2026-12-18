@@ -136,6 +136,24 @@ def manifestHid : Pinned.Manifest :=
 -- Without a veto, the child is system through its includer.
 #guard sys #[find "wrap.h" false none "sys/wrap.h", find "nested.h" true (some "sys/") "sys/nested.h"] ==
   #["sys/nested.h", "sys/wrap.h"]
+-- A second veto: `<./sub/b.h>` first, then `<a.h>`, which quotes
+-- `"sub/b.h"`, and `a.h` also reached through a user path. The first
+-- veto makes `a.h` user, the recomputation its child `sys/sub/b.h`, and
+-- a second veto the first spelling of that child's identity.
+#guard sys #[find "./sub/b.h" false none "sys/./sub/b.h", .identity "sys/./sub/b.h" "sys/sub/b.h",
+             find "a.h" false none "sys/a.h", .identity "sys/a.h" "sys/a.h",
+             find "sub/b.h" true (some "sys/") "sys/sub/b.h", .identity "sys/sub/b.h" "sys/sub/b.h",
+             find "../sys/a.h" true (some "src/") "src/../sys/a.h", .identity "src/../sys/a.h" "sys/a.h"] == #[]
+-- ... and without the user path, all three are system.
+#guard sys #[find "./sub/b.h" false none "sys/./sub/b.h", .identity "sys/./sub/b.h" "sys/sub/b.h",
+             find "a.h" false none "sys/a.h", .identity "sys/a.h" "sys/a.h",
+             find "sub/b.h" true (some "sys/") "sys/sub/b.h", .identity "sys/sub/b.h" "sys/sub/b.h"] ==
+  #["sys/./sub/b.h", "sys/a.h", "sys/sub/b.h"]
+-- Two steps of system reachability, through two directories: `<a.h>`
+-- quotes `"sub/b.h"`, which quotes `"leaf.h"`.
+#guard sys #[find "a.h" false none "sys/a.h", find "sub/b.h" true (some "sys/") "sys/sub/b.h",
+             find "leaf.h" true (some "sys/sub/") "sys/sub/leaf.h"] ==
+  #["sys/a.h", "sys/sub/b.h", "sys/sub/leaf.h"]
 
 -- Only searches that include their file are evidence of its role: a
 -- `#pragma GCC dependency`, `__has_include` or `#embed` of a system
@@ -170,6 +188,21 @@ def manifestSrcSys : Pinned.Manifest :=
   { manifest := manifestSrcSys.digest, main := "src/m.c",
     events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
                 find "h.h" true (some "src/") "src/h.h", find "h.h" false none "src/h.h"] } == #[]
+-- ... and two steps of user propagation, through two directories: the
+-- primary file quotes `"sub/a.h"`, which quotes `"b.h"`, which the
+-- primary file also includes as `<sub/b.h>`: `b.h` may have `a.h`, a user
+-- file, as its includer, so it is user.
+#guard FrozenIntake.systemFiles manifestSrcSys
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "sub/a.h" true (some "src/") "src/sub/a.h", find "b.h" true (some "src/sub/") "src/sub/b.h",
+                find "sub/b.h" false none "src/sub/b.h"] } == #[]
+-- (Without the quoted include of `b.h`, the angled hit alone is system.)
+#guard FrozenIntake.systemFiles manifestSrcSys
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c",
+                find "sub/a.h" true (some "src/") "src/sub/a.h",
+                find "sub/b.h" false none "src/sub/b.h"] } == #["src/sub/b.h"]
 
 -- Tags: the namespace (package name and manifest digest), the root and
 -- the path all count; equal inputs give equal tags.

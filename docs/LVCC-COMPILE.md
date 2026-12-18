@@ -238,7 +238,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    canonical encoding of the AST it decodes to, that AST passes the
    frontend's `WellTyped` checker and the intake's decision
    (`Compile.sourceCheck`), and `intakeInputs` is of the kind `system-files`,
-   with `systemFiles` a list of strings;
+   with `systemFiles` a list of strings, and no other member: a frozen
+   record's (`frozen`, or the intake inputs `manifest` and `record`) is
+   refused as the other producer's, any other intake input as unexpected;
 5. the pruning, replayed: `ast.encoding` and `ast.encodingVersion` are the
    frontend's (`cfrontend/ast`, 1), `ast.document` has the digest
    `ast.sha256`, is canonical, passes the frontend's `WellTyped` checker
@@ -381,10 +383,12 @@ that runs the linked-image check) and `--check-image` without explicit
 units (`--unit=`, `--c-unit=`, which take the place of the notes) and
 without `--loader-only`. A partial link (`-r`) replays no note, so it
 neither checks nor refuses it; an unchecked final link replays none
-either, but its check that the output carries the notes found in its
-inputs reads every note of the output, and refuses a frozen one there
-that it did not find in the pre-scan (one brought in through a linker
-script, say). An output that reads back empty (a link to `-o /dev/null`)
+either, but its inventory of the output's notes (each must be a unit
+compiled in the invocation or one the pre-scan found in its inputs; a
+note the pre-scan found need not reach the output, an archive member
+the link leaves out, say) reads every note of the output, and refuses a
+frozen one there that the pre-scan did not find (one brought in through
+a linker script, say). An output that reads back empty (a link to `-o /dev/null`)
 has no notes, so a frozen note that went only there is not refused; an
 output that cannot be read fails the link.
 
@@ -414,16 +418,21 @@ folded a builtin into its result
 (`__atomic_is_lock_free` on a plain `int`, into a constant), leaving the
 AST checks nothing to refuse (docs/C-SEMANTICS.md, on the folded
 builtins; IMAGE-CHECK.md section 5; the theorems are about the AST
-given). The settings are those the driver accepts, with the default
-visibility only; the PIE level is required, since there is no host
-compile whose default it would follow.
+given). The settings are the frozen invocation's flags (above), not
+every code-generation flag the driver accepts (`-fomit-frame-pointer`,
+say, is refused): the PIE level, which is required, since there is no
+host compile whose default it would follow; the optimisation level and
+the section flags, as provenance; and `-fvisibility=default` only.
 
 **The classification** (the interim classification, `FrozenIntake.systemFiles`),
 a function of the manifest and the pinned record only, so that a check
 replays it exactly. A location's file is the lookup path the
 preprocessor used (`sys/./h.h` for `<./h.h>` found in the root `sys`),
-or the presumed name a `#line` gives (C17 6.10.4p4; the limitation
-below).
+or the presumed name a `#line` (C17 6.10.4p4) or a GNU linemarker
+(`# 42 "generated/header.h" 3`, a GNU extension) gives (the limitation
+below). The classification reads the record's lookup roles only, so a
+linemarker's system flag (`3`) is no system evidence: a name no recorded
+lookup gives is a user file's.
 The *included files* are the primary file (`Pinned.Record.main`) and
 the paths the record shows found by an inclusion directive's search
 (`FileQuery.find` of `#include`, `#include_next` or `#import`, a hit
@@ -471,7 +480,7 @@ can make the intake refuse the unit), the conservative side.
 Every other location's file is a user file: a file found through a user
 root's entry, the primary file, a file with conflicting roles, a found
 path no search entry and no includer's directory gives, and a name no
-search found (a `#line` name). **Where the classification cannot tell,
+search found (a `#line` or linemarker name). **Where the classification cannot tell,
 the definition is kept**: `Slice.prune` decides by the location of each
 prunable entry of the AST (a definition without external linkage and
 without symbol attributes, an internal function or object or a
@@ -487,8 +496,8 @@ internal linkage declared in a system header and again in a user file
 (`static int x;` in both, C17 6.2.2p3, 6.9.2p2) is one entry whose
 `loc` is the header's, and the other C names of
 a symbol (`__asm__` labels, `sharedGlobals`, `sharedFunctions`) go with
-their symbol's entry, an inline body in a user file included. A `#line` in a user
-file that names a system file's lookup path makes its definitions that
+their symbol's entry, an inline body in a user file included. A `#line`
+or linemarker in a user file that names a system file's lookup path makes its definitions that
 file's: IMAGE-CHECK.md section 5 states that limitation, which
 per-definition origins (lean-c-frontend#200) remove.
 

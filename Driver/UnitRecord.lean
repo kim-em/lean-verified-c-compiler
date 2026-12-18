@@ -130,7 +130,8 @@ def FrozenNote.encode (r : FrozenNote) : String :=
 
 /-- A frozen unit's descriptor read back (`FrozenNote.encode`), or why it
 is not one: a structural parse (its format word, seven terminated fields,
-a PIE level of 0, 1 or 2), not a validation of its values. The hash and
+a PIE level of 0, 1 or 2, and a nonempty tag, namespace, root and path),
+not a validation of its values. The hash and
 the fields the tag is derived from are validated by the replay, which
 compares the whole descriptor with the one its compilation gives
 (`AstRecord.checkFrozen`). -/

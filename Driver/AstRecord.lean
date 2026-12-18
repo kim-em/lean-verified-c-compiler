@@ -514,8 +514,8 @@ def isDigest (s : String) : Bool :=
 names, `format` and `version` (check 1), and `producer.tool` and
 `producer.input` (the first part of check 2; its version and digest
 comparison comes after), which `checkWith` makes first and which decide,
-before anything else is read, whether the check needs this executable's
-digest. -/
+once `main` has read the input files and before it hashes anything,
+whether the check needs this executable's digest. -/
 def producerOf (rec : String) : Except String (Json × String) := do
   let j ← (Json.parse rec).mapError (s!"the record is not JSON: {·}")
   ensure (noRepeats j) "the record repeats a member name (an object with two members of one name)"
@@ -533,8 +533,10 @@ def producerOf (rec : String) : Except String (Json × String) := do
 
 /-- Check the record `rec` (its text) against the object `obj` (its bytes:
 the digest and the unit record note are read from the same bytes, of a
-relocatable ELF object) and this `lean-cc` (its executable's digest
-`exe`, its version `version`), and, given `ast` (the text of an AST in
+relocatable ELF object) and this `lean-cc` (its version `version`, and,
+for a `c-source` record, its executable's digest `exe`; a `frozen-ast`
+record's `executableSha256` is provenance, checked only to be a digest's
+spelling, and `exe` is not read), and, given `ast` (the text of an AST in
 the frontend's encoding), against that AST too: the members both
 producers' records share here, then the producer's replay
 (`checkSource`, `checkFrozen`). The digest of the unit is the result. -/

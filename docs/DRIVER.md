@@ -1419,7 +1419,7 @@ alone) (docs/LVCC-COMPILE.md, *Frozen units*;
 docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
 program, in the frontend's encoding), `--pinned-record=FILE` and
 `--manifest=FILE` (the pinned record and its manifest, in the frontend's
-formats), `--package=NAME` (nonempty, without `@`), `-o OBJ` (or `-oOBJ`; the
+formats), `--package=NAME` (nonempty, without `@` or a NUL byte), `-o OBJ` (or `-oOBJ`; the
 last `-o` given, as on the source path) and `-fvcc-ast-record=FILE`, all
 required, each but `-o` given once (a repeat is refused before the input
 documents are read; a response file has been read by then), the PIE level (`-fno-pie`,
@@ -1470,8 +1470,9 @@ their source and refuse it by name; the replay of frozen units in images
 is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
 replays no note, and neither checks nor refuses it; an unchecked final
 link replays none either, but its inventory of the output's notes
-(*Checking separate links*) refuses a frozen note in the output it reads
-that the pre-scan did not find (an output that reads back empty, such as
+(*Checking separate links*: each must be a unit compiled in the
+invocation or one the pre-scan found) refuses a frozen note in the
+output it reads that the pre-scan did not find (an output that reads back empty, such as
 `-o /dev/null`, has no notes to inventory; an output that cannot be read
 fails the link at the inventory). `lean-cc --check-ast-record`
 checks a frozen unit's object against its record.
