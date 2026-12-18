@@ -12,7 +12,7 @@ long lone = 1, lneg = -1, lmax = 9223372036854775807L, lmin = -92233720368547758
 unsigned short us1 = 1, ushi = 0x8001u;
 signed char scm1 = -1;
 int c0 = 0, c1 = 1, c2 = 2, c31 = 31;
-long c63 = 63;
+long c63 = 63, c31w = 31;
 
 static int check(void) {
   long w = one << c31;
@@ -40,6 +40,10 @@ static int check(void) {
   if ((lmax << c1) != -2) return 19;
   if ((ushi << c1) != 65538) return 20;
   if ((scm1 << c1) != -2) return 21;
+  long w2 = one << c31w;
+  if (w2 != -2147483647L - 1) return 22;
+  long wsc = scm1 << c31;
+  if (wsc != -2147483647L - 1) return 23;
   long wu = us1 << c31;
   if (wu != -2147483647L - 1) return 15;
   signed char sc = scm1;

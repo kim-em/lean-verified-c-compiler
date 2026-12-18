@@ -560,8 +560,7 @@ A signed left shift `E1 << E2` with
 manual, *Integers implementation*: "GCC does not use the latitude given
 in C99 and C11 only to treat certain aspects of signed '<<' as
 undefined", the sign of `E1` and the range of the product; a count out
-of range stays undefined, 6.5.7p3, and GCC diagnoses these shifts where
-constant expressions are required, #450): the two's-complement reading of `E1 × 2^E2` modulo `2^w`
+of range stays undefined, 6.5.7p3, GCC with `-pedantic` warns about these shifts where constant expressions are required, while `lean-cc` refuses the frontend's `const.overflow` there, #450): the two's-complement reading of `E1 × 2^E2` modulo `2^w`
 (`1 << 31` is `INT_MIN`, `-1 << 1` is -2; decision 43). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer).
 
 ### Implementation-defined behaviour

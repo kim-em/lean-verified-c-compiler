@@ -438,6 +438,7 @@ type. Undefined cases:
 * a signed quotient that is not representable (`INT_MIN / -1`), which
   makes `%` undefined too (6.5.5p6);
 * a shift by a negative amount or by at least the width (6.5.7p3).
+
 A signed left shift by `0 ≤ b < w` is GCC's (its manual, *Integers
 implementation*): `a * 2 ^ b` reduced modulo `2 ^ w` and read as a
 signed `w`-bit value, also for a negative `a` or

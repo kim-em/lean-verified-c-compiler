@@ -88,13 +88,15 @@ theorem lc_indet_operand_ub :
 (GCC's two's complement, c17-137), `1u << 31` is `2^31`; a count of 32
 is undefined (6.5.7p3), and so is a 64-bit count of `2^32 + 1`, not
 narrowed to the left operand's width, while a 64-bit count of 1 shifts
-`-1` to -2. -/
+`-1` to -2, and a signed 64-bit count of `-2^32` is undefined, not
+narrowed to 0. -/
 theorem lc_shift_count_type :
     (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = some (.int (-2147483648)) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none ∧
     (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b64) 4294967297)).eval ctx ρ₀ = none ∧
-    (Expr.shift .shl (ci (-1)) (Expr.const (s := false) (w := .b64) 1)).eval ctx ρ₀ = some (.int (-2)) := by decide
+    (Expr.shift .shl (ci (-1)) (Expr.const (s := false) (w := .b64) 1)).eval ctx ρ₀ = some (.int (-2)) ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := true) (w := .b64) (BitVec.ofInt 64 (-4294967296)))).eval ctx ρ₀ = none := by decide
 
 /-! ### Floating expressions and instructions -/
 

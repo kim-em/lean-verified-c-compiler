@@ -87,6 +87,7 @@ theorem shift_signed_gcc :
       intArith .shl true 64 (-1) 64 = none ∧ intArith .shl true 32 1 32 = none ∧
       intArith .shl false 32 1 (-1) = none ∧ intArith .shl false 32 1 33 = none ∧
       intArith .shl true 32 0 32 = none ∧ intArith .shl true 32 (-1) (-1) = none ∧
+      intArith .shl true 32 0 31 = some 0 ∧ intArith .shl true 32 0 (-1) = none ∧
       intArith .shl true 128 1 127 = some (-170141183460469231731687303715884105728) ∧
       intArith .shl true 128 (-1) 127 = some (-170141183460469231731687303715884105728) ∧
       intArith .shl true 128 1 128 = none ∧
