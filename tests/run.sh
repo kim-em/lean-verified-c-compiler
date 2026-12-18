@@ -28,7 +28,7 @@ area_list=(
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
@@ -4122,12 +4122,12 @@ B = b"    # >>> The pinned container: this block is the same, byte for byte, in 
 E = b"    # <<< The pinned container (end)."
 def region(path, job):
     lines = open(path, "rb").read().split(b"\n")
-    j = [k for k, l in enumerate(lines) if re.fullmatch(rb"jobs[ \t]*:[ \t]*(#.*)?\r?", l)]
+    j = [k for k, l in enumerate(lines) if re.fullmatch(rb"(jobs|\"jobs\"|'jobs')[ \t]*:[ \t]*(#.*)?\r?", l)]
     if len(j) != 1:
         return "no single jobs: key"
     # jobs: runs to the next top-level key.
     jend = next((k for k in range(j[0] + 1, len(lines)) if re.match(rb"[^\s#]", lines[k])), len(lines))
-    h = [k for k in range(j[0] + 1, jend) if re.fullmatch(rb"  %s[ \t]*:[ \t]*(#.*)?\r?" % re.escape(job.encode()), lines[k])]
+    h = [k for k in range(j[0] + 1, jend) if re.fullmatch(rb"  (%s|\"%s\"|'%s')[ \t]*:[ \t]*(#.*)?\r?" % ((re.escape(job.encode()),) * 3), lines[k])]
     if len(h) != 1:
         return "no single job %s under jobs:" % job
     end = next((k for k in range(h[0] + 1, len(lines)) if re.match(rb"(  )?[^\s#]", lines[k])), len(lines))
@@ -4169,7 +4169,8 @@ for m in "differ at line 2||/$open/{n;s/\$/ x/;}" \
          "|s/^  long:\$/  long:  # a key comment/; s/^  build-and-test:\$/  build-and-test:  # a key comment/|" \
          "|/^jobs:/i\\env:\\n  long:\\n    before|" \
          "|\$a\\env:\\n  long:\\n    after|" \
-         "|s/^jobs:\$/jobs :/; s/^  long:\$/  long :/; s/^  build-and-test:\$/  build-and-test :/|"; do
+         "|s/^jobs:\$/jobs :/; s/^  long:\$/  long :/; s/^  build-and-test:\$/  build-and-test :/|" \
+         "|s/^jobs:\$/\"jobs\":/; s/^  long:\$/  'long':/; s/^  build-and-test:\$/  'build-and-test':/|"; do
   want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
   wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
   if [ -n "$want" ]; then

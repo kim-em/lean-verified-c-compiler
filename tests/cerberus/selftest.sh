@@ -292,7 +292,10 @@ else expect "stalling host cc after an Error record: killed at the bound, runner
 # unlimited soft limit is lowered to it, and a limit that cannot be read
 # or lowered fails the case), and the record is 10^6 levels deep, so that
 # json fails on every Python.
-fake deepjson 'python3 -c "print(\"[\" * 1000000 + \"]\" * 1000000)"'
+# The fake writes ASCII bytes under python3 -I, so that no PYTHON*
+# variable (an output encoding with a BOM, say) makes the line fail to
+# parse for another reason.
+fake deepjson 'python3 -I -c "import sys; sys.stdout.buffer.write(b\"[\" * 1000000 + b\"]\" * 1000000 + b\"\\n\")"'
 (s=$(ulimit -S -s) && { [ "$s" = unlimited ] || [[ "$s" =~ ^[0-9]+$ ]]; } || exit 98
  if [ "$s" = unlimited ] || [ "$s" -gt 8192 ]; then ulimit -S -s 8192 || exit 99; fi
  helper "$t/deepjson" 5 "$st/EXPECTED" /nonexistent off "$probe"); rc=$?
