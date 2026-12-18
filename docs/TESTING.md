@@ -1026,9 +1026,9 @@ last run that observed each check: a gate check by its name only (new if
 it fails now and there is no earlier result for it, or the last one
 passed; a run that stopped before the check leaves the earlier result in
 place), the tests one by one, by the names on tests/run.sh's FAIL lines,
-against the last run in which tests/run.sh finished with a summary that
-agrees with its exit status, passed some test and had a FAIL line for
-each failure it counted. When there are new ones it files
+against the last run in which tests/run.sh ran every area and finished
+with a summary that agrees with its exit status, passed some test, had a
+FAIL line for each failure it counted and no more than 5000 FAIL lines. When there are new ones it files
 one issue, "Daily main run DATE TIME AEDT: N new failures" (AEST in
 winter), with the failing names, the last lines of a failing check's log
 or a failing test's FAIL line, as far as the body holds them, and main's

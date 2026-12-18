@@ -173,6 +173,12 @@ try:
           rep and "tests: fx: driver link: <wt>/tests/out/tmp.XXXXXX/err" in rep["failures"], rep and list(rep["failures"]))
     first_body = cs[0]["body"] if cs else ""
 
+    # --- Sydney time: AEDT in summer, AEST in winter.
+    utc = dm.datetime.timezone.utc
+    for when, want in [((2026, 12, 18, 16, 0), "2026-12-19 03:00 AEDT"), ((2026, 6, 18, 17, 0), "2026-06-19 03:00 AEST")]:
+        got = dm.sydney(dm.datetime.datetime(*when, tzinfo=utc))
+        check(f"Sydney time: {want}", got == want, got)
+
     # --- Normalisation itself.
     n = dm.Normaliser({"wt": wt, "state": state}, os.path.join(state, "runs", "R"))
     cases = [(f"{state}/runs/R/tmp/lean-cc.q8ZzP1/a.o", "<run>/tmp/XXXXXX/a.o"),

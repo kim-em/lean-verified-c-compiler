@@ -80,6 +80,11 @@ def cut_short(status):
     return status is None or not status.isdigit() or int(status) >= 124
 
 
+def sydney(t):
+    """The aware instant T as Sydney time, as issue titles give it."""
+    return t.astimezone(zone()).strftime("%Y-%m-%d %H:%M %Z")
+
+
 def zone():
     from zoneinfo import ZoneInfo  # no tz database: fails, and the caller falls back to date(1)
     return ZoneInfo("Australia/Sydney")
@@ -265,8 +270,8 @@ def collect(run):
 
 
 def read_plan_rows(run):
-    """RUN's plan (each name once), its checks.tsv rows {name: (status,
-    command)} and the problems found ([(key, line)]). A row has three
+    """(plan, problems, rows): RUN's plan (each name once), the problems
+    found ([(key, line)]) and its checks.tsv rows {name: (status, command)}. A row has three
     fields: a name, a status (an exit status, made canonical, or skip) and
     a non-empty command. A malformed row is dropped; a name with two rows
     has neither (its result is unknown)."""
@@ -601,7 +606,7 @@ def main(argv):
     if args.cmd == "ran-suite":
         return 0 if ran_suite(args.run) else 1
     if args.cmd == "date":
-        print(datetime.datetime.now(zone()).strftime("%Y-%m-%d %H:%M %Z"))
+        print(sydney(datetime.datetime.now(datetime.timezone.utc)))
         return 0
     return report(args)
 

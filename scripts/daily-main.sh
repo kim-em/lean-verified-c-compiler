@@ -33,7 +33,7 @@
 # /var/tmp, whose idle entries are cleaned). When main's version of this
 # script and scripts/daily_main.py differ, it runs them instead, and
 # installs them once they report a run of their own in which the suite
-# got as far as the tests; if they do not (or take over 20 hours), it
+# got as far as the tests; if they do not (or take over 22 hours), it
 # reports that, and runs the suite itself unless theirs got that far. One run at a time (flock); a run that
 # finds another still going exits, and the next run reports that. Exit
 # status: 0 no failures, 1 failures, 2 a usage error or no report.
@@ -296,7 +296,7 @@ elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/d
            && chmod +x "$cand/daily-main.sh" "$cand/daily_main.py"; fi; } && rm -f "$proof" "$crunf"; then
       echo "daily-main: running main's version of this script"
       DAILY_MAIN_FROM_MAIN=1 DAILY_MAIN_REV=$rev DAILY_MAIN_PROOF=$proof DAILY_MAIN_RUNFILE=$crunf \
-        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" timeout --foreground -k 10m 20h bash "$cand/daily-main.sh" "$@"; crc=$?
+        DAILY_MAIN_ERRS="$(printf '%s\n' "${errs[@]}")" timeout --foreground -k 10m 22h bash "$cand/daily-main.sh" "$@"; crc=$?
       pr=$(cat "$proof" 2> /dev/null); crun=$(cat "$crunf" 2> /dev/null); rm -f "$proof" "$crunf"
     fi
     # Installed only on proof of a report of a suite that ran: the
@@ -307,11 +307,11 @@ elif [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/d
       if ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh"; then
         active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
         for d in "$bin"/v-*; do [ "$d" = "$cand" ] || keep "$d" || rm -rf "$d"; done
-      else echo "daily-main: could not install main's version" >&2; fi
+      else echo "daily-main: could not install main's version" >&2; exit 2; fi
       exit "$crc"
     fi
     if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
-    elif [ "$crc" = 124 ]; then err "main's version of scripts/daily-main.sh did not finish within 20 hours; the installed version ran instead"
+    elif [ "$crc" = 124 ]; then err "main's version of scripts/daily-main.sh did not finish within 22 hours; the installed version ran instead"
     else err "main's version of scripts/daily-main.sh exited $crc without a report of a run that reached the tests; the installed version ran instead"; fi
     # Whatever it left running is stopped before this version goes on;
     # then its staging goes.
@@ -424,14 +424,18 @@ if [ -n "$have" ]; then
   # symbolic link to each toolchain checked above in the shared home, so
   # that what elan writes (known-projects, tmp) stays in it. The frontend's
   # header cache (XDG_CACHE_HOME) is this state's too.
+  # (Not made in full: no suite.)
   priv=$state/elan
-  [ ! -e "$priv" ] || rmtree "$priv"  # (find and rm do not follow its links)
-  mkdir -p "$priv/toolchains" "$state/xdg-cache" || err "cannot make $priv"
-  [ ! -f "$elan_home/settings.toml" ] || cp "$elan_home/settings.toml" "$priv/" || err "cannot copy elan's settings"
-  for tc in "${tcs[@]}"; do
-    t=$(printf '%s' "$tc" | sed 's|/|--|; s|:|---|')
-    [ -e "$priv/toolchains/$t" ] || ln -s "$elan_home/toolchains/$t" "$priv/toolchains/$t" || err "cannot link $tc into $priv"
-  done
+  if { [ ! -e "$priv" ] || rmtree "$priv"; } && mkdir -p "$priv/toolchains" "$state/xdg-cache" \
+     && { [ ! -f "$elan_home/settings.toml" ] || cp "$elan_home/settings.toml" "$priv/"; }; then
+    for tc in "${tcs[@]}"; do
+      t=$(printf '%s' "$tc" | sed 's|/|--|; s|:|---|')
+      [ -e "$priv/toolchains/$t" ] || ln -s "$elan_home/toolchains/$t" "$priv/toolchains/$t" \
+        || { err "cannot link $tc into $priv: the suite is not run"; have=; }
+    done
+  else err "cannot make the run's elan home $priv: the suite is not run"; have=; fi
+fi
+if [ -n "$have" ]; then
   envs+=(ELAN_HOME="$priv" XDG_CACHE_HOME="$state/xdg-cache")
   # In the background, so that a signal to this script is handled at
   # once (by `wait`), not when the suite ends.
