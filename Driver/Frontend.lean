@@ -633,6 +633,26 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- The system header named `threads.h` that tokens of a C99 unit come
+from, if any (`systemFiles`: the presumed names of the files of its
+tokens with `sysFile = true`), which lean-cc refuses (decision 70(b);
+docs/DRIVER.md, *Dialect*): `<threads.h>` is C11's thread support
+library (C11 7.26), which C99 does not have, so a C99 unit has no
+contract of its functions to be held to (docs/C-SEMANTICS.md,
+*Edition-indexed library clauses*). Asked of the tokens, not of the
+`#include` lines: a header the preprocessor reads but that gives the
+unit no token (all of it skipped by conditional inclusion) brings none
+of its facilities, and a user's own `threads.h`, found outside the
+system directories (`-I`), is no system header and is not refused. -/
+def threadsHeaderIn (d : LeanCFrontend.Dialect) (systemFiles : Std.HashSet String) : Option String :=
+  if d.std != .c99 then none else
+  (systemFiles.toList.mergeSort (· ≤ ·)).find? fun f => (f.splitOn "/").getLast? == some "threads.h"
+
+/-- The refusal of a C99 unit with tokens of the system header `h`
+(`threadsHeaderIn`). -/
+def threadsRefusal (path h : String) : String :=
+  s!"lean-cc: {path}: <threads.h> ({h}) is not supported in a C99 unit: it is the thread support library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or a later dialect"
+
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
 `sysFile = true` (whose presumed file is a system header by its include
@@ -714,6 +734,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     | some text =>
       let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
       { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
+  -- `<threads.h>` in a C99 unit, before elaboration (decision 70(b)).
+  if let some h := threadsHeaderIn fo'.dialect r.systemFiles then
+    return .error (threadsRefusal path h)
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else

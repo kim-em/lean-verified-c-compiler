@@ -2788,6 +2788,30 @@ if [ $ed_ok = 1 ] && "$cc" -M -Wp,-MT,-std=c23 "$out/ed.c" > "$out/ed.d" 2>"$out
    && "$cc" -std=c99 -c "$out/ed.c" -o "$out/ed.o" 2>>"$out/ed.err"; then
   pass "edition: C23 refused with C input for -c, -E, -M, -MM, -fsyntax-only and forwarded dialects; -MT's operand -std=c23 is a target; -std=c99 compiles"
 elif [ $ed_ok = 1 ]; then fail "edition: the forwarded operand or the C99 compile: $(head -3 "$out/ed.err")"; fi
+# <threads.h> in a C99 unit (decision 70(b); docs/DRIVER.md, *Dialect*):
+# refused by -c and -fsyntax-only under each C99 spelling, on a host
+# whose C library has the header (otherwise the refusal would be
+# untested, and the test is skipped); accepted under -std=c11 and with
+# no -std=; a user's own threads.h found through -I is no system header
+# and is accepted; the C99 unit's -E, which makes no unit, is the host's.
+printf '#include <threads.h>\nint main(void) { return 0; }\n' > "$out/thr.c"
+mkdir -p "$out/thr-inc"; printf 'int thr_helper(void);\n' > "$out/thr-inc/threads.h"
+if printf '#include <threads.h>\n' | gcc -std=c99 -fsyntax-only -x c - 2>/dev/null; then
+  thr_ok=1
+  for a in "-std=c99 -c" "-std=gnu99 -c" "-std=iso9899:1999 -fsyntax-only"; do
+    # shellcheck disable=SC2086
+    if "$cc" $a "$out/thr.c" -o "$out/thr.o" 2>"$out/thr.err" \
+       || ! grep -q "^lean-cc: $out/thr.c: <threads.h> (.*threads.h) is not supported in a C99 unit" "$out/thr.err"; then
+      thr_ok=0; fail "edition: <threads.h> under '$a' must be refused: $(head -2 "$out/thr.err")"
+    fi
+  done
+  if [ $thr_ok = 1 ] && "$cc" -std=c11 -c "$out/thr.c" -o "$out/thr11.o" 2>"$out/thr.err" \
+     && "$cc" -c "$out/thr.c" -o "$out/thr17.o" 2>>"$out/thr.err" \
+     && "$cc" -std=c99 -I"$out/thr-inc" -c "$out/thr.c" -o "$out/thr-own.o" 2>>"$out/thr.err" \
+     && "$cc" -std=c99 -E "$out/thr.c" -o "$out/thr.i" 2>>"$out/thr.err"; then
+    pass "edition: <threads.h> refused in C99 units (c99, gnu99, iso9899:1999); accepted under c11 and the default, from -I, and by -E"
+  elif [ $thr_ok = 1 ]; then fail "edition: <threads.h> outside a C99 unit: $(head -3 "$out/thr.err")"; fi
+else echo "SKIP: edition: <threads.h> in C99 units: the host's C library has no <threads.h>"; fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
 printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"

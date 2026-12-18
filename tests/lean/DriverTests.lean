@@ -3294,6 +3294,15 @@ private def buildHostArgs (args : List String) : Option (Array (Array String)) :
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
+-- `<threads.h>` in a C99 unit (`threadsHeaderIn`): a system header of
+-- that name among the files of the unit's tokens, in a C99 dialect only.
+#guard threadsHeaderIn ⟨.c99, false⟩ (Std.HashSet.ofList ["/usr/include/stdio.h", "/usr/include/threads.h"]) ==
+  some "/usr/include/threads.h"
+#guard threadsHeaderIn ⟨.c99, true⟩ (Std.HashSet.ofList ["/usr/include/threads.h"]) == some "/usr/include/threads.h"
+#guard [⟨.c11, false⟩, ⟨.c17, true⟩, ⟨.c23, false⟩].all fun d =>
+  threadsHeaderIn d (Std.HashSet.ofList ["/usr/include/threads.h"]) == none
+#guard threadsHeaderIn ⟨.c99, false⟩ (Std.HashSet.ofList ["/usr/include/pthread.h", "/opt/mythreads.h", "/opt/threads.h.in"]) == none
+#guard threadsHeaderIn ⟨.c99, false⟩ {} == none
 -- The profile a compile helper uses is the dialect's, whatever the
 -- options' codegen profile (`Options.cProfile`).
 #guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99

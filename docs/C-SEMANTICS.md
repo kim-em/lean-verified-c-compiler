@@ -7619,7 +7619,12 @@ definition is not edition-indexed: `type`, `knr` and the binding they
 make (`Mem.extDefs`, `ExtDefOK`) are the environment's one definition of
 the symbol, shared by every unit whatever its edition. The call of
 `exit` that returning from `main` is is judged at `main`'s unit's
-edition (`CStep.mainRet`). Tests: `SemTestsEdition`.
+edition (`CStep.mainRet`). Tests: `SemTestsEdition`. A C99 unit with
+tokens of the system header `<threads.h>`, C11's thread support library
+(C11 7.26), which C99 lacks, is refused by the driver (docs/DRIVER.md,
+*`<threads.h>` in a C99 unit*): no C99 unit uses that header's
+declarations (a function of the same name declared by the unit itself is
+an ordinary external function, whose contract is the environment's).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to

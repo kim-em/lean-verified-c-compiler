@@ -871,6 +871,20 @@ preprocessor; a compile of C refuses forwarding). With assembly to
 preprocess (`.S`, `-x assembler-with-cpp`) the dialect is the host
 preprocessor's, and every accepted one is passed on.
 
+**`<threads.h>` in a C99 unit** (decision 70(b)). A C99 unit (`c99`,
+`gnu99`, `iso9899:1999`) that has tokens of a system header named
+`threads.h` is refused, by compilation, `-fsyntax-only` and every other
+path that elaborates C (`threadsHeaderIn`, in `frontendSliceFull`):
+`<threads.h>` is C11's thread support library (C11 7.26), which C99 does
+not have, so a C99 unit has no contract of its functions to be held to
+(docs/C-SEMANTICS.md, *Edition-indexed library clauses*). The question
+is asked of the unit's tokens, not its `#include` lines: a header that
+conditional inclusion skips entirely gives the unit none of its
+facilities, and a user's own `threads.h` found through `-I` is no system
+header (`-isystem` is refused with C input). `-E`, `-M` and
+`-MM` make no unit and are the host's, so they do not refuse it. A C11
+or C17 unit may include it.
+
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
 `--help`, `-print-file-name=`, `-print-prog-name=`, `-print-search-dirs`,
