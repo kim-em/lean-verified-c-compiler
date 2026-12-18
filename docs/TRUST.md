@@ -1115,7 +1115,9 @@ its boundary assumes of the other code in the process:
   A pointer from the environment is not checked for alignment
   (`C.OfAbi.ptr`); converting it to a pointer that only adds qualifiers
   is defined (C17 6.3.2.3p2, `C.addsQuals`); any other pointer conversion
-  by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` (6.3.2.3p7).
+  by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` in the
+  unit's program (6.3.2.3p7; a structure's or union's alignment from its
+  composite table).
   In a program the driver's frontend profile accepts, an implicit
   `pointerToPointer` conversion that removes a qualifier between pointees
   of the same type and GNU alignment (`C.qualsOnly`), which
