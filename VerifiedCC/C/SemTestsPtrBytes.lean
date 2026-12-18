@@ -77,8 +77,9 @@ need the byte lemmas of the address encoding, out of this file's scope).
   both in it, in either order, and both record it (`sameObj_shared_amb`
   for identity representatives; VerifiedCC/C/SemTestsPtrBytesRed.lean
   `shared_rel`, `shared_sameObj_every` for linked aliases; a pair sharing
-  it in the same position, or in one class, has no rule). With either raw operand of the same two
-  candidates already committed, no rule applies
+  it in the same position, or in one class, has no rule). With either of two raw operands with
+  distinct identifiers and the same two candidates already committed, no
+  rule applies
   (`sameObj_amb_committed_none`), and one past the other candidate (an
   operand normalised by its choice) is in no common block with an
   ambiguity sharing the other (`sameObj_shared_committed_other_none`);

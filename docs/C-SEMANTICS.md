@@ -11232,11 +11232,13 @@ environment, has no such refusal.
   modified pointers by `slice.vla`). Ambiguities with no common
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
-  block pointer that the existing rules compare, provided that, after
-  `Mem.norm` at the comparison, it still points into, or one past, a
-  live candidate
-  of the other operand (a recorded choice of a block that has since
-  died is compared by no rule, consistent with 6.2.4p2). With `int **slot =
+  block pointer that the existing rules compare, the condition taken over
+  both operands after `Mem.norm` at the comparison: an operand still
+  undecided there can select a live candidate that is the other's block,
+  and two block operands must designate the same live block (so `(A, B)`
+  committed to `B` and `(B, C)` committed to `C` normalise into `B` and
+  `C` and have no rule; a recorded choice of a block that has since died
+  is compared by no rule, consistent with 6.2.4p2). With `int **slot =
   (int **)(void *)&u;` for a union `u` holding a pointer, `*slot` is no
   member access, so it gets past `slice.ptr-bytes`. Where the pointer
   member holds integer bytes (from an initialiser such as `union U u =

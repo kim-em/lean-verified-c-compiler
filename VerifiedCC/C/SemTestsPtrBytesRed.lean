@@ -10,8 +10,11 @@ import VerifiedCC.C.SemTestsMultidim
 
 The expression steps that consume `Mem.SameObj` (`Red.ptrRel`,
 `Red.ptrDiff`), and the uses after a link, on the fixtures of
-`VerifiedCC.C.SemTestsPtrBytes`, with `int *` operands. Every theorem is
-about the step itself, with every result where it says *every*.
+`VerifiedCC.C.SemTestsPtrBytes`, with `int *` operands. The module holds
+reduction witnesses, results quantified over every reduction where it
+says *every*, and separate assertions about the memory operations
+(`Mem.link`, `Mem.commit`, `Mem.free`) that the steps thread
+(`link_merges_class`, `free_keeps_class`, for instance).
 
 * At the boundary of `y` (block 2) and `x` (block 0), two distinct
   ambiguities with the same candidates (`qm true 2 c`, identifiers 0 and
@@ -96,7 +99,8 @@ def decR (p : Ptr) (n : Int) : RExpr :=
 
 /-- The boundary memory with the identifier counter at 2: after two loads
 of `p` at the boundary when each issues an ambiguity (`boundary_two_loads`
-gives the byte premises; with the intact fragments of a stored ambiguity,
+gives the two loads under the byte premises its caller supplies, and
+`boundary_two_loads_ints`, `boundary_two_loads_stored` instantiate them; with the intact fragments of a stored ambiguity,
 `ambFrags`, a load keeps that ambiguity and the counter instead,
 `whole_amb_control`, and with `pFrags`, the fragments of `&x`, it gives
 `&x`). -/
