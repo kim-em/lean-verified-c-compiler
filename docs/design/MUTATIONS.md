@@ -5946,14 +5946,17 @@ was run once and killed by its named test.
 
 `C/SemTestsPtrBytes.lean` pins what the memory model does with `int x =
 0; int *p = &x; unsigned char *v = (unsigned char *)&p`, where `x` is
-not yet exposed: every step of `v[7] = v[7]` then `*p` (the read exposes
-`x`, the store, the reload as `&x`, the read of 0) for every execution
-where `x` is the only candidate; the reload after `v[7] = 0` with no read
-has empty provenance in every execution, or is the one-past pointer of an
-exposed object just below `x`; and at the boundary of two adjacent
-exposed objects every load of `p` is the ambiguity with the next
-identifier, so two loads are distinct ambiguities that `Mem.SameObj`
-does not relate.
+not yet exposed. With `x` a scalar revealed at the fixed address
+`0x1000` and the only candidate, every step of `v[7] = v[7]` then `*p`
+(the read exposes `x`, the store, the reload as `&x`, the read of 0) is
+checked for every execution; with `x`'s address not yet revealed, every
+read exposes it. After `v[7] = 0` with no read, every reload has empty
+provenance, or is the one-past pointer of an exposed object just below
+`x`. At the boundary of two adjacent exposed objects, every load of `p`
+holding reconstructed bytes is the ambiguity with the next identifier,
+so two loads are distinct ambiguities that `Mem.SameObj` does not
+relate; intact fragments of an ambiguous pointer reload as that one
+ambiguity.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

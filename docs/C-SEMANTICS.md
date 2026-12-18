@@ -11013,7 +11013,8 @@ profile refusal):
   (`Mem.Decode.ptrInts`, `Mem.IntToPtr.two`) with a fresh identifier
   (`ptrInts_amb_fresh`, `boundary_load_every` in
   VerifiedCC/C/SemTestsPtrBytes.lean), which `Mem.norm` keeps while
-  neither is resolved and both candidates are alive. `Red.ptrRel`
+  neither identifier has a recorded choice and both candidates are
+  alive. `Red.ptrRel`
   compares the normalised operands, and `*slot < *slot` has no step
   (`boundary_two_loads_ints`, `sameObj_distinct_amb_none`). Under TS
   6010's user disambiguation both operands take one of the common
@@ -11034,7 +11035,12 @@ profile refusal):
   6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping
   implementation-defined): not yet kept out* (#440; the fix is a
   `Mem.SameObj` rule for two unresolved ambiguities that share a
-  candidate).
+  candidate: a unique common candidate commits both identifiers to it,
+  so that a later use cannot pick another, while two indistinguishable
+  common interpretations leave both open, as `ambSame` does). The
+  control: two loads of a pointer whose fragments are intact keep its
+  identifier (`Mem.Decode.ptrWhole`), and `ambSame` relates them
+  (`whole_amb_control`).
 
   Two forms this entry listed before are not less defined than C17:
   - with `union { int i; unsigned u; } g = {0};` and `int *p = (int
@@ -11056,28 +11062,39 @@ profile refusal):
     6010: a non-pointer read of a pointer's representation), so the
     reload of the bytes, no longer one pointer's fragments in order, is
     the integer-to-pointer conversion of their value
-    (`Mem.Decode.ptrInts`). Where `x` is the only candidate of the
-    address, that is the original offset in `x` (`Mem.IntToPtr.one`:
-    `p = &a[1]` reloads as `&a[1]` in the array's block); every step
-    of `v[7] = v[7]` then `*p` is checked for every execution
-    (`char_read_every`, `char_store_every`, `charcopy_reload_every`,
-    `charcopy_deref_every`; with `x` not yet placed, the read reveals
-    and exposes it, `char_read_unrevealed_every`). At the boundary with
+    (`Mem.Decode.ptrInts`). The read is a character access, which 6.5p7
+    allows to any object, of byte 7, the high byte of the pinned 8-byte
+    little-endian representation (6.2.6.1p4), and the store follows the
+    operand's value computation (6.5.16p3). Where `x` is the only
+    candidate of the address, the reload is the original offset in `x`
+    (`Mem.IntToPtr.one`; for `p = &a[1]`, `&a[1]` in the array's block,
+    `interior_chain`). For a scalar `x` revealed at a fixed address,
+    every step of `v[7] = v[7]` then `*p` is checked for every
+    execution (`char_read_every`, `char_store_every`,
+    `charcopy_reload_every`, `charcopy_deref_every`); with `x`'s
+    address not yet revealed, every read exposes it
+    (`char_read_unrevealed_every`), and one execution, at one
+    placement, is the full chain (`char_read_unrevealed`). The tests
+    fix the placement; every placement would need the byte lemmas of
+    the address encoding. At the boundary with
     an adjacent exposed object the reload is an ambiguity, and `*p`
     accesses its upper candidate, `x`, and records that choice
     (`boundary_deref`). A store into `p` of a byte that was not read
     from the fragment, `v[7] = 0` (the same value), or a
-    `__builtin_memcpy` of integer bytes into `p` through `v` or
+    `__builtin_memcpy(v + 7, &zero, 1)` copying an integer byte from a
+    separate source object into `p` (7.24.2.1p2) through `v` or
     through a local `id((char *)&p)` returning its argument, exposes
     nothing (`Red.memcpy` itself exposes nothing; an `id` of the
-    environment would share `p`, and the call's sharing closure exposes
-    `x`, `Mem.ExposeClosure`), so the reload of `p` has empty
+    environment would share `p`, the call's sharing closure would
+    expose `x`, `Mem.ExposeClosure`, and the bytes and live candidates
+    after the call decide the reload), so the reload of `p` has empty
     provenance exactly when the address its bytes spell has no live,
     exposed candidate (`charwrite_reload`, `charwrite_no_access`,
     `charwrite_unrevealed_no_access`, `addr_no_access`). With an
-    exposed object `y` just below an unexposed `x`, the reload is `y`'s
-    one-past pointer, and `*p` is undefined all the same
-    (`lower_only_reload_every`, `lower_only_no_access`). DR 260's
+    exposed object `y` just below an unexposed `x`, and bytes that
+    still spell `x`'s address, the reload is `y`'s one-past pointer,
+    and `*p` is undefined all the same (`lower_only_chain`,
+    `lower_only_reload_every`, `lower_only_no_access`). DR 260's
     committee response lets an implementation track the origin of a
     pointer, so that two bitwise identical pointers need not be the
     same value, and TS 6010 (PNVI-ae-udi), the baseline restriction 3

@@ -12,52 +12,63 @@ character views of pointer storage that docs/C-SEMANTICS.md discusses
 under *Byte, member and union views through converted pointers*. The
 fixture is `int x = 0; int *p = &x; unsigned char *v = (unsigned char
 *)&p;`, all automatic, writable and not volatile, `x` (block 0) not yet
-exposed and `p` (block 1) holding the 8 fragments of `&x`. Most tests
-take `x`'s address as revealed at `0x1000`, an assumption of the fixture
-(`pm`); the `*_unrevealed` ones start before any placement (`xU`).
-"Every" theorems quantify over all the executions of their step.
+exposed and `p` (block 1) holding the 8 fragments of `&x`. In `xBlk`,
+`x`'s address is revealed at `0x1000`, an assumption of the fixture; in
+`xU`, `x`'s address is not yet revealed. "Every" theorems quantify over
+all the executions of their step from their fixture; the full chains are
+for the fixed placement at `0x1000` (a test of every placement would
+need the byte lemmas of the address encoding, out of this file's scope).
 
-* `v[7] = v[7]` keeps `*p` defined. The character read of the
-  fragment exposes `x` and reads 0, the high byte of its address
-  (`char_read_exposes`, `char_read_every`; with `x` unrevealed, the read
-  reveals and exposes it, `char_read_unrevealed`,
-  `char_read_unrevealed_every`; `Mem.ExposeFrags`, TS 6010: a
-  non-pointer read of a pointer's representation); the store writes the
-  integer byte 0 in its place (`char_store`, `char_store_every`); the
-  pointer-typed reload of the 8 bytes, no longer one pointer's fragments
-  in order, is the integer-to-pointer conversion of their value
-  (`Mem.Decode.ptrInts`), which finds `x`, the only candidate
-  (`charcopy_keeps_access`, `charcopy_reload_every`,
-  `Mem.IntToPtr.one`); and `*p` reads 0 (`charcopy_deref`,
-  `charcopy_deref_every`).
+* `v[7] = v[7]` keeps `*p` defined. The character read of the fragment
+  exposes `x` and reads 0, the high byte of its address
+  (`char_read_exposes`, `char_read_every`; with `x`'s address not yet
+  revealed, the read reveals and exposes it, `char_read_unrevealed`,
+  and every such read exposes it, `char_read_unrevealed_every`;
+  `Mem.ExposeFrags`, TS 6010: a non-pointer read of a pointer's
+  representation); the store writes the integer byte 0 in its place
+  (`char_store`, `char_store_every`); the pointer-typed reload of the 8
+  bytes, no longer one pointer's fragments in order, is the
+  integer-to-pointer conversion of their value (`Mem.Decode.ptrInts`),
+  which finds `x`, the only candidate (`charcopy_keeps_access`,
+  `charcopy_reload_every`, `Mem.IntToPtr.one`); and `*p` reads 0
+  (`charcopy_deref`, `charcopy_deref_every`). At an interior offset,
+  `p = &a[1]` reloads as `&a[1]` and `*p` reads `a[1]`
+  (`interior_chain`).
 * `v[7] = 0` with no read, the same byte value (`char_store`), reloads
   `p` as the address `0x1000` with empty provenance (`charwrite_reload`,
-  `charwrite_no_access`; unrevealed, the reload reveals `x` and exposes
-  nothing, `charwrite_reload_unrevealed`,
-  `charwrite_unrevealed_no_access`), and `*p` accesses nothing
-  (`addr_no_access`): nothing exposed `x`, so the address has no
-  candidate. With an exposed `y` ending at `x`'s address, the reload is
-  instead `y`'s one-past pointer, and `*p` is out of its bounds
-  (`lower_only_reload`, `lower_only_reload_every`,
-  `lower_only_no_access`). This is the DR 260 reading, which TS 6010
-  adopts: bitwise identical pointers need not be the same value, so the
-  program is not less defined than C17 (docs/C-SEMANTICS.md, *Byte,
-  member and union views through converted pointers*).
+  `charwrite_no_access`; with the address not yet revealed, the store
+  and then the reload, which reveals `x` and exposes nothing,
+  `charwrite_unrevealed_chain`, `charwrite_unrevealed_no_access`), and
+  `*p` accesses nothing (`addr_no_access`): nothing exposed `x`, so the
+  address has no candidate. With an exposed `y` ending at `x`'s address,
+  the store and then the reload give `y`'s one-past pointer, and `*p` is
+  out of its bounds (`lower_only_chain`, `lower_only_reload_every`,
+  `lower_only_no_access`). DR 260 lets an implementation treat bitwise
+  identical pointers of different origins as distinct; TS 6010, which
+  the project takes as its baseline, gives the reload the provenance of
+  an integer-to-pointer conversion of its address, whose candidates are
+  the exposed objects. So the program is not less defined than C17
+  (docs/C-SEMANTICS.md, *Byte, member and union views through converted
+  pointers*).
 * At the boundary of two adjacent exposed objects (`y`, block 2, just
-  below `x`), every decode of the address's integer bytes as a pointer
-  is the ambiguity between them with the next identifier
-  (`ptrInts_amb_fresh`, `boundary_load`, `boundary_load_every`). Two
-  loads of `p`, holding the integer bytes of `0x1000`, or the bytes
-  `v[7] = v[7]` leaves after reading the fragment of an `x` exposed by
-  that read (`boundary_stored_chain`), give two distinct ambiguities,
-  which `Mem.norm` keeps while both objects are alive, and `Mem.SameObj`
+  below `x`), every decode of the address's integer bytes (`pInts`, or
+  the bytes `pStored` that `v[7] = v[7]` leaves) as a pointer is the
+  ambiguity between them with the next identifier (`ptrInts_amb_fresh`,
+  `boundary_load`, `boundary_load_every`). Two loads of `p` give two
+  distinct ambiguities, which `Mem.norm` keeps while both objects are
+  alive and neither identifier has a recorded choice, and `Mem.SameObj`
   relates them in no way (`boundary_two_loads_ints`,
-  `boundary_two_loads_stored`, `sameObj_distinct_amb_none`), so
+  `boundary_two_loads_stored`, `boundary_stored_chain` from the read of
+  `v[7]` on, `sameObj_distinct_amb_none`): these pin the missing memory
+  premise of `Red.ptrRel` after its operands are evaluated, so
   `*slot < *slot` and `p <= p` there are undefined (#440). Nor does it
-  relate, in either order, two ambiguities that share only one
-  candidate (`sameObj_shared_amb_none`). A dereference of one of them
-  reads `x`, its upper candidate, and records that choice
-  (`boundary_deref`).
+  relate, in either order, two ambiguities that share only one candidate
+  (`sameObj_shared_amb_none`). The control: `p` holding an ambiguous
+  pointer's fragments intact reloads as that same ambiguity
+  (`Mem.Decode.ptrWhole`), twice, and `SameObj.ambSame` relates the two
+  without a choice (`whole_amb_control`). A dereference of a fresh
+  ambiguity reads `x`, its upper candidate, and records that choice,
+  in every execution (`boundary_deref`, `boundary_deref_every`).
 -/
 
 namespace VerifiedCC.C.SemTestsPtrBytes
@@ -159,18 +170,19 @@ theorem x_aligned (m : Mem) (ex : Bool) (hb : m.blocks 0 = some (xBlk ex)) : Mem
 
 /-! ### Generic steps on `p`'s storage -/
 
-/-- Every character read of `p`'s byte 7, holding the fragment 7 of
-`&x`: the fragment's exposure, and the value its integer byte gives. -/
+/-- Every character read of `p`'s byte 7, holding the fragment 7 of a
+pointer `q`: an `ExposeFrags` of that fragment, and, where its integer
+byte is determinate (`intBytes` succeeds), the value it gives. -/
 theorem read_every {M : Mem} {c : Nat → AByte} (hB : M.blocks 1 = some (pBlk c))
-    (h7 : c 7 = .frag (.blk 0 0) 7) {b off m' v}
+    {q : Ptr} (h7 : c 7 = .frag q 7) {b off m' v}
     (h : M.Load (.int 1 false) 1 (.blk 1 7) b off m' v) :
-    b = 1 ∧ off = 7 ∧ Mem.ExposeFrags M [.frag (.blk 0 0) 7] m' ∧
-      ∀ ints, Mem.intBytes m' [.frag (.blk 0 0) 7] = some ints → v = .int (intOfBytes false ints) := by
+    b = 1 ∧ off = 7 ∧ Mem.ExposeFrags M [.frag q 7] m' ∧
+      ∀ ints, Mem.intBytes m' [.frag q 7] = some ints → v = .int (intOfBytes false ints) := by
   obtain ⟨hR, hb, hD⟩ := h
   change Mem.Resolve _ (.blk 1 7) _ _ _ _ at hR
   cases hR
   rw [hB] at hb; cases hb
-  have hg : Mem.getBytes (pBlk c) 7 (Chunk.int 1 false).size = [.frag (.blk 0 0) 7] := by
+  have hg : Mem.getBytes (pBlk c) 7 (Chunk.int 1 false).size = [.frag q 7] := by
     simp [Mem.getBytes, pBlk, Chunk.size, h7]
   rw [hg] at hD
   change Mem.Decode M _ _ m' v at hD
@@ -181,11 +193,11 @@ theorem read_every {M : Mem} {c : Nat → AByte} (hB : M.blocks 1 = some (pBlk c
 /-- Reading the fragment of `&x`, for `x` revealed, exposes it, and
 changes nothing else, in every execution. -/
 theorem expose_known {M m' : Mem} {X : Block} {a : Nat} (hX : M.blocks 0 = some X) (hl : X.alive = true)
-    (ha : X.addr = some a) (h : Mem.ExposeFrags M [.frag (.blk 0 0) 7] m') :
+    {o : Nat} (ha : X.addr = some a) (h : Mem.ExposeFrags M [.frag (.blk 0 o) 7] m') :
     m' = M.update 0 { X with exposed := true } := by
   cases h with
   | fragLive _ hp hn =>
-    change Mem.PtrToInt M (.blk 0 0) _ _ at hp
+    change Mem.PtrToInt M (.blk 0 o) _ _ at hp
     cases hn
     cases hp with
     | blk _ _ he =>
@@ -226,8 +238,9 @@ theorem store_every {M : Mem} {B : Block} (hB : M.blocks 1 = some B) {b off m'}
     rfl
 
 /-- Every pointer-typed load of `p`, holding bytes that are not one
-pointer's fragments in order, whose fragments reveal nothing more: the
-conversion of their integer value, with the counter moved on. -/
+pointer's fragments in order, whose fragments reveal nothing more, and
+whose integer value is determinate (`intBytes = some ints`): the
+conversion of that value, with the counter moved on. -/
 theorem reload_every {M : Mem} {c : Nat → AByte} {ints : List (BitVec 8)} (hB : M.blocks 1 = some (pBlk c))
     (hw : Mem.wholePtr (Mem.getBytes (pBlk c) 0 8) = none)
     (hr : ∀ M', Mem.RevealFrags M (Mem.getBytes (pBlk c) 0 8) M' → M' = M)
@@ -329,17 +342,17 @@ theorem char_read_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
   rw [← m₁_eq] at this; subst this
   exact ⟨rfl, hv [0] rfl⟩
 
-/-- The store of the byte 0 at `v[7]`, whether or not `x` is exposed:
-after the read, the store of `v[7] = v[7]` (`e = true`); with no read,
-`v[7] = 0` (`e = false`). -/
-theorem char_store (e : Bool) :
-    (pm (xBlk e) pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (pm (xBlk e) pStored) := by
+/-- The store of the byte 0 at `v[7]`, whatever `x`'s block: after the
+read, the store of `v[7] = v[7]` (`x` exposed); with no read, `v[7] = 0`
+(`x` unexposed, or not yet revealed). -/
+theorem char_store (X : Block) :
+    (pm X pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (pm X pStored) := by
   rw [← pm_upd1]
   exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
 
 /-- **Every** such store gives `pStored`. -/
-theorem char_store_every (e : Bool) (b : BlockId) (off : Nat) (m' : Mem) :
-    (pm (xBlk e) pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) b off m' → m' = pm (xBlk e) pStored := by
+theorem char_store_every (X : Block) (b : BlockId) (off : Nat) (m' : Mem) :
+    (pm X pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) b off m' → m' = pm X pStored := by
   intro h; rw [store_every (B := pBlk pFrags) rfl h, pm_upd1]
 
 /-- `x` is a candidate of the address `0x1000` once exposed. -/
@@ -432,6 +445,90 @@ theorem charcopy_deref_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
     have := exposeFrags_x hE; subst this
     have h0 : Mem.intBytes (pm (xBlk true) pStored).bumpAmb (Mem.getBytes (xBlk true) 0 4) = some [0, 0, 0, 0] := rfl
     rw [h0] at hi; cases hi
+
+/-! ### An interior offset: `p = &a[1]` -/
+
+/-- `int a[2] = {0, 1}`, block 0, revealed at `0x1000`, exposed when `ex`. -/
+def aBlk (ex : Bool) : Block :=
+  { size := 8, align := 4, contents := fun j => if j = 4 then .int 1 else .int 0, alive := true,
+    addr := some 0x1000, exposed := ex, born := 0, died := none, volatile := [] }
+
+/-- The bytes of `p = &a[1]`. -/
+def aFrags : Nat → AByte := fun i => .frag (.blk 0 4) i
+
+def aStored : Nat → AByte := fun j => if j = 7 then .int 0 else aFrags j
+
+theorem pm_upd1_a (X : Block) : (pm X aFrags).update 1 (Mem.setBytes (pBlk aFrags) 7 [.int 0]) = pm X aStored := by
+  simp only [pm, Mem.update, pBlk, Mem.setBytes]; congr; funext b
+  by_cases h0 : b = 0
+  · subst h0; simp
+  · by_cases h1 : b = 1
+    · subst h1; simp only [show ((1 : Nat) = 0) = False from by decide, ite_false, ite_true]
+      congr; funext j; by_cases hj : j = 7
+      · subst hj; rfl
+      · simp [aStored, hj]; intro h; omega
+    · simp [h0, h1]
+
+theorem a_cand : Mem.Cand (pm (aBlk true) aStored) 0x1004 0 (aBlk true) 0x1000 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+
+theorem a_only_cand (b : BlockId) (blk : Block) (a : Nat) :
+    Mem.Cand (pm (aBlk true) aStored) 0x1004 b blk a → b = 0 := by
+  rintro ⟨hb, -, -, -, ha, -⟩
+  by_cases h0 : b = 0
+  · exact h0
+  · by_cases h1 : b = 1
+    · subst h1; simp [pm] at hb; subst hb; simp [pBlk] at ha
+    · simp [pm, h0, h1] at hb
+
+theorem a_frags (p : Ptr) (i : Nat) (h : (.frag p i : AByte) ∈ Mem.getBytes (pBlk aStored) 0 8) :
+    ∃ b o blk a, (pm (aBlk true) aStored).norm p = .blk b o ∧ (pm (aBlk true) aStored).blocks b = some blk ∧
+      blk.addr = some a := by
+  simp only [Mem.getBytes, List.mem_map, List.mem_range] at h
+  obtain ⟨j, -, hj⟩ := h
+  by_cases h7 : 0 + j = 7
+  · simp [pBlk, aStored, h7] at hj
+  · simp only [pBlk, aStored, aFrags, h7, ite_false, Spike.AByte.frag.injEq] at hj
+    obtain ⟨rfl, -⟩ := hj
+    exact ⟨0, 4, aBlk true, 0x1000, rfl, rfl, rfl⟩
+
+/-- **`v[7] = v[7]` with `p = &a[1]`**: the read exposes `a` and reads 0,
+the store gives `aStored`, every reload is `&a[1]` (the original offset
+in the exposed block), and `*p` reads `a[1]`, 1. -/
+theorem interior_chain :
+    (pm (aBlk false) aFrags).Load (.int 1 false) 1 (.blk 1 7) 1 7 (pm (aBlk true) aFrags) (.int 0) ∧
+      (pm (aBlk true) aFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (pm (aBlk true) aStored) ∧
+      (∀ b off m' v, (pm (aBlk true) aStored).Load .ptr 8 (.blk 1 0) b off m' v →
+        m' = (pm (aBlk true) aStored).bumpAmb ∧ v = .ptr (.blk 0 4)) ∧
+      (pm (aBlk true) aStored).bumpAmb.Load (.int 4 true) 4 (.blk 0 4) 0 4
+        (pm (aBlk true) aStored).bumpAmb (.int 1) := by
+  refine ⟨?_, ?_, fun b off m' v h => ?_, ?_⟩
+  · rw [← pm_upd0 (aBlk false) (aBlk true) aFrags]
+    refine .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl ?_
+    show Mem.Decode _ (.int 1 false) [.frag (.blk 0 4) 7] _ (.int 0)
+    exact .int (ints := [0]) (.fragLive (show Mem.isAlive (pm (aBlk false) aFrags) 0 from ⟨_, rfl, rfl⟩)
+      (.blk (blk := aBlk false) rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl
+  · rw [← pm_upd1_a]
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+  · obtain ⟨-, -, hm, q, rfl, hc⟩ := reload_every (ints := [4, 0x10, 0, 0, 0, 0, 0, 0]) rfl (by decide)
+      (fun _ h => revealFrags_id h a_frags) rfl h
+    refine ⟨hm, ?_⟩
+    cases hc with
+    | none hn => exact absurd a_cand (hn 0 _ _)
+    | one hc' _ =>
+      have := a_only_cand _ _ _ hc'; subst this
+      obtain ⟨hb', -, -, -, ha, -⟩ := hc'
+      simp only [pm, ite_true, Option.some.injEq] at hb'; subst hb'
+      simp only [aBlk, Option.some.injEq] at ha; subst ha
+      rfl
+    | two hne hc₁ hc₂ => exact absurd ((a_only_cand _ _ _ hc₁).trans (a_only_cand _ _ _ hc₂).symm) hne
+  · refine .mk (.blk rfl rfl rfl (by decide) (fun pl hc => ?_)) rfl
+      (.int (ints := [1, 0, 0, 0])
+        (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
+          .other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) .nil) rfl)
+    have h := (hc.1 0 _ rfl).1
+    simp only [Mem.locOf, aBlk] at h ⊢
+    omega
 
 /-! ### `x` not yet placed -/
 
@@ -534,6 +631,16 @@ theorem charwrite_reload_unrevealed :
   rw [pm_upd0] at hRF
   exact .mk (.blk rfl rfl rfl (by decide) (p_aligned _ _ rfl)) rfl
     (.ptrInts (ints := [0, 0x10, 0, 0, 0, 0, 0, 0]) (by decide) hRF rfl (.none (no_cand _ _)))
+
+/-- **With `x`'s address not yet revealed, from the start**: the store
+`v[7] = 0` needs no address, and the reload after it reveals `x` and
+gives empty provenance (`charwrite_unrevealed_no_access` for every
+execution of the reload). -/
+theorem charwrite_unrevealed_chain :
+    (pm xU pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (pm xU pStored) ∧
+      (∀ b off m', (pm xU pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) b off m' → m' = pm xU pStored) ∧
+      (pm xU pStored).Load .ptr 8 (.blk 1 0) 1 0 (pm (xBlk false) pStored).bumpAmb (.ptr (.addr 0x1000)) :=
+  ⟨char_store xU, char_store_every xU, charwrite_reload_unrevealed⟩
 
 /-- `RevealPtr` exposes nothing. -/
 theorem revealPtr_exposed {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') (b : BlockId) :
@@ -644,6 +751,21 @@ theorem lower_only_reload_every (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
       · exact absurd rfl hne
       · cases h
     · cases h
+
+/-- **The lower-only boundary, from the start**: the store `v[7] = 0`
+with `x` unexposed and `y` exposed, in every execution, then the reload
+(every one is `y`'s one-past pointer, `lower_only_reload_every`). The
+bytes still spell the boundary address `0x1000`; a store that changes the
+address (`4` into the low byte, `0x1004`) would not reload past `y`. -/
+theorem lower_only_chain :
+    (qm false 0 pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) 1 7 (qm false 0 pStored) ∧
+      (∀ b off m', (qm false 0 pFrags).Store (.int 1 false) 1 (.blk 1 7) (.int 0) b off m' →
+        m' = qm false 0 pStored) ∧
+      (qm false 0 pStored).Load .ptr 8 (.blk 1 0) 1 0 (qm false 1 pStored) (.ptr (.blk 2 16)) := by
+  refine ⟨?_, fun b off m' h => ?_, lower_only_reload⟩
+  · rw [← qm_upd1]
+    exact .mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+  · rw [store_every (B := pBlk pFrags) rfl h, qm_upd1]
 
 /-- And `*p`, an access of 4 bytes one past `y`'s end, is undefined: no
 `Mem.Resolve`, so no `Mem.Load`. -/
@@ -819,5 +941,60 @@ theorem boundary_deref (n : Nat) (c : Nat → AByte) :
       (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
         .other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) .nil) rfl), ?_⟩
   simp [Mem.commit, qm]
+
+/-- **Every** load through a fresh boundary ambiguity reads `x`, the
+upper candidate, at offset 0, reads 0, and records the choice: never
+`y`'s one-past location (6.5.3.2p4, 6.5.6p8). -/
+theorem boundary_deref_every (n : Nat) (c : Nat → AByte) (b : BlockId) (off : Nat) (m' : Mem) (v : Val) :
+    (qm true (n + 1) c).Load (.int 4 true) 4 (.amb 2 0 n) b off m' v →
+      b = 0 ∧ off = 0 ∧ m' = (qm true (n + 1) c).commit (.amb 2 0 n) true ∧ v = .int 0 := by
+  rintro ⟨hR, hb, hD⟩
+  change Mem.Resolve _ (.amb 2 0 n) _ _ _ _ at hR
+  cases hR with
+  | amb hb₂ =>
+    simp only [qm, ite_true, Option.some.injEq] at hb₂; subst hb₂
+    simp only [qm, ite_true, Option.some.injEq] at hb; subst hb
+    change Mem.Decode ((qm true (n + 1) c).commit (.amb 2 0 n) true) (.int 4 true)
+      (Mem.getBytes (xBlk true) 0 4) m' v at hD
+    cases hD with
+    | int hE hi =>
+      have := exposeFrags_x hE; subst this
+      have h0 : Mem.intBytes ((qm true (n + 1) c).commit (.amb 2 0 n) true) (Mem.getBytes (xBlk true) 0 4) =
+        some [0, 0, 0, 0] := rfl
+      rw [h0] at hi; cases hi; exact ⟨rfl, rfl, rfl, rfl⟩
+    | indet _ _ hE hi =>
+      have := exposeFrags_x hE; subst this
+      have h0 : Mem.intBytes ((qm true (n + 1) c).commit (.amb 2 0 n) true) (Mem.getBytes (xBlk true) 0 4) =
+        some [0, 0, 0, 0] := rfl
+      rw [h0] at hi; cases hi
+
+/-- `p` holding the fragments of the ambiguous pointer `.amb 2 0 0`,
+intact. -/
+def ambFrags : Nat → AByte := fun i => .frag (.amb 2 0 0) i
+
+/-- **The whole-pointer control.** Every load of `p` holding an
+ambiguous pointer's fragments intact is that same ambiguity
+(`Mem.Decode.ptrWhole`), with the memory unchanged and no new
+identifier, so two loads of it are `SameObj.ambSame`, with no choice
+recorded. -/
+theorem whole_amb_control :
+    (qm true 1 ambFrags).Load .ptr 8 (.blk 1 0) 1 0 (qm true 1 ambFrags) (.ptr (.amb 2 0 0)) ∧
+      (∀ b off m' v, (qm true 1 ambFrags).Load .ptr 8 (.blk 1 0) b off m' v →
+        m' = qm true 1 ambFrags ∧ v = .ptr (.amb 2 0 0)) ∧
+      Mem.SameObj (qm true 1 ambFrags) (.amb 2 0 0) (.amb 2 0 0) (qm true 1 ambFrags) 0 0 0 := by
+  have hw : Mem.wholePtr (Mem.getBytes (pBlk ambFrags) 0 8) = some (.amb 2 0 0) := by decide
+  refine ⟨.mk (.blk rfl rfl rfl (by decide) (p_aligned _ _ rfl)) rfl (.ptrWhole hw), fun b off m' v h => ?_,
+    .ambSame ⟨_, rfl, rfl, rfl⟩⟩
+  obtain ⟨hR, hb, hD⟩ := h
+  change Mem.Resolve _ (.blk 1 0) _ _ _ _ at hR
+  cases hR
+  simp only [qm, show ((1 : Nat) = 0) = False from by decide, ite_false, ite_true, Option.some.injEq] at hb
+  subst hb
+  change Mem.Decode (qm true 1 ambFrags) .ptr (Mem.getBytes (pBlk ambFrags) 0 8) m' v at hD
+  cases hD with
+  | ptrWhole hw' => rw [hw] at hw'; cases hw'; exact ⟨rfl, rfl⟩
+  | ptrInts hw' => rw [hw] at hw'; cases hw'
+  | ptrIndet hw' => rw [hw] at hw'; cases hw'
+  | indet hc => exact absurd rfl hc
 
 end VerifiedCC.C.SemTestsPtrBytes
