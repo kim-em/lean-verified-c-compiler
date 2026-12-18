@@ -316,9 +316,8 @@ Generalisations of the spike, each needed by C:
 See MEMORY-SPIKE.md, *Addresses are revealed lazily* and *Pointer
 equality never reveals*. For when an address is chosen, see
 `Mem.Reveal` and its users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
-and for the conditions, `Mem.ValidAddr` (the bound `Mem.addrBound` is the lower
-canonical half,
-`Target.X64.Canonical`). For the result of a conversion to an integer
+and for the conditions, `Mem.ValidAddr`, `Mem.addrBound` and
+`Target.X64.Canonical`. For the result of a conversion to an integer
 (C17 6.3.2.3p6), see `SemTestsDeep.ptrToInt_below_bound` and
 `RedUB.ptrToIntRange`. For recorded comparisons,
 see `Mem.observe`. For where blocks may lie, see `Block.Fits`,
@@ -9830,8 +9829,8 @@ numbers here are C17's (unchanged from C11).
   to `argc` and to a pointer to `argv[0]` (`mainArgs`; `BindParams`, as
   for any call: the parameters are automatic objects of `main`, freed
   when it returns; `boot_argv`). `int main(void)` receives nothing, the
-  arguments still being in memory. See `CStep.bootParamsUB` (restriction
-  1; `void_main_boot_defined`: never for `int main(void)`), and
+  arguments still being in memory. See `CStep.bootParamsUB`,
+  `void_main_boot_defined` and
   `params_place_beyond` (a placement witness; a full boot witness is
   #350). For a `volatile int argc`, see `volEntry` and `initVolUB`.
 * **Returning.** For a `return` from `main`, see `CStep.mainRet` and

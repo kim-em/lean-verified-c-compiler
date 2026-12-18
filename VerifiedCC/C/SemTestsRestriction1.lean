@@ -170,12 +170,17 @@ def witnesses : List (Name × List (Class × Name × Name)) := [
   (``RedUB.litZeroBFUB, [(.reveal, ``SemTestsCompLitBF.lit_bf_zero_place_ub, ``SemTestsBitfields.memFr_no_reveal)])]
 
 /-- The `alloc`, `reveal` and `both` entries whose witness is still to
-come, with the issue that tracks it. -/
-def pending : List (Name × Nat) :=
-  [``Step.gotoUB, ``Step.switchEnterUB, ``Step.callUB, ``Step.callInUB, ``Step.exprUB, ``Step.exprUBSome, ``Step.volUB,
-    ``Step.atomicUB, ``Step.atomicVolUB, ``Step.initVolUB, ``Step.initBFUB, ``Step.exprAggUB, ``Step.retOutUB,
-    ``Step.volRMWUB, ``CStep.bootUB, ``RedUB.placed, ``RedUB.volCplxLoad, ``RedUB.nullptrAccess,
-    ``RedUB.bitField, ``RedUB.held, ``RedUB.earlyRead, ``RedUB.litStoreBFUB, ``CStep.bootParamsUB].map (·, 444)
+come, with their class (checked against `table`) and the issue that
+tracks them. -/
+def pending : List (Name × Class × Nat) :=
+  [(``Step.gotoUB, .alloc, 444), (``Step.switchEnterUB, .alloc, 444), (``Step.callUB, .both, 444),
+    (``Step.callInUB, .alloc, 444), (``Step.exprUB, .reveal, 444), (``Step.exprUBSome, .reveal, 444),
+    (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
+    (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
+    (``Step.retOutUB, .reveal, 444), (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
+    (``RedUB.placed, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
+    (``RedUB.bitField, .reveal, 444), (``RedUB.held, .reveal, 444), (``RedUB.earlyRead, .reveal, 444),
+    (``RedUB.litStoreBFUB, .reveal, 444), (``CStep.bootParamsUB, .alloc, 444)]
 
 /-- The other constructors of `Step` and `CStep` (for `Step.call`, see
 `CallStep`). -/
@@ -318,7 +323,7 @@ def witnessOK (c : Name) (cause : Class) (wn cert : Name) : MetaM Bool := do
       let ty ← inferType xs[i]!
       if ty.isAppOfArity ``Not 1 then
         if (← usedLemmas args[i]!).contains cert then return true
-      if let .const w _ := args[i]!.getAppFn then
+      if let .const w _ := (openLets args[i]!).getAppFn then
         if w != wn && (witnesses.any fun (_, ws) => ws.any fun (cl, w', ct) => w' == w && cl == cause && ct == cert) then
           return true
     return false
@@ -351,7 +356,9 @@ run_meta do
           unless ← certFor cause cert do throwError "{cert} does not state the cause {repr cause} of {c}"
           unless ← witnessOK c cause wn cert do
             throwError "the witness {wn} is no hypothesis-free application of {c} whose failing premise {cert} proves"
-      | none, some n => unless n > 0 do throwError "{c} is pending without an issue"
+      | none, some (pc, n) =>
+        unless pc == cl do throwError "{c} is pending as {repr pc} but classified {repr cl}"
+        unless n > 0 do throwError "{c} is pending without an issue"
       | _, _ => throwError "{c} needs exactly one of a witness or a pending issue"
   for c in witnesses.map (·.1) ++ pending.map (·.1) do
     unless (table.map (·.1)).contains c do throwError "{c} has evidence but is not in the table"

@@ -16,7 +16,6 @@ For where a block may be placed, see `Block.Fits` and `Mem.Consistent`
   `AllocLocals`: issue #350) and `params_place_beyond` (not a full boot,
   #350);
 * revealed addresses: `reveal_below_bound`, `ptrToInt_below_bound`;
-* restriction 1 (b): the sections below.
 
 The mutants are listed in docs/design/MUTATIONS.md.
 -/
@@ -521,9 +520,8 @@ abbrev FragReadable (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
   (∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧ (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)) ∨
     ((¬ ∃ m₁, m.ExposeFrags [.frag p i] m₁) ∧ FragPlaced m p i v)
 
-/-- **Every read of a fragment byte is classified** (see `FragReadable`;
-for the bounded placements, `byteMayRead_of_bounded`). Another byte is
-no response the environment can make (docs/C-SEMANTICS.md, *The
+/-- See `FragReadable` and `byteMayRead_of_bounded`. Another byte is no
+response the environment can make (docs/C-SEMANTICS.md, *The
 environment*). -/
 theorem read_frag_classified {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
     {p : Ptr} {i : Nat} (v : BitVec 8)
