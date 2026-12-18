@@ -1698,8 +1698,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       a `callIn` (`ContractOK`, through `topLevel` with nothing pending or
       the pending call's `allowed` otherwise) sees the memory after the
       event's operations, in every outcome of them, where its arguments
-      are decoded; a policy about memory before the call in is stated
-      through the second view below. The placement fallback
+      are decoded. So there are three sampling points: the memory after
+      a `callIn`'s operations (its check), the memory immediately before
+      a response (the other responses' check), and the shared view at
+      the last transfer of control to the environment (the second view
+      below). The second view does not stand in for the memory
+      immediately before a callback's operations (an `envStep` may set
+      a flag that the callback's own operations clear again); a policy
+      about that state needs that view too, or a proof that the fact
+      is recoverable from the history. The placement fallback
       (`envPlaceUB`) keeps its check on the memory before the operations,
       which have no outcome there. This is #237's interface. A
       contract also sees the shared view when control passed to the
@@ -1736,10 +1743,18 @@ frontend, report it to `lean-c-frontend` as an issue.
       permits, while `Inv` and `CallAdmits` stay obligations of every
       outcome (`CImplementsFrom` changes with #237 to match). An event
       of the wrong shape (a 64-bit value where the target expects an
-      `int`) has no step at all, whatever the contract says. Otherwise a
+      `int`) has no step at all, whatever the contract says; the shape
+      is judged in the memory before the operations for an `EnvBadOps`
+      list and in their outcome for a successful one (a read can expose
+      the callee, so the two can differ). Otherwise a
       `callIn` the contract forbids is the environment's violation
       (`envBad`), as is an operation list with a classified violation
-      (`Mem.EnvBadOps`, freeing the callee's block, say); a permitted
+      (`Mem.EnvBadOps`, freeing the callee's block, say), a call in
+      whose shape fits but whose arguments do not decode (`.unread` for
+      a covered pointer parameter, no `OfAbiList`), and one to an
+      address with no eligible target once its operations succeed;
+      binding failure after decoding is the units' UB
+      (`callInUB`), which `CallAdmits` rules out; a permitted
       read that cannot place what it exposes takes the placement
       fallback (`envPlaceUB`) only when `EnvRespOK` holds in the memory
       before the operations (target eligibility, coverage, shape and
@@ -1757,10 +1772,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       does not otherwise have is visible only once announced. Today a
       source `.alloc` creates a writable block and carries no permission,
       so a read-only announcement cannot be represented; announcing is a
-      premise that the storage is writable; and the target refuses an
-      allocation only in the read-only ranges it knows (the image
-      footprint, `Open.lean`), so a foreign read-only mapping outside
-      them is not detected (`docs/TRUST.md`). So announcing a compacted read-only
+      premise that the storage is writable; and the target's allocation
+      rule (`Open.Ops.alloc`) requires mapped bytes outside the
+      read-only ranges it knows (`ReadOnlyAt`: the `.rodata` hull and
+      the kept RELRO ranges), so a foreign read-only mapping outside
+      them is not detected (`docs/TRUST.md`). That check is separate
+      from the theorem's footprint premise (`Open.footprint`, which
+      also holds writable image storage and the stack), which constrains
+      allocations through the source's `E.imageArea`. So announcing a compacted read-only
       `ByteArray` and an image-resident `static const` literal, with
       checked coverage of the literals' local backing objects, are two
       semantics changes scheduled as prerequisites of the downstream
@@ -1807,15 +1826,22 @@ frontend, report it to `lean-c-frontend` as an issue.
       pointers or padding, such as variable-length ones, have no path
       and wait for that follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
-      `memset`, `strlen`, `puts`, `exit`) checked against the pinned
+      `memset`, `strlen`, `puts`, `exit`; its `free` needs #699's
+      allocator origin to tell a `malloc` block from announced writable
+      static storage with the same layout, C17 7.22.3.3p2, so until
+      that lands the exit uses a restricted profile with no foreign
+      static announcements) checked against the pinned
       headers (`<stdlib.h>`, `<string.h>` and `<stdio.h>` with their
       transitive closure, in the one shared pinned header tree of the
       EmitC fixtures' prerequisite below, published before this exit), and `SafeStatement` applied to a hello world under it,
-      with a witness that hello world emits the expected bytes and
-      terminates with no contract violation (safety alone holds even if
-      `puts`' contract permits no return: the run then ends in `envBad`
-      on a forbidden response, or idles for ever, `Step.envIdle`, with no
-      output, so `SafeStatement` alone proves nothing about the output).
+      with a witness of a run in which `puts` returns successfully
+      after emitting the expected bytes and the process then
+      terminates, with no contract violation (a contract that forbids
+      `puts`' return but permits an `envStep` with the bytes and `exit`
+      would otherwise pass). Safety alone holds even if `puts`' contract
+      forbids every response: the run then ends in `envBad` on an
+      attempted response, or idles for ever (`Step.envIdle`) with no
+      output, so `SafeStatement` alone proves nothing about the output.
     - **Function specifications.** In `VerifiedCCSpec`: `C.CallInTotal`,
       total correctness of one call into the units from the environment:
       no undefined behaviour, no stuck state, no divergence; a matching
@@ -1897,7 +1923,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       references resolve to in the unit, the function's own declaration
       and effective linked properties (its result type, so an empty
       `void f(void)` and `int f(void)` differ, C17 6.9.1p12, and a
-      `_Noreturn` from another unit's declaration, 6.7.4p8), the target
+      `_Noreturn` from another unit's declaration, 6.7.4p8), every
+      unit-table entry the proof reads (a literal object `.str.0` names
+      different contents in two units, C17 6.4.5p6; an enum's entry
+      fixes its compatible integer type, 6.7.2.2p4), the target
       and the unit's
       effective semantic profile (its edition: `ContractOK` selects a
       contract's clauses by the calling unit's profile, so an identical
@@ -2095,7 +2124,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         `visibility("default")` (`LEAN_EXPORT`), the ELF `st_other`
         bits, and a link-model rule that hidden symbols are not
         preemptible. For executables (non-PIE and PIE) this has landed
-        (#245): #469 honours the flag and the default and hidden
+        (#245; a unit may give at most one visibility explicitly, so
+        `lean-cc -c` refuses `LEAN_EXPORT` beside an explicit
+        `visibility("hidden")`, `tests/visibility/run.sh`: a fixture uses
+        `-fvisibility=hidden` for the default and `visibility("default")`
+        for its export): #469 honours the flag and the default and hidden
         attributes (`protected` and `internal` stay refused), admits
         them in slice intake (`Slice.checkAttrs`) and in `C.Linked.WF`
         (`noFunAttrs`, `noObjAttrs` admit visibility-only attributes;
