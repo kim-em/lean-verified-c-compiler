@@ -828,8 +828,11 @@ zero-step footprint. Compound literals and backward jumps over
 initialisers are outside the slice, so the compiler is unaffected by
 these today.
 
-**Pinned placements (decision 72(e), issue #29).** Today `ImageStart`
-fixes the addresses of the revealed blocks only. A block of an
+**Pinned placements (decision 72(e), issue #29).** Done by ledger
+decision 49:d: `ImageStart`'s memory records `pins` for every static
+object (`Main.pin`), so the rest of this paragraph describes the state
+before it. Before it, `ImageStart` fixed the addresses of the revealed
+blocks only. A block of an
 internal-linkage object that is unrevealed at startup (not reachable
 from an exported object) stays unrevealed, and a placement may put it
 anywhere consistent, not where the image has it. The work:

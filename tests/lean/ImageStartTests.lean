@@ -53,7 +53,7 @@ theorem env_static_not_image (L : Target.Link.Linked) (s₀ : MachineState) :
     InitMem (Main.srcOf .x86_64_linux unitsE) mE ∧ ¬ Main.ImageMem .x86_64_linux unitsE L s₀ mE := by
   refine ⟨srcOf_unitsE ▸ env_static_startup, fun h => ?_⟩
   have h1 := h.1
-  have : (Main.srcOf .x86_64_linux unitsE).syms.length = 2 := by decide
+  have : (Main.srcOf .x86_64_linux unitsE).statics.length = 2 := by decide
   rw [this] at h1
   cases h1
 
@@ -67,8 +67,9 @@ startup memory with the one block of `main`, revealed there, is a startup
 memory of the source matching the image (`ImageMem`, for any loaded
 state: the units declare no foreign object), its static initialisers are
 defined (`StartupOK`), so the environment in control with it is an
-initial state of the statements (`ImageStart`), from which the
-environment calls `main` at its address and `main` returns 0: a
+initial state of the statements (`ImageStart`, with the image's
+placement of `main`'s block recorded, `mUp`, a consistent one,
+`mUp_consistent`), from which the environment calls `main` at its address and `main` returns 0: a
 nonempty call/return trace (`Beh.term`). So the statements' initial
 states are not accidentally empty. (A compiled unit cannot be the
 fixture here: the kernel does not evaluate `compileUnit`,
@@ -94,6 +95,10 @@ theorem mU_cases (b : BlockId) (blk : Block) (h : mU.blocks b = some blk) : b = 
   · simp [mU, hb] at h
 
 theorem syms_U : (Main.srcOf .x86_64_linux unitsU).syms = [⟨none, "main"⟩] := unused_decl_ignored.1
+
+/-- No string literal: the static objects are the symbols. -/
+theorem statics_U : (Main.srcOf .x86_64_linux unitsU).statics = [⟨none, "main"⟩] := by
+  rw [C.Linked.statics, syms_U]; rfl
 
 theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
   have hfd : (Main.srcOf .x86_64_linux unitsU).funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
@@ -127,9 +132,9 @@ theorem addr_main : Target.Open.addrNat Target.LinkTests.fixtureL "main" = some 
   decide +kernel
 
 theorem mU_image (s₀ : MachineState) : Main.ImageMem .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ mU := by
-  refine ⟨rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_⟩
+  refine ⟨by rw [statics_U]; rfl, fun b s blk a hs hb ha => ?_, fun b s blk hs hb ho _ => ?_⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
-    rw [syms_U] at hs; cases hs; cases ha
+    rw [statics_U] at hs; cases hs; cases ha
     exact ⟨"main", rfl, addr_main⟩
   · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases ho
 
@@ -138,52 +143,78 @@ theorem mU_startupOK : StartupOK (Main.srcOf .x86_64_linux unitsU) mU := by
   refine ⟨fun s hs d hd => ?_, fun s hs d hd => ?_⟩ <;>
     (rw [syms_U, List.mem_singleton] at hs; subst hs; rw [hod] at hd; cases hd)
 
+/-- The statements' initial memory: `mU` with the image's placement of
+its blocks recorded (`Main.pin`). -/
+def mUp : Mem := Main.pin .x86_64_linux unitsU Target.LinkTests.fixtureL mU
+
+theorem pins_U : (Main.pins .x86_64_linux unitsU Target.LinkTests.fixtureL).map (fun c => (c.p, c.q, c.eq)) =
+    [(.blk 0 0, .addr 0x401000, true)] := by
+  decide +kernel
+
+/-- The recorded placement is a consistent one: `main`'s block at
+`0x401000`, where the image puts it. -/
+theorem mUp_consistent : Mem.Consistent mUp (fun _ => 0x401000) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
+  · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
+    exact ⟨by decide, by decide, by decide, fun a ha => by cases ha; rfl⟩
+  · obtain ⟨rfl, rfl⟩ := mU_cases b blk hb
+    obtain ⟨rfl, rfl⟩ := mU_cases b' blk' hb'
+    exact absurd rfl hne
+  · have hc' : c ∈ Main.pins .x86_64_linux unitsU Target.LinkTests.fixtureL ++ mU.constraints := hc
+    rw [show mU.constraints = [] from rfl, List.append_nil] at hc'
+    have hx := List.mem_map_of_mem (f := fun c : PlaceCon => (c.p, c.q, c.eq)) hc'
+    rw [pins_U, List.mem_singleton] at hx
+    obtain ⟨p, q, e⟩ := c
+    simp only [Prod.mk.injEq] at hx
+    obtain ⟨rfl, rfl, rfl⟩ := hx
+    rfl
+
 /-- **An initial state of the statements with a defined start and a
 call/return trace.** -/
 theorem image_start_witness (s₀ : MachineState) :
-    Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mU, []) ∧
-      Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mU, [])
+    Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mUp, []) ∧
+      Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mUp, [])
         (.term [.callIn 0x401000 [] [], .retOut (some (.mk 32 0)) (fun _ => none)]) := by
   refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
-  have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mU 0x401000 0 (mainFd mainRet0) mainRet0 :=
+  have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mUp 0x401000 0 (mainFd mainRet0) mainRet0 :=
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mU) (some (.callIn 0x401000 [] []))
-      (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
+  have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mUp) (some (.callIn 0x401000 [] []))
+      (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .callIn trivial hct rfl .nil .nil rfl .nil
   have h2 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
-      (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
-      (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
+      (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
+      (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .retSome
   have h3 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
-      (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
-      (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
+      (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
+      (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .exprStep (fun ⟨_, _, _, _, _, h, _⟩ => by cases h) (.of_plug (by rfl) .here) .intConst
   have h4 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
-      (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
-      (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
+      (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
+      (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .retV (fun h => by cases h)
   have h5 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
-      (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU)
-      (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mU) :=
+      (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp)
+      (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp) :=
     .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-      (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [Cont.scopes, Mem.freeAll] using hb); rfl)
+      (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); rfl)
       (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
   let S := openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any
   let e₁ : Event := .callIn 0x401000 [] []
   let e₂ : Event := .retOut (some (.mk 32 0)) (fun _ => none)
-  have s1 : S.step (.wait [] mU, []) (some e₁) (_, [e₁]) := ⟨h1, rfl⟩
+  have s1 : S.step (.wait [] mUp, []) (some e₁) (_, [e₁]) := ⟨h1, rfl⟩
   have s2 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h2, rfl⟩
   have s3 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h3, rfl⟩
   have s4 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h4, rfl⟩
-  have s5 : S.step (_, [e₁]) (some e₂) (.wait [] mU, [e₁, e₂]) := ⟨h5, rfl⟩
-  have hst : Sem.Star S (.wait [] mU, []) [e₁, e₂] (.wait [] mU, [e₁, e₂]) :=
+  have s5 : S.step (_, [e₁]) (some e₂) (.wait [] mUp, [e₁, e₂]) := ⟨h5, rfl⟩
+  have hst : Sem.Star S (.wait [] mUp, []) [e₁, e₂] (.wait [] mUp, [e₁, e₂]) :=
     .step s1 (.step s2 (.step s3 (.step s4 (.step s5 (.refl _)))))
   exact .term hst trivial
 
 /-! ### The image fixes the placement of unrevealed blocks (PR 21's fourth review)
 
-Groundwork for the follow-up of PR 21's fourth review (`Main.pin` is not
-used by the statements yet; docs/TRUST.md, *Known restrictions*).
+The statements' initial memory records the image's placement
+(`Main.pin`, `Main.ImageStart`; PR 21's fourth review, issue #29).
 `static int a, b; int main(void) { return 0; }` (unit tag `u`), against
 the fixture with a further `.bss` piece of ours at `0x405000` holding
 `u.a` and, right after it, `u.b`. Neither block is revealed at startup
@@ -287,6 +318,67 @@ theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_li
   rw [l4, l1] at e
   omega
 
+/-- **Every initial state of the statements has the image's placement**:
+the memory of an `ImageStart` state records the pins (`Main.pin`), so
+`&a + 1 == &b` is the image's outcome, `true`, from every initial state
+(`pinned_image_placement`). -/
+theorem image_start_pinned (s₀ : MachineState) (c : State × List Event)
+    (h : Main.ImageStart .x86_64_linux unitsAB abL s₀ c) (m : Mem) (hc : c.1 = .wait [] m) :
+    ¬ Mem.PlaceWith m (.blk 0 4) (.blk 1 0) false := by
+  obtain ⟨-, -, m₀, -, -, hs⟩ := h
+  rcases hs with ⟨-, h⟩ | ⟨-, h⟩ <;> rw [h] at hc
+  · injection hc with _ hm; subst hm; exact pinned_image_placement m₀
+  · cases hc
+
+/-! ### A string literal is a static object of the image (ledger decision 49:d)
+
+`int main(void) { return 0; }` with the literal `"hi"` of its unit
+(`.str.0`, unit tag `u`), against the fixture with a further `.rodata`
+piece of ours at `0x402010` labelled `u..str.0`. The literal is the
+second static object (`Linked.statics`), its label is `u..str.0`, the
+image's placement puts its block there (`Main.pins`), and a startup
+memory matching the image has its block (`m.next` counts it). -/
+
+def strData : LeanCFrontend.Ast.StringData := { symbol := ".str.0", elem := .char, units := #[104, 105, 0] }
+
+def unitStr : LeanCFrontend.Ast.Program := { unitU with strings := #[strData] }
+
+def unitsStr : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitStr)]
+
+def strPiece : Target.Link.Piece :=
+  { foreign := false, kind := .rodata, base := 0x402010,
+    dirs := [⟨.label "u..str.0", 0⟩, ⟨.byteArray ⟨#[104, 105, 0]⟩, 3⟩] }
+
+def strComp : Target.Link.Component :=
+  { Target.LinkTests.unitA with pieces := Target.LinkTests.unitA.pieces ++ [strPiece] }
+
+def strL : Target.Link.Linked :=
+  match Target.Link.link [strComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+theorem statics_Str : (Main.srcOf .x86_64_linux unitsStr).statics = [⟨none, "main"⟩, ⟨some 0, ".str.0"⟩] := by decide
+
+theorem label_Str : Main.imageLabel unitsStr ⟨some 0, ".str.0"⟩ = some "u..str.0" := rfl
+
+theorem pins_Str : (Main.pins .x86_64_linux unitsStr strL).map (fun c => (c.p, c.q, c.eq)) =
+    [(.blk 0 0, .addr 0x401000, true), (.blk 1 0, .addr 0x402010, true)] := by
+  decide +kernel
+
+/-- A startup memory matching the image has the literal's block: it has
+two blocks, `main`'s and the literal's. -/
+theorem str_image_next (s₀ : MachineState) (m : Mem) (h : Main.ImageMem .x86_64_linux unitsStr strL s₀ m) :
+    m.next = 2 := by
+  rw [h.1, statics_Str]; rfl
+
+/-- A revealed literal block is at its label's address. -/
+theorem str_image_revealed (s₀ : MachineState) (m : Mem) (h : Main.ImageMem .x86_64_linux unitsStr strL s₀ m)
+    (blk : Block) (a : Nat) (hb : m.blocks 1 = some blk) (ha : blk.addr = some a) : a = 0x402010 := by
+  obtain ⟨l, hl, hla⟩ := h.2.1 1 ⟨some 0, ".str.0"⟩ blk a (by rw [statics_Str]; rfl) hb ha
+  rw [label_Str] at hl; cases hl
+  have : Target.Open.addrNat strL "u..str.0" = some 0x402010 := by decide +kernel
+  rw [this] at hla; cases hla; rfl
+
 /-! ### The foreign objects hold the loaded bytes (PR 21's third review)
 
 `int main(void) { return y; }`, with `y` an `int` declared and not defined, against the linked
@@ -310,6 +402,8 @@ def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := 
 
 theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
 
+theorem statics_Y : (Main.srcOf .x86_64_linux unitsY).statics = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
+
 /-- The environment's block of `y`, holding `b0` at offset 0 and zeros. -/
 def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
@@ -331,7 +425,7 @@ theorem foreign_bytes_checked (s₀ : MachineState)
     by_cases h0 : b = 0
     · subst h0; exact ⟨rfl, (Option.some.inj h).symm⟩
     · simp [mY, h0] at h
-  refine ⟨⟨by rw [syms_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
+  refine ⟨⟨by rw [statics_Y]; rfl, fun b s blk a _ hb' ha => ?_, fun b s blk hs hb' _ _ i hi => ?_⟩, fun h => ?_⟩
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'; cases ha
   · obtain ⟨rfl, rfl⟩ := hcase 5 b blk hb'
     rw [syms_Y] at hs; cases hs
@@ -443,8 +537,8 @@ theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some b0 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0) :
     Main.ImageMem .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀ (mYr b0) := by
-  refine ⟨by rw [syms_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
-  · rw [syms_Y] at hs
+  refine ⟨by rw [statics_Y]; rfl, fun b s blk a hs hb' ha => ?_, fun b s blk hs hb' ho _ i hi => ?_⟩
+  · rw [statics_Y] at hs
     rcases mYr_cases b0 b blk hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · cases hs; cases ha; exact ⟨"y", rfl, addr_y⟩
     · cases hs; cases ha; exact ⟨"main", rfl, addr_main_y⟩
@@ -460,21 +554,25 @@ theorem mYr_image (b0 : BitVec 8) (s₀ : MachineState)
 
 /-- **A startup witness with a foreign object revealed at its linked
 address**: with `y`'s loaded bytes `5, 0, 0, 0`, the environment in
-control with `mYr 5` is an initial state of the statements
+control with `mYr 5`, its placement recorded (`Main.pin`), is an initial state of the statements
 (`ImageStart`); with the loaded byte at `0x403100` changed to `6`, the
 same state is not. -/
 theorem foreign_start_witness (s₀ s₀' : MachineState)
     (hb : Target.X64.byte s₀.data.dmem 0x403100 = some 5 ∧ Target.X64.byte s₀.data.dmem 0x403101 = some 0 ∧
       Target.X64.byte s₀.data.dmem 0x403102 = some 0 ∧ Target.X64.byte s₀.data.dmem 0x403103 = some 0)
     (hb' : Target.X64.byte s₀'.data.dmem 0x403100 = some 6) :
-    Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀ (.wait [] (mYr 5), []) ∧
-      ¬ Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀' (.wait [] (mYr 5), []) := by
+    Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀
+        (.wait [] (Main.pin .x86_64_linux unitsY (Target.ImageTests.yL 4 0) (mYr 5)), []) ∧
+      ¬ Main.ImageStart .x86_64_linux unitsY (Target.ImageTests.yL 4 0) s₀'
+        (.wait [] (Main.pin .x86_64_linux unitsY (Target.ImageTests.yL 4 0) (mYr 5)), []) := by
   refine ⟨⟨unitsY_wf, rfl, mYr 5, mYr_init 5, mYr_image 5 s₀ hb, .inl ⟨mYr_startupOK 5, rfl⟩⟩, ?_⟩
   rintro ⟨_, _, m, _, hm, hc⟩
-  have hm5 : m = mYr 5 := by
-    rcases hc with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h; rfl
-  subst hm5
-  obtain ⟨l, a, w, hl, ha, hw, hc⟩ := hm.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) rfl rfl rfl 0 (by decide)
+  have hbl : m.blocks = (mYr 5).blocks := by
+    rcases hc with ⟨_, h⟩ | ⟨_, h⟩
+    · injection h with _ h; exact (congrArg Mem.blocks h).symm
+    · cases h
+  obtain ⟨l, a, w, hl, ha, hw, hc⟩ :=
+    hm.2.2 0 ⟨none, "y"⟩ (bYr 5) (by rw [syms_Y]; rfl) (by rw [hbl]; rfl) rfl rfl 0 (by decide)
   cases hl
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw

@@ -1757,7 +1757,24 @@ storage, is a `C.InitMem` but no `ImageMem` (`tests/lean/ImageStartTests.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+| `imagemem-envstatic` | VerifiedCCSpec/Correctness | ImageMem: `m.next = statics.length` dropped | tests/lean/ImageStartTests `env_static_not_image` | statement-deps (golden) |
+
+## Ledger decision 49:d: the static objects, all of them placed at their labels
+
+The source's static objects (`C.Linked.statics`: the symbols, then the
+units' string literals) are the startup memory's blocks (`Main.ImageMem`),
+each at its label's address, revealed or not: the statements' initial
+memory records the image's placement (`Main.pins`, `Main.pin`,
+`Main.ImageStart`; issue #29). `tests/lean/ImageStartTests.lean` has a unit
+with a literal, `"hi"` at `u..str.0`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `imagestart-unpinned` | VerifiedCCSpec/Correctness | ImageStart: the initial memory is `m`, not `pin T units L m` | tests/lean/ImageStartTests `image_start_pinned` | statement-deps (golden) |
+| `pins-syms-only` | VerifiedCCSpec/Correctness | pins: over `syms`, not `statics` | tests/lean/ImageStartTests `pins_Str` | statement-deps (golden) |
+| `imagemem-next-syms` | VerifiedCCSpec/Correctness | ImageMem: `m.next = syms.length` | tests/lean/ImageStartTests `str_image_next` | statement-deps (golden) |
+| `imagemem-revealed-syms` | VerifiedCCSpec/Correctness | ImageMem: the revealed-address clause over `syms`, not `statics` | tests/lean/ImageStartTests `str_image_revealed` | statement-deps (golden) |
+| `statics-str-unit` | C/Program | Linked.statics: a literal named `⟨none, .str.N⟩`, not after its unit | tests/lean/ImageStartTests `statics_Str` | statement-deps (golden) |
 
 ## PR 21, round 2: the linked-image check of C units checks the fit of the foreign definitions
 
@@ -3860,8 +3877,8 @@ enclosing object, and the literals of pruned header definitions;
 `str-volstep-string` from its second (a later volatile store must not
 pass a pending volatile string step, C11 6.7.9p19); and
 `str-init-drop-siblings` from its seventh. The image's placement of
-literals (`Main.ImageMem`, `Main.pins`) is left to the PR that lets
-literals into the intake, so it has no mutations here.
+literals (`Main.ImageMem`, `Main.pins`) has its own mutations (*Ledger
+decision 49:d*, above).
 
 Removing the refusal outright is rejected first by the proof
 `InSlice.strings` (Frontend/Slice), which the compiler's proofs use, so
