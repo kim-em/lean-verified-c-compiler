@@ -965,10 +965,11 @@ are written to be read.
     starts from, nothing is left to share for a result that is no
     pointer. The semantics establishes it at startup and keeps it at
     every waiting state reachable from startup where a callback is
-    admissible, so it costs a user nothing (proved in #496);
-    `CImplementsFrom` is for invariants of the user's (the contents of
-    a `static` the function reads, which the precondition may instead
-    describe);
+    admissible, so it costs a user nothing (proved:
+    `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
+    `startupEstablishes_envClosed`); `CImplementsFrom` is for
+    invariants of the user's (the contents of a `static` the function
+    reads, which the precondition may instead describe);
   - the call's response is permitted by the environment's contract
     (`ContractOK`, the same check the `callIn` steps make); the
     precondition and the scalar admission condition `CallAdmits` (for a
@@ -1012,7 +1013,12 @@ are written to be read.
   diverging loop are rejected; the invariant is taken after the call's
   operations, and the precondition and the admission condition
   assumed; a call that binds a parameter is admitted; another
-  function's block at the address is not the symbol's); mutants: docs/design/MUTATIONS.md,
+  function's block at the address is not the symbol's; a call whose
+  entry to an `asm` block breaks an invariant as it yields does not
+  keep it; the
+  startup checks are assumed), and
+  `VerifiedCC/C/SemTestsCallSpecInv.lean` (the proofs on `h` and on a
+  real startup); mutants: docs/design/MUTATIONS.md,
   *Milestone 14: function specifications*.
 
 ### What the target semantics assumes of the environment
