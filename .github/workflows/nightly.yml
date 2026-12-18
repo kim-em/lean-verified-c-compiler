@@ -51,8 +51,8 @@ jobs:
       run:
         shell: bash /usr/local/bin/as-ci {0}
     steps:
-      # As root. Every system tool the job runs comes from the image's apt
-      # archive (elan and Lean come from elan's installer later), at the
+      # As root. Every package this step installs comes from the image's
+      # apt archive (elan and Lean come from elan's installer later), at the
       # versions of the pinned image's release: the
       # toolchain; the build tools whose compiler detection
       # tests/driver/probes.sh runs with CC=lean-cc, and with which

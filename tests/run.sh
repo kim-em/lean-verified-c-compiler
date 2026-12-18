@@ -4109,8 +4109,9 @@ else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 # The nightly long job runs in ci.yml's container, set up by the same step
 # (issue #573, docs/TOOLCHAIN.md). The lines from runs-on: through the
 # setup step are one block between two marker comments in each file. The
-# check's contract: the two marked blocks are the same bytes, and it fails
-# if they differ (or if a file does not have exactly one pair of markers).
+# check's contract: the two marked blocks (the bytes between the markers)
+# are the same bytes, and it fails if they differ (or if a file does not
+# have exactly one pair of markers).
 cat > "$out/same-setup.py" <<'PY'
 import sys
 B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
@@ -4121,7 +4122,7 @@ def block(path):
     e = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == E]
     if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
         print("%s: no single pair of markers" % path.rsplit("/", 1)[-1]); sys.exit(1)
-    return lines[b[0]:e[0] + 1]
+    return lines[b[0] + 1:e[0]]
 if block(sys.argv[1]) != block(sys.argv[2]):
     print("the marked blocks differ"); sys.exit(1)
 PY
@@ -4129,7 +4130,7 @@ wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.ym
 if [ "$wf_rc" -eq 0 ]; then pass "workflows: the pinned-container blocks of ci.yml and nightly.yml are the same bytes"
 else fail "workflows: the pinned-container blocks (exit $wf_rc): $wf_out"; fi
 # The check fails when nightly.yml's block differs (a changed line, an
-# added line) or loses a marker, and passes after the same edit to both
+# added line, one line's CRLF ending) or loses a marker, and passes after the same edit to both
 # (a comment, CRLF line endings).
 wf_mut() { # both-edit nightly-edit (sed scripts)
   sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
@@ -4140,6 +4141,7 @@ wf_mut() { # both-edit nightly-edit (sed scripts)
 open='^    # >>> The pinned container'; close='^    # <<< The pinned container'
 for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
          "the marked blocks differ||/$close/i\\          # an added last line" \
+         "the marked blocks differ||/$open/{n;s/\$/\\r/;}" \
          "no single pair of markers||/$close/d" \
          "|/$open/a\\    # a comment in both|" \
          "|s/\$/\\r/|"; do
