@@ -112,8 +112,9 @@ theorem depth_cases (stk : List Frame) (m : Mem) :
       (State.expr (.src (ex (.intConst 7))) .ret (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
       (State.ret (.int 7) (.endBlock [] .stop) hAct stk m).depth = stk.length ∧
       (State.wait stk m).depth = stk.length ∧ (State.emit [hCall] (.wait stk m)).depth = stk.length ∧
-      (State.wait stk m).IsWait ∧ ¬ (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).IsWait :=
-  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id⟩
+      (State.wait stk m).IsWait ∧ ¬ (State.stmt hBody.body (.endBlock [] .stop) hAct stk m).IsWait ∧
+      ¬ (State.emit [hCall] (.wait stk m)).IsWait :=
+  ⟨rfl, rfl, rfl, rfl, rfl, trivial, id, id⟩
 
 /-! ### One-function fixtures -/
 
@@ -762,6 +763,18 @@ theorem h_breaks_priv : ¬ KeepsInv LH EnvSpec.any PrivOne [] (hMem2 privBlk) []
   simp [Mem.update] at hb
   rw [← hb] at hs
   cases hs
+
+/-- **Dropping `KeepsInv` from `CImplementsFrom` is rejected**: with the
+invariant that memory is `hMem2 privBlk`, every admitted call of `h`
+starts there and returns 7, but its return shares block 1, which the
+invariant does not allow afterwards (`h_breaks_priv`). -/
+theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 privBlk) hSym (retSpec seven) := by
+  intro hI
+  obtain ⟨-, hK⟩ := hI [] (hMem2 privBlk) [] 64 [] [] trivial (fun _ h => by cases h; rfl)
+    (h_symAddr_of (hMem2_target _)) trivial trivial (h_admits_any _ _ _ _)
+  have hp : PrivOne (hMem2 privBlk) := ⟨privBlk, by simp [hMem2], rfl⟩
+  exact h_breaks_priv ⟨fun t ev c stk' m' h hi hy hc => hK.yield t ev c stk' m' h hi hy hc ▸ hp,
+    fun t r c stk' m' h hi hc => hK.ret t r c stk' m' h hi hc ▸ hp⟩
 
 /-- A shared byte at 128, holding 0. -/
 def flagBlk : Block := blk0 1 1 (.object true) .unit (some 128) true

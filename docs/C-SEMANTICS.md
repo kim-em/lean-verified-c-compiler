@@ -9997,8 +9997,8 @@ are about the open semantics `openLTS` in an environment `E`.
   (`State.depth`), its turns the waiting states (`State.IsWait`).
 * **`CImplementsFrom L E Inv sym spec`**: every call in at an address
   where `sym`'s one definition is the only eligible target (`SymAddr`, a
-  premise, not a step's check: `Step.callIn` may start any target, and
-  its entry checks and their precedence are its own and
+  premise, not a step's check: `CallInTarget` selects the candidates,
+  and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
   `EnvViolation`'s), from a waiting configuration whose top frame is no
   internal one (`CallerStack`), every outcome of whose call operations
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps

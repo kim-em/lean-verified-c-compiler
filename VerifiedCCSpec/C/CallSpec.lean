@@ -78,11 +78,12 @@ outcome `EnvOps` permits), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
-precondition (which sees the memory before the call's operations, with
-no operations: all of it), from `Inv` (which may describe shared blocks
-as well as private ones), or from both; even a function that touches no
-memory needs the baseline `Mem.EnvClosed` (`CImplements`), since its
-return shares what the environment reaches, its result included
+precondition (which sees `Mem.envView` of the memory before the call's
+operations: with no operations, the memory the call runs in, but for
+the definitions external calls bound, `extDefs`), from `Inv` (which may
+describe shared blocks as well as private ones), or from both; even a
+function that touches no memory, if it returns (`h` returning 7), needs
+the baseline `Mem.EnvClosed` (`CImplements`), since its return shares what the environment reaches, its result included
 (`Step.retOut`: the live blocks reachable from them, transitively, that
 are still private, in the memory the return step closes over; a result
 that is no pointer to a block, a null pointer for one, exposes
@@ -170,8 +171,9 @@ structure CallSpec where
 in the units, which is a target at `fa` (`CallInTarget`: at least one
 live, shared block of its kind is at `fa`), and it is the only
 definition `CallInTarget` makes eligible there. It is a premise of
-`CImplementsFrom`, not a step's check: `Step.callIn` may start any
-`CallInTarget`, and its entry checks (coverage, the operations, decoding,
+`CImplementsFrom`, not a step's check: `CallInTarget` selects the
+candidates, and `Step.callIn` starts one when its entry premises hold;
+its entry checks (coverage, the operations, decoding,
 the contract) and their precedence are `Step.callIn`'s and
 `EnvViolation`'s. In an arbitrary memory another function's
 callable block may be at `fa` too; then `fa` is not `sym`'s address.

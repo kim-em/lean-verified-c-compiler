@@ -861,8 +861,9 @@ are written to be read.
     (`CallInTarget`), and that it be the only definition eligible there
     (in an arbitrary memory another function's callable block may be at
     the address too); it is a premise of `CImplementsFrom`, not a
-    step's check (`Step.callIn` may start any `CallInTarget`, and its
-    entry checks and their precedence are `Step.callIn`'s and
+    step's check (`CallInTarget` selects the candidates, and
+    `Step.callIn` starts one when its entry premises hold; its entry
+    checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
   - the specification sees memory as a contract's precondition does
     (`Mem.envView`): the whole source memory but the definitions
