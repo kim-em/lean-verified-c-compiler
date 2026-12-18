@@ -49,7 +49,9 @@ replaces a short distinctive piece of text in one definition, runs
   never reached);
 * `SURVIVED`: the build succeeds;
 * `NOPATCH`: the text to replace does not occur exactly once (the
-  definition changed; update the mutation; normally refused as a setup
+  definition changed; update the mutation; a mutation's file holding a
+  CR is refused too, since hunks are written with LF and `apply` keeps
+  every byte outside them; normally refused as a setup
   error, `hunk_errors`: before the baseline build for the repository's
   files, after it for a package's, which the build checks out at the
   manifest's pin; and caught on the merge path by
@@ -123,27 +125,33 @@ column-precise range separates them). Before #417 a line-based scan
 guessed the spans and refused the forms it could not read (#409, #410,
 #411); it is gone. A named test is matched by its name's last
 components (a namespace or private prefix before them is allowed), as
-Lean prints it (a name spelled with `«»` or `_root_` is refused; names
-that need `«»` are not supported), against every declaration the
+Lean prints it, or, spelled `_root_.X`, as exactly X (a private prefix
+aside), which picks `A.t` beside a `B.A.t` that `A.t` alone would also
+match (a name spelled with `«»` is refused; names that need `«»` are
+not supported), against every declaration the
 module defines (the ilean's `references`, so a duplicate whose other
 declaration has no recorded range is still found); a declaration whose
 range lies strictly inside another's (a `where` or `let rec` helper)
 is no candidate (one sharing its range with a generated declaration,
 as `Lean.Level` does with `Lean.Level.data`, or `register_option` with
-its initializer, is), nor is one whose `references` definition names
-another declaration as its parent (a constructor, a structure field),
-if that parent's range, when it has one, holds the definition (a
-`mutual` block's later declarations name the first, outside its
-range). A malformed `references` entry (a tag other than 0 or 1, no
-`definition` member, a location that is not four naturals with an
-optional parent, or does not fit the source, a parent the module does
-not define, a key recorded twice) is refused, as is an ilean repeating
-a JSON member (which would hide the others). The test's range may not cross
-another declaration's. Every record must fit the source, and the source
-at the test's recorded name position must spell the name, component by
-component (a `«»` component whole, so `«N.t»` is not `N.t`; a leading
-`_root_.` aside), which also catches some ileans left from an older
-text.
+its initializer, is), nor is one defined in this module whose
+`references` definition lies inside the declaration it names as its
+parent: inside that parent's range when it has one, and always when it
+has none (a constructor, a structure field; a `mutual` block's later
+declarations name the first as their parent, outside its range, and
+stay candidates). A malformed `references` entry (a tag other than 0 or
+1, no `definition` member, a location that is not four naturals with
+an optional parent, or does not fit the source, a key recorded twice;
+for a definition in this module, a parent it does not define) is
+refused, as is an ilean repeating a JSON member (which would hide the
+others). The test's range may not cross another declaration's, and its
+name's range must lie inside it (another declaration's need not: a
+`macro_rules` command's auxiliaries have the whole command as theirs).
+Every record must fit the source, and the source at the test's recorded
+name position must spell the name, component by component (a `«»`
+component whole, so `«N.t»` is not `N.t`; a spelling `_root_.X` must
+be exactly the name, a private prefix aside), which also catches some
+ileans left from an older text.
 The ilean format is pinned (`ILEAN_VERSION`, 6): an ilean of another
 version stops the run, so a toolchain that changes the format fails
 loudly instead of being misread. After a baseline build that passes, a
@@ -151,16 +159,19 @@ named test with no recorded range or more than one candidate, a test
 file that cannot be read or is not UTF-8, or an ilean that is missing,
 not JSON, of another module, without `decls`, `references` or a
 `directImports` list of `[module, isPrivate, isAll, isMeta]` entries,
-with a malformed record (eight natural numbers,
-each range non-empty, the name's inside the declaration's) or not
-matching the source is a setup error (exit 2), before any mutant is
-built. A named-test file that does not exist, or that Lean cannot parse
-(an unterminated string, say), makes the
-baseline build itself fail (`BASELINE FAIL`, exit 1) if setup reaches
-the build: a mutation's file or test file that is not a path in normal
-form (relative, with no empty, `.` or `..` component, as `trusted`
-requires; the same-file rule compares them as strings) or a stale hunk in a repository file stops the run before it
-(exit 2), and so does a named test's earlier ilean or trace that cannot
+with a malformed record (eight natural numbers, each range non-empty)
+or not matching the source is a setup error (exit 2), before any
+mutant is built. A named-test file that Lean cannot parse (an
+unterminated string, say) makes the baseline build itself fail
+(`BASELINE FAIL`, exit 1) if setup reaches the build. Before the
+build, setup errors (exit 2) are a mutation's file or test file that
+is not a path in normal form (relative, with no empty, `.` or `..`
+component, as `trusted` requires; the same-file rule compares them as
+strings), a named-test file that is not an existing `.lean` file with
+no other `.` in its path (so it is the source of the module built for
+it: `Spike.SemTests.lean` would name `Spike/SemTests`'s module), a
+mutation of its named test's own file, and a stale hunk in a
+repository file (exit 2), and so does a named test's earlier ilean or trace that cannot
 be removed from the private copy; a package's hunks are checked after
 the baseline build, as under `NOPATCH`.
 
@@ -235,7 +246,8 @@ source definitions, so a test behind them (`Spike/Examples.lean` imports
 source mutation named against `Examples.lean` was `ELSEWHERE`. The
 Spike source mutations therefore name tests in `Spike/SemTests.lean`,
 which imports only `VerifiedCCSpec.Spike.Lang`, and checks the
-definitions directly; these were the first examples, and later
+definitions directly, except `lang-no-retout-ub`, which names
+`progress` in `Spike/Progress.lean`; these were the first examples, and later
 mutations name tests the same way beside their definitions' own tests
 (the C semantics' in `C/SemTests*.lean`, for example `se-void-value`
 in `C/SemTestsCompLit.lean`). Likewise `Spike/TargetTests.lean`

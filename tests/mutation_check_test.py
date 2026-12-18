@@ -86,8 +86,19 @@ try:
     check("decl_range: a name is not a suffix of a longer component",
           rng(b, "N.uu") is None
           and rng(tree("r1b", "theorem ut : True := trivial\n", {"ut": [0, 0, 0, 28, 0, 8, 0, 10]}), "t") is None)
-    check("decl_range: a name spelled with «» or _root_ is refused, not missed",
-          "spell it as Lean prints it" in str(rng(b, "«t»")) and "spell it as" in str(rng(b, "_root_.t")))
+    check("decl_range: a name spelled with «» is refused, not missed",
+          "spell it as Lean prints it" in str(rng(b, "«t»")))
+    check("decl_range: a name spelled `_root_.X` is exactly X",
+          rng(b, "_root_.t") == ((1, 0), (1, 27)) and rng(b, "_root_.u") is None
+          and rng(b, "_root_.N.u") == ((3, 0), (3, 27)))
+    b = tree("exact", "theorem A.t : True := trivial\nnamespace B.A\ntheorem t : True := trivial\nend B.A\n",
+             {"A.t": [0, 0, 0, 29, 0, 8, 0, 11], "B.A.t": [2, 0, 2, 27, 2, 8, 2, 9]})
+    check("decl_range: `_root_.A.t` selects A.t beside B.A.t, while `A.t` and `t` are ambiguous",
+          rng(b, "_root_.A.t") == ((1, 0), (1, 29)) and rng(b, "_root_.B.A.t") == ((3, 0), (3, 27))
+          and "declared more than once (A.t, B.A.t)" in str(rng(b, "A.t"))
+          and "declared more than once (A.t, B.A.t)" in str(rng(b, "t")))
+    b = tree("exactp", "private theorem A.t : True := trivial\n", {"_private.T.X.0.A.t": [0, 0, 0, 37, 0, 16, 0, 19]})
+    check("decl_range: `_root_.A.t` selects a private A.t", rng(b, "_root_.A.t") == ((1, 0), (1, 37)))
     b = tree("ctor", "inductive S where\n  | t\ntheorem t : True := trivial\n",
              {"S": [0, 0, 1, 5, 0, 10, 0, 11], "t": [2, 0, 2, 27, 2, 8, 2, 9]},
              refs=[[0, "T.X", "S.t"], {"definition": [1, 4, 1, 5, "S"], "usages": []},
@@ -121,6 +132,11 @@ try:
     check("decl_range: a declaration spelled with `_root_.` in its source is found", rng(b) == ((1, 0), (1, 34)))
     b = tree("univ", "theorem t.{u} : True := trivial\n", {"t": [0, 0, 0, 31, 0, 8, 0, 9]})
     check("decl_range: a name followed by its universes is found", rng(b) == ((1, 0), (1, 31)))
+    b = tree("auxsel", "macro_rules\n  | `(x) => `(1)\ntheorem t : True := trivial\n",
+             {"_aux_T_X___macroRules_x_1": [0, 0, 1, 16, 0, 0, 1, 16], "_aux_T_X___macroRules_y_1": [0, 0, 0, 11, 0, 0, 1, 16],
+              "t": [2, 0, 2, 27, 2, 8, 2, 9]})
+    check("decl_range: another declaration's name recorded outside its range (a `macro_rules` auxiliary) is no error",
+          rng(b) == ((3, 0), (3, 27)))
     b = tree("esc2", "theorem «N».t : True := trivial\n", {"N.t": [0, 0, 0, 31, 0, 8, 0, 13]})
     check("decl_range: a qualified name whose namespace component the source escapes is found",
           rng(b) == ((1, 0), (1, 31)))
@@ -168,8 +184,11 @@ try:
             ("a record with a negative field", tree("fn", one, {"t": [0, 0, 0, 27, 0, -1, 0, 9]}), "is malformed"),
             ("a record with a Boolean field", tree("fb", one, {"t": [0, 0, 0, 27, 0, True, 0, 9]}), "is malformed"),
             ("an empty name range", tree("fsel", one, {"t": [0, 0, 0, 27, 0, 8, 0, 8]}), "is malformed"),
-            ("a name range outside the declaration's", tree("fout", "theorem u : True := trivial\n" + one,
-             {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 0, 1, 0, 1, 8, 1, 9]}), "is malformed"),
+            ("a name range outside the test's declaration", tree("fout", "theorem u : True := trivial\n" + one,
+             {"u": [0, 0, 0, 27, 0, 8, 0, 9], "t": [0, 0, 1, 0, 1, 8, 1, 9]}), "recorded outside its declaration"),
+            ("a stale ilean whose name the source now declares at the root",
+             tree("rootst", "theorem _root_.t : True := trivial\n", {"FooBar.t": [0, 0, 0, 34, 0, 8, 0, 16]}),
+             "a stale ilean"),
             ("an ilean version that is a float", tree("vf", one, {"t": T0}, version=6.0), "version 6.0, not 6"),
             ("an ilean version that is a Boolean", tree("vb", one, {"t": T0}, version=True), "version True, not 6"),
             ("another declaration's record past the source",
@@ -320,17 +339,27 @@ try:
     check("the mutation list has no mutation of its named test's own file",
           [m["id"] for m in mc.MUTATIONS if m["file"] == m["test"][0]] == [])
 
-    # apply changes no byte outside its hunks: a lone CR and a CRLF
-    # elsewhere in the file are kept (no newline translation).
+    # apply changes no byte outside its hunks (no newline translation), and
+    # refuses a file holding a CR, unchanged; hunk_errors refuses it too.
     crf = os.path.join(work, "cr.lean")
-    raw = b'def q : String := "a\rb"\r\ndef n : Nat := 0\ndef z := 1\r\n'
+    raw = b'def q : String := "a\xe2\x9f\xa8"\ndef n : Nat := 0\ndef z := 1\n'
     with open(crf, "wb") as f:
         f.write(raw)
     applied = mc.apply(crf, [("Nat := 0", "Nat := 1")])
     with open(crf, "rb") as f:
         got = f.read()
-    check("apply: the bytes outside the hunk are unchanged (a lone CR and CRLFs kept)",
+    check("apply: the bytes outside the hunk are unchanged",
           applied is None and got == raw.replace(b"Nat := 0", b"Nat := 1"))
+    for label, raw in [("a lone CR", b'def q : String := "a\rb"\ndef n : Nat := 0\n'),
+                       ("CRLF line ends", b"def q := 1\r\ndef n : Nat := 0\r\n")]:
+        with open(crf, "wb") as f:
+            f.write(raw)
+        applied = mc.apply(crf, [("Nat := 0", "Nat := 1")])
+        with open(crf, "rb") as f:
+            got = f.read()
+        e = mc.hunk_errors(work, [dict(id="c", file="cr.lean", hunks=[("Nat := 0", "Nat := 1")])])
+        check(f"apply, hunk_errors: a file holding {label} is refused, unchanged",
+              applied == "the file holds a CR" and got == raw and len(e) == 1 and "holds a CR" in e[0])
 
     # classify: by position inside the half-open range; another file
     # never counts.
@@ -445,7 +474,9 @@ try:
           "and 27:33 (code points)",
           q.returncode != 0 and ":15:" in out and ":25:" in out and ":26:34:" in out and ":27:33:" in out
           and ":28:" in out)
-    if p.returncode == 0:
+    usable = p.returncode == 0 and all(isinstance(got[n], tuple) for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹", "t28"))
+    check("end to end: the classified tests' ranges are usable", usable)
+    if usable:
         res = {n: mc.classify(got[n], dict(test=("T/E.lean", n)), 1, out)[0]
                for n in ("s5", "t6", "𝔸", "t15", "t16", "𝔸𝔹", "t28")}
         check("end to end: the errors are t6's, t15's and t28's (on its attribute's line), not s5's, 𝔸's, "
@@ -481,12 +512,19 @@ try:
                 "local syntax \"@q\\\"\" : term\nmacro_rules | `(@q\") => `(0)\n"
                 "def q2 : Nat := @q\" /- note\n-/ theorem q3 : True := trivial\n"
                 "def q4 : String := s!\"{r#\"}\"#}\" theorem q5 : True := trivial\n"
-                "register_option q6 : Bool := { defValue := true }\n")
+                "register_option q6 : Bool := { defValue := true }\n"
+                "syntax:2 stx:2 \" <||> \" stx:1 : stx\n"  # 11 one `macro_rules` over two kinds, whose
+                "syntax:2 stx:2 \" <|||> \" stx:1 : stx\n"  #    auxiliaries' name ranges are the whole command
+                "macro_rules\n"
+                "  | `(stx| $p₁ <||> $p₂) => `(stx| orelse($p₁, $p₂))\n"
+                "  | `(stx| $p₁ <|||> $p₂) => `(stx| orelse($p₂, $p₁))\n"
+                "theorem q9 : True := trivial\n")
     il = mc.ilean_path(e2e, "T/Q.lean")
     p = lean_run(["-R", e2e, "-i", il, os.path.join(e2e, "T", "Q.lean")])
     want = {"q1": ((3, 0), (4, 47)), "q2": ((7, 0), (7, 19)), "q3": ((8, 3), (8, 31)),
             "q4": ((9, 0), (9, 31)), "q5": ((9, 32), (9, 60)),
-            "q6": ((10, 0), (10, 49))}  # sharing its range with its generated initializer
+            "q6": ((10, 0), (10, 49)),  # sharing its range with its generated initializer
+            "q9": ((16, 0), (16, 28))}
     for n in want:
         check(f"end to end (#417): the range of {n}", p.returncode == 0 and rng(e2e, n, "T/Q.lean") == want[n])
 
@@ -857,14 +895,16 @@ try:
                               text=True).stdout.strip()
     subprocess.run(["git", "init", "-q", prepo], check=True, env=genv)
     with open(os.path.join(prepo, "A.lean"), "w", encoding="utf-8", newline="") as f:
-        f.write("def pinned := 1 -- \u27e8\u27e9\r\ndef two := 2\r\n")
+        f.write("def pinned := 1 -- \u27e8\u27e9\ndef two := 2\n")
+    with open(os.path.join(prepo, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
+        f.write("def c := 1\r\n")
     with open(os.path.join(prepo, "Lost.lean"), "w", encoding="utf-8") as f:
         f.write("def lost := 1\n")
     os.makedirs(os.path.join(prepo, "Dir"))
     with open(os.path.join(prepo, "Dir", "In.lean"), "w", encoding="utf-8") as f:
         f.write("def inner := 1\n")
     os.symlink("A.lean", os.path.join(prepo, "Link.lean"))
-    g(prepo, "-c", "core.autocrlf=false", "add", "A.lean", "Lost.lean", "Dir/In.lean", "Link.lean")
+    g(prepo, "-c", "core.autocrlf=false", "add", "A.lean", "Cr.lean", "Lost.lean", "Dir/In.lean", "Link.lean")
     g(prepo, "commit", "-q", "-m", "pin")
     rev = g(prepo, "rev-parse", "HEAD")
     lost = g(prepo, "rev-parse", f"{rev}:Lost.lean")
@@ -906,6 +946,7 @@ try:
         return hm(i, *(hunks or [("x", "y")]), file=f)
     cases = [pm("at-pin", ".lake/packages/R/A.lean", ("def pinned := 1 -- \u27e8\u27e9\ndef two := 2\n", "")),
              pm("drifted", ".lake/packages/R/A.lean", ("def later := 1", "def later := 2")),
+             pm("crpin", ".lake/packages/R/Cr.lean", ("def c := 1", "def c := 2")),
              pm("renamed", ".lake/packages/R/Gone.lean"), pm("dirent", ".lake/packages/R/Dir"),
              pm("lost", ".lake/packages/R/Lost.lean"), pm("link", ".lake/packages/R/Link.lean"),
              pm("nocommit", ".lake/packages/W/X.lean"), pm("nogit", ".lake/packages/N/X.lean"),
@@ -1003,8 +1044,9 @@ try:
           and any(e.startswith("old-refs:") and "packed-refs" in e for e in oerrs)
           and "Git older" in osk.get(".lake/packages/R/A.lean", ""))
     if mc.git_no_fetch_ok():
-        check("pinned_source: a hunk is checked at the pin (CRLF and UTF-8 read as the tree is), not at HEAD",
+        check("pinned_source: a hunk is checked at the pin (UTF-8 read as the tree is), not at HEAD",
               not err("at-pin") and err("drifted"))
+        check("pinned_source: a file holding a CR at the pin is refused, as in the tree", err("crpin", "holds a CR"))
         check("pinned_source: a file the pin does not have, or has as a directory, is reported",
               err("renamed", "no file") and err("dirent", "no file"))
         check("pinned_source: a lost object, an absent commit and a non-checkout are reported with the reason",
@@ -1230,8 +1272,6 @@ try:
         if cmd[:2] == ["lake", "build"]:
             builds.append((cmd, [os.path.relpath(p, cwd) for p in metadata(cwd, "T/H.lean", "T/G.lean")
                                  if os.path.exists(p)]))
-            if "T.Gone" in cmd:  # Lake cannot build a module whose source is missing
-                return 1, "error: no such file or directory (error code: 2)\n  file: ./T/Gone.lean"
             if stub["rc"] or not stub["ilean"]:
                 return stub["rc"], "stub"
             with open(os.path.join(cwd, ".lake", "packages", "D", "X.lean"), "w", encoding="utf-8") as f:
@@ -1314,19 +1354,26 @@ try:
         calls.clear()
         builds.clear()
         ranges_called.clear()
-        mc.MUTATIONS = [dict(id="gone", file="T/F.lean", hunks=[("def f", "def f")], test=("T/Gone.lean", "t"),
-                             what="")]
-        out = io.StringIO()
-        mc.test_ranges = lambda *a: ranges_called.append(1) or saved_tr(*a)
-        try:
-            with contextlib.redirect_stdout(out):
-                rc = mc.main(["gone"])
-        finally:
-            mc.test_ranges = saved_tr
-        check("main: a named test whose source is missing fails the baseline build (status 1), which tried its "
-              "module, before the ranges and any mutant",
-              rc == 1 and "BASELINE FAIL" in out.getvalue() and [c for c, _ in builds] == [["lake", "build", "T.Gone"]]
-              and ranges_called == [] and ["mutant"] not in calls)
+        for tpath in ("T/Gone.lean", "T.H.lean", "T/H.txt"):  # missing; another module's alias; no .lean
+            if tpath != "T/Gone.lean":  # these exist: only their names are wrong
+                with open(os.path.join(dtree, tpath), "w", encoding="utf-8") as f:
+                    f.write("theorem t : True := trivial\n")
+            calls.clear()
+            builds.clear()
+            ranges_called.clear()
+            mc.MUTATIONS = [dict(id="gone", file="T/F.lean", hunks=[("def f", "def f")], test=(tpath, "t"),
+                                 what="")]
+            err = io.StringIO()
+            mc.test_ranges = lambda *a: ranges_called.append(1) or saved_tr(*a)
+            try:
+                with contextlib.redirect_stderr(err):
+                    rc = mc.main(["gone"])
+            finally:
+                mc.test_ranges = saved_tr
+            check(f"main: a named test file {tpath} that is no existing `.lean` source of its module stops the run "
+                  f"before the baseline build (status 2), naming it",
+                  rc == 2 and builds == [] and ["mutant"] not in calls and ranges_called == []
+                  and f"the named test file {tpath} is not an existing `.lean` source" in err.getvalue())
         calls.clear()
         err = io.StringIO()
         mc.MUTATIONS = [dict(id="alias", file="T/./H.lean", hunks=[("theorem u", "theorem u")],

@@ -38,11 +38,12 @@ After a baseline build that passes, a named test with no recorded range
 or more than one candidate, whose file cannot be read, or whose ilean
 is missing, malformed, of another version than ILEAN_VERSION or fails
 the source checks (a stale one) is a setup error (exit 2), before any
-mutant is built. A named-test file that does not exist, or that Lean
-cannot parse, fails the baseline build (exit 1) if setup reaches the
-build (a path not in normal form or a stale hunk in a repository file
-stops the run before it, exit 2; a package's hunks are checked after
-the build).
+mutant is built. A named-test file that Lean cannot parse fails the
+baseline build (exit 1) if setup reaches the build. Before the build, a
+path not in normal form, a named-test file that is not an existing
+`.lean` source of its module, a mutation of its test's own file, a
+stale hunk in a repository file or a file holding a CR stops the run
+(exit 2); a package's hunks are checked after the build.
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -6199,12 +6200,13 @@ def code_point_column(text, units):
 
 def _ilean_record(r):
     """An ilean v6 `decls` record: eight natural numbers, the declaration's
-    range then its name's (selection) range, each non-empty, the name
-    inside the declaration."""
+    range then its name's (selection) range, each non-empty. The name need
+    not lie inside the declaration (a `macro_rules` command's auxiliary
+    definitions have the whole command as their name's range); the test's
+    must (decl_range)."""
     return (isinstance(r, list) and len(r) == 8
             and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in r)
-            and (r[0], r[1]) < (r[2], r[3]) and (r[4], r[5]) < (r[6], r[7])
-            and (r[0], r[1]) <= (r[4], r[5]) and (r[6], r[7]) <= (r[2], r[3]))
+            and (r[0], r[1]) < (r[2], r[3]) and (r[4], r[5]) < (r[6], r[7]))
 
 
 def _letter_like(c):
@@ -6222,6 +6224,13 @@ def _id_rest(c):
     v = ord(c)
     return (c.isascii() and (c.isalnum() or c in "_'!?.")) or c in "«»" or _letter_like(c) or (
         0x2080 <= v <= 0x2089 or 0x2090 <= v <= 0x209c or 0x1d62 <= v <= 0x1d6a or v == 0x2c7c)
+
+
+def _unprivate(full, mod):
+    """FULL without the private prefix `_private.<MOD>.<n>.` Lean gives a
+    private name, if it has one."""
+    g = re.match(re.escape(f"_private.{mod}.") + r"\d+\.", full)
+    return full[g.end():] if g else full
 
 
 def _unique_members(pairs):
@@ -6277,20 +6286,23 @@ def decl_range(base, tfile, name):
     test file TFILE of the built tree BASE, from its module's ilean:
     1-based lines and 0-based code-point columns, as Lean's messages give
     them. NAME is matched by its last name components (any namespace or
-    private prefix before them) against every declaration the module
-    defines (`references`); one nested in another's range (a `where` or
-    `let rec` helper) or whose reference names another declaration as its
-    parent (a constructor, a field) is no candidate. None if the only candidate has no
+    private prefix before them), or, spelled `_root_.X`, as exactly X (a
+    private prefix aside), against every declaration the module defines
+    (`references`); one strictly nested in another's range (a `where` or
+    `let rec` helper), or whose reference definition lies inside the range
+    of the declaration it names as its parent (a constructor, a field), is
+    no candidate. None if the only candidate has no
     recorded range (Lean records most declarations, not all: a
     literal-only `def` may have none). SpanError if NAME is spelled with
-    `«»` or `_root_` (names that need `«»` are not supported), if the
+    `«»` (names that need `«»` are not supported), if the
     ilean is missing, unreadable, of another version or module, has no
     `decls` or `references`, or a record that is malformed or does not
     fit the source, if the name has more than one candidate, or if the
     source at the recorded name position is not the name (a stale ilean)."""
-    if "«" in name or name.startswith("_root_."):
-        raise SpanError(f"the test name {name} is spelled with `«»` or `_root_`: spell it as Lean prints it "
+    if "«" in name or name in ("_root_", "_root_."):
+        raise SpanError(f"the test name {name} is spelled with `«»`: spell it as Lean prints it "
                         f"(names that need `«»` are not supported)")
+    exact = name[len("_root_."):] if name.startswith("_root_.") else None
     path = ilean_path(base, tfile)
     rel = os.path.relpath(path, base)
     try:
@@ -6347,9 +6359,11 @@ def decl_range(base, tfile, name):
             if len(d) == 5 and d[4] not in ("", key[2]):
                 parents[key[2]] = d
     # A declaration whose definition names another as its parent is nested
-    # in it, if the parent is inside it when it has a range of its own (a
-    # `mutual` block's later declarations name the first as their parent,
-    # outside its range). A parent the module does not define is malformed.
+    # in it if its definition lies inside the parent's range, when the
+    # parent has one, and always when it has none (a `mutual` block's later
+    # declarations name the first as their parent, outside its range). A
+    # parent the module does not define is malformed; only this module's
+    # definitions are checked.
     inner = set()
     for child, d in parents.items():
         if d[4] not in defined:
@@ -6364,7 +6378,8 @@ def decl_range(base, tfile, name):
                                                        and (q[0], q[1]) != (p[0], p[1]) for q in pos.values()))
     # A private name is `_private.<module>.<n>.<name as declared>`, so it
     # also ends in `.<name>`.
-    hits = sorted(f for f in defined if isinstance(f, str) and (f == name or f.endswith("." + name))
+    hits = sorted(f for f in defined
+                  if (_unprivate(f, mod) == exact if exact is not None else (f == name or f.endswith("." + name)))
                   and not nested(f))
     if len(hits) > 1:
         raise SpanError(f"{name} is declared more than once ({', '.join(hits)})")
@@ -6377,10 +6392,14 @@ def decl_range(base, tfile, name):
             raise SpanError(f"{rel}: the range of {full} crosses that of {other} (a malformed ilean)")
     line = lines[sel[0] - 1]
     spelled = line[sel[1]:sel_end[1]]
+    if not (start <= sel and sel_end <= end):
+        raise SpanError(f"{rel}: the name of {full} is recorded outside its declaration (a malformed ilean)")
     plain, word = _components(full), _components(spelled)
-    if word[:1] == ["_root_"]:
-        word = word[1:]
+    rooted = word[:1] == ["_root_"]
+    if rooted:  # `_root_.X` declares exactly X
+        plain, word = _components(_unprivate(full, mod)), word[1:]
     if (sel[0] != sel_end[0] or not word or None in word or plain[len(plain) - len(word):] != word
+            or (rooted and plain != word)
             or (sel_end[1] < len(line) and _id_rest(line[sel_end[1]])
                 and not line.startswith(".{", sel_end[1]))  # .{u}: universes
             or (sel[1] > 0 and _id_rest(line[sel[1] - 1]))):
@@ -6491,6 +6510,10 @@ def hunk_errors(base, muts, require_packages=False, source=read_file):
             uninstalled = in_package(m["file"]) and (pkg is None or not os.path.isdir(os.path.join(base, pkg)))
             if require_packages or not uninstalled:
                 bad.append(f"{m['id']}: no file {m['file']}")
+            continue
+        if "\r" in s:  # as `apply` refuses it
+            bad.append(f"{m['id']}: {m['file']} holds a CR, which a mutation's file may not (hunks are matched "
+                       f"line by line, with LF)")
             continue
         for old, new in m["hunks"]:
             n = s.count(old)
@@ -6615,7 +6638,7 @@ def pinned_source(pins, skipped, unpinned, copied=None):
             text = git(gitdir, "cat-file", "blob", oid).decode("utf-8")
         except UnicodeDecodeError as e:
             raise SourceError(f"{file} at the pin is not UTF-8 text: {e}")
-        return text.replace("\r\n", "\n").replace("\r", "\n")
+        return text  # as `apply` reads the checkout at the pin: no newline translation
     return source
 
 
@@ -6640,6 +6663,14 @@ def setup_errors(base, muts, built):
     # extent away from the baseline's range.
     bad += [f"{m['id']} changes its named test's own file {m['file']}: name a test in another file"
             for m in muts if m["file"] == m["test"][0]]
+    # The named test's file must be the source of the module built for it
+    # (module_of): an existing `.lean` file whose path has no other `.`
+    # (`Spike.SemTests.lean` would name Spike/SemTests's module).
+    for tfile in sorted({m["test"][0] for m in muts}):
+        if not (tfile.endswith(".lean") and "." not in tfile[:-len(".lean")]
+                and os.path.isfile(os.path.join(base, tfile))):
+            bad.append(f"the named test file {tfile} is not an existing `.lean` source with no other `.` in its "
+                       f"path")
     return bad + hunk_errors(base, [m for m in muts if not in_package(m["file"])])
 
 
@@ -6664,10 +6695,13 @@ def classify(rng, m, rc, out):
 
 def apply(path, hunks):
     """Apply HUNKS to the file PATH, in turn, changing no byte outside
-    them: read and written without newline translation (newline=""), so a
-    lone CR or a CRLF elsewhere in the file is kept as it is."""
+    them: read and written without newline translation (newline="").
+    A file holding a CR is refused, unchanged (hunk_errors refuses it
+    too): its hunks, written with LF, would not match a CRLF."""
     with open(path, encoding="utf-8", newline="") as f:
         s = f.read()
+    if "\r" in s:
+        return "the file holds a CR"
     for old, new in hunks:
         n = s.count(old)
         if n != 1:
