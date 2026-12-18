@@ -2063,7 +2063,8 @@ the cases above:
 
 lld appends a zero-filled, writable `SHT_NOBITS` section,
 `.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
-boundary of lld's common page size. The reader leaves it out of the
+boundary of lld's effective common page size (`-z common-page-size`,
+bounded by the maximum page size). The reader leaves it out of the
 section view (`RawImage.sections`), as it leaves out the read-only notes
 and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
 (`Target/Elf.lean`): its name, `SHT_NOBITS` and writable, no symbol of
@@ -2080,22 +2081,28 @@ Left out, it is no piece of the model: nothing of ours is placed there.
 Its bytes are still mapped writable memory until something makes the
 pages of `PT_GNU_RELRO` read-only. With a dynamic loader, that is the
 pages its rounding to the system page covers, which can be none of the
-padding (with `-z common-page-size` below the system page). An
-executable with no `PT_INTERP` relies on the premise of *The dynamic
+padding (with `-z common-page-size` below the system page). A supported
+static `ET_EXEC` (no `PT_INTERP`) relies on the premise of *The dynamic
 loader* above: its startup code is trusted not to apply RELRO
-(`relroRanges` gives none there); `ld.so` still applies it to an
-`ET_DYN` file it loads without one. What is trusted is that the section is
+(`relroRanges` gives none for it). An `ET_DYN` file without
+`PT_INTERP` is either a static PIE, which `toRawImage` refuses, or a
+shared object, to which `ld.so` applies RELRO when it loads it, so
+`relroRanges` gives its ranges. What is trusted is that the section is
 lld's padding: no part of the program, which no code of the link
 addresses. A section failing any condition is left to the reader's
-ordinary rules; as lld writes it, a writable `SHT_NOBITS` section, the
-model's layout then refuses it when a nonempty writable file-backed
-section (`.data`) follows it. `Target/ElfTests.lean` tests the section
+ordinary rules; as lld writes it, a writable, non-executable
+`SHT_NOBITS` section (a `.bss` piece), the model's layout then refuses
+it when a nonempty writable file-backed section (`.data`) follows it (a
+writable and executable one the writable-and-executable check refuses). `Target/ElfTests.lean` tests the section
 reader (`rawSections`) on constructed files: which keep the padding in
 the section view and which the reader refuses (`relro_padding_out`,
-`relro_padding_kept`, `relro_padding_read_first`). It also tests the
-whole reader (`toRawImage`) on one parsed executable, with the padding
-omitted and kept, ending with `PT_GNU_RELRO` off a page boundary
-(`relro_padding_whole`). docs/design/MUTATIONS.md lists mutants that
+`relro_padding_kept`, `relro_padding_read_first`). It also tests
+`toRawImage` on modified parsed records of one executable (the added
+section and headers are not encoded in its bytes): the padding omitted
+and kept, ending with `PT_GNU_RELRO` off a page boundary, in a segment
+running past it, and in lld's order between `.got` and `.data`
+(`relro_padding_whole`). Decoding the section and segment headers from
+bytes is the parser's, tested elsewhere in the file. docs/design/MUTATIONS.md lists mutants that
 drop each condition and each of its separate checks: the name, the type,
 writability, the address check, the index check, the dynamic symbol
 table, and the RELRO end and segment type, plus the thread-local

@@ -96,7 +96,10 @@ section-name table, a symbol table with a local and two global symbols.
   `PT_GNU_RELRO` ends; and when its segment is executable) and
   `relro_padding_read_first` (a section meeting them is still refused
   for an overlap, a missing permission, no loading segment, or a range in
-  its segment's file-backed part).
+  its segment's file-backed part); and `relro_padding_whole` (`rpWhole`,
+  `rpLld`: `toRawImage` on modified parsed records, with the padding
+  omitted and kept, off a page boundary, in a segment running past it,
+  and in lld's order between `.got` and `.data`).
 
 Like the read-back tests (`Target/ImageTests.lean`), these are evaluated
 when the file is elaborated (`run_tac expectEq`): the kernel does not
@@ -2698,7 +2701,7 @@ theorem relro_padding_kept : True := by
   -- `0x403000`): `PT_GNU_RELRO` ending at `0x402020` (the padding ends
   -- after it, on the next page: no rounding of the RELRO end up), or at
   -- `0x403010` (the padding ends before it, in the same page: no
-  -- rounding of the padding's end); or no `PT_GNU_RELRO` at all (the
+  -- rounding of the RELRO end down); or no `PT_GNU_RELRO` at all (the
   -- padding's own `PT_LOAD` still ends with it); or a shorter padding.
   run_tac expectEq (rpNames (rpF (relroEnd := 0x402020))) rpKept
   run_tac expectEq (rpNames (rpF (relroEnd := 0x403010))) rpKept
@@ -2715,41 +2718,77 @@ theorem relro_padding_kept : True := by
 
 /-- A section meeting the four conditions is still read as any other
 first (#488's first review): overlapping `.got`, in a segment that does
-not grant `SHF_WRITE`, in no loadable segment, or in its segment's file
-part, it is refused. -/
+not grant `SHF_WRITE`, read permission or (for `SHF_EXECINSTR`, #488's
+fourth review) execute permission, in no loadable segment, or in its
+segment's file part, it is refused. -/
 theorem relro_padding_read_first : True := by
   run_tac expectEq (rpErr (rpF (gotSize := 0x40))) (some (.sectionsOverlap ".got" ".relro_padding"))
   run_tac expectEq (rpErr (rpF (padFlags := 4))) (some (.permission ".relro_padding" "SHF_WRITE, but its segment 3 is not writable (PF_W)"))
+  run_tac expectEq (rpErr (rpF (padFlags := 2))) (some (.permission ".relro_padding" "its segment 3 is not readable (PF_R)"))
+  run_tac expectEq (rpErr (rpF { rpSec with flags := 7 })) (some (.permission ".relro_padding" "SHF_EXECINSTR, but its segment 3 is not executable (PF_X)"))
   run_tac expectEq (rpErr (rpF (padSeg := false))) (some (.notLoaded ".relro_padding"))
   run_tac expectEq (rpErr (rpF (padFilesz := 0x10))) (some (.nobitsInFile ".relro_padding"))
   trivial
 
-/-- The whole reader (#488's third review): `elf`'s file with lld's
-padding after its `.bss`, `[0x401210, 0x401a00)` (index 7, extending
-segment 1), and a `PT_GNU_RELRO` ending with it, at an address that is
-not a page boundary (lld ends the two together at whatever boundary its
-`-z common-page-size` gives); `kept` adds a symbol of the padding. -/
-def rpWhole (kept : Bool := false) : Elf.File :=
+/-- `toRawImage` on a modified parsed record (#488's third review):
+`elf`'s parsed file with lld's padding after its `.bss`,
+`[0x401210, 0x401a00)` (index 7, in segment 1), and a `PT_GNU_RELRO`
+ending with it, at a synthetic address off any page boundary (lld ends
+the two together on a boundary of its effective common page size; the
+rule asks only that the ends be equal). Segment 1 ends at `loadEnd`,
+with the padding or past it; `kept` adds a symbol of the padding. -/
+def rpWhole (kept : Bool := false) (loadEnd : Nat := 0x401a00) : Elf.File :=
   match Elf.parse (elf {}) with
   | .ok f =>
     { f with
-      header := { f.header with phnum := 3 }
-      segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := 0x800 } else g) ++
+      header := { f.header with phnum := 3, shnum := 8 }
+      segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := loadEnd - 0x401200 } else g) ++
         [{ index := 2, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
            memsz := 0x800, align := 1 }]
       sections := f.sections ++ [{ rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }]
       symbols := f.symbols ++ (if kept then [rpSym f.symbols.length "p" 0x401300 7] else []) }
   | .error _ => rpF
 
+/-- lld's own order through `toRawImage` (#488's fourth review), on a
+modified parsed record: `elf`'s `.data` renamed `.got`, in the file part
+of segment 1; its `.bss` turned into the padding, `[0x401208, 0x402000)`,
+the segment's zero-filled tail, with `PT_GNU_RELRO` `[0x401200,
+0x402000)`; then a new `.data` (8 bytes, index 7) in a new segment at
+`0x402200`. -/
+def rpLld : Elf.File :=
+  match Elf.parse (elf {}) with
+  | .ok f =>
+    { f with
+      header := { f.header with phnum := 4, shnum := 8 }
+      segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := 0xe00 } else g) ++
+        [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x200, vaddr := 0x402200, filesz := 8,
+           memsz := 8, align := 0x1000 },
+         { index := 3, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
+           memsz := 0xe00, align := 1 }]
+      sections := f.sections.map (fun s =>
+          if s.index == 2 then { s with name := ".got" }
+          else if s.index == 3 then { rpSec with index := 3, addr := 0x401208, offset := 0x208, size := 0xdf8 }
+          else s) ++
+        [{ index := 7, name := ".data", type := 1, flags := 3, addr := 0x402200, offset := 0x200, size := 8,
+           link := 0, info := 0, entsize := 0 }] }
+  | .error _ => rpF
+
 /-- Through `toRawImage`: the padding is omitted and the rest is `elf`'s
-view, with its bytes; with a symbol in it, it is kept, writable and
-`@nobits`. -/
+view, sections (with their bytes) and symbols, also when its segment
+runs past it; with a symbol in it, it is kept, writable and `@nobits`,
+with the symbol. In lld's order (`rpLld`) it is omitted between `.got`
+and `.data`. -/
 theorem relro_padding_whole : True := by
   run_tac expectEq ((rpWhole).relroPadding { rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }) true
-  run_tac expectEq ((tlsView rpWhole).toOption.map (·.1)) (some okSections)
+  run_tac expectEq ((tlsView rpWhole).toOption) (some (okSections, okSyms))
+  run_tac expectEq ((tlsView (rpWhole (loadEnd := 0x401b00))).toOption) (some (okSections, okSyms))
   run_tac expectEq ((rpWhole.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
-  run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption.map (·.1))
-    (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)])))
+  run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption)
+    (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)],
+      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false }])))
+  run_tac (expectEq ((tlsView rpLld).toOption)
+    (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),
+      (".data", 0x402200, 8, true, false, false)], okSyms)))
   trivial
 
 end VerifiedCC.Target.ElfTests

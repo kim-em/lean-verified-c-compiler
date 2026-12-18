@@ -2102,7 +2102,8 @@ def dynMeta (s : Section) : Bool :=
 
 /-- **lld's `.relro_padding`**: the zero-filled writable section lld
 appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
-lld's common page size. It is not part of the program, and is left out
+lld's effective common page size (which `-z common-page-size` does not
+set alone: lld also bounds it by the maximum page size). It is not part of the program, and is left out
 of the section view (docs/TRUST.md) only when all four hold: the
 section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
 symbol of the symbol table or the dynamic symbol table is in it; and it
