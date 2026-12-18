@@ -98,7 +98,9 @@ any number, in link order. An input that does not exist is an error
 before the build's plan runs (the PIE probe and a link's record pre-scan
 may come first; `-###` reads no input), and an output named by `-o`
 that is also an input is refused (`input file 'X' is the same as output
-file`; `Driver.checkOutputNotInput` has the comparison). Beyond that a
+file`; `Driver.checkOutputNotInput` has the comparison: by real path, a
+name that does not resolve by its spelling, and never for `-o -` or `-o
+/dev/null`, as GCC's). Beyond that a
 build does what its command line says, as GCC does (but for the AST
 record of `-fvcc-ast-record=`, whose destination has its own rules,
 docs/LVCC-COMPILE.md: it replaces only a file that begins with the
@@ -122,9 +124,24 @@ file the driver reads: an unstaged link is given `-o a.out` explicitly
 `a.out`), and `-###` shows `-o a.out`. To a pure linker query
 (`-Wl,--version`) `defaultLinkOut` adds no `-o a.out` (a user's `-o` is
 kept): a query of foreign objects alone, such as Meson's probe, runs
-gcc's own line; one with recorded units follows the rules of *The link
-and the linked-image check* for whether the check takes it (#385 has the
-query's handling there). When `DEPENDENCIES_OUTPUT` or
+gcc's own line. A second deliberate difference: a final link with
+recorded units given an option after which ld writes no output (the
+queries `--version` and `--help`, and `--target-help` and
+`--print-sysroot`, either dash; `Driver.ldNoOutputNames`) that passes
+the checks made before the link (a staged link's own, *Staging*, among
+them), and whose link step then succeeds (ld can still fail on another
+option, which is then the error), fails after ld has answered (`the
+linker wrote no output`; `Driver.linkProduced`), where GCC exits 0: a
+query is not a link, and nothing it would publish has been checked. It
+publishes no image: a staged link leaves the file `-o` names as it was
+(but for the other outputs the user names, as *Staging* says). This holds
+whether or not the check takes the link (staged, or in place outside its
+scope, `-Wl,-z,lazy` say), with one exception in place: when the user's
+own dependency file has the output's name (not `/dev/null`), it is
+written as GCC writes it (*Dependency files*), and that write's changed
+stamp is taken for the link's output, which then succeeds as GCC's does; a partial link
+(`-r`) is not affected, and under `-fvcc-require-image-check` a link
+outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -190,9 +207,16 @@ GCC leaves none after a failure. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
 `-MMD`, `-MF`) is refused: the preprocessor reads those words after the
 driver's own, so the write could not be kept private; given directly, the
-same options work. When the dependency file has
+same options work, `-MF`, `-MT`, `-MQ`, `-MP` and `-MG` only in a
+dependency mode (`-M`, `-MM`, `-MD`, `-MMD`; `-MG` with `-M` or `-MM`), as
+GCC's preprocessor requires when no dependency variable (refused above)
+supplies a mode; `-MG` needs `-M` or `-MM` even then. A plan (`-###`) of
+`-c`, `-S` or a link, which preprocesses nothing, is not refused, as
+GCC's is not (a syntax check, `-fsyntax-only` without `-M` or `-MM`,
+refuses these options and `-MD`/`-MMD`, a plan included). When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
-`-S` the dependency file. The names are compared lexically when
+`-S` the dependency file; `-MF -` is standard output, never a file named
+`-`. The names are compared lexically when
 planning, `.` and empty components dropped (`./out.o` is `out.o`, but
 `sub/../out.o` is another name; `Driver.normPath`). `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
@@ -463,10 +487,14 @@ not affected). Nor are the pure linker queries (issue #39,
 probe), read with their operands (`-Wl,-Map,--version` names a map), on
 which the linker prints its answer and exits before it reads an input or
 writes an output; they get no note either. The exemption is for links
-with no C compiled in the invocation only: with a `.c` input the driver
-would compile it and then have no image to check, so such a final link
-is refused before anything runs, with or without the flag (PR #43's
-first review). A partial link (`-r`) is not checked in any case (see
+with no C compiled in the invocation and no recorded unit among the
+inputs only: with a `.c` input the driver would compile it and then have
+no image to check, so such a final link is refused before anything is
+compiled or linked (`-v` still prints its banner), with or without the flag (PR #43's first review), and a final
+link of recorded objects given any option after which ld writes no
+output (this exemption's two and `--target-help`, `--print-sysroot`)
+fails after ld has answered, having written no output, under the
+conditions *Inputs* states. A partial link (`-r`) is not checked in any case (see
 below), so `-r -Wl,--version` with a `.c` input is not refused: the
 linker prints its version and writes no object (issue #65). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
@@ -610,8 +638,9 @@ diagnostic `the time report is not written` (its wording is read by
 scripts/codegen-baseline.sh) and does not fail the build, which has already succeeded or
 failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
-name are refused for a checked link (`stagedLinkProblem`): a map named
-by a directory (`-Wl,-Map=DIR`, which would be `DIR/` and the staging name's basename
+name are refused for a checked link (`stagedLinkProblem`): the user's
+last map (ld writes the last `-Map` alone, so an earlier one is not
+judged) named by a directory (`-Wl,-Map=DIR`, which would be `DIR/` and the staging name's basename
 with `.map`) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
 would name the staged file) and `--force-exe-suffix`. A map named by a
@@ -1078,7 +1107,24 @@ is a script in a private directory
 every scratch directory) that inherits that directory,
 clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay
 writes no dependency file, in a link and under `--check-image=FILE`), and
-runs gcc. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
+runs gcc as the caller's `PATH` finds it from the caller's directory
+(`CUnit.resolveHostCC`), with that `PATH`, its relative and empty entries
+made absolute against the caller's directory (named through a link in the
+private directory when it has a `:`; a private directory with a `:` too
+is refused, and `TMPDIR` should then name one without), so that a
+wrapper's companion on a relative entry is the caller's (#385, a1). An
+entry beginning with `~` is kept as it is, for bash, which reads `~/bin`
+as the home directory's from any directory. Not covered: an entry
+beginning with `~` read any other way (literally, as `execvp` does, or
+bash's `~+`), an absolute path whose meaning depends on the current
+directory (`/proc/self/cwd`, or a link into it), a candidate that fails
+with an error other than not being there (a symbolic-link loop), which
+the launcher would stop at and the replay passes over (a file it may
+not execute, `EACCES`, both pass over), a script whose interpreter is
+missing, which the launcher passes over and the replay takes, and then
+fails, a wrapper that
+chooses its toolchain by the directory of its own `$0`, and a `PATH`
+that grows past the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
 its own headers) or `TZDIR` (the time zone database of `__DATE__` and
 `__TIME__`) is the caller's: it is read against the driver's directory
 meanwhile. A record's working directory must be absolute
@@ -1194,7 +1240,19 @@ is.
   outside the slice);
 * its recompiled assembly hashes differently from its record (the
   source, a header or an option changed since it was compiled): rebuild
-  the object;
+  the object. A known limit: the record does not hold the translation
+  time, so the replay expands `__DATE__` and `__TIME__` with its own
+  (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
+  assembly then hashes differently from its record's fails this way (a refusal,
+  never an unchecked image; #385). The standalone `--check-image` of a
+  recorded image, when it replays the image's records (not under
+  `--loader-only`, nor with the units given by `--unit` or `--c-unit`),
+  has the same limit: a changed assembly hash is this stale-record
+  refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
+  accepts: a sign, which GCC takes and the replay's built-in preprocessor
+  does not, can itself make the two disagree) in effect at the unit's
+  compilation, the link and any replaying `--check-image` makes those expansions
+  reproducible (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every
   replayed record, before the discards are read;
