@@ -20,9 +20,11 @@ the compiler emits decides them.
 * A return (`extRet`, `retOut`) carries the machine data at the return:
   of it, `Abi.AbiMatch` reads the result registers (`%rax`, then `%rdx`,
   or `%xmm0`).
-* Every data access of an instruction of our code (`mem`): its address
-  and the bytes it read or wrote, taken when that access was made (an
-  instruction may make several, as `rep movsb` does).
+* Every data access of an instruction of our code (`mem`): its address,
+  its width and, when they are determined, the bytes it read or wrote,
+  taken when that access was made (an instruction may make several, as
+  `rep movsb` does; `liftAccesses`), and whether the instruction is an
+  `xchg`.
 * The environment's operations (`envStep`, `exit`, `abort`, and those of
   `extRet` and `callIn`) are the C semantics' `EnvOp`s, as before.
 
@@ -33,13 +35,18 @@ events.
 namespace VerifiedCC.Target.Abi
 
 open VerifiedCC.C (EnvOp)
+open VerifiedCC.Target (DataAccess)
 
-/-- One data access of an instruction: its first address and the bytes
-it read or wrote, in address order, as they were when this access was
-made. -/
+/-- One data access of an instruction: its first address, its width in
+bytes, and the bytes it read or wrote, in address order, as they were
+when this access was made, when they are determined (`liftAccesses`):
+`none` for a write the step's end state does not record (the step
+faulted after it, or wrote one of its bytes again), and for a read of
+such a byte. The width is kept apart from the bytes, so that whether
+the access touches a range (`Abi.Touches`) never depends on them. -/
 inductive Access where
-  | read (addr : Nat) (bytes : List (BitVec 8))
-  | write (addr : Nat) (bytes : List (BitVec 8))
+  | read (addr width : Nat) (bytes : Option (List (BitVec 8)))
+  | write (addr width : Nat) (bytes : Option (List (BitVec 8)))
   deriving DecidableEq, Repr
 
 /-- Whether an access writes. -/
@@ -49,11 +56,66 @@ def Access.isWrite : Access → Bool
 
 /-- The first address of an access. -/
 def Access.addr : Access → Nat
-  | .read a _ | .write a _ => a
+  | .read a _ _ | .write a _ _ => a
 
-/-- The bytes of an access. -/
-def Access.bytes : Access → List (BitVec 8)
-  | .read _ bs | .write _ bs => bs
+/-- The width of an access, in bytes. -/
+def Access.width : Access → Nat
+  | .read _ w _ | .write _ w _ => w
+
+/-- The bytes of an access, when determined. -/
+def Access.bytes : Access → Option (List (BitVec 8))
+  | .read _ _ bs | .write _ _ bs => bs
+
+/-! ## The accesses of one step
+
+Kraken's step lists the spans of the data accesses it makes
+(`Target.OutA`), not their bytes. The bytes are reconstructed from the
+memories before and after the step. A read of a byte no earlier access
+of the step wrote sees the memory before the step. A byte the step
+writes exactly once holds, after the step, the value that write
+stored, which a later read of it in the same step also sees (a `rep
+movsb` from `a` to `a + 1` reads at `a + 1` the byte its first
+iteration wrote). Otherwise the bytes are not determined: a write when
+the step ends in a fault (no memory after it) or writes the byte again,
+and a read of a byte an earlier write of the step stored, in the same
+cases (docs/design/ABI-MATCH.md, section 2). -/
+
+/-- The number of the writes among `accs` that cover the byte at `x`. -/
+def writesAt (accs : List DataAccess) (x : Nat) : Nat :=
+  (accs.filter fun
+    | .write s => decide (s.lower.val ≤ x ∧ x < s.upper.val)
+    | .read _ => false).length
+
+/-- The byte at `x` as the access after the accesses `before` of a step
+whose accesses are `all` sees it (a read, `write` false) or stores it (a
+write): `m` is the memory before the step, `m'` the one after it, if the
+step ended in a successor state. -/
+def accByte (m : DataMem) (m' : Option DataMem) (all before : List DataAccess) (write : Bool) (x : Nat) :
+    Option (BitVec 8) :=
+  if !write && writesAt before x = 0 then X64.byte m x
+  else if writesAt all x = 1 then m'.bind fun m'' => X64.byte m'' x
+  else none
+
+/-- One access of a step, after the accesses `before`, with its bytes. -/
+def liftAccess (m : DataMem) (m' : Option DataMem) (all before : List DataAccess) (a : DataAccess) : Access :=
+  let lo := a.span.lower.val
+  let w := a.span.upper.val - a.span.lower.val
+  match a with
+  | .read _ => .read lo w ((List.range w).mapM fun i => accByte m m' all before false (lo + i))
+  | .write _ => .write lo w ((List.range w).mapM fun i => accByte m m' all before true (lo + i))
+
+/-- The accesses `rest` of a step whose accesses are `all`, after
+`before`. -/
+def liftFrom (m : DataMem) (m' : Option DataMem) (all : List DataAccess) : List DataAccess → List DataAccess → List Access
+  | _, [] => []
+  | before, a :: rest => liftAccess m m' all before a :: liftFrom m m' all (before ++ [a]) rest
+
+/-- **The data accesses of one step**, in order, with their bytes when
+determined: `accs` are the accesses Kraken's step made (`OutA`), `m`
+the memory before the step, and `m'` the memory after it, `none` if the
+step faulted. -/
+def liftAccesses (m : DataMem) (m' : Option DataMem) (accs : List DataAccess) : List Access :=
+  liftFrom m m' accs [] accs
 
 /-- The events of the open target semantics. -/
 inductive X64Event where
@@ -73,8 +135,11 @@ inductive X64Event where
   /-- Control reached the return address of the innermost call in, with
   machine data `d`. -/
   | retOut (d : MachineData)
-  /-- The data accesses of one instruction of our code, in order. -/
-  | mem (accs : List Access)
+  /-- The data accesses of one instruction of our code, in order
+  (`liftAccesses`). `xchg` says that the instruction is an `xchg` with
+  a memory operand: its read and its write of one span may then be one
+  source volatile write (`Abi.AccsMatch.xchg`). -/
+  | mem (xchg : Bool) (accs : List Access)
   /-- During a pending call out, the environment's operations `ops`. -/
   | envStep (ops : List EnvOp)
   /-- The environment ended the process with `exit(status)`. -/

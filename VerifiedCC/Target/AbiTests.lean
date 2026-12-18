@@ -17,6 +17,7 @@ mutant of them reaches these tests (docs/design/MUTATIONS.md).
 namespace VerifiedCC.Target.AbiTests
 
 open VerifiedCC.Target.Abi
+open VerifiedCC.Target (DataAccess)
 open X86Asm.Call (retLocOf)
 open VerifiedCC.C (AbiVal Dir SigCovered DefCovered)
 
@@ -415,11 +416,13 @@ theorem not_retAt_agg8 : ¬ RetAt (some (.agg [1, 0, 0, 0, 0, 0, 0, 0])) { regs 
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
   rintro ⟨ty, hty, -⟩; cases hty
 
-/-- An argument the environment did not pass (`AbiVal.unread`) has no
-case yet: no machine state holds it as an argument, even one whose
-`%rdi` is anything at all. -/
-theorem not_argsAt_unread (x : UInt64) : ¬ ArgsAt [.unread false 64] (md x 0 0 0x1000) 0x1008 := by
-  rintro ⟨tys, htys, -⟩; cases htys
+/-- An argument the environment did not pass (`AbiVal.unread`) is no
+argument of a call out: it has no bytes, so no register holds it. -/
+theorem not_argsAt_unread : ¬ ArgsAt [.unread false 64] (md 0 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
 
 /-! ## Calls out -/
 
@@ -529,7 +532,7 @@ theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2
   refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
   intro i v a hv ha
   match i, hv, ha with
-  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 0, hv, ha => cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
   | _ + 1, hv, _ => simp at hv
 
 theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] []) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
@@ -538,8 +541,9 @@ theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] []) (.callIn
 theorem not_abiMatch_callIn_args : ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 []) := by
   rintro ⟨-, -, tys, htys, -, h⟩
   cases htys
-  have := (h 0 _ _ rfl rfl).2
-  revert this; decide
+  rcases h 0 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, -, h⟩
+  · cases h
+  · revert h; decide
 
 /-- A return from the environment, or out of our code, has its result in
 the psABI's registers. -/
@@ -601,13 +605,124 @@ theorem abiMatch_abort_ops : AbiMatch X (.abort [.output 1 0x41]) (.abort [.outp
 
 /-- A call in reads a stack argument from the free stack: the window
 ends at the event's `top` ... -/
+theorem argsInAt_stack : ArgsInAt eight stkMd 0x1018 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact .inr ⟨rfl, ⟨by dsimp only [InWindow]; decide, Option.isSome_iff_exists.mpr ⟨_, stack7⟩⟩, stack7⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact .inr ⟨rfl, ⟨by dsimp only [InWindow]; decide, Option.isSome_iff_exists.mpr ⟨_, stack8⟩⟩, stack8⟩
+  | _ + 8, hv, _ => simp [eight] at hv
+
 theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1018 []) :=
-  ⟨rfl, rfl, argsAt_stack⟩
+  ⟨rfl, rfl, argsInAt_stack⟩
 
 /-- ... so the same mapped bytes do not match when the eighth reaches into
 the suspended caller's frame above `top`. -/
-theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1014 []) :=
-  fun ⟨_, _, h⟩ => not_argsAt_stack_crossing h
+theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1014 []) := by
+  rintro ⟨-, -, tys, htys, -, h⟩
+  cases htys
+  rcases h 7 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, ⟨h, -⟩, -⟩
+  · cases h
+  · dsimp only [InWindow] at h; revert h; decide
+
+/-! ## Arguments the environment did not pass (`AbiVal.unread`) -/
+
+/-- Seven `long`s of which the environment passed six: the seventh's slot,
+`[0x1008, 0x1010)`, reaches past the free stack's end `0x100C`. -/
+def sevenU : List AbiVal := eight.take 6 ++ [.unread false 64]
+
+/-- ... so the call in is matched with the seventh `unread` ... -/
+theorem argsInAt_unread_top : ArgsInAt sevenU stkMd 0x100C := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact .inl ⟨rfl, fun ⟨h, _⟩ => by dsimp only [InWindow] at h; revert h; decide⟩
+  | _ + 7, hv, _ => simp [sevenU, eight] at hv
+
+/-- ... and not with the seventh the mapped bytes there ... -/
+theorem not_argsInAt_unread_top_value :
+    ¬ ArgsInAt (eight.take 7) stkMd 0x100C := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  rcases h 6 _ _ rfl rfl with ⟨h, -⟩ | ⟨-, ⟨h, -⟩, -⟩
+  · cases h
+  · dsimp only [InWindow] at h; revert h; decide
+
+/-- ... and an `unread` seventh does not match a readable slot. -/
+theorem not_argsInAt_unread_readable : ¬ ArgsInAt sevenU stkMd 0x1018 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  rcases h 6 _ _ rfl rfl with ⟨-, h⟩ | ⟨h, -⟩
+  · exact h ⟨by dsimp only [InWindow]; decide, Option.isSome_iff_exists.mpr ⟨_, stack7⟩⟩
+  · cases h
+
+/-- A slot with an unmapped byte is not readable, though it lies in the
+free stack: the seventh is `unread` there. -/
+theorem argsInAt_unread_hole :
+    ArgsInAt (List.replicate 6 (.mk 64 0) ++ [.unread false 64]) { regs := { rsp := 0x1000 }, dmem := hole } 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact .inr ⟨rfl, trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    refine .inl ⟨rfl, fun ⟨_, h⟩ => ?_⟩
+    change (memBytes hole 0x1008 8).isSome = true at h
+    rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl] at h
+    simp only [List.mapM_cons, List.mapM_nil, byte_hole] at h
+    revert h; decide
+  | _ + 7, hv, _ => simp at hv
+
+/-- A register argument is always readable, so it is never `unread`:
+neither an INTEGER one in `%rdi` ... -/
+theorem not_argsInAt_unread_reg : ¬ ArgsInAt [.unread false 64] (md 0 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  rcases h 0 _ _ rfl rfl with ⟨-, h⟩ | ⟨h, -⟩
+  · exact h trivial
+  · cases h
+
+/-- ... nor an SSE one in `%xmm0`: its class keeps it out of the INTEGER
+registers and the stack. -/
+theorem not_argsInAt_unread_sse : ¬ ArgsInAt (eight.take 6 ++ [.unread true 64]) stkMd 0x100C := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  rcases h 6 _ _ rfl rfl with ⟨-, h⟩ | ⟨h, -⟩
+  · exact h trivial
+  · cases h
+
+theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU []) (.callIn 0x2000 stkMd 0x100C []) :=
+  ⟨rfl, rfl, argsInAt_unread_top⟩
+
+/-! ## Calls in to a definition the domain does not cover -/
+
+/-- A call in to an uncovered definition matches the machine's call in at
+its address with the same operations, whatever its registers hold. -/
+theorem abiMatch_callInUncovered :
+    AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 1 2 3 0x1003) 0 [.output 1 0x41]) :=
+  ⟨rfl, rfl⟩
+
+theorem not_abiMatch_callInUncovered_addr :
+    ¬ AbiMatch X (.callInUncovered 0x2000 []) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
+  rintro ⟨h, -⟩; cases h
+
+theorem not_abiMatch_callInUncovered_ops :
+    ¬ AbiMatch X (.callInUncovered 0x2000 [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
+  rintro ⟨-, h⟩; simp at h
+
+/-- ... and no other machine event. -/
+theorem not_abiMatch_callInUncovered_retOut : ¬ AbiMatch X (.callInUncovered 0x2000 []) (.retOut {}) := id
 
 /-- The closed model's return from `main` is `exit(status)`. -/
 theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 3) := ⟨rfl, rfl⟩
@@ -622,11 +737,11 @@ theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3]) (.m
 
 /-- A write of 4 bytes to the static volatile object is the source's
 volatile write of that value. -/
-theorem accsMatch_vol : AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] :=
+theorem accsMatch_vol : AccsMatch X false [.write 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] :=
   .vol .nil rfl (by decide) (by decide)
 
 /-- ... and not of another value. -/
-theorem not_accsMatch_vol_value : ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 2)] := by
+theorem not_accsMatch_vol_value : ¬ AccsMatch X false [.write 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 2)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
@@ -634,25 +749,25 @@ theorem not_accsMatch_vol_value : ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.
 
 /-- An access matched by no source event must not touch the static
 volatile object ... -/
-theorem not_accsMatch_unmatched_vol : ¬ AccsMatch X [.read 0x3002 [0]] [] := by
+theorem not_accsMatch_unmatched_vol : ¬ AccsMatch X false [.read 0x3002 1 (some [0])] [] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- ... nor straddle its start ... -/
-theorem not_accsMatch_unmatched_straddle : ¬ AccsMatch X [.read 0x2fff [0, 0]] [] := by
+theorem not_accsMatch_unmatched_straddle : ¬ AccsMatch X false [.read 0x2fff 2 (some [0, 0])] [] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- ... and a read is not a volatile write ... -/
-theorem not_accsMatch_kind : ¬ AccsMatch X [.read 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] := by
+theorem not_accsMatch_kind : ¬ AccsMatch X false [.read 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- ... nor has fewer bytes than the value's width ... -/
-theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 0x3000 (.mk 9 0x101)] := by
+theorem not_accsMatch_vol_width : ¬ AccsMatch X false [.write 0x3000 1 (some [1])] [.vol true 0x3000 (.mk 9 0x101)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
@@ -661,7 +776,7 @@ theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 
 /-- An extra access to the static volatile object after the matched one
 does not match. -/
 theorem not_accsMatch_extra_vol :
-    ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0], .read 0x3000 [0, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] := by
+    ¬ AccsMatch X false [.write 0x3000 4 (some [1, 0, 0, 0]), .read 0x3000 4 (some [0, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
@@ -671,7 +786,7 @@ theorem not_accsMatch_extra_vol :
 
 /-- A source access the machine does not make does not match. -/
 theorem not_accsMatch_missing_vol :
-    ¬ AccsMatch X [.read 0x3000 [1, 0, 0, 0]] [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] := by
+    ¬ AccsMatch X false [.read 0x3000 4 (some [1, 0, 0, 0])] [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
@@ -680,20 +795,20 @@ theorem not_accsMatch_missing_vol :
 /-- An empty access is no volatile event of an `unread` value of width 0,
 though its bytes are that value's (none): only a call in's arguments may
 be `unread`. -/
-theorem not_accsMatch_vol_unread : ¬ AccsMatch X [.read 0x3000 []] [.vol false 0x3000 (.unread false 0)] := by
+theorem not_accsMatch_vol_unread : ¬ AccsMatch X false [.read 0x3000 0 (some [])] [.vol false 0x3000 (.unread false 0)] := by
   intro h
   cases h with
   | skip _ h => cases h
   | vol _ hu _ _ => cases hu
 
 /-- An empty access touches nothing. -/
-theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
+theorem accsMatch_empty : AccsMatch X false [.read 0x3002 0 (some [])] [] := by
   refine .skip ?_ .nil
   rintro ⟨r, -, -, h, -⟩
   revert h; decide
 
 /-- ... but may touch anything else. -/
-theorem accsMatch_unmatched_other : AccsMatch X [.read 0x3004 [0]] [] := by
+theorem accsMatch_unmatched_other : AccsMatch X false [.read 0x3004 1 (some [0])] [] := by
   refine .skip ?_ .nil
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
@@ -701,23 +816,24 @@ theorem accsMatch_unmatched_other : AccsMatch X [.read 0x3004 [0]] [] := by
 /-- A block of two volatile events is one instruction's read and write,
 in order. -/
 theorem evMatch_rmw :
-    EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
+    EvMatch X (.mem false [.read 0x3000 4 (some [1, 0, 0, 0]), .write 0x3000 4 (some [2, 0, 0, 0])])
       [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] :=
   .mem (.vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide))
 
 /-- ... and not in the other order ... -/
 theorem not_evMatch_rmw_reordered :
-    ¬ EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
+    ¬ EvMatch X (.mem false [.read 0x3000 4 (some [1, 0, 0, 0]), .write 0x3000 4 (some [2, 0, 0, 0])])
       [.vol true 0x3000 (.mk 32 2), .vol false 0x3000 (.mk 32 1)] := by
   intro h
   cases h with
   | mem h =>
     cases h with
     | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+    | xchg hx => cases hx
 
 /-- ... nor at another address. -/
 theorem not_evMatch_vol_addr :
-    ¬ EvMatch X (.mem [.write 0x3000 [1, 0, 0, 0]]) [.vol true 0x3004 (.mk 32 1)] := by
+    ¬ EvMatch X (.mem false [.write 0x3000 4 (some [1, 0, 0, 0])]) [.vol true 0x3004 (.mk 32 1)] := by
   intro h
   cases h with
   | one h => exact (h : False).elim
@@ -737,14 +853,14 @@ theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x100
 /-- One instruction may make an ordinary access, then a volatile one
 outside the static volatile ranges (to an automatic volatile object). -/
 theorem evMatch_skip_then_vol :
-    EvMatch X (.mem [.read 0x5000 [7], .write 0x4000 [1, 0, 0, 0]]) [.vol true 0x4000 (.mk 32 1)] := by
+    EvMatch X (.mem false [.read 0x5000 1 (some [7]), .write 0x4000 4 (some [1, 0, 0, 0])]) [.vol true 0x4000 (.mk 32 1)] := by
   refine .mem (.skip ?_ (.vol .nil rfl (by decide) (by decide)))
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
 
 /-- An instruction's ordinary accesses are no C event; an observable
 machine event is never none. -/
-theorem evMatch_ordinary : EvMatch X (.mem [.read 0x5000 [7]]) [] := by
+theorem evMatch_ordinary : EvMatch X (.mem false [.read 0x5000 1 (some [7])]) [] := by
   refine .mem (.skip ?_ .nil)
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
@@ -978,9 +1094,159 @@ theorem not_defCovered_atomic_vaList_body :
 /-- An empty volatile range touches nothing. -/
 def Xe : Ctx := { addr := fun _ => none, volRanges := [(0x3001, 0x3001)] }
 
-theorem accsMatch_empty_range : AccsMatch Xe [.read 0x3000 [0, 0]] [] := by
+theorem accsMatch_empty_range : AccsMatch Xe false [.read 0x3000 2 (some [0, 0])] [] := by
   refine .skip ?_ .nil
   rintro ⟨r, hr, h, -⟩
   simp [Xe] at hr; subst hr; revert h; decide
+
+/-! ## Accesses whose bytes are not determined, `forbidden` and `xchg` -/
+
+/-- A volatile event needs the access's bytes: a write whose bytes are
+not determined performs none. -/
+theorem not_accsMatch_vol_none : ¬ AccsMatch X false [.write 0x3000 4 none] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol _ _ _ hb => cases hb
+
+/-- Whether an access touches a range is decided by its address and
+width, not its bytes: an unmatched access of undetermined bytes to the
+static volatile object does not match ... -/
+theorem not_accsMatch_unmatched_none : ¬ AccsMatch X false [.read 0x3002 1 none] [] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... one elsewhere does. -/
+theorem accsMatch_skip_none : AccsMatch X false [.write 0x3004 4 none] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+/-- An unmatched access to the static volatile object ends its block
+with `forbidden` ... -/
+theorem accsMatch_forbidden : AccsMatch X false [.read 0x3002 1 none] [.forbidden] :=
+  .forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... after the matched accesses before it ... -/
+theorem accsMatch_forbidden_after :
+    AccsMatch X false [.write 0x3000 4 (some [1, 0, 0, 0]), .read 0x3000 4 none] [.vol true 0x3000 (.mk 32 1), .forbidden] :=
+  .vol (.forbidden ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩) rfl (by decide) (by decide)
+
+/-- ... but not an access that touches no static volatile object. -/
+theorem not_accsMatch_forbidden_other : ¬ AccsMatch X false [.read 0x3004 1 none] [.forbidden] := by
+  intro h
+  cases h with
+  | skip _ h => cases h
+  | forbidden ht =>
+    obtain ⟨r, hr, -, -, h1, h2⟩ := ht
+    simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+/-- `forbidden` ends the block: nothing follows it. -/
+theorem not_accsMatch_forbidden_more :
+    ¬ AccsMatch X false [.read 0x3002 1 none, .write 0x3000 4 (some [1, 0, 0, 0])]
+      [.forbidden, .vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- An `xchg`'s read and write of the object are one volatile write, of
+the bytes written, whatever it read ... -/
+theorem accsMatch_xchg :
+    AccsMatch X true [.read 0x3000 4 none, .write 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] :=
+  .xchg rfl .nil rfl (by decide) (by decide)
+
+/-- ... but no other instruction's ... -/
+theorem not_accsMatch_xchg_plain :
+    ¬ AccsMatch X false [.read 0x3000 4 none, .write 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | xchg hx => cases hx
+
+/-- ... nor of two different spans ... -/
+theorem not_accsMatch_xchg_span :
+    ¬ AccsMatch X true [.read 0x3000 2 none, .write 0x3000 4 (some [1, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor of other bytes than the value's. -/
+theorem not_accsMatch_xchg_value :
+    ¬ AccsMatch X true [.read 0x3000 4 none, .write 0x3000 4 (some [2, 0, 0, 0])] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | xchg _ _ _ _ hb => revert hb; decide
+
+/-- ... nor of fewer bytes than the value's width ... -/
+theorem not_accsMatch_xchg_width :
+    ¬ AccsMatch X true [.read 0x3000 1 none, .write 0x3000 1 (some [1])] [.vol true 0x3000 (.mk 9 0x101)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | xchg _ _ _ hw _ => revert hw; decide
+
+/-- ... nor a write of an `unread` value, which an empty `xchg` would
+otherwise match. -/
+theorem not_accsMatch_xchg_unread :
+    ¬ AccsMatch X true [.read 0x3000 0 none, .write 0x3000 0 (some [])] [.vol true 0x3000 (.unread false 0)] := by
+  intro h
+  cases h with
+  | skip _ h =>
+    cases h with
+    | skip _ h => cases h
+    | vol _ hu => cases hu
+  | xchg _ _ hu => cases hu
+
+/-- An `xchg` is not a volatile read. -/
+theorem not_accsMatch_xchg_read :
+    ¬ AccsMatch X true [.read 0x3000 4 (some [1, 0, 0, 0]), .write 0x3000 4 (some [1, 0, 0, 0])]
+      [.vol false 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol h _ _ _ =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-! ## The bytes of a step's accesses (`liftAccesses`) -/
+
+/-- The accesses of the tests: a read and a write of `[0x1000, 0x1001)`. -/
+def rd : VerifiedCC.Target.DataAccess := .read ⟨⟨0x1000, by decide⟩, ⟨0x1001, by decide⟩⟩
+def wr : VerifiedCC.Target.DataAccess := .write ⟨⟨0x1000, by decide⟩, ⟨0x1001, by decide⟩⟩
+
+/-- The memory after a write of `0xAA` to `0x1000`. -/
+def stkW : DataMem := fill (fun _ => 0xAA) stk 0x1000 1
+
+theorem byte_stkW_1000 : X64.byte stkW 0x1000 = some 0xAA := by
+  unfold stkW; rw [byte_fill _ _ _ _ (by omega)]; rfl
+
+theorem byte_stk_1000 : X64.byte stk 0x1000 = some 1 := by rw [byte_stk]; rfl
+
+/-- A read then a write: the read sees the memory before the step, the
+write stores the byte after it. -/
+theorem lift_read_write :
+    liftAccesses stk (some stkW) [rd, wr] = [.read 0x1000 1 (some [1]), .write 0x1000 1 (some [0xAA])] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, rd, wr, DataAccess.span, byte_stk_1000, byte_stkW_1000]
+
+/-- A write then a read of the same byte (as in `rep movsb` from `a` to
+`a + 1`): the read sees the byte the write stored. -/
+theorem lift_write_read :
+    liftAccesses stk (some stkW) [wr, rd] = [.write 0x1000 1 (some [0xAA]), .read 0x1000 1 (some [0xAA])] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, rd, wr, DataAccess.span, byte_stkW_1000]
+
+/-- A step that faults after a write: the write's bytes, and those of a
+read of what it wrote, are not determined; a read before it still sees
+the memory. -/
+theorem lift_fault :
+    liftAccesses stk none [rd, wr, rd] =
+      [.read 0x1000 1 (some [1]), .write 0x1000 1 none, .read 0x1000 1 none] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, rd, wr, DataAccess.span, byte_stk_1000]
+
+/-- A step that writes a byte twice: neither write's bytes are determined. -/
+theorem lift_twice :
+    liftAccesses stk (some stkW) [wr, wr] = [.write 0x1000 1 none, .write 0x1000 1 none] := by
+  simp [liftAccesses, liftFrom, liftAccess, accByte, writesAt, wr, DataAccess.span]
 
 end VerifiedCC.Target.AbiTests
