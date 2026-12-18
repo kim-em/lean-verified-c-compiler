@@ -71,6 +71,7 @@ summarised here, not re-argued.
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
 | `Strings.lean` | the startup block of a string literal (`StrBlock`) and the bytes of an array initialised from one (`strInitBytes`) |
 | `Env.lean` | trace events, the environment's memory operations, external contracts |
+| `Profile.lean` | the profile of a translation unit: its implementation choices and its edition of C (`Std`, `Profile.ofStd`, `Profile.base`) |
 | `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
@@ -100,6 +101,7 @@ summarised here, not re-argued.
 | `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
 | `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), undefined behaviour at entry and in a callback, and which divergences are excused |
 | `SemTestsCallSpecObs.lean` | a postcondition that observes the entry (a byte before the call's write), the memory after the matching return, and the invocation's trace |
+| `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -249,9 +251,10 @@ point*; the intake refuses it), variadic functions in the intake (the
 semantics has their rules: *Variadic functions*), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals in
-the intake (the semantics has their rules: *String literals*; the intake
-refuses them), compound literals and
+those with a floating computation type have none yet), string literals as
+expressions in the intake (the semantics has their rules: *String
+literals*; for the intake's admission see `Slice.intake`, `Slice.prune`
+and `InSlice.strings`), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -327,24 +330,45 @@ Generalisations of the spike, each needed by C:
 
 ### Lazy addresses, exposure, placements
 
-Unchanged from the spike (MEMORY-SPIKE.md, *Addresses are revealed
-lazily*, *Pointer equality never reveals*): an address is chosen only when
-observed (pointer-to-integer conversion, reading a pointer's bytes as
-integers, passing it to the environment), nondeterministically, aligned,
-nonzero, in the target's address space (`Mem.addrBound`: the block, one
-past its end included, lies below `2 ^ 47`, the lower canonical half,
-which is the only memory a loaded x86-64 image maps,
-`Target.X64.Canonical`), disjoint from every revealed block with an
-overlapping lifetime, and consistent with every comparison observed so
-far. A placement no loaded image can have is so no placement of any
-execution: it cannot make `(long)&x` undefined by putting `x` at `2 ^ 63`
-(`long_ptrToInt_defined`; `RedUB.ptrToIntRange` still applies to
-narrower types, as `(int)&x` at `2 ^ 32`). An address that is never observed never
-constrains the layout, which is what lets the compiler keep objects in
-registers, merge slots, or remove allocations. An object that no
-placement can hold is undefined at its allocation, as an explicit
-restriction ("object too large to place"; the standard has no clause for
-it, 5.2.4.1 only bounds what an implementation must support).
+See MEMORY-SPIKE.md, *Addresses are revealed lazily* and *Pointer
+equality never reveals*. For when an address is chosen, see
+`Mem.Reveal` and its users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
+and for the conditions, `Mem.ValidAddr`, `Mem.addrBound` and
+`Target.X64.Canonical`. For the result of a conversion to an integer
+(C17 6.3.2.3p6), see `SemTestsDeep.ptrToInt_below_bound` and
+`RedUB.ptrToIntRange`. For recorded comparisons,
+see `Mem.observe`. For where blocks may lie, see `Block.Fits`,
+`Mem.Consistent` and `Mem.Placement` (issue #309,
+docs/design/RESOURCE-FAULT.md). A recursion
+as deep as C17's abstract machine allows
+(`unsigned f(unsigned n) { return f(n + 1u); }`, C17 6.5.2.2p11, 6.2.4p6,
+6.2.5p9) has an infinite silent execution with no undefined step from an
+activation of `f` satisfying `SemTestsRecursion.Inv`, at any depth
+(`SemTestsRecursion.recursion_diverges`, an existential suffix witness;
+that no execution is undefined is #350); for placements of many
+blocks, see `SemTestsDeep.deep_places` and `deep_recursion_places` (a
+synthetic placement witness, not an execution of a terminating
+recursion, which is #350 too). For the target's stack
+exhaustion, see `Open.Step.guard` (PLAN.md *Finite stack*); for when the
+theorems allow it, `Beh.Improves`. For what is undefined, see
+*Restrictions*, 1.
+
+**Bounded placements:** see `Mem.Placement` and `placement_of_consistent`. The
+reason is decision 72 (`SemTestsPlacement.two_holes_reveal`, `cmp_high_false`,
+`cmp_high_then_reveal`, `forced_aligned`).
+
+**Environment allocation, arguments and startup:** see `EnvOps.alloc`,
+`EnvBadOps.allocBad`, `ArgsMem.mk`, `Mem.KeepsBound`
+(`env_alloc_keeps_bound`, `argv_keeps_bound`) and `InitMem.placed`; the
+reason for `KeepsBound` is decision 72. For the bridge, see
+`Bridge.MemInv.placement` (*Startup state*).
+
+**Resource fallbacks:** see *Restrictions*, 1 (b), and each constructor.
+A fallback that fired on a bad
+choice while a good one exists would make undefined a program that need
+not be (decision 72). What a step computes from the addresses it picks
+is not angelic, below. The legacy per-placement rules are not changed
+for exhaustion: that is #375.
 
 **Placements are not angelic.** The placement is the implementation's
 choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
@@ -359,8 +383,7 @@ byte of a pointer to an unrevealed block and `ff ff 7f`, overflows when
 that block is at `0x7ffffffc` and is undefined, although other
 placements give it a result (`compound_placement_ub`).
 `RedUB.ptrToIntRange` is the instance for the conversion. Calls are not
-redexes: their placement choices (`ToAbi`, the sharing closure) are
-followed by no computation that can fail in the same step.
+redexes: see `CallStep` and `callUB`.
 
 ### Bytes and the uninitialised-read rule
 
@@ -396,7 +419,7 @@ undefined; the caller receives a dangling pointer.
 The semantics does **not** make reading an uninitialised automatic object
 whose address is never taken undefined (6.3.2.1p2 does): it yields an
 indeterminate value as for any object. This is more defined than C, so it
-only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input today; `Profile.std = .c99` once the edition PR lands, docs/design/CHOICE-ORACLE.md, section 10), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object whose address is never taken goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
+only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (`Profile.std = .c99`: a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input; *The edition and the C99 citations*), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object whose address is never taken goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
 
 `_Bool` (`Chunk.bool`): a byte other than 0 or 1 read as `_Bool` is a
 non-value representation (6.2.6.1p5, 6.2.5p2), and the read is undefined
@@ -434,9 +457,7 @@ no assumption that pointers to distinct structure types do not alias). <a id="c1
 
 ### Alignment
 
-An access of `n` bytes through an lvalue whose type has alignment `al`
-needs `al` to divide the address in **every** placement consistent with
-what has been observed (`Mem.Aligned`). C makes the conversion that
+For an access's alignment, see `Mem.Resolve` and `Mem.Aligned`. C makes the conversion that
 produces a misaligned pointer undefined (6.3.2.3p7), whatever is then
 done with the result (it may be discarded, or converted back): so the
 pointer-to-pointer conversion itself checks the alignment of the
@@ -500,6 +521,10 @@ placement record that keeps the aligned executions, and
 [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433)
 tracks the compiler's instance (`σ_gcc` permits every placement, so it
 still loses them until its placements are pinned).
+For a memory with no bounded placement (issue #309), see `Mem.Aligned`
+and `Mem.Placement`, and compare `SemTestsPlacement.forced_aligned` (a
+bounded memory) with `unbounded_misaligned` (no bounded placement;
+decision 72).
 
 ### Accesses (`Mem.Load`, `Mem.Store`, `Mem.Resolve`)
 
@@ -2179,20 +2204,15 @@ Each tagged conversion node of the frontend has one meaning:
 * `nullToPointer`: the null pointer (6.3.2.3p3);
 * `pointerToInt`: the address, exposing the block (6.3.2.3p6, TS 6010);
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
-  block whose address is not yet revealed, the conversion reveals one of
-  the consistent placements; if some consistent placement gives an
-  address the type cannot represent, that execution is undefined
-  (`RedUB.ptrToIntRange`, `Step.exprUBSome`), even though the in-range
-  placements give a result (`(int)&x`: `ptrToInt_high_placement_ub`);
+  block whose address is not yet revealed, see `Mem.PtrToInt` and
+  `RedUB.ptrToIntRange` (`(int)&x`: `ptrToInt_high_placement_ub`);
 * `intToPointer`: to a pointer to an object type, `Mem.IntToPtr`
   (6.3.2.3p5, TS 6010 PNVI-ae-udi); to a pointer to a function type,
   the function exposed at exactly that address, or empty provenance
   (`Mem.IntToFunPtr`; implementation-defined, 6.3.2.3p5);
-* `pointerToPointer`: the same value (6.3.2.3p1, p2, p7, p8), undefined
-  on the checked branch if not aligned for the referenced type (6.3.2.3p7,
-  *Alignment*); not checked from `void *` (`c17-4`) or when it only adds
-  qualifiers (6.3.2.3p2), and an implicit qualifier-only conversion at a
-  comparison is not checked either (`Red.convQualImplicit`, 6.5.9p2);
+* `pointerToPointer`: see `Conv.ptrToPtr`, *Alignment* and, for an
+  implicit qualifier-only conversion at a comparison,
+  `Red.convQualImplicit` (6.3.2.3p1, p2, p7, p8, 6.5.9p2);
 * `toVoid`: the value is discarded (6.3.2.2);
 * `lvalue`: reading the object (6.3.2.1p2), `Red.load`; undefined if a
   side effect on it in the designator is unsettled (6.5p2, *Unsequenced
@@ -3882,9 +3902,8 @@ integers.
   and continues at the labelled statement (`gotoS`). Splitting the jump
   changes no behaviour (both steps are silent, and the second only
   allocates), and lets the compiled code free and then allocate in two
-  instructions. Entering blocks whose objects cannot be placed is
-  undefined, as for a block entered in order (`gotoUB`,
-  `switchEnterUB`; *Restrictions*, 1).
+  instructions. Entering blocks: see `gotoUB`, `gotoInUB` and
+  `switchEnterUB` (*Restrictions*, 1).
 * **A declaration reached again** (6.8p3). Each time a declaration is
   reached in the order of execution, its initialiser runs again, and the
   value of an object declared without one becomes indeterminate. Only a
@@ -4095,8 +4114,7 @@ typedef that sets no bound (*Excluded* below).
   unrepresentable (6.5.3.4p2, 6.5p5) and the arithmetic undefined, so
   this is more defined than C. A pointer difference divides by the same
   wrapped stride (`vmPtrDiff`). <a id="c17-120"></a>*More defined than C17 (6.5.3.4p2, 6.5p5): forbids* assuming that the element size of pointer arithmetic on a pointer to a VLA type is representable (deducing `p + 1 != p`).
-* **Too large** (`Step.vlaAllocUB`). A size that no placement can hold
-  is undefined, as for any automatic object (*Restrictions*, 1;
+* **Too large**: see `Step.vlaAllocUB` (*Restrictions*, 1;
   `vla_alloc_unplaceable_ub`). Nothing else bounds the stack on the C
   side. A target that runs out of stack faults, which the refinement
   theorem allows as a machine-side behaviour after a prefix of a source
@@ -4285,11 +4303,9 @@ typedef that sets no bound (*Excluded* below).
   `alloca(0)` calls in a row; lean-cc reserves the byte. The byte is
   indeterminate, and an access to it is defined, more than GCC
   promises.
-* **Too large** (`Step.allocaUB`). An `alloca` that no placement can hold
-  is undefined (*Restrictions*, 1; `alloca_huge_ub`), as is one of an
-  indeterminate size (`alloca_indet_ub`). As for VLAs, the C side has no
-  other stack bound, and stack exhaustion is the target's permitted
-  fault.
+* **Too large**: see `Step.allocaUB` (*Restrictions*, 1;
+  `alloca_huge_ub`, `alloca_indet_ub`); for the target's stack fault,
+  see `Open.Step.guard`.
 * **The stack-bound certificate is compiler side.** PLAN.md (*Finite
   stack*) asks for a certificate bounding the stack of programs without
   unbounded recursion whose VLAs and `alloca` sizes are bounded. The
@@ -4835,9 +4851,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
 * **Entry.** A statement expression `({ ... })` at an evaluable
-  position starts when no conflict is pending (`Step.stmtExprS`). Its
-  objects are allocated as a block's are (`AllocLocals`; objects that
-  cannot be placed are undefined, `Step.stmtExprUB`, restriction 1;
+  position starts as `Step.stmtExprS` gives. For
+  its objects, see `AllocLocals` and `Step.stmtExprUB` (restriction 1;
   `stmt_expr_alloc_ub`). Its statements run in the same activation, and
   the enclosing full expression waits in the continuation
   `Cont.stmtExpr bs value body e c k` with a hole for the value, as it
@@ -5054,19 +5069,12 @@ A call node whose operands are all evaluated is either:
   (`ExposeClosure`), and the event `extCall f args` hands control to the
   environment.
 
-Otherwise the call is undefined (`Step.callUB`): calling through a
-pointer that is not to a live function (6.5.2.2p1, 6.3.2.3p8), through an
-incompatible type or with arguments that do not agree (6.5.2.2p6, p9),
-with an indeterminate argument or a dangling pointer (restriction),
-violating the callee's contract precondition (the library's clause), or
-with parameters that cannot be placed (restriction).
+For when a call is undefined, see `CallStep`, `Step.callUB` and
+`VaCallOut` (C17 6.5.2.2p1, p6, p9, 6.3.2.3p8; the library's clause for
+a contract's precondition; *Restrictions*, 1).
 
-Returning into a caller of the units fills its hole (`retInternal`).
-Returning to the environment converts the value to an ABI value while
-the activation's objects are alive, then frees them, then takes the
-sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
-the address of a local is defined, and the environment receives a
-dangling address.
+For returns, see the `ret` constructors of `Step` (for a local's
+lifetime, C17 6.2.4p2).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -5538,9 +5546,9 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   write, with its event: the store is `Step.initV`'s, then the address is
   revealed and the value becomes an ABI value, as for a store
   (`vol_init_event`, `vol_ptr_init_event`; it is not silent,
-  `vol_init_not_silent`). Zero initialisation of an element of a
-  volatile array is a volatile write of zero (`vol_zero_event`,
-  `vol_zero_not_silent`). A zero step over an array with volatile parts
+  `vol_init_not_silent`). For zero initialisation of an element of
+  a volatile array, see `Step.initZeroVol` and `initZeroVolUB`
+  (`vol_zero_event`, `vol_zero_not_silent`). A zero step over an array with volatile parts
   (`hasVolatile`; `volatile int a[2] = {};`, an empty list, a GNU
   extension in C17 (C23's, 6.7.10) that strict C17 rejects
   (`frontend_strict_partial`), is one zero step over the whole array,
@@ -5670,17 +5678,11 @@ unsigned i; } u` is defined, though `i`'s bytes meet `s.tail`'s,
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
-non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`;
-and an `asm` statement's register output, which the semantics reads
-before the block (`"+r"`, `Step.asmVolUB`, `asm_vol_rw_ub`, judged with
-the overlap of the register outputs in one complete placement, as
-`asmUB` judges, `asm_vol_overlap_placed_not_ub`) and stores to
-after it (`Step.asmRetVolUB`, once the block ends, judged by the bytes
-since the destinations keep no lvalue; a block that traps stores
-nothing, `asm_vol_out_ub`) as an ordinary lvalue; a memory
-operand is accessed by the block itself), and it is undefined, whether or not it is
-otherwise defined, when it touches an object defined `volatile`
-(`VolTouch`). Only an access the semantics covers is so judged, each
+non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`),
+and it is undefined, whether or not it is otherwise defined, when it
+touches an object defined `volatile` (`VolTouch`). For an `asm`
+statement's register output, see `AsmArgs`, `Step.asmVolUB` and
+`Step.asmRetVolUB` (a memory operand is accessed by the block itself). Only an access the semantics covers is so judged, each
 rule by its own check: an ordinary access (`RedUB.volObj`) when its node
 is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
 (`volVa`) when its node is of `RedInSlice`; a bit-field access
@@ -5689,14 +5691,12 @@ is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
 type has no volatile part and, for an assignment, a known layout
 (`LaidOut`); a `memcpy` (`volCopy`) of more than no bytes; a
 compare-exchange's `*expected` (`AtomicUBSome.volExpected`) when the
-node is of `AtomicNodeIn`; and an `asm` register output (`Step.asmVolUB`,
-`asmRetVolUB`) when the block's operands have a meaning (`AsmItemsOK`)
-and its register outputs do not overlap (`AsmOutsDisjoint`). So GNU
-`v += &g` with `g` a function, `va_arg` of a `double`, `(*p).f += 1.0L`
-and an `asm` statement with an operand that has no meaning or with
-overlapping register outputs stay refusals (`vol_fnptr_add_not_ub`,
-`va_vol_double_not_ub`, `bf_vol_ld_not_ub`, `asm_vol_mixed_not_ub`,
-`asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
+node is of `AtomicNodeIn`; and an `asm` register output (see
+`Step.asmVolUB` and `asmRetVolUB`). So GNU `v += &g` with `g` a
+function, `va_arg` of a `double` and `(*p).f += 1.0L` stay refusals
+(`vol_fnptr_add_not_ub`, `va_vol_double_not_ub`, `bf_vol_ld_not_ub`);
+for `asm` operands without a meaning or with overlapping register
+outputs, see `asm_vol_mixed_not_ub` and `asm_vol_overlap_not_ub`. When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
 `(*a).b` and `a->b` for a declared array `a`, which designate an element
 of `a`, for `a[k]` element `k` when `k` is an index whose value its
@@ -6835,17 +6835,9 @@ choice; `Tls.lean`):
   and its instance map (`threadStart_LV`, `threadStart_after_change`:
   the instances hold the initial bytes even after the main thread's
   instance changed). `ThreadStart L m m' t τ` is the relational form a
-  semantics steps by: it is `Mem.threadStart` with a witness that the
-  new memory still has a consistent placement, so a start that leaves no
-  room for its instances is not a step (`threadStart_placed`,
-  `threadStart_no_room`), and it needs the tick unused: no block of `m`
-  is born at `m.clock`. Every other allocation advances the clock
-  (`Mem.alloc`), so this fails only after an instance allocated outside
-  a thread's start (`Mem.allocTls` alone), and then the start is not a
-  step (`threadStart_tick_used`). It also needs no block at `m.next` or
-  after (as `InitMem.noOther` and every allocation keep), so that
-  `Mem.allocTls` overwrites none (`threadStart_cursor_used`). So the units' blocks born at `t` after
-  startup are exactly that thread's instances. The new instances are unshared
+  semantics steps by: see `ThreadStart` (`threadStart_placed`,
+  `threadStart_huge_none`, `threadStart_room_beyond`,
+  `threadStart_tick_used`, `threadStart_cursor_used`). The new instances are unshared
   and unrevealed, also those of objects with external linkage
   (`threadStart_exported_unshared`), although foreign code on the new
   thread may name such an object by its symbol: the environment reaches
@@ -7153,11 +7145,10 @@ environment has control (`State.wait`), it may:
   must not be variadic; a K&R definition may be called, its arguments
   read with the types it receives (the promoted ones, `Param.incoming`),
   which is how a caller with a matching prototype passes them (a foreign
-  `int f(void);` calling `int f() { ... }`, `callIn_knr_ok`). A callback
-  whose parameters cannot be placed is undefined after its event
-  (`Step.callInUB`, restriction 1): the callback was made, so the trace
-  prefix before the undefined behaviour includes it (PLAN.md, *The
-  correctness theorems*; `callIn_ub_has_event`);
+  `int f(void);` calling `int f() { ... }`, `callIn_knr_ok`). See
+  `Step.callInUB`, `Step.envPlaceUB`, `EnvViolation` and
+  `Event.callInUncovered` (restriction 1; PLAN.md, *The correctness
+  theorems*; `callIn_ub_has_event`);
 * terminate the process (`exit status ops`, `abort ops`), after its
   operations `ops`;
 * compute silently during an external call, for a while or for ever
@@ -7192,14 +7183,13 @@ its own (shared and exposed from the start; the units reach them only
 through the addresses they are given), and frees of objects it allocated
 (`Mem.EnvOps`), and its observable input and output (`EnvOp.output fd v`,
 `EnvOp.input fd v`: a byte written to or read from a file, 5.1.2.3p6),
-which do not touch the units' memory. The first operation that is not
-permitted, after operations that were, is a contract violation
-(`Mem.EnvBadOps`); a read that disagrees with memory before any
-violation makes the response impossible (the spike's rule). An
+which do not touch the units' memory. See also `Mem.ReadOK`,
+`Mem.EnvBadOps`, `EnvViolation` and `Step.envPlaceUB`. An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
-(`env_alloc_over_unit_bad`). Neither is an allocation that meets the
+(`env_alloc_over_unit_bad`); see also `EnvBadOps.allocBad` (issue #309).
+Neither is an allocation that meets the
 image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
@@ -7279,8 +7269,7 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
 * **The shape rule** (`CallInShape`, `RetShape`, with `AbiShape`,
   `AbiVal.shape` and `tyShape` in `C/AbiDomain.lean`). A response whose
   values do not have the shapes the callee's parameters or the pending
-  call's result give is impossible, not a violation, as a read that
-  disagrees with memory is. Otherwise the source could pick a response
+  call's result give is impossible, not a violation. Otherwise the source could pick a response
   that says nothing about the machine's values, an `extRet none` for an
   `int` call or a `callIn fa []` for a one-parameter function, and excuse
   everything after it as the environment's violation. The shape of a
@@ -7288,10 +7277,8 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
-  call returns `none`. With no pending call, a return is a violation
-  whatever result it carries, except an `unread` one, and unless a read
-  in its operations disagrees with memory before any violation: those
-  are impossible, as for every response.
+  call returns `none`. For a return with no pending call, see `RetShape`,
+  `EnvViolation` and `EnvRespOK`.
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
@@ -7307,12 +7294,8 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   the relation does not cover (an aggregate or `long double` parameter
   or result, a parameter of enumerated type, a `va_list` parameter, a
   K&R parameter recorded with an atomic type the promotions change) has
-  its own event, `callInUncovered fa ops`, which carries no arguments. It
-  is the environment's violation when `fa` is a function the environment
-  may call (`CallInTarget`) whose definition is not covered, and the
-  operations do not have a read that disagrees with memory before any
-  violation (as for every response, such a read makes it impossible; one
-  after an earlier violation is excused with the rest). A definition `CallInTarget`
+  its own event (see `Event.callInUncovered`, `EnvViolation` and
+  `envRespOps`). A definition `CallInTarget`
   refuses (a variadic one, or a static one the environment never saw)
   takes no `callInUncovered`: a `callIn` there with any arguments is the
   no-target violation above. A `callIn` at an uncovered definition is impossible,
@@ -7531,8 +7514,10 @@ Each external function is specified by a `Contract`:
   prototype of its promoted parameter types. A type without a prototype
   makes every call undefined.
 
-* `pre : List Event → List Val → Mem → Prop`, the units' obligation, on
-  the trace of the execution before the call (as for `allowed`), the
+* `pre : Std → List Event → List Val → Mem → Prop`, the units'
+  obligation, at the calling unit's edition (*Edition-indexed library
+  clauses*, below), on the trace of the execution before the call (as
+  for `allowed`), the
   arguments with their provenance and the memory at the call. A call
   violating it is undefined behaviour of the units; each contract cites
   the library clause that makes it so (for example 7.22.3.3p2 for `free`
@@ -7551,19 +7536,23 @@ Each external function is specified by a `Contract`:
   reads it, no `EnvOp` observes it, and the environment cannot observe
   it either: the definitions are its own, fixed before the execution, so
   a contract that wanted to depend on them can state them in `type` and
-  `knr`. Letting `pre` read it would also let a contract tell C from the
-  compiled IRs, which do not keep it (`Lc` and `Cfg` give their
-  preconditions the same view): a call could then be defined in C and
-  undefined in `Lc`, which no compiler can preserve. With the view, a
-  precondition that reads `extDefs` sees none bound, at every call and
-  in every IR (`env_view_ignores_extDefs`, `ext_pre_blind`,
-  `main_ret_pre_blind`; IR/Lc/SemTests `lc_ext_pre_blind`, IR/Cfg/SemTests
-  `ext_pre_blind`).
+  `knr`. Letting `pre` read it would also let a contract tell two C
+  executions apart by bookkeeping the program does not observe. With the
+  view, a precondition that reads `extDefs` sees none bound, at every
+  call (`env_view_ignores_extDefs`, `ext_pre_blind`,
+  `main_ret_pre_blind`). The compiled IRs (`Lc`, `Cfg`) check no library
+  clause of a contract: they do not know the units' editions, and where
+  C's check fails, C is undefined or its environment has broken its
+  contract, which every behaviour of theirs that extends C's trace to
+  that point refines (`Beh.Improves`: the source's trace up to the
+  undefined step, or up to and including the offending response for an
+  environment violation, is a prefix of the target's).
 * `knr : Bool`, with `type`: the definition is old-style, and `type` is
   the prototype of its promoted parameter types (the exceptions of
   6.5.2.2p6 apply to a call without a prototype, `ExtTypeOK`).
-* `allowed : List Event → List AbiVal → List Event → Event → Prop`, the
-  environment's obligation: which response (`extRet`, `callIn`, `exit`,
+* `allowed : Std → List Event → List AbiVal → List Event → Event → Prop`,
+  the environment's obligation, at the edition of the unit that made the
+  pending call: which response (`extRet`, `callIn`, `exit`,
   `abort`, `envStep`) it may give, given the trace of the whole
   execution so far (`log`: the earlier calls and their responses, so
   the environment's state: the handlers `atexit` registered, and in
@@ -7573,7 +7562,7 @@ Each external function is specified by a `Contract`:
   and the functions they call, each recorded in the nearest pending
   external call's `hist` only: `recordEv`, `vol_step_event_nearest`). A
   response that is not allowed is a contract violation.
-* `diverge : List Event → List AbiVal → List Event → Prop`, whether, after `log` and `hist`, the
+* `diverge : Std → List Event → List AbiVal → List Event → Prop`, whether, at the pending call's edition and after `log` and `hist`, the
   environment may compute silently for ever instead of responding: the
   environment's obligation (a contract can so tell a function that never
   returns but computes for ever from one that must respond, as `exit`,
@@ -7591,6 +7580,47 @@ Each external function is specified by a `Contract`:
   at once (PR 21's second review; `forbidden_idle_immediate_return`).
   During the `exit` that returning from `main` is, the environment's only
   silent step keeps the call pending (`exit_contract_no_idle`).
+
+**Edition-indexed library clauses** (decision 70(b)). The library
+clauses, `pre`, `allowed` and `diverge`, take the edition (`C.Std`) of
+the unit the call is made from, `(L.profile u).std`. The rules that
+consult `pre` and `allowed` (among them `CallStep.external`,
+`FltCallOut`, `CallReady`, `ContractOK` and through it `EnvViolation`,
+`Step.extRet`, `Step.extRetNoreturnUB`, `Step.envStep`,
+`CStep.mainRet` and `CStep.mainRetUB`) select the clause the environment supplies for that
+edition; `diverge` is consulted by no rule (`Step.envIdle` is
+unconditional, as above) and states whether silent divergence at the
+pending call is permitted at its edition (`Contract.any`'s permits it). A supplied
+contract can so state each edition's clause 7 where they differ
+(ISO/IEC 9899:1999 with its corrigenda, cited from N1256, for `.c99`;
+N1570 with C17's corrections, N2176, for `.c17`), and a C99 unit and a
+C11/17 unit calling the same function are each held to their own. The
+contracts are the environment's (`EnvSpec.contract`, `Contract.any` by
+default): no function has its ISO contract unless the environment
+supplies it. A
+response to a pending call (`ContractOK`), and its obligation not to
+diverge, are judged at the edition its call was judged at: the edition
+of the unit of the call's activation, which the pending frame keeps. The
+definition is not edition-indexed: `type`, `knr` and the binding they
+make (`Mem.extDefs`, `ExtDefOK`) are the environment's one definition of
+the symbol, shared by every unit whatever its edition. The call of
+`exit` that returning from `main` is is judged at `main`'s unit's
+edition (`CStep.mainRet`). Tests: `SemTestsEdition`. The driver's intake
+refuses a C99 unit for which the built-in preprocessor reads the
+contents of the system header `<threads.h>`, C11's thread support
+library (C11 7.26), which C99 lacks (any read of its contents counts: by `#include`, C17 6.10.2, or by
+the preprocessor's extensions and options, such as `-include`,
+`#include_next`, `#import`, and in a GNU dialect `#embed` and
+`__has_embed`, a read that returns the contents; not the initial load
+of the unit's primary input, though a later read of the same file
+counts), and every C99 unit under the host preprocessor,
+of whose reads the intake has no record (docs/DRIVER.md,
+*`<threads.h>` in a C99 unit*). A call in a C99 unit to a function it
+declares itself under one of the library's names (`thrd_yield`) has no
+treatment particular to the name: it follows the ordinary intake,
+linkage and call rules, and a call that goes to the environment is
+judged by the contract, if any, that the environment supplies for the
+caller's edition (C99 has no ISO contract of it).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to
@@ -7890,8 +7920,8 @@ Undefined behaviour at the start, `Step.asmUB`:
   obligation, `asm_pre_ub`, `asm_s0_pre_ub`): a block that divides
   needs a nonzero divisor.
 
-These kinds of block are refused, that is, stuck rather than undefined
-(`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`):
+**Operand refusals** (see `AsmItemsOK`, `AsmDisjoint`, `Step.asmEnter`,
+`Step.asmUB` and `Step.asmPlaceUB`):
 
 * a register output of a volatile type: its store after the block would
   be a volatile access that the block's events do not describe
@@ -7946,36 +7976,15 @@ These kinds of block are refused, that is, stuck rather than undefined
 * two register outputs whose objects share a byte, whatever their widths
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
-  order open. The refusal comes first: `asmUB` asks for disjoint
-  outputs too, checked on the operands' lvalues alone
-  (`AsmOutsDisjoint`), so such a block is stuck whatever its contract's
-  precondition (`asm_overlap_stuck`, for every `EnvSpec`) and whether or
-  not its other operands can be prepared (`asm_overlap_indet_not_ub`:
-  with an indeterminate input as well). The refusal is of the block,
-  checked once every operand has been evaluated; it does not precede
-  the operands' evaluation. A conflict between operands' evaluations is
-  undefined as it happens (`asmConflictUB`, 6.5p2, as for any operator's
-  operands), even when the outputs evaluated so far overlap:
-  `asm("" : "=r"(a[i]), "=r"(a[i]) : "r"(i = 0))` with `i` 0, evaluated
-  outputs first, is undefined at the input's write of `i`, before any
-  overlap is checked.
+  order open. See `asmEnter`, `asmUB` (`AsmOutsDisjoint`) and
+  `asmPlaceUB` (`AsmOutsApart`; `asm_overlap_stuck`, for every `EnvSpec`;
+  `asm_overlap_indet_not_ub`: with an indeterminate input as well). For
+  a conflict between operands' evaluations, see `asmConflictUB` (6.5p2,
+  as for any operator's operands).
 
-As for a volatile access (`volUB`), the start and the undefined cases
-are both checked, for blocks with operands and without (`asmEnter`,
-`asmS0`, `asmUB`, `asmS0UB`), after the addresses of the live blocks
-have been fixed (`Mem.RevealMore`), in a complete placement
-(`Mem.AllPlaced`: every live block has an address). So a precondition
-is checked in the execution's placement: one that holds there stays
-true, as no later reveal can move a block, and one that holds in every
-placement is never undefined because an address is not fixed yet
-(`asm_unplaced_not_ub`: a contract asking that `z` have an address). A
-contract whose precondition asks a memory operand's address to be
-16-byte aligned is undefined in the executions where the object,
-aligned to 4, is placed at another address, even if some placement
-would meet it (`asm_pre_placement`, for a block without operands, which
-also starts with `z` placed elsewhere), and the block starts in the
-executions with a placement that meets it, in the memory with that
-placement (`asm_pre_placement_enter`).
+For the start and these undefined cases, see `asmEnter`, `asmS0`,
+`asmUB`, `asmS0UB`, `asmPlaceUB` and `asmS0PlaceUB` (`asm_unplaced_not_ub`,
+`asm_pre_placement`, `asm_pre_placement_enter`).
 
 **While the block runs** the environment has control (`State.wait` with
 a `Frame.asm`), and its responses are checked against the block's
@@ -8253,9 +8262,9 @@ stays private (`str_startup_witness`). `InitMem` fixes no particular
 address. The statements' initial states (`Main.ImageMem`) are unchanged.
 They count only the symbols' blocks (`m.next = syms.length`), which is
 exact for every unit the intake accepts, since such a unit has no
-literals (`InSlice.strings`, so `Linked.strs = []`). For a unit with
-literals no startup memory matches an image, so the statements say
-nothing of it. Placing literals in the image (at their units' labels
+retained literal objects (see `InSlice.strings` and `strs_nil_of_lower`). For a
+unit with retained literal objects see `Main.RefinesAt`, `Main.ImageStart`
+and `strs_nil_of_lower`. Placing literals in the image (at their units' labels
 `tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
 the intake, together with the compiler's emission of them.
 
@@ -8355,10 +8364,12 @@ startup memory holds them like any other static initialiser.
 
 **Refusals.**
 
-* An array with a volatile part, or inside a volatile object (`volAbove`:
-  the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
-  has volatile type, 6.5.2.3p3), initialised from a literal
-  (`volatile char s[3] = "ab"`) has no rule
+* An automatic array's string step (`InitStep.string`; for its premises
+  see `C.Step.initString`) into an array with a volatile part, or inside
+  a volatile object (see `C.volAbove`; the member `s` of `volatile
+  struct { char s[3]; } x = { "ab" };`, 6.5.2.3p3, 6.7.3p9), initialised from
+  a literal (`volatile char s[3] = "ab"`, or the wide `volatile unsigned
+  short s[3] = u"ab"`, 6.7.9p15) has no rule
   (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
   The steps are taken in order, so a volatile store after it among the
   frontend's steps cannot be made before it: in `struct { volatile char
@@ -8381,21 +8392,60 @@ startup memory holds them like any other static initialiser.
   semantics, where the events of a volatile structure object are not
   modelled yet, *Volatile accesses*), and its initialiser's events are
   made, as for any refused construct reached after an effect.
+  <a id="c17-138"></a>*Less defined than C17 (6.7.9p14, p15, 6.5.2.3p3), for automatic
+  initialisation: kept out by* `slice.init`
+  (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, and the member of a
+  volatile structure in tests/lean/IntakeTests.lean), besides
+  `slice.type` for the volatile object itself. A static one (`static
+  volatile char a[3] = "ab";`, or a file-scope volatile structure with
+  such a member) takes no string step: its bytes are flattened startup
+  data, with no `slice.init` (tests/lean/IntakeTests.lean); for which
+  checks refuse it see `Slice.checkGlobal`, `Slice.checkCompObj` and
+  `Bounds.checkGlobal`. For an
+  automatic volatile object with a designated initialiser (`volatile
+  struct S x = { .s = "ab" };`, tests/intake/reject/string-init-volatile-designator.c,
+  `slice.volatile-designator`) see `Driver.frontendSlice` and
+  `Driver.VolInit.volDesignators`.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
-  say, and the frontend gives its `InitStep.string`) has no rule:
-  `Step.initString` asks for an integer element type, and an object of
-  enumerated type has no access anywhere in the semantics (`chunkOf`);
-  enumerated types are not types of the slice.
-* The intake refuses every unit with a string literal (`slice.string`,
-  `InSlice.strings`), as it refuses their uses (`slice.expr`,
-  `slice.init`): the compiler emits no literal objects yet. The check is
+  say): for an automatic one (an `InitStep.string`) see
+  `C.Step.initString`; for a standalone static one see
+  `C.Linked.WF.defTypes` and `C.objSize`. <a id="c17-139"></a>*Less defined than C17
+  (6.7.9p15, 6.7.2.2p4), for these two: kept out by* `slice.type` (the
+  array of enumerations, at file scope or automatic) and, for an
+  automatic one, `slice.init` (tests/lean/IntakeTests.lean, `enum E a[]
+  = U"ab"`). A member of a static structure has startup bytes in the
+  semantics (see `C.initBytes`); the intake refuses its type, an intake
+  restriction (see `Slice.checkCompObj`).
+* For the units the intake refuses see `Slice.prune` and
+  `InSlice.strings` (`slice.string`), and for the uses `Slice.checkExpr` and
+  `Slice.ExprNode.forbidden?`: the compiler emits no literal objects yet. An array
+  initialised from a literal is in the intake (docs/design/SLICES.md,
+  *Arrays initialised from string literals*), by two paths (a later
+  designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
+  6.7.9p19, makes the frontend expand the literal into scalar
+  initialisers instead, as for any other array). An automatic
+  one is an `InitStep.string` of code units, referencing no
+  `StringData`: see `Slice.compInitStep` and `Slice.strArrOk`
+  (`slice.init`), and for the rule `C.Step.initString`. A static one is
+  a typed `StaticInit.string` of code units: see `Slice.checkStaticInit`
+  and `Slice.checkGlobal`; its startup bytes are the frontend's
+  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` refuses the
+  `Program.strings` entries that survive `prune`. The automatic
+  initialisation of the rows of an array of arrays from literals stays
+  refused (`Slice.rowsOnPath`, also through a structure member); the definition
+  of a file-scope static structure with such a member is accepted, each row a typed
+  `StaticInit.string` and its startup bytes the enclosing initialiser's
+  flattened `GlobalInit.flat` (`C.initBytes`), though indexing the rows is outside
+  the slice. The check is
   on the unit's `strings`, after `prune` has removed the literals that no
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
   those of the unused header definitions it removes, and those the
-  frontend records but folds away (`sizeof "abc"`), so such units are
-  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests). The compiler's proofs therefore see units with no
-  literals (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
+  frontend records but folds away (`sizeof "abc"`); for such units'
+  verdicts see `Slice.prune` and `Slice.intake` (`unused_helper_string_pruned` in tests/lean/IntakeTests for
+  the header definitions; the `intake?` guard on `sizeof "abc"` there
+  for the folded operand). The compiler's proofs therefore see units with no
+  retained literal objects (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
   semantics, which is larger than the intake, has the rules above.
 * `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
   frontend's making; the semantics treats it the same.
@@ -8443,12 +8493,18 @@ enforced, *Effective types*), `restrict` (6.7.3.1, `Restrict.ignored`),
 the contraction of floating expressions (6.5p8, `FpContract.off`), the
 termination of iteration statements (6.8.5p6, `LoopProgress.preserved`:
 a loop that does not terminate diverges) and signed overflow (6.5p5,
-`SignedOverflow.undefined`). Each field has one value, the one the
-rest of this document describes, so no rule reads the profile yet; a
-second value comes with the rules that read it. The profile is per unit,
+`SignedOverflow.undefined`). Each of these choice fields has one value,
+the one the rest of this document describes, so no rule reads them yet;
+a second value comes with the rules that read it. The profile also
+records the unit's edition of C (`Profile.std`, `.c99` or `.c17`;
+decision 70(b)), which the library clauses of the contracts read
+(*External contracts*, *Edition-indexed library clauses*); every other
+rule is the same at both editions (*The profile and its costs*, *The
+edition and the C99 citations*). The profile is per unit,
 as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
 take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
-which the driver sets from the flags (docs/DRIVER.md, *The profile*).
+which the driver sets from the flags and the edition from `-std=`
+(docs/DRIVER.md, *The profile*, *Dialect*).
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition
@@ -8762,8 +8818,10 @@ units with them have their semantics through symbol resolution
 (*Linkage attributes and inline definitions*), whose result has none.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
-(`Slice.checkGlobal`). The link is a non-PIC executable, in which a
-definition in the executable binds every reference from the executable:
+(`Slice.checkGlobal`). The link is an executable, PIE or not, and its
+units may be compiled under any code model (`nonPic`, `pie`, or `pic`
+for `-fpic` and `-fPIC` objects); a definition in the executable binds
+every reference from the executable:
 no other component can interpose it. TODO (code-model slices): shared
 libraries, where a default-visibility definition can be interposed, so a
 call to it is not known to be internal.
@@ -9904,13 +9962,9 @@ undefined from startup (`openInit` starts in `wrong`, `CStep.bootUB`;
 No external function's definition is fixed yet (`Mem.extDefs` is empty:
 the first call of each fixes it).
 
-The blocks the environment can reach (`ExportReach`: symbols with
-external linkage, the environment's own blocks, and everything reachable
-from them through pointers stored whole) are shared, exposed and at their load addresses; the others
-are unrevealed and unexposed. Some placement of all of them is
-consistent (so all of them fit below `Mem.addrBound`, as they must in a
-loaded image). The open semantics starts in `wait []` with the
-environment in control and the empty trace.
+For which blocks are shared, exposed and revealed at startup, see
+`InitMem`, `ExportReach` and `InitMem.placed`; for the open semantics'
+initial state, see `openInit`.
 
 ## Closing: the whole-program semantics (`closedLTS`)
 
@@ -9985,6 +10039,12 @@ are about the open semantics `openLTS` in an environment `E`.
   infinite execution that stays inside the call has environment progress
   (`total`). A contract violation by the environment (`envWrong`) is
   excused: that state has no step and is neither undefined nor stuck.
+  So is the environment's placement fallback (`EnvPlaceStep`,
+  `Step.envPlaceUB`: a response whose operations need a placement and
+  have no outcome, explicit restriction 1 (b), which no contract of a C
+  function can rule out): `safe` is stated per step, with that one
+  exception. The units' own fallbacks (`Step.retOutShareUB`,
+  `Step.asmS0PlaceUB`) are not excused.
 * **Environment progress** (`Sem.InfExec.Progress`): no depth that the
   execution eventually never drops below has infinitely many
   environment turns at exactly that depth. A pending operation that
@@ -10022,7 +10082,8 @@ are about the open semantics `openLTS` in an environment `E`.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
-  have no step: `retOut` converts the result (`ToAbiRet`, which exposes
+  be undefined (the units' resource fallback `Step.retOutShareUB`):
+  `retOut` converts the result (`ToAbiRet`, which exposes
   the block a pointer result points to, if any: a null pointer has
   none), frees the callee's scopes, then shares the live blocks the
   environment and the result reach, transitively, that are still
@@ -10049,7 +10110,9 @@ are about the open semantics `openLTS` in an environment `E`.
 `SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
 (`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
 `_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
-what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
+what the environment reaches (`h_share_ub_rejected`, by `safe`: the
+units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
+`noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
 `KeepsInv.ret`), a call whose entry to an `asm` block breaks it as it
 yields (`y_breaks_priv`, a negated `KeepsInv` for the call to `y`, with
@@ -10112,9 +10175,7 @@ numbers here are C17's (unchanged from C11).
   pointers, each stored whole (eight fragments, as a store of a pointer
   writes them), to the first character of its string, and the null
   pointer last (`argvBytes`; p2: `argv[argc]` is a null pointer;
-  `argv_reads`, `argv_null_end`). The addresses are the environment's
-  choice: any for which the memory has a consistent placement
-  (`Mem.Consistent`). Each object (`Mem.allocArg`) is
+  `argv_reads`, `argv_null_end`). For the addresses, see `ArgsMem.mk`. Each object (`Mem.allocArg`) is
   * writable: p2 makes the parameters and "the strings pointed to by the
     `argv` array" modifiable (`argv_str_writable`). The array itself is
     writable too (`argv_array_writable`), a model choice more defined
@@ -10201,14 +10262,12 @@ numbers here are C17's (unchanged from C11).
   to `argc` and to a pointer to `argv[0]` (`mainArgs`; `BindParams`, as
   for any call: the parameters are automatic objects of `main`, freed
   when it returns; `boot_argv`). `int main(void)` receives nothing, the
-  arguments still being in memory. Parameters that cannot be placed are
-  undefined at startup, the explicit restriction "object too large to
-  place" (`CStep.bootParamsUB`, as `Step.callInUB` for a callback;
-  `void_main_boot_defined`: never for `int main(void)`).
-* **Returning.** Unchanged: a `return` from the `main` the runtime called
-  is a call of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which
-  needs an empty call stack, so a recursive call of `main` returns as any
-  call does), and reaching the `}` of `main` returns 0, since the frontend
+  arguments still being in memory. See `CStep.bootParamsUB`,
+  `void_main_boot_defined` and
+  `params_place_beyond` (a placement witness; a full boot witness is
+  #350). For a `volatile int argc`, see `volEntry` and `initVolUB`.
+* **Returning.** For a `return` from `main`, see `CStep.mainRet`
+  (5.1.2.2.3); reaching the `}` of `main` returns 0, since the frontend
   appends `return 0;` to the body of `main` with parameters as without
   (`frontend_main_returns_zero`).
 * **Intake.** Unchanged. Closing is not in the main theorems (they are
@@ -10449,7 +10508,9 @@ than C17 says what it forbids (*Conventions*).
 profile record that names them (`C.Profile`, one per unit,
 `Linked.profile`; *Linking*, *The profile of each unit*) and the driver
 flags that select them (docs/DRIVER.md, *The profile*) have landed
-(#232); each field has one value, so no rule reads it yet. The rules
+(#232); each choice field has one value, so no rule reads it yet (the
+profile's edition, `std`, is read by the library clauses alone: *The
+edition and the C99 citations*). The rules
 that will read the fields, with their further values, come later
 (docs/design/C17-PROFILE.md, sections 3 and 8).
 
@@ -10460,6 +10521,86 @@ that will read the fields, with their further values, come later
 | no contraction of floating expressions (docs/PROFILE.md, `FP_CONTRACT` off; an explicit `#pragma STDC FP_CONTRACT ON` is not honoured either, its own row below) | 6.5p8 | contraction that can change the result relative to separate rounding, such as a fused multiply-add whose product is inexact (GCC's default for GNU C is `-ffp-contract=fast`); a fused instruction that gives the separately rounded result stays allowed |
 | an iteration statement that does not terminate diverges, also one whose controlling expression is not a constant expression and that makes no input or output, volatile access, synchronisation or atomic operation in its body, its controlling expression or (for `for`) its third expression | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates |
 | signed overflow undefined, as C17 | 6.5p5 | nothing (C17's own choice; `-fwrapv` would be more defined) |
+
+### The edition and the C99 citations
+
+Each unit's profile records its edition of C (`Profile.std`; decision
+70(b)): `.c99` for ISO/IEC 9899:1999 with its corrigenda (cited from
+WG14 N1256), `.c17` for C11 and C17 (cited from N1570, with C17's
+corrections; docs/SOURCES.md). The driver selects it from `-std=`
+(docs/DRIVER.md, *Dialect*: the C99 modes are `.c99`; the C11, C17 and
+C18 modes, and no `-std=`, are `.c17`; C23 is refused with C input).
+`Profile.ofStd` is the profile of an edition, `Profile.base` C17's.
+
+Only the library clauses of the contracts read it today, at the edition
+of the unit a call is made from (*Edition-indexed library clauses*).
+Every other rule is the same at both editions: a C99 unit has the
+semantics this document gives. The table below checks that semantics
+against C99 for each choice it resolves: the fields of the choice record
+(docs/design/CHOICE-ORACLE.md, section 3) and the profile's choice
+fields. Where C99 leaves more freedom than C11/17, the semantics keeps
+C11/17's, so a C99 unit's behaviours are among those C99 allows. Where
+C99 leaves less, the row says so. The other C99-only departures are
+listed apart: `c17-127` (*Bytes and the uninitialised-read rule*) and
+the edition-sensitive rules of docs/design/CHOICE-ORACLE.md, section 4.
+
+**Sequencing.** C99 orders evaluation by sequence points (N1256
+5.1.2.3p2, listed in its Annex C). Between two of them, the order of
+evaluation and of side effects is unspecified (6.5p3). An object
+modified twice, or modified and read other than to determine the value
+stored, is undefined (6.5p2). C11 orders evaluation by "sequenced
+before" and indeterminate sequencing (5.1.2.3p3, 6.5p2). The semantics
+reads a C99 unit's evaluation with C11's relation (*Evaluation positions
+and order*, *Unsequenced accesses*), whose edges include every sequence point of
+C99's core language (those of library operations, such as the
+conversions of a formatted input or output function, are the
+contracts'). Two readings apply where C99's words are weaker:
+
+* A called function's body runs as a whole, before or after each of the
+  caller's other evaluations (C11 6.5.2.2p10). C99 states no such rule.
+  It has a sequence point before the call (6.5.2.2p10) and one at the
+  end of each full expression of the body (6.8p4), and the semantics
+  reads these as C11 states the rule. A compound assignment's read,
+  with respect to a call in its right operand (C11 6.5.16.2p3), is read
+  the same way.
+* The expressions of one initialiser list are indeterminately sequenced
+  (C11 6.7.9p23). In C99 the order of their side effects is unspecified
+  (6.7.8p23), and an initialiser is one full expression (6.8p4) with no
+  sequence point between its list's expressions. So
+  with `int i = 0;`, `int a[2] = { i++, i++ };` is undefined in C99
+  (6.5p2) and defined in C11. The semantics is more defined than C99 here: it forbids treating
+  such an initialiser in a C99 unit as undefined.
+
+| Field | C11/17 | C99 (N1256) | A C99 unit |
+|---|---|---|---|
+| `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | 6.5p2, p3; 5.1.2.3p2 and Annex C; 6.5.2.2p10 (a sequence point before the call) | C11's, by the reading above |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2; 6.5p2 (the prior value read only to determine the value stored) | the same freedom, but for a read of the stored object that determines where it is stored (`int a[1] = {0}; a[a[0]] = 1;`): undefined in C99 (6.5p2), defined in C11, whose store is sequenced after the value computations of both operands (6.5.16p3); the semantics defines it, keeping C11's; a store beside a sibling call, and a postfix `++`/`--` as a single evaluation with respect to a call (C11 6.5.2.4p2, which C99 lacks), by the reading above |
+| `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | 6.5.16.2p3 (`E1` evaluated once), 6.5.2.2p10 | C11's, by the reading above |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same, but for a call in the right operand (`v += f()`) and for a call beside the update (`v++ + f()`, `(v += 1) + f()`: C11 6.5.2.4p2 and 6.5.16.2p3 make the update a single evaluation with respect to the call, which C99 lacks; N1256 5.1.2.3p15's example defers postfix work beside a call; see `order.store`), by the reading above |
+| `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | the same words in both editions (the value of the left operand after the assignment); C11's footnote makes explicit that an implementation may read the object back to find that value, a second access for a volatile one (`volatile int v; ... return (v = 1);`), and what is an access of a volatile object is implementation-defined in both (6.7.3p6). The semantics' choice, the same in both editions, is the stored value with no reread |
+| `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 (the left operand evaluated once, with no rule relative to a call) | the same, but for a call in the right operand (`s.b += f()`) and for a call beside the update (`(s.b += 1) + f()`: C11 6.5.16.2p3's single evaluation with respect to an indeterminately sequenced call, which C99 lacks), by the reading above |
+| `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | 6.7.8p23, p19 and its footnote 132, p10, p21 | C11's indeterminate sequencing, more defined than C99 (the reading above) |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5p6; 6.8p4 | 6.7.8p23 and footnote 132, through 6.5.2.5p7; 6.8p4 ("an initializer" a full expression, but not "an expression that is part of another expression") | as `order.init` for the order of the initialisers. For the last initialiser's pending side effect relative to the use of the literal's value (`int r = (int){ i++ } + 1;`), the reading taken of N1256 6.8p4 is that a compound literal's initialiser, part of the enclosing expression, is no full expression, as C11 and C17 6.8p4 say explicitly; so the effect may come before or after the use, in both editions, and the semantics stores it first (docs/design/CHOICE-ORACLE.md, `order.litInit`) |
+| `order.paramWrites` | 6.9.1p10, p11 | 6.9.1p10, p11 | the same |
+| `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 | 6.2.6.1p6 and footnote 42; 6.7.2.1p16 and its example, p17 to p22 (`*s1 = *s2` copies only `n`; elements within the structure's size "might be copied or simply overwritten with indeterminate values") | the same |
+| `padding.member` | 6.2.6.1p7 | 6.2.6.1p7 | the same |
+| `padding.memberEnclosing` | 6.2.6.1p6, with the zero padding of 6.7.9p10, p21 | 6.2.6.1p6; 6.7.8p10 and p21 zero an omitted subobject's members, not its padding | C99 leaves more freedom (the padding of an omitted subobject need not stay zero); C11's is kept |
+| `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | 6.2.6.1p6, p7; 6.7.8p9 (unnamed members indeterminate even after initialisation), p10, p21 | C99 leaves more freedom (no zero padding for an omitted subobject); C11's is kept |
+| `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | 6.7.8p10 (null pointers and arithmetic zeros, with no clause on padding), p19, p21, p9; 6.2.6.1p6, p7 | C99 leaves more freedom (padding need not be zero). The model takes the bytes of the frontend's flattened initialiser as given, padding included (`initBytes`); `Linked.WF`'s `initOK` checks only that they are in the slice and have the object's length, not that padding is zero. A tentative definition is all zeros (`initBytes`). The pinned frontend writes zero into the padding of what it initialises, omitted members included (`struct O { int x; struct S { char c; int i; } s; } a = { 1 };`), which meets C11/17 at both editions; that zero padding is a property of the pinned frontend, not a condition of `Linked.WF` |
+| `atomic.weakCas` | 7.17.7.4p3, p4, p5, in C17's numbering (N2176), as the choice record cites. C17 corrected the rule as well as renumbering it: N1570 7.17.7.4p2 compares the values, N2176 p3 the contents of memory (representations: `+0.0` and `-0.0` compare unequal), and the choice record takes C17's rule | none: C99 has no atomics | C17's (the representation comparison), reached in a C99 unit only through an extension that the frontend's C99 dialect accepts |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when the object it points to, or just past, reaches the end of its lifetime) with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer to the object, with no words for one just past it) with DR 260, a report against C99 | the rule this document gives (*Bytes and the uninitialised-read rule*, *Pointers through bytes*), the same at both editions: a pointer just past a dead object is treated as C11 words it, a reading of C99, whose words do not cover it. On the literal N1256 reading, such a pointer keeps its value when the object dies, so a use of one of its bytes read through a character type is defined in C99 and goes `wrong` here (`int f(void) { int *p; { int a[1]; p = a + 1; } return ((unsigned char *)&p)[0] + 1; }`: the byte read is of the live `p`, N1256 6.2.6.1p4, p5, and the model decodes the dead block's pointer fragment as indeterminate). That is a case less defined than C99's words, apart from `c17-127`; the interpretation taken is that N1256 6.2.4p2's pointer "to" the object includes one just past it, as C11 makes explicit, so that the model is the same at both editions. The choice record's DR 451 reading (a report against C11) is docs/design/CHOICE-ORACLE.md's proposal, not today's rule |
+| `strings` | 6.4.5p7, 6.5.2.5p7 (p5 for the storage duration) | 6.4.5p6, 6.5.2.5p8 (p6 for the storage duration) | the same |
+| `inline` | 6.7.4p7 | 6.7.4p6 | the same |
+| `vlaSizeof` | 6.7.6.2p5 | 6.7.5.2p5 | the same |
+| `order.vlaBounds` | C11: 6.7.6p3 (the end of a full declarator is a sequence point), 6.8p4; C17 (N2176), which drops that sentence: 6.8p4 (the bounds of a variably modified type are evaluated in an implicit full expression, unsequenced with one another), p5 and Annex C; 6.5.2.2p10 | 6.7.5p3, 6.8p3, p4, 6.5.2.2p10 | the same; a call in a bound by the reading above |
+| `placement` | 6.2.4p2, 6.5.9p6 | 6.2.4p2, 6.5.9p6 | the same |
+| `nan` | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1, p4; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p9 and the footnote to 6.6p5 | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1, p4; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p8 (`FLT_EVAL_METHOD` 0: every operation and constant at its type's range and precision) and 6.6p5 (translation-time evaluation at least as precise as execution), without C11's footnote applying `FLT_EVAL_METHOD` at translation time | the same: both editions let NaNs be unsigned (5.2.4.2.2p4, a sign then unspecified when retrieved and ignored when set), and the semantics' IEEE representation gives every NaN a sign, its choice; the semantics and the frontend take method 0 at translation time too, in both editions; the C99 wording differs only by the missing footnote |
+| `vaEnd` | 7.16.1.3p2 | 7.15.1.3p2 | the same |
+| profile `aliasing` | 6.5p7 | 6.5p7 | the same |
+| profile `restrict` | 6.7.3.1 | 6.7.3.1 | the same |
+| profile `fpContract` | 6.5p8 | 6.5p8 | the same |
+| profile `loops` | 6.8.5p6 | none: C99 does not let an implementation assume that a loop terminates | `preserved` is C99's own rule |
+| profile `overflow` | 6.5p5 | 6.5p5 | the same |
 
 **Other choices more defined than C17**, in the order of this document:
 
@@ -10616,10 +10757,13 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile byte exchange of an indeterminate byte, `__atomic_test_and_set`, `__atomic_exchange_n` or `__sync_lock_test_and_set`, `Step.atomicVolUB`: a GNU builtins' loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for these builtins until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
+| Atomics (a compare-exchange whose comparison covers padding or an unspecified non-trapping byte, an untouched `malloc` byte as `*expected` among them: `cas_indet_ub`, and docs/design/CONCURRENCY.md 3.1's corollary exclusion) | 7.17.7.4p3, 6.2.6.1p4–p5, 7.22.3.4p2 | a **blocker**: [#504](https://github.com/kim-em/lean-verified-c-compiler/issues/504), lifted by docs/design/C17-PROFILE.md 5.2's cas-padding comparison (`ReprSame`) |
 | Atomics | 6.5.2.2p4, 7.17.5.1, 7.1.4p1 (the library form; a call argument GCC drops too) | `profile.atomics` (the driver's frontend profile: the error is recorded during elaboration, before the fold, and the driver rejects the result; tests/intake/reject/atomic-lock-free.c) |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
+| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.init` (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
+| [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out*, the gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined |
@@ -10637,13 +10781,22 @@ Each is undefined behaviour in the semantics without a clause of the
 standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
-1. **An object that no placement can hold** (block-scope object,
-   compound literal or object of a statement expression, parameter,
-   variable length array, `alloca` storage): "object too large to place"
-   (the spike's rule; `Step.vlaAllocUB`, `Step.allocaUB`). Nothing else
-   bounds the stack on the C side. Kept: such
-   an object has no address in any execution, and 5.2.4.1 only bounds
-   what an implementation must support, so no clause covers it. Not less defined than C17: the standard does not specify a program whose data exceeds the capacity of the system (1p2).
+1. **Running out of address space** (issue #309;
+   docs/design/RESOURCE-FAULT.md). For the bound, see `Block.Fits` and
+   `Mem.Placement` (for what is shown of deep recursion,
+   `SemTestsRecursion.recursion_diverges` and *Lazy addresses, exposure,
+   placements*; #350). For the undefined cases, 1 (a) and 1 (b), see
+   `SemTestsRestriction1.Class` and `SemTestsRestriction1.table`, which
+   classifies every UB constructor; at the open startup, see also
+   `openInit`.
+
+   For what a matched target execution reaches, see
+   `Bridge.MemInv.placement` and docs/design/RESOURCE-FAULT.md
+   (follow-up: a matched resource fault, #313; the legacy per-placement
+   rules, #375). Kept: C17
+   5.2.4.1p1 only bounds the translation and execution capabilities an
+   implementation must have; the outcome is the model's restriction. Not less defined than C17: the standard does not specify a
+   program whose data exceeds the capacity of the system (1p2).
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
    a pointer to an object whose lifetime has ended (`Step.Passable`),
    as an argument of an internal or external call, as the value
@@ -10736,12 +10889,8 @@ justified*):
    the object symbol's extent; FOLLOWUP-6).
 9. **The placement of unrevealed internal blocks** (restricting the
    guarantee; PR 21's fourth review, deferred to issue #29). The
-   statements' startup memory (`Main.ImageStart`, `Main.ImageMem`)
-   fixes the addresses of the revealed blocks only (those the
-   environment can reach). A block of an internal-linkage object or
-   function stays unrevealed, and a placement of the memory
-   (`Mem.Consistent`) may put it anywhere consistent, not where the
-   image has it. So the source may take an outcome of an unspecified
+   statements' startup memory: see `Main.ImageStart`, `Main.ImageMem`,
+   `InitMem`, `ExportReach` and `Mem.Placement`. The source may take an outcome of an unspecified
    comparison (`&a + 1 == &b` of two `static int`s,
    `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
    integer) that the image cannot have, and reach undefined behaviour
@@ -11545,9 +11694,7 @@ frontend's elaboration erases, is rejected by `lean-cc` from the syntax
 tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
 walk reaches, which does not descend into expressions, so a `for` inside
 a statement expression is not checked, issue #316);
-static objects
-that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
-startup memory, as no image of them can be loaded); enumerated types of different units,
+enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
 complete `enum e` with the same tag) (*Type compatibility*); objects of an enumerated type (*Small constructs*);

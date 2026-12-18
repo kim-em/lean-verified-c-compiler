@@ -42,13 +42,16 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTests
 /-- The unit of `SemTestsR1.LE`, with a tag. -/
 def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
 
-theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := rfl
+theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := by
+  -- The one unit's profile is `Profile.base`, and so is that of an index past it.
+  simp only [Main.srcOf, SemTestsR1.LE, C.Linked.mk.injEq, true_and]
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
 
 /-- `mE`, with the environment's private block, is a startup memory of
 the source but matches no loaded image. -/
 theorem env_static_not_image (L : Target.Link.Linked) (s₀ : MachineState) :
     InitMem (Main.srcOf .x86_64_linux unitsE) mE ∧ ¬ Main.ImageMem .x86_64_linux unitsE L s₀ mE := by
-  refine ⟨env_static_startup, fun h => ?_⟩
+  refine ⟨srcOf_unitsE ▸ env_static_startup, fun h => ?_⟩
   have h1 := h.1
   have : (Main.srcOf .x86_64_linux unitsE).syms.length = 2 := by decide
   rw [this] at h1
@@ -73,7 +76,10 @@ fixture here: the kernel does not evaluate `compileUnit`,
 
 def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
 
-theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := rfl
+theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := by
+  -- The one unit's profile is `Profile.base`, and so is that of an index past it.
+  simp only [Main.srcOf, SemTestsR1.LU, C.Linked.mk.injEq, true_and]
+  exact ⟨rfl, funext fun u => by rcases u with _ | _ <;> rfl⟩
 
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
@@ -138,7 +144,7 @@ theorem image_start_witness (s₀ : MachineState) :
     Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mU, []) ∧
       Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mU, [])
         (.term [.callIn 0x401000 [] [], .retOut (some (.mk 32 0))]) := by
-  refine ⟨⟨unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
+  refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
   have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mU 0x401000 0 (mainFd mainRet0) mainRet0 :=
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mU) (some (.callIn 0x401000 [] []))
@@ -234,8 +240,7 @@ theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.P
         rcases hd with rfl | rfl <;> omega
       · show 0 < (0x405000 : Nat) + b * d
         omega
-      · show (0x405000 : Nat) + b * d + 4 ≤ 2 ^ 47
-        rcases hd with rfl | rfl <;> omega
+      · simp [blkI, Block.Fits, Mem.addrBound]
     · obtain ⟨h2, rfl⟩ := hcase b blk hb
       obtain ⟨h3, rfl⟩ := hcase b' blk' hb'
       have h2n : @LT.lt Nat _ b 2 := h2
@@ -243,13 +248,20 @@ theorem unpinned_either : Mem.PlaceWith mAB (.blk 0 4) (.blk 1 0) true ∧ Mem.P
       have hne' : @Ne Nat b b' := hne
       show (0x405000 : Nat) + b * d + 4 ≤ 0x405000 + b' * d ∨ (0x405000 : Nat) + b' * d + 4 ≤ 0x405000 + b * d
       rcases hd with rfl | rfl <;> omega
-  exact ⟨⟨_, cons 4 (.inl rfl), by simp [Mem.locOf]⟩, ⟨_, cons 8 (.inr rfl), by simp [Mem.locOf]⟩⟩
+  have bnd : ∀ d, d = 4 ∨ d = 8 → Mem.Bounded mAB (fun b => (0x405000 : Nat) + b * d) := by
+    intro d hd b blk hb
+    obtain ⟨h2, rfl⟩ := hcase b blk hb
+    have h2' : @LT.lt Nat _ b 2 := h2
+    show (0x405000 : Nat) + b * d + 4 ≤ 2 ^ 47
+    rcases hd with rfl | rfl <;> omega
+  exact ⟨⟨_, Mem.placement_of_bounded (cons 4 (.inl rfl)) (bnd 4 (.inl rfl)), by simp [Mem.locOf]⟩,
+    ⟨_, Mem.placement_of_bounded (cons 8 (.inr rfl)) (bnd 8 (.inr rfl)), by simp [Mem.locOf]⟩⟩
 
 /-- **With the image's placement, `&a + 1 == &b` is the image's
 outcome**: no placement of the pinned memory (whatever the memory) puts
 `b` anywhere but right after `a`. -/
 theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_linux unitsAB abL m) (.blk 0 4) (.blk 1 0) false := by
-  rintro ⟨pl, ⟨_, _, hc⟩, h⟩
+  rintro ⟨pl, ⟨⟨_, _, hc⟩, _⟩, h⟩
   have hp : ∀ c ∈ Main.pins .x86_64_linux unitsAB abL, decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
     intro c hc'
     exact hc c (List.mem_append_left _ hc')
@@ -404,9 +416,9 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
   · intro b blk hb
     rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact ⟨by show 0x403100 % 4 = 0; decide, by show 0 < 0x403100; decide,
-        by show 0x403100 + 4 ≤ 2 ^ 47; decide, fun a ha => by cases ha; rfl⟩
+        by simp [bYr, bY, Block.Fits, Mem.addrBound], fun a ha => by cases ha; rfl⟩
     · exact ⟨by show 0x401000 % 1 = 0; decide, by show 0 < 0x401000; decide,
-        by show 0x401000 + 1 ≤ 2 ^ 47; decide, fun a ha => by cases ha; rfl⟩
+        by simp [bMainY, Block.Fits, Mem.addrBound], fun a ha => by cases ha; rfl⟩
   · intro b b' blk blk' hne hb hb' _ _
     rcases mYr_cases b0 b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       rcases mYr_cases b0 b' blk' hb' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩

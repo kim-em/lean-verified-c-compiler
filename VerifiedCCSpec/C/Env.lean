@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.Profile
 
 /-!
 # Events, the environment's operations, and external contracts
@@ -155,20 +156,11 @@ inductive Event where
 
 namespace Mem
 
-/-- The environment's operations, applied in order, each in the memory
-the earlier ones left (the spike's `EnvAccesses`, with allocation), for
-the image's area `A` (`EnvSpec.imageArea`: the addresses the loaded
-program occupies, at which the environment never allocates):
-* a read sees a byte of a live shared object (`ReadOK`);
-* a write hits a byte of a live, shared, writable object;
-* an allocation creates an object owned by the environment (`.envHeap`),
-  of positive size, outside the image's area, at an address valid for it,
-  shared and exposed from the start: the units can reach it only through
-  the addresses the environment gives them; not volatile (allocated
-  storage has no declared type, so it is no object defined with a
-  volatile type, C17 6.7.3p6, 6.5p6);
-* a free ends the lifetime of a live object the environment allocated,
-  given its address. -/
+/-- The environment's permitted operations, for the image's area `A`
+(`EnvSpec.imageArea`): see the constructors. An
+allocated object is not volatile: allocated storage has no declared
+type, so it is no object defined with a volatile type (C17 6.7.3p7,
+6.5p6). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
@@ -177,6 +169,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
       EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
@@ -185,13 +179,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
-/-- The environment's operations break its contract: the first operation
-that is not permitted (a read or write outside live shared memory, a
-write to a read-only object, an allocation that meets the image's area
-or has no valid address, a free of something that is not a live object
-it allocated) comes after operations that were. As in the spike, a read that disagrees with the
-memory before any violation makes the response impossible: it is neither
-accepted nor a violation. -/
+/-- The environment's operations break its contract: see the
+constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
@@ -201,10 +190,15 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
       ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
+      ¬ (ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+          { blk with addr := some a, exposed := true, shared := true }))) →
+      EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
       EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
@@ -223,6 +217,32 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   /-- Ending the main thread before the process (`EnvOp.threadExit`) is
   never permitted either. -/
   | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
+
+/-- **The environment's operations fail at a read's exposure or
+closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): see the
+constructors and `Step.envPlaceUB`. -/
+inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
+  | readExpose {m a v ops b blk base} : SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →
+      ByteMayRead m (blk.contents (a - base)) v →
+      (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)
+  | readClosure {m m₁ a v ops b blk base} : SharedAt m a b blk base → ExposeFrags m [blk.contents (a - base)] m₁ →
+      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
+      (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
+  | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+      EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
+  | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
+      EnvPlaceFail A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) ops →
+      EnvPlaceFail A m (.alloc a n :: ops)
+  | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
+      EnvPlaceFail A (m.free b blk) ops → EnvPlaceFail A m (.free a :: ops)
+  | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
+  | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
 
 /-- **The memory as the environment sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
@@ -283,6 +303,27 @@ function was never given a pointer to, allocation and deallocation
 `EnvOp.input`, in the operations of the responses, so in the trace) are
 all constraints on the responses.
 
+The library clauses are edition-indexed (decision 70(b)): `pre`,
+`allowed` and `diverge` take the edition (`Std`) of the calling unit,
+`(L.profile u).std` for the unit `u` the call is made from, so a C99 unit
+and a C11/17 unit calling the same function are held to the contract of
+their own edition, as the environment supplies them (N1256 clause 7 for
+`.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`).
+One such difference is `realloc` of a size of zero for which no new
+object is allocated: C17 makes it implementation-defined whether the old
+object is freed (N2176 7.22.3.5p3), where N1256 7.20.3.4p3 keeps it
+whenever the new object cannot be allocated. A contract states each
+edition's clause in full, from N1256 7.20.3.4 and N2176 7.22.3.5
+themselves; other branches can differ too (which pointers `realloc`
+accepts: those `calloc`, `malloc` or `realloc` returned in N1256, those
+of any memory management function, `aligned_alloc` among them, in
+C17).
+A response, and the divergence clause, are judged at the edition
+of the pending call they answer, the one its call was judged at. The
+definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is
+not edition-indexed: it is the environment's one definition of the
+symbol, shared by every unit whatever its edition.
+
 TODO (cross-repo, PLAN.md *External functions*): the format is to be
 shared with lean-c-frontend's interpreter libc model, which does not
 exist yet at the pinned commit; this is the proposal. -/
@@ -307,25 +348,25 @@ structure Contract where
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
   units. Meaningful only with `type`. -/
   knr : Bool := false
-  /-- The units' precondition on a call (`pre log args m`): given the
+  /-- The units' precondition on a call (`pre std log args m`): given the
   trace of the execution before the call (`log`, as for `allowed`: a
   second call of `exit`, from an `atexit` handler during the first, is
   undefined, C11 7.22.4.4p2, and `log` has the first), the arguments, as
   unit values with their provenance, and the memory at the call as the
   environment sees it (`Mem.envView`: without the definitions earlier
   calls bound, which the program does not observe). -/
-  pre : List Event → List Val → Mem → Prop := fun _ _ _ => True
-  /-- The environment's permitted responses: `allowed log args hist e`. -/
-  allowed : List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ => True
+  pre : Std → List Event → List Val → Mem → Prop := fun _ _ _ _ => True
+  /-- The environment's permitted responses: `allowed std log args hist e`. -/
+  allowed : Std → List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
-  silently for ever instead of responding (`diverge log args hist`): an
+  silently for ever instead of responding (`diverge std log args hist`): an
   obligation of the environment, part of the contract format shared with
   the frontend interpreter's libc model. The semantics does not check it
   (`Step.envIdle` needs no permission): computing for a while is never
   a violation, and a forbidden infinite idle is a silent divergence of
   the source (`Beh.diverge`), which permits only a target that diverges
   silently after the same trace, never one that returns. -/
-  diverge : List Event → List AbiVal → List Event → Prop := fun _ _ _ => True
+  diverge : Std → List Event → List AbiVal → List Event → Prop := fun _ _ _ _ => True
 
 /-- The contract of a function about which nothing is known: any
 response, or none (divergence), and no precondition. -/

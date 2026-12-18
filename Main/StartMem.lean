@@ -524,9 +524,11 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
       obtain ⟨s, hs, rfl⟩ := startMem_blocks hb
       obtain ⟨a, ha, h1, h2, h3⟩ := hA.addr b s hs
       simp only [hs, Option.bind_some, ha, Option.getD_some, hsz, hal]
-      refine ⟨h1, h2, h3, fun a' ha' => ?_⟩
-      rw [blockFor_addr] at ha'; unfold revealAt at ha'
-      split at ha' <;> simp_all
+      have hx : ∀ a', (blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s).addr = some a' → a = a' := by
+        intro a' ha'
+        rw [blockFor_addr] at ha'; unfold revealAt at ha'
+        split at ha' <;> simp_all
+      exact ⟨h1, h2, Block.fits_of_le (by simpa [hal] using h1) h2 (by simpa [hsz] using h3) hx, hx⟩
     · intro b b' blk blk' hne hb hb' _ _
       obtain ⟨s, hs, rfl⟩ := startMem_blocks hb
       obtain ⟨s', hs', rfl⟩ := startMem_blocks hb'
@@ -768,7 +770,7 @@ theorem declsFit_env {units : List (Opts × Ast.Program)} {L : Link.Linked}
 unit's object is aligned by the layout (`FlatLayout.WF.globalAlign`) to
 its lowered global's alignment, its definition's; an environment's
 object is aligned to its declarations' (`declsFit_env`). -/
-theorem startAlign_of {ps : List Ast.Program} {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
+theorem startAlign_of {ps : List Ast.Program} [Proof.Lower.Profiles ps] {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
     {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map middle))
     (henv : ∀ s ∈ (srcL ps).syms, (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, ∀ a,
       FL.symAddr s = some a → a % d.2.align = 0) :

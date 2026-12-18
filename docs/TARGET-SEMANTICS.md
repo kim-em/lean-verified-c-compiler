@@ -1051,7 +1051,7 @@ listed operations in order, then unlisted changes again:
 - *unlisted* (`Scribble`): a byte of the free stack `[stackLo, bound)`
   may hold anything and keeps its mapping; a *private* byte (`Private`:
   below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
-  also the C semantics' bound of placements (`C.Mem.addrBound`, the same
+  also the C semantics' bound (`C.Mem.addrBound`, issue #309; the same
   number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
   `visible`, outside every live allocation of the environment) may hold
   anything, and may be mapped or unmapped; every other byte is

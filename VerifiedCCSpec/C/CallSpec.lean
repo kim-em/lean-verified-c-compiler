@@ -23,7 +23,13 @@ about the units' ASTs, which the C semantics gives their meaning.
   (`Sem.InfExec.Progress`), the call does not diverge. The safety parts
   need no progress premise. A contract violation by the environment
   (`envBad`) is excused: the state `envWrong` has no step and is neither
-  undefined behaviour nor stuck.
+  undefined behaviour nor stuck. So is the environment's placement
+  fallback (`EnvPlaceStep`, `Step.envPlaceUB`: a response whose
+  operations need a placement and have no outcome, explicit restriction
+  1 (b), docs/C-SEMANTICS.md, *Restrictions*), which no contract of a C
+  function can rule out; the units' own fallbacks (`Step.retOutShareUB`,
+  `Step.asmS0PlaceUB`) are undefined behaviour the function must rule
+  out.
 * `CImplementsFrom units E Inv sym spec`: every admitted call to `sym`
   from a waiting configuration every outcome of whose call operations
   satisfies the memory invariant `Inv` is `CallInTotal`, and re-establishes `Inv` (`KeepsInv`)
@@ -198,8 +204,11 @@ memory), every
 successful decoding of the arguments after the
 operations binds the whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the
-body). It says nothing where no call in reaches a covered
-definition, or no decoding succeeds. The binding depends on the whole
+body). It is vacuous at a target `u d body` unless that target is a
+`CallInTarget` at `fa` in `m`, `DefCovered` holds of it, the operations
+have an outcome `m₁` (`Mem.EnvOps`), and the arguments decode in `m₁`
+(`OfAbiList`); it constrains such a target whether or not a call in is
+taken there (the environment's contract may forbid it). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`) does not see. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
@@ -216,6 +225,22 @@ def CallerStack : List Frame → Prop
   | .internal .. :: _ => False
   | _ => True
 
+/-- **The environment's placement fallback** (`Step.envPlaceUB`;
+explicit restriction 1 (b), docs/C-SEMANTICS.md, *Restrictions*): a
+step from the waiting configuration `c₀`, `.wait stk m`, labelled with
+an environment response `ev` whose operations `ops` (`envRespOps`) fail
+for want of a placement (`Mem.EnvPlaceFail`) and have no outcome
+(`Mem.EnvOps`). The environment caused it, and no contract of a C
+function can rule it out, so `CallInTotal.safe` excuses it, as it
+excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
+no step. The units' own fallbacks (`Step.retOutShareUB`,
+`Step.asmS0PlaceUB`) are steps from computing states and are not
+excused. The tests take it at a call's entry (`h_seven`); the callback
+fixtures (#519) take it during a nested call. -/
+def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
+  ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
+    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
+
 /-- **Total correctness of one call in**, at `fa` with `args` and `ops`,
 from the waiting configuration `(.wait stk m, log)`, for the
 specification `spec` (module documentation). The trace `t` in each field
@@ -226,11 +251,14 @@ with no `retOut`, and that frame's later `retOut` would be taken for the
 invocation's. -/
 structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List Frame) (m : Mem) (log : List Event)
     (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop where
-  /-- No execution of the call reaches undefined behaviour, the entry
-  (`callInUB`) included, with no progress premise: also not one that
-  stops inside a callback that never returns, or while the environment
-  idles. -/
-  safe : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t) c → InCall t → ¬ (openLTS L E).ub c
+  /-- No step of an execution of the call reaches undefined behaviour,
+  the entry (`callInUB`) included, with no progress premise: also not
+  one that stops inside a callback that never returns, or while the
+  environment idles. The one exception is the environment's placement
+  fallback (`EnvPlaceStep`). The step from `c₀` with label `l` is the
+  call's: its trace after the entry, `t'`, is inside the call. -/
+  safe : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) t c₀ → (openLTS L E).step c₀ l c →
+    (∃ t', t ++ l.toList = .callIn fa args ops :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l
   /-- No execution of the call reaches a stuck state. -/
   noStuck : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t) c → InCall t →
     ¬ (openLTS L E).Stuck c
@@ -281,9 +309,11 @@ included), at the handoff, whether or not the contract lets the
 environment call back there, and after the matching `retOut`. The
 environment's operations after the handoff (`envStep`, `asmStep`, the
 operations of the next `callIn`) may change memory, and may break `Inv`
-and restore it: a callback is covered by its own `CImplementsFrom` if
-every outcome of its `callIn`'s operations satisfies `Inv`, which is
-assumed there, not proved here. Like `CallInTotal`, it is meant for a
+and restore it. A callback's own `CImplementsFrom` assumes, among its
+admission premises (the caller stack, `SymAddr`, `ContractOK`,
+`spec.pre`, `CallAdmits`), that every outcome of its `callIn`'s
+operations satisfies `Inv`; that premise is assumed there, not proved
+here, and a callback that fails any of them is not covered. Like `CallInTotal`, it is meant for a
 `CallerStack` stack. -/
 structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List Frame) (m : Mem) (log : List Event)
     (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop where
@@ -304,7 +334,7 @@ enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (module documentation). -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
   ∀ stk m log fa args ops, CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
-    ContractOK E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
+    ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops ∧ KeepsInv L E Inv stk m log fa args ops
 
 /-- **The baseline invariant**: every block the environment can reach
@@ -331,7 +361,9 @@ def Mem.EnvClosed (m : Mem) : Prop :=
 /-- **The units implement `spec` for `sym` in `E`**: `CImplementsFrom`
 with the baseline invariant `Mem.EnvClosed` only. With no invariant at
 all, almost no function would be provable: in an arbitrary memory its
-return (`Step.retOut`) may have no `ExposeClosure`. `CImplementsFrom`
+return (`Step.retOut`) may have no `ExposeClosure`, and is then the
+units' own resource fallback (`Step.retOutShareUB`), which `safe` does
+not excuse. `CImplementsFrom`
 is for invariants of the user's (the contents of a `static` the
 function reads, which the precondition may instead describe). -/
 def CImplements (L : Linked) (E : EnvSpec) (sym : Sym) (spec : CallSpec) : Prop :=
