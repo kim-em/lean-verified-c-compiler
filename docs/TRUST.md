@@ -925,6 +925,14 @@ are written to be read.
     parameter list, so the entry is no `callInUB`) are hypotheses of
     their own, which the contract need not enforce; their check by the
     image (#241) is not part of this statement;
+  - `safe` is stated per step and excuses one undefined step only: the
+    environment's placement fallback (`EnvPlaceStep`, `Step.envPlaceUB`:
+    a response at a waiting state whose operations need a placement and
+    have no outcome), explicit restriction 1 (b), caused by the
+    environment and excused as `envWrong` is; `.wrong` has no step, so
+    nothing after it is excused. The units' own fallbacks
+    (`Step.retOutShareUB`, `Step.asmS0PlaceUB`) stay undefined
+    behaviour the function must rule out;
   - the safety fields need no progress premise; `total` assumes it: an
     infinite execution in which a pending operation of the environment
     never ends (taking turns for ever, or calling back for ever with each
@@ -948,7 +956,8 @@ are written to be read.
 
   Tests: `VerifiedCC/C/SemTestsCallSpec.lean` (a correct `int h() {
   return 7; }` is proved; a wrong specification, a `_Noreturn` return,
-  a trap, a process end, a stuck return, a broken invariant and a
+  a trap, a process end, a return that cannot share, a stuck body, a
+  broken invariant and a
   diverging loop are rejected; the invariant is taken after the call's
   operations, and the precondition and the admission condition
   assumed; a call that binds a parameter is admitted; another

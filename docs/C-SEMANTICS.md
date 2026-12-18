@@ -10036,6 +10036,12 @@ are about the open semantics `openLTS` in an environment `E`.
   infinite execution that stays inside the call has environment progress
   (`total`). A contract violation by the environment (`envWrong`) is
   excused: that state has no step and is neither undefined nor stuck.
+  So is the environment's placement fallback (`EnvPlaceStep`,
+  `Step.envPlaceUB`: a response whose operations need a placement and
+  have no outcome, explicit restriction 1 (b), which no contract of a C
+  function can rule out): `safe` is stated per step, with that one
+  exception. The units' own fallbacks (`Step.retOutShareUB`,
+  `Step.asmS0PlaceUB`) are not excused.
 * **Environment progress** (`Sem.InfExec.Progress`): no depth that the
   execution eventually never drops below has infinitely many
   environment turns at exactly that depth. A pending operation that
@@ -10073,7 +10079,8 @@ are about the open semantics `openLTS` in an environment `E`.
 * **`CImplements`** is `CImplementsFrom` with the baseline invariant
   `Mem.EnvClosed`: every block the environment can reach
   (`Mem.Reachable` with no roots) is shared. Without it a return could
-  have no step: `retOut` converts the result (`ToAbiRet`, which exposes
+  be undefined (the units' resource fallback `Step.retOutShareUB`):
+  `retOut` converts the result (`ToAbiRet`, which exposes
   the block a pointer result points to, if any: a null pointer has
   none), frees the callee's scopes, then shares the live blocks the
   environment and the result reach, transitively, that are still
@@ -10095,7 +10102,9 @@ are about the open semantics `openLTS` in an environment `E`.
 `SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
 (`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
 `_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
-what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
+what the environment reaches (`h_share_ub_rejected`, by `safe`: the
+units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
+`noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
 `KeepsInv.ret`), a trap and a process end the specification rules out
 (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`

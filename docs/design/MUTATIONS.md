@@ -6342,7 +6342,8 @@ outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
 obligation applies and dropping the premise changes no conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` that shows the bug: a rejection (a
-wrong result, a `_Noreturn` return, a stuck return, a return breaking
+wrong result, a `_Noreturn` return, a return that cannot share, a body
+stuck at a pragma (`q_stuck_rejected`), a return breaking
 an invariant, a trap, a process end, a diverging loop, an invariant the
 operations establish, another callable function at the address), a
 specification with a false precondition (`h_pre_false`), a positive
@@ -6369,17 +6370,24 @@ outcome or a violation, and has no step where it has neither.
 mutated in #496, with the proofs that the semantics keeps the baseline
 invariant and a user-invariant test of `KeepsInv.yield`
 (`y_breaks_priv`); the return of a nested callback (`CallInTotal.ret`'s
-`invDepth` premise) with the callback fixtures stacked on it. The 26
+`invDepth` premise) with the callback fixtures stacked on it. The 29
 identifiers of the table were run together (`python3
-scripts/mutation_check.py -j 4` followed by the 26 identifiers, with
+scripts/mutation_check.py -j 4` followed by the 29 identifiers, with
 `LAKE_ARTIFACT_CACHE=false`), each killed by the named test.
+The placement exception of `safe` (`EnvPlaceStep`) is tested here at
+entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
+step by `hN_unsafe`); the mid-call case, an environment response inside
+a call whose `CImplements` holds, is tested with the callback fixtures
+(#519), with its own mutant.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
 | `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so the safety fields say nothing | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
-| `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `h_stuck_rejected` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so no call is safe from an arbitrary entry | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-nostuck-drop` | C/CallSpec | CallInTotal.noStuck: a call may get stuck | C/SemTestsCallSpec `q_stuck_rejected` | not measured |
 | `cs-ret-post` | C/CallSpec | CallInTotal.ret: a return need not meet post | C/SemTestsCallSpec `h_not_eight` | not measured |
 | `cs-halt-drop` | C/CallSpec | CallInTotal.halt: a process end need not meet ends | C/SemTestsCallSpec `x_halt_rejected` | not measured |
 | `cs-trap-drop` | C/CallSpec | CallInTotal.trap: a trap need not meet trap | C/SemTestsCallSpec `t_trap_rejected` | not measured |
@@ -6389,6 +6397,7 @@ scripts/mutation_check.py -j 4` followed by the 26 identifiers, with
 | `cs-depth-zero` | C/CallSpec | State.depth: every state has depth 0, so a loop of the units calling out is the environment's | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-iswait-none` | C/CallSpec | State.IsWait: no state is the environment's turn, so an environment that idles for ever is excused nowhere | C/SemTestsCallSpec `depth_cases` | not measured |
 | `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_breaks_priv` | not measured |
+| `cs-keepsinv-ret-depth` | C/CallSpec | KeepsInv.ret: every later return, not only the invocation's own, must keep the invariant | C/SemTestsCallSpec `h_keeps_of` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `fn_symAddr` | not measured |
 | `cs-symaddr-unique` | C/CallSpec | SymAddr: another function may be at the address, so a call of it counts as a call of the symbol | C/SemTestsCallSpec `hg_not_h_at_64` | not measured |
 | `cs-symaddr-target` | C/CallSpec | SymAddr: the symbol need not be a call-in target at the address | C/SemTestsCallSpec `h_not_at_80` | not measured |

@@ -27,11 +27,17 @@ holds either way).
   by inverting every step of its executions;
 * undefined behaviour is rejected: `hN_unsafe` (a `_Noreturn` `h`
   returns: `CallInTotal.safe`);
-* a stuck return is rejected: `h_stuck_rejected` (in a memory where the
-  environment reaches a private block with no placement, `h`'s return
-  cannot share it: `CallInTotal.noStuck`);
+* the units' own resource fallback is rejected: `h_share_ub_rejected`
+  (in a memory where the environment reaches a private block with no
+  placement, `h`'s return cannot share it, `Step.retOutShareUB`:
+  `CallInTotal.safe`, whose exception, `EnvPlaceStep`, is only the
+  environment's); `h_seven` needs that exception, at an entry whose
+  operations cannot be placed (`Step.envPlaceUB`);
+* a stuck call is rejected: `q_stuck_rejected` (a body reaching a pragma
+  of the floating-point environment: `CallInTotal.noStuck`);
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
-  an exposed private block: `KeepsInv.ret`);
+  an exposed private block: `KeepsInv.ret`); only the invocation's own
+  return is asked about: `h_keeps_of`, `h_keeps_flag`;
 * the invariant is assumed after the call's operations:
   `h_flag_not_eight` (the operations make it true), and the
   precondition is assumed: `h_pre_false`;
@@ -335,15 +341,18 @@ theorem h_not_noreturn : ¬ LH.NoreturnFn hAct.fn := by
 
 theorem stepOut {E log stk m l s'} (hs : CallerStack stk)
     (h : Step LH E log (.ret (.int 7) (.endBlock [] .stop) hAct stk m) l s') :
-    l = some (.retOut (some seven)) ∧ ∃ m₃, s' = .wait (recordEv stk (.retOut (some seven))) m₃ ∧
-      Mem.ExposeClosure [.int 7] m m₃ := by
+    (l = some (.retOut (some seven)) ∧ ∃ m₃, s' = .wait (recordEv stk (.retOut (some seven))) m₃ ∧
+      Mem.ExposeClosure [.int 7] m m₃) ∨
+      (l = none ∧ s' = .wrong ∧ ¬ ∃ m₃, Mem.ExposeClosure [.int 7] m m₃) := by
   cases h
   all_goals try (simp [CallerStack] at hs; done)
   case retOut h₁ _ h₂ =>
     obtain ⟨rfl, rfl⟩ := toAbiRet7.mp h₂
-    exact ⟨rfl, _, rfl, h₁⟩
+    exact .inl ⟨rfl, _, rfl, h₁⟩
   case retOutUB h =>
     exact absurd ⟨_, _, toAbiRet7.mpr ⟨rfl, rfl⟩⟩ h
+  case retOutShareUB h =>
+    exact .inr ⟨rfl, rfl, fun ⟨m₃, hx⟩ => h ⟨_, _, m₃, toAbiRet7.mpr ⟨rfl, rfl⟩, hx⟩⟩
   case retNoreturnUB h => exact absurd h h_not_noreturn
 
 theorem funDefIn_LH {u f d b} (h : LH.funDefIn u f = some (d, b)) : u = 0 ∧ d = hF ∧ b = hBody := by
@@ -367,6 +376,7 @@ theorem target_LH {m fa u d body} (h : CallInTarget LH m fa u d body) : u = 0 �
 theorem no_step_trapped {E log l s'} (h : Step LH E log .trapped l s') : False := by cases h
 theorem no_step_envWrong {E log l s'} (h : Step LH E log .envWrong l s') : False := by cases h
 theorem no_step_halted {E log l s'} (h : Step LH E log .halted l s') : False := by cases h
+theorem no_step_wrong {E log l s'} (h : Step LH E log .wrong l s') : False := by cases h
 
 theorem stepWaitSilent {E log stk m s'} (h : Step LH E log (.wait stk m) none s') :
     s' = .wait stk m ∨ s' = .trapped := by
@@ -374,14 +384,18 @@ theorem stepWaitSilent {E log stk m s'} (h : Step LH E log (.wait stk m) none s'
   all_goals first | exact .inl rfl | exact .inr rfl | skip
 
 theorem stepWaitCallIn {E log stk m fa args ops s'} (h : Step LH E log (.wait stk m) (some (.callIn fa args ops)) s') :
-    s' = .envWrong ∨ (args = [] ∧ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
-      s' = .stmt hBody.body (.endBlock [] .stop) hAct (recordEv stk (.callIn fa args ops)) m₁) := by
+    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) ∨
+      (args = [] ∧ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+        s' = .stmt hBody.body (.endBlock [] .stop) hAct (recordEv stk (.callIn fa args ops)) m₁) := by
   cases h
   all_goals try exact .inl rfl
+  case envPlaceUB hf hn hr _ _ =>
+    cases hr
+    exact .inr (.inl ⟨rfl, hf, hn⟩)
   case callIn _ _ hb ht hd hops _ =>
     obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
     cases hd; cases hb
-    exact .inr ⟨rfl, _, hops, rfl⟩
+    exact .inr (.inr ⟨rfl, _, hops, rfl⟩)
   case callInVol hv _ ht _ _ _ =>
     obtain ⟨rfl, rfl, rfl⟩ := target_LH ht
     cases hv
@@ -402,7 +416,8 @@ inductive Run (stk : List Frame) (m : Mem) : State → Nat → Prop
   | s1 : Run stk m (.expr (.val (.int 7) []) .ret (.endBlock [] .stop) hAct stk m) 1
   | s0 : Run stk m (.ret (.int 7) (.endBlock [] .stop) hAct stk m) 0
 
-theorem run_step {E log stk m s n l s'} (hs : CallerStack stk) (hr : Run stk m s n) (h : Step LH E log s l s') :
+theorem run_step {E log stk m s n l s'} (hs : CallerStack stk) (hx : ∃ m₃, Mem.ExposeClosure [.int 7] m m₃)
+    (hr : Run stk m s n) (h : Step LH E log s l s') :
     (l = none ∧ ∃ n', n' < n ∧ Run stk m s' n') ∨
       (l = some (.retOut (some seven)) ∧ ∃ m₃, s' = .wait (recordEv stk (.retOut (some seven))) m₃ ∧
         Mem.ExposeClosure [.int 7] m m₃) := by
@@ -410,9 +425,12 @@ theorem run_step {E log stk m s n l s'} (hs : CallerStack stk) (hr : Run stk m s
   · obtain ⟨rfl, rfl⟩ := stepRet h; exact .inl ⟨rfl, 2, by omega, .s2⟩
   · obtain ⟨rfl, rfl⟩ := stepSrc h; exact .inl ⟨rfl, 1, by omega, .s1⟩
   · obtain ⟨rfl, rfl⟩ := stepVal h; exact .inl ⟨rfl, 0, by omega, .s0⟩
-  · exact .inr (stepOut hs h)
+  · rcases stepOut hs h with h' | ⟨-, -, hn⟩
+    · exact .inr h'
+    · exact absurd hx hn
 
-theorem run_star {stk m} (hs : CallerStack stk) {c t c'} (h : Star S c t c') :
+theorem run_star {stk m} (hs : CallerStack stk) (hx : ∃ m₃, Mem.ExposeClosure [.int 7] m m₃) {c t c'}
+    (h : Star S c t c') :
     ∀ {n}, Run stk m c.1 n → (t = [] ∧ ∃ n', Run stk m c'.1 n') ∨
       ∃ t' m₃ c₂, t = .retOut (some seven) :: t' ∧ Mem.ExposeClosure [.int 7] m m₃ ∧
         c₂.1 = .wait (recordEv stk (.retOut (some seven))) m₃ ∧ Star S c₂ t' c' := by
@@ -420,23 +438,24 @@ theorem run_star {stk m} (hs : CallerStack stk) {c t c'} (h : Star S c t c') :
   | refl => intro n hr; exact .inl ⟨rfl, n, hr⟩
   | @step c₁ c₂ c₃ l tr hst hrest ih =>
     intro n hr
-    rcases run_step hs hr hst.1 with ⟨rfl, n', -, hr'⟩ | ⟨rfl, m₃, he, hx⟩
+    rcases run_step hs hx hr hst.1 with ⟨rfl, n', -, hr'⟩ | ⟨rfl, m₃, he, hx'⟩
     · simpa using ih hr'
-    · exact .inr ⟨tr, m₃, c₂, rfl, hx, he, hrest⟩
+    · exact .inr ⟨tr, m₃, c₂, rfl, hx', he, hrest⟩
 
 theorem silent_list {l : Option Event} {tr : List Event} (h : l.toList ++ tr = []) : l = none ∧ tr = [] := by
   cases l <;> simp_all
 
-theorem dead_star {c t c'} (h : Star S c t c') (hc : c.1 = .trapped ∨ c.1 = .envWrong ∨ c.1 = .halted) :
+theorem dead_star {c t c'} (h : Star S c t c') (hc : c.1 = .trapped ∨ c.1 = .envWrong ∨ c.1 = .halted ∨ c.1 = .wrong) :
     t = [] ∧ c' = c := by
   cases h with
   | refl => exact ⟨rfl, rfl⟩
   | step h' _ =>
     have h1 := h'.1
-    rcases hc with hc | hc | hc <;> rw [hc] at h1
+    rcases hc with hc | hc | hc | hc <;> rw [hc] at h1
     · exact (no_step_trapped h1).elim
     · exact (no_step_envWrong h1).elim
     · exact (no_step_halted h1).elim
+    · exact (no_step_wrong h1).elim
 
 theorem wait_silent {stk m} {c t c'} (h : Star S c t c') : t = [] → c.1 = .wait stk m →
     c'.1 = .wait stk m ∨ c'.1 = .trapped := by
@@ -453,7 +472,7 @@ theorem wait_silent {stk m} {c t c'} (h : Star S c t c') : t = [] → c.1 = .wai
 
 theorem entry {stk m log fa args ops} {c₀ t c} (h : Star S c₀ (.callIn fa args ops :: t) c) :
     c₀ = (.wait stk m, log) → ∃ c₁, Star S c₁ t c ∧
-      (c₁.1 = .envWrong ∨ (args = [] ∧ ∃ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ ∧
+      (c₁.1 = .envWrong ∨ c₁.1 = .wrong ∨ (args = [] ∧ ∃ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ ∧
         c₁.1 = .stmt hBody.body (.endBlock [] .stop) hAct (recordEv stk (.callIn fa args ops)) m₁)) := by
   generalize he : Event.callIn fa args ops :: t = tr at h
   induction h generalizing t with
@@ -468,7 +487,10 @@ theorem entry {stk m log fa args ops} {c₀ t c} (h : Star S c₀ (.callIn fa ar
     | some e =>
       simp only [Option.toList_some, List.singleton_append, List.cons.injEq] at he
       obtain ⟨rfl, rfl⟩ := he
-      exact ⟨c₂, hrest, stepWaitCallIn hst.1⟩
+      rcases stepWaitCallIn hst.1 with h' | ⟨h', -⟩ | h'
+      · exact ⟨c₂, hrest, .inl h'⟩
+      · exact ⟨c₂, hrest, .inr (.inl h')⟩
+      · exact ⟨c₂, hrest, .inr (.inr h')⟩
 
 theorem reach_seven {m b} (h : Mem.Reachable m [.int 7] b) : Mem.Reachable m [] b := by
   obtain ⟨ha, h | ⟨v, hv, hr⟩ | h⟩ := h
@@ -510,21 +532,24 @@ theorem not_inCall_ret {r t} : ¬ InCall (.retOut r :: t) := by simp [InCall, in
 
 /-- The executions of a call of `h` from `(.wait stk m, log)`, one of
 three: the entry event then `.envWrong`, if the call in breaks the
-contract; a prefix of `h`'s activation, in the memory after the
-operations (which may stop anywhere, at a stuck return too); or that
+contract, or `.wrong`, if its operations need a placement and have no
+outcome (`Step.envPlaceUB`); a prefix of `h`'s activation, in the memory after the
+operations (which may stop anywhere); or that
 activation's return of 7, to a memory `ExposeClosure` obtains from that
 one, followed by any suffix. -/
 theorem h_cases {stk m log fa args ops t c} (hs : CallerStack stk)
+    (hinv : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → Mem.EnvClosed m₁)
     (h : Star S (.wait stk m, log) (.callIn fa args ops :: t) c) :
-    (t = [] ∧ c.1 = .envWrong) ∨
+    (t = [] ∧ (c.1 = .envWrong ∨ c.1 = .wrong)) ∨
       ∃ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ ∧
         ((t = [] ∧ ∃ n, Run (recordEv stk (.callIn fa args ops)) m₁ c.1 n) ∨
           ∃ t' m₃ c₂, t = .retOut (some seven) :: t' ∧ Mem.ExposeClosure [.int 7] m₁ m₃ ∧
             c₂.1 = .wait (recordEv (recordEv stk (.callIn fa args ops)) (.retOut (some seven))) m₃ ∧ Star S c₂ t' c) := by
-  obtain ⟨c₁, h1, he | ⟨-, m₁, hops, he⟩⟩ := entry h rfl
-  · obtain ⟨rfl, rfl⟩ := dead_star h1 (.inr (.inl he)); exact .inl ⟨rfl, he⟩
+  obtain ⟨c₁, h1, he | he | ⟨-, m₁, hops, he⟩⟩ := entry h rfl
+  · obtain ⟨rfl, rfl⟩ := dead_star h1 (.inr (.inl he)); exact .inl ⟨rfl, .inl he⟩
+  · obtain ⟨rfl, rfl⟩ := dead_star h1 (.inr (.inr (.inr he))); exact .inl ⟨rfl, .inr he⟩
   · refine .inr ⟨m₁, hops, ?_⟩
-    exact run_star (callerStack_recordEv hs _) h1 (by rw [he]; exact .s3)
+    exact run_star (callerStack_recordEv hs _) ⟨_, expose_done (hinv _ hops)⟩ h1 (by rw [he]; exact .s3)
 
 /-- **`h` is totally correct** for `retSpec seven` from every waiting
 configuration `CImplements` admits. -/
@@ -534,21 +559,43 @@ theorem h_total {stk m log fa args ops} (hs : CallerStack stk)
   have hs' := callerStack_recordEv hs (.callIn fa args ops)
   refine ⟨?safe, ?noStuck, ?ret, ?halt, ?trap, ?total⟩
   case safe =>
-    intro t c h hin
-    rcases h_cases hs h with ⟨-, he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
-    · simp [openLTS, he]
-    · exact (run_not_final (l := c.2) hr).1
-    · exact absurd hin not_inCall_ret
+    intro t c₀ l c h hst ⟨t', ht, hin⟩ hub
+    cases t with
+    | nil =>
+      cases l with
+      | none => simp at ht
+      | some e =>
+        simp only [List.nil_append, Option.toList_some, List.cons.injEq] at ht
+        obtain ⟨rfl, rfl⟩ := ht
+        have h1 := hst.1
+        rcases wait_silent h rfl rfl with h0 | h0 <;> rw [h0] at h1
+        · rcases stepWaitCallIn h1 with he | ⟨-, hf, hn⟩ | ⟨-, m₁, -, he⟩
+          · simp [openLTS, he] at hub
+          · exact ⟨stk, m, _, ops, h0, rfl, rfl, hf, hn⟩
+          · simp [openLTS, he] at hub
+        · exact (no_step_trapped h1).elim
+    | cons x t₁ =>
+      simp only [List.cons_append, List.cons.injEq] at ht
+      obtain ⟨rfl, rfl⟩ := ht
+      have h1 := hst.1
+      rcases h_cases hs hinv h with ⟨-, he | he⟩ | ⟨m₁, hops, ⟨-, n, hr⟩ | ⟨t'', -, -, rfl, -⟩⟩
+      · rw [he] at h1; exact (no_step_envWrong h1).elim
+      · rw [he] at h1; exact (no_step_wrong h1).elim
+      · rcases run_step hs' ⟨_, expose_done (hinv _ hops)⟩ hr h1 with ⟨-, n', -, hr'⟩ | ⟨-, m₃, he, -⟩
+        · exact absurd hub (run_not_final (l := c.2) hr').1
+        · simp [openLTS, he] at hub
+      · exact absurd hin (by simpa using not_inCall_ret (r := some seven) (t := t'' ++ l.toList))
   case noStuck =>
     intro t c h hin hst
-    rcases h_cases hs h with ⟨-, he⟩ | ⟨m₁, hops, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
+    rcases h_cases hs hinv h with ⟨-, he | he⟩ | ⟨m₁, hops, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
     · exact hst.2.2.2.1 (by simp [openLTS, he])
+    · exact hst.2.1 (by simp [openLTS, he])
     · obtain ⟨l, s', hst'⟩ := run_has_step (log := c.2) hs' (hinv _ hops) hr
       exact hst.2.2.2.2.2 l (s', c.2 ++ l.toList) ⟨hst', rfl⟩
     · exact absurd hin not_inCall_ret
   case ret =>
     intro t r c stk' m' h hd hc
-    rcases h_cases hs h with ⟨ht, -⟩ | ⟨m₁, -, ⟨ht, -⟩ | ⟨t', -, -, ht, -⟩⟩
+    rcases h_cases hs hinv h with ⟨ht, -⟩ | ⟨m₁, -, ⟨ht, -⟩ | ⟨t', -, -, ht, -⟩⟩
     · simp at ht
     · simp at ht
     · cases t with
@@ -557,20 +604,23 @@ theorem h_total {stk m log fa args ops} (hs : CallerStack stk)
         obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
   case halt =>
     intro t c h hin hc
-    rcases h_cases hs h with ⟨-, he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
+    rcases h_cases hs hinv h with ⟨-, he | he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
+    · rw [hc] at he; cases he
     · rw [hc] at he; cases he
     · exact absurd hc (run_not_final (l := c.2) hr).2.2.1
     · exact absurd hin not_inCall_ret
   case trap =>
     intro t c h hin hc
-    rcases h_cases hs h with ⟨-, he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
+    rcases h_cases hs hinv h with ⟨-, he | he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
+    · rw [hc] at he; cases he
     · rw [hc] at he; cases he
     · exact absurd hc (run_not_final (l := c.2) hr).2.2.2.1
     · exact absurd hin not_inCall_ret
   case total =>
     intro c₁ h x hin _
-    rcases h_cases hs h with ⟨-, he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, ht, -⟩⟩
+    rcases h_cases hs hinv h with ⟨-, he | he⟩ | ⟨m₁, hops, ⟨-, n, hr⟩ | ⟨t', -, -, ht, -⟩⟩
     · have h0 := (x.steps 0).1; rw [x.start, he] at h0; exact no_step_envWrong h0
+    · have h0 := (x.steps 0).1; rw [x.start, he] at h0; exact no_step_wrong h0
     · -- every step of `x` moves down the activation until the return, which leaves the call
       have key : ∀ j, x.traceUpTo j = [] ∧ ∃ n', n' + j ≤ n ∧ Run (recordEv stk (.callIn fa args ops)) m₁ (x.st j).1 n' := by
         intro j
@@ -578,22 +628,27 @@ theorem h_total {stk m log fa args ops} (hs : CallerStack stk)
         | zero => exact ⟨x.traceUpTo_zero, n, by omega, by rw [x.start]; exact hr⟩
         | succ j ih =>
           obtain ⟨htr, n', hn, hr'⟩ := ih
-          rcases run_step hs' hr' (x.steps j).1 with ⟨hl, n'', hlt, hr''⟩ | ⟨hl, -⟩
+          rcases run_step hs' ⟨_, expose_done (hinv _ hops)⟩ hr' (x.steps j).1 with ⟨hl, n'', hlt, hr''⟩ | ⟨hl, -⟩
           · exact ⟨by rw [x.traceUpTo_succ, htr, hl]; rfl, n'', by omega, hr''⟩
           · exact absurd (hin (j + 1)) (by rw [x.traceUpTo_succ, htr, hl]; exact not_inCall_ret)
       obtain ⟨-, n', hn, -⟩ := key (n + 1)
       omega
     · simp at ht
 
-/-- `h` keeps the baseline invariant: it never yields, and its return
-shares nothing new. -/
-theorem h_keeps {stk m log fa args ops} (hs : CallerStack stk)
-    (hinv : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → Mem.EnvClosed m₁) :
-    KeepsInv LH EnvSpec.any Mem.EnvClosed stk m log fa args ops := by
+/-- `h` keeps every invariant `Inv` that holds after the call's
+operations, where those leave the baseline invariant: it never yields,
+and its return shares nothing new, so it returns in the memory it
+started in. The return `KeepsInv.ret` asks about is the invocation's
+own (`invDepth 0 t = some 0`): a later call's return need not keep
+`Inv` (`h_keeps_flag`). -/
+theorem h_keeps_of {Inv : Mem → Prop} {stk m log fa args ops} (hs : CallerStack stk)
+    (hinv : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → Mem.EnvClosed m₁)
+    (hI : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → Inv m₁) :
+    KeepsInv LH EnvSpec.any Inv stk m log fa args ops := by
   refine ⟨?yield, ?kret⟩
   case yield =>
     intro t ev c stk' m' h hin hy hc
-    rcases h_cases hs h with ⟨ht, -⟩ | ⟨m₁, -, ⟨ht, -⟩ | ⟨t', -, -, ht, -⟩⟩
+    rcases h_cases hs hinv h with ⟨ht, -⟩ | ⟨m₁, -, ⟨ht, -⟩ | ⟨t', -, -, ht, -⟩⟩
     · simp at ht
     · simp at ht
     · cases t with
@@ -601,7 +656,7 @@ theorem h_keeps {stk m log fa args ops} (hs : CallerStack stk)
       | cons x t => obtain ⟨rfl, -⟩ := List.cons.inj ht; exact absurd hin not_inCall_ret
   case kret =>
     intro t r c stk' m' h hd hc
-    rcases h_cases hs h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
+    rcases h_cases hs hinv h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
     · simp at ht
     · simp at ht
     · cases t with
@@ -610,10 +665,16 @@ theorem h_keeps {stk m log fa args ops} (hs : CallerStack stk)
         obtain ⟨-, rfl⟩ := ht
         rw [expose_eq (hinv _ hops) hx] at hc₂
         rcases wait_silent hrest rfl hc₂ with h' | h'
-        · rw [hc] at h'; cases h'; exact hinv _ hops
+        · rw [hc] at h'; cases h'; exact hI _ hops
         · rw [hc] at h'; cases h'
       | cons x t =>
         obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
+
+/-- `h` keeps the baseline invariant. -/
+theorem h_keeps {stk m log fa args ops} (hs : CallerStack stk)
+    (hinv : ∀ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ → Mem.EnvClosed m₁) :
+    KeepsInv LH EnvSpec.any Mem.EnvClosed stk m log fa args ops :=
+  h_keeps_of hs hinv hinv
 
 /-- **`h` implements its specification** (`return 7`). -/
 theorem h_seven : CImplements LH EnvSpec.any hSym (retSpec seven) :=
@@ -723,17 +784,21 @@ theorem no_expose_huge {m₃} (h : Mem.ExposeClosure [.int 7] (hMem2 hugeBlk) m�
           simp only [hugeBlk, blk0, Mem.addrBound] at hle
           omega
 
-/-- **A stuck return is rejected** (`CallInTotal.noStuck`): from
-`hMem2 hugeBlk`, a memory in which the environment can reach a private
-block with no placement, `h`'s return converts 7 but cannot share what
-the environment reaches, and has no undefined-behaviour step either.
-(`CImplements` assumes `EnvClosed`, which excludes this memory.) -/
-theorem h_stuck_rejected : ¬ CallInTotal LH EnvSpec.any (retSpec seven) [] (hMem2 hugeBlk) [] 64 [] [] := by
+/-- **A return that cannot share is rejected** (`CallInTotal.safe`):
+from `hMem2 hugeBlk`, a memory in which the environment can reach a
+private block with no placement, `h`'s return converts 7 but cannot
+share what the environment reaches, which is the units' own resource
+fallback (`Step.retOutShareUB`), not excused as the environment's is
+(`EnvPlaceStep`). (`CImplements` assumes `EnvClosed`, which excludes
+this memory.) -/
+theorem h_share_ub_rejected : ¬ CallInTotal LH EnvSpec.any (retSpec seven) [] (hMem2 hugeBlk) [] 64 [] [] := by
   intro hT
-  refine hT.noStuck [] _ (h_to_ret [] (hMem2_target _) .nil) (by simp [InCall, invDepth])
-    ⟨by simp [openLTS], by simp [openLTS], id, by simp [openLTS], by simp [openLTS], fun l s' hs => ?_⟩
-  obtain ⟨-, m₃, -, hx⟩ := stepOut (stk := []) trivial hs.1
-  exact no_expose_huge hx
+  have hst : S.step (.ret (.int 7) (.endBlock [] .stop) hAct [] (hMem2 hugeBlk), [hCall]) none (.wrong, [hCall]) :=
+    ⟨Step.retOutShareUB (fun _ _ _ _ _ h => nomatch h) rfl ⟨_, _, toAbiRet7.mpr ⟨rfl, rfl⟩⟩
+      (fun ⟨_, _, m₃, h₁, hx⟩ => by obtain ⟨rfl, rfl⟩ := toAbiRet7.mp h₁; exact no_expose_huge hx), by simp⟩
+  obtain ⟨_, _, _, _, hw, -⟩ := hT.safe [hCall] _ none _ (h_to_ret [] (hMem2_target _) .nil) hst
+    ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
+  cases hw
 
 /-- A private block at 128, exposed: the environment can reach it. -/
 def privBlk : Block := { blk0 1 1 (.object true) .unit (some 128) false with exposed := true }
@@ -806,6 +871,21 @@ theorem flagSet_closed : Mem.EnvClosed flagSet := fun b blk _ hb => by
     rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · rfl
     · exact absurd rfl h1
+
+/-- An invariant of the user's: block 1's byte is 0. -/
+def FlagZero (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.contents 0 = .int 0
+
+theorem flagMem_closed : Mem.EnvClosed (hMem2 flagBlk) := fun b blk _ hb => by
+  rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+
+/-- **`KeepsInv.ret` is about the invocation's own return**: the call of
+`h` from `hMem2 flagBlk` keeps `FlagZero`, though after it returns the
+environment may call `h` again with a write of 1 to the byte, whose
+return then breaks it (a return the call's `KeepsInv` does not ask
+about). -/
+theorem h_keeps_flag : KeepsInv LH EnvSpec.any FlagZero [] (hMem2 flagBlk) [] 64 [] [] :=
+  h_keeps_of trivial (fun _ h => by cases h; exact flagMem_closed)
+    (fun _ h => by cases h; exact ⟨flagBlk, by simp [hMem2], rfl⟩)
 
 /-- A specification for the calls whose operations write 1 at 128 and
 whose block 1's byte is 0, asking for 8. (In `hMem2 flagBlk` the write
@@ -1052,7 +1132,10 @@ def LN : Linked := { LH with units := [{ unitH with functions := #[hFN] }] }
 /-- The steps of the `_Noreturn` `h`'s call to its return, which is
 undefined (`Step.retNoreturnUB`). -/
 theorem hN_runs :
-    Star (openLTS LN EnvSpec.any) (.wait [] hMem, []) [hCall] (.wrong, [hCall]) := by
+    Star (openLTS LN EnvSpec.any) (.wait [] hMem, []) [hCall]
+        (.ret (.int 7) (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall]) ∧
+      (openLTS LN EnvSpec.any).step (.ret (.int 7) (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall])
+        none (.wrong, [hCall]) := by
   have h1 : (openLTS LN EnvSpec.any).step (.wait [] hMem, []) (some hCall)
       (.stmt hBody.body (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "h", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
@@ -1073,7 +1156,7 @@ theorem hN_runs :
   have h5 : (openLTS LN EnvSpec.any).step (.ret (.int 7) (.endBlock [] .stop) (Act.start 0 hFN hBody) [] hMem, [hCall])
       none (.wrong, [hCall]) :=
     ⟨Step.retNoreturnUB (.inl rfl), by simp⟩
-  simpa using Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (Star.step h5 (.refl _)))))
+  exact ⟨by simpa using Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (.refl _)))), h5⟩
 
 /-- **A call that reaches undefined behaviour is rejected**: the
 `_Noreturn` `h` returns, which is undefined, so it implements not even
@@ -1083,7 +1166,8 @@ theorem hN_unsafe : ¬ CImplements LN EnvSpec.any hSym (retSpec seven) := by
   obtain ⟨hT, -⟩ := hI [] hMem [] 64 [] [] trivial (fun _ h => by cases h; exact hMem_closed)
     (fn_symAddr (n := "h") (d := hFN) (body := hBody) rfl rfl rfl) trivial trivial
     (fn_admits (n := "h") (d := hFN) (body := hBody) rfl rfl)
-  exact hT.safe [] _ hN_runs (by simp [InCall, invDepth]) trivial
+  obtain ⟨_, _, _, _, hw, -⟩ := hT.safe [hCall] _ none _ hN_runs.1 hN_runs.2 ⟨[], rfl, by simp [InCall, invDepth]⟩ trivial
+  cases hw
 
 /-! ### `int g() { while (1); }` -/
 
@@ -1228,6 +1312,37 @@ theorem no_h_vacuous : CImplements LGd EnvSpec.any hSym (retSpec seven) := by
   rw [hd] at hdefs
   cases hdefs
 
+/-! ### A stuck call
+
+`int q() { _Pragma("STDC FENV_ACCESS ON") }`: a body reaching a pragma of
+the floating-point environment is stuck, outside the semantics' domain
+(`Step.pragmaS` does not apply). -/
+
+def qPragma : Pragma := ⟨"STDC FENV_ACCESS ON", default⟩
+
+def qBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .pragma qPragma }
+
+def qF : FunctionDecl := { fd "q" .external .external (some qBody) with type := .mk intTy [] false false }
+
+def LQ : Linked := { LH with units := [{ unitH with functions := #[qF] }] }
+
+theorem q_no_step {E log k a stk m l s'} : ¬ Step LQ E log (.stmt (.pragma qPragma) k a stk m) l s' := by
+  intro h
+  cases h with
+  | pragmaS hp => exact absurd hp (by decide +kernel)
+
+/-- **A stuck call is rejected** (`CallInTotal.noStuck`): `q`'s body
+stops at the pragma, with no step, no undefined behaviour and no end. -/
+theorem q_stuck_rejected : ¬ CallInTotal LQ EnvSpec.any anySpec [] (fnMem "q") [] 64 [] [] := by
+  intro hT
+  have h1 : (openLTS LQ EnvSpec.any).step (.wait [] (fnMem "q"), []) (some hCall)
+      (.stmt qBody.body (.endBlock [] .stop) (Act.start 0 qF qBody) [] (fnMem "q"), [hCall]) :=
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "q", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
+      (by decide) .nil .nil rfl .nil, rfl⟩
+  refine hT.noStuck [] _ (Star.step h1 (.refl _)) (by simp [InCall, invDepth])
+    ⟨by simp [openLTS], by simp [openLTS], id, by simp [openLTS], by simp [openLTS], fun l s' hs => ?_⟩
+  exact q_no_step hs.1
+
 /-! ### A trap, and a process end, during the call -/
 
 /-- `int t() { __builtin_trap(); }`, whose expression statement traps,
@@ -1310,8 +1425,9 @@ def noHaltSpec : CallSpec where
 /-- **A process end the specification rules out is rejected**
 (`CallInTotal.halt`): during `x`'s block, the environment exits. Stated
 at the configuration `x_runs` starts from, where `noHaltSpec` allows
-every other outcome (in another memory the block could have no step:
-`asmS0` needs every live block placed). -/
+every other outcome (in another memory, one with a live block that has
+no placement, the block would be the units' fallback
+`Step.asmS0PlaceUB` instead). -/
 theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x") [] 64 [] [] := fun hT =>
   hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
 
