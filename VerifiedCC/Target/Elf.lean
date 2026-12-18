@@ -2109,7 +2109,9 @@ section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
 symbol of the symbol table or the dynamic symbol table is in it; and it
 ends
 exactly where a `PT_GNU_RELRO` segment ends. A symbol is in it when
-its section index names it, whatever its type. A symbol is also in it
+its section index names it, whatever its type (an ordinary index: a
+reserved one such as `SHN_ABS` names no section, even where extended
+numbering gives a section that number; #488's fifth review). A symbol is also in it
 when its value is an address in it, unless it is thread-local: a
 thread-local symbol's value is an offset in the TLS block, not an
 address. It is still read as any
@@ -2117,11 +2119,15 @@ section first: its segment must load it and grant its flags
 (`rawSection`), and it may not overlap another nonempty allocated
 section in image memory (`sectionOverlapErrors`, which leaves out
 `.tbss`); `rawSections` keeps it when its segment is executable, so that
-the writable-and-executable check still sees it. -/
+the image is still refused: by the writable-and-executable check
+(`loaderFileProblems`, which `--loader-only` reports), or, in the full
+check, possibly first by the model's layout, where it is a `.text`
+piece. -/
 def relroPadding (s : Section) : Bool :=
   s.name == ".relro_padding" && s.nobits && s.write &&
     !((f.symbols ++ f.dynsyms).any fun y =>
-      y.shndx == s.index || (y.type != STT_TLS && s.addr ≤ y.value && y.value < s.addr + s.size)) &&
+      (y.shndx < SHN_LORESERVE && y.shndx == s.index) ||
+        (y.type != STT_TLS && s.addr ≤ y.value && y.value < s.addr + s.size)) &&
     f.segments.any fun g => g.type == PT_GNU_RELRO && g.vaddr + g.memsz == s.addr + s.size
 
 /-- The segment loading the section, and the section as the check sees it. -/

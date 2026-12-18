@@ -2074,8 +2074,10 @@ the TLS block), and its end where a `PT_GNU_RELRO` segment ends. It is
 first read as any section: its segment must load it and grant its flags
 (`rawSection`), it may not overlap another nonempty allocated section in
 image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
-is kept when its segment is executable, so that the
-writable-and-executable check still sees it.
+is kept when its segment is executable, so that the image is still
+refused (by the writable-and-executable check, which `--loader-only`
+reports; the full check may refuse it first by the model's layout, where
+it is a `.text` piece).
 
 Left out, it is no piece of the model: nothing of ours is placed there.
 Its bytes are still mapped writable memory until something makes the
@@ -2093,7 +2095,8 @@ addresses. A section failing any condition is left to the reader's
 ordinary rules; as lld writes it, a writable, non-executable
 `SHT_NOBITS` section (a `.bss` piece), the model's layout then refuses
 it when a nonempty writable file-backed section (`.data`) follows it (a
-writable and executable one the writable-and-executable check refuses). `Target/ElfTests.lean` tests the section
+writable and executable one is refused too, by the
+writable-and-executable check or first by the layout). `Target/ElfTests.lean` tests the section
 reader (`rawSections`) on constructed files: which keep the padding in
 the section view and which the reader refuses (`relro_padding_out`,
 `relro_padding_kept`, `relro_padding_read_first`). It also tests
@@ -2106,7 +2109,8 @@ bytes is the parser's, tested elsewhere in the file. docs/design/MUTATIONS.md li
 drop each condition and each of its separate checks: the name, the type,
 writability, the address check, the index check, the dynamic symbol
 table, and the RELRO end and segment type, plus the thread-local
-exception and the executable-segment rule.
+exception, the ordinary-index rule (`SHN_ABS` names no section) and
+the executable-segment rule.
 
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
