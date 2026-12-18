@@ -580,9 +580,11 @@ never by re-elaborating source: it recomputes the post-intake unit as
 compiles it with `compileProgram` under the recorded configuration.
 Each visible note is bound to its replay: the selected sidecar's
 replay must give exactly the note (its whole descriptor: tag, assembly
-hash, PIE level, optimisation level, namespace, root and path), as
-today's record
-replay checks (`Driver.AstRecord.checkWith`, `CUnit.compileRecorded`).
+hash, PIE level, optimisation level, namespace, root and path): the
+replay against its own object is `Driver.AstRecord.checkFrozen`'s note
+comparison, and the binding in an image is `CheckImage.sidecarOf`'s
+replay looked up by the image note's whole descriptor (a source unit's
+replay, `CUnit.compileRecorded`, compares the assembly hash instead).
 So a stale sidecar is refused when the note's tag or hash shows it,
 and a rebuilt unit's new code is not then modelled as foreign. A
 rebuild that changes the AST but not the assembly (an unused

@@ -712,7 +712,9 @@ models are the records', checked by the replay to be the accepted
 configuration and bound to the image's notes, and the image's placement
 checks the tags where a unit has code or data. The optimisation level
 is the records' too: the replay compiles at it (a level-sensitive unit's
-assembly differs between levels) and the image's note binds it, so a
+assembly can differ between levels, `p[i]`'s between `-O0` and `-O1`) and
+the image's note binds it (so a record and note whose assemblies agree,
+at `-O1` and `-O2` say, still differ in the level), so a
 record naming another level than its unit's compile does not replay or
 bind; the certificate itself supplies only the programs and profiles.
 The section flags (Booleans) are provenance, only checked to be accepted

@@ -225,7 +225,7 @@ if "$cc" -O1 -fvisibility=hidden -c lvs.c -o lvsh.o -fvcc-ast-record=lvsh.rec > 
    && py 'import json; r = json.load(open("lvsh.rec")); c = r["config"]["codegen"]; assert (c["optLevel"], c["visibility"]) == ("O1", "hidden"), c' \
    && "$cc" --check-ast-record=lvsh.rec lvsh.o > k.log 2>&1 && has "matches lvsh.o" < k.log \
    && py 'import json; r = json.load(open("lvsh.rec")); r["config"]["codegen"]["visibility"] = "default"; json.dump(r, open("lvshv.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvshv.rec lvsh.o > k.log 2>&1 \
+   && ! "$cc" --check-ast-record=lvshv.rec lvsh.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && py 'import json; r = json.load(open("lvsh.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvshl.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvshl.rec lvsh.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
   pass "check: an -O1 -fvisibility=hidden record names both and checks; either edited alone is refused"
