@@ -89,8 +89,10 @@ for accesses made before a fault. (The implementation carries
 **When an access's bytes are not determined (coordinator's ruling, PR C).**
 The lifting reconstructs each access's bytes from the step's memories
 before and after, so they are an `Option`. Some access of a step can be
-`none` only when (1) the step faults after a granted write, so no
-after-memory records what was written, (2) the step writes some byte
+`none` only when (1) the step has no successor machine memory after a
+granted write (it faults, `Step.hwFault`, or its instruction is not
+implemented, `Step.unimpl`, which `liftAccesses` handles explicitly), so
+no after-memory records what was written, (2) the step writes some byte
 twice (a `rep` string operation wrapping the address space), so the
 after-memory holds only the last write, or (3) a byte it accesses is
 unmapped in the memory its bytes are taken from. Which of the step's
@@ -358,11 +360,14 @@ to `f` (Codex's eighteenth review of PR #230; PR #558's first review).
 
 The closed LTS (`CStep`) boots at `L.addr "main"`. The `int main(void)`
 restriction, which `Open.CStep.boot` checked before C2c through
-`mainEntry`'s signature, moves to the closed theorem's applicability condition. That is
+`mainEntry`'s signature, moves to the planned applicability condition of the closed
+corollary, which is not proved yet (`Main/Compose` proves the open theorem, and
+the freestanding driver has its own source restriction; until then a `main`
+label with parameters passes `CStep.boot` when the machine guards hold). That is
 `C.MainDef` together with an empty parameter list. `C.MainDef` alone also
 accepts `int main(int argc, char *argv[])` (`ArgvParams`), and the target's
-startup does not set up `argc` and `argv`. So until it does, the closed
-theorem requires `main` to take no parameters, rather than booting
+startup does not set up `argc` and `argv`. So until it does, the planned closed
+theorem is to require `main` to take no parameters, rather than booting
 `main(int x)` or `main(argc, argv)` with arbitrary argument registers
 (Codex's eleventh and twelfth reviews of PR #230). The frame `exitCtl`
 pushes for the return from `main` has an explicit no-return marker in
@@ -383,8 +388,8 @@ entry's state (Codex's seventh review of PR #230).
 
 It imports `X86Asm.Call.Classify` (lean-verified-asm, already a declared
 dependency, so `scripts/spec-imports.sh` accepts it). The classifier joins the
-trusted base, which docs/TRUST.md records from PR C2c on (its *What the
-open target semantics assumes of the environment*).
+trusted base, which docs/TRUST.md records from PR C2c on (its entry
+*The boundary relation*, in section 2, *Semantics*).
 
 The sketch below is abbreviated, with `ArgState`/`RetState` for the
 implementation's `MachineData`; `Abi.lean` is authoritative.
@@ -532,8 +537,11 @@ Notes:
 
   Until that follow-up the open path still carries all of `X64.Boundary`
   through `Open.LinkLoaded.link`'s `X64.Loaded`: its arity ≤ 6 and legacy
-  `extInj` premises over the link's externs, and the image check's
-  `boundaryProblems` gating them. The emission proof reads only its
+  `extInj` premises over the link's externs. The image check gates them
+  by two separate checks: `Linked.wfErrors` refuses a recorded arity
+  above six (a lone, correctly placed `get:7` gets its error there), and
+  `boundaryProblems` checks the addresses and aliases (the legacy
+  `extInj`). The emission proof reads only its
   `stub` (`OInstrAt`'s `¬ X64.Intercepted`).
 
   Those that the closed Spike path still uses stay on that path only, and
@@ -552,10 +560,17 @@ Notes:
   than a violation, with the same `AbiShape` the ABI conversions use. This
   follows the precedent of a read that disagrees with memory
   (`EnvBadOps`). A value of the right shape that is no value of the type
-  (a `_Bool` of 2) stays a violation. Then, given the machine event and
-  the source state (whose memory decides `CallInTarget` and the callee,
-  and whose pending call gives the result's shape), the matching C event
-  of a call in to a target, or of a return, is unique. A call in where
+  (a `_Bool` of 2) stays a violation. Then, given the machine event, a
+  fixed covered callee and its incoming shape (or a fixed outcome of the
+  call's operations, which determines them), and the pending call (which
+  gives the result's shape), the matching C event of a call in to a
+  target, or of a return, is unique. The source state before the
+  operations alone need not fix the callee: operations that read a
+  function pointer's representation a byte at a time (C17 6.2.6.1p4,
+  6.5p7; the #487 fragmented-pointer fixture) can leave two placements of
+  unrevealed static functions, `f(int)` or `g(long)` at the called
+  address, and so a covered 32-bit and a covered 64-bit response to one
+  machine call from the same state. A call in where
   `CallInTarget` fails is not (§3, follow-up #518), and it has a match
   only if its operations are admissible (the precedence rule below,
   *Open for PR C*, *Call-ins at non-exported entries*).
@@ -607,8 +622,8 @@ Notes:
   - an ordinary value matches a stack slot only if the slot is readable;
   - `unread sse w` matches exactly when the slot is not readable.
 
-  Register slots are always readable. So, given the source state, the
-  matching C event stays unique.
+  Register slots are always readable. So, for a fixed callee and
+  incoming shape (above), the matching C event stays unique.
   Approved by the coordinator, with three conditions for PR C:
   - **Never produced by the units.** A theorem in PR C shows that no
     conversion produces an `unread` value, and that no event of a C step
@@ -1000,12 +1015,19 @@ This section's items are filed as #489, a decision-72 constraint on PR F.
   ended.
   Copying bytes never creates a record at a new location.
 - **Restriction: outbound calls consume.** A cursor passed to the
-  environment (`vprintf`) is spent when the call returns, whether or not
-  the callee applied `va_arg`. This is the model's consumption policy, and
-  "less defined than C17", which makes the list indeterminate only if the
-  callee applied `va_arg` (7.16p3). It is not a claim about the callee's
-  physical argument fetches: glibc's `vprintf("hello", ap)` fetches none,
-  and the list is still spent in the model.
+  environment is spent when the call returns, whether or not the callee
+  applied `va_arg`. This is the model's consumption policy. For
+  `vprintf` it is C17's own rule: the library function invokes `va_arg`,
+  so the list's value is indeterminate after it returns and a portable
+  caller cannot rely on it (7.21.6.10p2 and its footnote). For an
+  ordinary foreign callee it is "less defined than C17", which makes the
+  list indeterminate only if the callee invokes `va_arg` (7.16p3): a
+  foreign `void ignore(va_list)` that never does, followed by `va_arg`
+  on the list in the caller, is defined C17 and UB in the model (the
+  decision-72 example for this restriction). Neither is a claim about the
+  callee's physical argument fetches: as an implementation observation,
+  glibc's `vprintf("hello", ap)` fetches none, and the list is still
+  spent in the model.
 - **Restriction: a lent cursor is unusable.** While a call that received
   the list is pending, our code may not touch the object at all. `va_arg`,
   `va_copy` and `va_end` on its cursor are UB in the source, and so is any

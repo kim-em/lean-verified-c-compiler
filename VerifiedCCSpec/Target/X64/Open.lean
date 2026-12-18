@@ -647,8 +647,10 @@ its size is the symbol table's. The check asks:
   function our units use but only dead code names (`C.usedSyms` is
   syntactic) has one too. The image check's contract rule already
   refuses an image without one (every such function gets a contract,
-  `CUnit.foreignOf`, which a foreign definition must meet), so the
-  driver accepts no fewer images.
+  `CUnit.foreignOf`, which a foreign definition must meet), so this
+  missing-address strengthening makes the driver accept no fewer images.
+  (The image check's object-kind rule is a refusal of its own: a
+  contract does not make a foreign `STT_OBJECT` a function.)
 * (d) every object of `F.objAligns` (a declaration without a size, of an
   object `F.objs` lists from its other declarations, with alignment
   `al`) has an address that is a multiple of `al > 0`.
@@ -914,8 +916,13 @@ def NoReturn (I : Image) : Dest → Prop
 /-- **The steps of the closed program** (the target side of
 `C.closedLTS`): the startup code calls `main` once, silently, at the
 address of the label `main`, with no listed memory operation (C11
-5.1.2.2.1). Which `main` this boots, `int main(void)`, is the closed
-theorem's condition, not a premise here. Then every open step but a call
+5.1.2.2.1). Which `main` this boots is no premise here: a `main` label
+whose function takes parameters passes `boot` too when the machine
+guards hold. Asking `int main(void)` is the planned condition of the
+closed corollary, which is not proved yet (C17 5.1.2.2.1p1 also allows
+the `argc`/`argv` form, which needs the System V entry stack); the
+freestanding driver has its own source restriction, and `Main/Compose`
+proves the open theorem. Then every open step but a call
 in with nothing pending, a return from a call of `exit` (7.22.4.4p6) or
 from exit processing (`NoReturn`), and a return to the top level; the
 return of `main` is exit processing with the status in `%eax`

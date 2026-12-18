@@ -4984,11 +4984,7 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 The environment's definition of a function is read in the composite and
 enumeration table of a home unit, chosen by the first call and recorded
 in `Mem.extDefs` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
-was run once (`scripts/mutation_check.py`) and killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
-`c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
-second batch, and `c2c-ourrefs-symmods` and `c2c-noreturn-any-exit` (the
-same review's two fixes to the open model) in a third, the same way,
-each killed by the named test.
+was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -5197,11 +5193,7 @@ byte entries (`bf-foot-bytes`, `bf-foot-write`, `bf-clash-bytes`,
 with them; `cm-bftouch-repr` is inverted and `bf-touch-unit`
 re-anchored. Each mutant below, with those two, was run once
 (`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
-killed by the named test. `c2c-xchg-never`, `c2c-xchg-always` and
-`c2c-hwfault-silent` (Codex's first review of PR #558) were run in a
-second batch, and `c2c-ourrefs-symmods` and `c2c-noreturn-any-exit` (the
-same review's two fixes to the open model) in a third, the same way,
-each killed by the named test.
+killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -6544,7 +6536,7 @@ each killed by the named test.
 | `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
 | `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
 | `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (exit processing may change 8 bytes of the caller's stack) | Target/OpenTests `exit_bound` | not measured |
-| `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: the return slot need not be in the stack (a call out with rsp just below top is refused) | Compile/OpenLoadedTests `tc_call_out` | not measured |
+| `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused | Compile/OpenLoadedTests `tc_call_out` | not measured |
 | `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
 | `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |
 | `m4vb-ordinary-touch` | Target/X64/Open | Step.exec: an instruction's data accesses are not in its event (a volatile access is silent) | Target/OpenVolTests `exec_lists_accesses` | not measured |
