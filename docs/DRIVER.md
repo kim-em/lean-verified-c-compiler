@@ -1082,6 +1082,39 @@ defends against. The frontend's guard against those two variables
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
 
+**Units the link discarded (`--gc-sections`; issue #244).** A linker
+that garbage-collects sections (GNU ld or lld with `--gc-sections`, which
+Lake always passes) can drop a recorded unit nobody refers to, and keep
+its record: the notes are not allocated, so the linker copies them
+whatever it discards. Before the check, the image's symbols are read
+against each unit (`ImageCheck.discards`, `unitDiscarded`):
+
+* every label that places one of the unit's pieces (its anchors) is a
+  symbol of the image: the unit is kept, and checked;
+* none of its anchors is, and no name the unit defines is either: the
+  link discarded the unit whole. It is no unit of the checked link: the
+  check runs over the units the link kept (the theorems' `LinkedFrom` of
+  those units), and the discarded unit is named on standard output, by
+  its record, one line each: `lean-cc: IMAGE: discarded unit PATH
+  (canonical CANONICAL, tag TAG, compiled in CWD): ...`. **A discarded
+  unit's record certifies nothing**: no theorem is about that unit in
+  this image, and nothing of it is compared with the image. A consumer
+  of a record (docs/LVCC-COMPILE.md) must check that its unit is not
+  among them;
+* anything else is refused: some anchors in the image and others not
+  (the link kept part of the unit, which `LinkedFrom`, placing every
+  section of every object, cannot describe), or no anchor but one of the
+  unit's names (whether the unit was discarded cannot be told: an image
+  whose local symbols were stripped, `ld -x`, is one).
+
+A link that discarded every unit compares nothing: `--check-image=FILE`
+refuses it, and the driver's own link gets a note, which
+`-fvcc-require-image-check` turns into a refusal. An image without a
+symbol table is refused by the reader, as before. Units given with
+`--unit` or `--c-unit` are not read this way: each must be in the image.
+The check writes no machine-readable output; the lines on standard output
+are its listing of the discarded units.
+
 **Foreign code.** An object without a record (gcc's, assembly, a
 library) is foreign, as before: its code is the environment's. Removing
 a lean-cc object's note (`objcopy --remove-section .note.vcc.unit`) makes

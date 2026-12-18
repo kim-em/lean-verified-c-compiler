@@ -5941,3 +5941,18 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## Issue #244: units the link discarded
+
+A `--gc-sections` link can discard a recorded unit whole
+(`ImageCheck.unitDiscarded`, `discardsOf`; docs/DRIVER.md, *Units the
+link discarded*). `tests/link-image.sh` also checks these on GNU ld's
+links and lean-cc's own.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `img-discard-partial` | ImageCheck | unitDiscarded: a unit the link kept part of is taken as discarded whole | ImageTests `discard_partial` | not measured |
+| `img-discard-defined` | ImageCheck | unitDiscarded: a unit with no anchor in the image but one of its names there is taken as discarded | ImageTests `discard_defined` | not measured |
+| `img-discard-no-anchor` | ImageCheck | unitDiscarded: a piece without an anchor does not keep the unit, so the anchorless unit is taken as discarded | ImageTests `discard_no_anchor` | not measured |
+| `img-discard-symtab` | ImageCheck | discardsOf: an image without a symbol table discards every unit | ImageTests `discards_no_symtab` | not measured |
+| `img-discard-all` | ImageCheck | discardsOf: a link that discarded every unit is not refused | ImageTests `discards_all` | not measured |

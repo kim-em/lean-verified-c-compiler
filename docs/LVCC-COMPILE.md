@@ -354,7 +354,10 @@ user.
    units' code, data and placement; foreign code bytes are opaque to the
    model), provided that the
    check's units (its `--c-unit` sources or the unit notes it replays)
-   are the consumer's theorem inputs, in the same order, and the
+   are the consumer's theorem inputs, in the same order (the units a
+   `--gc-sections` link discarded whole are not among them: the check
+   lists each by its record on standard output, and such a record
+   certifies nothing, docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
    shows its own agree; the image check does not read these records. It is a premise for a link outside that

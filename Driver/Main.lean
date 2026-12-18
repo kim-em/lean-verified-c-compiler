@@ -637,6 +637,22 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               die (CUnit.staleMessage out d)
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie }
         let us := here ++ replayed.toList
+        -- The units the link discarded whole (`--gc-sections`; issue
+        -- #244) are no part of the checked program: each is named, by its
+        -- record, on standard output, and the check runs over the others.
+        -- A unit the link kept part of is refused; a link that discarded
+        -- every unit checks nothing, as one that included none
+        -- (`ImageCheck.discards`).
+        let (us, allGone) ← match ← CheckImage.discardFlags path (us.map fun u => CUnit.unitOfObj u.path u.obj) with
+          | .ok ds =>
+            for (u, gone) in us.zip ds do
+              if gone then
+                match UnitRecord.decode u.record with
+                | .ok d => IO.println (CheckImage.discardedLine out d)
+                | .error e => die s!"lean-cc: {out}: {e}"
+            pure (((us.zip ds).filter (!·.2)).map (·.1), false)
+          | .error [.allDiscarded] => pure ([], true)
+          | .error ps => die (String.intercalate "\n" (s!"lean-cc: {out}: the linked image does not match the compiled program:" :: ps.map fun p => s!"  {p}"))
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
         -- before any way out of the check (PR 61's third review).
@@ -645,6 +661,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- No unit in the image (an archive of lean-cc's units of which the
         -- link took no member): nothing is checked, which
         -- `-fvcc-require-image-check` refuses (PR 61's first review).
+        if allGone then
+          if o.requireImageCheck then
+            die s!"lean-cc: -fvcc-require-image-check: {out}: the link discarded every lean-cc unit (--gc-sections?), so the linked-image check has no unit to check"
+          notChecked.set (some "the link discarded every lean-cc unit (--gc-sections?)")
+          return
         if us.isEmpty then
           if o.requireImageCheck then
             die s!"lean-cc: -fvcc-require-image-check: {out}: the link included none of the lean-cc units its inputs carry, so the linked-image check has no unit to check"

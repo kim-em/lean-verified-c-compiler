@@ -172,7 +172,7 @@ corrupt ro1 code msg 0 && reject "flipped byte in our .rodata" "ImageError.data"
 corrupt sym1 symval limit 4 && reject "wrong value of our symbol limit" 'ImageError.symbol "limit"' check "$out/sym1"
 corrupt sym4 symval buf 8 && reject "wrong value of the anchor buf" "is not inside the section its symbol names" check "$out/sym4"
 corrupt sym2 symval helper 1 && reject "wrong value of the foreign symbol helper" "ImageError.code" check "$out/sym2"
-corrupt sym3 symval main 4 && reject "wrong value of the anchor main" "LinkError.layout" check "$out/sym3"
+corrupt sym3 symval main 4 && reject "wrong value of the anchor main" "overlaps our .text piece" check "$out/sym3"
 corrupt ovl overlap .rodata .data && reject "overlapping segments" "overlap" check "$out/ovl"
 corrupt segw segw .rodata && reject "writable .rodata (segment)" 'ImageError.outside ".rodata"' check "$out/segw"
 corrupt secw secw .rodata && reject "writable .rodata (section flag) in a read-only segment" "SHF_WRITE, but its segment" check "$out/secw"
@@ -1055,5 +1055,52 @@ reject "objdump: a repnz prefix on ret" "which the model's instruction does not 
 if FAKE_OBJDUMP_SED='s/x/x/' check "$out/a.out" --objdump="$src/fake-objdump.sh" 2>"$out/err"; then
   pass "objdump through the wrapper unchanged: passes"
 else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
+
+
+# --gc-sections (issue #244): a recorded unit the link discarded whole is
+# no unit of the checked link. The check names it by its record on
+# standard output, and runs over the units the link kept. A unit the link
+# kept part of is refused, and so is a link that discarded every unit,
+# and an image whose local symbols were stripped (ld -x), where the
+# anchors are gone but the units' symbols are not.
+gc="$out/gc"; mkdir -p "$gc"
+for u in gc-main gc-used gc-unused gc-partial gc-pmain; do
+  "$cc" -c -fno-pie "$src/$u.c" -o "$gc/$u.o" && "$cc" -c -fPIE "$src/$u.c" -o "$gc/$u-pie.o" || fail "lean-cc -c $u.c"
+done
+gcc -c -O2 "$src/gc-foreign-main.c" -o "$gc/fmain.o" || fail "gcc -c gc-foreign-main.c"
+gcc -no-pie -Wl,-z,now,--gc-sections "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/np" \
+  && gcc -pie -Wl,-z,now,--gc-sections "$gc/gc-main-pie.o" "$gc/gc-used-pie.o" "$gc/gc-unused-pie.o" -o "$gc/pie" \
+  && gcc -no-pie -Wl,-z,now,--gc-sections "$gc/gc-pmain.o" "$gc/gc-partial.o" -o "$gc/partial" \
+  && gcc -no-pie -Wl,-z,now,--gc-sections "$gc/fmain.o" "$gc/gc-unused.o" -o "$gc/allgone" \
+  && gcc -no-pie -Wl,-z,now,--gc-sections,-x "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/stripx" \
+  || fail "link the --gc-sections images"
+for k in np pie; do
+  if "$cc" --check-image="$gc/$k" > "$gc/$k.out" 2>"$out/err" \
+     && [ "$(grep -c '^lean-cc: .*: discarded unit ' "$gc/$k.out")" = 1 ] \
+     && grep -q "discarded unit $src/gc-unused.c (canonical .*gc-unused.c, tag gc_unused_[0-9a-f]*, compiled in /): .*its record certifies nothing" "$gc/$k.out" \
+     && { "$gc/$k"; [ $? = 6 ]; }; then
+    pass "--gc-sections ($k): a unit discarded whole is named on standard output; the kept units pass"
+  else fail "--gc-sections ($k): $(head -3 "$out/err") $(head -3 "$gc/$k.out")"; fi
+done
+reject "--gc-sections: a unit the link kept part of" "only a whole unit may be discarded" "$cc" --check-image="$gc/partial"
+reject "--gc-sections: every unit discarded" "the link discarded every lean-cc unit" "$cc" --check-image="$gc/allgone"
+gcc -no-pie -Wl,-z,now,--gc-sections -s "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -o "$gc/strips" \
+  || fail "link the stripped --gc-sections image"
+reject "--gc-sections, stripped (-s): no unit taken for discarded" "no symbol table" "$cc" --check-image="$gc/strips"
+reject "--gc-sections with -x: anchors stripped, symbols kept" "whether the link discarded the unit cannot be told" \
+  "$cc" --check-image="$gc/stripx"
+# The driver's own link with -Wl,--gc-sections: the same accounting.
+if "$cc" -fno-pie "$gc/gc-main.o" "$gc/gc-used.o" "$gc/gc-unused.o" -Wl,--gc-sections -o "$gc/own" > "$gc/own.out" 2>"$out/err" \
+   && grep -q "^lean-cc: $gc/own: discarded unit $src/gc-unused.c " "$gc/own.out" && { "$gc/own"; [ $? = 6 ]; }; then
+  pass "lean-cc's link with -Wl,--gc-sections: the discarded unit is named, the kept ones checked"
+else fail "lean-cc's link with -Wl,--gc-sections: $(head -3 "$out/err") $(head -3 "$gc/own.out")"; fi
+reject "lean-cc's link with -Wl,--gc-sections, part of a unit kept" "only a whole unit may be discarded" \
+  "$cc" -fno-pie "$gc/gc-pmain.o" "$gc/gc-partial.o" -Wl,--gc-sections -o "$gc/own-partial"
+if "$cc" -fno-pie "$gc/fmain.o" "$gc/gc-unused.o" -Wl,--gc-sections -o "$gc/own-allgone" >/dev/null 2>"$out/err" \
+   && grep -q "the link discarded every lean-cc unit" "$out/err"; then
+  pass "lean-cc's link discarding every unit: not checked, with a note"
+else fail "lean-cc's link discarding every unit must get the note: $(head -3 "$out/err")"; fi
+reject "-fvcc-require-image-check, every unit discarded" "the link discarded every lean-cc unit" \
+  "$cc" -fno-pie -fvcc-require-image-check "$gc/fmain.o" "$gc/gc-unused.o" -Wl,--gc-sections -o "$gc/own-allgone2"
 
 [ "$nfail" -eq 0 ]

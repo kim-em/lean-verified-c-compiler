@@ -56,6 +56,11 @@ Without `--unit`, `--c-unit` or `--loader-only`, the units are those
 whose records the image carries (`UnitRecord`: every object lean-cc
 writes records its unit, and the linker keeps the records of what it
 links), each recompiled as it was compiled (`CUnit.compileRecorded`).
+A unit the link discarded whole (`--gc-sections`; `ImageCheck.discards`)
+is named by its record on standard output (`discardedLine`) and left out
+of the check, which runs over the units the link kept; a unit it kept
+part of, or a link that discarded every unit, is refused (docs/DRIVER.md,
+*Units the link discarded*).
 
 The mode option comes first (`Driver/Main.lean` looks only there, so a
 value of another option, such as `-o --emit-unit=x`, never selects a
@@ -225,6 +230,22 @@ def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignF
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+
+/-- **The units the link discarded** (`--gc-sections`;
+`ImageCheck.discards`), one flag per unit, read from the linked file
+`path`, or the problems. A file that cannot be parsed discards nothing
+here: the check reports it. -/
+def discardFlags (path : String) (units : List CompiledUnit) : IO (Except (List Problem) (List Bool)) := do
+  match VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path) with
+  | .error _ => return .ok (units.map fun _ => false)
+  | .ok f => return discards f units
+
+/-- The line, on standard output, naming a unit the link discarded by its
+record (docs/DRIVER.md, *Checking separate links*): the unit is no part
+of the checked program, and its record certifies nothing. -/
+def discardedLine (display : String) (d : UnitRecord.Record) : String :=
+  s!"lean-cc: {display}: discarded unit {d.path} (canonical {d.canonical}, tag {d.tag}, compiled in {d.cwd}): " ++
+    "the link kept none of its sections, so it is not checked and its record certifies nothing"
 
 def lookupUnit (n : String) : Except String CompiledUnit :=
   match VerifiedCC.Target.ImageUnits.registry.lookup n with
@@ -401,6 +422,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   -- recompiled as it was compiled (`CUnit.compileRecorded`).
   if let some path := image then
     if units.isEmpty && !loaderOnly && emit.isNone then
+      let mut recs : Array UnitRecord.Record := #[]
       for r in ((← UnitRecord.notesOfFile path).2).eraseDups do
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
@@ -409,10 +431,25 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
-          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag)
+          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push d
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       if let some t := srcs.toList.map (·.2) |>.find? fun t => (srcs.toList.filter (·.2 == t)).length > 1 then
         return ← fail s!"lean-cc: {path}: two lean-cc units with the tag {t}: the same source compiled twice"
+      -- The units the link discarded whole (`--gc-sections`; issue #244)
+      -- are no part of the checked program: each is named, by its record,
+      -- on standard output, and the check runs over the others. A unit
+      -- the link kept part of is refused (`ImageCheck.discards`).
+      if !units.isEmpty then
+        let ds ← match ← discardFlags path units.toList with
+          | .ok ds => pure ds
+          | .error ps =>
+            IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
+            for p in ps do IO.eprintln s!"  {p}"
+            return 1
+        for (d, gone) in recs.toList.zip ds do
+          if gone then IO.println (discardedLine path d)
+        units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
       -- Units with no code or data (declarations alone) leave nothing to
       -- compare with the image (PR 61's second review).
       if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then

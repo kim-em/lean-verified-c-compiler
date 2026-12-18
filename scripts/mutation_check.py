@@ -2695,6 +2695,37 @@ MUTATIONS += [
          test=(IMGTESTS, "listing_at")),
 ]
 
+# Issue #244: the units a --gc-sections link discarded
+# (`ImageCheck.unitDiscarded`, `discardsOf`; docs/design/MUTATIONS.md,
+# *Issue #244: units the link discarded*).
+MUTATIONS += [
+    dict(id="img-discard-partial",
+         what="unitDiscarded: a unit the link kept part of is taken as discarded whole",
+         file=IMGCHECK,
+         hunks=[("  | some k, some m => throw (.discardPartial u.name k m)", "  | some _, some _ => pure true")],
+         test=(IMGTESTS, "discard_partial")),
+    dict(id="img-discard-defined",
+         what="unitDiscarded: a unit with no anchor in the image but one of its names there is taken as discarded",
+         file=IMGCHECK,
+         hunks=[("    | some d => throw (.discardDefined u.name d.name)", "    | some _ => pure true")],
+         test=(IMGTESTS, "discard_defined")),
+    dict(id="img-discard-no-anchor",
+         what="unitDiscarded: a piece without an anchor does not keep the unit, so the anchorless unit is taken as discarded",
+         file=IMGCHECK,
+         hunks=[("  if anchors.any Option.isNone then return false\n", "")],
+         test=(IMGTESTS, "discard_no_anchor")),
+    dict(id="img-discard-symtab",
+         what="discardsOf: an image without a symbol table discards every unit",
+         file=IMGCHECK,
+         hunks=[("  if !hasSymtab then .ok (units.map fun _ => false) else\n", "")],
+         test=(IMGTESTS, "discards_no_symtab")),
+    dict(id="img-discard-all",
+         what="discardsOf: a link that discarded every unit is not refused",
+         file=IMGCHECK,
+         hunks=[("  else if !units.isEmpty && ds.all id then .error [.allDiscarded]\n", "")],
+         test=(IMGTESTS, "discards_all")),
+]
+
 # PR 18's fifth review: direct branches resolved at their addresses, only
 # `xchg %ax,%ax` for the two-byte nop, overlapping relocation tables, the
 # relocations of a section that is not loaded, the ELF type of the link
