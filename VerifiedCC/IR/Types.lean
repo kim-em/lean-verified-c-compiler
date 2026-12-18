@@ -95,10 +95,11 @@ structure SlotDecl where
   /-- The bytes of the object's volatile-qualified subobjects
   (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
   volatile : List (Nat × Nat)
-  /-- The object could have been declared `register` (C17 6.3.2.1p2:
-  automatic, its address never taken; `C.regLikeIn`), which its block
-  records (`C.Mem.Block.regLike`): a character read of its never-written
-  byte gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
+  /-- The object is in C17 6.3.2.1p2's case, as `C.regLikeIn` takes it
+  (named, not a parameter, with no alignment or initialiser, never
+  addressed nor assigned to), which its block records
+  (`C.Mem.Block.regLike`): a character read of its indeterminate byte
+  gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
   regLike : Bool := false
   deriving DecidableEq, Repr
 

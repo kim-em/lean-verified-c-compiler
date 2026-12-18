@@ -240,7 +240,8 @@ def rvI : Ast.Expr := .mk (.intConst 0) intTy .rvalue default
 def intMax : Int := 2147483647
 
 /-- `c += INT_MAX` with `c` an `unsigned char`: `c` promotes to `int`. -/
-def caN : ExprNode := .compoundAssign .add (.signed 32) (lc ucTy) rvI intTy .usualArith .assign false
+def rvMax : Ast.Expr := .mk (.intConst intMax) intTy .rvalue default
+def caN : ExprNode := .compoundAssign .add (.signed 32) (lc ucTy) rvMax intTy .usualArith .assign false
 def caR : RExpr := .op caN ucTy [.loc (.blk 0 0) [], .val (.int intMax) []]
 
 /-- With `c` picked as 1, `1 + INT_MAX` overflows `int`: no step. -/
@@ -269,6 +270,71 @@ in the execution that picks 1 the sum overflows (C17 6.5p5). -/
 theorem caR_picked_ub : RedUB ctxA caR uMem :=
   .picked (x := 1) .refl ⟨_, _, false, 1, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
     (.mk rfl rfl rfl rfl) ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ caR_no_step_at1
+
+theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
+  intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
+  match i, j with
+  | 0, _ => cases hf; simp at hx
+  | 1, 0 => cases hg; simp at hy
+  | 1, 1 => exact hij rfl
+  | _ + 2, _ => simp at hf
+  | 1, _ + 2 => simp at hg
+
+/-- **...and in the execution that picks 0 it steps**: `0 + INT_MAX`
+fits `int`, and its conversion to `unsigned char` stores 255 (C17
+6.3.1.3p2), so `RedUB.picked` is about the failing pick only. -/
+theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 255) := by
+  refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 0) (a := 0)
+    (z := intMax) (z' := .int 255) (m₂ := pickMem 0) (m₃ := pickMem 0)
+    rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 0) ?_ rfl (by decide) ?_
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (by simp [WriteClash]), ?_⟩
+  · exact .int (by simp) rfl rfl
+  · exact .int (by simp) rfl rfl
+  · rfl
+  · rfl
+  · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
+
+/-- **The byte `c += INT_MAX` reads is `c`'s own**, block 0 at offset 0:
+`RedUB.picked` cannot judge it over a pick of any other byte. -/
+theorem caR_reads_only {b off : Nat} (h : RedReadsChar T uMem caR b off) : b = 0 ∧ off = 0 := by
+  obtain ⟨t, p, s, al, ht, -, hr⟩ := h
+  simp only [readTarget, caR, Option.some.injEq, Prod.mk.injEq] at ht
+  obtain ⟨-, rfl⟩ := ht
+  cases hr with
+  | blk => exact ⟨rfl, rfl⟩
+
+/-- **The early read of a compound assignment does not hold a
+never-written byte** (`Red.compoundRead` reads by `Mem.LoadV`, and a
+pick changes the memory): in `c += r` with `r` still being evaluated,
+`c` is read when the compound steps, so that a character read in `r` of
+the same byte (`a[0] += INT_MAX - a[0]`) and the compound's read agree
+(C17 6.5p2: one byte, one value). -/
+theorem early_read_not_held (r : RExpr) (bs : List AByte) (m' : Mem) :
+    ¬ Red ctxA (.op caN ucTy [.loc (.blk 0 0) [], r]) uMem (.op caN ucTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' := by
+  intro h
+  cases h with
+  | compoundRead hl _ ha _ _ _ hld he _ _ =>
+    simp only [compoundLhs, caN, Option.some.injEq] at hl; subst hl
+    have : accessOf ctxA.L.target (lc ucTy).ty = some (.int 1 false, 1) := rfl
+    rw [this] at ha; cases ha
+    cases hld with
+    | other hc _ => exact hc false rfl
+    | char hc =>
+      cases hc with
+      | load hl hv => exact hv (uLoad_inv hl).2.2.2
+      | regLike hl hb hr =>
+        obtain ⟨rfl, -⟩ := uLoad_inv hl
+        simp only [uMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [uBlk, blk0] at hr
+      | undef hl hb hu =>
+        obtain ⟨rfl, rfl, -⟩ := uLoad_inv hl
+        simp only [uMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact hu rfl
+      | pick hl hb _ _ =>
+        obtain ⟨rfl, rfl, rfl, -⟩ := uLoad_inv hl
+        simp only [uMem, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        have := congrArg (fun m : Mem => (m.blocks 0).map (·.contents 0)) he
+        simp [Mem.update, Mem.setBytes, uMem, mem1, uBlk, blk0] at this
 
 /-- `INT_MAX + 0`, of values: it reads no object. -/
 def sumR : RExpr := .op plusNode intTy [.val (.int intMax) [], .val (.int 0) []]
@@ -410,30 +476,25 @@ theorem ldR_not_ub : ¬ RedUB ctxA ldR uMem := by
     simp [VolHit, uBlk, blk0] at ht
   | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
 
+def rvI1 : Ast.Expr := .mk (.intConst 1) intTy .rvalue default
+
 /-- **`c += 1` on a never-written `c` steps from the picked byte**: the
 read picks 5, and 6 is stored (the fused step's success path). -/
-def incR : RExpr := .op (.compoundAssign .add (.signed 32) (lc ucTy) rvI intTy .usualArith .assign false) ucTy
+def incR : RExpr := .op (.compoundAssign .add (.signed 32) (lc ucTy) rvI1 intTy .usualArith .assign false) ucTy
   [.loc (.blk 0 0) [], .val (.int 1) []]
 
-theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
-  intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
-  match i, j with
-  | 0, _ => cases hf; simp at hx
-  | 1, 0 => cases hg; simp at hy
-  | 1, 1 => exact hij rfl
-  | _ + 2, _ => simp at hf
-  | 1, _ + 2 => simp at hg
-
-theorem incR_steps : ∃ r' m', Red ctxA incR uMem r' m' := by
+theorem incR_steps : ∃ fp m', Red ctxA incR uMem (.val (.int 6) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 6) := by
   refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 5) (a := 5) (z := 6) (z' := .int 6)
     (m₂ := pickMem 5) (m₃ := pickMem 5)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 5) ?_ rfl (by decide) ?_
     (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
-    (by simp [WriteClash])⟩
+    (by simp [WriteClash]), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
   · rfl
   · rfl
+  · simp [Mem.update, Mem.commit, Mem.setBytes, pickMem, uMem, mem1, uBlk, blk0]; decide
 
 /-! ### Which objects are `register`-like -/
 
@@ -453,14 +514,16 @@ def regSrc : String :=
   "int f(int p) {\n" ++
   "  unsigned char a, b, c[2], d, h, i;\n" ++
   "  _Alignas(1) unsigned char j;\n" ++
-  "  struct s e, g;\n" ++
+  "  struct s e, g, t;\n" ++
+  "  unsigned char k = 1, l, o, *r;\n" ++
   "  unsigned char *q = &b;\n" ++
+  "  l = 0; o++; t.n = 0; r = 0;\n" ++
   "  q = c;\n" ++
   "  q = &e.n;\n" ++
   "  q = g.m;\n" ++
   "  q = &({ h; });\n" ++
   "  __asm__ volatile (\"\" :: \"r\"(i));\n" ++
-  "  return a + d + j + p + *q;\n" ++
+  "  return a + d + j + p + *q + k + l + o + t.n + (r != 0);\n" ++
   "}\n"
 
 /-- The locals of `f` by source name, with whether each is `register`-like. -/
@@ -473,16 +536,19 @@ def regLikes : Except String (List (String × Bool)) :=
 
 /-- **`&b`, the decay of `c`, `&e.n`, the decay of the member `g.m`, `&`
 of a statement expression's result `h` and the register `asm` input `i`
-take those objects' addresses**, and `j` is declared with an alignment
-(C17 6.7.5p2); `a`, `d` and `q` are `register`-like. (A
-parameter is no local here: its bytes are written on entry.) -/
+take those objects' addresses**, `j` is declared with an alignment
+(C17 6.7.5p2), `k` and `q` with an initialiser, and `l`, `o`, `t` (by
+its member) and `r` are assigned to (6.3.2.1p2: "not declared with an
+initializer and no assignment to it has been performed"); only `a` and
+`d` are `register`-like. (A parameter is no local here: its bytes are
+written on entry.) -/
 theorem frontend_regLike : True := by
   run_tac do
     match regLikes with
     | .error e => throwError m!"{e}"
     | .ok got =>
       let want := [("a", true), ("b", false), ("c", false), ("d", true), ("e", false), ("g", false), ("h", false), ("i", false), ("j", false),
-        ("q", true)]
+        ("k", false), ("l", false), ("o", false), ("q", false), ("r", false), ("t", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"

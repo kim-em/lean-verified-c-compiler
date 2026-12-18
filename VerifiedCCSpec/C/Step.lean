@@ -543,9 +543,9 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10; for
 placement, see `Mem.Consistent`, `Proof.CStep.alloc_consistent` and
 `Step.blockUB`, issue #309; for each block's kind, volatile bytes and
-alignment, see `localKind`, `volRanges` and `localAlign`; a named object
-whose address the function never takes is `register`-like, C17 6.3.2.1p2,
-`regLikeIn`, `Block.regLike`). -/
+alignment, see `localKind`, `volRanges` and `localAlign`; an object in
+C17 6.3.2.1p2's case is `register`-like, `regLikeIn`, which gives the
+condition, `Block.regLike`). -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
@@ -605,8 +605,9 @@ them (C11 6.9.1p10: each parameter is an automatic object, assigned the
 value of its argument on entry, `entryVal`; the assignment initialises
 it, so a `const` parameter, read-only afterwards, `localKind`, is
 assigned too; a `volatile` one's bytes are volatile, `volRanges`; a
-parameter is never `register`-like, `regLikeIn`: its bytes are written
-on entry). -/
+parameter is never `register`-like, `regLikeIn`: its argument
+initialises it on entry, even where the argument's representation
+carries indeterminate bytes). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →

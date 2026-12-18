@@ -1030,7 +1030,7 @@ theorem compound_early_past_vla :
     exprEarlyOk true (.mk (.vmPtrAdd ptrE idxE builtinSz false) intTy .rvalue default) = false ∧
     RExpr.earlyOk true (.op (.vmPtrAdd ptrE idxE builtinSz false) intTy [.val (.int 0) [], .val (.int 0) []]) = false :=
   ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl,
+      (.ofLoad (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) (by simp)) rfl rfl rfl,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **A held VLA compound checks its unstarted element size** (the

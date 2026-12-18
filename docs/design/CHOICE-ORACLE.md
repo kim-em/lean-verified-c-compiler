@@ -156,7 +156,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
 | `placement` | 6.2.4p2, 6.5.9p6 | any assignment of addresses to the block origins no premise pins; whether an assignment is consistent with a run's actual blocks (their sizes and lifetimes, `Mem.Consistent`) is checked by the guards against the witness memory, not by `Sound` | all of them; revealed blocks at their load addresses (`ImageMem`) |
 | `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, which 7.12.7.2p2 and 6.5.3.3p3 do not give for a NaN (5.2.4.2.2p3 tells NaNs from floating-point numbers; the exact operations are the dialect's, FLOATS.md) (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the runtime propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is outside the `nan` field (ruling 24): the dialect's existing relation supplies its runtime outcomes (both signs for `0.0 / 0.0`), and S_std makes the operation undefined (6.5p5; 6.5.5p5 for a zero divisor). A static initialiser's NaN is **fixed** to the frontend's folded bytes (the intake refuses initialisers marked `freeFloat`, `checkGlobal`); widening it needs the frontend to keep the operation, so that a quiet-NaN propagation (5.2.4.2.2p3) can be told from a folded exceptional operation (6.5p5, 6.5.5p5) |
-| `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them) |
+| `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them); character reads that pick them can rebuild a list's bytes, so the ended state depends on them there, a refinement (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 Core C does not define such operations (5.2.4.2.2p3 says only that a
@@ -358,7 +358,7 @@ not σ.**
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`), on the modelled two's-complement target, where the quotient is not representable | undefined, by decision 70(b) (N1256 6.5.5p6 states its identity only when the quotient is representable) | undefined, 6.5.5p6 | undefined in both: no change |
-| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions (a use undefined whatever the value, such as `1 / (0 * x)`, is undefined in C99 too): more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
+| uninitialised automatic object in the `register`-like case (`C.regLikeIn`) | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions (a use undefined whatever the value, such as `1 / (0 * x)`, is undefined in C99 too): more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value reads `std` |
 | `realloc(p, 0)`, as an obligation on a supplied library contract (`EnvSpec.contract` is caller-supplied and defaults to `Contract.any`) | valid nonnull `p`: implementation-defined, a null pointer or a pointer that may not be used to access an object (N1256 7.20.3p1); null `p`: `malloc(0)`; invalid `p`: undefined whatever the size (7.20.3.4p3) | the same (7.22.3p1, 7.22.3.5p3); C17 alone adds that whether the old object is deallocated when no new one is allocated is implementation-defined, which N1570 lacks; the shared `.c17` contract follows C17's text for `-std=c11` too, C17 being C11 with its defects corrected | no edition-gated rule; undefined for valid nonnull `p` only in C23, which comes with C23 |
 
@@ -865,8 +865,10 @@ it should meet:
   fix's C1 removes it for a never-written byte).
 
 The C99-only departure (`c17-127`: in C99 units, the uses that need a
-determinate value of a never-address-taken uninitialised `unsigned
-char` object, which C99 leaves defined) is not among them: the indeterminate-read fix keeps it,
+determinate value of an uninitialised `unsigned char` object in the
+`register`-like case, `C.regLikeIn`: never addressed, assigned or
+declared with an initialiser, and declared with no alignment, `_Alignas`
+or GNU `aligned`; uses which C99 leaves defined) is not among them: the indeterminate-read fix keeps it,
 and the widening decides it, by an lvcc-side C99 rule or an explicit
 exclusion. An exclusion is carried through the premises of the internal
 bridge `S_lvcc ⊑ S_std` and of the widened statements as well as the
@@ -879,8 +881,10 @@ a defined C99 behaviour.
 * the bytes that 6.2.6.1p6 and p7 make unspecified (padding, and a
   union's other-member bytes after a member store) yield byte-wise
   unspecified values for a read of any type, chosen once and then kept;
-* a character read of a never-written object yields an unspecified
-  value (`indet.charRead`), except in the 6.3.2.1p2 case, whose copy
+* a character read of an indeterminate byte (`.undef`: never written,
+  or since made so by a copy, `va_end` or an `asm` clobber) yields an
+  unspecified value (`indet.charRead`), except in the 6.3.2.1p2 case
+  (`C.regLikeIn`), whose copy
   and discarded value stay defined when no read or write in the
   operation needs a determinate value (a volatile source or destination
   does) and a use that needs a determinate value goes `wrong`; σ_gcc chooses it at the first

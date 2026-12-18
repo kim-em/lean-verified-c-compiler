@@ -94,9 +94,10 @@ structure Block where
   default. -/
   volatile : List (Nat × Nat)
   /-- An automatic object that could have been declared with the
-  `register` storage class: a named one whose address the function never
-  takes (C17 6.3.2.1p2; `Stmt.addrTaken`). A character read of a
-  never-written byte of such an object yields an indeterminate value, as
+  `register` storage class and is uninitialised (C17 6.3.2.1p2), as
+  `regLikeIn` takes it: named, not a parameter, declared with no
+  alignment and no initialiser, never addressed nor assigned to. A
+  character read of an indeterminate byte of such an object yields an indeterminate value, as
   any read does (`LoadChar.regLike`), where any other object's yields an
   unspecified byte (`LoadChar.pick`). The default, `false`, is the more
   defined side (docs/design/CHOICE-ORACLE.md, section 9, the
@@ -756,14 +757,17 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
       Decode (m.commit p true) c (getBytes blk off c.size) m' v → Load m c al p b off m' v
 
 /-- A character-typed read (`signed char`, `unsigned char`, `char`; not
-`_Bool`): as `Load`, except that an indeterminate byte (`.undef`:
-never written, or written by a copy of an indeterminate value) of an
-object that could not have been declared `register` (not
-`Block.regLike`) reads as an unspecified byte, chosen here and written
-back, so that later reads agree (C17 3.19.3, 6.2.6.1p4, p5: no read
-through a character lvalue is undefined, and every byte is a value of
-`unsigned char`, 6.2.6.1p3, and, in the target's two's complement, of
-`signed char`, 6.2.6.2p2, so the value is unspecified). Chosen
+`_Bool`): as `Load`, except that a byte whose current contents are
+indeterminate (`.undef`: never written, or since made so by a copy of
+an indeterminate byte, by `va_end` or by an `asm` clobber) of an object
+outside 6.3.2.1p2's case (not `Block.regLike`) reads as an unspecified
+byte, chosen here and written back, so that the byte stays fixed and
+later reads of it with the same signedness agree (C17 3.19.3,
+6.2.6.1p4, p5: no representation is a trap for a character type, and
+every byte is a value of `unsigned char`, 6.2.6.1p3, and, in the
+target's two's complement with `SCHAR_MIN` equal to -128, of `signed
+char`, 6.2.6.2p2, so the value is unspecified; the access's own checks,
+`Load`'s, still apply). Chosen
 once and then kept: σ_gcc's outcome, the stable one. The stability is a
 choice within what DR 260 and DR 451 allow, not a requirement they make:
 DR 260's committee response says that for an indeterminate value "all
@@ -779,7 +783,8 @@ model's reading of what those responses allow; the executions in which it change
 alternative, behind its guard (docs/design/CHOICE-ORACLE.md, sections 3
 and 9; docs/SOURCES.md). A `register`-like
 object's byte reads as an indeterminate value (`regLike`), which may be
-copied or discarded, while a use that needs a determinate value goes
+copied or discarded where no read or write needs a determinate value (a
+volatile access does, for its event), while a use that needs one goes
 `wrong` (6.3.2.1p2, `c17-2`). A dead pointer's fragment is read
 as `Load` reads it (`undef`; the choice-oracle plan's C2). -/
 inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat → Mem → Val → Prop

@@ -1224,8 +1224,8 @@ def retFnPtr (q : QualType) : Bool :=
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's read-only (`C.localKind`), one with a volatile part
 volatile (`C.volRanges`, which looks only at the structures and unions
-the slot's type holds), one whose address the function never takes
-`register`-like (`C.regLikeIn`), of the alignment of the
+the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
+(`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do

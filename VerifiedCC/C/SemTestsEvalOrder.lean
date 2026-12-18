@@ -319,7 +319,7 @@ theorem order_compound_early :
     ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) m' :=
   ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl, _, cN_held_step⟩
+      (.ofLoad (uMem_low_byte 0 0 (by decide) (by decide)) (by simp)) rfl rfl rfl, _, cN_held_step⟩
 
 /-- **...and its store may be deferred** (`Red.defer` of the step on the
 held byte): the value is 1, from the byte read early, while the object
@@ -1065,6 +1065,8 @@ theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
     subst he
     simp only [compoundLhs, SemTestsR2.compNode, Option.some.injEq] at hl; subst hl
     cases ha
+    cases hld with
+    | other _ hld =>
     cases hld with
     | mk hres hb hd =>
       cases hres

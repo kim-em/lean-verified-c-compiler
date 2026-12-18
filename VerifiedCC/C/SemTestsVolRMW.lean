@@ -1444,7 +1444,7 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memR :=
-  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
+  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) (.ofLoad memR_load (by simp)) rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/

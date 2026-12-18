@@ -6342,6 +6342,8 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 ## The indeterminate-read fix, C1 (CHOICE-ORACLE.md section 9, #267)
 
 A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
+(here and below: a byte whose current contents are `.undef`, never
+written or since made so by a copy, `va_end` or an `asm` clobber)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
@@ -6349,8 +6351,8 @@ and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
-The read rules' move to `Mem.LoadV` moves the hunk text of 16 earlier
-mutations (`c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
+The read rules' move to `Mem.LoadV` moves the hunk text of 18 earlier
+mutations (`eo-compoundread-call`, `eo-compoundread-noexpose`, `c-r2-compound-read`, `m4v-read-stored`, `fc-read`,
 `cc-compound-call-read`, `cc-fcompound-call-read`, `sg-intptradd-read`,
 `sg-intptradd-call`, `lc-load-clash`, `cm-compound-repr`,
 `cm-volrmw-compound-repr`, `cm-compound-read-flagged`,
@@ -6378,6 +6380,11 @@ and were not rerun.
 | `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
+| `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
+| `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
+| `ix-addrtaken-assign` | C/AddrTaken | ExprNode.addrTaken: an assignment's object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-incdec` | C/AddrTaken | ExprNode.addrTaken: an incremented object stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-addrtaken-init` | C/AddrTaken | Stmt.addrTaken: an object declared with an initialiser stays register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-initmem-reglike` | C/Program | InitMem: a startup block may be register-like (drops notRegLike's content) | C/SemTestsTls `regLike_not_init` | not measured |
 | `ix-initmem-reglike-pick` | C/Program | InitMem: a startup block may be register-like, so a never-written byte need not pick | C/SemTestsTls `init_read_picks` | not measured |
 | `ix-tlsinstance-reglike` | C/Tls | TlsInstance: a later thread's instance may be register-like (drops regLike's content) | C/SemTestsTls `regLike_not_instance` | not measured |

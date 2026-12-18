@@ -2325,7 +2325,7 @@ has a volatile member. -/
       Red X (.seqd n ty fp (.pend st e)) m (.pend st (.seqd n ty fp e)) m
   /-- The read of a compound assignment `l op= r` (`compoundLhs`) made
   early, while `r` is still being evaluated: the bytes of the object `l`
-  designates are read (`Mem.Load`, as the compound's read would, so a
+  designates are read (`Mem.LoadV`, as the compound's read would, so a
   read with no step is left to the compound) and held, as a third
   operand. `r` must have no builtin left to evaluate, nor a call ready
   (`RExpr.earlyOk`, `CallReadyIn`): the read is part of the compound's
@@ -2335,14 +2335,17 @@ has a volatile member. -/
   nor may a call start elsewhere while the read is held
   (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
   compound steps (`compoundHeld`). The read must leave the memory as it
-  is (`m₁ = m`: it exposes no object and commits no ambiguous pointer); a
+  is (`m₁ = m`: it exposes no object, commits no ambiguous pointer and
+  picks no byte, `Mem.LoadChar.pick`); a
   read that would change it is made when the compound steps, so no
-  order joins an early read's value to a late read's effects. Bytes read as a pointer are held only
+  order joins an early read's value to a late read's effects (and a
+  character read of a never-written byte is not held as `.undef` while
+  the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m₁ = m →
+      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.LoadV c al p b off m₁ x → m₁ = m →
       m.blocks b = some blk →
       heldBytes c (Mem.getBytes blk off c.size) = some bs →
       Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m

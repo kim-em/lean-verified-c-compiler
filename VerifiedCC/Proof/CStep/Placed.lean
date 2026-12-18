@@ -743,8 +743,8 @@ theorem commit_update (m : Mem) (b : BlockId) (B : Block) (q : Ptr) (sec : Bool)
   | _ => rfl
 
 /-- **A pick fixed in advance**: with the byte a character read picked
-already written (`PickAt`), the read has exactly one result, the
-pick's. -/
+already written (`PickAt`), any result of the read is the pick's (no
+existence is claimed). -/
 theorem loadV_picked {m m₀ : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {blk : Block} {x : BitVec 8}
     (hl : m.Load (.int 1 s) al p b off m₀ .undef) (hb : m.blocks b = some blk) (hu : blk.contents off = .undef) :
     ∀ b' off' m₁' x', (m.update b (setBytes blk off [.int x])).LoadV (.int 1 s) al p b' off' m₁' x' →
@@ -780,8 +780,8 @@ theorem loadV_picked {m m₀ : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat
 
 /-- **A load with its choices fixed**: revealing in advance what a read
 revealed (`load_placed`), or writing in advance the byte a character
-read picked (`loadV_picked`), leaves the read exactly one result, the
-same. -/
+read picked (`loadV_picked`), leaves any result of the read the
+original one (no existence is claimed). -/
 theorem loadV_placed {m m₁ : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {x : Val}
     (hw : MInv m) (hpos : ObjPos m) (h : m.LoadV c al p b off m₁ x) :
     ∃ m₂, (RevealMore m m₂ ∨ ∃ s y, c = .int 1 s ∧ m.Resolve (m.norm p) 1 al b off ∧ PickAt m b off y m₂) ∧

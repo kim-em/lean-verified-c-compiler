@@ -9,7 +9,7 @@ import VerifiedCCSpec.C.Mem
 
 A scalar read of the C semantics, and of a flagged `load` of the
 intermediate languages (`IR.LoadAt`), is `Mem.LoadV`: `Mem.Load`, except
-that a character read of a never-written byte of an object that is not
+that a character read of an indeterminate (`.undef`) byte of an object that is not
 `register`-like picks the byte and writes it back (`Mem.LoadChar.pick`;
 docs/design/CHOICE-ORACLE.md, section 9). Every such read is either a
 `Load` that is not a pick, or a pick (`loadV_cases`).

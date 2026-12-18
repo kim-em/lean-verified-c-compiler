@@ -215,7 +215,8 @@ theorem load_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p :
   | mk hr _ _ => cases h' with
     | mk hr' _ _ => exact resolve_det hr hr'
 
-/-- Two reads in one memory access the same bytes (`C.Mem.LoadV.toLoad`). -/
+/-- Two reads in one memory at one pointer resolve to the same block and
+starting offset (`C.Mem.LoadV.toLoad`). -/
 theorem loadV_resolve {m m₁ m₁' : C.Mem} {c c' : C.Chunk} {al al' : Nat} {p : C.Ptr} {b b' : C.BlockId}
     {off off' : Nat} {x x' : C.Val} (h : m.LoadV c al p b off m₁ x) (h' : m.LoadV c' al' p b' off' m₁' x') :
     b' = b ∧ off' = off := by

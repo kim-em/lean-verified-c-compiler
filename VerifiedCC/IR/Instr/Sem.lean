@@ -63,7 +63,10 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       InstrStep X ρ (.set x e) m (ρ.set ⟨_, x⟩ v) m
   /-- `x := *p` (C11 6.3.2.1p2, 6.5.3.2p4; `Mem.Load`, `Mem.LoadV` for a
   character read, `LoadAt`): undefined for a dead object, out of bounds,
-  misaligned, empty provenance, a `_Bool` holding neither 0 nor 1. -/
+  misaligned or with empty provenance. The IR's byte chunk is `.int 1
+  false`, so a `_Bool` load reads its byte as such; the source's check
+  of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
+  (`step_loadBool`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
       LoadAt ch m (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a

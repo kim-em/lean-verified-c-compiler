@@ -5,25 +5,39 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import LeanCFrontend.Ast.Program
 
 /-!
-# The automatic objects whose address a function takes
+# The automatic objects a function may not treat as `register`-like
 
 C17 6.3.2.1p2 singles out an automatic object that "could have been
 declared with the `register` storage class (never had its address
-taken)". The semantics marks such an object's block (`Block.regLike`), at
-its allocation (`AllocLocals`), with the names this file finds: a local is
-`register`-like unless its address is taken somewhere in the function, by
-`&`, by an array's decay (subscripting is through the decay), of the
-object or of a member at any depth (or of the object a GNU statement
-expression's result designates), or as an operand of an `asm` statement
-(whatever its constraint, through the lvalue conversion of a register
-input). An object declared with an alignment is not `register`-like
-either (C17 6.7.5p2). The search reaches every expression of the
-body: compound literals' initialisers and statement expressions included.
+taken)", when it "is uninitialized (not declared with an initializer and
+no assignment to it has been performed prior to use)". The semantics
+marks such an object's block (`Block.regLike`), at its allocation
+(`AllocLocals`), with the names this file finds: a local is
+`register`-like unless the function
+* takes its address somewhere, by `&`, by an array's decay (subscripting
+  is through the decay), of the object or of a member at any depth (or
+  of the object a GNU statement expression's result designates), or as
+  an operand of an `asm` statement (whatever its constraint, through the
+  lvalue conversion of a register input);
+* declares it with an initialiser (`Stmt.init` with steps), reached or
+  not (a jump past it, 6.8p3, leaves the value indeterminate, but the
+  object was declared with an initializer);
+* or assigns to it anywhere, as a whole or a member at any depth (simple
+  and compound assignment, `++`, `--`), before the read or not.
+An object declared with an alignment is not `register`-like either (C17
+6.7.5p2). The search reaches every expression of the body: compound
+literals' initialisers and statement expressions included. Whatever the
+frontend folds away before the body is built is not seen: the operand of
+`sizeof`, a `_Generic` selection's controlling expression and unselected
+associations, and `_Alignas(0)` (docs/C-SEMANTICS.md, *Bytes and the
+uninitialised-read rule*, records these).
 
-It over-approximates the objects whose address is taken, never under: a
-name it lists is not `register`-like, so its never-written character bytes
-read as unspecified bytes (`Mem.LoadChar.pick`), the more defined side
-(docs/design/CHOICE-ORACLE.md, section 9, the indeterminate-read fix).
+It over-approximates the objects C17 6.3.2.1p2 excludes, statically
+(an assignment anywhere excludes the object from the start), never
+under: a name it lists is not `register`-like, so its never-written
+character bytes read as unspecified bytes (`Mem.LoadChar.pick`), the
+more defined side (docs/design/CHOICE-ORACLE.md, section 9, the
+indeterminate-read fix). The names `addrTaken` keep the original reason.
 -/
 
 namespace VerifiedCC.C
@@ -56,16 +70,20 @@ def ExprNode.addrTaken : ExprNode → List String
   | .addrOf e => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
   | .conv .arrayDecay e _ _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
   | .conv _ e _ _ => Expr.addrTaken e
+  | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => (Expr.baseLocalOf e).toList ++ Expr.addrTaken e
   | .vlaSizeof _ e | .unary _ _ e | .logNot e | .deref e _ | .member e _ _
-  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .bitField e _ _ | .complexPart _ e | .vaArg e
   | .atomicLoad e _ _ => Expr.addrTaken e
+  | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .vmPtrIncDec _ _ a b =>
+    (Expr.baseLocalOf a).toList ++ Expr.addrTaken a ++ Expr.addrTaken b
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
-  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+  | .comma a b | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b =>
     Expr.addrTaken a ++ Expr.addrTaken b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
+    (Expr.baseLocalOf c).toList ++ Expr.addrTaken c ++ Expr.addrTaken t ++ Expr.addrTaken e
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _ =>
     Expr.addrTaken c ++ Expr.addrTaken t ++ Expr.addrTaken e
   | .call f args _ => Expr.addrTaken f ++ Expr.argsAddrTaken args
   | .builtin _ args _ _ => Expr.argsAddrTaken args
@@ -107,12 +125,14 @@ def InitStep.listAddrTaken : List InitStep → List String
   | s :: ss => InitStep.addrTaken s ++ InitStep.listAddrTaken ss
   termination_by structural x => x
 
-/-- The locals whose address the statement takes, in its expressions,
-initialisers and `asm` operands. -/
+/-- The locals the statement keeps from being `register`-like (see the
+module docstring): whose address it takes, in its expressions,
+initialisers and `asm` operands, that it declares with an initialiser, or
+that it assigns to. -/
 def Stmt.addrTaken : Stmt → List String
   | .expr e => Expr.addrTaken e
   | .ret (some e) => Expr.addrTaken e
-  | .init _ steps => InitStep.arrAddrTaken steps
+  | .init x steps => (if steps.isEmpty then [] else [x]) ++ InitStep.arrAddrTaken steps
   | .block _ body => Stmt.arrAddrTaken body
   | .ite c t e => Expr.addrTaken c ++ Stmt.addrTaken t ++ Stmt.addrTaken e
   | .while c b | .doWhile b c | .switch c b => Expr.addrTaken c ++ Stmt.addrTaken b
@@ -137,13 +157,15 @@ def Stmt.listAddrTaken : List Stmt → List String
 end
 
 /-- Whether the automatic object `lv` of a function with body `fb` is
-taken as one that could have been declared `register` (C17 6.3.2.1p2):
-a named object (not a compound literal or other unnamed object) whose
-address the function never takes (`Stmt.addrTaken`), declared with no
-alignment (C17 6.7.5p2: a `register` declaration has none; `_Alignas(0)`,
-which the frontend does not record, aside), other than a parameter. A parameter's bytes are written on entry (`BindParams`), so
-whether it is `register`-like changes no read; it is taken as not, the
-more defined side. -/
+taken as one that could have been declared `register` and is
+uninitialised (C17 6.3.2.1p2): a named object (not a compound literal or
+other unnamed object) that the function never takes the address of,
+declares with an initialiser or assigns to (`Stmt.addrTaken`), declared
+with no alignment (C17 6.7.5p2: a `register` declaration has none;
+`_Alignas(0)`, which the frontend does not record, aside), other than a
+parameter. A parameter is initialised on entry by its argument
+(6.9.1p10, `BindParams`), even where the argument's representation
+carries indeterminate bytes, so it is not. -/
 def regLikeIn (fb : FunctionBody) (lv : LocalVar) : Bool :=
   lv.source != "" && lv.explicitAlign.isNone && !fb.params.any (·.var.name == lv.name) && !(Stmt.addrTaken fb.body).contains lv.name
 
