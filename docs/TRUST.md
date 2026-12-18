@@ -465,8 +465,13 @@ alignment specifiers across units). The premises:
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
   foreign function that wins resolution takes at most six arguments) and
   `noArity` (one that wins resolution of a name the units refer to gives
-  its arity). The boundary no longer reads arities since PR C2c
-  (decision 50: calls are matched through `Abi.AbiMatch`); the link's
+  its arity). The open boundary (`Open.Boundary`) no longer reads
+  arities since PR C2c (decision 50: calls are matched through
+  `Abi.AbiMatch`). The loader assumption still does, through
+  `Open.LinkLoaded.link`'s `X64.Loaded`: `X64.Boundary`'s `arity` (at most
+  six) and legacy `extInj` over the link's externs, which the image
+  check's `boundaryProblems` verifies, until their removal from the open
+  path (#552). The link's
   arity gates and these two fields are removed together in PR C3, with
   their own statement change (the coordinator's ruling Q2:a). Three fields are stricter than their
   checks: `labelsApart` keeps every surviving foreign label out of the

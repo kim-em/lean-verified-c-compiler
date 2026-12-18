@@ -218,8 +218,8 @@ holds the return address and the second is empty.
 **Removed from the trusted base:** `AbiSlot`, `AbiSig`, `AbiSig.fitsRegs`, `Entry`,
 `Iface.ext`, `Iface.entries`, `Image.ext`, `Image.entries`, `Image.vol`,
 `abiOf`, `sseOf`, `xmmArgs`, `argValsIn`, `argVals`, `retVal`, `abiSlot`,
-`abiSig`, `extOf`, `entriesOf`, `Boundary.arity`, `Boundary.entryArity`,
-`Boundary.entryFetch`, `Ordinary`, `NoVolTouch`, `FaultOk` and `VolMatch`.
+`abiSig`, `extOf`, `entriesOf`, `Open.Boundary`'s `arity`, `entryArity` and
+`entryFetch`, `Ordinary`, `NoVolTouch`, `FaultOk` and `VolMatch`.
 PR C2c deleted `VerifiedCC/Target/ClassifyAgree.lean` and
 `VerifiedCC/Target/OpenIface.lean`, because `AbiMatch` uses the
 classifier directly; the interface lemmas the emission proof still needs
@@ -502,17 +502,24 @@ Notes:
   drops the legacy arity gates from the open link path (Codex's fifth
   review of PR #230); the first two are PR C3's, after C2c, since
   Theorem 1's `ForeignFor.arity` and `hasArity` mirror them, and the
-  last two C2c's (§10):
+  last two were planned for C2c and are deferred to a follow-up (#552;
+  §10):
   - `Link.link`'s `noArity` rejection of a referenced foreign function with
     no arity metadata (C3);
   - `Linked.wfErrors`' rejection of recorded arities above six (C3);
   - `Link.LinkLoaded`'s requirement of `X64.Boundary.arity` through
-    `X64.Loaded` (C2c);
-  - `Link.LinkLoaded`'s requirement of the legacy `X64.Boundary.extInj` (C2c),
-    which checks every name in `L.externs`. On the open path it is
-    replaced by §3's `extInj` over source-relevant names, so foreign-only
-    aliases are admitted even when they carry arity metadata (Codex's
-    twenty-fourth review of PR #230).
+    `X64.Loaded` (deferred, #552);
+  - `Link.LinkLoaded`'s requirement of the legacy `X64.Boundary.extInj`
+    (deferred, #552), which checks every name in `L.externs`. On the open
+    path §3's `extInj` over source-relevant names is to replace it, so
+    that foreign-only aliases are admitted even when they carry arity
+    metadata (Codex's twenty-fourth review of PR #230).
+
+  Until that follow-up the open path still carries all of `X64.Boundary`
+  through `Open.LinkLoaded.link`'s `X64.Loaded`: its arity ≤ 6 and legacy
+  `extInj` premises over the link's externs, and the image check's
+  `boundaryProblems` gating them. The emission proof reads only its
+  `stub` (`OInstrAt`'s `¬ X64.Intercepted`).
 
   Those that the closed Spike path still uses stay on that path only, and
   the arity metadata goes once nothing reads it.
@@ -1138,7 +1145,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | C2b | **`%al` before calls out, done early** (coordinator's split (ii)): `alZero` (`xor eax, eax`) before every `call`, direct or indirect, ours or foreign (`Backend/X64/Frame.lean`), proved against the current semantics (`CallState.al` at the call instruction, with `Proof.Emit.al_zero_of_rax` for its low byte; `CallState.al_pushed` at the linked call target, which for an import can be a PLT entry), and the classifier's layout of the slice's INTEGER arguments (`Target/AbiClassify.lean`: `classify_ints`, `argsAt_of_regs`, `alOk_of_al_zero`, for `callOut`'s `ArgsAt` and `AlOk`) and result (`retAt_of_rax`, for `RetAt` at `extRet` and `retOut`). Done (PR #484). | no | no |
 | C2 | **The switch**, as first planned; it landed as C2a, C2b and C2c (the rows below), and this row is kept as the plan. Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, the canonical `callIn`, `SigCovered`'s direction, `top`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, the `Option` bytes (§2; `Abi.liftAccesses`, not `Lift.lean`), the cuts of §3, the boundary, the `xchg` tag on `.mem xchg accs` (§7), the `AbiMatch` cases for `callInUncovered`, `unread` (`ArgsInAt`) and `AccsMatch.forbidden`, Correctness via `RefinesBy`, the closed model, the compiler refusing calls out that are not `SigCovered .outbound`, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. It must compose with CHOICE-ORACLE.md §6, which threads the choice oracle through the same statements; whichever lands second rebases. | yes | **yes** |
 | C2a | How C2 and C2′ land (coordinator's ruling during their planning), part 1: `Access` with its width and `Option` bytes, `liftAccesses` and its lemma, the `xchg` tag on `X64Event.mem` and its matching rule `AccsMatch.xchg`, `ArgsInAt` with `unread`, `AbiMatch`'s `callInUncovered` case and `AccsMatch.forbidden`. Unused by the statements. Setting the tag on a decoded `xchg` with a memory operand is C2c's. | yes | no |
-| C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place, removing `X64.Boundary.arity` and the legacy `extInj` from the open path's `LinkLoaded` (§4; the separate link-time arity gates are C3's), with the Correctness.lean diff (ledger 88, approved) as its last commit. Done in this PR. | yes | **yes** |
+| C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place, with the Correctness.lean diff (ledger 88, approved) as its last commit. Done in this PR, except the removal of `X64.Boundary.arity` and the legacy `extInj` from the open path's `LinkLoaded` (§4), which is deferred to a follow-up (#552); the separate link-time arity gates are C3's. | yes | **yes** |
 | C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
 | C2′ | The rest of the emitter's part: the emission-proof migration (`callOut`'s `ArgsAt` and `AlOk` from C2b's lemmas, with its address, alignment and `df` obligations as today's `extCall`'s; `AlOk` is checked on every call out from the switch on, Codex's fifth review of PR #230) and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230), as C2c in the coordinator's split. | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
