@@ -264,11 +264,17 @@ naming the first check that failed (`AstRecord.checkWith`):
    expressions, folded or discarded remainder operators (`sizeof (a % b)`), initialisers of static storage that
    could hide a folded pointer-to-`_Bool` conversion (through casts and
    aggregate initialisers too), designators in initialisers of automatic objects with a volatile
-   part, the placement attributes the frontend drops (`noinit`,
-   `persistent`, `retain`, and a `__has_attribute` query of one:
-   `Driver.PlacementAttr`), and, in a C99 unit, a read of the system
-   `<threads.h>` (an inclusion, or a `__has_include` or `__has_embed`
-   probe, decision 70(b), docs/DRIVER.md)
+   part, the placement attributes (`[slice.placement-attribute]`,
+   `Driver.PlacementAttr`; the full rule is docs/C-SEMANTICS.md,
+   *Refusals kept for agreement with GCC*): `noinit`, `persistent` and
+   `retain`, which the frontend drops, the symbol attributes after a
+   pointer declarator's `*` (`int * __attribute__((section(".bank"))) x;`),
+   and an evaluated `__has_attribute`, `__has_c_attribute` or
+   `__has_cpp_attribute` query on one of these attributes (except a
+   plain `__has_attribute` the frontend answers 1), and, in a C99 unit,
+   a read of the contents of the system `<threads.h>` (an inclusion, or
+   an evaluated `__has_embed` that reads it; a `__has_include` lookup
+   alone reads nothing and is accepted; decision 70(b), docs/DRIVER.md)
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
    the code model of `config.codegen.pie` and `config.codegen.pic`
@@ -419,7 +425,7 @@ string literal objects no kept definition designates (`unit.strings`:
 removed even from a unit with no system header); the checker accepts the
 pruned unit; and the intake's decision (`Compile.sourceCheck`) accepts
 it. The driver's source-level refusals (check 5's list, the placement
-attributes and the C99 `<threads.h>` read included) read the
+attributes and their queries and the C99 `<threads.h>` read included) read the
 preprocessed text, its syntax tree or the preprocessor's file reads and
 are not run: the frozen intake sees only the AST they leave (a
 `noinit` object as an ordinary one, say), so a frozen compile can accept

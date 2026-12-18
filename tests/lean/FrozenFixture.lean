@@ -35,7 +35,7 @@ def main (args : List String) : IO UInt32 := do
   if let ["--tag", ns, root, path] := args then
     IO.println (Driver.Frozen.tagOf ns root path); return 0
   let [manifest, file, out] := args
-    | IO.eprintln "usage: vcc-frozen-fixture MANIFEST FILE OUT"; return 2
+    | IO.eprintln "usage: vcc-frozen-fixture MANIFEST FILE OUT, or vcc-frozen-fixture --tag NAMESPACE ROOT PATH"; return 2
   let l ← match ← Pinned.load manifest none with
     | .ok l => pure l
     | .error e => IO.eprintln e; return 1

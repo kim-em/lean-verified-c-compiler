@@ -55,9 +55,12 @@ fns() { py 'import json,sys; r=json.load(open(sys.argv[1])); print(" ".join(f["n
 member() { py 'import json,sys; j=json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."): j=j[k]
 print(j)' "$@"; }
+# differ A B: both files read and their bytes differ (cmp status 1; 2 is
+# an error, a missing file, say).
+differ() { local rc; cmp -s "$1" "$2"; rc=$?; [ "$rc" -eq 1 ]; }
 
 mkpkg a
-fixture a fa
+fixture a fa || fail "fixture: the baseline package does not elaborate: $(tail -2 fa.fx.log)"
 # The compile without the source tree: the three documents alone, in a
 # directory of their own.
 mkdir -p docs-only && cp fa.ast.json fa.record.json docs-only/ && cp a/m.json docs-only/m.json
@@ -101,9 +104,8 @@ LC_ALL=C readelf -x .note.vcc.unit a.o 2>/dev/null | has "vcc-unit-frozen" \
 # Deterministic; and the same package in another checkout gives the same
 # AST, record and object (the tag and the classification are of logical
 # names only), and its replay classifies as the original did.
-frozen a fa pkg a2.o -fPIE > c2.log 2>&1
-cmp -s a.o a2.o && cmp -s a.o.vcc.json a2.o.vcc.json && pass "compile: deterministic" \
-  || fail "compile: two compiles differ"
+frozen a fa pkg a2.o -fPIE > c2.log 2>&1 && cmp -s a.o a2.o && cmp -s a.o.vcc.json a2.o.vcc.json && pass "compile: deterministic" \
+  || fail "compile: two compiles differ, or the second failed ($(tail -1 c2.log))"
 cp -r a b-elsewhere
 if fixture b-elsewhere fb && frozen b-elsewhere fb pkg b.o -fPIE > c3.log 2>&1 && cmp -s fa.ast.json fb.ast.json \
    && cmp -s a.o b.o && cmp -s a.o.vcc.json b.o.vcc.json; then
@@ -117,18 +119,17 @@ else fail "replay: another checkout differs ($(tail -2 c3.log))"; fi
 # identical names and manifests: equal (a link of those is PR 6's
 # refusal).
 mkpkg c ',"date":"\"Feb  2 2026\""'
-fixture c fc && frozen c fc pkg c.o -fPIE > c4.log 2>&1
-frozen a fa other d.o -fPIE > c5.log 2>&1
+tok=0; fixture c fc && frozen c fc pkg c.o -fPIE > c4.log 2>&1 && frozen a fa other d.o -fPIE > c5.log 2>&1 && tok=1
 ta=$(member a.o.vcc.json config.unitTag.tag); tb=$(member b.o.vcc.json config.unitTag.tag)
 tc=$(member c.o.vcc.json config.unitTag.tag 2>/dev/null); td=$(member d.o.vcc.json config.unitTag.tag 2>/dev/null)
-[ -n "$tc" ] && [ -n "$td" ] && [ "$ta" != "$tc" ] && [ "$ta" != "$td" ] && [ "$ta" = "$tb" ] \
+[ $tok = 1 ] && [ -n "$tc" ] && [ -n "$td" ] && [ "$ta" != "$tc" ] && [ "$ta" != "$td" ] && [ "$ta" = "$tb" ] \
   && pass "tag: distinct for another manifest digest or package name, equal for equal ones" \
   || fail "tag: a=$ta b=$tb c=$tc d=$td ($(tail -2 c4.log))"
 # Equal for another C unit of the same logical inputs: a changed
 # initializer changes the AST and the object, not the tag.
 cp -r a v; sed -i 's/int counter = 5;/int counter = 6;/' v/src/m.c
 if grep -q 'counter = 6' v/src/m.c && fixture v fv && frozen v fv pkg v.o -fPIE > c4b.log 2>&1 \
-   && ! cmp -s fa.ast.json fv.ast.json && ! cmp -s a.o v.o && [ "$(member v.o.vcc.json config.unitTag.tag)" = "$ta" ]; then
+   && [ -s v.o ] && differ fa.ast.json fv.ast.json && differ a.o v.o && [ "$(member v.o.vcc.json config.unitTag.tag)" = "$ta" ]; then
   pass "tag: equal for another unit (another initializer) of the same package, manifest, root and path"
 else fail "tag: another unit: $(member v.o.vcc.json config.unitTag.tag 2>/dev/null) vs $ta ($(cat fv.fx.log c4b.log 2>/dev/null | tail -2))"; fi
 # A nested primary file with the top-level fixture's basename, and a
@@ -335,8 +336,8 @@ else echo "SKIP refuse: no unprivileged PID namespace (unshare -Urpf)"; fi
 # A streamed input (a pipe) aliases no output: a rebuild over existing
 # outputs (another valid pair, of PIE level 0) from a piped AST replaces
 # both, and the result replays.
-cp s0.o p.o; cp s0.o.vcc.json p.o.vcc.json
-! cmp -s p.o a.o && ! cmp -s p.o.vcc.json a.o.vcc.json \
+cp s0.o p.o && cp s0.o.vcc.json p.o.vcc.json && [ -s p.o ] && [ -s p.o.vcc.json ] \
+  && differ p.o a.o && differ p.o.vcc.json a.o.vcc.json \
   && cat fa.ast.json | "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o p.o -fvcc-ast-record=p.o.vcc.json -fPIE > r9.log 2>&1 && cmp -s p.o a.o && cmp -s p.o.vcc.json a.o.vcc.json \
   && "$cc" --check-ast-record=p.o.vcc.json p.o >> r9.log 2>&1 \
@@ -346,8 +347,8 @@ cp s0.o p.o; cp s0.o.vcc.json p.o.vcc.json
 # same rebuild succeeds.
 mkdir -p fk-stat0
 printf '%s\n' '#!/bin/sh' "case \"\$*\" in */fd/0*|*/dev/stdin*) exit 1 ;; esac" "exec \"$realstat\" \"\$@\"" > fk-stat0/stat; chmod +x fk-stat0/stat
-cp s0.o p0.o; cp s0.o.vcc.json p0.o.vcc.json
-! cmp -s p0.o a.o && ! cmp -s p0.o.vcc.json a.o.vcc.json \
+cp s0.o p0.o && cp s0.o.vcc.json p0.o.vcc.json && [ -s p0.o ] && [ -s p0.o.vcc.json ] \
+  && differ p0.o a.o && differ p0.o.vcc.json a.o.vcc.json \
   && cat fa.ast.json | PATH="$PWD/fk-stat0:$PATH" "$cc" --compile-frozen --ast=/dev/stdin --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
   -o p0.o -fvcc-ast-record=p0.o.vcc.json -fPIE > r9b.log 2>&1 && cmp -s p0.o a.o && cmp -s p0.o.vcc.json a.o.vcc.json \
   && "$cc" --check-ast-record=p0.o.vcc.json p0.o >> r9b.log 2>&1 \

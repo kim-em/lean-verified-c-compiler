@@ -428,5 +428,16 @@ def compileDialect (d : Dialect) : Except String Frozen.Output :=
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with
   | .error e => (e.splitOn "must be for the target").length == 2
   | .ok _ => false
+-- ... and so is a program elaborated for another target with the stock
+-- x86-64 manifest (the program's half of the guard), by the intake's
+-- target diagnostic, not the frontend checker's.
+#guard match LeanCFrontend.elaborate { target := Target.aarch64_linux } "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    e.program.target != Target.x86_64_linux.name &&
+    match Frozen.compile { program := e.program, manifest := plainManifest, package := "p",
+                           record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } } { pie := 2 } with
+    | .error e => (e.splitOn "must be for the target").length == 2
+    | .ok _ => false
+  | .error _ => false
 
 end FrozenTests
