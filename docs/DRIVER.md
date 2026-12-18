@@ -173,8 +173,9 @@ dependency file is the output (by its name, the user's `-MF` or the
 default one, `-MD x.S -o app.d`, or as another name of it, a symbolic
 link; not `/dev/null`), it is written (its rule as *Dependency files*
 says), and that write's changed stamp is taken for the link's output,
-which then succeeds as GCC's does (so is any other write there before
-the link, an assembler listing `-Wa,-al=app` say); a partial link
+which is then read for records as a written output is (*Checking
+separate links*; so is any other write there before the link, an
+assembler listing `-Wa,-al=app` say); a partial link
 (`-r`) is not affected, and under `-fvcc-require-image-check` a link
 outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
@@ -329,7 +330,8 @@ made before the build, which keeps the old executable, where GCC's holds
 the rule: a departure). A dangling symbolic link to the output not yet
 made is taken for it too, by the path it resolves to. Assembly with
 preprocessing is covered when a forwarded option only sets the mode
-(`-Wp,-M`, `-Wp,-MM`); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
+(`-Wp,-M`, `-Wp,-MM`), with `-MD` or with a direct `-MF` (which gcc's
+preprocessor then writes); one that names a file (`-Wp,-MF,F`, `-Wp,-MD,F`)
 leaves that file to gcc. When compiling, assembling or linking (not `-E`, `-M` or
 `-MM`, whose host preprocessor writes each unit's in turn), several units
 with one dependency file (a link of several inputs with `-o`, each

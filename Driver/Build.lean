@@ -720,8 +720,12 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
   -- written, #654's first review).
   let mut asmDeps : Std.HashMap Nat String := {}
   let fwdFile := (cppFwdArgs o).any fun a => ["-MD", "-MMD", "-MF"].contains (a.name?.getD "")
+  -- A forwarded `-M` or `-MM` with a direct `-MF` and no `-MD`: gcc's
+  -- preprocessor writes that file too (#654's third review).
+  let fwdMode := (cppFwdArgs o).any fun a => ["-M", "-MM"].contains (a.name?.getD "")
+  let writesDep := hasDepFile o || (fwdMode && (depArgsParsed o).any (·.name? == some "-MF"))
   let asmDep (i : Input) : Option String :=
-    if i.lang == .asmCpp && hasDepFile o && !fwdFile &&
+    if i.lang == .asmCpp && writesDep && !fwdFile &&
         !depNamesLinkOutput o i staged then some (depFile o i) else none
   -- The objects no dependency file replaces (`Step.copy`): `-c`'s, a
   -- link's saved ones (`-save-temps`), and a staged link's output.
@@ -948,13 +952,14 @@ def creatablePath (p : String) : IO (Option String) := do
   let mut q := p
   for _ in [0:40] do
     if samePath.dirLike q then return none
-    let r ← IO.Process.output { cmd := "readlink", args := #["--", q] }
+    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", q] }
     if r.exitCode != 0 then break
-    let t := (r.stdout.dropEndWhile (· == '\n')).toString
+    let t := (r.stdout.dropSuffix "\x00").toString
     q := if t.startsWith "/" then t else
       match (System.FilePath.mk q).parent with
       | some d => (d / t).toString
       | none => t
+  if samePath.dirLike q then return none
   let r ← IO.Process.output { cmd := "readlink", args := #["-f", "-z", "--", p] }
   if r.exitCode != 0 then return none
   return some (r.stdout.dropEndWhile (· == '\x00')).toString
@@ -965,13 +970,17 @@ of `dst`, and one of all of `keep`; those that do not exist give no
 line). If not (a dangling symbolic link to a staged link's output not yet
 made, or a name that a missing output's symbolic link points to; #654's
 reviews): if the file that writing `dst` would create
-(`creatablePath`) is the one a member of `keep` names. -/
+(`creatablePath`) is the one a member of `keep` that does not exist
+either names (an existing one is another file; so a clean build, whose
+objects exist when their dependency files are copied, runs no more). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   if keep.isEmpty then return false
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", dst] }
   if d.exitCode != 0 then
+    let missing ← keep.filterM fun (k : String) => return !(← System.FilePath.pathExists k)
+    if missing.isEmpty then return false
     let some t ← creatablePath dst | return false
-    for k in keep do
+    for k in missing do
       if (← creatablePath k) == some t then return true
     return false
   let id := d.stdout.trimAscii.toString

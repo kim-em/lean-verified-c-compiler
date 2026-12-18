@@ -190,10 +190,10 @@ decisive_autoconf() {
 without_predef() {
   [ -r "$1" ] || return 1
   awk 'function emit(line,   n, w, i, out) {
-         gsub(/\\ /, "\001", line)
+         gsub(/\\ /, "\001", line); gsub(/\\\t/, "\002", line)
          n = split(line, w, /[ \t]+/); out = ""
          for (i = 1; i <= n; i++) if (w[i] != "" && w[i] !~ /(^|\/)stdc-predef\.h:?$/) {
-           gsub(/\001/, "\\ ", w[i]); out = out (out == "" ? "" : " ") w[i] }
+           gsub(/\001/, "\\ ", w[i]); gsub(/\002/, "\\\t", w[i]); out = out (out == "" ? "" : " ") w[i] }
          if (out != "") print out
        }
        { if (sub(/\\$/, "")) { acc = acc $0 " "; next }; emit(acc $0); acc = "" }
@@ -210,7 +210,8 @@ ninja_records() {
   [ -r "$1" ] || return 1
   awk '/: #deps [0-9]+, deps mtime -?[0-9]+ \([A-Z]+\)$/ {
          if (l != "") print l
-         l = $0; sub(/ #deps [0-9]+, deps mtime -?[0-9]+ \(/, " (", l); next }
+         l = $0; m = match(l, / #deps [0-9]+, deps mtime -?[0-9]+ \([A-Z]+\)$/)
+         l = substr(l, 1, m - 1) " " substr(l, m + RLENGTH - length($NF)); next }
        /^    / { q = substr($0, 5); if (q !~ /(^|\/)stdc-predef\.h$/) l = l "\t" q }
        END { if (l != "") print l }' "$1" | LC_ALL=C sort
 }
@@ -220,10 +221,10 @@ ninja_records() {
 # whole, and other names with spaces are kept as they are.
 wp_t=$out/wp-selftest
 if mkdir "$wp_t" \
-   && printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk" \
-   && printf 'x #deps 9.o: #deps 5, deps mtime -1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n    i #deps 2/h.h\n\n' > "$wp_t/nj"; then
+   && printf 'x.o: x.c /some\\ dir/stdc-predef.h \\\n  a\\ b.h mini.h /t\\\tdir/stdc-predef.h t\\\tc.h\n/some\\ dir/stdc-predef.h:\n' > "$wp_t/mk" \
+   && printf 'x #deps 1, deps mtime 2 (VALID).o: #deps 5, deps mtime -1 (VALID)\n    x.c\n    /some dir/stdc-predef.h\n    a  b.h\n    stdc-predef.h \n    i #deps 2/h.h\n\n' > "$wp_t/nj"; then
   mk=$(without_predef "$wp_t/mk"); nj=$(ninja_records "$wp_t/nj")
-  if [ "$mk" = 'x.o: x.c a\ b.h mini.h' ] && [ "$nj" = "$(printf 'x #deps 9.o: (VALID)\tx.c\ta  b.h\tstdc-predef.h \ti #deps 2/h.h')" ]; then
+  if [ "$mk" = "$(printf 'x.o: x.c a\\ b.h mini.h t\\\tc.h')" ] && [ "$nj" = "$(printf 'x #deps 1, deps mtime 2 (VALID).o: (VALID)\tx.c\ta  b.h\tstdc-predef.h \ti #deps 2/h.h')" ]; then
     pass "without_predef, ninja_records: an implicit header under a directory with a space is dropped whole, other names kept"
   else fail "without_predef, ninja_records: $mk / $(printf '%s' "$nj" | tr '\t' '|')"; fi
 else fail "without_predef, ninja_records: the fixtures could not be written in $wp_t"; fi
@@ -400,9 +401,10 @@ PY
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
   # for every object as gcc's, but gcc's implicit <stdc-predef.h>
   # (`ninja_records`: one line per object, sorted).
-  (cd "$d/lean" && ninja -t deps) > "$d/lean-deps0.txt"; ninja_records "$d/lean-deps0.txt" > "$d/lean-deps.txt"
-  (cd "$d/gcc" && ninja -t deps) > "$d/gcc-deps0.txt"; ninja_records "$d/gcc-deps0.txt" > "$d/gcc-deps.txt"
-  if [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt" \
+  nd_ok=1
+  (cd "$d/lean" && ninja -t deps) > "$d/lean-deps0.txt" && ninja_records "$d/lean-deps0.txt" > "$d/lean-deps.txt" || nd_ok=0
+  (cd "$d/gcc" && ninja -t deps) > "$d/gcc-deps0.txt" && ninja_records "$d/gcc-deps0.txt" > "$d/gcc-deps.txt" || nd_ok=0
+  if [ $nd_ok = 1 ] && [ -s "$d/lean-deps.txt" ] && cmp -s "$d/lean-deps.txt" "$d/gcc-deps.txt" && grep -q "mini.h" "$d/lean-deps.txt" \
      && ! grep -q stdc-predef "$d/lean-deps0.txt"; then
     pass "meson: Ninja's dependency log is gcc's, without its implicit <stdc-predef.h>"
   else fail "meson: Ninja's dependency log differs from gcc's: $(diff "$d/lean-deps.txt" "$d/gcc-deps.txt" | head -3 | tr '\n' ' ')"; fi

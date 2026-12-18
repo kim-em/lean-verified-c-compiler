@@ -170,7 +170,8 @@ and the conditional features of C17 6.10.8.3), which the frontend's
 profile and `frontendMacros` set and the host preprocessing pass sets
 the same way (`profileCppArgs`), and the standard macros glibc's
 `stdc-predef.h` derives from them. A user's `-D` or `-U` of one is
-refused when compiling, as the driver sets them itself (the profile).
+refused when compiling, as the driver reserves these names to keep the
+profile's definitions and omissions (`-U__STDC_IEC_559__` too).
 Where the host's side pass runs (`-save-temps`' `.i`, `-H`'s list), an
 override could also make it follow another branch than the compiled
 program: the host's implicit `stdc-predef.h` would derive
