@@ -10,9 +10,9 @@ import LeanCFrontend.Frontend
 /-! Unit tests of `void *` in the intake (milestone 4, decision 46):
 `void *` objects, parameters and results, the conversions between `void *`
 and the other pointer types of the slice, and between those (C17
-6.3.2.3p1, p7), implicit and cast, and null pointer constants; and what
-stays outside (arithmetic on `void *`, `volatile void *`, pointer–integer
-conversions). Each theorem is the named test of a mutation of
+6.3.2.3p1, p7), implicit and cast, null pointer constants, and (since
+#440 PR 3b) the conversions between `void *` and the integer types; and
+what stays outside (arithmetic on `void *`, `volatile void *`). Each theorem is the named test of a mutation of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md). This module
 imports no proof, so that a mutant the proofs would also reject is still
 killed by its named test. -/

@@ -1581,7 +1581,8 @@ private def withGen : ExprNode → Bool → ExprNode
 -- retained values of an automatic initialiser's steps, one out of layout
 -- order with one, a GNU range replicating one, and an integer-to-pointer
 -- one with another value that may read or have a side effect, in layout
--- order too, are refused (`intToPtrSiblingAt?`: in the second guard below,
+-- order too, are refused (`intToPtrSiblingAt?`: in the sibling guards
+-- further down, the second of which is Codex round 7's witness,
 -- evaluating the second value first exposes `b` before the first is
 -- converted); one in layout order with pure siblings is admitted, and so
 -- is one an override drops.
@@ -1598,6 +1599,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int a[3]; int f(unsigned long n) { int *v[2] = { (int *)n, (int *)((unsigned long)a + sizeof a) }; return v[0] == v[1]; }" == some ["slice.init-order"]
 #guard ids? "static int a[2] = {3, 4}, b[2] = {7, 9}; int f(void) { int *end = a + 2, *start = b; if (end != start) return 0; int *v[2] = { (int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b }; return *v[0]; }" == some ["slice.init-order"]
 #guard ids? "int *g(void); int f(unsigned long n) { int *v[2] = { (int *)n, g() }; return v[0] == v[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(unsigned long n, int *p) { int *v[2] = { (int *)n, p }; return v[0] == v[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(unsigned long n) { int *v[3] = { (int *)n, 0, (int *)0 }; return v[0] == v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [0] = (int *)n, [1] = 0 }; return !v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []

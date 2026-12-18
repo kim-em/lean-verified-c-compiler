@@ -881,7 +881,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `*q`) with `q` a chain of conversions applied directly to a pointer
   read from an object or returned by a call (`*(int *)p`,
   `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the semantics
-  classifies as it does `*p`. Round trips through `void *` alone
+  classifies as it does `*p`, or (since #440 PR 3b) to a conversion from
+  an integer (`*(int *)n`, `Slice.punBase`; *Pointers and integers*
+  below). Round trips through `void *` alone
   (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
   conversions (`*(int *const *)&p`, as main admitted) are no type
   change. Conservative: may refuse a round trip through an intermediate
@@ -990,12 +992,14 @@ forms are unchanged (`(struct S *)(int *)n` stays refused). A
 pointer-to-integer conversion the frontend retains in a static
 initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
 value it folds is an integer constant), and neither conversion is pure
-for an automatic object's initialiser checks (`Expr.readsNothing`: a
-retained stores out of layout order with one in any retained value, and an
-integer-to-pointer one with another retained value that may read an object
-or have a side effect, are `slice.init-order`'s, a retained replicated GNU range value with one
-`slice.range`'s; a static object's initializer is
-checked as its values, `checkStaticInit`). Through lean-cc, the driver's
+for an automatic object's initialiser checks (`Expr.readsNothing`).
+Three cases follow. Retained stores out of layout order, with a
+conversion in any retained value, are `slice.init-order`'s. So is an
+integer-to-pointer conversion in a retained value beside another
+retained value that may read an object or have a side effect, in layout
+order too (`Slice.intToPtrSiblingAt?`). A retained replicated GNU range
+value with a conversion is `slice.range`'s. A static object's
+initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
 `Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
 long)&x;` (one with an identifier outside the operand of `sizeof` or an
 alignof) before the slice check. The

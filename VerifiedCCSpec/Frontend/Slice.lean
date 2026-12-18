@@ -1522,14 +1522,17 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 A GNU range designator (`[lo ... hi] = x`) whose value has no side
 effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
 each element of the range a store of the same elaborated `x`, at the same
-position, so `x` is evaluated once per element. GCC evaluates it once.
-The semantics performs an initialiser's steps in the frontend's order
-(`Step.initStore`: the first pending step), so the replicated value is
-evaluated once per element, at each element's store; C17 6.7.9p23 leaves
-the evaluations of the values indeterminately sequenced, so with
-`[2] = ++i` after `[0 ... 1] = i` an order C17 permits puts the increment
-between two reads of `i`, giving the elements values GCC, which reads `i`
-once, cannot give them (found while writing PR #174). The slice
+position, so `x` is evaluated once per element. GCC's documentation
+promises only that its side effects happen once (GCC 11.5 at `-O0`
+computes a pure replicated value once per element too). The semantics
+performs an initialiser's steps in the frontend's order (`Step.initStore`:
+the first pending step), each value evaluated at its store, so
+`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
+++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
+an order it permits for that list puts the increment between the two
+reads of `i`, giving the elements values the one evaluation of the
+written `i` cannot give them (found while writing PR #174). C17 itself
+gives no order for the extension's two evaluations of one written value. The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`, which
 also excludes a conversion between a pointer and an integer, since #440

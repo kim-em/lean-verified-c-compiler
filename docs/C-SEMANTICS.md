@@ -13381,6 +13381,38 @@ refusal.
   string step (`Slice.checkInitOrder`, `slice.init-order`), and, separately, a hoisted value unless it is an
   address that cannot be undefined (`Slice.checkHoisted`,
   `Slice.Expr.hoistSafe`, also `slice.init-order`).
+  <a id="c17-148"></a>*Less defined than C17 (6.7.9p23): not yet kept out*
+  ([#688](https://github.com/kim-em/lean-verified-c-compiler/issues/688)).
+  Evaluating the values in list order is one order 6.7.9p23 allows, and
+  the one the semantics takes (decision 43; [c17-39](#c17-39) is the
+  other side of that choice). A list that is undefined in
+  that order but defined in another one C17 allows loses that defined
+  execution. This happens with no conversion between pointers and
+  integers: `{ (free(p), 0), *p }` and `{ x / y, spin() }`, with `spin`
+  never returning (6.8.5p6), are admitted, and in each C17 allows the
+  second value first. Since #440 PR 3b, provenance adds more
+  witnesses. In the following, `b` is placed just after `a`, `n` is the
+  integer of `&b[1]`, and `b` is not yet exposed:
+  `{ from_bits(n), ((void)(unsigned long)b, b) }`, with
+  `from_bits` a defined function returning `(int *)n`; a pointer
+  loaded from `n`'s copied bytes (`Mem.Decode.ptrInts`) beside the same
+  exposing value; a foreign `from_bits` returning the bits as a pointer
+  (`OfAbi.ptr`); a foreign `read_bits(n)` reading `b[1]`, which `b`'s
+  exposure would share first (`ExposeClosure`, `Mem.ReadOK`); `{
+  (unsigned char)p, spin() }` with `p` from `(void *)256`, whose range
+  error (`RedUB.ptrToIntRange`) comes first; `{ (free(p), 0UL),
+  (unsigned long)p }`, where `LivePtr` fails after the free; an
+  overridden `[0]` value that exposes `b`, dropped by elaboration
+  ([c17-38](#c17-38)), before a retained `[1] = (int *)n`; and, with
+  no conversion in the unit, a foreign `from_bits(n)` beside `echo(b)`,
+  which shares `b` at the boundary. In each, list order reaches a
+  stuck or `wrong` state where the other order is defined. The intake
+  refuses only an integer-to-pointer conversion in a retained value
+  beside another retained value that may read an object or have a side
+  effect (`Slice.intToPtrSiblingAt?`, `slice.init-order`). Lifting the
+  entry needs the semantics to take every order 6.7.9p23 allows,
+  keeping the stores in list order (p19), or a broad refusal of lists
+  whose values may interact (#688).
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
   `T a[static n]` to `T *a` and records the minimum (`Param.outerBound` with `static`), but no rule checks it, so a
