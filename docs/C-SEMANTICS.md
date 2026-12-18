@@ -11241,7 +11241,7 @@ out (the slice check with the driver's frontend profile,
 `frontendProfile`, which refuses some sources, such as a folded
 `__atomic_is_lock_free`, before the tree the check sees; a client of the
 tree alone does not get those refusals). Not all are kept out yet: the
-documented exceptions, which need not be all, are the entries under *Not yet kept out* below (*Using
+documented exceptions, which need not be all, are, among the entries whose baseline is C17, the entries under *Not yet kept out* below (*Using
 an indeterminate value* among them), and the blocking entries of *The
 profile and its costs*' less-defined table, whose admitted spellings stay
 admitted until their refusal PR or semantic fix lands (`c17-129`,

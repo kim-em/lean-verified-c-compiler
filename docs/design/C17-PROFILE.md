@@ -46,8 +46,8 @@ The goal is that the C semantics is **exactly as defined as C17, within
 an explicit profile**. An execution of the supported domain that C17 defines stays
 defined (that is the goal: the intake's documented refusals, such as
 PR 5's atomic aggregates, are to keep the rest out; the documented
-exceptions, which need not be all, are
-docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
+exceptions, which need not be all, are, among the entries whose
+baseline is C17, docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
 indeterminate value* among them, and the blocking rows of its
 less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
 admitted spellings stay admitted until their fix lands), with one of the
