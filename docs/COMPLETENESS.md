@@ -142,6 +142,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   rule accepts for simplicity;
   Lifting the POSIX part needs the POSIX contracts (#371); the GNU
   `_np` names stay refused unless a later ruling admits them;
+* a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__ctype_b_loc`, `__ctype_tolower_loc`, `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted), which C17 defines;
 * every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
   the refused forms; the round-139 ruling): calls to, and the address
   of, every function with a `FILE *` parameter or result and every
