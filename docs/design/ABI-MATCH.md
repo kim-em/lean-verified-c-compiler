@@ -240,9 +240,12 @@ because `AbiMatch` uses the classifier directly.
   (`Component.mentions` of the non-foreign components, at its winning
   foreign definition); a foreign function only foreign code refers to
   may have none, and is then absent from `externs` already. PR C3 makes
-  the check cover every foreign function symbol. So otherwise a function symbol in
-  a foreign `.data` piece would pass, and a jump there would be a
-  `callOut`, not a failed fetch (Codex's eighth review of PR #230).
+  the check cover every foreign function symbol. Such a symbol without
+  an arity can already escape the `externs` half of the check when
+  placed in `.data`; today the external-entry guard gives a jump there
+  no call-out event, but C2c's address-based rule would make it a
+  `callOut`, not a failed fetch, so the check must cover it from C3 on
+  (Codex's eighth review of PR #230).
   The check also keeps its source-derived half, without arity: every
   function our units declare and call externally must be placed in
   foreign `.text`. `Iface.ext` shrinks to `Iface.extNames`, the names of
@@ -562,8 +565,8 @@ Notes:
   violation makes the response impossible (no C response matches); an
   operation that is the violation (`EnvBadOps`) before such a read
   leaves the call the violation, matched by the same event. The environment cannot have obtained such an address from our
-  units by name (C17 6.2.2p3: an identifier with internal linkage names
-  nothing outside its unit). A static function whose block is shared (its
+  units by name (C17 6.2.2p2–3: an identifier with internal linkage
+  names the same object or function only within its unit). A static function whose block is shared (its
   address escaped to the environment, a comparator passed to `qsort`)
   and whose definition is not variadic is `CallInTarget`, so a call in
   to it is related to its definition: covered (`DefCovered`), it keeps
@@ -600,8 +603,9 @@ Notes:
   never emitted on a trace from startup (`openLTS_abiEvents`; for one
   step, `Step.abiEvents` from a state whose pending events are the
   units', `EmitsOK`) (C1); `AccsMatch.forbidden` matches
-  an access that touches a range of `volRanges` to the one-event block
-  `[.forbidden]`, after the accesses before it (C2a).
+  an access that touches a range of `volRanges` to the one-event
+  suffix `[.forbidden]` of the instruction's block, after the events
+  of the accesses before it (C2a).
 - an instruction-kind tag on `X64Event.mem`, checked by `EvMatch.mem`, so
   that after the switch only an `xchg` may collapse a machine read and
   write of the same span of a static volatile object (in `volRanges`)

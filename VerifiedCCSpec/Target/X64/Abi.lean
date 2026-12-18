@@ -36,9 +36,11 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
   `xchg`'s read and write of one span may be one volatile write); an
   access that performs none touches no range of `Ctx.volRanges` (the
   ranges `Open.volRangesOf` selects: each object of static storage
-  duration the units define, or declare and use, that is volatile or
-  an array of volatile elements, whole; a structure's volatile member
-  is not looked at, and the slice has none), or ends its block with `C.Event.forbidden`, which no
+  duration the units define, or declare and use, whose type is volatile
+  or an array, of any depth, of volatile elements (`C.hasVolatile`),
+  whole, at the address the link resolves its label to (one with no
+  address gives no range); a structure's or union's volatile member is
+  not looked at, and the slice has none), or ends its block with `C.Event.forbidden`, which no
   C step on a trace from startup makes (`openLTS_abiEvents`). So, on the
   matched part of a trace, every access to an address in a range of
   `volRanges` performs a source volatile access at that address, in

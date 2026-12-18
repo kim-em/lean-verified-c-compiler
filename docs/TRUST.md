@@ -979,7 +979,9 @@ its boundary assumes of the other code in the process:
   memory event, an instruction's accesses; `AbiMatch` for every other
   machine event), so they are trusted text. The
   relation has cases for all three since PR C2a: `ArgsInAt` matches an
-  `unread` argument exactly to a stack slot that is not readable, the
+  `unread` argument exactly to a stack slot that is not readable (its
+  value bytes, not the slot's padding, mapped and inside the free
+  stack), the
   `callInUncovered` case a machine call in at the same address with the
   same operations, and `AccsMatch.forbidden` an unmatched access that
   touches a static volatile range, ending its block. The statements use
