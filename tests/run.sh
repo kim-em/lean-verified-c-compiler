@@ -2797,7 +2797,7 @@ elif [ $ed_ok = 1 ]; then fail "edition: the forwarded operand or the C99 compil
 # of the probed ones). Here and below CPATH, C_INCLUDE_PATH and the
 # dependency-output variables are unset (`thr_env`) unless a test sets
 # one, so that no user directory joins the host's search list and no
-# dependency file is written.
+# dependency output is requested by the environment.
 thr_env() { env -u CPATH -u C_INCLUDE_PATH -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES "$@"; }
 thr_cc() { thr_env "$cc" "$@"; }
 mkdir -p "$out/thr-inc"

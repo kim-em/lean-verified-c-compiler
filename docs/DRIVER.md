@@ -885,7 +885,7 @@ not have, so C99 supplies no ISO contract of its functions
 is asked of the files whose contents the built-in preprocessor read
 while preprocessing the primary input, not counting the initial load of
 that input (with the header as the primary input, `-std=c99
--fsyntax-only -x c /usr/include/threads.h` is not refused; adding
+-fsyntax-only -x c /usr/include/threads.h` does not trigger this check; adding
 `-include /usr/include/threads.h` reads it again, and is), by identity (the resolved
 path, as observed just before and just after the read, a path
 retargeted between the two counting as either file; so through a symbolic link, `.` or
@@ -897,7 +897,8 @@ accepts its parameters, a `limit(0)` included, and answers 0 without a
 read of its own when it rejects a parameter, while a read in the
 evaluation of its operands, a nested `__has_embed`, counts as any other;
 only a read that returns the file's contents counts, so a found but
-unreadable `threads.h` is not refused) and whatever
+unreadable `threads.h` does not trigger this check, a failed `#include`
+being the preprocessor's own error) and whatever
 conditional inclusion keeps of it;
 a header only named in a skipped group, or only looked up
 (`__has_include`), is not read. A file whose identity is that of no

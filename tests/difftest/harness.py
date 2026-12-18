@@ -386,7 +386,7 @@ def slice_check(argv, path, timeout=120, exempt=()):
         # carries no id.
         text = err.decode(errors="replace")
         ids, tagged = rejection_ids(text)
-        refused = any(subset_reason(l, path) for l in text.splitlines())
+        refused = any(subset_reason(l, path) for l in text.split("\n"))
         if exempt and tagged and ids and ids <= set(exempt) and not refused:
             return "in", msg
         return "out", msg
