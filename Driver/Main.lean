@@ -597,7 +597,10 @@ def frozenMain (args : List String) (responseFiles : List String := []) : IO UIn
       -- `publishAstRecord` does for the record: the two conditions
       -- observed, not crash durability of a new name (its directory is
       -- not synchronised).
-      let sy ← IO.Process.output { cmd := "sync", args := #["--", a.output] }
+      -- The path resolved here, not in the child (whose descriptors
+      -- differ: `/proc/self/fd/N/unit.o`).
+      let synced ← IO.FS.realPath a.output
+      let sy ← IO.Process.output { cmd := "sync", args := #["--", synced.toString] }
       if sy.exitCode != 0 then
         die s!"lean-cc: --compile-frozen: {a.output}: the object could not be synchronised ({sy.stderr.trimAscii}); no record is written"
       unless (← IO.FS.readBinFile a.output) == bytes do

@@ -1443,7 +1443,10 @@ step is carried out*), and neither may be one of the inputs or the
 other output: the same regular file by device and inode, also through
 a descriptor (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, of a file
 since unlinked). Where a destination exists, an input that is a regular
-file whose device and inode cannot be found is refused (other spellings
+file whose device and inode cannot be found is refused (the device and
+inode of an existing destination and of each input are read with GNU
+coreutils `stat -L -c %d:%i`, so a rebuild over a regular destination
+needs `stat` on `PATH`, as a fresh compile does not; other spellings
 of a descriptor than these are outside what the check follows); a stream (a
 pipe) aliases no output, and neither output may be a response file the
 arguments were read from (`@FILE`, nested ones included).

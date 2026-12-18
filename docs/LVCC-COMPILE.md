@@ -368,7 +368,9 @@ the path's stem, then `_` and the hash of the three, sanitized as for
 (`Frozen.tagOf`). It names no disk path, so another checkout of
 the package gives the same tag. It gives the same record and object too
 when the frozen inputs, the settings, the `lean-cc` executable and the
-host assembler are the same (as *Determinism* says for `-c`). Two units of
+host toolchain are the same: the `gcc` driver and its configuration, so
+the effective assembler invocation (its options, `-mx86-used-note` say),
+as well as the assembler (as *Determinism* says for `-c`). Two units of
 packages with the same name, identical manifests and the same path get
 the same tag; a link refuses such duplicates once it recognises frozen
 units (IMAGE-CHECK.md section 9, PR 6).
@@ -523,9 +525,10 @@ as above (the AST given, last):
    the record's primary file; the record has no `source`, and its intake
    inputs no other member (a C source record, likewise, has no `frozen`
    and no intake inputs but `kind` and `systemFiles`);
-5. `ast.document` is checked as above, and its frozen intake (the
-   classification from `intakeInputs`, then the checks of *The intake*)
-   gives exactly `unit.document`;
+5. `ast.document` is checked as above, and its frozen intake gives
+   exactly `unit.document`: the target and the checks before pruning
+   (*The intake*), then the classification from `intakeInputs` and the
+   pruning, then the checks after it;
 6. the unit tag's `root` and `path` are the primary file's (a
    normalized path without a NUL byte), its `namespace` is a package
    name (nonempty, without `@` or a NUL byte) with the manifest's

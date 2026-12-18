@@ -75,6 +75,14 @@ def sys (evs : Array Pinned.Event) : Array String := FrozenIntake.systemFiles ma
 -- with its bytes when the record lacks either identity (the header's,
 -- or the primary file's).
 #guard sys #[find "m.c" false none "sys/m.c", .identity "sys/m.c" "src/m.c"] == #[]
+-- ... also where the primary file's canonical identity is not its lookup
+-- path (`src/m.c` a symlink to `sys/body.c`, which `<body.c>` includes):
+-- the identity, not the path, is compared.
+#guard FrozenIntake.systemFiles manifest
+    { manifest := manifest.digest, main := "src/m.c",
+      events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "sys/body.c",
+                  find "body.c" false none "sys/body.c", .read "sys/body.c" (some "bb"),
+                  .identity "sys/body.c" "sys/body.c"] } == #[]
 #guard sys #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa")] == #[]
 #guard FrozenIntake.systemFiles manifest
     { manifest := manifest.digest, main := "src/m.c",

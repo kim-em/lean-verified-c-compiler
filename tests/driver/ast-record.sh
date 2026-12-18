@@ -398,9 +398,9 @@ notool() {  # NAME PATTERN REC
   else fail "no sha256sum: $1 refused for another reason: $(tail -2 r.log)"; fi
 }
 notool "a valid c-source record (the control)" "file: sha256sum" fnv1a.rec
-mutate fnv1a.rec nt1.rec 'r["format"] = "vcc-other-record"' && notool "another format" "not an AST record" nt1.rec
-mutate fnv1a.rec nt2.rec 'r["version"] = 1' && notool "another version" "another version than this lean-cc" nt2.rec
-mutate fnv1a.rec nt3.rec 'r["producer"]["tool"] = "other-cc"' && notool "another producer tool" "another producer" nt3.rec
+if mutate fnv1a.rec nt1.rec 'r["format"] = "vcc-other-record"' && [ -s nt1.rec ]; then notool "another format" "not an AST record" nt1.rec; else fail "no sha256sum: another format: the fixture could not be made"; fi
+if mutate fnv1a.rec nt2.rec 'r["version"] = 1' && [ -s nt2.rec ]; then notool "another version" "another version than this lean-cc" nt2.rec; else fail "no sha256sum: another version: the fixture could not be made"; fi
+if mutate fnv1a.rec nt3.rec 'r["producer"]["tool"] = "other-cc"' && [ -s nt3.rec ]; then notool "another producer tool" "another producer" nt3.rec; else fail "no sha256sum: another producer tool: the fixture could not be made"; fi
 notool "a repeated member" "repeats a member name" repeat.rec
 # Another AST encoding version.
 py '

@@ -9,7 +9,11 @@ import Driver.Frozen
 
 `vcc-frozen-fixture MANIFEST FILE OUT` elaborates the primary file `FILE`
 (a path in the manifest's source root) in the pinned environment of
-`MANIFEST`, as `include_c` does (`LeanCFrontend.Pinned.run`), and writes
+`MANIFEST` with `LeanCFrontend.Pinned.run`, the elaboration `include_c`
+runs, and writes the same kinds of inputs `include_c` gives (`include_c`
+also compares the result with the package's expected record and a
+second elaboration, `Pinned.checked`, which this tool does not: it
+writes documents for an absent or stale expected record too), that is,
 what `lean-cc --compile-frozen` takes: the program's canonical encoding
 (`OUT.ast.json`, `Driver.Frozen.roundTrip`: refused unless it decodes to
 the program itself, so a fixture never stands for another program) and the pinned record

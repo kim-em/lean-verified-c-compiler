@@ -393,10 +393,10 @@ done
 # Each accepted spelling, recorded: the -O levels, the no-PIE spellings
 # (after -fPIE), -fvisibility=default, and the disabling section flags
 # after the enabling ones.
-for o in "-O0 O0" "-O O1" "-O1 O1" "-O3 O3" "-Os Os" "-Og Og"; do
-  set -- $o
-  frozen a fa pkg fl.o -fPIE $1 > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.optLevel)" = $2 ] \
-    && pass "settings: $1 recorded as $2" || fail "settings: $1: $(tail -1 fl.log)"
+for o in "-O0 O0" "-O O1" "-O1 O1" "-O3 O3" "-Os Os" "-Og Og" "-O2,-O0 O0" "-O0,-O2 O2"; do
+  set -- $o; fs=${1//,/ }
+  frozen a fa pkg fl.o -fPIE $fs > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.optLevel)" = $2 ] \
+    && pass "settings: $fs recorded as $2" || fail "settings: $fs: $(tail -1 fl.log)"
 done
 for p in -fno-PIE -fno-pic -fno-PIC; do
   frozen a fa pkg fl.o -fPIE $p > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.pie)" = 0 ] \
@@ -593,12 +593,12 @@ int main(void) { return f(2) == 7 ? 0 : 1; }
 C
 "$cc" main.c a.o -o linked > l1.log 2>&1 && fail "link: lean-cc linked a frozen object" \
   || { has "frozen-AST unit" < l1.log && pass "link: lean-cc refuses a frozen object by name" || fail "link: $(tail -1 l1.log)"; }
-if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -o gcclinked 2>/dev/null; then
+if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
     || { has "frozen-AST unit" < l2.log && pass "check-image: refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
   # --loader-only replays no note: it reaches the loader check, which
-  # this lazily bound image fails, and an image linked -z now passes.
+  # this lazily bound image (-z lazy, whatever the host's default) fails, and an image linked -z now passes.
   "$cc" --check-image=gcclinked --loader-only > l2b.log 2>&1 && fail "check-image: --loader-only accepted a lazily bound image" \
     || { has "lazy binding" < l2b.log && ! has "frozen-AST unit" < l2b.log && pass "check-image: --loader-only checks the loader, not the frozen note" \
          || fail "check-image: --loader-only: $(tail -1 l2b.log)"; }
