@@ -145,6 +145,7 @@ theorem unlisted_not_envBad :
   cases h with
   | extRet => nofun
   | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
+  | envPlaceUB => nofun
   | envBad hv =>
     rcases hv with ⟨-, hb | ⟨m₁, hm, hv⟩⟩
     · cases hb

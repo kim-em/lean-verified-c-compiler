@@ -104,6 +104,20 @@ theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk 
     cases h with
     | cons h _ => cases h
 
+/-- **Negative for `EnvRespOK`'s call-in payload** (see `EnvRespOK`
+and `OfAbiList`; issue #309; with permitted operations, see
+`callIn_ptr_unread`). -/
+theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualType)
+    (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body)
+    (_ht : CallInTarget L m fa u d body) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
+    ¬ EnvRespOK L stk m (.callIn fa [.unread false 64] ops) := by
+  rintro ⟨u', d', body', h, -, -, m₂, vs, hdec⟩
+  obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ h
+  rw [hp] at hdec
+  cases hdec with
+  | cons h _ => cases h
+
 /-! ### Calls in outside the domain -/
 
 /-- **A covered definition's call in is never `callInUncovered`**: that
@@ -157,6 +171,8 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops s
   | callInUB _ ht hc => rw [hnc _ _ _ ht] at hc; cases hc
   | envBad => rfl
   | asmBad => rfl
+  | envPlaceUB _ _ hcov =>
+    obtain ⟨u, d, body, ht, hc, -⟩ := hcov; rw [hnc _ _ _ ht] at hc; cases hc
 
 /-! ### The shape rule for a return -/
 
@@ -164,7 +180,7 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops s
 is the environment's violation. -/
 theorem extRet_void_violation (L : Linked) (E : EnvSpec) {f args hist rt e c k a stk m m₁ ops}
     (hrt : rt.ty = .void) (hops : m.EnvOps E.imageArea ops m₁)
-    (hc : ¬ (E.contract f).allowed log args hist (.extRet none ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet none ops)) :
     EnvViolation L E log (.pending f args hist rt e c k a :: stk) m (.extRet none ops) := by
   obtain ⟨t, qs, w⟩ := rt
   cases hrt
@@ -192,7 +208,7 @@ from an `_Atomic int` call that the contract forbids is the environment's
 violation. -/
 theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (hops : m.EnvOps E.imageArea ops m₁)
-    (hc : ¬ (E.contract f).allowed log args hist (.extRet (some (.mk 32 0)) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet (some (.mk 32 0)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.atomic (.int .int) 4 4) {} none) e c k a :: stk) m
       (.extRet (some (.mk 32 0)) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -204,7 +220,7 @@ theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f a
 bytes that the contract forbids is the environment's violation. -/
 theorem extRet_agg_violation (L : Linked) (E : EnvSpec) {f args hist e c k a stk m m₁ ops} (cid : Nat)
     (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4) (hops : m.EnvOps E.imageArea ops m₁)
-    (hc : ¬ (E.contract f).allowed log args hist (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.composite cid) {} none) e c k a :: stk) m
       (.extRet (some (.agg [0, 0, 0, 0])) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -230,7 +246,7 @@ violation. -/
 theorem extRet_packed_enum (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (en : Nat) (info : EnumInfo) (hes : (L.enums a.unit)[en]? = some info) (hco : info.complete = true)
     (hk : info.compatible = .uchar) (hops : m.EnvOps E.imageArea ops m₁)
-    (hc : ¬ (E.contract f).allowed log args hist (.extRet (some (.mk 8 7)) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet (some (.mk 8 7)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.enum en) {} none) e c k a :: stk) m
       (.extRet (some (.mk 8 7)) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -243,7 +259,7 @@ a `_Bool` call that the environment answers with 8 bits holding 2, with
 no operations and a contract that allows it, goes to `.envWrong`; with 32
 bits the answer does not have the result's shape, and is impossible. -/
 theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m}
-    (hc : (E.contract f).allowed log args hist (.extRet (some (.mk 8 2)) [])) :
+    (hc : (E.contract f).allowed (L.profile a.unit).std log args hist (.extRet (some (.mk 8 2)) [])) :
     Step L E log (.wait (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m)
       (some (.extRet (some (.mk 8 2)) [])) .envWrong ∧
     ¬ EnvViolation L E log (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m

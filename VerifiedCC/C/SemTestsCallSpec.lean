@@ -892,17 +892,20 @@ theorem uc_decodes_no_bind :
   | cons _ _ hpl _ _ =>
     obtain ⟨pl, hc, -⟩ := hpl
     have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, ucMem])
-    simp only [unplacedBlk, blk0] at this
+    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
+    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
     omega
   | consFlt _ _ hpl _ _ _ =>
     obtain ⟨pl, hc, -⟩ := hpl
     have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, ucMem])
-    simp only [unplacedBlk, blk0] at this
+    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
+    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
     omega
   | consAgg _ _ _ _ hpl _ _ _ =>
     obtain ⟨pl, hc, -⟩ := hpl
     have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, ucMem])
-    simp only [unplacedBlk, blk0] at this
+    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
+    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
     omega
 
 open SemTestsEnumAbi in
@@ -958,9 +961,9 @@ theorem p_admits : CallAdmits LP EnvSpec.any (fnMem "p") 64 [.mk 32 7] [] := by
   have hc : Mem.Consistent ((fnMem "p").alloc 4 4 [] (localKind intTy)).1 (fun b => if b = 0 then 64 else 128) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
     · by_cases h0 : b = 0
-      · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Mem.addrBound]
+      · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]
       · by_cases h1 : b = 1
-        · subst h1; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [Mem.addrBound]
+        · subst h1; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [Block.Fits, Mem.addrBound]
         · simp [Mem.alloc, Mem.update, fnMem, mem1, h0, h1] at hb
     · by_cases h0 : b = 0
       · subst h0
@@ -1029,12 +1032,14 @@ theorem p_admits_used : CImplementsFrom LP EnvSpec.any (· = pUMem) pSym pUSpec 
   | cons _ _ hpl _ _ =>
     obtain ⟨pl, hc, -⟩ := hpl
     have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, pUMem])
-    simp only [unplacedBlk, blk0] at this
+    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
+    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
     omega
   | consFlt _ _ hpl _ _ _ =>
     obtain ⟨pl, hc, -⟩ := hpl
     have := hc 1 unplacedBlk (by simp [Mem.alloc, Mem.update, pUMem])
-    simp only [unplacedBlk, blk0] at this
+    obtain ⟨-, -, ⟨-, hf, -⟩, -⟩ := this
+    simp only [unplacedBlk, blk0, Mem.addrBound] at hf
     omega
 
 /-! ### `_Noreturn int h() { return 7; }` -/

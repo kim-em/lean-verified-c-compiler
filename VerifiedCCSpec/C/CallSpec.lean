@@ -303,7 +303,7 @@ enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (module documentation). -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
   ∀ stk m log fa args ops, CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) → SymAddr L m sym fa →
-    ContractOK E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
+    ContractOK L E log stk (.callIn fa args ops) → spec.pre ⟨log, args, ops, m.envView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops ∧ KeepsInv L E Inv stk m log fa args ops
 
 /-- **The baseline invariant**: every block the environment can reach

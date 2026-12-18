@@ -79,11 +79,33 @@ before and after, so they are an `Option`. They are `none` exactly when
 (1) the step faults after a granted write, so no after-memory records
 what was written, or (2) the step writes some byte twice (a `rep` string
 operation wrapping the address space), so the after-memory holds only
-the last write. The reconstruction is a small trusted function in
-`Lift.lean` with its own mutants, and a lemma shows it is `some` for
-every `.next` step that writes no byte twice. `AccsMatch.vol` requires
+the last write. The reconstruction is a small trusted function with its
+own mutants, and a lemma shows it is `some` for every `.next` step that
+writes no byte twice and accesses only mapped bytes. As built in PR C2a
+it is `Abi.liftAccesses`, in `Target/X64/Event.lean` beside `Access`
+(Lift.lean is below the machine and cannot name it). It decides each
+byte on its own, and an access's bytes are `none` if any of its bytes
+is (`mapM` over the span):
+- a byte a write stores is determined only when the step ends in a
+  successor state and writes that byte exactly once, and is then the
+  memory's after the step; every write to a byte written twice is
+  `none`;
+- a byte a read sees is the memory's before the step when no earlier
+  access of the step wrote it, even when the step later faults or
+  writes it twice; otherwise it is determined only as that write's byte
+  is;
+- a byte unmapped in the memory the rules above select (before the
+  step for such a read, after it otherwise) is `none`.
+
+`liftAccesses_isSome` (`VerifiedCC/Target/AccessBytes.lean`) is the
+lemma: a step that ends in a successor state, writes no byte twice and
+has every accessed byte mapped before and after it has every access's
+bytes. PR C2c obtains the mapping hypothesis for the compiled code's
+accesses from the image's permissions, which grant only mapped bytes,
+and from the step's preservation of the mapping. `AccsMatch.vol` requires
 `some` (§4), with `width` bytes; `skip` requires only that the access
-touches no static volatile range, which its address and width decide,
+touches no range of `Ctx.volRanges` (the static volatile ranges
+`Open.volRangesOf` selects, §7), which its address and width decide,
 so the width is kept apart from the bytes. Recording the bytes
 in the instruction semantics itself (Kraken) would make them always
 determined; that change is deferred and filed nowhere for now (Kraken's
@@ -215,9 +237,19 @@ because `AbiMatch` uses the classifier directly.
 - The foreign-code placement check (`declsFit`'s foreign `.text` check)
   takes the link's foreign function symbols *regardless of arity*. Today
   it reads `Link.link`'s `externs`, which keeps only symbols with an
-  arity, and PR C lets arity be missing. So otherwise a function symbol in
-  a foreign `.data` piece would pass, and a jump there would be a
-  `callOut`, not a failed fetch (Codex's eighth review of PR #230).
+  arity, and PR C3 lets arity be missing. Until then `noArity` requires
+  an arity of each foreign function a compiled unit mentions
+  (`Component.mentions` of the non-foreign components, at its winning
+  foreign definition); a foreign function only foreign code refers to
+  may have none, and is then absent from `externs` already. PR C3 makes
+  the check cover every foreign function symbol. Such a symbol without
+  an arity can already escape the `externs` half of the check when
+  placed in `.data`; today the external-entry guard gives a jump there
+  no call-out event, but C2c's address-based rule would make it a
+  `callOut` (when its other conditions hold: not the innermost call in's
+  return address, the return slot mapped, the stack bounds), not a
+  failed fetch, so the check must cover it from C3 on
+  (Codex's eighth review of PR #230).
   The check also keeps its source-derived half, without arity: every
   function our units declare and call externally must be placed in
   foreign `.text`. `Iface.ext` shrinks to `Iface.extNames`, the names of
@@ -400,13 +432,15 @@ Notes:
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
   exclusion and become a compiler limit (`Bounds`) only. For that, PR C also
   drops the legacy arity gates from the open link path (Codex's fifth
-  review of PR #230):
+  review of PR #230); the first two are PR C3's, after C2c, since
+  Theorem 1's `ForeignFor.arity` and `hasArity` mirror them, and the
+  last two C2c's (§10):
   - `Link.link`'s `noArity` rejection of a referenced foreign function with
-    no arity metadata;
-  - `Linked.wfErrors`' rejection of recorded arities above six;
+    no arity metadata (C3);
+  - `Linked.wfErrors`' rejection of recorded arities above six (C3);
   - `Link.LinkLoaded`'s requirement of `X64.Boundary.arity` through
-    `X64.Loaded`;
-  - `Link.LinkLoaded`'s requirement of the legacy `X64.Boundary.extInj`,
+    `X64.Loaded` (C2c);
+  - `Link.LinkLoaded`'s requirement of the legacy `X64.Boundary.extInj` (C2c),
     which checks every name in `L.externs`. On the open path it is
     replaced by §3's `extInj` over source-relevant names, so foreign-only
     aliases are admitted even when they carry arity metadata (Codex's
@@ -490,13 +524,19 @@ Notes:
   - **TRUST.md.** TRUST.md gets a line for it, since it extends the trusted
     `AbiMatch` text. PR C's "Statement change (needs Kim)" section
     describes it.
-  Met in PR C1: `Step.abiEvents` and `openLTS_abiEvents`
-  (`Proof/CStep/AbiEvents.lean`) show that no reachable C step's label is
+  Met in PR C1: `Step.abiEvents` (one step, under its `EmitsOK`
+  premise) and `openLTS_abiEvents` (every trace from startup, the form
+  for an execution; `Proof/CStep/AbiEvents.lean`) show that no reachable C step's label is
   `forbidden` or carries an `unread` value in an `extCall`'s arguments, a
   `retOut`'s result, a volatile access or an `asm` input (a C value,
   `Val`, has no `unread` at all, so none is stored); an `unread`
-  argument that the callee reads fails `OfAbiList`, so it is
-  `EnvViolation.callIn`; TRUST.md's *Calls in* list has the line.
+  argument fails `OfAbiList`, which decodes every incoming argument
+  before the callee's body starts, whether or not the body reads it
+  (the parameter's conversion from its incoming type, a K&R `float`
+  from a `double`, then binds it, C17 6.9.1p10), so for a covered call in
+  of the required shape (`CallInShape`) it is `EnvViolation.callIn`, unless a read among
+  the bundled operations disagrees with memory before any violation,
+  which makes the response impossible; TRUST.md's *Calls in* list has the line.
   `extCall`s of uncovered types are outside the domain, through the
   compiler, not the C semantics. The C semantics can emit an `extCall`
   with a fixed aggregate argument or result. `noAbiTy` only checks
@@ -512,6 +552,33 @@ Notes:
 **Open for PR C** (settled against the code in PR C's review):
 
 - **Call-ins at non-exported entries (blocking follow-up on #248).**
+  *Ruled by the coordinator during PR C2's planning (option a): closed
+  as by design.* A machine call in at an address that is no function's
+  entry (the middle of a function), or at a static function's entry
+  that the environment has not obtained when the call's eligibility is
+  checked (its block unshared in that memory), is the environment's
+  violation, matched by the canonical `callIn fa [] ops` (`CallInTarget`
+  fails). `AbiMatch` compares the address and the ordered operation
+  lists of the canonical event; eligibility, and whether the
+  source has the event, are `C.EnvViolation`'s, which checks the
+  operations in order (`C.Mem.EnvOps`, `C.Mem.EnvBadOps`), as for every call in
+  of an admissible shape (`CallInShape`, which a call in to no target
+  always meets; a wrong-shaped response to a covered target is
+  impossible whatever its operations): a read reporting the wrong value
+  of a live shared byte before any operation that is the environment's
+  violation makes the response impossible (no C response matches); an
+  operation that is the violation (`EnvBadOps`) before such a read
+  leaves the call the violation, matched by the same event. The environment cannot have obtained such an address from our
+  units by name (C17 6.2.2p2–3: an identifier with internal linkage
+  names the same object or function only within its unit). A static function whose block is shared (its
+  address escaped to the environment, a comparator passed to `qsort`)
+  and whose definition is not variadic is `CallInTarget`, so a call in
+  to it is related to its definition: covered (`DefCovered`), it keeps
+  the guarantee, subject to the environment's contract; uncovered, it is
+  `callInUncovered`. A shared variadic definition stays the no-target
+  violation, as every variadic call in is (§8, the domain). PR C2c
+  documents this in TRUST.md. The rest of this item is the earlier
+  analysis, superseded by this ruling.
   Until C2 the target's labels are C events compared with `Eq`, and the
   trusted `Open.entriesOf` lists static functions as entries, so the
   machine may call in at a static function's address with register
@@ -536,13 +603,26 @@ Notes:
 - how the target lets the callee change its stack-argument area, and only
   that, without signatures (above);
 - `C.Event.forbidden`'s exact form, and the theorem that no C step emits
-  it.
+  it. *Settled in PR C1 and C2a:* a constructor with no fields, proved
+  never emitted on a trace from startup (`openLTS_abiEvents`; for one
+  step, `Step.abiEvents` from a state whose pending events are the
+  units', `EmitsOK`) (C1); `AccsMatch.forbidden` matches
+  an access that touches a range of `volRanges` to the one-event
+  suffix `[.forbidden]` of the instruction's block, after the events
+  of the accesses before it (C2a).
 - an instruction-kind tag on `X64Event.mem`, checked by `EvMatch.mem`, so
   that after the switch only an `xchg` may collapse a machine read and
   write of the same span of a static volatile object (in `volRanges`)
   into one source volatile write; an instruction that makes only the
   matching write needs no exception, and outside `volRanges` the read is
-  an extra access §7 already allows (#149 §4, its Codex round 85);
+  an extra access §7 already allows (#149 §4, its Codex round 85).
+  *Settled in PR C2a:* `X64Event.mem (xchg : Bool) accs`, and
+  `AccsMatch X xchg`'s case `xchg` takes a read and then a write of one
+  span, of the value's width, to one volatile write of the bytes
+  written, only when the tag is set. Which instructions set it is the
+  target's, in PR C2c (an `xchg` with a memory operand). A volatile
+  atomic exchange (`C.Event.volRMW`) still has no case: the intake
+  refuses every atomic operation;
 - the TLS base of a spawned thread (`fsBase`), carried by the operation
   itself on both sides, `EnvOp.spawn t base`: the source picks the base
   and the target's must match, through the ordinary comparison of
@@ -667,16 +747,24 @@ The trusted guarantee is in `AccsMatch`:
   lowered to `xchg` does not match.
 
 - **Objects, not just addresses** (Codex's twenty-eighth review of PR
-  #230). A `vol` event names an address. For that to identify the object,
-  every static volatile object's block, revealed or not, is placed at its
-  linked address from startup: the statement's `ImageMem` pins it there,
-  as it pins revealed blocks today. Otherwise the source could reveal one
-  unshared `static volatile int` at another's linked address, and a target
-  reading the wrong object would still match. PR C extends `ImageMem`
-  accordingly. The set of objects is the one `volRangesOf` already takes
-  from the source and the link.
+  #230). A `vol` event names an address. Today's `ImageMem` fixes the
+  addresses of revealed blocks only, so the source can reveal one
+  unshared `static volatile int` at another's linked address, and a
+  target reading the wrong object still matches. *Ruled during PR C2's
+  planning (option a): the remedy is #29's*, which pins every symbol's
+  block, revealed or not, to its link address with recorded placement
+  facts (`Main.pins`), once the chain lemmas take a memory with such
+  facts. The set of volatile objects is the one `volRangesOf` already
+  takes from the source and the link. Until #29 the guarantee for an
+  unshared static volatile object is per address, not per object, a
+  TRUST.md Known restriction from PR C2c on; the slice refuses
+  `volatile`, so no compiled unit has one.
 
-So the guarantee is exact for objects defined volatile with static storage:
+So the guarantee is exact for the static volatile objects
+`Open.volRangesOf` selects (those our units define, or declare and use;
+a foreign unit's own `static volatile int`, which no compiled unit
+declares, gets no range, so extra accesses to it are not excluded), per
+address until #29 (above), with the `xchg` rule:
 no extra, missing or reordered accesses, *on the part of the trace that is
 matched*. Two exceptions from §5 apply as they do to every event. A target
 that faults, as permitted, makes none of the source's later accesses. If
@@ -918,16 +1006,21 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction, `DefCovered`), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). So does `ArgsInAt`: without `unread` a call in's arguments are `ArgsAt`'s, a stack slot lying wholly below `top`, and the readable/unreadable split arrives with `unread`. | yes | no |
 | C1 | **The C side.** `AbiVal.unread`, `C.Event.callInUncovered` and `C.Event.forbidden`; the shape rule (`AbiShape`, `AbiVal.shape`, `tyShape`, `CallInShape`, `RetShape`), under which a response of the wrong shape is impossible rather than the environment's violation; `DefCovered` as the call-in gate (`EnvViolation.callInUncovered`, and a premise of `Step.callIn`, `callInVol` and `callInUB`, which loses its aggregate and enum premises, now vacuous). `ArgsReadable` is gone: the shape rule takes the argument count and `OfAbiList` the values. `Proof/CStep/AbiEvents` proves that no C step produces `forbidden` or an `unread` value, and that a `callInUncovered` step goes to `envWrong`. Tests in `C/SemTestsAbiShape` and the slices' tests, with mutants. Done (this section's first PR). | yes | no |
 | C1′ | The inner chain's environment rules (Lc, Cfg, Mx) and their preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11). C1 alone breaks them; C1 and C1′ land together. | no | no |
+| C2b | **`%al` before calls out, done early** (coordinator's split (ii)): `alZero` (`xor eax, eax`) before every `call`, direct or indirect, ours or foreign (`Backend/X64/Frame.lean`), proved against the current semantics (`CallState.al` at the call instruction, with `Proof.Emit.al_zero_of_rax` for its low byte; `CallState.al_pushed` at the linked call target, which for an import can be a PLT entry), and the classifier's layout of the slice's INTEGER arguments (`Target/AbiClassify.lean`: `classify_ints`, `argsAt_of_regs`, `alOk_of_al_zero`, for `callOut`'s `ArgsAt` and `AlOk`) and result (`retAt_of_rax`, for `RetAt` at `extRet` and `retOut`). Done (PR #484). | no | no |
 | C2 | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, the canonical `callIn`, `SigCovered`'s direction, `top`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, `Lift`'s `Option` bytes (§2), the cuts of §3, the boundary, the `xchg` tag (§7), the `AbiMatch` cases for `callInUncovered`, `unread` (`ArgsInAt`) and `AccsMatch.forbidden`, Correctness via `RefinesBy`, the closed model, the compiler refusing calls out that are not `SigCovered .outbound`, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. It must compose with CHOICE-ORACLE.md §6, which threads the choice oracle through the same statements; whichever lands second rebases. | yes | **yes** |
-| C2′ | The emitter setting `%al` before every call (`AlOk` is checked on every call from C2 on; Codex's fifth review of PR #230) with its proof, the emission-proof migration and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230). | no | no |
+| C2a | How C2 and C2′ land (coordinator's ruling during their planning), part 1: `Access` with its width and `Option` bytes, `liftAccesses` and its lemma, the `xchg` tag on `X64Event.mem` and its matching rule `AccsMatch.xchg`, `ArgsInAt` with `unread`, `AbiMatch`'s `callInUncovered` case and `AccsMatch.forbidden`. Unused by the statements. Setting the tag on a decoded `xchg` with a memory operand is C2c's. | yes | no |
+| C2c | Part 3: the rest of C2 and C2′, `Open.lean` switched in place, removing `X64.Boundary.arity` and the legacy `extInj` from the open path's `LinkLoaded` (§4; the separate link-time arity gates are C3's), with the Correctness.lean diff (ledger 88, approved) as its last commit. | yes | **yes** |
+| C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
+| C2′ | The rest of the emitter's part: the emission-proof migration (`callOut`'s `ArgsAt` and `AlOk` from C2b's lemmas, with its address, alignment and `df` obligations as today's `extCall`'s; `AlOk` is checked on every call out from the switch on, Codex's fifth review of PR #230) and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230), as C2c in the coordinator's split. | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 
 A and B can be reviewed while C is in progress. D, E and F are independent
 of each other after C. Hello world with `printf` needs A, B, C and D. PR C is
-L, and lands as C1 and C1′ (the C side, with the inner chain), then C2 and
-C2′ (the switch, with the emission proofs); the others are S or M.
+L, and lands as C1 and C1′ (the C side, with the inner chain), C2b (`%al`
+before calls and the classifier lemmas, early), then C2 and C2′ (the
+switch, with the emission proofs); the others are S or M.
 
 ## 11. Proofs that break (PR C)
 
@@ -936,8 +1029,13 @@ These sizes are lines in the file, not lines to change.
 - **`Proof/Emit`, the boundary cases:**
   - `SimCall` (1158): the `extCall` step becomes `callOut`, with obligations
     `ArgsAt`, `AlOk`, alignment and `df`. It is restated through `argBytes`
-    and the classifier's layout of scalars, reusing `ClassifyAgree`'s lemmas,
-    which move here.
+    and the classifier's layout of scalars: for INTEGER arguments, C2b's
+    `Target/AbiClassify.lean` (`classify_ints`, `argsAt_of_regs`,
+    `alOk_of_al_zero`) with `CallState.al_pushed` for `%al` in the pushed
+    state; any of `ClassifyAgree`'s lemmas still needed move here. The
+    return cases take `RetAt` for a present INTEGER result from
+    `retAt_of_rax` (`RetAt none` is `True`, immediate): a foreign result at
+    `extRet` in `SimEnv` (`emitSim_extRet`), ours at `retOut` in `SimRet`.
   - `SimRet` (490), `SimCallIn` (541), `SimEnv` (235), `SimEntry` (866) and
     `SimTerm` (612): labels and `retState`/`argState`. The callIn rule no
     longer has `e ∈ entries`. The source side covers a call in at a non-entry
@@ -989,7 +1087,8 @@ counterparts; see the bullet above).
 
 - **stmt-links** (Theorem 1 link clause, `ForeignFor`). After C,
   `fitsRegs`/arity-≤-6 and `Iface.ext` are not boundary facts. The clause
-  should not mirror them. `envRet` stays a `Link.link` parameter. Ask them to
+  should not mirror them; its arity fields go in PR C3 (§10). `envRet`
+  stays a `Link.link` parameter. Ask them to
   state `ForeignFor` without `AbiSig`, or to land before C so that C rewrites
   it.
 - **M6 PIE (#169, #187).** `Ctx.addr` is the one place a symbol's call address

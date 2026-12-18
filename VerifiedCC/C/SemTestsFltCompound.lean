@@ -689,7 +689,7 @@ theorem fcompound_placement_ub :
       SemTestsR3.fragMem := by
   open SemTestsR3 in
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
-    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
+    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_placement, rfl⟩) .refl)
     ⟨by simp [RExpr.done], fcompound_inSlice.1⟩ ?_
   · by_cases h0 : b' = 0
     · subst h0; simp [SemTestsR3.fragMem] at hb; subst hb; simp [SemTestsR3.fragBlk, blk0] at *
