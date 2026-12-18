@@ -6055,7 +6055,7 @@ definitions: the intake refuses a variadic definition
 (`Slice.checkFunction`, `slice.function`, "has a variadic definition";
 `intake_refuses_variadic`), so the progress proofs dismiss `internalVa`
 (`Progress.def_noVariadic`). A call of a variadic function (`printf`,
-or a variadic function of another unit) is typed and lowered at its own
+or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is
 not variadic), with at most six integer or pointer arguments in all

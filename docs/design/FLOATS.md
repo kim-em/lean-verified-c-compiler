@@ -857,9 +857,15 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then a call of a variadic function passes integer and pointer
-  arguments only (`Slice.checkVaArgs`), and variadic definitions stay
-  rejected (`Slice.checkFunction`).
+  Until then the emitter sets `%al` to 0 before every call
+  (`Frame.alZero`), which is right for the shipped slice, whose calls of
+  variadic functions pass integer and pointer arguments only (floating
+  types are refused, `Slice.checkFunType`, and trailing floating
+  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
+  floats flag the intake admits a variadic call with a floating named
+  argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
+  calls needs `%al` to count the named SSE arguments (psABI 3.5.7).
+  Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
 

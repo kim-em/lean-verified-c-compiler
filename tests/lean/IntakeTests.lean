@@ -2175,6 +2175,13 @@ theorem variadic_call_checked :
     ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
   decide +kernel
 
+/-- Seven arguments with a trailing `double` (floats on) get both
+refusals, the count's first, so neither hides the other. -/
+theorem variadic_call_both_refusals :
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+      ["slice.call", "slice.type"] := by
+  decide +kernel
+
 /-- `callType` appends the trailing arguments' types and is not
 variadic; a non-variadic type is its own (`Typed.callArity`'s tests are
 `IR/Lc/LowerTests`' `typed_callArity`). -/

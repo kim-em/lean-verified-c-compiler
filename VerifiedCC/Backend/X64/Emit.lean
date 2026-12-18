@@ -513,10 +513,13 @@ define calls one it declares, with the declaration's widths: its
 arguments' widths are the declaration's parameters' (for a variadic
 declaration, they start with them: the trailing arguments follow), and
 its result's the declaration's result's (`IfaceMx.callDecl`). The
-lowering gives a direct call the signature of its function type
-(`Lower.sigOf?`), which `Typed.calleeCompat` makes compatible with the
-callee's declaration in the unit, and so of its lowered declaration's
-signature; that every direct call passes is owed by `Emit.total`. -/
+lowering gives a direct call the signature of its call type
+(`Lower.sigOf?` of `Slice.callType`: its function type's, extended by
+the trailing arguments' types for a variadic one); the function type is
+compatible with the callee's declaration in the unit
+(`Typed.calleeCompat`), so the call's signature is its lowered
+declaration's or, for a variadic one, extends its parameters with the
+same result; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
   | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
       u.decls.any fun d => d.name == f &&

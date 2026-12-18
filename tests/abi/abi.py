@@ -365,7 +365,11 @@ def cmd_narrow(a):
     argument are skipped (probe.c), so that a callee relying on extended
     arguments shows as a wrong value rather than a crash."""
     cc = harness.cut_argv(a.cc)
-    scratch = tempfile.mkdtemp(prefix="abi-narrow-", dir=os.environ.get("TMPDIR"))
+    try:
+        scratch = tempfile.mkdtemp(prefix="abi-narrow-", dir=os.environ.get("TMPDIR"))
+    except OSError as e:
+        print(f"abi: narrow: cannot create a scratch directory: {e}", file=sys.stderr)
+        return 2
     try:
         objs = []
         parts = [(["gcc", "-O2"], os.path.join(NARROW, "probe.c")), (["gcc"], ABI_ASM),
@@ -404,11 +408,15 @@ def cmd_varargs(a):
     variadic vmix reading the trailing arguments with va_arg) and al.S
     (-no-pie), and run. Exit 0 if every check passes; 1 if the program ran
     and reported a mismatch (the caller's status names the failing call: 1
-    to 7 a wrong value, 101 to 107 a %al above 8); 2 if a part does not
+    to 8 a wrong value, 101 to 108 a %al above 8); 2 if a part does not
     build or link, or the program did not run to completion (a crash, a
     timeout or another status), which is never taken for a mismatch."""
     cc = harness.cut_argv(a.cc)
-    scratch = tempfile.mkdtemp(prefix="abi-varargs-", dir=os.environ.get("TMPDIR"))
+    try:
+        scratch = tempfile.mkdtemp(prefix="abi-varargs-", dir=os.environ.get("TMPDIR"))
+    except OSError as e:
+        print(f"abi: varargs: cannot create a scratch directory: {e}", file=sys.stderr)
+        return 2
     try:
         objs = []
         for argv, src in [(["gcc", "-O0"], os.path.join(VARARGS, "callee.c")), (["gcc"], os.path.join(VARARGS, "al.S")),
@@ -429,10 +437,10 @@ def cmd_varargs(a):
         if st == 0:
             print("varargs abi ok")
             return 0
-        if isinstance(st, int) and 1 <= st <= 7:
+        if isinstance(st, int) and 1 <= st <= 8:
             print(f"FAIL varargs: call {st} of caller.c: vmix's value differs from its fold")
             return 1
-        if isinstance(st, int) and 101 <= st <= 107:
+        if isinstance(st, int) and 101 <= st <= 108:
             print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
             return 1
         print(f"abi: varargs: the test did not run to completion (status {st})", file=sys.stderr)

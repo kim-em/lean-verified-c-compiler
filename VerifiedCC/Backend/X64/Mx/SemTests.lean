@@ -538,6 +538,25 @@ theorem declFits_cases :
     declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
   decide
 
+/-- A unit declaring `int h(int, ...)` (issue #687). -/
+def UHV : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩, true⟩], funcs := [] }
+
+/-- Against a variadic declaration a call fits when its arguments start
+with the declared parameters' widths and its result has the result's
+width; a call missing the fixed argument, with a wrong fixed width or a
+wrong result width does not; and every unit's declaration is checked
+(`UH`, the non-variadic `int h(int)`, refuses the two-argument call). -/
+theorem declFits_variadic :
+    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV] "h" [] (some (.b32, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b64, r 1)) = false ∧
+    declFits [UHV, UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV, UH] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false := by
+  decide
+
 /-! ### `trap` (milestone 4, `__builtin_trap()`) -/
 
 /-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not

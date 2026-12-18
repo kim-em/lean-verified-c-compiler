@@ -2958,14 +2958,15 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # unit's types give (variadic-double.c's float parameter, the conversions
 # of its argument), and a definition's message is not a call's. From the
 # loop's run.
-for t in "variadic-double:7:a variadic argument of 'printf' has type 'double', outside the slice" \
-         "variadic-struct:8:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-seven:6:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers [slice.call]" \
-         "variadic:6:the function 'first' has a variadic definition; variadic definitions are a later slice [slice.function]"; do
-  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}
+for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
+         "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
+         "variadic-seven:6:slice.call:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers" \
+         "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
-  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | has -F -- "$msg"; then pass "intake: $n.c is refused by its variadic check, at line $ln"
-  else fail "intake: $n.c: expected at line $ln: $msg; got: $(head -3 "$e" 2>/dev/null)"; fi
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function

@@ -446,8 +446,10 @@ frontend applies as `defaultArgPromotion`), and not variadic; for any
 other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
 argument count bounded at it (`checkVaArgs`, `Typed.callArity`; `Bounds`
 bounds only the declared parameters), and lowered to its signature (`Lower.sigOf?`), each argument at its own
-type; the call's own type `fty` is what C checks against the callee
-(6.5.2.2p9, `Typed.calleeCompat`). -/
+type; the call's own type `fty` is what is checked for compatibility
+(6.5.2.2p9): against the callee's declaration in the unit
+(`Typed.calleeCompat`), and, by C, against the definition the call
+reaches (`C.ExtCallOK`, `C.ExtTypeOK`, for a foreign one). -/
 def callType (fty : FunType) (args : Array Expr) : FunType :=
   if fty.variadic then .mk fty.ret (fty.params ++ (args.toList.drop fty.params.length).map (·.ty)) false fty.prototyped
   else fty

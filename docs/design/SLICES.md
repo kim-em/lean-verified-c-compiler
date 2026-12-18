@@ -79,8 +79,9 @@ model*).
 * Integer-to-integer conversions (`intPromotion`, `usualArith`,
   `assign`, `cast`) between any two of these types whose target is not
   `_Bool` are in the intake; their meaning is the semantics' `convInt`
-  (C17 6.3.1.3). An argument of a prototyped call is converted as if by
-  assignment to its parameter's type (C17 6.5.2.2p7), and the frontend
+  (C17 6.3.1.3). A named argument of a prototyped call is converted as if
+  by assignment to its parameter's type (C17 6.5.2.2p7; a trailing one,
+  past the ellipsis, has the default argument promotions instead), and the frontend
   tags it `assign` (`convertAssign`). A conversion to `_Bool` (by
   assignment, cast, a prototyped call's argument or a return) is tagged
   `toBool` instead and means C17 6.3.1.2 (0 or 1), not `convInt`; an
@@ -1133,7 +1134,8 @@ block-scope `static` array (refused as every block-scope static is,
 ## Calls of variadic functions (decision 50 PR D, issue #687)
 
 The intake accepts calls of variadic functions (`printf`, `fprintf`,
-`snprintf`, and variadic functions of other units), not variadic
+`snprintf`, and variadic functions of separately compiled foreign
+units), not variadic
 definitions, `va_list` objects, definitions with a `va_list` parameter,
 or the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`). The design is ABI-MATCH.md 9: a
 variadic call is lowered as an ordinary call at its own signature,
@@ -1159,8 +1161,9 @@ psABI 3.5.7).
   definition"), a distinct message from the calls' refusals (issue
   #335).
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
-  a call whose parameters extend theirs (`Lc.DeclSigOK`, `Mx.declFits`,
-  `Emit.callDeclared`), and the linked-image check gives a variadic
+  a call whose parameters extend theirs and whose result is theirs
+  (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
+  widths), and the linked-image check gives a variadic
   prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
   `CUnit.foreignOf`).
 

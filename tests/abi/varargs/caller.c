@@ -7,23 +7,27 @@
    (through vmix_al, al.S) with none to five trailing arguments of the
    integer types and pointers (plain, signed and unsigned char, short and
    _Bool among them, which C17 6.5.2.2p7 promotes to int), each checked
-   against the value vmix's fold gives, so that a change to a value vmix
-   reads (an argument in another register, or wrong bits in the width
-   va_arg reads) fails it. That
+   against the value vmix's fold gives (a polynomial in unsigned
+   arithmetic, so that an argument in another register, or with wrong
+   bits in the width va_arg reads, almost surely changes it; a pointer is
+   observed by what it points to, or by whether it is null), and a call
+   of the void vput, whose fold the callee stores in vput_seen. That
    the frontend promotes a narrow argument is not observable here (the
    emitter extends narrow arguments to 32 bits whatever their type); it is
    the intake's (Slice.checkConv, defaultArgPromotion) and the frontend's.
    The %al of every call must be at most 8 (psABI 3.5.7: an upper bound on
    the vector registers used, which is 0 here); vmix_al_seen starts at
    0xff, so a call that does not reach vmix_al fails too. It exits 0 on
-   success, the failing call's number (1 to 7) for a wrong value, and 100
+   success, the failing call's number (1 to 8) for a wrong value, and 100
    plus it for a %al above 8. */
-long vmix_al(const char *kinds, ...);
+unsigned long vmix_al(const char *kinds, ...);
+void vput(const char *kinds, ...);
 extern unsigned char vmix_al_seen;
+extern unsigned long vput_seen;
 
-static long fold(long acc, long v) { return acc * 31 + v; }
+static unsigned long fold(unsigned long acc, unsigned long v) { return acc * 1000003UL + v; }
 
-static int check(long got, long want, int n) {
+static int check(unsigned long got, unsigned long want, int n) {
   if (got != want) return n;
   if (vmix_al_seen > 8) return 100 + n;
   return 0;
@@ -49,22 +53,28 @@ int main(void) {
   unsigned u = 4000000000u;
   long l = -5000000000L;
   unsigned long m = 18000000000000000000UL;
+  unsigned long ml = 0;
   int r;
+  ml = ml - 5000000000UL;
   vmix_al_seen = 0xff;
   if ((r = check(vmix_al(none), 17, 1))) return r;
   vmix_al_seen = 0xff;
-  if ((r = check(vmix_al(i1, -1), fold(17, -1), 2))) return r;
+  if ((r = check(vmix_al(i1, -1), fold(17, 0 - 1UL), 2))) return r;
   vmix_al_seen = 0xff;
-  if ((r = check(vmix_al(iu, sc, u), fold(fold(17, -7), 4000000000L), 3))) return r;
+  if ((r = check(vmix_al(iu, sc, u), fold(fold(17, 0 - 7UL), 4000000000UL), 3))) return r;
   vmix_al_seen = 0xff;
-  if ((r = check(vmix_al(ilm, uc, l, m), fold(fold(fold(17, 200), -5000000000L), (long)m), 4))) return r;
+  if ((r = check(vmix_al(ilm, uc, l, m), fold(fold(fold(17, 200), ml), m), 4))) return r;
   vmix_al_seen = 0xff;
-  if ((r = check(vmix_al(ipii, sh, &x, b, us), fold(fold(fold(fold(17, -30000), 123456), 1), 60000), 5)))
+  if ((r = check(vmix_al(ipii, sh, &x, b, us), fold(fold(fold(fold(17, 0 - 30000UL), 123456), 1), 60000), 5)))
+    return r;
+  vmix_al_seen = 0xff;
+  if ((r = check(vmix_al(five, 1, 2, 3, 4, l), fold(fold(fold(fold(fold(17, 1), 2), 3), 4), ml), 6)))
     return r;
   vmix_al_seen = 0xff;
   if ((r = check(vmix_al(ini, c, np, c2), fold(fold(fold(17, 65), 1), 90), 7))) return r;
-  vmix_al_seen = 0xff;
-  if ((r = check(vmix_al(five, 1, 2, 3, 4, l), fold(fold(fold(fold(fold(17, 1), 2), 3), 4), -5000000000L), 6)))
-    return r;
+  vput_seen = 0;
+  vput(iu, sc, u);
+  vmix_al_seen = 0;
+  if ((r = check(vput_seen, fold(fold(17, 0 - 7UL), 4000000000UL), 8))) return r;
   return 0;
 }

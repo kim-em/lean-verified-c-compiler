@@ -191,19 +191,22 @@ conversion: the lowering converts both by `convTo`. -/
 def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
-/-- A function type of the slice: not variadic and prototyped
-(`Slice.checkFunType`), its parameters and result slice types (or
-`void`). A call is typed at `Slice.callType` (for a variadic type, its
-parameters followed by the trailing arguments' types, not variadic), and
-its type is prototyped, so C's check of an external call against the
-environment's definition gives the call's signature to every declaration,
-as a prefix for a variadic one (`Proof.Common.extSigOK_of_extCallOK`).
-`Typed` does not check that a variadic call's trailing arguments are of
-the slice's types, nor refuse variadic definitions: `Slice` does
-(`Slice.checkVaArgs`, `Slice.checkFunction`), and `Typed` is derived
-under it (`InSlice`). Variadic definitions
-have a semantics (`CallStep.internalVa`) that the progress proofs do not
-cover yet; the compiler's slice refuses them too. -/
+/-- A function type of `Typed`: not variadic and prototyped, its
+parameters and result slice types (or `void`; floating ones too with
+`floats`). A call is typed at `Slice.callType` (for a variadic type, its
+parameters followed by the trailing arguments' types, not variadic), so
+this, with `argList`, checks a variadic call's trailing argument types
+at the flag (`node'`); and a definition is typed at its own type
+(`func`), so a variadic definition fails it. `Slice` checks more:
+`Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
+refuses floating trailing arguments whatever the flag and bounds the
+argument count (as `callArity` here), and `Slice.checkFunction` refuses
+variadic definitions with their own message. Since the call's type is
+prototyped, C's check of an external call against the environment's
+definition gives the call's signature to every declaration, as a prefix
+for a variadic one (`Proof.Common.extSigOK_of_extCallOK`). Variadic
+definitions have a semantics (`CallStep.internalVa`) that the progress
+proofs do not cover yet. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
   | false => !f.variadic && f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
     ((QualType.slice? f.ret).isSome || isVoidTy f.ret)

@@ -852,9 +852,11 @@ compiled by the compiler under test, calls `callee.c`'s variadic `vmix`
 first argument names and folds them into one value, with none to five
 trailing arguments of the integer types and pointers (`char`, `short`
 and `_Bool` among them, promoted to `int`, and a null pointer); each
-call goes through `al.S`'s `vmix_al`, which records `%al`. The caller
-checks each value (a change to a value the callee reads changes the
-fold) and that `%al` is at most 8 (psABI 3.5.7; `vmix_al_seen` starts
+call goes through `al.S`'s `vmix_al`, which records `%al`, and a last
+call of the `void` `vput` stores the same fold in a global. The caller
+checks each value (the fold is a polynomial in unsigned arithmetic, so a
+wrong register or wrong bits almost surely change it; a pointer is
+observed by its target, or by whether it is null) and that `%al` is at most 8 (psABI 3.5.7; `vmix_al_seen` starts
 at `0xff`, so a call that misses `vmix_al` fails), exiting with the
 failing call's number. That the frontend promotes a narrow argument is
 not observable there (the emitter extends narrow arguments anyway).

@@ -6,28 +6,42 @@
    arguments with va_arg at the types its kinds string names (i int, u
    unsigned, l long, m unsigned long, p pointer to int, read through, n
    pointer to int, 1 if null and 0 otherwise), and folds them into one
-   value, so that a change to a value it reads changes the result; vmix_al (al.S) records the %al vmix is entered with first. */
+   value (a polynomial in unsigned arithmetic); vput stores the same
+   fold of its arguments in vput_seen, for a call of a void function; vmix_al (al.S) records the %al vmix is entered with first. */
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;
+unsigned long vput_seen;
 
-long vmix(const char *kinds, ...) {
-  va_list ap;
-  long acc = 17;
-  va_start(ap, kinds);
+static unsigned long vfold(const char *kinds, va_list ap) {
+  unsigned long acc = 17;
   for (const char *k = kinds; *k; k++) {
-    long v = 0;
+    unsigned long v = 0;
     switch (*k) {
-    case 'i': v = va_arg(ap, int); break;
-    case 'u': v = (long)va_arg(ap, unsigned); break;
-    case 'l': v = va_arg(ap, long); break;
-    case 'm': v = (long)va_arg(ap, unsigned long); break;
-    case 'p': v = *va_arg(ap, int *); break;
+    case 'i': v = (unsigned long)va_arg(ap, int); break;
+    case 'u': v = va_arg(ap, unsigned); break;
+    case 'l': v = (unsigned long)va_arg(ap, long); break;
+    case 'm': v = va_arg(ap, unsigned long); break;
+    case 'p': v = (unsigned long)*va_arg(ap, int *); break;
     case 'n': v = va_arg(ap, int *) == 0; break;
-    default: v = -1000000; break;
+    default: v = 999999937UL; break;
     }
-    acc = acc * 31 + v;
+    acc = acc * 1000003UL + v;
   }
+  return acc;
+}
+
+unsigned long vmix(const char *kinds, ...) {
+  va_list ap;
+  va_start(ap, kinds);
+  unsigned long acc = vfold(kinds, ap);
   va_end(ap);
   return acc;
+}
+
+void vput(const char *kinds, ...) {
+  va_list ap;
+  va_start(ap, kinds);
+  vput_seen = vfold(kinds, ap);
+  va_end(ap);
 }
