@@ -343,14 +343,34 @@ theorem lc_ptrAdd_member_commits :
   · have h := InstrStep.ptrAdd (x := ⟨2⟩) (whole := none) hp hk (fun _ h => by cases h) hz
     simpa [ptrAddCommit, Mem.commitAdd] using h
 
-/-- Temporaries 1 and 2 holding two distinct ambiguities between the two
-blocks of `memAmb2`, identifiers 0 and 1 (two reconstructions of one
-boundary address, #440). -/
-abbrev ρAmbs : Cfg.Temps := ρAmb.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 1))
+/-- A live, revealed, exposed 16-byte object at `a`. -/
+def blkAt (a : Nat) : Block := { arr with addr := some a, exposed := true }
 
-theorem ρAmbs_eval :
-    (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρAmbs = some (.ptr (.amb 0 1 0)) ∧
-      (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρAmbs = some (.ptr (.amb 0 1 1)) := by decide
+/-- Three adjacent exposed objects, blocks 0, 1 and 2 at `0x100`, `0x110`
+and `0x120`, after four reconstructions (`ambNext = 4`, as
+`Mem.IntToPtr.two` issues them): identifiers 0 and 1 at the boundary of
+blocks 0 and 1, 2 and 3 at that of 1 and 2, with 3 linked to 2; `ch`
+gives the recorded choices. -/
+def irM (ch : Nat → Option Bool) : Mem :=
+  { blocks := fun b => if b = 0 then some (blkAt 0x100) else if b = 1 then some (blkAt 0x110)
+      else if b = 2 then some (blkAt 0x120) else none,
+    next := 3, clock := 3, ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    ambRep := fun k => if k = 3 then 2 else k, vaLive := fun _ _ => false }
+
+/-- Temporaries 1, 2, 4 and 5 holding `.amb 0 1 0`, `.amb 0 1 1`,
+`.amb 1 2 2` and `.amb 1 2 3`. -/
+abbrev ρI : Cfg.Temps :=
+  ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.amb 0 1 0))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.amb 0 1 1))
+    |>.set ⟨.ptr, ⟨4⟩⟩ (.ptr (.amb 1 2 2))).set ⟨.ptr, ⟨5⟩⟩ (.ptr (.amb 1 2 3))
+
+theorem ρI_eval :
+    (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 0)) ∧
+      (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρI = some (.ptr (.amb 0 1 1)) ∧
+      (Expr.temp (t := .ptr) ⟨4⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 2)) ∧
+      (Expr.temp (t := .ptr) ⟨5⟩).eval ctxArr ρI = some (.ptr (.amb 1 2 3)) := by decide
+
+theorem irM_live (ch : Nat → Option Bool) (b : BlockId) (hb : b = 0 ∨ b = 1 ∨ b = 2) : (irM ch).isLiveObject b := by
+  rcases hb with rfl | rfl | rfl <;> exact ⟨_, rfl, rfl, rfl⟩
 
 /-- **`ptrCmp` and `ptrDiff` on two distinct ambiguities with the same
 candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
@@ -358,21 +378,68 @@ candidates** (`Mem.SameObj.ambLink`, as `Red.ptrRel` and `Red.ptrDiff`):
 the two identifiers, so a later choice through either is read through the
 other. -/
 theorem lc_amb_link :
-    InstrStep ctxArr ρAmbs (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩)) memAmb2
-      (ρAmbs.set ⟨.cint, ⟨3⟩⟩ (.int 0)) (memAmb2.link 0 1) ∧
-    InstrStep ctxArr ρAmbs (.ptrCmp ⟨3⟩ .le (.temp ⟨1⟩) (.temp ⟨2⟩)) memAmb2
-      (ρAmbs.set ⟨.cint, ⟨3⟩⟩ (.int 1)) (memAmb2.link 0 1) ∧
-    InstrStep ctxArr ρAmbs (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) memAmb2
-      (ρAmbs.set ⟨.offset, ⟨3⟩⟩ (.int 0)) (memAmb2.link 0 1) ∧
-    ((memAmb2.link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true := by
-  have hs : memAmb2.SameObj (memAmb2.norm (.amb 0 1 0)) (memAmb2.norm (.amb 0 1 1)) (memAmb2.link 0 1) 1 0 0 := by
-    have h0 : memAmb2.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
-    have h1 : memAmb2.norm (.amb 0 1 1) = .amb 0 1 1 := by simp [Mem.norm, Mem.choiceOf, memAmb2, Mem.aliveB, arr]
-    rw [h0, h1]; exact .ambLink (by decide) rfl rfl ⟨arr, by simp [memAmb2], rfl, rfl⟩
-  refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρAmbs_eval.1 ρAmbs_eval.2 hs,
-    .ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρAmbs_eval.1 ρAmbs_eval.2 hs,
-    .ptrDiff (o₁ := 0) (o₂ := 0) ρAmbs_eval.1 ρAmbs_eval.2 hs (by decide) (by decide) (by decide),
-    by simp [Mem.link, Mem.commit, Mem.choiceOf, memAmb2]⟩
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨2⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .le (.temp ⟨1⟩) (.temp ⟨2⟩)) (irM fun _ => none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun _ => none).link 0 1) ∧
+    InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) 4) (irM fun _ => none)
+      (ρI.set ⟨.offset, ⟨3⟩⟩ (.int 0)) ((irM fun _ => none).link 0 1) ∧
+    (((irM fun _ => none).link 0 1).commit (.amb 0 1 1) true).choiceOf 0 = some true := by
+  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 0 1 1))
+      ((irM fun _ => none).link 0 1) 1 0 0 := by
+    have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+    have h1 : (irM fun _ => none).norm (.amb 0 1 1) = .amb 0 1 1 := by
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+    rw [h0, h1]; exact .ambLink (by decide) rfl rfl (irM_live _ 1 (by simp))
+  refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
+    .ptrRel (o₁ := 0) (o₂ := 0) (by decide) ρI_eval.1 ρI_eval.2.1 hs,
+    .ptrDiff (o₁ := 0) (o₂ := 0) ρI_eval.1 ρI_eval.2.1 hs (by decide) (by decide) (by decide),
+    by simp [Mem.link, Mem.commit, Mem.choiceOf, irM]⟩
+
+/-- **The crossed rule in IR**: the start of block 1 (`.amb 0 1 0`) minus
+one past it (`.amb 1 2 2`, linked to 3) is `-4` elements of 4 bytes, and
+the step commits both classes to block 1, the alias 3 included
+(`Mem.SameObj.ambUpLow`). -/
+theorem lc_amb_crossed :
+    InstrStep ctxArr ρI (.ptrDiff ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨4⟩) 4) (irM fun _ => none)
+      (ρI.set ⟨.offset, ⟨3⟩⟩ (.int (-4)))
+      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) ∧
+    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 0 = some true ∧
+    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 2 = some false ∧
+    (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false).choiceOf 3 = some false := by
+  have h0 : (irM fun _ => none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have h4 : (irM fun _ => none).norm (.amb 1 2 2) = .amb 1 2 2 := by
+    simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+  have hs : (irM fun _ => none).SameObj ((irM fun _ => none).norm (.amb 0 1 0)) ((irM fun _ => none).norm (.amb 1 2 2))
+      (((irM fun _ => none).commit (.amb 0 1 0) true).commit (.amb 1 2 2) false) 1 0 16 := by
+    rw [h0, h4]; exact .ambUpLow (by decide) rfl rfl (by decide) (irM_live _ 1 (by simp))
+  refine ⟨.ptrDiff (o₁ := 0) (o₂ := 16) ρI_eval.1 ρI_eval.2.2.1 hs (by decide) (by decide) (by decide), ?_, ?_, ?_⟩ <;>
+    simp [Mem.commit, Mem.choiceOf, irM]
+
+/-- **Aliases already committed, in IR**: with the class of 2 and 3
+committed to block 1 (one past it), `.amb 0 1 0 < .amb 1 2 3` is 1 and
+commits 0 to block 1; committed to block 2, the pair has no step. -/
+theorem lc_amb_alias :
+    InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨5⟩)) (irM fun k => if k = 2 then some false else none)
+      (ρI.set ⟨.cint, ⟨3⟩⟩ (.int 1)) ((irM fun k => if k = 2 then some false else none).commit (.amb 0 1 0) true) ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρI (.ptrCmp ⟨3⟩ .lt (.temp ⟨1⟩) (.temp ⟨5⟩))
+      (irM fun k => if k = 2 then some true else none) ρ' m' := by
+  constructor
+  · have h0 : (irM fun k => if k = 2 then some false else none).norm (.amb 0 1 0) = .amb 0 1 0 := by
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr]
+    have h5 : (irM fun k => if k = 2 then some false else none).norm (.amb 1 2 3) = .blk 1 16 := by
+      simp [Mem.norm, Mem.choiceOf, Mem.blockSize, irM, blkAt, arr]
+    exact .ptrRel (o₁ := 0) (o₂ := 16) (by decide) ρI_eval.1 ρI_eval.2.2.2
+      (by rw [h0, h5]; exact .ambSecond (irM_live _ 1 (by simp)))
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | ptrEq ho => simp at ho
+    | ptrRel _ hp hq hs =>
+      rw [ρI_eval.1] at hp; rw [ρI_eval.2.2.2] at hq; cases hp; cases hq
+      simp [Mem.norm, Mem.choiceOf, irM, Mem.aliveB, blkAt, arr] at hs
+      cases hs
 
 /-- A member `ptrAdd` with an offset beyond the structure has no step,
 although the block it is in is large enough: the member is in the

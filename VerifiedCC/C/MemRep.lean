@@ -9,13 +9,16 @@ import VerifiedCCSpec.C.Mem
 
 `Mem.link` makes two distinct ambiguities with the same candidates follow
 one recorded choice (`Mem.SameObj.ambLink`, issue #440). The choice an
-identifier follows is its representative's (`Mem.choiceOf`), which is well
-defined when every representative is its own (`RepIdem`): the initial
+identifier follows is its representative's (`Mem.choiceOf`); idempotence
+(`RepIdem`) makes every representative a fixed point of `ambRep`, so a
+class has one representative to record its choice under: the initial
 memory gives that (`InitMem.ambRepId`), `link` keeps it (`link_repIdem`),
 and nothing else changes `ambRep` (`commit_ambRep`). Linking two
 identifiers already linked changes nothing (`link_same`), and a link leaves
-an identifier in neither class as it was (`link_other`), a fresh one
-included.
+an identifier in neither class as it was (`link_other`), and a fresh one,
+under `link_fresh`'s premises (its own representative, in neither
+class), stays unlinked. Idempotence alone does not say an identifier is
+fresh: `ambRep 2 = 0` with `ambRep 0 = 0` is idempotent.
 -/
 
 namespace VerifiedCC.C.MemRep

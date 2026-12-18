@@ -854,6 +854,42 @@ theorem ptrInts_amb_fresh {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}
   | ptrIndet => cases hv
   | indet hc => exact absurd rfl hc
 
+/-- `RevealPtr` keeps every class and recorded choice. -/
+theorem revealPtr_choices {m m' : Mem} {q : Ptr} (h : Mem.RevealPtr m q m') :
+    m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  cases h with
+  | blk hv | amb hv => cases hv <;> exact ⟨rfl, rfl⟩
+  | addr => exact ⟨rfl, rfl⟩
+
+/-- `RevealFrags` keeps every class and recorded choice. -/
+theorem revealFrags_choices {m m' : Mem} {bs : List AByte} (h : Mem.RevealFrags m bs m') :
+    m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  induction h with
+  | nil => exact ⟨rfl, rfl⟩
+  | fragLive _ hr _ ih =>
+    obtain ⟨h₁, h₂⟩ := revealPtr_choices hr
+    exact ⟨ih.1.trans h₁, ih.2.trans h₂⟩
+  | fragDead _ _ ih => exact ih
+  | other _ _ ih => exact ih
+
+/-- **A reconstructing decode keeps earlier links and choices**: a decode
+by `Mem.Decode.ptrInts` that gives an ambiguity changes no class and no
+recorded choice (it only moves the counter, `ptrInts_amb_fresh`), so a
+reload after a link and a commit leaves both in place. -/
+theorem ptrInts_keeps_choices {m m' : Mem} {bs : List AByte} {b₁ b₂ i : Nat}
+    (h : Mem.Decode m .ptr bs m' (.ptr (.amb b₁ b₂ i))) (hw : Mem.wholePtr bs = none) :
+    m'.ambRep = m.ambRep ∧ m'.ambChoice = m.ambChoice := by
+  generalize hv : Val.ptr (.amb b₁ b₂ i) = v at h
+  cases h with
+  | ptrWhole hw' => rw [hw] at hw'; cases hw'
+  | ptrInts _ hr _ hi =>
+    cases hi with
+    | none => cases hv
+    | one => cases hv
+    | two => exact ⟨(revealFrags_choices hr).1, (revealFrags_choices hr).2⟩
+  | ptrIndet => cases hv
+  | indet hc => exact absurd rfl hc
+
 /-- A load of `p` whose bytes reconstruct the boundary address is the
 ambiguity between `y` (one past its end) and `x` (its start), with the
 next identifier. -/

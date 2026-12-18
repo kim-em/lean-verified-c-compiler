@@ -326,8 +326,9 @@ def link (m : Mem) (i j : Nat) : Mem :=
 
 /-- A pointer value as memory currently interprets it (the spike's
 `Spike.Mem.norm`): a resolved ambiguous pointer is the pointer it was
-resolved to; an unresolved one with a dead candidate is the pointer to
-the live one. -/
+resolved to; an unresolved one with exactly one live candidate is the
+pointer to that one; with both dead it is one past the lower, whose block
+is dead, so every use that asks a live block rejects it (6.2.4p2). -/
 def norm (m : Mem) : Ptr → Ptr
   | .amb b₁ b₂ i => match m.choiceOf i with
     | some false => .blk b₁ (m.blockSize b₁)
@@ -542,11 +543,14 @@ two that share exactly one candidate `b`, the upper of one and the lower
 of the other, are both in `b`, and both record it (`ambUpLow`,
 `ambLowUp`). `SameObj` is applied to normalised pointers (`Red.ptrRel`,
 `Red.ptrDiff`), so an ambiguity with a recorded choice is a block pointer
-there, and its identifiers are ones a decode or conversion issued
-(below `ambNext`). The premises that neither has a choice keep a link or
-a commit from contradicting a choice already made; they do not make an
-identifier not yet issued safe to link (a fixture could link `ambNext`,
-which the next decode would then inherit), which no step does. The
+there (as by `InstrStep`'s `ptrCmp` and `ptrDiff`). In an execution
+reached from the initial memory, the identifiers it meets are ones a
+decode or conversion issued (below `ambNext`). The premises that neither
+has a choice keep a link or a commit from contradicting a choice already
+made; they do not make an identifier not yet issued safe to link: the
+rules, `Red.ptrRel` and `InstrStep.ptrCmp` included, accept such inputs
+when a fixture supplies them, and the next decode would then inherit the
+link, but no reachable execution has them. The
 common block is at the model's block granularity, as for block
 pointers. Any other pair is undefined. -/
 inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat → Prop

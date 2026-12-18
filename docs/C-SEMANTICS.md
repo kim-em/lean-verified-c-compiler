@@ -571,7 +571,8 @@ modification (`const_local_init_ok`).
   two block pointers, they do not check C17's typed same-object or
   same-array condition (6.5.8p4–5, *Structures and unions*). For a
   difference, the byte delta must be a multiple of the element size and
-  the quotient representable in `ptrdiff_t` (6.5.6p9), else undefined.
+  the quotient representable in `ptrdiff_t`, the element size positive
+  (6.5.6p9), else undefined.
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
 
@@ -10493,7 +10494,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Kept in since #440 PR 2*, the former gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined; since #440 PR 2 the refusal is a retained intake restriction, which PR 3 lifts, not the prevention of a semantic gap |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2, 6.5.8p2, p4–5 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-memcpy-cast.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Kept in since #440 PR 2*, the former gap being a later relational comparison of distinct unresolved ambiguous pointers that share a candidate under which it is defined; since #440 PR 2 this row is a historical cross-reference outside the less-defined inventory: the refusal is a retained intake restriction, which PR 3 lifts, and keeps no less-defined case out |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
@@ -10544,7 +10545,7 @@ justified*):
    committed to it (`ambUpLow`, `ambLowUp`; VerifiedCC/C/SemTestsPtrBytes.lean,
    and the steps of `Red.ptrRel`, `Red.ptrDiff` and their IR forms in
    VerifiedCC/C/SemTestsPtrBytesRed.lean and VerifiedCC/IR/Lc/SemTests.lean
-   `lc_amb_link`).
+   `lc_amb_link`, `lc_amb_crossed`, `lc_amb_alias`).
    *Not less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6
    leaves the mapping implementation-defined)*; subtraction is refused
    anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
@@ -11013,11 +11014,15 @@ those refusals; the first, from the environment, has no such refusal.
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
   provenance, which can be ambiguous. So does a pointer an external call
   returns (`OfAbi.ptr` resolves it from its address, with a fresh
-  ambiguity each time: with adjacent exported arrays `a` and `b`, two
-  calls of a foreign `start()` returning `&b[0]` give pointers whose
-  `p < q` is false, as in C17, by `Mem.SameObj.ambLink`;
+  ambiguity each time: with exported arrays `a` and `b`, `a` ending where
+  `b` starts and both live and exposed at both returns, two calls of a
+  foreign `start()` returning `&b[0]` give pointers whose `p < q` is
+  false, as in C17, by `Mem.SameObj.ambLink`;
   VerifiedCC/C/SemTestsPtrBytesRed.lean `abi_returns`, and with the upper
-  object dead, `dead_upper`). And a
+  object freed by the environment, `free_upper`; with no live, exposed
+  object ending where `b` starts (`b` placed before `a`, say), both
+  returns are `&b[0]` itself and the comparison is the block rule's).
+  And a
   character pointer the environment hands over into a pointer object of the units (a
   foreign `view(&p)`) lets the units' own character stores replace a
   fragment of `p` by an integer byte, after which two loads of `p` can
@@ -12269,8 +12274,8 @@ checked for compatibility (*Type compatibility*).
   nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
   ambiguous pointer. Until #440 PR 2 it was also less defined: with
-  adjacent exported arrays `a` and `b` and a foreign `int
-  (*row(void))[2]` returning `&b`, `int *p = *row(); int *q = *row();
+  exported arrays `a` and `b`, `a` ending where `b` starts and both live
+  and exposed, and a foreign `int (*row(void))[2]` returning `&b`, `int *p = *row(); int *q = *row();
   return p < q;` keeps the two fresh ambiguities `OfAbi.ptr` gives (each
   decay resolves its array to `b` but commits neither), and the
   comparison was undefined; `Mem.SameObj.ambLink` now gives false, as C17
