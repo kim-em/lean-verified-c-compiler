@@ -72,6 +72,67 @@ succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
 COMPILER-ARCH.md (*Open points*).
 
+**Planned rejections and exclusions of the concurrency profile
+(milestone 10).** Each is a completeness gap. The static ones will be
+reasons of the source check (row 1), added with the profile's intake
+check (docs/design/CONCURRENCY.md), except the pre-lowering gates (CONCURRENCY.md 1.2.13): 1.4's refusals
+of GNU builtin forms and the lock-free-query refusal (1.2.15), checked
+on the builtin's name and typed operands before the frontend lowers or
+folds them, which a direct AST client must apply itself, and the link-time
+checks (`HelperRefsOK`, among them `call_once`'s definition check); the execution-level ones (marked
+below) are hypotheses of the C17 corollary, not source-check reasons:
+
+* the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
+  ruling), each a C17-defined use, a GNU extension or a runtime
+  precondition, left out because the first implementation PRs do not
+  need it: `volatile`-qualified atomic types
+  and atomic operations through pointers to `volatile`-qualified
+  objects or buffers (N1); union types
+  with an `_Atomic` member, and, in a unit with atomic operations,
+  union types with a `volatile` member (N2); the GNU `__atomic` and
+  `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
+  operations on objects that are not lock-free, and named `libatomic` calls
+  for objects whose type is not both naturally aligned and of 1, 2, 4
+  or 8 bytes, at the width the helper accesses (N5); an address found misaligned only at run time is not
+  a source rejection but the settled misalignment verdict at the access
+  (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4). N3 and N5 constrain object accesses: a lock-free query
+  accesses no object and is exempt. The type-based refusals apply to
+  the unit's objects, casts, accesses and defined functions, not to the
+  prototypes of `<stdatomic.h>`. The execution-level parts are not intake
+  checks but hypotheses of the C17 corollary, each as 1.4 states it: an
+  atomic operation whose operand or buffer (`*expected` among them) lies
+  in a union object with a `volatile` member defined in another unit
+  (N2); an atomic access to an `_Atomic` member of a union object
+  defined only in a foreign component (N2); an atomic access overlapping an atomic history of another span,
+  whatever the live threads (N3); a non-atomic access, a lifetime end
+  excepted, to a byte of a location with an atomic history while another
+  thread is live (N3); an in-place
+  `realloc` of a block with an atomic history, whatever the live threads
+  (N4); a compare-exchange, inline or helper, whose compared bytes
+  include a byte of a dead pointer's representation, a saved byte
+  included (N6); any step while an `asm` frame is pending (a frame suspended
+  below a callback included), or an `asm` entry, while another thread is
+  live, the step that makes a second thread live under such a frame
+  included, and with one thread live an `asm` write-only memory operand over
+  a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
+  `_Atomic` type, is an intake refusal;
+* for an initialised automatic aggregate whose address can escape or that has an `_Atomic` subobject at any depth, a `goto` after its declaration in its block, at any depth, to a label at or before it in that block, at any depth (N8(c)), which C17 defines and which intake refuses from PR C6 on, again after docs/design/C17-PROFILE.md's PR 3 lifts `slice.goto-reinit` and `slice.jump-init` (main refuses it today), and, for a direct AST client, a second or nested `.init` of it, or a naming of it before its `.init` other than in the run of hoisted single-store `__initv` address temporaries directly before it, named only by its `.init` (CONCURRENCY.md 1.4, N8's prefill invariant);
+* `__atomic_always_lock_free` whose pointer argument is not a null
+  pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
+  GNU `__atomic_test_and_set` (its result differs from GCC's for an old
+  byte above 1, 1.4), an `__atomic_is_lock_free` or
+  `atomic_is_lock_free` query whose pointer argument is not a null
+  pointer constant or `&` of an identifier naming a static or automatic
+  object (1.4, 1.2.15), an order, size, `weak` or null-pointer argument
+  whose constant fold overflows (1.4), the four GNU buffer node forms
+  (`buffer = true`, 1.4), and a compare-exchange node with its success
+  write-back flag set (`AtomicStep.casOkWB`, 1.4);
+* `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
+  object whose operation and computation type have no `AtomicRMWOpIn`
+  rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,
+  6.5.16.2p3), which the source has no step for
+  (CONCURRENCY.md 7.1).
+
 ## Failures at their own boundaries
 
 These are not branches of `compileUnit` (PLAN.md, *Totality*):
