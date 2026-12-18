@@ -6722,6 +6722,7 @@ on that path it is equivalent.
 | `vis-name-builtin` | ImageCheck | libraryName: a function the frontend lowers its builtin to (index) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-name-math` | ImageCheck | libraryName: a math function or its f or l variant (floorf, cerf) may be hidden | ImageTests `visibility_checked` | not measured |
 | `vis-img-local-any` | ImageCheck | visProblems: a hidden definition the image has as a local symbol only passes whether or not the reader kept it as a localised definition (#245) | ImageTests `visibility_checked` | not measured |
+| `vis-img-local-vis` | ImageCheck | visProblems: a localised definition standing for a hidden one of ours passes whatever its ELF visibility, protected or internal included (#245, round 3 of PR #677) | ImageTests `visibility_checked` | not measured |
 | `vis-img-local-shared` | ImageCheck | visProblems: a shared object's localised hidden definition passes (#245: refused for now) | ImageTests `visibility_checked` | not measured |
 | `vis-img-local-ref` | ImageCheck | visProblems: a localised definition of a name only another unit's reference makes hidden passes (#245) | ImageTests `visibility_checked` | not measured |
 | `vis-img-default-local` | ImageCheck | visProblems: in an executable, a default definition of ours the linker made local, kept as a localised definition, passes (#677 round 1) | ImageTests `visibility_checked` | not measured |

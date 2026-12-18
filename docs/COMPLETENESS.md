@@ -464,7 +464,10 @@ localised definition is no witness that the labels were not stripped
 `discardUnwitnessed` or `discardDefined` from the driver's link, and
 `anchorMissing` from `--c-unit` or `--unit` against a `-x` image;
 tests/visibility). Workaround:
-link without `-x`, or with `-X`, which keeps them.
+link without `-x`, or with `-X`, which keeps them. (Every C unit has
+local anchors; a registry unit given by `--unit` whose pieces are all
+anchored on global symbols, as `ImageUnits.dynMain`, has none to strip, and
+its link with `-x` is checked.)
 
 **Refused: a visibility attribute outside the admitted positions** (#245,
 `Driver.VisAttr`, settled ruling 10 of PR #469). The check is an

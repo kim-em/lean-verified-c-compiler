@@ -467,8 +467,10 @@ theorem discards_unwitnessed : True := by
     | ([false, false], [.discardUnwitnessed ["aux"]]) => true | _ => false) true
   -- `buxGlobal`'s anchor made local (a hidden definition the linker
   -- localised, which `-x` keeps while it strips the input objects'
-  -- locals): still no witness (#245).
-  run_tac expectEq (match discardsSay true [symLocal "bux" 0x401000] [ImageUnits.aux, buxGlobal] with
+  -- locals; here hidden, a function of its size): still no witness
+  -- (#245).
+  run_tac expectEq (match discardsSay true [{ symLocal "bux" 0x401000 with type := 2, size := 1, other := 2 }]
+      [ImageUnits.aux, { buxGlobal with hidden := ["bux"] }] with
     | ([false, false], [.discardUnwitnessed ["aux"]]) => true | _ => false) true
   trivial
 
@@ -696,11 +698,23 @@ theorem visibility_checked : True := by
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
       [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) true (Std.HashSet.ofList ["aux"]))
       [.hiddenLocalized "aux"])
+  -- A localised candidate standing for a hidden definition with another
+  -- ELF visibility, protected or internal (as lld gives one a foreign
+  -- protected declaration merged into, round 3 of PR #677): refused.
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 3 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"]))
+      [.visibility "aux" 2 3])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 1 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"]))
+      [.visibility "aux" 2 1])
   -- Made hidden only by another unit's reference, and local: refused as
   -- such, localised or not.
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
       [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
       (auxPlaced (auxVis 0)) false (Std.HashSet.ofList ["aux"])) [.hiddenByReference "aux"])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
+      (auxPlaced (auxVis 0)) false {}) [.hiddenByReference "aux"])
   -- In a shared object the local-only refusal comes first, whatever made
   -- the name hidden.
   run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)

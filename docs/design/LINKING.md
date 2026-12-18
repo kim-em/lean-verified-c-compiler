@@ -239,7 +239,9 @@ our internal symbols carry the unit tag; a foreign file-scope `static`
 of it makes two locals of the name, and the link is refused
 (`hiddenLocalUnwitnessed`), as is a localised definition in a static
 executable, whose locals the reader does not read. A localised
-definition stands only for one of our hidden definitions: in an
+definition stands only for one of our hidden definitions, with the
+visibility `STV_HIDDEN` (lld) or `STV_DEFAULT` (GNU ld; a protected or
+internal one is refused, `visibility`): in an
 executable, one standing for a name our units define with the default
 visibility is refused (`defaultLocalized`: the image binds the name
 locally, which the default visibility does not; the units checked may

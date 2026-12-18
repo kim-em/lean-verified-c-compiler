@@ -1029,7 +1029,9 @@ compares at the model's address with the model's size and type (GNU ld
 non-PIE executable, in a dynamically linked non-PIE one without
 `--export-dynamic` and without an export selection or localisation rule
 naming it, and in a PIE when besides no `R_X86_64_PLT32` relocation
-refers to it; otherwise it, and lld always, make it local). Any other
+refers to it; otherwise it, and lld always, make it local), with the
+visibility `STV_HIDDEN` (lld) or `STV_DEFAULT` (GNU ld): a protected or
+internal one is refused (`visibility`, round 3 of PR #677). Any other
 local-only hidden definition is refused (`hiddenLocalUnwitnessed`; in a
 shared object every one, `hiddenLocalized`, for now), and so, in an
 executable, is a default definition of ours the reader kept as a
@@ -1058,8 +1060,8 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
     (u.defs.filter fun d => !d.weak && uh.contains d.name).foldl (fun h d => h.insert d.name) h) {}
   let globalDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
     if s.isGlobal && s.defined && !m.contains s.name then m.insert s.name s else m) {}
-  let localDef : Std.HashSet String := syms.foldl (fun h s =>
-    if s.bind == Elf.STB_LOCAL && s.defined then h.insert s.name else h) {}
+  let localDef : Std.HashMap String Elf.Symbol := syms.foldl (fun m s =>
+    if s.bind == Elf.STB_LOCAL && s.defined && !m.contains s.name then m.insert s.name s else m) {}
   let all := ((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++
     units.flatMap (·.hidden)
   -- Each name once, in order of first occurrence.
@@ -1076,12 +1078,20 @@ def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List 
     | none =>
       if !hidden.contains l then
         if !shared && localised.contains l then some (.defaultLocalized l) else none
-      else if localDef.contains l then
+      else match localDef[l]? with
+      | some s =>
         if shared then some (.hiddenLocalized l)
         else if !hiddenDefs.contains l then some (.hiddenByReference l)
-        else if localised.contains l then none
+        -- A localised candidate is the only local of its name, so `s` is
+        -- it: the linker keeps a hidden definition hidden or, GNU ld,
+        -- default when it makes it local; a protected or internal one is
+        -- a visibility other than the one our units give it (round 3 of
+        -- PR #677).
+        else if localised.contains l then
+          if s.vis == Elf.STV_HIDDEN || s.vis == Elf.STV_DEFAULT then none
+          else some (.visibility l Elf.STV_HIDDEN s.vis)
         else some (.hiddenLocalUnwitnessed l dynamic)
-      else some (.hiddenUndefined l)
+      | none => some (.hiddenUndefined l)
 
 /-- Our units' pieces with the bases `place` gave them: each piece's
 alignment with its base (`LinkCheck.alignErrors` checks them; the
@@ -1142,8 +1152,10 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- a reference of ours must not bind to a foreign file-scope `static`
   -- that happens to have a unique name. A shared object's are kept as
   -- the reader gives them (PIC PR 4b).
-  let fsyms := R.symbols.filter fun s => !strongOurs.contains s.name && inForeign s.value &&
-    (f.isShared || !localised.contains s.name)
+  -- (The set test first: it is cheaper than the scans of `strongOurs` and
+  -- `inForeign`.)
+  let fsyms := R.symbols.filter fun s => (f.isShared || !localised.contains s.name) &&
+    !strongOurs.contains s.name && inForeign s.value
   -- A declared foreign function is a function with its contract's arity
   -- when the ELF type of the symbol the reader selected is a function's
   -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`

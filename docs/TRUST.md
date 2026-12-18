@@ -2241,7 +2241,9 @@ written, `Driver.VisAttr`, below). What is trusted:
   other local symbol, section and file symbols aside, no non-local symbol
   of `.symtab`, defined or not, and no entry of `.dynsym` has,
   `Elf.File.localCandidate`.) A localised definition must stand for a
-  hidden one: in an executable, one the reader keeps for a name our units
+  hidden one, and have the visibility `STV_HIDDEN` (lld) or
+  `STV_DEFAULT` (GNU ld): a protected or internal one is refused
+  (`visibility`). In an executable, one the reader keeps for a name our units
   define with the default visibility is refused (`defaultLocalized`: the
   image binds the name locally, which the default visibility does not;
   the units checked may not be the ones linked, as with `--c-unit`

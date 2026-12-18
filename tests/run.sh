@@ -4523,13 +4523,15 @@ EOF
         if [ "$scan" = 0 ] && grep -qx '_ZTVN4lean9exceptionE' "$lk/now.relobjs"; then nrel=$(sort -u "$lk/now.relobjs" | wc -l); else nrel=0; fi
       fi
     fi
-    local hl
+    local hl pie=no
     hl=$(awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/now.sym" 2>/dev/null | sort)
-    if [ "$chk" = 0 ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
+    # The link is a PIE (ET_DYN), as Lake links Lean executables.
+    LC_ALL=C readelf -hW "$exe" > "$lk/now.hdr" 2>&1 && grep -qE 'Type:[[:space:]]+DYN' "$lk/now.hdr" && pie=yes
+    if [ "$chk" = 0 ] && [ "$pie" = yes ] && [ ! -s "$lk/chk-now.log" ] && [ "$nrel" != none ] && [ "$nrel" -gt 0 ] \
        && [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got-now.txt" \
        && [ "$hl" = "$(printf 'vcc_lake_add LOCAL HIDDEN\nvcc_lake_dot LOCAL HIDDEN')" ]; then
-      pass "lake: Lake's link of the Lean executable with the exact set and -z now passes --check-image (our hidden definitions LOCAL HIDDEN, $nrel runtime objects in PT_GNU_RELRO) and runs"
-    else fail "lake: the eager Lake link: check exit $chk, objects in PT_GNU_RELRO $nrel, run exit $run_rc, hidden $(printf '%s' "$hl" | tr '\n' ' '): $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
+      pass "lake: Lake's link of the Lean executable with the exact set and -z now passes --check-image (a PIE, our hidden definitions LOCAL HIDDEN, $nrel runtime objects in PT_GNU_RELRO) and runs"
+    else fail "lake: the eager Lake link: check exit $chk, PIE $pie, objects in PT_GNU_RELRO $nrel, run exit $run_rc, hidden $(printf '%s' "$hl" | tr '\n' ' '): $(head -2 "$lk/chk-now.log" | tr '\n' ' ')"; fi
   fi
   lake_link=()
 }

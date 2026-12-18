@@ -574,7 +574,8 @@ else fail "refstatic: compile, link or readelf"; fi
 # -x strips the input objects' local symbols, our units' anchors among
 # them, but keeps the hidden definitions the linker made local: no
 # localised definition witnesses the anchors' absence (localWitness), and
-# the link is refused, as any link with -x.
+# the link is refused, as any link with -x of units with local anchors
+# (every C unit's).
 if "$cc" -fvisibility=hidden -c "$src/api.c" -o "$out/x-api.o" && "$cc" -fvisibility=hidden -c "$src/lib.c" -o "$out/x-lib.o" \
    && gcc -pie -Wl,-z,now -Wl,-x "$out/x-api.o" "$out/x-lib.o" "$out/foreign.o" -o "$out/exe-x" \
    && LC_ALL=C readelf -sW "$out/exe-x" > "$out/x.s"; then
@@ -616,9 +617,11 @@ else
   else fail "picinner.c, lld non-PIE: $(head -3 "$out/lnp.chk" 2>/dev/null) $(head -3 "$out/lnp.log" 2>/dev/null)"; fi
   if "$cc" -fPIC -fvisibility=hidden -c "$src/api.c" -o "$out/lapi.o" && "$cc" -fPIC -fvisibility=hidden -c "$src/lib.c" -o "$out/llib.o" \
      && lldlink "$out/lapi" "$out/lapi.o" "$out/llib.o" "$out/foreign.o" \
-     && "$cc" --check-image="$out/lapi" > "$out/lapi.chk" 2>&1 && [ "$(runrc "$out/lapi")" = 23 ]; then
-    pass "api.c and lib.c with the foreign caller, lld PIE: checked, runs (23)"
-  else fail "api.c and lib.c, lld PIE: $(head -3 "$out/lapi.chk" 2>/dev/null) $(head -3 "$out/lapi.log" 2>/dev/null)"; fi
+     && "$cc" --check-image="$out/lapi" > "$out/lapi.chk" 2>&1 && [ "$(runrc "$out/lapi")" = 23 ] \
+     && "$cc" --check-image="$out/lapi" --c-unit="$src/api.c" --c-unit="$src/lib.c" --foreign=foreign_call:0 \
+          -fPIC -fvisibility=hidden > "$out/lapi.chk2" 2>&1; then
+    pass "api.c and lib.c with the foreign caller, lld PIE: checked from the records and from both C units, runs (23)"
+  else fail "api.c and lib.c, lld PIE: $(head -3 "$out/lapi.chk" 2>/dev/null) $(head -3 "$out/lapi.chk2" 2>/dev/null) $(head -3 "$out/lapi.log" 2>/dev/null)"; fi
   if lldlink "$out/lx" -Wl,-x "$out/lapi.o" "$out/llib.o" "$out/foreign.o" && LC_ALL=C readelf -sW "$out/lx" > "$out/lx.s"; then
     if [ "$(awk '$8 == "helper" { print $5 }' "$out/lx.s")" != LOCAL ] || has -F '__vcc_text.' < "$out/lx.s"; then
       fail "lld -x: helper is not kept local, or a tagged anchor is left"
