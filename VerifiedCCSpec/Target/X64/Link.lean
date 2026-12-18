@@ -577,9 +577,11 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
   | .instr _ => none
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
-formed): the pieces are in address order and do not overlap, the output
-sections come in the order of `SecKind.rank` (`.text` and `.rodata`, of
-one rank, then `.data`, `.bss`), each
+formed): of each two consecutive pieces, the first ends at or before
+the second's base (address order, no overlap) and its kind's
+`SecKind.rank` is at most the second's (`.text` and `.rodata`, of one
+rank, then `.data`, `.bss`; the kinds of pieces, not ELF output
+sections: a foreign `.init` or `.plt` gives `.text` pieces), each
 piece ends in the canonical lower half (at most `2 ^ 47`), no label is defined
 twice, instructions are only in `.text`, `.bss` holds only labels and zero
 fill, every foreign piece is opaque (labels and `blank` only: no

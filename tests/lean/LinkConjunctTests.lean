@@ -88,8 +88,10 @@ def env : List Link.Component :=
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
 /-- The area of a section kind: one per kind, though `.text` and
-`.rodata` share a rank (`SecKind.rank`), so that no two pieces get one
-base. -/
+`.rodata` share a rank (`SecKind.rank`), so that no two pieces of this
+file's fixtures get one base (they have fewer objects than `basesFor`'s
+stride allows; with 17 or more, `.text` of the last and `.rodata` of the
+first could meet). -/
 def kindSlot : Link.SecKind → Nat
   | .text => 0 | .rodata => 1 | .data => 2 | .bss => 3
 

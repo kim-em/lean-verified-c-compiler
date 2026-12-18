@@ -373,8 +373,8 @@ exported, and every exported function's label is at a fetchable
 instruction); and the executable's end, its start address plus
 the sum of its directives' sizes, is at most `2 ^ 47`, so every byte it
 occupies has an address in the canonical lower half, no directive's
-address wraps, and only a zero-sized label at the end may be at `2 ^ 47`
-itself (`extent`; twenty-fourth review: an oversized directive
+address wraps, and only a zero-sized directive at the end (a label, say,
+or empty data) may be at `2 ^ 47` itself (`extent`; twenty-fourth review: an oversized directive
 could otherwise wrap a later instruction round onto an intercepted
 address, which Kraken's `directivesAtAddress` hides from `Boundary.stub`).
 The executable may extend past the code range on either side: a linked

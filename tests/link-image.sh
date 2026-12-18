@@ -1350,9 +1350,11 @@ else fail "the unchanged wrapper must pass: $(head -3 "$out/err")"; fi
 # RELRO region with `.relro_padding` (`Elf.File.relroPadding`), each
 # image checked from its records and run; skipped without lld. The host
 # links use the host clang and libraries with the ld.lld on PATH, or the
-# Lean toolchain's when there is none. The Lake profile links as Lake
-# does: the toolchain's clang with its sysroot and its own ld.lld, PIE
-# and --gc-sections, plus -z now (eager binding; docs/DRIVER.md).
+# Lean toolchain's when there is none. The Lake-profile cases are plain-C
+# links with Lake's layout flags (not its full link line): the
+# toolchain's clang with its sysroot and its own ld.lld and
+# --gc-sections, plus -z now (eager binding), a PIE and a -no-pie link
+# (docs/DRIVER.md).
 lp=$(cd "$root" && lean --print-prefix 2>/dev/null || true)
 lld=$(command -v ld.lld || true)
 [ -n "$lld" ] || { [ -n "$lp" ] && [ -x "$lp/bin/ld.lld" ] && lld="$lp/bin/ld.lld"; }
@@ -1360,15 +1362,16 @@ if [ -z "$lld" ]; then
   echo "SKIP link-image: lld: no ld.lld on PATH or in the Lean toolchain"
 else
   ld2="$out/lld"; mkdir -p "$ld2"
-  for u in lld-a lld-b; do
-    "$cc" -c -fno-pie "$src/$u.c" -o "$ld2/$u.np.o" && "$cc" -c -fPIE "$src/$u.c" -o "$ld2/$u.pie.o" \
-      || fail "lld: lean-cc -c $u.c"
-  done
   np=("$ld2/lld-a.np.o" "$ld2/lld-b.np.o"); pie=("$ld2/lld-a.pie.o" "$ld2/lld-b.pie.o")
-  # A foreign object with a function nothing calls in its own section:
-  # --gc-sections must collect it (the GC cases show GC ran).
-  gcc -c -O2 -fPIC -ffunction-sections "$src/lld-gc.c" -o "$ld2/lld-gc.o" || fail "lld: gcc -c lld-gc.c"
-  nm "$ld2/lld-gc.o" 2>/dev/null | has -E ' T lld_gc_unused$' || fail "lld: lld-gc.o does not define lld_gc_unused"
+  # The units' objects, built once, only when a group runs.
+  lldobjs_done=0
+  lldobjs() {
+    [ "$lldobjs_done" = 1 ] && return; lldobjs_done=1
+    for u in lld-a lld-b; do
+      "$cc" -c -fno-pie "$src/$u.c" -o "$ld2/$u.np.o" && "$cc" -c -fPIE "$src/$u.c" -o "$ld2/$u.pie.o" \
+        || fail "lld: lean-cc -c $u.c"
+    done
+  }
   # lldrun NAME TYPE GC ER LINK-COMMAND...: the link's layout is lld's
   # (a nonempty `.relro_padding`, `SHT_NOBITS`, ending where
   # `PT_GNU_RELRO` ends; `.rodata` below `.text`), its ELF type is TYPE
@@ -1420,14 +1423,34 @@ else
   elif ! clang -fuse-ld=lld --ld-path="$lld" "$ld2/probe.c" -o "$ld2/probe" > "$ld2/probe.log" 2>&1; then
     fail "lld: clang --ld-path=$lld cannot link a probe: $(head -3 "$ld2/probe.log")"
   else
+    lldobjs
     lldrun lld-np EXEC 0 0 clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now "${np[@]}"
     lldrun lld-pie DYN 0 0 clang -fuse-ld=lld --ld-path="$lld" -pie -Wl,-z,now "${pie[@]}"
     lldrun lld-np-er EXEC 0 1 clang -fuse-ld=lld --ld-path="$lld" -no-pie -Wl,-z,now -Wl,--emit-relocs "${np[@]}"
   fi
   if [ -n "$lp" ] && [ -x "$lp/bin/clang" ] && [ -x "$lp/bin/ld.lld" ]; then
+    lldobjs
     lk=("$lp/bin/clang" --sysroot="$lp" -fuse-ld=lld --ld-path="$lp/bin/ld.lld" -L"$lp/lib" -L"$lp/lib/glibc")
+    # A foreign object with a function nothing calls in its own section:
+    # --gc-sections must collect it. The control links it without
+    # --gc-sections and must keep it, so its absence below is collection,
+    # not a missing input.
+    gcc -c -O2 -fPIC -ffunction-sections "$src/lld-gc.c" -o "$ld2/lld-gc.o" || fail "lld: gcc -c lld-gc.c"
+    if "${lk[@]}" -no-pie -Wl,-z,now "${np[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared -o "$ld2/lake-nogc" > "$ld2/lake-nogc.log" 2>&1 \
+        && nm "$ld2/lake-nogc" 2>/dev/null | has -E ' T lld_gc_unused$'; then
+      pass "lld: lake-nogc: without --gc-sections the link keeps lld_gc_unused"
+    else fail "lld: lake-nogc: the control link does not keep lld_gc_unused: $(head -3 "$ld2/lake-nogc.log")"; fi
     lldrun lake-pie DYN 1 0 "${lk[@]}" -Wl,-z,now -Wl,--gc-sections "${pie[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared
     lldrun lake-np EXEC 1 0 "${lk[@]}" -no-pie -Wl,-z,now -Wl,--gc-sections "${np[@]}" "$ld2/lld-gc.o" -lc -lc_nonshared
+    # The second unit's record is replayed: the same image with that
+    # record's source path renamed (same length) is refused, naming it.
+    if [ -f "$ld2/lake-np" ]; then
+      perl -pe 's{/lld-b\.c\0}{/lld-q.c\0}g' "$ld2/lake-np" > "$ld2/lake-np-q" && chmod +x "$ld2/lake-np-q"
+      if "$cc" --check-image="$ld2/lake-np-q" > "$ld2/lake-np-q.chk" 2>&1; then
+        fail "lld: lake-np-q: an image whose second record names a missing source must be refused"
+      elif has 'lld-q\.c' < "$ld2/lake-np-q.chk"; then pass "lld: lake-np-q: the second unit's record is replayed (a renamed source is refused, by name)"
+      else fail "lld: lake-np-q: $(head -3 "$ld2/lake-np-q.chk")"; fi
+    fi
   else echo "SKIP link-image: lld: no Lean toolchain clang and ld.lld for the Lake profile"; fi
 fi
 

@@ -857,9 +857,11 @@ as the model's instruction (`Target/Disasm.lean`). A passing file gives
 the `wf` and `init` parts of `LinkLoaded`, and the boundary's address
 facts, for exactly the `model` of the units (`checkFile_nil`). The driver
 runs it after the links docs/TRUST.md, *Which links get the check*, lists
-(`Driver/CheckImage.lean`); its other final links of an executable,
-such as one with `-z lazy`, run with a note that the link was not
-checked, or are refused under `-fvcc-require-image-check`. A partial
+(`Driver/CheckImage.lean`); its other final links of an executable
+that are otherwise admissible, such as one with `-z lazy`, run with a
+note that the link was not checked, or are refused under
+`-fvcc-require-image-check` (a freestanding link, `-nostdlib`, without a
+checked `main` is refused whatever the flags). A partial
 link (`-r`) makes an object, checked when `lean-cc` links it into an
 executable that meets those rules; a link `lean-cc` does not run (Lake's
 own `clang`, say) gets neither, and can be given to the standalone

@@ -326,10 +326,12 @@ review).
   section check. Inside the model's code range (a gap between `.text`
   and `.init`, say) they are no data memory (`Loaded.code`), and no
   instruction there is fetched as ours. Outside it, where the model maps
-  them as data memory, they are environment data: the image's
-  permissions (`Image.perms`) and the open environment's reads and
-  writes (`Open.Ops.read`, `Open.Ops.write`) may reach them under their
-  rules;
+  them as data memory, they are environment data, under two separate
+  rules: our instructions reach them as `Image.perms` allows (a write
+  needs the span outside `Image.readOnly`, so not in a kept RELRO
+  range), and the environment's listed operations (`Open.Ops.read`,
+  `Open.Ops.write`) need only the byte mapped (its allocations,
+  `Open.Ops.alloc`, also no read-only byte);
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
   nonempty (empty sections are absent from the section view), is left
   out of the section view, only under the conditions of
@@ -560,7 +562,8 @@ checks its C units' images but not their C interface. With no unit with
 code or data from any of them (none at all, or only declarations, such
 as a `--c-unit` holding `extern int f(void);`; `hasCheckedBytes`) every
 byte would be foreign and the comparisons vacuous, so the check refuses
-to run unless `--loader-only` asks for the loader's view
+to run. `--loader-only` is a separate invocation, which takes neither
+`--unit` nor `--c-unit` and replays no record, and checks the loader's view
 alone (`ImageCheck.loaderProblems`: the
 reader's loader view, no writable and executable section, the
 startup symbol, and, for a dynamically loaded file, the RELRO checks
