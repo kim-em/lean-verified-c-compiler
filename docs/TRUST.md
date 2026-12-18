@@ -1313,8 +1313,8 @@ its boundary assumes of the other code in the process:
   volatile read returns the object's bytes in the modelled memory: the
   last value stored there by the units, or by the environment's
   modelled writes (`EnvOp.write` to a shared object, during an external
-  call, or in the operations of a top-level call in, `exit` or
-  `abort`). Changes outside the modelled steps (C17 6.7.3p7: a
+  call or an `asm` block, or in the operations of a top-level call in,
+  `exit` or `abort`). Changes outside the modelled steps (C17 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the

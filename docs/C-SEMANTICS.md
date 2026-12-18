@@ -5517,8 +5517,9 @@ which is also recorded in the history of the innermost pending frame
 (an external call or an `asm` block), past the frames of internal calls
 above it (an access in a
 callback, or in a function a callback calls, happens during the
-external call: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
-only the nearest pending call records it, `vol_step_event_nearest`).
+external call or block: `recordEv`, `vol_step_event`, `vol_step_event_internal`;
+only the nearest pending frame records it, `vol_step_event_nearest`;
+a block's frame records the events made during it, `asm_record`).
 `Red` has no rule for them (`Red.load` and `Red.assign` ask a
 non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 `vol_store_not_silent`).
@@ -5544,7 +5545,8 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   the unsequenced-access checks. A read sees the object's bytes in the
   modelled memory: the last value stored by the units or by the
   environment's modelled writes (`EnvOp.write` to a shared object, in
-  its responses during an external call or in the operations of the
+  its responses during an external call or an `asm` block, a block's
+  own `asmStep` and `asmRet` included, or in the operations of the
   event that ends its turn at the top level: a call in, `callIn fa args
   ops`, `exit` or `abort`). Changes outside the modelled steps (6.7.3p7: a
   device register updated asynchronously, another thread, a signal
@@ -5977,7 +5979,7 @@ has), and such a step is made in two parts:
   order C makes the accesses, are pending, before the state `s` the step
   reached. Its events are recorded in `s`'s frames at once, in the same
   order (`evs.foldl recordEv stk`, as `Step.vol` records one), for the
-  contract of a pending external call.
+  contract of the innermost pending external call or `asm` block.
 * **The drain.** `Step.emitCons` makes the next pending event, one per
   step, and `Step.emitNil` resumes `s` once none is left
   (`emit_drain`). These are the only steps of a state with pending
@@ -5994,12 +5996,12 @@ has them in the order the step lists them, which is the order of the
 accesses (the read, then the write). Their recording in the frames is
 made at the step, but no step looks at the frames of `s` before the
 drain ends (the drain's are the only steps of `.emit evs s`), and by
-then the trace has every event. The events are recorded in the
-innermost pending external call's frame (`recordEv`), the history its
-contract sees, in the same order as the trace has them
+then the trace has every event. The events are recorded in the frame
+of the innermost pending external call or `asm` block (`recordEv`), the
+history its contract sees, in the same order as the trace has them
 (`vol_add_step_trace`). That history is not the global trace: it has
-only the events made during that call, while the trace also has every
-earlier one, those of enclosing calls included.
+only the events recorded for that frame, while the trace also has every
+earlier one, those of enclosing calls and blocks included.
 
 **Undefined behaviour after some events.** A step that is undefined
 after some of its accesses reaches `.emit evs .wrong`, with the events
@@ -7159,7 +7161,9 @@ environment has control (`State.wait`), it may:
 * call any function shared with it (`callIn fa args ops`), by its
   address `fa`, as the ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
-  callback during an external call (`CallInTarget`: the shared live
+  callback during an external call or an `asm` block, from a block only
+  if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is
+  found by address (`CallInTarget`: the shared live
   function block revealed at `fa`; two units' `static` functions of one
   name are two addresses, `callIn_by_address`; for the memory it is
   judged in, see `EnvViolation`, `EnvRespOK` and `Step.callIn`, issue
@@ -7190,6 +7194,12 @@ environment has control (`State.wait`), it may:
   ever has the byte in its trace before it diverges
   (`output_then_diverge`; an `envStep` the contract forbids is a
   violation, `envStep_contract_checked`).
+
+While an `asm` block is the innermost pending frame, the block's own
+responses take the place of `extRet`, `envIdle` and `envStep`: it ends
+(`asmRet`), makes operations (`asmStep`), computes silently (`asmIdle`)
+or traps (`asmTrap`), and a callback, `exit` or `abort` is checked
+against the block's contract and permissions (*Inline assembly*).
 
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
@@ -7672,7 +7682,8 @@ divergence is allowed, `diverge`). A function with no specific contract
 has `Contract.any`, which allows any response and divergence.
 
 **The top-level caller's contract** (`EnvSpec.topLevel`, PR 21's third
-review). While no external call is pending, the environment's responses
+review). While nothing is pending (no external call and no `asm`
+block), the environment's responses
 (its calls into the units, `exit`, `abort`) are checked against
 `EnvSpec.topLevel log ev` (`ContractOK`'s case of the empty stack), as
 the responses during a call are against the call's `allowed`: a response
@@ -8074,7 +8085,8 @@ contract (`ContractOK`'s `asm` case, `asm_contract_exit`). It may:
   address). Volatile accesses and the units' returns
   from callbacks are recorded in the block's history, for its contract
   (`recordEv`, `asm_record`). A block that runs during an external call
-  (in a callback) is recorded in that call's history. Only the nearest
+  or another block (in a callback) is recorded in that call's or
+  block's history. Only the nearest
   pending frame records an event: if an external call's callback starts
   block A, and A's callback starts block B, then A's history gets B's
   start (`Event.asm`) and its end (`Event.asmRet`), with the callback's
@@ -10031,7 +10043,10 @@ rest of the process:
   (`exit_never_returns`);
 * the remaining external functions (the C library) behave as their
   contracts allow, and never violate them; nothing else calls into the
-  units, other than as callbacks during an external call.
+  units, other than as callbacks during an external call or during an
+  `asm` block for which `asmMemory` holds, as the call's or block's
+  contract allows (`CStep.step` refuses only a call in with nothing
+  pending).
 
 The start state of the closed program is the startup memory with the
 program's arguments (`CState.start m args`); `closedInit` allows every

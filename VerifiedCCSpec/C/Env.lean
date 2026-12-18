@@ -9,9 +9,9 @@ import VerifiedCCSpec.C.Profile
 # Events, the environment's operations, and external contracts
 
 The linked units interact with an environment (PLAN.md, *Open
-semantics*): it answers external calls, calls into the units (also as
-callbacks during an external call), and reads and writes the memory
-shared with it. This file defines
+semantics*): it answers external calls and runs the units' `asm`
+blocks, calls into the units (also as callbacks during an external call
+or an `asm` block), and reads and writes the memory shared with it. This file defines
 
 * the trace events (`Event`), with ABI-level values;
 * the environment's operations on memory (`EnvOp`), carried by its
@@ -463,8 +463,9 @@ structure EnvSpec where
   blocks are placed as before (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
   /-- **The top-level caller's contract** (PR 21's third review): which
-  responses the environment may make while no external call is pending
-  (`topLevel log ev`, after the trace `log`): its calls into the units
+  responses the environment may make while nothing is pending (no
+  external call and no `asm` block: `ContractOK`'s case of the empty
+  stack; `topLevel log ev`, after the trace `log`): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
   call, a response it forbids is a contract violation of the environment

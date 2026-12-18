@@ -28,11 +28,17 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
   a function of the environment is an `extCall` event, after which the
   environment has control (`State.wait`) until it returns (`extRet`),
   calls back (`callIn`), or terminates the process;
+* an `asm` statement is foreign code too: an `asm` event, after which the
+  environment has control during the block until it ends (`asmRet`),
+  calls back (`callIn`, from a block with `asmMemory`: `asmRespOK`),
+  terminates the process, or traps (docs/C-SEMANTICS.md, *Inline
+  assembly*);
 * while it has control, the environment may call any function shared
-  with it, and read, write, allocate and free memory as `EnvOps` allows;
+  with it, and read, write, allocate and free memory as `EnvOps` allows
+  (in a block's own responses, as its permissions allow, `Mem.AsmOps`);
   external contracts (`EnvSpec`) restrict its responses to each external
-  call. Breaking a contract leads to `envWrong` (`Sem.Beh.envBad`), not to
-  undefined behaviour.
+  call and each `asm` block. Breaking a contract leads to `envWrong`
+  (`Sem.Beh.envBad`), not to undefined behaviour.
 -/
 
 namespace VerifiedCC.C
@@ -364,7 +370,7 @@ inductive State where
 /-- Record an event in the history of the innermost pending external
 call or `asm` block, if any (for its contract), past the frames of
 internal calls above it: a volatile access in a helper that a callback
-calls happens during the external call. -/
+calls happens during the external call or block. -/
 def recordEv : List Frame → Event → List Frame
   | .pending f args hist rt e c k a :: stk, ev => .pending f args (hist ++ [ev]) rt e c k a :: stk
   | .internal e c k a :: stk, ev => .internal e c k a :: recordEv stk ev
@@ -1711,8 +1717,9 @@ inductive Step : State → Option Event → State → Prop
   | trap {e nm fe ty r' e' c k a stk m} : ¬ ExprConflict e → Plug e (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) r' e' →
       Step (.expr e c k a stk m) none .trapped
   /-- A volatile access (`VolStep`), at any evaluable position: its event,
-  recorded for the contract of a pending external call (the access is
-  made during it, in a callback). -/
+  recorded for the contract of the innermost pending external call or
+  `asm` block, if any (`recordEv`: the access is made during it, in a
+  callback). -/
   | vol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → Plug e r r' e' → VolStep L r m ev r' m' →
       Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (the cases of
@@ -1948,7 +1955,8 @@ inductive Step : State → Option Event → State → Prop
       OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
-  or as a callback during an external call. The definition is in the ABI
+  or as a callback during an external call or an `asm` block (one with
+  `asmMemory`, `asmRespOK`), as `ContractOK` allows. The definition is in the ABI
   relation's domain (`DefCovered`): a call in to one that is not is the
   environment's violation (`EnvViolation`, `Event.callInUncovered`). -/
   | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log stk (.callIn f args ops) →
@@ -1982,7 +1990,9 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
-  operations, as the contract of the pending call (if any) allows. -/
+  operations, as the contract of the innermost pending external call or
+  `asm` block (for a block, also its permissions, `asmRespOK`) or, with
+  nothing pending, the top-level caller's allows (`ContractOK`). -/
   | exit {stk m s ops m₁} : ContractOK L E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
   | abort {stk m ops m₁} : ContractOK L E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
@@ -2180,8 +2190,8 @@ inductive Step : State → Option Event → State → Prop
   permissions (`Mem.AsmOps`), as its contract allows, falling through:
   its register outputs' values are read with their types (`OfAbiList`)
   and stored (`AsmStores`, sequenced after the block), and the statement
-  after the `asm` runs. The event is recorded for a pending external
-  call below. -/
+  after the `asm` runs. The event is recorded for the innermost pending
+  external call or `asm` block below, if any (`recordEv`). -/
   | asmRet {info ins hist rs ds k a stk m outs ops m₁ m₂ vs m₃} :
       (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
       OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
@@ -2224,8 +2234,9 @@ inductive Step : State → Option Event → State → Prop
   -- Volatile read-modify-write (`VolRMW.lean`).
   /-- A volatile compound assignment or `++`/`--` (`VolRMW`), at any
   evaluable position: its read's and write's events, pending
-  (`State.emit`), recorded in that order for the contract of a pending
-  external call (`recordEv`, as `Step.vol`). Its read conflicts with no
+  (`State.emit`), recorded in that order for the contract of the
+  innermost pending external call or `asm` block (`recordEv`, as
+  `Step.vol`). Its read conflicts with no
   unsequenced access (`rmwAfterRead`: the expression after the read
   alone, at the same position, `Plug2`, has no conflict, nor with an
   `asm` operand evaluated before, `ExprCont.asmConflict`). -/
@@ -2351,8 +2362,8 @@ end Semantics
 by `E`. Its states are a `State` and the trace so far (the environment's
 state, which its contracts see: `Contract.allowed`), each step extending
 the trace with its event. The units are quiescent, and may stop, when the
-environment has control and no external call is pending; a terminated
-process is final too. -/
+environment has control and nothing is pending (`.wait []`: no external
+call and no `asm` block); a terminated process is final too. -/
 def openLTS (L : Linked) (E : EnvSpec) : LTS (State × List Event) Event where
   step := fun c l c' => Step L E c.2 c.1 l c'.1 ∧ c'.2 = c.2 ++ l.toList
   final := fun c => match c.1 with | .wait [] _ => True | .halted => True | _ => False
