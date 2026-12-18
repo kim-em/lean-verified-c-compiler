@@ -10,8 +10,10 @@ import X86Asm.Call.Classify
 
 The one trusted statement of how the C semantics' events appear on the
 machine (docs/design/ABI-MATCH.md, section 4). `Abi.EvMatch` relates a
-machine event (`X64Event`) to a block of C events, and the theorems
-compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
+machine event (`X64Event`) to a block of C events. From PR C2c on, the
+theorems compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`);
+until then they compare C events by equality (`Sem.Refines`), and this
+relation is used by no statement:
 
 * a call out of our code is the C event `extCall f vs` when it reaches
   the address the link gives `f`, the arguments `vs` are where the System
