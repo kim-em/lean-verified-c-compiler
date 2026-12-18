@@ -10,6 +10,7 @@ no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
+import ctypes
 import glob
 import io
 import json
@@ -534,86 +535,34 @@ try:
                     raise
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
 
-        def proc_stat_(path):
-            """(pid, state, pgrp) from the /proc stat record PATH, or None
-            if its task is gone. Read as bytes: comm is any bytes but NUL
-            and '/', and may hold ") "."""
-            try:
-                with open(path, "rb") as f:
-                    data = f.read()
-            except (FileNotFoundError, ProcessLookupError):
-                return None
-            fields = data[data.rindex(b")") + 2:].split()
-            return int(data.split(b" ", 1)[0]), fields[0], int(fields[2])
+        # The fixture's orphans are its own to reap. When the shell is
+        # killed, its sleeps are reparented to the nearest subreaper, else
+        # PID 1, and a PID 1 that never reaps (a container job's `tail -f
+        # /dev/null` on the hosted runner) keeps them as zombies for good,
+        # which killpg(PG, 0) still finds. As a child subreaper
+        # (prctl PR_SET_CHILD_SUBREAPER, Linux) this process adopts them on
+        # every host alike, and waitpid(-PG) reaps the dead ones, so
+        # killpg's ESRCH means none is left, dead or alive.
+        def subreaper_(on):
+            libc = ctypes.CDLL(None, use_errno=True)
+            if libc.prctl(36, 1 if on else 0, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+                e = ctypes.get_errno()
+                raise OSError(e, os.strerror(e))
 
-        def group_live_(pg, proc="/proc"):
-            """Whether process group PG has a task that is not a zombie.
-            A killed member whose parent dies is reparented to PID 1 (or a
-            subreaper), and a PID 1 that never reaps (a container job's
-            `tail -f /dev/null` on the hosted runner) leaves it a zombie
-            for good, which killpg(PG, 0) still finds. Every thread is
-            read, not only each process's leader. Fails closed (live)
-            whenever the scan cannot be trusted: no procfs at PROC, a
-            procfs of another PID namespace (its self is not our pid), or
-            a directory or record that cannot be read."""
+        def group_gone_(pg):
+            """Reap PG's dead members that are this process's children;
+            whether PG then has no member."""
+            while True:
+                try:
+                    if os.waitpid(-pg, os.WNOHANG)[0] == 0:
+                        break
+                except ChildProcessError:
+                    break
             try:
                 os.killpg(pg, 0)
             except ProcessLookupError:
-                return False
-            try:
-                me = proc_stat_(os.path.join(proc, "self", "stat"))
-                if me is None or me[0] != os.getpid():
-                    return True
-                pids = [d for d in os.listdir(proc) if d.isdigit()]
-                for pid in pids:
-                    try:
-                        tids = os.listdir(os.path.join(proc, pid, "task"))
-                    except (FileNotFoundError, ProcessLookupError):
-                        continue
-                    for tid in tids:
-                        st = proc_stat_(os.path.join(proc, pid, "task", tid, "stat"))
-                        if st is not None and st[2] == pg and st[1] not in (b"Z", b"X"):
-                            return True
-            except (OSError, ValueError, IndexError):
                 return True
             return False
-
-        # The classifier on groups made to order. A leader that has exited
-        # is kept unreaped (waitid WNOWAIT), so the group still exists for
-        # killpg(PG, 0): alone it is a zombie-only group, not live; with a
-        # sleep it left behind, live. Without procfs both are live; once
-        # reaped the group is gone (ESRCH), not live.
-        def made_group_(script):
-            pr = subprocess.Popen(["sh", "-c", script], start_new_session=True)
-            os.waitid(os.P_PID, pr.pid, os.WEXITED | os.WNOWAIT)
-            return pr
-
-        def group_exists_(pg):
-            try:
-                os.killpg(pg, 0)
-                return True
-            except ProcessLookupError:
-                return False
-
-        def classifier_cases_():
-            no_proc = os.path.join(work, "no-proc")
-            zo = made_group_("exit 0")
-            try:
-                cases = [group_exists_(zo.pid) and not group_live_(zo.pid),
-                         group_live_(zo.pid, no_proc)]
-            finally:
-                zo.wait()
-            cases.append(not group_exists_(zo.pid) and not group_live_(zo.pid))
-            lz = made_group_("sleep 77 & exit 0")
-            try:
-                cases += [group_live_(lz.pid), group_live_(lz.pid, no_proc)]
-            finally:
-                os.killpg(lz.pid, signal.SIGKILL)
-                lz.wait()
-            return cases
-        check("demos: the group check: a zombie-only group is gone, a live member beside a zombie leader "
-              "is not, an empty group is gone, and without procfs it fails closed",
-              classifier_cases_() == [True] * 5)
 
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
@@ -625,24 +574,33 @@ try:
 
             def interrupt(*_):
                 raise KeyboardInterrupt
-            old_h = signal.signal(signal.SIGALRM, interrupt)
+            subreaper_(True)
             try:
-                if how == "interrupt":
-                    signal.setitimer(signal.ITIMER_REAL, 0.5)
-                run_bounded(cmd, 1 if how == "timeout" else 30)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                pass
+                old_h = signal.signal(signal.SIGALRM, interrupt)
+                try:
+                    if how == "interrupt":
+                        signal.setitimer(signal.ITIMER_REAL, 0.5)
+                    run_bounded(cmd, 1 if how == "timeout" else 30)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    pass
+                finally:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                    signal.signal(signal.SIGALRM, old_h)
+                with open(pidf) as f:
+                    pg = int(f.read())
+                for _ in range(50):
+                    if group_gone_(pg):
+                        return False
+                    time.sleep(0.1)
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(pg, signal.SIGKILL)
+                for _ in range(50):
+                    if group_gone_(pg):
+                        break
+                    time.sleep(0.1)
+                return True
             finally:
-                signal.setitimer(signal.ITIMER_REAL, 0)
-                signal.signal(signal.SIGALRM, old_h)
-            with open(pidf) as f:
-                pg = int(f.read())
-            for _ in range(50):
-                if not group_live_(pg):
-                    return False
-                time.sleep(0.1)
-            os.killpg(pg, signal.SIGKILL)
-            return True
+                subreaper_(False)
         check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
               not group_left_("timeout") and not group_left_("interrupt"))
 
