@@ -35,7 +35,9 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
 
 `scripts/kernel-check.sh`:
 
-1. exports the declaration closure of the main theorems with the
+1. exports the declaration closure of the main theorems, and of the
+   driver's two equations of `scripts/main-compiler.txt`
+   (`compileProgram_eq`, `emitText_eq`; #110), with the
    toolchain's `leanexport` (`leanexport MODULES -- NAMES`, NDJSON format
    3.2.0). The closure is every declaration the theorems mention,
    transitively: definitions, inductive types with their constructors and
@@ -43,8 +45,16 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    themselves (about 43,400 declarations, 816 MB, 26 s);
 2. reads the export itself (a Python scan of its NDJSON records): every
    axiom declared in it must be `propext`, `Classical.choice` or
-   `Quot.sound`, and each main theorem must be a theorem of it, so the
-   statements the kernels check are the ones listed (about 20 s);
+   `Quot.sound`, and each main theorem and the two equations must be, by
+   name, a theorem of it, so the theorems the kernels check are the ones
+   listed (about 20 s). Their types are not compared here:
+   `check-axioms.sh` checks each proved milestone-3 theorem's type to be
+   its statement constant of `main-proved.txt` applied to the compiler,
+   and each equation's type to be its committed text of
+   `main-compiler.txt`, elaborated, and `statement-deps.sh` fingerprints the
+   spike theorems' types and the milestone-3 statement definitions of
+   `main-statements.txt`, with their dependencies (the two equations are
+   no fingerprint root);
 3. checks the export with
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,
      independent of the C++ kernel, with a proof of consistency), in its
