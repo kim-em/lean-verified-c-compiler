@@ -100,10 +100,10 @@ theorem fits_of {f : Elf.File} {L : Linked} {β : Nat} (h : beyondLoadsProblems 
   simp only [decide_eq_true_eq] at hle
   omega
 
-/-- Rule 3, for our units' pieces: each alignment divides `loadAlign`. -/
+/-- Rule 3, for our units' pieces: each alignment divides `biasAlign`. -/
 theorem biasAlign_units {f : Elf.File} {units : List CompiledUnit} {iface : Option Open.Iface}
     (h : biasAlignProblems f units iface = []) :
-    ∀ u ∈ units, ∀ p ∈ u.pieces, p.align ∣ f.loadAlign := by
+    ∀ u ∈ units, ∀ p ∈ u.pieces, p.align ∣ f.biasAlign := by
   simp only [biasAlignProblems, List.append_eq_nil_iff] at h
   intro u hu p hp
   have h1 := List.flatMap_eq_nil_iff.mp h.1 u hu
@@ -114,11 +114,11 @@ theorem biasAlign_units {f : Elf.File} {units : List CompiledUnit} {iface : Opti
 /-- Rule 3, for the foreign objects the interface declares. -/
 theorem biasAlign_iface {f : Elf.File} {units : List CompiledUnit} {F : Open.Iface}
     (h : biasAlignProblems f units (some F) = []) :
-    (∀ x ∈ F.objs, x.2.2 ∣ f.loadAlign) ∧ ∀ x ∈ F.objAligns, x.2.1 ∣ f.loadAlign := by
+    (∀ x ∈ F.objs, x.2.2 ∣ f.biasAlign) ∧ ∀ x ∈ F.objAligns, x.2.1 ∣ f.biasAlign := by
   simp only [biasAlignProblems, List.append_eq_nil_iff] at h
   have h2 := h.2
   have key : ∀ x ∈ F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++
-      F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1)), x.2 ∣ f.loadAlign := by
+      F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1)), x.2 ∣ f.biasAlign := by
     intro x hx
     have := filterMap_nil h2 x hx
     simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at this
@@ -126,9 +126,13 @@ theorem biasAlign_iface {f : Elf.File} {units : List CompiledUnit} {F : Open.Ifa
   exact ⟨fun x hx => key (x.1, x.2.2) (List.mem_append_left _ (List.mem_map.mpr ⟨x, hx, rfl⟩)),
     fun x hx => key (x.1, x.2.1) (List.mem_append_right _ (List.mem_map.mpr ⟨x, hx, rfl⟩))⟩
 
-/-- The bias is a multiple of `loadAlign`, so of every alignment rule 3 admits. -/
-theorem dvd_bias {f : Elf.File} {β al : Nat} (hβ : β % f.loadAlign = 0) (h : al ∣ f.loadAlign) : al ∣ β :=
+/-- The bias is a multiple of `biasAlign`, so of every alignment rule 3 admits. -/
+theorem dvd_bias {f : Elf.File} {β al : Nat} (hβ : β % f.biasAlign = 0) (h : al ∣ f.biasAlign) : al ∣ β :=
   Nat.dvd_trans h (Nat.dvd_of_mod_eq_zero hβ)
+
+/-- A PIE's `biasAlign` is its `loadAlign`. -/
+theorem biasAlign_pie {f : Elf.File} (h : f.isShared = false) : f.biasAlign = f.loadAlign := by
+  simp [Elf.File.biasAlign, h]
 
 /-! ## The alignment of our pieces at link time -/
 
@@ -168,12 +172,16 @@ theorem checkFile_nil_at {b : ByteArray} {listing : String} {units : List Compil
     ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
       link (ours ++ [fc]) envRet = .ok L ∧
-      (f.isPie = true → ∀ β, f.BiasOk β → AtBias f R L units ours fc envRet start iface β) := by
+      (f.isPie = true → f.isShared = false → ∀ β, f.BiasOk β → AtBias f R L units ours fc envRet start iface β) := by
   obtain ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, -, -, -, hpie, hwf, hinit, hcu, hseg, hro, hb, hx,
-    he1, he2, he3, hz, hif⟩ := checkFile_nil h
-  refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hf, hl, fun hpi β hβ => ?_⟩
+    he1, he2, he3, hz, hif, -⟩ := checkFile_nil h
+  refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hf, hl, fun hpi hsf β hβ => ?_⟩
+  replace he1 := he1 hsf
+  replace he2 := he2 hsf
+  replace he3 := he3 hsf
   simp only [Elf.File.BiasOk, hpi, ite_true] at hβ
   obtain ⟨hβa, hβl⟩ := hβ
+  rw [← biasAlign_pie hsf] at hβa
   obtain ⟨habs, hrel, hal, hbl⟩ := pieProblems_nil hpi hpie
   have hfits := fits_of hbl hβl
   have hcode := check_code L R hc

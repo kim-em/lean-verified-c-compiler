@@ -27,8 +27,10 @@ relates them:
   in both, and C's result type lowers to `Lc`'s (`RetTyRAt fl`), with the
   ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
 
-The stack relation `StkR` is pointwise. Related stacks have the same
-contracts' verdicts (`StkRAt.contractOK`), record events alike
+The stack relation `StkR` is pointwise. On related stacks a response C's
+contracts allow `Lc`'s allow too (`StkRAt.contractOK`; `Lc` checks only
+the top-level caller's contract, where no call is pending). Related
+stacks record events alike
 (`StkRAt.recordEv`), and have a pending call, or an internal caller, on
 top together (`StkRAt.pending`, `StkRAt.notPending`, `StkRAt.notInternal`).
 
@@ -378,7 +380,7 @@ theorem lc_toAbiRet_missing {m : C.Mem} {t : Sty} {N : Nat} (ht : t.isFlt = fals
     (hN : N = Cfg.abiBits t) : Cfg.ToAbiRet m (some t) .void m (some (.mk N a)) := by
   subst hN; exact .missing ht
 
-theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+theorem toAbiRet_lc {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : Cfg.ToAbiRet m rt' v m' r) : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -391,7 +393,7 @@ theorem toAbiRet_lc {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.
         cases t₀ <;> first | rfl | (simp [AbiTyRAt, styOf?, QualType.ty] at ht)
       exact c_toAbiRet_missing a hv (abiWidth_of ht) rfl
 
-theorem toAbiRet_c {ps} {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
+theorem toAbiRet_c {ps} [Profiles ps] {rt : QualType} {rt' : Option Sty} (ht : RetTyR Target.x86_64_linux rt rt') {m m' : C.Mem}
     {v r} (h : C.ToAbiRet (srcL ps) tb te m rt.ty v m' r) : Cfg.ToAbiRet m rt' v m' r := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -484,7 +486,7 @@ theorem DstChain.recordEv {rt : Option Sty} {stk : List Lc.Frame} (h : DstChain 
   | .pending .. :: _, h => exact h
 
 section
-variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
+variable (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit)
 
 /-- A suspended caller, in C and in `Lc`: related activations; the `Lc`
 continuation runs the code still to run for the suspended expression,
@@ -516,17 +518,18 @@ abbrev StkR := StkRAt EM ps us false
 
 end
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {fl : Bool}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
 
 theorem StkRAt.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
-    Lc.ContractOK E log stk' ev ↔ C.ContractOK E log stk ev := by
+    C.ContractOK (srcL ps) E log stk ev → Lc.ContractOK E log stk' ev := by
   cases h with
-  | nil => exact Iff.rfl
+  | nil => exact id
   | cons hf _ =>
     cases hf with
-    | internal => exact Iff.rfl
-    | pending => exact Iff.rfl
+    | internal => exact fun _ => trivial
+    | pending => exact fun _ => trivial
 
+omit [Profiles ps] in
 theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
     StkRAt EM ps us fl (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
   induction h with
@@ -536,6 +539,7 @@ theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Eve
     | internal hs' => exact .cons (.internal hs') ih
     | pending hs' hr => exact .cons (.pending hs' hr) hs
 
+omit [Profiles ps] in
 /-- A pending call on top of the `Lc` stack is one on top of the C
 stack. -/
 theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
@@ -547,6 +551,7 @@ theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
     cases hf with
     | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, h2, hs⟩
 
+omit [Profiles ps] in
 theorem StkRAt.pending_c {stk' f args hist rt e c k a stk}
     (h : StkRAt EM ps us fl (.pending f args hist rt e c k a :: stk) stk') :
     ∃ rt' dst K a' stk₀, stk' = .pending f args hist rt' dst K a' :: stk₀ := by
@@ -555,6 +560,7 @@ theorem StkRAt.pending_c {stk' f args hist rt e c k a stk}
     cases hf with
     | pending => exact ⟨_, _, _, _, _, rfl⟩
 
+omit [Profiles ps] in
 /-- No pending call on top of the `Lc` stack: none on top of the C one. -/
 theorem StkRAt.notPending {stk stk'} (h : StkRAt EM ps us fl stk stk')
     (hn : ∀ f args hist rt dst k a stk₀, stk' ≠ .pending f args hist rt dst k a :: stk₀) :
@@ -563,6 +569,7 @@ theorem StkRAt.notPending {stk stk'} (h : StkRAt EM ps us fl stk stk')
   obtain ⟨_, _, _, _, _, rfl⟩ := h.pending_c
   exact hn _ _ _ _ _ _ _ _ rfl
 
+omit [Profiles ps] in
 /-- No internal caller on top of the `Lc` stack: none on top of the C
 one. -/
 theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
@@ -574,6 +581,7 @@ theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
     cases hf with
     | internal => exact hn _ _ _ _ rfl
 
+omit [Profiles ps] in
 /-- An internal caller on top of the `Lc` stack is one on top of the C
 stack. -/
 theorem StkRAt.internal {stk dst K a' stk'} (h : StkRAt EM ps us fl stk (.internal dst K a' :: stk')) :

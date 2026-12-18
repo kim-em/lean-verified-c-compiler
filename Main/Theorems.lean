@@ -29,7 +29,7 @@ def chain : Chain := Chain.ofPieces StartBuild.startMemPiece startBlocksPiece da
 
 /-- Lane A's source progress, as the composition states it. -/
 theorem progressUnits : ProgressUnits := fun E units m₀ ht hs h₀ tr =>
-  C.progress_units E units m₀ ht hs h₀ tr
+  C.progress_units E units _ m₀ ht hs h₀ tr
 
 /-- **Theorem 2**: compiled units refine their source. -/
 theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines
