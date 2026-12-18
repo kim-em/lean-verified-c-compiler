@@ -123,13 +123,14 @@ choice, which is part of the store, so the store is made at once.
 Deferring it would leave the choice made with the old bytes in place, so
 an access in between (a callee's, in `(*p = 1) + f()`) would see the old
 value of the object chosen. -/
-theorem defer_amb_refused (m : Mem) (b₁ b₂ : BlockId) (i : Nat) (h0 : m.ambChoice i = none) (st : PendStore)
+theorem defer_amb_refused (m : Mem) (b₁ b₂ : BlockId) (i : Nat) (h0 : m.choiceOf i = none) (st : PendStore)
     (r' : RExpr) (m' : Mem) : ¬ Red X (.op incNode intTy [.loc (.amb b₁ b₂ i) []]) m (.pend st r') m' := by
   intro h
   cases h with
   | defer _ _ _ _ _ _ _ hc =>
-    have := congrArg (fun m : Mem => m.ambChoice i) hc
-    simp [Mem.commit, h0] at this
+    have := congrArg (fun m : Mem => m.choiceOf i) hc
+    simp [Mem.commit, Mem.choiceOf] at this h0
+    simp [h0] at this
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- `g.b[0]` reads `k` where block 0's first byte is `k`. -/
@@ -772,7 +773,7 @@ def xB (v : BitVec 8) : Block :=
   { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 def mXA (xb : Block) : Mem :=
   { blocks := fun b => if b = 0 then some xb else if b = 2 then some addFn else none, next := 5, clock := 1,
-    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mXA_small {xb : Block} (h : xb.size ≤ 16 ∧ xb.align ∣ 16 ∧ xb.addr = none) : Small (mXA xb) := by
   refine ⟨fun b blk hb => ?_, rfl⟩
