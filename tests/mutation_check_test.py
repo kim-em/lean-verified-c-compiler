@@ -550,11 +550,12 @@ try:
         # Only the order of the constant lists differs (r21's P1: the
         #     .olean's constant table is a hash map's order, which an
         #     unrelated declaration can change): no difference.
-        two = rec(["M"], {"Mid.a": ["Mid"], "Mid.b": ["Mid"]}, consts=["Mid.a", "Mid.b"])
-        owt = dict(two, syntax_constants=["Mid.b", "Mid.a"], roots=["Mid.b", "Mid.a"])
+        two = rec(["M"], {"Mid.a": ["Mid"], "Mid.b": ["Mid"]}, consts=["Mid.a", "Mid.b"], parsers=["Mid.a", "Mid.b"])
+        owt = dict(two, syntax_constants=["Mid.b", "Mid.a"], roots=["Mid.b", "Mid.a"], parsers=["Mid.b", "Mid.a"])
         base_o = dict(base_rep, Mid=two)
         mc.env_report = lambda base, mods, mode="test": dict(base_o, Mid=owt)
-        check("env_recheck: syntax constants and roots in another order are the same record (r21's P1)",
+        check("env_recheck: syntax constants, parsers and roots in another order are the same record (r21's P1, "
+              "r25's P3)",
               mc.env_recheck(envt, em, {"Tst": base_o}) is None)
         mc.env_report = lambda base, mods, mode="test": dict(base_o, Mid=dict(owt, entries=["token b", "token a"]))
         base_o["Mid"] = dict(two, entries=["token a", "token b"])
@@ -606,6 +607,10 @@ try:
                 ("a repeated syntax constant (r23's P3)",
                  (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
                                                     syntax_constants=["X.p", "X.p"])}}),
+                  "repeats a name")),
+                ("a repeated parser (r25's P3)",
+                 (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
+                                                    parsers=["X.p", "X.p"])}}),
                   "repeats a name")),
                 ("a reach hash that is no number (r16's P3)",
                  (json.dumps({"modules": {"X": dict(rec([], {"X.p": ["X"]}, consts=["X.p"]),
@@ -740,6 +745,18 @@ try:
               and "EVAL_EXEMPT lists E.lean:9" in e[2])
     finally:
         mc.EVAL_EXEMPT = saved_ex
+    # Each word on its own, unlisted (r25's P2-4), and an unlisted `#eval`
+    #     beside a listed one.
+    with open(os.path.join(evt, "W.lean"), "w", encoding="utf-8") as fh:
+        fh.write("def a := 1\nrun_cmd pure ()\nrun_elab pure ()\nrun_meta pure ()\n#eval a\n#eval a\n")
+    mc.EVAL_EXEMPT = {("W.lean", 5, "#eval a"): "prints"}
+    try:
+        e = mc.eval_errors(evt, ["W.lean"])
+    finally:
+        mc.EVAL_EXEMPT = saved_ex
+    check("eval_errors: each of run_cmd, run_elab, run_meta and an unlisted #eval is refused on its own line, the "
+          "listed #eval is not (r25's P2-4)",
+          [x.split(" ")[0] for x in e] == ["W.lean:2", "W.lean:3", "W.lean:4", "W.lean:6"])
     with open(os.path.join(evt, "Bad.lean"), "wb") as fh:
         fh.write(b"def x := 1 -- \xff\n")
     mc.EVAL_EXEMPT = {}
@@ -764,11 +781,27 @@ try:
                 ("ELSEWHERE, not rechecked", "error: T/G.lean:1:5: x\n", ("ENVCHANGED", "T.F"), "ELSEWHERE")]:
             rechecked = []
             mc.run = lambda cmd, cwd, tmpdir=None, out=out: (1, out)
-            mc.env_recheck = lambda scratch, m, mods, r=recheck: rechecked.append(mods) or r
+            seen_ck = []
+
+            def fake_recheck(scratch, m, mods, r=recheck):
+                # the mutant's own copy, with its hunk applied (r25's P2-1)
+                try:
+                    with open(os.path.join(scratch, "T", "F.lean"), encoding="utf-8") as fh:
+                        text = fh.read()
+                except OSError:
+                    text = None
+                seen_ck.append((os.path.realpath(scratch) != os.path.realpath(os.path.join(ckw, "base")),
+                                text, m["id"]))
+                rechecked.append(mods)
+                return r
+            mc.env_recheck = fake_recheck
             r = mc.check(os.path.join(ckw, "base"), ckw, dict(id="c", file="T/F.lean", hunks=[("f := 1", "f := 2")],
                                                               test=("T/H.lean", "t")), False, False,
                          ((1, 0), (2, 0)), {"rep": 1})
             check(f"check: {label}: {want}", r[1] == want and rechecked == ([{"rep": 1}] if want != "ELSEWHERE" else []))
+            if want != "ELSEWHERE":
+                check(f"check: {label}: the recheck reads the mutant's copy, not the baseline (r25's P2-1)",
+                      seen_ck == [(True, "def f := 2\n", "c")])
     finally:
         mc.run, mc.env_recheck = saved_ck
 
@@ -1073,6 +1106,7 @@ try:
              ("H6c", "import Lean\nmacro_rules | `(#check $e) => `(#check ($e))\n"),
              ("H6f", "import Lean\nopen Lean Elab Command\nelab_rules : command | `(#check $_e) => pure ()\n"),
              ("H6g", "import Lean\nopen Lean Parser\ndef leadP : Parser := ident\n"),
+             ("H6h", "import Lean\nsyntax (name := probeCommand) \"#probe_command\" : command\n"),
              ("H6e", "import Lean\nmacro_rules | `(424242) => `(0)\nmacro_rules | `(b\"x\") => `(ByteArray.empty)\n"
                      "local syntax (name := fixtureZeroTerm) \"fixtureZero\" : term\n"
                      "macro_rules | `(fixtureZero) => `(0)\ndef helperZero : Nat := fixtureZero\n"),
@@ -1084,7 +1118,8 @@ try:
              ("T6d", "import H6d\nimport M6\ntheorem named : True := trivial\n"),
              ("T6e", "import H6e\nimport M6\ntheorem named : okFlag = true := rfl\n"),
              ("T6f", "import H6f\nimport M6\ntheorem named : True := trivial\n"),
-             ("T6g", "import H6g\nimport M6\ntheorem named : True := trivial\n")]
+             ("T6g", "import H6g\nimport M6\ntheorem named : True := trivial\n"),
+             ("T6h", "import H6h\nimport M6\ntheorem named : True := trivial\n")]
 
     def build6(srcs):
         for n, text in srcs:
@@ -1108,9 +1143,9 @@ try:
         saved_run6 = mc.run
         mc.run = lean_env6
         try:
-            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g"])
+            reps6 = mc.env_reports(env6, ["T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g", "T6h"])
             errs6 = {t: mc.env_errors(env6, reps6, [dict(id="m6", file="M6.lean", hunks=[], test=(t + ".lean", "named"))])
-                     for t in ("T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g")}
+                     for t in ("T6", "T6b", "T6c", "T6d", "T6e", "T6f", "T6g", "T6h")}
         except mc.EnvError as e:
             errs6 = str(e)
         finally:
@@ -1126,7 +1161,9 @@ try:
                           ("T6f", "H6f, only a command elaborator, for the built-in `#check` (r23's P2)",
                            "adds or expands a command (command_elab Lean.Parser.Command.check"),
                           ("T6g", "H6g, a compiled leading `Parser` only (r23's P3)",
-                           "leadP, compiled parser code of H6g")]:
+                           "leadP, compiled parser code of H6g"),
+                          ("T6h", "H6h, a `command` parser only, no macro or elaborator (r25's P2-3)",
+                           "adds or expands a command (parser command probeCommand")]:
         e = errs6.get(t) if isinstance(errs6, dict) else None
         check(f"env_errors: a test whose closure holds {what} is {'refused' if want else 'not refused'}",
               e is not None and ((len(e) == 1 and want in e[0]) if want else e == []))
@@ -1673,6 +1710,29 @@ try:
           == ["subprocess.run", "run", "subprocess.run", "subprocess.run", "subprocess.run"])
     check("run: the check sees mutation_check.py's four lake calls, the concatenated ones included (r19's P2-5)",
           len(calls_src) == 4)
+
+    def subprocess_sites(src):
+        """Each direct `subprocess.*` call in SRC: the function holding it,
+        and the first element of its command if that is a string literal."""
+        out = []
+        for f in ast.walk(ast.parse(src)):
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for n in ast.walk(f):
+                    if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                            and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"):
+                        a = lead(n.args[0]) if n.args else None
+                        first = (a.elts[0].value if isinstance(a, ast.List) and a.elts
+                                 and isinstance(a.elts[0], ast.Constant) else None)
+                        out.append((f.name, first))
+        return out
+    sites = subprocess_sites(msrc)
+    check("run: every direct subprocess call of mutation_check.py is `run`'s own or a literal `git` command, so "
+          "no other one can run lake, however its command is built (r25's P2-5)",
+          sites and all(fn == "run" or first == "git" for fn, first in sites))
+    check("run: the subprocess boundary check sees a lake command built from a constant or an annotated name",
+          not all(fn == "run" or first == "git" for fn, first in subprocess_sites(
+              'LAKE = "lake"\ndef f():\n    subprocess.run([LAKE, "build"])\n'
+              'def g():\n    cmd: list[str] = ["lake", "build"]\n    subprocess.run(cmd)\n')))
 
     # --- hunk_errors: every hunk applies, in turn, exactly once.
     hdir = os.path.join(work, "hunks")
@@ -2347,7 +2407,15 @@ try:
         calls.clear()
         builds.clear()
         seen = []
-        mc.check = lambda *a: seen.append((a[2]["id"], a[5])) or (a[2], "KILLED", "", 0)
+        seen_reps = []
+
+        def fake_check(*a):
+            seen.append((a[2]["id"], a[5]))
+            t = mc.module_of(a[2]["test"][0])
+            # the baseline's reports reach the worker, its test's among them (r25's P2-2)
+            seen_reps.append(isinstance(a[6], dict) and t in a[6] and t in a[6][t])
+            return a[2], "KILLED", "", 0
+        mc.check = fake_check
         mc.MUTATIONS = [dict(id="k1", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "t"), what=""),
                         dict(id="k2", file="T/F.lean", hunks=[("def f", "def f")], test=("T/H.lean", "u"), what=""),
                         dict(id="k3", file="T/F.lean", hunks=[("def f", "def f")], test=("T/G.lean", "t"), what="")]
@@ -2356,6 +2424,8 @@ try:
               "removed first, and each mutant gets its own test's range (by file and name: two files' `t`)",
               rc == 0 and builds == [(["lake", "build", "T.G", "T.H"], [])]
               and sorted(seen) == [("k1", ((1, 0), (1, 27))), ("k2", ((2, 0), (2, 27))), ("k3", ((2, 0), (2, 27)))])
+        check("main: each worker gets the baseline's reports, with its own test's (r25's P2-2)",
+              len(seen_reps) == 3 and all(seen_reps))
         mc.check = lambda *a: calls.append(["mutant"]) or (a[2], "KILLED", "", 0)
         for hunk, want in [("def pinned := 1", 0), ("def before := 1", 2)]:
             calls.clear()

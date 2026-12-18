@@ -228,7 +228,10 @@ a removal or a changed flag alike, but the order of the constant lists
 (syntax constants, parsers, roots), which is the `.olean` constant
 table's hash order and which an unrelated declaration can change.
 The hashes catch a root whose value changes with no reference to M (a
-parser chosen by a tactic reading M's definition). Otherwise the mutant
+parser chosen by a tactic reading M's definition). They detect changes,
+with a hash's collision limit: Lean's `Expr` hashes are mixed, so
+two values with equal hashes (the repository's statement-deps collision
+fixture, 116525 and 190205, is one pair) are not told apart. Otherwise the mutant
 is `ENVCHANGED`, or `ENVFAIL` if the report cannot be made.
 
 On the merge path, `tests/mutation_check_test.py` asserts that every
@@ -378,8 +381,11 @@ before the baseline build and again after it, when a package built
 by it could have gained one; only the named test's own module is
 checked: another module of its closure whose first component a
 package's output also has can make the report miss its `.olean`, which
-fails the report, a setup error or `ENVFAIL`, not a wrong verdict, and
-no registered test's closure has one), a mutated file whose module's
+fails the report, a setup error or `ENVFAIL`, not a wrong verdict; or,
+when the package's output already holds a module of that name and the
+root package also has its source, the report can read the package's
+`.olean` while the build uses the root's, an unsupported layout; no
+registered test's closure has either), a mutated file whose module's
 components are not all plain identifiers (`Pointer-Rules.lean`, or a
 dotted basename: Lean escapes such a name, `«Pointer-Rules»`, which the
 environment check would not match to the file), a mutation of
@@ -1118,7 +1124,7 @@ loaded).
 ### PR 10, first review: linking
 
 The fixes of PR 10's first review to the linking model have their own
-block at the end of the list (`# --- PR 10 review 1, linking ---`). Two
+block at the end of the list as it then was (`# --- PR 10 review 1, linking ---`). Two
 existing mutations follow the new text: `tgt-loaded-extent` now weakens
 the bound `2 ^ 47` of `Loaded.extent` (it was `codeHi`) to the start
 address alone, and `tgt-ro-onstack` keeps the new bound `2 ^ 47` of
@@ -1142,7 +1148,7 @@ directives run past `.text`), so the fixture is not loaded; the two
 ### Milestone 3, C semantics
 
 The first-slice C source semantics (`VerifiedCC/C/`, docs/C-SEMANTICS.md)
-has its own block at the end of the list. Each mutation breaks one rule
+has its own block at the end of the list as it then was. Each mutation breaks one rule
 the document states, with the clause it follows, and is killed by a
 definitions-only test in `VerifiedCC/C/SemTests.lean`; no proof uses the
 C semantics yet, so nothing else rejects them. In the `--keep` logs each
@@ -1320,7 +1326,7 @@ parameter test `const_param_readonly` guards the same definition as
 
 The open target semantics with the C events (`VerifiedCCSpec/Target/X64/Open.lean`,
 docs/TARGET-SEMANTICS.md, *The open semantics with the C events*) has the
-last block of the list. Each mutation breaks one rule of the boundary and
+last block of the list as it then was. Each mutation breaks one rule of the boundary and
 is killed by a definitions-only test in `VerifiedCC/Target/OpenTests.lean`
 (on meaning: an equation evaluating to `false`, a case analysis left
 open, or a step whose premise no longer holds). The run `-j 4` of the
@@ -1365,7 +1371,7 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 The fixes of the fourth review (PR 10, round 4), and the requests of the
 bridge lanes (forbidden silent divergence, call-ins by address,
 environment allocations over the units' objects), have their own block at
-the very end of the list, each killed by a definitions-only test in
+the end of the list as it then was, each killed by a definitions-only test in
 `VerifiedCC/C/SemTestsR4.lean` (or, for linking, `Target/LinkTests.lean`).
 Four earlier hunks follow the new text: `c-callin-shared` (`CallInTarget`
 identifies the callee by its address), `c-r1-ext-type` (the declarations
@@ -1406,7 +1412,7 @@ the new mutants are rejected by their own test, not before it.
 The open target semantics after PR 10's fourth review (call-ins by
 address) and lane E's findings (the environment's return addresses, the
 guard size, the fit of foreign objects, old-style declarations) has the
-last block of the list, each killed by a definitions-only test in
+last block of the list as it then was, each killed by a definitions-only test in
 `VerifiedCC/Target/OpenTests.lean`. The hunk of `open-boot-name` follows
 the new boot event (the address of `main`).
 
