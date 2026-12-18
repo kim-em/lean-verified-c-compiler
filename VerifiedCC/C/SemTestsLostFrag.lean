@@ -33,7 +33,9 @@ times are not those of an execution).
   gives `0x34`, the low byte of `local`'s address, exposes `local`, and
   nothing else;
 * `lost_frag_copy`: the copy has a step, and every step puts `p`'s
-  fragment 0 in `saved`;
+  fragment 0 in `saved` (a test of `Red.memcpy` on evaluated operands:
+  the builtin node is `SemTestsMemcpy.mcR`'s default, not the
+  elaborated `&saved`, `q`, `1`);
 * `lost_frag_live`: while `local` lives, the lvalue conversion of
   `saved` gives `0x34`, and nothing else;
 * `lost_frag_scope_exit`: the block's exit (`Step.nullEnd`) is its only
@@ -42,8 +44,8 @@ times are not those of an execution).
 * `lost_frag_dead`: there the lvalue conversion of `saved` gives
   `undef`, and nothing else;
 * `lost_frag_use_no_step`: whatever that conversion gives, the redex of
-  its promotion to `int` has no step, and neither has a comparison redex
-  with an `undef` operand; the promotion redex is in the slice
+  its promotion to `int` has no step, and neither has an `==` redex
+  with an `undef` left operand; the promotion redex is in the slice
   (`RedInSlice`), so `Step.exprUB` makes the expression undefined (the
   state-level step itself is not built here);
 * `bnd_read_any`, `bnd_read_wrong`: with `saved` shared after the scope
@@ -51,7 +53,9 @@ times are not those of an execution).
   one other than the copied `0x34`;
 * `own_bytes_dead` (`c17-144`, the sibling case): a character read of
   `p`'s own byte once `local` is dead gives `undef`, and nothing else,
-  and its promotion has no step;
+  and its promotion has no step; `own_copy_dead`: a copy of that byte
+  into `saved` made then keeps the dead fragment, and the read of `saved`
+  gives `undef`, and nothing else;
 * `lost_frag_use_control`: on the value and footprint C17's run gives
   `saved` (`0x34`, the read of block 1), the promotion gives `0x34`, and
   the comparison with `before`'s `0x34` gives 1, so the refusals above
@@ -61,10 +65,11 @@ These pin today's behaviour. The fix is C2 of #267's indeterminate-read
 fix (docs/design/CHOICE-ORACLE.md, section 9: a character read of a
 pointer-fragment byte, live or dead, yields that byte of the pointer's
 address under the run's placement). When C2 lands, `own_bytes_dead`,
-`bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
+`own_copy_dead`, `bnd_read_any`, `bnd_read_wrong`, `lost_frag_dead` and
 the first part of `lost_frag_use_no_step` (which consumes the conversion's
 actual result) fail, and are replaced by tests of the defined
-comparison.
+comparison and of the boundary's agreement (a foreign read of `saved`
+accepts `0x34` and rejects `0x35`).
 -/
 
 namespace VerifiedCC.C.SemTestsLostFrag
@@ -220,7 +225,9 @@ theorem lost_frag_before :
 
 /-- **The copy**: `__builtin_memcpy(&saved, q, 1)` has a step, and every
 step puts `p`'s fragment 0 in `saved` (an abstract byte, not an
-integer). -/
+integer). This tests `Red.memcpy` on the evaluated operands: the node is
+`mcR`'s default, whose syntactic children are not the elaborated
+`&saved`, `q` and `1`, which `Red.memcpy` does not consult. -/
 theorem lost_frag_copy :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) lfMem (.val (.ptr (.blk 1 0)) []) lfCopied ∧
       ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) lfMem r m' →
@@ -335,8 +342,8 @@ theorem promote_undef_no_step (fe : Bool) (fp : Footprint) (m : Mem) :
 
 /-- **The use**: whatever the lvalue conversion of `saved` gives once
 `local` is dead (`lost_frag_dead`), the redex of its promotion to `int`
-(6.3.1.1p2) has no step, and the comparison redex has none on an `undef`
-operand; so `saved == before`, which C17 defines as 1, has a stuck redex
+(6.3.1.1p2) has no step, and the `==` redex has none with an `undef`
+left operand; so `saved == before`, which C17 defines as 1, has a stuck redex
 of the slice (`RedInSlice`), which `Step.exprUB` makes undefined. -/
 theorem lost_frag_use_no_step (fe : Bool) (f₂ : Footprint) (a b : Ast.Expr) :
     (∀ r m', Red ctxA loadR lfDead r m' → ∃ v fp, r = .val v fp ∧
@@ -472,5 +479,66 @@ theorem own_bytes_dead (fe : Bool) :
     obtain rfl := hdec _ _ hd'
     exact ⟨_, rfl, promote_undef_no_step fe _ _⟩
   | _ => first | contradiction | simp_all
+
+/-- The memory after `__builtin_memcpy(&saved, q, 1)` made once `x` is
+dead: `saved` holds `p`'s fragment 0. -/
+def ownCopied : Mem := ownDead.update 1 (Mem.setBytes savedBlk 0 (Mem.getBytes pBlk 0 1))
+
+/-- **A copy made after death** (`c17-144`): `__builtin_memcpy(&saved,
+q, 1)` once `x` is dead has a step, every step gives `ownCopied`, where
+`saved` holds `p`'s dead fragment, and the lvalue conversion of `saved`
+there gives `undef`, and nothing else, where C17 gives it the
+unspecified byte the copy read (6.2.6.1p5, 7.24.1p3). This flips when C2
+of #267's indeterminate-read fix lands. -/
+theorem own_copy_dead :
+    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) ownDead (.val (.ptr (.blk 1 0)) []) ownCopied ∧
+      (∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1) ownDead r m' → m' = ownCopied) ∧
+      (ownCopied.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) ∧
+      (∃ r m', Red ctxA loadR ownCopied r m') ∧
+      ∀ r m', Red ctxA loadR ownCopied r m' → ∃ fp, r = .val .undef fp := by
+  have hnl : ¬ Mem.LivePtr ownCopied (ownCopied.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [ownCopied, ownDead, lfMem0, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  have hnone : ownCopied.intBytes [.frag (.blk 2 0) 0] = none := by decide +kernel
+  have hdec : ∀ m' v, Mem.Decode ownCopied (.int 1 false) [.frag (.blk 2 0) 0] m' v → v = .undef := by
+    intro m' v hd
+    cases hd with
+    | int he hi =>
+      cases he with
+      | fragLive hl _ _ => exact absurd hl hnl
+      | fragDead _ he => cases he; simp [hnone] at hi
+      | other hne _ => exact absurd rfl (hne _ _)
+    | indet _ _ _ _ => simp [Chunk.isByte, Chunk.size]
+  have hd : Mem.Decode ownCopied (.int 1 false) [.frag (.blk 2 0) 0] ownCopied .undef := by
+    have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
+    simpa [Chunk.isByte, Chunk.size] using h
+  refine ⟨.memcpy noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_, ?_, ?_, ?_⟩
+  · intro r m' h
+    cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | memcpy _ _ hd hs hbd _ hbs _ =>
+      obtain ⟨rfl, rfl⟩ := resolve_blk hd
+      obtain ⟨rfl, rfl⟩ := resolve_blk hs
+      simp [ownDead, lfMem0, Mem.free, Mem.update] at hbd hbs
+      subst hbd; subst hbs
+      rfl
+    | _ => first | contradiction | simp_all
+  · simp [ownCopied, ownDead, lfMem0, Mem.free, Mem.update, Mem.setBytes, Mem.getBytes, pBlk, savedBlk, objN]
+  · exact ⟨_, _, .load rfl rfl (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl hd)
+      (noClash _ _ (by simp))⟩
+  · intro r m' h
+    cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | load _ hc hl _ =>
+      simp [accessOf, chunkOf, alignOf, ucQT, savedL] at hc
+      obtain ⟨rfl, rfl⟩ := hc
+      obtain ⟨hr, hb, hd'⟩ := hl
+      obtain ⟨rfl, rfl⟩ := resolve_blk hr
+      cases hb
+      obtain rfl := hdec _ _ hd'
+      exact ⟨_, rfl⟩
+    | _ => first | contradiction | simp_all
 
 end VerifiedCC.C.SemTestsLostFrag

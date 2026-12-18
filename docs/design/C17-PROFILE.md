@@ -1148,17 +1148,18 @@ each:
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
   fragment into character data outside any pointer object keeps the
   value C17 gives it (6.2.6.1p4, 7.24.1p3) after the pointee's lifetime
-  ends (today it is lost once the fragment's pointer, normalised, is
-  into a dead block). C2 of #267's indeterminate-read fix gives it that value
+  ends (today it is lost while the byte still holds the fragment, once
+  the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
   character load and on the boundary reads (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
   `Mem.SnapOK`). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load ("unless #267's
   representation read rule applies first"), and the *Boundaries*
-  provision of section 5.2, whose "any byte agreeing with the
-  determinate bits" must not apply to such a byte, keeps it at the
-  boundary, `Mem.SnapOK` included; PR 4's regressions check both.
+  provision of section 5.2 keeps it at the boundary, provided PR 4
+  resolves the C2 byte under the run's placement before applying that
+  provision's "any byte agreeing with the determinate bits", so that
+  all eight bits are constrained on each listed path, `Mem.SnapOK` included; PR 4's regressions check both.
   `SemTestsLostFrag.lost_frag_dead` and `bnd_read_any` pin main's loss
   until C2;
 - the regressions found in review (the dead-fragment orders, a byte
@@ -1260,8 +1261,8 @@ refusals. Semantic blockers are tracked in docs/C-SEMANTICS.md instead, among th
 or may not meet), blocked on the choice-oracle work and #433; and
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment into character data outside any pointer
-object, which loses its value once the fragment's pointer, normalised,
-is into a dead block), blocked
+object, which loses its value while it still holds the fragment, once
+the fragment's pointer, normalised, is into a dead block), blocked
 on C2 of #267's indeterminate-read fix, whose result PR 4 keeps, and
 tracked by #514 (*Deferred to PR 4*); and its sibling `c17-144` (a
 character read of a pointer object's own byte, while it still holds the
