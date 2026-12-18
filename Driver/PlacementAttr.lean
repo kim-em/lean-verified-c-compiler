@@ -9,16 +9,15 @@ import LeanCFrontend.Frontend
 
 GCC has attributes that change where an object (or a function) is
 placed in the object file, or how its symbol is emitted. The pinned
-lean-c-frontend keeps `section` and `used` (`Ast.SymbolAttrs`), which
-the intake refuses on the elaborated symbol entries it checks
-(`[slice.attribute]`: every definition, and every declaration that a
-definition refers to; with GNU `__asm__` names, whatever the frontend
-merges into the symbol's entry, which can include the attributes of
-another referenced name of an undefined symbol, a reference through
-such another name being refused as `[slice.asm-shared]` as well), and applies `common` and
+lean-c-frontend records `section` and `used` on a symbol entry
+(`Ast.SymbolAttrs`) where it keeps them, and the intake's existing check
+refuses them on the entries and references it walks (`[slice.attribute]`;
+docs/C-SEMANTICS.md, *Linking*, for GNU `__asm__` names, whose kept other
+bodies it does not walk); a position where the frontend drops `section`
+and GCC rejects it (a `typedef`) is outside this module. It applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
-symbol, which `[slice.global]` refuses), except when they are written in
-the pointer part of a declarator, after a `*`: there the frontend's
+symbol, which `[slice.global]` refuses). None of the four is kept when
+written in the pointer part of a declarator, after a `*`: there the frontend's
 `declarator` keeps only `aligned`, while GCC can attach them to the
 declaration and honour most of them there
 (`int * __attribute__((section(".bank"))) x;` and
@@ -27,7 +26,8 @@ first `*` of two, in `int * __attribute__((section(".bank"))) *z;`,
 GCC ignores it, with a warning, and `z` is in `.bss`). The driver
 refuses them after any `*`. So those four, and the other symbol attributes the frontend
 keeps elsewhere (`weak`, `alias`, `visibility`, `tls_model`,
-`gnu_inline`: GCC makes `int * __attribute__((weak)) x;` weak), are
+`gnu_inline`: GCC makes `int * __attribute__((weak)) x;` weak, and
+ignores `visibility` there, refused conservatively), are
 refused in that position (`pointerAttrs`). The frontend discards
 `noinit`, `persistent` and `retain` wherever they are written: its
 `processAttr` falls through to "attribute ignored", with at most a
@@ -74,9 +74,9 @@ the preprocessed tokens (after macro replacement, which can reorder
 them).
 
 Positions: with the built-in preprocessor's provenance each attribute
-name the scan reports (a token that matches a provenance entry, as
-every token of the preprocessor's output does; a retained pragma line
-has none) gets a 1-based byte column (`placementAttrsIn`): its own, or
+name the scan reports that matches a provenance entry by offset and
+length (a retained pragma line has none, and re-lexing can split a
+preprocessing token, `1é`) gets a 1-based byte column (`placementAttrsIn`): its own, or
 for a token of a macro expansion that of the outermost macro
 invocation; but its line is the presumed
 line that the preprocessed text's line markers give it. After a backslash-newline splice (C17 5.1.1.2p1,
@@ -119,7 +119,8 @@ refused all the same, conservatively. The function hints `noinline`,
 `always_inline` and `noreturn` are not refused there: they change no
 linkage and no symbol resolution (whether a local out-of-line copy of an
 inline function is emitted is left to inlining). Each reason is the
-whole diagnostic after the attribute's name. -/
+explanation that follows "is outside the slice: " in the diagnostic
+(`placementRejections` supplies the rest). -/
 def pointerAttrs : List (String × String) :=
   [("section", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and put the object or function in the named section, so lean-cc could place it differently from GCC"),
    ("used", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and force an otherwise unreferenced definition to be emitted, so lean-cc could omit it"),

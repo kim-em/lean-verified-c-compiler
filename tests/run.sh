@@ -2436,6 +2436,10 @@ printf '#if __has_attribute(noinit)\n#endif\nint x __attribute__((retain));\nint
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
 else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
   && pass "intake: an earlier refusal (a case range) is reported alone, without a recorded query's" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
+# The TLS fixture's two refusals, both reported.
+if "$cc" -fsyntax-only "$root/tests/intake/reject/placement-ptr-tls-model.c" 2>"$out/s1.err"; then fail "intake: placement-ptr-tls-model.c must be refused"
+else grep -qF "[slice.placement-attribute]" "$out/s1.err" && grep -qF "[slice.global]" "$out/s1.err" \
+  && pass "intake: placement-ptr-tls-model.c reports both the pointer attribute and the thread-local object" || fail "intake: placement-ptr-tls-model.c: $(head -3 "$out/s1.err")"; fi
 printf '#if __has_attribute(noinit)\n#endif\n__attribute__((constructor)) static void init(void) {}\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-ctor.c"
 if "$cc" -fsyntax-only "$out/pa-ctor.c" 2>"$out/s1.err"; then fail "intake: pa-ctor.c must be refused"
 else grep -qF "[unsupported.attribute]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
