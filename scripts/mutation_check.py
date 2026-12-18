@@ -35,8 +35,11 @@ starts a top-level command: any non-continuation line in column 0, or an
 indented line starting with a command-only keyword (Lean ignores
 indentation between commands). A named test that is missing, declared
 twice, or whose span contains an indented line that may or may not start
-a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`) is a setup
-error (exit 2) before any mutant is built.
+a command (`open`, `set_option`, `/--`, `@[`, a modifier, `#`), whose file
+cannot be read or is not UTF-8, or whose file holds a form the scan
+refuses (see refused_form) or gets a span other than main's parser where
+the scan is unsure (see decl_span_lines) is a setup error (exit 2) before
+any mutant is built.
 
 Only `KILLED` passes. With `--full`, the script then also runs a full
 `lake build` of the mutant and lists the other files (proofs, other
@@ -6261,7 +6264,7 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
     anything but a space or one of `( [ { , ; = ⟨`); "interp", the index
     of each `/-`, `--`, `r#`, `'"'`, or `r"` after no identifier character, inside an interpolated string (opened by
     `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
-    interpolation, opens a comment or a raw string). EV["brace"] carries
+    interpolation, opens a comment or a raw string, or holds a quote). EV["brace"] carries
     across lines the open interpolated string's `{` depth (None for an
     ordinary string)."""
     if ev is not None:
@@ -6367,8 +6370,8 @@ def refused_form(lines):
     (at any depth; closed on a later line, it may hide or expose a
     command: `trivial /- c` then `-/ theorem u`); a `'"'` whose reading as a character literal is uncertain
     (after anything but a space or an opening bracket, a comma, a
-    semicolon or `=`); a `/-`, `--`, `r#` or non-identifier `r"` inside an
-    interpolated string's `{...}` (a conservative text trigger, see
+    semicolon or `=`); a `/-`, `--`, `r#`, `'"'` or non-identifier `r"`
+    inside an interpolated string's `{...}` (a conservative text trigger, see
     lex_state; best effort, #417). The line is the earliest that holds
     one; on that line the checks run in this order: the `r#"` text, a
     raw opener in code, the uncertain `'"'`, the interpolation text, a
@@ -6586,7 +6589,8 @@ def decl_span_lines(lines, name):
     refused_form, which lists them: a raw string, a block comment still
     open at the end of its line after a token or on a line that began
     inside a comment or string, a `'"'` whose reading is uncertain, a
-    comment or raw-string opener in an interpolation's `{...}`) gives a
+    comment or raw-string opener or a quote character `'"'` in an
+    interpolation's `{...}`) gives a
     SpanError for every name. Main's
     parser before #411 (`_main_decl_span_lines`) referees the rest: its
     refusal of a duplicate declaration stands, and in a file whose text

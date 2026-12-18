@@ -262,7 +262,9 @@ commands such as `register_option`, `declare_syntax_cat`, `add_decl_doc`,
 `initialize`, `builtin_initialize`, `run_cmd` and `#check`, also with a
 comment delimiter or other non-identifier character written directly
 after the word (`run_cmd/- c -/`, `run_cmd-- c`), and the
-tactic, term and identifier lines that continue a span) and the private copies (a symlinked `.lake/build`, a
+tactic, term and identifier lines that continue a span; the refused
+forms, the referee against main's parser, the `deriving` command
+spellings, Lean's line counting and an unreadable named-test file) and the private copies (a symlinked `.lake/build`, a
 dangling symlink).
 
 Before the mutations, the unmutated copy must build every test module
