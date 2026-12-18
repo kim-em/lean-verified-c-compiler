@@ -26,10 +26,12 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`), with two documented exceptions, accepted though the backend
+`refusal`), with three documented exceptions, accepted though the backend
 does nothing for them: the layout requests `-ffunction-sections` and
-`-fdata-sections` (the backend keeps its layout), and
-`-fstack-clash-protection` (the dated exception of decision 62:b);
+`-fdata-sections` (the backend keeps its layout),
+`-fstack-clash-protection` (the dated exception of decision 62:b), and
+`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the unwind
+tables are emitted all the same);
 `docs/DRIVER.md` lists what each field promises and which the current
 backend honours.
 
@@ -115,7 +117,10 @@ structure Codegen where
   /-- `-f[no-]asynchronous-unwind-tables`: unwind tables precise at every
   instruction. -/
   asyncUnwindTables : Option Bool := none
-  /-- `-fexceptions`: unwinding through C frames (cleanup handlers). -/
+  /-- `-fexceptions`: unwinding (a foreign exception, a forced unwind)
+  through the compiled C frames to foreign handlers; the verified backend
+  carries it out by its unwind tables, and compiles no cleanup handler of
+  its own. -/
   exceptions : Bool := false
   /-- `-fno-builtin` (or `-ffreestanding`): no library function is given
   its library semantics beyond the generic external-call contract. -/
