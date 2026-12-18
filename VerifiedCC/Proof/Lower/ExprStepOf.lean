@@ -159,7 +159,7 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
 
 /-- An offset C's pointer arithmetic adds to a pointer is below `2 ^ 63`
 (it stays within a block, `addrBound`). -/
-theorem ptrAdd_nat_small {m : C.Mem} (hw : MInv m) {q q' : C.Ptr} {k : Nat} (h : m.PtrAdd q k q') : k < 2 ^ 63 := by
+theorem ptrAdd_nat_small {m : C.Mem} (hw : C.MInv m) {q q' : C.Ptr} {k : Nat} (h : m.PtrAdd q k q') : k < 2 ^ 63 := by
   have hb' : C.Mem.addrBound = 2 ^ 47 := rfl
   suffices ∀ j : Int, m.PtrAdd q j q' → j = k → k < 2 ^ 63 from this _ h rfl
   intro j h hj
@@ -197,7 +197,7 @@ a base whose object's lifetime has ended (6.2.4p2), a member outside
 the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
-theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
+theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -311,7 +311,7 @@ theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : Setti
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
-  have hmi : MInv m := hinv.sinv.1.1
+  have hmi : C.MInv m := hinv.sinv.1.1
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨⟨P', hP', ht, -⟩, -⟩ := hinv.typed
   rw [hx.act.prog] at hP'

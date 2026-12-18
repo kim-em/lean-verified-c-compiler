@@ -85,6 +85,8 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
+| `CallSpec.lean` (in `VerifiedCCSpec/C/`) | function specifications: total correctness of a call in (`CallInTotal`), `CImplements`, the baseline invariant `Mem.EnvClosed`, `StartupEstablishes` (*Function specifications*) |
+| `MInv.lean` (in `VerifiedCCSpec/C/`) | the memory invariant `MInv` that the function specifications assume of an entry memory |
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
@@ -96,6 +98,8 @@ summarised here, not re-argued.
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
+| `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
+| `SemTestsMInv.lean` | the memory invariant `MInv`, clause by clause: definitions-only tests |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
 The semantics is relational (Plotkin-style small steps): each step is a
@@ -10191,6 +10195,139 @@ whole-program behaviours are quantified over the arguments.
 `exit` and returning from `main` (through `exit`) are the termination
 events; `abort`, `atexit` handlers and stdio flushing are specified by the
 contracts of the library functions involved (PLAN.md, *Behaviours*).
+
+## Function specifications (`CallSpec.lean`, milestone 14)
+
+The statements a user proves about the units, without an image (the
+first exit of milestone 14, #236; docs/design/IMAGE-CHECK.md, section 3,
+which fixes their shapes for the image-level statement of #240). They
+are about the open semantics `openLTS` in an environment `E`.
+
+* **The invocation.** A call in pushes no frame: the callee runs on
+  the waiting stack, and its `retOut` returns to it. So a call's extent
+  is read off the trace: `invDepth` counts the invocations open inside
+  the one the trace follows the entry of, not counting it (each `callIn`
+  opens one, each `retOut` closes the innermost), and
+  `InCall t` says that no `retOut` in `t` closes the entry. Callbacks
+  during the call, into the same function too, are inside it.
+* **A specification** (`CallSpec`) is a precondition on the entry
+  (`CallEntry`: the trace before the call, the ABI arguments, the
+  `callIn`'s operations and the memory before them), and, each given
+  the entry too, a postcondition on the result, the memory after the
+  matching `retOut` and the invocation's trace, and what a process end
+  (`ends`) and a trap (`trap`) during the call must satisfy, given the
+  invocation's trace up to them. Memory is seen as a contract's
+  precondition sees it (`Mem.envView`, private blocks included; the
+  response checks, `Contract.allowed`, receive no `Mem` argument,
+  though they may see a `retOut`'s snapshot in the trace).
+* **`CallInTotal`**, from a waiting configuration whose top frame is no
+  internal one (with one, the callee could return into it with no
+  `retOut`): no execution of the
+  call reaches undefined behaviour (the entry's `callInUB` included) or
+  a stuck state, its return meets `post`, an `exit` or `abort` meets
+  `ends`, a trap meets `trap`, all with no progress premise; and no
+  infinite execution that stays inside the call has environment progress
+  (`total`). A contract violation by the environment (`envWrong`) is
+  excused: that state has no step and is neither undefined nor stuck.
+  So is the environment's placement fallback (`EnvPlaceStep`,
+  `Step.envPlaceUB`: a response whose operations need a placement and
+  have no outcome, explicit restriction 1 (b): `safe` assigns the
+  placement failure of a response the contract admits to the
+  environment): `safe` is stated per step, with that one exception. The units' own fallbacks (`Step.retOutShareUB`,
+  `Step.asmS0PlaceUB`) are not excused.
+* **Environment progress** (`Sem.InfExec.Progress`): no depth that the
+  execution eventually never drops below has infinitely many
+  environment turns at exactly that depth. A pending operation that
+  takes turns for ever (`envIdle`, `envStep`, `asmIdle`, `asmStep`), or
+  calls back for ever with each callback returning to it, fails it, and
+  the divergence is excused; so does a callback that waits for ever in a
+  deeper foreign operation taking infinitely many turns. An unbounded
+  nesting (each foreign operation calling back once, into a callback
+  that starts a deeper one) has finitely many turns at each depth, meets
+  the premise, and is the units' divergence. A callback that computes for ever in the
+  units leaves its pending operation no further turn, so its divergence
+  is the units'. The depth of a state is the length of its stack
+  (`State.depth`; a state with pending events, `.emit`, has the depth of
+  the state after them and is no turn; a terminal state has depth 0), its turns the waiting states (`State.IsWait`).
+* **`CImplementsFrom L E Inv sym spec`**: every call in at an address
+  where `sym`'s one definition is the only eligible target in every
+  outcome of the call's operations (`SymAddr`: the `callIn` steps judge
+  the target after the operations, #487, so the reads can establish the
+  target premise, if every outcome leaves `sym` the only target; the call
+  is still admitted only under the other premises; a
+  premise, not a step's check: `CallInTarget` selects the candidates,
+  and `Step.callIn` starts one when its entry premises hold; its entry checks and their precedence are its own and
+  `EnvViolation`'s), from a waiting configuration whose top frame is no
+  internal one (`CallerStack`) and whose memory is well formed (`MInv`,
+  a uniform premise under which a return's snapshot always exists: every
+  `MInv` memory has one, `snapOK_snapOf`; it holds of every state
+  reachable from startup in a program whose units meet `UnitsAt`,
+  `SInvAt.star`), every
+  outcome of whose call operations
+  satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
+  check it), satisfying `pre` and the scalar admission condition
+  `CallAdmits` (for a covered definition that is a target after the
+  call operations, as the `callIn` steps judge it, every decoding of the
+  arguments in the memory after the call operations, `m₁`, binds the
+  parameter list; that is the memory `Step.callIn`, `Step.callInVol` and
+  `Step.callInUB` decode in: the operations' outcome, which is the
+  memory before them when they change nothing and can differ from it,
+  since the operations can change what binds (`p_admits_alloc`: before
+  the environment's allocation no placement fits the parameter block,
+  after it one does); the `OfAbiList` derivation may not exist (an
+  invalid `_Bool`, a missing argument); `pre`, `CallAdmits` and `Inv` are
+  hypotheses the contract need not enforce), is `CallInTotal`, and
+  re-establishes `Inv` (`KeepsInv`): at each event inside the call
+  (nested callbacks' included) where control passes to the environment
+  with a callback admissible
+  (`Yields`: an external call, or an `asm` block with `asmMemory`, a
+  `"memory"` clobber or a non-empty basic `asm`, the only kind under
+  which `asmRespOK` admits a call in), at the handoff, even where the
+  contract forbids callbacks, and after the invocation's own `retOut`
+  (a nested callback's return is its own specification's). The environment's operations after a handoff may
+  change memory; a callback's own `CImplementsFrom` assumes `Inv` after
+  them. The configurations are any such, not only reachable ones.
+* **`CImplements`** is `CImplementsFrom` with the baseline invariant
+  `Mem.EnvClosed`: every block the environment can reach
+  (`Mem.Reachable` with no roots) is shared. Without it a return could
+  be undefined (the units' resource fallback `Step.retOutShareUB`):
+  `retOut` converts the result (`ToAbiRet`, which exposes
+  the block a pointer result points to, if any: a null pointer has
+  none), frees the callee's scopes, then shares the live blocks the
+  environment and the result reach, transitively, that are still
+  private (`ExposeClosure`), and sharing a block needs a placement for it; where
+  it holds of the memory the closure starts from, nothing is left to
+  share for a result that is no pointer (the call itself may break it
+  before, by exposing a private block). The
+  semantics keeps it (#496): at startup, and at every waiting state
+  reachable from startup where a callback is admissible. A step that
+  makes a new waiting memory where a callback is admissible makes it by an `ExposeClosure` (an external
+  call, a return to the environment, an `asm` block with `asmMemory`)
+  or by the environment's operations at a waiting state, which keep it;
+  the idle steps keep the memory. An `asm` block without `asmMemory`
+  shares nothing, so it waits in a memory that need not satisfy it, and
+  no callback is admissible there.
+* **`StartupEstablishes L Inv`**: every startup memory whose static
+  initialisers are defined satisfies `Inv`.
+
+`SemTestsCallSpec.lean` proves `CImplements` for `int h() { return 7; }`
+(`h_seven`) and rejects a specification asking for 8 (`h_not_eight`), a
+`_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
+what the environment reaches (`h_share_ub_rejected`, by `safe`: the
+units' own fallback), a body stuck at a pragma (`q_stuck_rejected`, by
+`noStuck`), a
+return that breaks an invariant of the user's (`h_breaks_priv`, by
+`KeepsInv.ret`), a trap and a process end the specification rules out
+(`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
+(`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
+after the call's operations, which make it true; `h_pre_false` assumes
+the precondition; `hg_not_h_at_64` puts
+another function's block at the address `SymAddr` is asked about;
+`p_admits` admits a call to `void p(int n)` that binds `n`, and
+`p_admits_used` needs the admission condition, at a well-formed memory
+(`MInv`) where a recorded comparison puts the next block at 65, so
+`n`'s object (alignment 4) has no placement and the call is undefined
+at entry (`pU_callInUB`).
 
 ## The program's arguments (`Args.lean`, `CStep.boot`)
 
