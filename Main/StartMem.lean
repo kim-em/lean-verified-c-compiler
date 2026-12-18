@@ -525,9 +525,11 @@ theorem startMem_spec {S : Linked} {FL : Bridge.FlatLayout} {f₀ : Nat → Opti
       obtain ⟨s, hs, rfl⟩ := startMem_blocks hb
       obtain ⟨a, ha, h1, h2, h3⟩ := hA.addr b s hs
       simp only [hs, Option.bind_some, ha, Option.getD_some, hsz, hal]
-      refine ⟨h1, h2, h3, fun a' ha' => ?_⟩
-      rw [blockFor_addr] at ha'; unfold revealAt at ha'
-      split at ha' <;> simp_all
+      have hx : ∀ a', (blockFor S FL f₀ (decide (ExportReach S (preMem S FL f₀) b)) s).addr = some a' → a = a' := by
+        intro a' ha'
+        rw [blockFor_addr] at ha'; unfold revealAt at ha'
+        split at ha' <;> simp_all
+      exact ⟨h1, h2, Block.fits_of_le (by simpa [hal] using h1) h2 (by simpa [hsz] using h3) hx, hx⟩
     · intro b b' blk blk' hne hb hb' _ _
       obtain ⟨s, hs, rfl⟩ := startMem_blocks hb
       obtain ⟨s', hs', rfl⟩ := startMem_blocks hb'

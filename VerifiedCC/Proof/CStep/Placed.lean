@@ -82,19 +82,33 @@ theorem overlap_congr {a a' c c' : Block} (h₁ : a.born = a'.born) (h₂ : c.di
 
 theorem PlaceEq.consistent {m n : Mem} (h : PlaceEq m n) {pl : BlockId → Nat} (hc : Consistent m pl) :
     Consistent n pl := by
-  refine consistent_of hc (fun b blk' hb => ?_) (fun b blk' hb a ha => ?_) (h.cons ▸ hc.2.2)
+  refine consistent_of hc (fun b blk' hb => ?_) (fun b blk' hb a ha => ?_) (fun b blk' hb a ha => ?_)
+    (h.cons ▸ hc.2.2)
   · obtain ⟨blk, hb', hp⟩ := h.back hb
     obtain ⟨h1, h2, -, -, h5, h6⟩ := place_eq hp
     exact ⟨blk, hb', h1.symm, h2.symm, h5.symm, .inl h6.symm⟩
   · obtain ⟨blk, hb', hp⟩ := h.back hb
     obtain ⟨-, -, -, h4, -, -⟩ := place_eq hp
     exact (hc.1 b blk hb').2.2.2 a (h4.trans ha)
+  · obtain ⟨blk, hb', hp⟩ := h.back hb
+    obtain ⟨h1, -, -, h4, -, -⟩ := place_eq hp
+    rw [← h1]; exact fit_of_consistent hc hb' (h4.trans ha)
+
+theorem PlaceEq.bounded {m n : Mem} (h : PlaceEq m n) {pl : BlockId → Nat} (hb : Bounded m pl) :
+    Bounded n pl := fun b blk' hb' => by
+  obtain ⟨blk, hb'', hp⟩ := h.back hb'
+  obtain ⟨h1, -, -, -, -, -⟩ := place_eq hp
+  rw [← h1]; exact hb b blk hb''
+
+theorem PlaceEq.placement {m n : Mem} (h : PlaceEq m n) {pl : BlockId → Nat} (hc : Placement m pl) :
+    Placement n pl :=
+  ⟨h.consistent hc.1, fun ⟨pl', hc', hb'⟩ => h.bounded (hc.2 ⟨pl', h.symm.consistent hc', h.symm.bounded hb'⟩)⟩
 
 theorem PlaceEq.validAddr {m n : Mem} (h : PlaceEq m n) {b : BlockId} {blk blk' : Block} {a : Nat}
     (hp : (blkPlace blk) = (blkPlace blk')) (hv : ValidAddr m b blk a) : ValidAddr n b blk' a := by
   obtain ⟨h1, h2, h3, h4, pl, hc, hpl⟩ := hv
   obtain ⟨e1, e2, -, -, e5, e6⟩ := place_eq hp
-  refine ⟨e2 ▸ h1, h2, e1 ▸ h3, fun b' x a' hne hx hxa ho => ?_, pl, h.consistent hc, hpl⟩
+  refine ⟨e2 ▸ h1, h2, e1 ▸ h3, fun b' x a' hne hx hxa ho => ?_, pl, h.placement hc, hpl⟩
   obtain ⟨y, hy, hq⟩ := h.back hx
   obtain ⟨f1, -, -, f4, -, f6⟩ := place_eq hq
   rw [← e1, ← f1]

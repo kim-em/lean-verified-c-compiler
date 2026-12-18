@@ -103,9 +103,9 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
       BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs →
       CStep L E (.start m args) none
         (.run (.stmt (if hasVolParam body then volEntry body else body.body) (.endBlock bs .stop) a [] m₂) [])
-  /-- The parameters of `main` cannot be placed once the arguments are
-  in memory (explicit restriction, "object too large to place", as for a
-  callback, `Step.callInUB`): undefined from startup. -/
+  /-- `main`'s parameters once the arguments are in memory: see
+  `BindParams` (explicit restriction, as for `Step.callInUB`; issue #309;
+  the full boot witness is #350). -/
   | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
       CStep L E (.start m args) none (.run .wrong [])
@@ -125,7 +125,7 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
       (∀ f args ops m, l = some (.callIn f args ops) → s ≠ .wait [] m) →
       (∀ r ops args hist rt e c k a stk m, l = some (.extRet r ops) →
         s ≠ .wait (.pending "exit" args hist rt e c k a :: stk) m) →
-      (∀ r m, l = some (.retOut r) → s' ≠ .wait [] m) →
+      (∀ r sn m, l = some (.retOut r sn) → s' ≠ .wait [] m) →
       CStep L E (.run s log) l (.run s' (log ++ l.toList))
   /-- Returning `r` from `main` is calling `exit` with it (C11 5.1.2.2.3),
   with the value `v` returned, checked against the precondition of the
@@ -133,14 +133,14 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   after which the environment has control during
   `exit` (`exitFrame`). The process terminates when the environment ends
   it (`Step.exit`), after the exit processing. -/
-  | mainRet {v k a m₀ log r m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r))) (.wait [] m) →
+  | mainRet {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
       (E.contract "exit").pre (L.profile a.unit).std log [v] m.envView →
       CStep L E (.run (.ret v k a [] m₀) log) (some (.extCall "exit" [r]))
         (.run (.wait [exitFrame r a] m) (log ++ [.extCall "exit" [r]]))
   /-- The call of `exit` that returning from `main` is violates the
   precondition of `exit`'s contract: undefined, as the explicit call
   would be (`CallStep.external`, `Step.callUB`). -/
-  | mainRetUB {v k a m₀ log r m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r))) (.wait [] m) →
+  | mainRetUB {v k a m₀ log r sn m} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →
       ¬ (E.contract "exit").pre (L.profile a.unit).std log [v] m.envView → CStep L E (.run (.ret v k a [] m₀) log) none (.run .wrong log)
 
 /-- The whole-program semantics of linked units `L`, closed by the

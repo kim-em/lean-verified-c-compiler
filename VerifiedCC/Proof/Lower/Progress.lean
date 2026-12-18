@@ -15,9 +15,8 @@ gone wrong, or C is stuck, or `Lc` has a step.
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
   `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
-* a returning activation steps unless what the environment would be
-  given cannot be shared (no `ExposeClosure`); C then has no step either
-  (it passes the same value at the related type), so it is stuck;
+* a returning activation: C goes wrong silently, or C is stuck, or `Lc`
+  steps (`ret_progress`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -108,8 +107,8 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
         · exact ⟨_, _, .switchEnterUB hv hsel (hd n fs t hsel) he⟩
     · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
 
-/-- A returning activation with no step: C, at the related state, is
-stuck. -/
+/-- A returning activation: C goes wrong silently (`retNoreturnUB`,
+`retOutShareUB`), or C is stuck at the related state, or `Lc` steps. -/
 theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
@@ -117,6 +116,16 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
   by_cases hnr : (srcL ps).NoreturnFn a.fn
   · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
+  -- A supported external return (`noAbiTy` false) that some conversion
+  -- completes, but whose closure no conversion can share after `freeAll`,
+  -- is undefined (`Step.retOutShareUB`, issue #309).
+  by_cases hbad : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') ∧
+      C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧
+      (∃ m₁ r, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic
+        v m₁ r) ∧ ¬ ∃ m₁ r m₃, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m
+          a.fn.type.ret.ty.nonAtomic v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+  · obtain ⟨hne, hna, hto, hcl⟩ := hbad
+    exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
   by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
   · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
@@ -126,9 +135,10 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   have hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀ := fun dst k' a'' stk₀ h =>
     hin ⟨dst, k', a'', stk₀, h⟩
   by_cases hr : ∃ m₁ r, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r
-  · by_cases hx : ∃ m₁ r m₃, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧ (m₁.freeAll K.scopes).ExposeClosure [v] m₃
-    · obtain ⟨m₁, r, m₃, h₁, h₂⟩ := hx
-      exact .inr ⟨_, _, .retOut hn h₁ h₂⟩
+  · by_cases hx : ∃ m₁ r m₃ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
+        (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.SnapOK sn
+    · obtain ⟨m₁, r, m₃, sn, h₁, h₂, h₃⟩ := hx
+      exact .inr ⟨_, _, .retOut hn h₁ h₂ h₃⟩
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
@@ -139,14 +149,15 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         cases hs' with
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
-        | retOut _ h₁ h₂ =>
+        | retOut _ h₁ h₂ h₃ =>
           rw [retTyR_nonAtomic hrt] at h₁
           have h₁' := (toAbiRet_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
           have h₂' := h₂.ext m'.extDefs
           rw [freeAll_ext, hk] at h₂'
-          exact hx ⟨_, _, _, h₁', h₂'⟩
+          exact hx ⟨_, _, _, _, h₁', h₂', h₃.ext m'.extDefs⟩
         | retNoreturnUB h => exact hnr h
+        | retOutShareUB hne' hna h₁ hcl => exact hbad ⟨hne', hna, h₁, hcl⟩
         | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩

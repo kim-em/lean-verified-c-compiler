@@ -1021,7 +1021,11 @@ theorems compare the traces (`Sem.Refines`).
   every call in).
 - **retOut.** When `pc` is the `ra` of the innermost call in, with the
   callee-saved registers and `rsp` as the environment left them and the
-  direction flag clear: emit `retOut (retVal w data)` and wait. At that
+  direction flag clear: emit `retOut (retVal w data) (byte data.dmem)`,
+  with the data memory at the return as its snapshot (#36's snapshot
+  part; a matching source return's snapshot satisfies `Mem.SnapOK`,
+  which relates it to the shared objects), and
+  wait. At that
   address no instruction of ours executes (`Intercepted` covers the
   externals' addresses and the innermost `ra`).
 - **exit, abort.** While it has control, the environment may end the
@@ -1051,7 +1055,7 @@ listed operations in order, then unlisted changes again:
 - *unlisted* (`Scribble`): a byte of the free stack `[stackLo, bound)`
   may hold anything and keeps its mapping; a *private* byte (`Private`:
   below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
-  also the C semantics' bound of placements (`C.Mem.addrBound`, the same
+  also the C semantics' bound (`C.Mem.addrBound`, issue #309; the same
   number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
   `visible`, outside every live allocation of the environment) may hold
   anything, and may be mapped or unmapped; every other byte is

@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.Proof.Lower.GotoPaths
 import VerifiedCC.Proof.Lower.GotoLabels
+import VerifiedCC.Frontend.TypedFacts
 
 /-!
 # The lowering of `Typed` statements, functions and units succeeds
@@ -87,6 +88,30 @@ theorem succ_zeroLoop (base : Expr .ptr) {es : Nat} (hb : (bitsOf (8 * es)).isSo
   · exact succ_emitI _
   exact Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_fresh _) fun _ _ =>
     Succ.bind (succ_emitI _) fun _ _ => succ_emit _ (stOk_zeroBody ..)
+
+theorem pieceLen_bits (n : Nat) : (bitsOf (8 * pieceLen n)).isSome = true := by
+  unfold pieceLen; split <;> (try split) <;> (try split) <;> rfl
+
+theorem succ_strStores (s : SlotId) : ∀ (N : Nat) (off : Nat) (bs : List (BitVec 8)), bs.length ≤ N →
+    Succ (strStores s off bs) (fun _ => True)
+  | 0, off, bs, hl => by
+    have hb : bs = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hb; rw [strStores]; exact Succ.pure trivial
+  | N + 1, off, bs, hl => by
+    rw [strStores]
+    split
+    · exact Succ.pure trivial
+    rename_i hb
+    dsimp only
+    rw [pieceLen_take]
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (pieceLen_bits bs.length)
+    rw [hw]
+    have hlt : (bs.drop (pieceLen bs.length)).length ≤ N := by
+      have := pieceLen_pos bs.length
+      have : bs.length ≠ 0 := by simpa using hb
+      simp only [List.length_drop]; omega
+    exact Succ.bind (succ_offsetAddr _ _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ =>
+      succ_strStores s N _ _ hlt
 
 /-- The scalar types of the slice have sizes the lowering stores zeros
 of. -/
@@ -218,7 +243,21 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId}
           Succ.pure hr.2
       · cases h
     · cases h
-  | string => simp [Typed.initStep] at h
+  | string path units count =>
+    obtain ⟨off, sty, k, qs, al, n, hsub, hsty, hk, -, -, -, -, -⟩ := Typed.strStep_facts h
+    rw [initStep, hc.E.T, hc.E.P]
+    rw [hc.T] at hsub
+    rw [hsub]
+    dsimp only
+    rw [hsty]
+    simp only [strArr?]
+    have hw : (bitsOf (8 * C.unitSize Target.x86_64_linux k)).isSome = true := by
+      cases k <;> simp [Slice.intKindOk] at hk <;> rfl
+    refine Succ.bind (succ_sub' (P := fun _ => True) (Succ.bind (succ_strStores s _ _ _ (Nat.le_refl _)) fun _ _ => ?_))
+      fun _ hr => Succ.pure hr.2
+    split
+    · exact Succ.bind (succ_offsetAddr _ _) fun _ _ => succ_zeroLoop _ hw _
+    · exact Succ.pure trivial
 
 theorem varTy_some {Y : Typed.Ctx} {x : String} {ty : QualType} (h : Y.varTy x = some ty) :
     ∃ lv, Y.vars.find? (·.name == x) = some lv ∧ lv.type = ty := by
