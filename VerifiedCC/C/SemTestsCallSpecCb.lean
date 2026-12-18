@@ -24,8 +24,9 @@ with callbacks and environment turns:
   trace (`CallInTotal.halt`, `CallInTotal.trap`); and the block may idle
   for ever (`pqIdle`), which `CallInTotal.total` excuses;
 * an invariant kept by the invocation: `pq_keeps` (`dBlk`'s byte stays
-  0 at `p`'s yields and return; a later top-level call that writes it
-  and yields, `pq_later_breaks`, is outside the invocation:
+  0 at `p`'s yields and return; a later top-level call, whose entry
+  operations (the environment's) write it before `p` yields,
+  `pq_later_breaks`, is outside the invocation:
   `KeepsInv.yield`'s `InCall` premise);
 * undefined behaviour inside a callback: `pqN_unsafe` (`q` is
   `_Noreturn`);
@@ -209,7 +210,9 @@ theorem toAbiRet_int {L : Linked} {cs es m m₁ r} {n : Int} (hT : L.target = T)
 
 /-- A return of an `int` to the environment (no internal frame on top:
 `Step.retInternal` resumes a C caller instead), from a function declared
-to return `int` and not `_Noreturn`, for the x86-64 target. -/
+to return `int` and not `_Noreturn`, for the x86-64 target, given that
+the sharing closure has an outcome once the callee's scopes are freed
+(`hx`; without one the return is `Step.retOutShareUB`). -/
 theorem stepOutN {L E log} {n : Int} {k a stk m l s'} (hs : CallerStack stk) (hT : L.target = T)
     (hty : a.fn.type.ret.ty.nonAtomic = .int .int) (hnr : ¬ L.NoreturnFn a.fn)
     (hx : ∃ m₃, (m.freeAll k.scopes).ExposeClosure [.int n] m₃)
@@ -994,8 +997,9 @@ theorem pq_keeps_ret : ∀ t r sn c stk' m',
       obtain ⟨rfl, -⟩ := List.append_inj' hr' rfl
       simp [T4, invDepth, aEv, cEv] at hd
 
-/-- **The invocation keeps `DZero`** (`KeepsInv`): only its own yields
-and return are asked about. -/
+/-- **The invocation keeps `DZero`** (`KeepsInv`): only the yields while
+it is open (a nested callback's included) and its return are asked
+about. -/
 theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps := ⟨pq_keeps_yield, pq_keeps_ret⟩
 
 /-- The memory after the environment writes 1 at 96. -/
@@ -1020,8 +1024,9 @@ theorem dSet_placed : dSet.AllPlaced := fun b blk hb _ => by
   · rfl
   · exact pqMem_placed b blk hb (by rcases pqMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl)
 
-/-- After `p`'s call has returned (`pq_to_ret`), a second call of `p`
-that writes 1 at 96 reaches its block, which yields with the byte at 1. -/
+/-- After `p`'s call has returned (`pq_to_ret`), a second call of `p`,
+whose entry operations (the environment's) write 1 at 96, reaches its
+block, which yields with the byte at 1. -/
 theorem pq_later_breaks :
     Star SPQ (.wait [] pqMem, pqLog) (pqRun ++ [.callIn 64 [] [.write 96 1], aEv])
       (.wait [pFr []] dSet, pqLog ++ pqRun ++ [.callIn 64 [] [.write 96 1], aEv]) ∧
@@ -1091,8 +1096,8 @@ theorem pqN_unsafe : ¬ CallInTotal LPQN cbE anySpec [] pqMem [] 64 [] [] := fun
 `p` called back at 64 during an external call of `g` (the pending frame
 `gPend`, below the invocation), with a read, bundled with the call in,
 of the shared byte at `epA`, which holds a fragment of a pointer to a
-live object (block 2) with no address. The four placed blocks fill the
-address space, so the object can get none (`ep_no_reveal`), though it
+live object (block 2) with no address. The four placed blocks fill every
+eligible address, `[1, 2 ^ 47)`, so the object can get none (`ep_no_reveal`), though it
 has a placement of its own (`epMem_minv`): the read can neither take
 place (`ep_no_ops`) nor be refused as a violation. It is the
 environment's placement failure (`Step.envPlaceUB`, `ep_step`), which

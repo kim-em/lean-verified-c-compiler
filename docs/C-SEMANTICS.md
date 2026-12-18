@@ -99,7 +99,7 @@ summarised here, not re-argued.
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
 | `SemTestsCallSpecBase.lean` | the fixtures and step-inversion tactics the function-specification tests share, with no proof of a specification |
-| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), undefined behaviour at entry and in a callback, and which divergences are excused |
+| `SemTestsCallSpecCb.lean` | function specifications with callbacks and environment turns: a totally correct call with a callback (its own return, its process end and traps with the entry and trace, an idling block excused), an invariant asked only while the invocation is open, undefined behaviour at entry and in a callback, the environment's placement failure in a call in during an external call (excused), and which divergences are excused |
 | `SemTestsCallSpecObs.lean` | a postcondition that observes the entry (a byte before the call's write), the memory after the matching return, and the invocation's trace |
 | `SemTestsEdition.lean` | the edition of each unit and the edition-indexed library clauses: definitions-only tests |
 
@@ -10182,7 +10182,7 @@ earlier call and with an output operation: its `post` holds only of the
 invocation's own return, its `ends` and `trap` only of the block's
 `exit` and traps with that entry and trace, and the block may idle for
 ever, which `total` excuses; `pq_keeps` proves that `p`'s invocation keeps
-an invariant that a later top-level call breaks before it yields.
+an invariant that the environment breaks with a later top-level call's entry, before `p` yields.
 `k_entry_unsafe` and `pqN_unsafe` reject calls whose runs
 (`k_entry_ub`; `pqN_runs`, then `pqN_ub`) reach undefined behaviour at the entry
 (`callInUB`) and inside a callback (`safe`), `ep_nested` proves a

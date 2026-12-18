@@ -6474,14 +6474,17 @@ every named test be reached. Its tests are:
   call, operations, memory) and the invocation's trace, and under which
   the block may idle for ever, which `total` must excuse;
 * an invariant (`dBlk`'s byte is 0) that `p`'s invocation keeps
-  (`pq_keeps`), while a later top-level call of `p` writes the byte and
-  yields (`pq_later_breaks`): only the invocation's own yields count;
+  (`pq_keeps`), while in a later top-level call of `p` the environment
+  writes the byte with the call's entry and `p` then yields
+  (`pq_later_breaks`): only yields while the invocation is open (a
+  nested callback's included) count;
 * undefined behaviour at entry (an unplaceable parameter) and inside the
   callback (a `_Noreturn` `q`);
 * the environment's placement failure during an external call
   (`ep_nested`): `p` is called back while a call of `g` is pending, with
   a read of a shared byte holding a fragment of a pointer to an object
-  that can get no address (the placed blocks fill the address space);
+  that can get no address (the placed blocks fill every eligible address,
+  `[1, 2 ^ 47)`);
   the call in is `Step.envPlaceUB` from a waiting state whose stack is
   not the top level's, which `safe` excuses (`EnvPlaceStep`);
 * executions with environment turns, against `Progress`: a loop of fresh
