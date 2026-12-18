@@ -1022,15 +1022,19 @@ the gate's checks (statement-deps, check-axioms, audit, spec-imports,
 pipefail-lint, the mutation-check and tracker unit tests) and
 `tests/run.sh` with every area (a failed build skips the rest), in one
 user scope capped at 64G and 32 CPUs. It compares the failures with the
-earlier runs'. When there are new ones it files one issue, "Daily main
-run DATE TIME AEDT: N new failures" (AEST in winter), with the failing
-names, excerpts of their output as far as the body holds them, and
-main's revision, unless an open issue of the script's already lists them
-all. Failures it could not file (GitHub down, or more than one issue
-holds) go first in the next run's issue. `scripts/daily_main.py` is that
-report step, and `tests/daily_main_test.py` tests it. The log is
-`/var/tmp/daily-main/cron.log`; each run's logs (and, once reported, its
-`report.json`) are in `/var/tmp/daily-main/runs/`, the newest 30 kept.
+last run that ran each check: a gate check by its name only (new if it
+fails now and passed, or did not run, then), the tests one by one, by
+the names on tests/run.sh's FAIL lines. When there are new ones it files
+one issue, "Daily main run DATE TIME AEDT: N new failures" (AEST in
+winter), with the failing names, the last lines of a failing check's log
+or a failing test's FAIL line, as far as the body holds them, and main's
+revision, unless an open issue of the script's already lists them all.
+Failures it could not file (GitHub down, or more than one issue holds)
+go first in the next run's issue. `scripts/daily_main.py` is that report
+step, and `tests/daily_main_test.py` tests it. The log is
+`/var/tmp/daily-main/cron.log`; each run's check logs (and, once
+reported, its `report.json`) are in `/var/tmp/daily-main/runs/`, the
+newest 30 kept.
 
 ## Exit criteria for milestone 3
 

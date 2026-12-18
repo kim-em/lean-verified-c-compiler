@@ -256,21 +256,16 @@ try:
           rep and len(created()) == 8 and "twice: broke" in created()[-1]["body"], rep)
 
     # --- A failed build skips the rest: the next day's old test failures are
-    #     not new against the run that skipped them. Its failing modules are
-    #     the keys, so another module failing is new.
+    #     not new against the run that skipped it. A gate check is compared
+    #     by its name only (ledger ack 108).
     report(make_run(tests=tests_out("late: broke", "listless: broke")))
     blog = ["⚠ [1/9] Built A", "✖ [5/9] Building VerifiedCC.Foo (2.3s)", "error: VerifiedCC/Foo.lean:3:1: bad", "error: build failed"]
     r, rep = report(make_run(failing=["build"], logs={"build": blog}, skip_after_build=True))
-    check("a failed build: its failing module is the failure",
-          rep and rep["new"] == ["build: VerifiedCC.Foo failed"]
-          and bool(created()) and "build: VerifiedCC.Foo failed" in created()[-1]["body"], new(rep))
-    check("its body has the build log's error lines", bool(created()) and "VerifiedCC/Foo.lean:3:1: bad" in created()[-1]["body"])
-    blog2 = [l.replace("Foo", "Bar").replace("2.3s", "9ms") for l in blog]
+    check("a failed build: the build is the failure", rep and rep["new"] == ["build failed"], new(rep))
+    check("its body has the build log's last lines", bool(created()) and "VerifiedCC/Foo.lean:3:1: bad" in created()[-1]["body"])
+    blog2 = [l.replace("Foo", "Bar") for l in blog]
     r, rep = report(make_run(failing=["build"], logs={"build": blog2}, skip_after_build=True))
-    check("the build still failing, in another module: new", rep and rep["new"] == ["build: VerifiedCC.Bar failed"], new(rep))
-    r, rep = report(make_run(failing=["build"], logs={"build": ["something odd"]}, skip_after_build=True))
-    check("a failed build with no failing module named: the build is the failure",
-          rep and len(rep["new"]) == 1 and rep["new"][0].startswith("build: cmd build failed (output "), new(rep))
+    check("the build still failing, whatever its output: not new", rep and rep["new"] == [], new(rep))
     r, rep = report(make_run(tests=tests_out("late: broke", "listless: broke")))
     check("after it, the old test failures are not new (baseline: the last run that ran the tests)",
           rep and rep["new"] == [], new(rep))
@@ -289,23 +284,14 @@ try:
 
     # --- tests/run.sh without FAIL lines, or with a summary that disagrees.
     r, rep = report(make_run(tests=["lean-cc not built; run lake build"], rc={"tests": 1}))
-    check("tests/run.sh stopping before its summary is a failure, keyed by its last line",
-          rep and any(k.startswith("tests: tests/run.sh stopped before its summary: lean-cc not built; run lake build (output ")
-                      for k in rep["new"]), new(rep))
-    r, rep = report(make_run(tests=["lean-cc is not up to date with the sources"], rc={"tests": 1}))
-    check("another reason to stop is another failure",
-          rep and any("lean-cc is not up to date with the sources (output " in k for k in rep["new"]), new(rep))
-    r, rep = report(make_run(tests=["dep_pins: checkout A is dirty", "the dependency checkouts are not at their pins"], rc={"tests": 1}))
-    r, rep = report(make_run(tests=["dep_pins: checkout B is dirty", "the dependency checkouts are not at their pins"], rc={"tests": 1}))
-    check("the same last line after other diagnostics is another failure",
-          rep and len(rep["new"]) == 1 and rep["new"][0] not in json.load(open(os.path.join(
-              state, "runs", sorted(os.listdir(os.path.join(state, "runs")))[-2], "report.json")))["failures"], new(rep))
+    check("tests/run.sh stopping before its summary is a failure",
+          rep and rep["new"] == ["tests: tests/run.sh stopped before its summary"], new(rep))
     r, rep = report(make_run(tests=["FAIL old", "---", "1 passed, 0 failed"], rc={"tests": 1}))
     check("exit 1 with no failure counted is a failure even beside a FAIL line",
           rep and "tests: tests/run.sh exited 1 with no failure counted" in rep["new"], new(rep))
     r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 0 failed"], rc={"tests": 2}))
     check("tests/run.sh failing without a FAIL line is a failure",
-          rep and "tests: tests/run.sh failed without a FAIL line: 1 passed, 0 failed" in rep["new"], new(rep))
+          rep and "tests: tests/run.sh failed without a FAIL line" in rep["new"], new(rep))
     r, rep = report(make_run(tests=["---", "0 passed, 0 failed"]))
     check("tests/run.sh passing no test is a failure", rep and "tests: tests/run.sh passed no test" in rep["new"], new(rep))
     r, rep = report(make_run(tests=["PASS a", "---", "1 passed, 2 failed"], rc={"tests": 0}))
@@ -326,17 +312,16 @@ try:
     # --- Setup, a gate check, a suite that stopped part way, repeats.
     r, rep = report(make_run(missing=["audit", "spec-imports", "pipefail-lint", "mutation-check-test", "tracker-test", "tests"]))
     check("checks the plan names but the run never recorded are failures",
-          rep and "audit: did not run to the end (the suite stopped before it finished)" in rep["new"]
+          rep and "audit failed" in rep["new"] and "pipefail-lint failed" in rep["new"]
           and "tests: did not run to the end (the suite stopped before it finished)" in rep["new"], new(rep))
     r, rep = report(make_run(setup=["could not make the worktree"], plan=False, missing=CHECKS))
     check("a setup error is a failure, and no check is counted as observed",
           rep and rep["new"] == ["setup: could not make the worktree"] and rep["complete"] == ["setup"], rep)
     r, rep = report(make_run(failing=["check-axioms"]))
-    check("a failing gate check is a failure",
-          rep and len(rep["new"]) == 1 and rep["new"][0].startswith("check-axioms: cmd check-axioms failed (output "), new(rep))
+    check("a failing gate check is a failure, by its name", rep and rep["new"] == ["check-axioms failed"], new(rep))
     r, rep = report(make_run(failing=["spec-imports"], logs={"spec-imports": ["FAIL spec-imports: a", "FAIL spec-imports: b"]}))
-    check("a gate check's FAIL lines are its failures",
-          rep and set(rep["new"]) == {"spec-imports: spec-imports: a", "spec-imports: spec-imports: b"}, new(rep))
+    check("a gate check's FAIL lines are not parsed: one failure by its name",
+          rep and rep["new"] == ["spec-imports failed"] and "FAIL spec-imports: b" in json.dumps(rep["failures"]), new(rep))
     r, rep = report(make_run(tests=tests_out("dup", "dup")))
     check("the same FAIL line twice: two failures", rep and set(rep["new"]) == {"tests: dup", "tests: dup [2]"}, new(rep))
     r, rep = report(make_run(tests=tests_out("dup", "dup", "dup")))
@@ -355,14 +340,13 @@ try:
     check("a run with no state at all: interrupted", rep and rep["new"] == ["setup: the run was interrupted (before its state was recorded)"], new(rep))
     report(make_run())
     r, rep = report(make_run(failing=["audit"], rc={"audit": 139}))
-    check("a check killed by a signal is cut short: no baseline, no generic failure key",
-          rep and "audit" not in rep["complete"] and rep["new"] == ["audit: did not run to the end (exit status 139)"], rep and (rep["new"], rep["complete"]))
-    r, rep = report(make_run(failing=["pipefail-lint"], logs={"pipefail-lint": ["pipefail-lint: a.sh:20: pipe into grep -q"]}))
-    r2, rep2 = report(make_run(failing=["pipefail-lint"], logs={"pipefail-lint": ["pipefail-lint: a.sh:21: pipe into grep -q", "pipefail-lint: b.sh:30: pipe into grep -q"]}))
-    check("a gate check failing with other errors is a new failure",
-          rep and rep2 and len(rep2["new"]) == 1 and rep2["new"] != rep["new"], rep2 and rep2["new"])
-    r, rep = report(make_run(failing=["pipefail-lint"], logs={"pipefail-lint": ["pipefail-lint: a.sh:25: pipe into grep -q", "pipefail-lint: b.sh:31: pipe into grep -q"]}))
-    check("the same errors at other line numbers are not new", rep and rep["new"] == [], new(rep))
+    check("a gate check killed by a signal is a failure by its name",
+          rep and rep["new"] == ["audit failed"] and "exit status 139" in json.dumps(rep["failures"]), new(rep))
+    r, rep = report(make_run(failing=["audit"], logs={"audit": ["audit: other output"]}))
+    check("and failing again, with other output: not new", rep and rep["new"] == [], new(rep))
+    report(make_run())
+    r, rep = report(make_run(failing=["audit"]))
+    check("failing after a day it passed: new again", rep and rep["new"] == ["audit failed"], new(rep))
     report(make_run())
     report(make_run(tests=tests_out("before saturation")))
     big = [f"o{i}" for i in range(dm.MAX_FAILS + 3)]
@@ -372,13 +356,6 @@ try:
     r, rep = report(make_run(tests=tests_out("before saturation", "after saturation")))
     check("after saturation, compared with the run before it",
           rep and rep["new"] == ["tests: after saturation"], new(rep))
-    blog = ["✖ [1/9] Building VerifiedCC.Slow (2.3s)", "error: VerifiedCC/Slow.lean:1:1: bad"]
-    r, rep = report(make_run(failing=["build"], logs={"build": blog}, rc={"build": 124}, skip_after_build=True))
-    check("a build cut short still reports the module it saw failing",
-          rep and "build: VerifiedCC.Slow failed" in rep["new"] and "build" not in rep["complete"], new(rep))
-    r, rep = report(make_run(failing=["check-axioms"], logs={"check-axioms": ["FAIL check-axioms rejected probeGood", "PASS one"]}))
-    r, rep = report(make_run(failing=["check-axioms"], logs={"check-axioms": ["FAIL check-axioms rejected probeGood", "PASS one", "PASS two", "progress 3"]}))
-    check("passing lines and progress beside an unchanged FAIL line are nothing new", rep and rep["new"] == [], new(rep))
     r, rep = report(make_run(tests=["PASS a", "---", "0 passed, 0 failed"], rc={"tests": 0}))
     check("a summary that passes nothing is no baseline", rep and "tests" not in rep["complete"], rep and rep["complete"])
     report(make_run())

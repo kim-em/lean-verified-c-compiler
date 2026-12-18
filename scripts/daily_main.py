@@ -23,31 +23,34 @@ A run directory holds:
                   the exit status, or "skip" when it was not run
   logs/NAME.log   each check's output; logs/tests.log is tests/run.sh's
 
-A failure is identified by its key, one line of text: "setup: MESSAGE";
-"build: MODULE failed" for each target Lake reports failing; "NAME: LINE"
-for each FAIL line of a check (tests/run.sh is the check "tests"); and for
-a failing check otherwise "NAME: COMMAND failed (output DIGEST)", DIGEST an
-order-independent fingerprint of its other output lines (digits left out). Lines are normalised: the worktree's, the
-run's and the state directory's paths, the suffixes of mktemp names in
-temporary directories and user-space addresses are replaced. The same key
-twice in one run is numbered (" [2]").
+A failure is identified by its key, one line of text (ledger ack 108):
+"setup: MESSAGE"; for a check other than the tests (the gate checks), its
+name only, "NAME failed", with its log's last lines attached; and for
+tests/run.sh (the check "tests"), "tests: NAME" for each FAIL line, NAME as
+run.sh prints it, normalised: the worktree's, the run's and the state
+directory's paths, the suffixes of mktemp names in temporary directories
+and user-space addresses are replaced. The same key twice in one run is
+numbered (" [2]"). Past MAX_FAILS FAIL lines the tests are saturated: one
+key says so.
 
 The baseline of each source (setup and each check) is the newest earlier
-reported run that observed that source completely (the check ran to its
-end: no timeout or kill, and for the tests their summary), so a run whose
-build failed, and so skipped the rest, or that was cut short, does not make
-the next day's old failures new. A failure is new if its key is not in its
+reported run that observed it. A gate check is observed whenever it ran;
+the tests only when tests/run.sh ran to its end with a summary that agrees
+with its exit status and its FAIL lines, unsaturated, so a run whose build
+failed, and so skipped the rest, or that was cut short, does not make the
+next day's old test failures new. A failure is new if its key is not in its
 source's baseline. New failures that could not be filed (gh failing,
 --no-issue, or more than one issue body holds) are kept in
 STATE/pending.json until a run files them, whether or not they still fail;
 they go first in the next issue. Before filing, the open issues are
-checked for one that already lists the batch, so a run that filed and then
-stopped before its report does not file the same issue again.
+checked for one that already lists the batch, and RUN/filed.json records
+what this run filed, so a run that filed and then stopped before its
+report does not file again.
 
-A run whose suite was started but whose state.txt does not say "done" was
-interrupted; that is a setup failure. Exit statuses from 124 up (timeouts,
-signals, launch failures) mean a check was cut short: its FAIL lines count,
-but it is no baseline.
+A run whose state.txt does not say "done" was interrupted; that is a setup
+failure. A tests/run.sh exit status from 124 up (timeouts, signals, launch
+failures) means it was cut short: its FAIL lines count, but it is no
+baseline.
 """
 import argparse
 import collections
@@ -112,25 +115,15 @@ def lines_of(f, norm, limit=1 << 20):
         yield l
 
 
-def h60(s):
-    return int(hashlib.sha256(s.encode(errors="replace")).hexdigest()[:15], 16)
-
-
 class Log:
-    """One pass over a log, keeping bounded parts of it: its FAIL lines and
-    the targets Lake reports failing (up to a bound; past it the log is
-    saturated), its first error lines and last lines (for display),
-    order-independent fingerprints of its other lines (digits left out:
-    line numbers and counts move), and its summary (tests/run.sh's last
-    line)."""
+    """One pass over a log, keeping bounded parts of it: its FAIL lines (up
+    to a bound; past it the log is saturated), its last lines and its
+    summary (tests/run.sh's last line)."""
 
     def __init__(self, path, norm=lambda s: s):
-        self.fails, self.targets = [], []
-        self.nfails = 0
-        self.errors, self.tail = [], collections.deque(maxlen=TAIL_LINES)
-        self.diag_sum = self.other_sum = 0
+        self.fails, self.nfails = [], 0
+        self.tail = collections.deque(maxlen=TAIL_LINES)
         self.summary = None
-        seen_targets = set()
         try:
             f = open(path, errors="replace")
         except OSError:
@@ -143,43 +136,20 @@ class Log:
                     self.nfails += 1
                     if len(self.fails) <= MAX_FAILS:
                         self.fails.append(l)
-                elif not l.startswith("PASS "):
-                    h = h60(re.sub(r"\d+", "#", l))
-                    self.other_sum = (self.other_sum + h) % (1 << 60)
-                    if re.search(r"error|fail|Error|sorry", l):
-                        self.diag_sum = (self.diag_sum + h) % (1 << 60)
-                        if len(self.errors) < DETAIL_LINES:
-                            self.errors.append(clip(l))
-                m = re.match(r"✖ \[\d+/\d+\] \S+ (\S+)", l)
-                if m and m.group(1) not in seen_targets and len(self.targets) <= MAX_TARGETS:
-                    seen_targets.add(m.group(1))
-                    self.targets.append(m.group(1))
                 self.tail.append(l)
         if self.tail and re.fullmatch(r"\d+ passed, \d+ failed( \(areas: [a-z,-]+\))?", self.tail[-1]):
             self.summary = self.tail[-1]
 
     def saturated(self):
-        return len(self.fails) > MAX_FAILS or len(self.targets) > MAX_TARGETS
+        return len(self.fails) > MAX_FAILS
 
-    def fail_keys(self, name):
-        """The keys of its FAIL lines (and failing targets), or, saturated,
-        one key saying so: past the bounds no line-by-line comparison is
-        made, and the observation is no baseline."""
-        if len(self.fails) > MAX_FAILS:
-            return [(name, f"{name}: more than {MAX_FAILS} FAIL lines", [f"{self.nfails} FAIL lines; see the logs"])]
-        return [(name, f"{name}: " + l[5:].strip(), [clip(l)]) for l in self.fails]
-
-    def target_keys(self):
-        if len(self.targets) > MAX_TARGETS:
-            return [("build", f"build: more than {MAX_TARGETS} targets failed", ["see the logs"])]
-        return [("build", f"build: {t} failed", self.detail()) for t in self.targets]
-
-    def fingerprint(self):
-        return f"{(self.diag_sum or self.other_sum):015x}"[:12]
+    def fail_keys(self):
+        if self.saturated():
+            return [("tests", f"tests: more than {MAX_FAILS} FAIL lines", [f"{self.nfails} FAIL lines; see the logs"])]
+        return [("tests", "tests: " + l[5:].strip(), [clip(l)]) for l in self.fails]
 
     def detail(self):
-        pick = self.errors if self.errors else list(self.tail)
-        return [clip(l) for l in pick] or ["(no output)"]
+        return [clip(l) for l in self.tail] or ["(no output)"]
 
 
 class Normaliser:
@@ -249,11 +219,11 @@ def collect(run):
         if name == "tests":
             collect.summary = log.summary
         fails += check_failures(name, status, cmd, log, norm)
-        if cut_short(status):
-            fails.append((name, f"{name}: did not run to the end"
+        if name == "tests" and cut_short(status):
+            fails.append((name, "tests: did not run to the end"
                           + (" (the suite stopped before it finished)" if status is None else f" (exit status {status})"),
-                          [clip(l) for l in log.tail] or ["(no output)"]))
-        elif observed_whole(name, status, log):
+                          log.detail()))
+        if observed_whole(name, status, log):
             complete.add(name)
     out = {}
     for source, key, detail in fails:
@@ -273,55 +243,37 @@ def read_small(p, limit=1 << 20):
         return []
 
 
-GATES = {"statement-deps", "check-axioms", "audit", "spec-imports", "pipefail-lint"}
-
-
 def observed_whole(name, status, log):
-    """Whether a check that ran to its end observed everything it checks,
-    so that its failures can be a baseline: not saturated; the gate scripts
-    exit 2 when they cannot check; the tests need a summary that counts
-    some test, agrees with the exit status (0, or 1 with failures) and has
-    a FAIL line for every failure it counts."""
-    if log.saturated() or (name in GATES and status == "2"):
+    """Whether a check's run can be a baseline: a gate check, whenever it
+    ran; the tests, when tests/run.sh ran to its end, unsaturated, with a
+    summary that counts some test, agrees with the exit status (0, or 1
+    with failures) and has a FAIL line for every failure it counts."""
+    if name != "tests":
+        return True
+    if cut_short(status) or log.saturated() or not log.summary:
         return False
-    if name == "tests":
-        if not log.summary:
-            return False
-        passed, failed = map(int, re.match(r"(\d+) passed, (\d+) failed", log.summary).groups())
-        return passed > 0 and failed <= log.nfails and status == ("1" if failed else "0")
-    return True
+    passed, failed = map(int, re.match(r"(\d+) passed, (\d+) failed", log.summary).groups())
+    return passed > 0 and failed <= log.nfails and status == ("1" if failed else "0")
 
 
 def check_failures(name, status, cmd, log, norm):
     if name == "tests":
         return tests_failures(log, status, norm)
-    out = log.fail_keys(name)
-    if name == "build":
-        out += log.target_keys()  # also from a build cut short
-    if cut_short(status) or status == "0" or (name == "build" and log.targets):
-        return out
-    # Otherwise its diagnostics (or, with none, the rest of its output),
-    # fingerprinted, tell one failure from another; beside FAIL lines only
-    # if it printed diagnostics of its own.
-    if out and not log.diag_sum:
-        return out
-    what = "could not check" if name in GATES and status == "2" else "failed"
-    out.append((name, f"{name}: {cmd} {what} (output {log.fingerprint()})", [f"exit status {status}"] + log.detail()))
-    return out
+    if status == "0":
+        return []
+    # A gate check: its name is the key (ledger ack 108); the detail is
+    # its exit status and the last lines of its log.
+    how = "the suite stopped before it finished" if status is None else f"exit status {status}"
+    return [(name, f"{name} failed", [f"{cmd or name}: {how}"] + log.detail())]
 
 
 def tests_failures(log, status, norm):
-    out = log.fail_keys("tests")
+    out = log.fail_keys()
     tail = [clip(l) for l in log.tail] or ["(no output)"]
-    last = log.tail[-1] if log.tail else "(no output)"
     if cut_short(status):
         return out
     if not log.summary:
-        # Stopped before its summary: the key keeps its last line and a
-        # fingerprint of the rest, so that another reason to stop is another
-        # failure.
-        out.append(("tests", f"tests: tests/run.sh stopped before its summary: {last} (output {log.fingerprint()})",
-                    [f"exit status {status}"] + tail))
+        out.append(("tests", "tests: tests/run.sh stopped before its summary", [f"exit status {status}"] + tail))
         return out
     m = re.match(r"(\d+) passed, (\d+) failed", log.summary)
     passed, failed = int(m.group(1)), int(m.group(2))
@@ -335,7 +287,7 @@ def tests_failures(log, status, norm):
     if status == "1" and not failed:
         out.append(("tests", "tests: tests/run.sh exited 1 with no failure counted", [log.summary] + tail))
     if status != "0" and not nfail and not failed:
-        out.append(("tests", "tests: tests/run.sh failed without a FAIL line: " + last, [f"exit status {status}"] + tail))
+        out.append(("tests", "tests: tests/run.sh failed without a FAIL line", [f"exit status {status}"] + tail))
     if passed == 0:
         out.append(("tests", "tests: tests/run.sh passed no test", [log.summary]))
     return out

@@ -21,7 +21,8 @@
 #    area. A failed build skips the rest. The scope is stopped afterwards,
 #    so nothing it started outlives the run.
 # 3. Compares the failures with the earlier runs under
-#    $DAILY_MAIN_STATE/runs and, for new ones, files one issue on
+#    $DAILY_MAIN_STATE/runs (a gate check by its name, the tests by the
+#    names on their FAIL lines) and, for new ones, files one issue on
 #    kim-em/lean-verified-c-compiler ("Daily main run DATE TIME AEDT: N new
 #    failures", AEST in winter), unless an open issue of this script's already lists them
 #    all (scripts/daily_main.py; --no-issue files none and leaves them for
