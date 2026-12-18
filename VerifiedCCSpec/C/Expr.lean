@@ -1360,9 +1360,14 @@ format has no rule). -/
   modelled: it has no step, and is outside the semantics (stuck: `sqrt` is
   not in `NodeInSlice`; an indeterminate operand is undefined,
   `RedUB.sqrtOperand`). The operand's accesses are settled when the
-  builtin returns, as for the other builtins (C17 6.5.2.2p10). -/
+  builtin returns, as for the other builtins (C17 6.5.2.2p10). The node's
+  type is `double`: `fabsf` and `fabsl` (the `fabs` node at `float` and
+  `long double`, lean-c-frontend#230) have no step, also where `long
+  double` has `double`'s format and its value is a `.f64`
+  (`Target.x86_64_linux_ldbl64`); C17 6.2.5p10 keeps the types apart. -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
       (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
+      ty.ty = .float .double →
       Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settleCall) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
@@ -2558,7 +2563,8 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- semantics (stuck); on an indeterminate operand it is undefined
   -- (`RedUB.sqrtOperand`). Not `fabsf` or `fabsl` either, the same node
   -- at `float` or `long double` (lean-c-frontend#230), which have no rule:
-  -- stuck, not undefined.
+  -- they are outside the slice (stuck, not undefined), and the intake
+  -- refuses them (`slice.expr`, as `fabs` at every type).
   | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
   -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
