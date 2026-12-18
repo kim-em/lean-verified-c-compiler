@@ -396,7 +396,15 @@ theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
     cases he
     exact List.mem_zipIdx_iff_getElem?.1 hm
 
-theorem objDef_pos {ps : List Program} [Profiles ps] (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p) {s : C.Sym}
+/-- `Typed.globalSize` at the flag. -/
+theorem typedAt_globalSize {fl : Bool} {p : Program} (h : Frontend.TypedAt fl p) :
+    ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
+  simp only [Frontend.TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
+  exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
+
+theorem objDef_pos {fl : Bool} {ps : List Program} [Profiles ps]
+    (ht : ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p) {s : C.Sym}
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
     (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
@@ -408,15 +416,15 @@ theorem objDef_pos {ps : List Program} [Profiles ps] (ht : ∀ p ∈ ps, Fronten
   have hP : P ∈ ps := unitsOf_mem hu
   rw [CStep.comps_of_unit (unitsOf_get hu)] at hn
   have h := (ht P hP).1
-  obtain ⟨sz, hsz, hpos⟩ := option_any (h.globalSize g (List.mem_filter.1 hg').1 (by simp [hdef]))
+  obtain ⟨sz, hsz, hpos⟩ := option_any (typedAt_globalSize h g (List.mem_filter.1 hg').1 (by simp [hdef]))
   rw [hn] at hsz; cases hsz
   exact of_decide_eq_true hpos
 
-/-- **The objects of a startup memory have positive sizes**: the units'
-(`Typed`), the environment's external objects and its own static
+/-- **The objects of a startup memory have positive sizes**, for units
+that lower at either flag: the units' (`TypedAt fl`), the environment's external objects and its own static
 storage (`InitMem`, C17 6.2.6.1p2). -/
-theorem objPos_init {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem} (hl : ps.mapM lower = .ok us)
-    (ht : ∀ p ∈ ps, Frontend.Typed p ∧ Proof.Progress.Scoped p)
+theorem objPos_init {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
+    (hl : ps.mapM (lowerAt fl) = .ok us) (ht : ∀ p ∈ ps, Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p)
     (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
   intro b blk hb _ hob
   by_cases hs : b < (srcL ps).syms.length
