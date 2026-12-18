@@ -7163,7 +7163,9 @@ environment has control (`State.wait`), it may:
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call (`CallInTarget`: the shared live
   function block revealed at `fa`; two units' `static` functions of one
-  name are two addresses, `callIn_by_address`). The definition
+  name are two addresses, `callIn_by_address`; for the memory it is
+  judged in, see `EnvViolation`, `EnvRespOK` and `Step.callIn`, issue
+  #487). The definition
   must not be variadic; a K&R definition may be called, its arguments
   read with the types it receives (the promoted ones, `Param.incoming`),
   which is how a caller with a matching prototype passes them (a foreign
