@@ -92,8 +92,9 @@ section-name table, a symbol table with a local and two global symbols.
   a thread-local symbol's offset is no address in it),
   `relro_padding_kept` (it stays in the view when any one condition of
   `Elf.File.relroPadding` fails: the name, `SHT_NOBITS`, `SHF_WRITE` in
-  its header, no symbol of either table in it by raw `st_value` (whatever
-  its section, absolute ones included) or by section index, ending where
+  its header, no symbol of either table in it by raw `st_value` (a
+  non-TLS symbol, whatever its section, absolute ones included) or by
+  section index (any symbol), ending where
   `PT_GNU_RELRO` ends; and when its segment is executable) and
   `relro_padding_read_first` (a nonempty section meeting them is still refused
   for an overlap, a missing permission, no loading segment, or a range in

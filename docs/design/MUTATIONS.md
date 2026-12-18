@@ -6260,8 +6260,9 @@ allocated sections into the view), out of the
 section view only under all of
 `Elf.File.relroPadding`'s conditions (docs/TRUST.md). Eight mutants
 drop a condition or one of its separate checks: the name; the type and
-the header's `SHF_WRITE` (two rows); the symbol value check (a raw
-`st_value` in the section's range, whatever the symbol's section), the symbol index check
+the header's `SHF_WRITE` (two rows); the symbol value check (a non-TLS
+symbol's raw `st_value` in the section's range, whatever its section),
+the symbol index check (any symbol)
 and the dynamic symbol table (three rows); and the RELRO end and that the
 segment is `PT_GNU_RELRO` (two rows). One more reads a thread-local
 symbol's offset as an address, one compares a reserved section index
