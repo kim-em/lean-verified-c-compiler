@@ -101,7 +101,8 @@ declaration: every symbol attribute the frontend keeps other than
 `visibility` there, `used` on an object declaration that is no
 definition, and `nocommon` makes no difference under the default
 `-fno-common`, which is the only mode `lean-cc` accepts, unless it
-overrides an explicit `common` on the same declaration); they are
+keeps an explicit `common`, on any declaration of the object, from
+taking effect); they are
 refused all the same, conservatively. The function hints `noinline`,
 `always_inline` and `noreturn` are not refused there: they change no
 linkage and no symbol resolution (whether a local out-of-line copy of an
@@ -111,7 +112,7 @@ def pointerAttrs : List (String × String) :=
   [("section", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and put the object or function in the named section, so lean-cc could place it differently from GCC"),
    ("used", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and force an otherwise unreferenced definition to be emitted, so lean-cc could omit it"),
    ("common", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the object a common symbol, so lean-cc could emit an ordinary definition instead"),
-   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing unless it overrides an explicit 'common'; it is refused with the other symbol attributes written there"),
+   ("nocommon", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC can apply it to the declaration and so keep a tentative definition from being a common symbol, which under lean-cc's -fno-common changes nothing unless it keeps an explicit 'common' on a declaration of the object from taking effect; it is refused with the other symbol attributes written there"),
    ("weak", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol weak, so lean-cc could emit a strong one"),
    ("alias", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned', GCC can apply it to the declaration and make the symbol an alias of another, so lean-cc could emit a different symbol"),
    ("visibility", "after a pointer declarator's '*', where lean-c-frontend keeps only 'aligned'; GCC 11.5 and 14 ignore it there, with a warning, but it is refused with the other symbol attributes written there"),
@@ -298,25 +299,31 @@ def placementAttrsIn (d : Dialect) (file text : String) (prov? : Option Internal
 
 /-! ## Feature queries
 
-The built-in preprocessor answers `__has_attribute(a)` (and
-`__has_c_attribute(gnu::a)`) from what the frontend honours: 0 for
-`noinit`, `persistent`, `retain`, `common` and `nocommon`, to which GCC
-answers 1. So `#if __has_attribute(noinit)` selects, under `lean-cc`, a
-branch without the attribute, which the scan never sees. The driver
+The built-in preprocessor answers `__has_attribute`, `__has_cpp_attribute`
+and `__has_c_attribute` from its own feature table
+(`InternalCpp.hasAttribute`, `hasCAttribute`; 0 for `__has_cpp_attribute`),
+which lacks `noinit`, `persistent`, `retain`, `common` and `nocommon`, and
+answers 0 for a `gnu::`-scoped `__has_attribute`; GCC's answers depend
+on its version and dialect (GCC 11.5 and 14 answer 1 to
+`__has_attribute(noinit)`; GCC 11.5 answers 0 to
+`__has_c_attribute(gnu::section)` under `-std=c17`, which the frontend
+answers 1). A guard on such a query can so select a different branch
+under `lean-cc` than under GCC, one the scan never sees. The driver
 records the queries the preprocessor makes (its `Host.query?`, which
-answers none of them, so the frontend's own answers stand) and refuses
-a unit that makes one on such a name (`queryRefused`). -/
-
-/-- The attributes of `placementAttrs` and `pointerAttrs` to which the
-built-in preprocessor's `__has_attribute` answers 0
-(`InternalCpp.hasAttribute`), and GCC 1. -/
-def queryAttrs : List String :=
-  ((placementAttrs ++ pointerAttrs).map (·.1)).filter fun n => InternalCpp.hasAttribute n == 0
+answers none of them, so the frontend's own answers stand) and refuses,
+conservatively, a unit that makes any attribute query on a name of
+`placementAttrs` or `pointerAttrs`, whatever the branches contain
+(`queryRefused`). The one exception is a plain `__has_attribute(a)` to
+which the frontend answers 1, as GCC 11.5 and 14 do in every dialect
+(`section`, `used`, `weak`, `alias`, `visibility`, `tls_model`,
+`gnu_inline`): glibc's `<sys/cdefs.h>` asks `__has_attribute (__used__)`. -/
 
 /-- The attribute that a recorded feature query `q` (`op(arg)`, as the
-preprocessor writes it, `Engine.query`) asks about, when it is one of
-`queryAttrs`: `__has_attribute(a)`, `__has_cpp_attribute(a)` or
-`__has_c_attribute(gnu::a)`, in any `__a__` spelling. -/
+preprocessor writes it, `Engine.query`) asks about, when the driver
+refuses it: one of `placementAttrs` or `pointerAttrs`, in any `__a__`
+spelling, unscoped or under `gnu`/`__gnu__`, asked by
+`__has_attribute`, `__has_cpp_attribute` or `__has_c_attribute`, except a
+plain `__has_attribute(a)` that the frontend answers 1. -/
 def queryRefused (q : String) : Option String :=
   -- Surrounding blanks, and (for the operand) the closing parenthesis.
   let strip (p : Char → Bool) (x : String) : String :=
@@ -324,20 +331,22 @@ def queryRefused (q : String) : Option String :=
   let blank (c : Char) : Bool := c.isWhitespace
   match q.splitOn "(" with
   | op :: rest =>
+    let op := strip blank op
     let arg := strip (fun c => c.isWhitespace || c == ')') ("(".intercalate rest)
-    let name? : Option String :=
-      if strip blank op == "__has_attribute" || strip blank op == "__has_cpp_attribute" then
-        match arg.splitOn "::" with
-        | [a] => some a
-        | [ns, a] => if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (strip blank a) else none
-        | _ => none
-      else if strip blank op == "__has_c_attribute" then
-        match arg.splitOn "::" with
-        | [ns, a] => if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (strip blank a) else none
-        | _ => none
-      else none
-    match name? with
-    | some a => let n := normName a; if queryAttrs.contains n then some n else none
+    if !(op == "__has_attribute" || op == "__has_cpp_attribute" || op == "__has_c_attribute") then
+      none
+    else
+    let parsed : Option (Bool × String) := match arg.splitOn "::" with
+      | [a] => some (false, a)
+      | [ns, a] =>
+        if strip blank ns == "gnu" || strip blank ns == "__gnu__" then some (true, strip blank a) else none
+      | _ => none
+    match parsed with
+    | some (isScoped, a) =>
+      let n := normName a
+      if !((placementAttrs ++ pointerAttrs).any (·.1 == n)) then none
+      else if op == "__has_attribute" && !isScoped && InternalCpp.hasAttribute arg == 1 then none
+      else some n
     | none => none
   | [] => none
 

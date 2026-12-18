@@ -2427,20 +2427,28 @@ printf 'int x __attribute__((retain));\nint pick(int u) { switch (u) { case 0 ..
 if "$cc" -fsyntax-only "$out/pa-first.c" 2>"$out/s1.err"; then fail "intake: pa-first.c must be refused"
 else grep -qF "[slice.case-range]" "$out/s1.err" && ! grep -qF "[slice.placement-attribute]" "$out/s1.err" \
   && pass "intake: an earlier refusal (a case range) is reported alone" || fail "intake: pa-first.c: $(head -3 "$out/s1.err")"; fi
-# Feature queries the built-in preprocessor answers 0 and GCC 1 are
-# refused (the guarded attribute would otherwise vanish before the scan);
-# one it answers as GCC does is not. Accepted units: an identifier or an
-# argument spelling a refused name, 'aligned' after '*' and a function
-# hint after '*' are not refused.
+# Attribute feature queries on the refused attributes are refused (a
+# guard could otherwise select, under the built-in preprocessor, a branch
+# GCC does not), each with the query named; a plain __has_attribute the
+# frontend answers 1, as GCC does, is not (glibc asks __has_attribute
+# (__used__)). Accepted units: an identifier or an argument spelling a
+# refused name, 'aligned' and a function hint after '*'.
+pa_q() { # file, std, expected query text
+  if "$cc" -std="$2" -fsyntax-only "$out/$1.c" 2>"$out/s1.err"; then fail "intake: $1.c (the query $3) must be refused"
+  else grep -F -- "the preprocessor query $3 is outside the slice" "$out/s1.err" | has -F -- "[slice.placement-attribute]" \
+    && pass "intake: $1.c, the query $3, is refused" || fail "intake: $1.c: $(head -3 "$out/s1.err")"; fi
+}
 printf '#if __has_attribute(noinit)\n__attribute__((noinit))\n#endif\nint x;\nint main(void) { return x; }\n' > "$out/pa-q1.c"
+pa_q pa-q1 gnu17 "__has_attribute(noinit)"
 printf '#if __has_c_attribute(gnu::retain)\n#define KEEP __attribute__((retain))\n#else\n#define KEEP\n#endif\nKEEP int y = 1;\nint main(void) { return y - 1; }\n' > "$out/pa-q2.c"
-for q in pa-q1 pa-q2; do
-  if "$cc" -std=gnu17 -fsyntax-only "$out/$q.c" 2>"$out/s1.err"; then fail "intake: $q.c (a feature query on a placement attribute) must be refused"
-  else grep -qF "[slice.placement-attribute]" "$out/s1.err" \
-    && pass "intake: $q.c, a feature query on a placement attribute, is refused" || fail "intake: $q.c: $(head -3 "$out/s1.err")"; fi
+pa_q pa-q2 gnu17 "__has_c_attribute(gnu::retain)"
+for q in "__has_cpp_attribute(section)" "__has_attribute(gnu::section)" "!__has_c_attribute(gnu::section)"; do
+  n=pa-q-$(printf '%s' "$q" | tr -c 'a-z' '_')
+  printf '#if %s\n# define ATTR __attribute__((section(".bank")))\n#else\n# define ATTR\n#endif\nint *ATTR x;\nint main(void) { return x == 0; }\n' "$q" > "$out/$n.c"
+  pa_q "$n" c17 "${q#!}"
 done
-printf '#if __has_attribute(section)\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
-if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*' and a query GCC answers alike are accepted"
+printf '#if !__has_attribute(section) || !__has_attribute(__used__)\n#error the frontend answers 1\n#endif\nint retain;\nint g __attribute__((aligned(sizeof (retain))));\nint * __attribute__((aligned(8))) p;\nstatic int * __attribute__((noinline)) f(void) { return 0; }\nint main(void) { int a[2] = { 0, 1 }; return a[a[0]] + retain + (f() != 0) + (p != 0); }\n' > "$out/pa-ok.c"
+if "$cc" -std=gnu17 -fsyntax-only "$out/pa-ok.c" 2>"$out/s1.err"; then pass "intake: names spelling a placement attribute, aligned and noinline after '*' and a plain __has_attribute answered 1 are accepted"
 else fail "intake: pa-ok.c must be accepted: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable

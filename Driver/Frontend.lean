@@ -584,13 +584,13 @@ def placementRejections (d : LeanCFrontend.Dialect) (file text : String)
     { id := "slice.placement-attribute", loc := some pos,
       message := s!"the attribute '{n}' is outside the slice: {why}" }
 
-/-- The rejections of the feature queries on placement attributes that
-the built-in preprocessor answers differently from GCC
-(`PlacementAttr.queryRefused`), once each. -/
+/-- The rejections of the feature queries on the attributes that
+`PlacementAttr` refuses, whose answer can differ between the built-in
+preprocessor and GCC (`PlacementAttr.queryRefused`), once each. -/
 def queryRejections (qs : Array String) : Array VerifiedCC.Frontend.Slice.Rejection :=
   (qs.toList.eraseDups.filterMap fun q => (PlacementAttr.queryRefused q).map (q, ·)).toArray.map fun (q, n) =>
     { id := "slice.placement-attribute", loc := none,
-      message := s!"the preprocessor query {q} is outside the slice: lean-c-frontend's preprocessor answers 0 for the attribute '{n}', which it does not honour everywhere GCC does, and GCC answers 1, so the unit could select different code from GCC's" }
+      message := s!"the preprocessor query {q} is outside the slice: it asks about the attribute '{n}', which lean-c-frontend does not honour everywhere GCC does, and lean-c-frontend's preprocessor can answer it differently from GCC (depending on GCC's version and dialect), so the unit could select different code from GCC's" }
 
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
