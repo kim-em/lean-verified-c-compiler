@@ -9,16 +9,20 @@ import VerifiedCCSpec.C.Profile
 # Events, the environment's operations, and external contracts
 
 The linked units interact with an environment (PLAN.md, *Open
-semantics*): it answers external calls, calls into the units (also as
-callbacks during an external call), and reads and writes the memory
-shared with it. This file defines
+semantics*): it answers external calls and runs the units' `asm`
+blocks, calls into the units (also as callbacks during an external call
+or an `asm` block), and reads and writes the memory shared with it;
+in a block's own responses it accesses what the block's permissions
+allow instead, its memory operands, shared or not, included
+(`Mem.AsmOps`, `Mem.AsmBadOps`). This file defines
 
 * the trace events (`Event`), with ABI-level values;
 * the environment's operations on memory (`EnvOp`), carried by its
   responses so that what it observes and changes is in the trace, and
   their effect (`EnvOps`) or contract violation (`EnvBadOps`);
 * the external-contract format (`Contract`): how the allowed behaviour of
-  an external function is specified.
+  an external function is specified, with the contracts of `asm` blocks
+  (`AsmContract`) and of the top-level caller (`EnvSpec.topLevel`).
 
 docs/C-SEMANTICS.md, *The environment* and *External contracts*.
 -/
@@ -75,8 +79,9 @@ pending call, `retOut`) is that of a `void` function. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
   | extCall (f : String) (args : List AbiVal)
-  /-- The innermost pending external call returns, after the
-  environment's operations `ops`. -/
+  /-- The pending external call at the head of the waiting stack
+  returns, after the environment's operations `ops` (with an `asm` block
+  at the head, an `extRet` is no return: see `EnvViolation`). -/
   | extRet (v : Option AbiVal) (ops : List EnvOp)
   /-- The environment calls the units' function at address `fa` (the
   ABI calls an address: a function exported or whose address escaped,
@@ -88,18 +93,29 @@ inductive Event where
   the environment is mapped in `mem`, and is the object's byte where
   that is defined). -/
   | retOut (v : Option AbiVal) (mem : Snapshot)
-  /-- The process terminates with status `status`: the environment
-  ends an `exit` call (C11 7.22.4.4), including the one that returning
-  from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
-  contract specifies, whose operations are `ops` (the output of flushing
-  the streams, 7.22.4.4p4, and the reads of the buffers it flushes). -/
+  /-- The process terminates with status `status`, after the operations
+  `ops`, as the contract of the head of the waiting stack (an external
+  call or an `asm` block, which also limits `ops` to input and output,
+  `asmRespOK`) or, with nothing pending, the top-level caller's allows
+  (`Step.exit`, `ContractOK`). One case is the environment ending an
+  `exit` call (C11 7.22.4.4), including the one that returning from the
+  initial call of `main` is (5.1.2.2.3, `closedLTS`), after the exit
+  processing its contract specifies, whose operations then include, for
+  example, the output of flushing the streams (7.22.4.4p4) and the reads
+  of the buffers it flushes. -/
   | exit (status : BitVec 32) (ops : List EnvOp)
-  /-- The process terminates abnormally (`abort`, C11 7.22.4.1), after
-  `ops` (whether streams are flushed is implementation-defined,
-  7.22.4.1p2: the contract says). -/
+  /-- The process terminates abnormally, after `ops`, as the contract of
+  the head of the waiting stack (an external call or an `asm` block,
+  which also limits `ops` to input and output, `asmRespOK`) or, with
+  nothing pending, the top-level caller's allows (`Step.abort`,
+  `ContractOK`). One case is the environment ending an `abort` call
+  (C11 7.22.4.1), where whether streams are flushed is
+  implementation-defined (7.22.4.1p2: the contract says). -/
   | abort (ops : List EnvOp)
-  /-- During the innermost pending external call, the environment makes
-  the operations `ops` and keeps control: the call is still pending. So
+  /-- During the pending external call at the head of the waiting stack,
+  the environment makes the operations `ops` and keeps control: the call
+  is still pending (with an `asm` block at the head, an `envStep` is no
+  step of a call: see `EnvViolation`; a block's are `asmStep`). So
   a function that writes a byte and then computes for ever has the
   byte in its trace (`Step.envStep`, then `Step.envIdle`). -/
   | envStep (ops : List EnvOp)
@@ -132,7 +148,10 @@ inductive Event where
   values (`ToAbi`: a pointer is its address, and exposes its block); the
   address of a memory operand (which exposes its object); `none` for a
   write-only (`=`) register output. The environment then has control,
-  until the block ends (`asmRet`), terminates the process, or diverges. -/
+  until the block ends (`asmRet`), calls back into the units (`callIn`,
+  from a block with `asmMemory`; the block stays pending, and the
+  callee's `retOut` gives control back to the environment during it),
+  terminates the process, traps (`Step.asmTrap`), or diverges. -/
   | asm (info : LeanCFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
   /-- The innermost pending `asm` block ends, after its operations `ops`
   (on the memory its contract lets it access: `Mem.AsmOps`), with the
@@ -439,7 +458,8 @@ structure AsmContract where
 its operands and clobbers. -/
 def AsmContract.any : AsmContract := {}
 
-/-- The contracts of the environment's functions, and the image's area. -/
+/-- The contracts of the environment's functions, of the units' `asm`
+blocks and of the top-level caller, and the image's area. -/
 structure EnvSpec where
   contract : String → Contract := fun _ => Contract.any
   /-- The contract of each `asm` statement of the units, by the block
@@ -466,12 +486,16 @@ structure EnvSpec where
   blocks are placed as before (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
   /-- **The top-level caller's contract** (PR 21's third review): which
-  responses the environment may make while no external call is pending
-  (`topLevel log ev`, after the trace `log`): its calls into the units
+  responses the environment may make while nothing is pending (no
+  external call and no `asm` block: `ContractOK`'s case of the empty
+  stack; `topLevel log ev`, after the trace `log`): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
-  call, a response it forbids is a contract violation of the environment
-  (`Beh.envBad`), not undefined behaviour: so an exported
+  call and `AsmContract.allowed` for those during an `asm` block, a
+  response it forbids is a contract violation of the environment
+  (`Beh.envBad`), not undefined behaviour (which responses are
+  violations and which have no step: `EnvViolation`, `AsmViolation`):
+  so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
   top-level caller never passes `0` (`C.ContractOK`). Any response, by
   default. -/

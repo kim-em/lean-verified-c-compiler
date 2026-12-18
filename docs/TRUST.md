@@ -1391,11 +1391,17 @@ assumes of the other code in the process:
   of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
-  volatile read returns the object's bytes in the modelled memory: the
-  last value stored there by the units, or by the environment's
-  modelled writes (`EnvOp.write` to a shared object, during an external
-  call, or in the operations of a top-level call in, `exit` or
-  `abort`). Changes outside the modelled steps (C17 6.7.3p7: a
+  volatile read decodes the object's current bytes in the modelled
+  memory, each the last one written there, by the units or by the
+  environment's modelled byte writes (`EnvOp.write` to a shared object during an external
+  call, or in the operations of a top-level call in, `exit` or `abort`;
+  and, during an `asm` block, a write in the block's own `asmStep` or
+  `asmRet` to memory the block may write, which includes its memory
+  output operands, shared or not, `C.Mem.AsmOps`: the block's callbacks,
+  `exit` and `abort` carry input and output only); bytes an `asm`
+  block's start made indeterminate stay so until written (`C.asmKill`: bytes of a
+  write-only memory output that no memory input or read-write memory
+  output covers). Changes outside the modelled steps (C17 6.7.3p7: a
   memory-mapped device updated asynchronously, another thread, a signal
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the
@@ -2289,6 +2295,75 @@ the cases above:
   not covered; a static glibc, which sets TLS up itself, stays outside
   the check's scope as before.
 
+### lld's `.relro_padding` (issue #244)
+
+lld appends a zero-filled, writable `SHT_NOBITS` section,
+`.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
+boundary of lld's effective common page size (`-z common-page-size`,
+bounded by the maximum page size). `rawSections` loads and
+puts in the section view only nonempty allocated sections (other than
+`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
+region already ends on that boundary) is never in the section view, as
+no empty section is (its header and name are still decoded). A nonempty one it
+leaves out of the
+section view (`RawImage.sections`), as it leaves out the read-only notes
+and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`
+(`Target/Elf.lean`): its name, `SHT_NOBITS` and `SHF_WRITE` in its own
+header, no symbol of the symbol table or the dynamic symbol table in it
+(by an ordinary section index naming it, or by a raw `st_value` in its
+half-open range, whatever the symbol's section, absolute constants
+included, but for a thread-local symbol, whose value is an offset in the
+TLS block), and its end where a `PT_GNU_RELRO` segment ends. A
+nonempty one is first read as any section: its segment must load it and grant its flags
+(`rawSection`), it may not overlap another nonempty allocated section in
+image memory (`sectionOverlapErrors`, which leaves out `.tbss`), and it
+is kept when its segment is executable, so that an image the rest of
+the reader accepts is refused by the writable-and-executable check
+(which `--loader-only` reports; the full check may refuse it earlier,
+while building the model: by its layout, where it is a `.text` piece,
+or for a missing environment return label).
+
+Left out, it is no piece of the model: nothing of ours is placed there.
+Its bytes are still mapped writable memory until something makes the
+pages of `PT_GNU_RELRO` read-only. With a dynamic loader, that is the
+pages its rounding to the system page covers, which can be none of the
+padding (with `-z common-page-size` below the system page). A supported
+static `ET_EXEC` (no `PT_INTERP`) relies on the premise of *The dynamic
+loader* above: its startup code is trusted not to apply RELRO
+(`relroRanges` gives none for it). An `ET_DYN` file without
+`PT_INTERP` is either a static PIE, which `toRawImage` refuses, or a
+shared object, to which `ld.so` applies RELRO when it loads it, so
+`relroRanges` gives its ranges. What is trusted is that the section is
+lld's padding: no part of the program, which no code of the link
+addresses. A section failing any condition is left to the reader's
+ordinary rules; as lld writes it, a writable, non-executable
+`SHT_NOBITS` section (a `.bss` piece), the model's layout then refuses
+it when a nonempty writable file-backed section (`.data`) follows it (a
+writable and executable one is refused too: by the
+writable-and-executable check, once the rest of the reader accepts the
+image, or earlier, while the full check builds the model, by the layout
+or for a missing environment return label). A symbol that is not
+thread-local and whose raw `st_value` lands in the padding keeps it
+whatever it names (the index rule holds for every symbol type, a
+thread-local one too): with `--emit-relocs`, the local `STT_SECTION`
+symbol of a `.tbss` that starts where the padding starts keeps the
+padding, and the layout then refuses the image when a nonempty writable
+file-backed section (`.data`) follows it. `Target/ElfTests.lean` tests the section
+reader (`rawSections`) on constructed files: which keep the padding in
+the section view and which the reader refuses (`relro_padding_out`,
+`relro_padding_kept`, `relro_padding_read_first`). It also tests
+`toRawImage` on modified parsed records of one executable (the added
+section and headers are not encoded in its bytes): the padding omitted
+and kept, ending with `PT_GNU_RELRO` off a page boundary, in a segment
+running past it, and in lld's order between `.got` and `.data`
+(`relro_padding_whole`). Decoding the section and segment headers from
+bytes is the parser's, tested elsewhere in the file. docs/design/MUTATIONS.md lists mutants that
+drop each condition and each of its separate checks: the name, the type,
+writability, the address check, the index check, the dynamic symbol
+table, and the RELRO end and segment type, plus the thread-local
+exception, the ordinary-index rule (`SHN_ABS` names no section) and
+the executable-segment rule.
+
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
 **Which links get the check** (a summary of the rest of this section):
@@ -2306,11 +2381,34 @@ where it can be decided from the options, `Driver.linkRefusal`; after it,
 from the units the image carries, `Driver/Main.lean`), so with it every
 executable `lean-cc` produces from C is checked, or the build fails.
 
+A recorded unit a `--gc-sections` link discarded whole is no unit of the
+checked program: once the discard is established (with a retained local
+anchor as the witness that the image's local anchors were not all
+stripped, `-x`; a link that strips only some local symbols is not
+excluded by it, docs/DRIVER.md), it is named on standard
+output, its record certifies nothing, and the others are checked (`ImageCheck.discards`;
+docs/DRIVER.md, *Units the link discarded*). A unit the link kept part
+of is refused (the units established as discarded are still listed). A
+link whose recorded units all seem discarded, or some with no witness,
+is refused too (whatever `-fvcc-require-image-check` says), and that
+refusal names the units on standard error and none on standard
+output. The classification is not a
+premise of any theorem: a unit it calls discarded has no claim made
+about it, and any of its bytes still in the image would be foreign: code
+the model never runs, or data whose contents the model leaves open
+(foreign data, which our units read only as the interface's premises
+allow).
+
 PLAN.md (*Testing*, item 6) asks the linked-image check for every
 compiled program, with `lean-cc` failing if the image does not match.
 The driver (`Driver/Main.lean`, `Driver/Build.lean`) runs it, mandatory,
-after every link of C compiled in the same invocation (`CheckImage.postLink`,
-against the units compiled for the link, the foreign functions their
+after every link of C compiled in the same invocation (the post-link
+gate in `Driver/Main.lean`, which reads the map and the records, replays
+them, lists the discards and may refuse first, then the image comparison
+`CheckImage.postLink`,
+against the units compiled for the link that it kept (a unit a
+`--gc-sections` link discarded whole is listed instead; docs/DRIVER.md,
+*Units the link discarded*), the foreign functions their
 prototyped declarations name, `CUnit.foreignOf`, and their source
 interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code
@@ -2412,8 +2510,11 @@ invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
 with the check's flags), recompiles each recorded unit from its source,
-and checks the image against those units. The records are never trusted
-for soundness: a unit is recompiled and the image must match it, and a
+and checks the image against those of them the link kept (a unit a
+`--gc-sections` link discarded whole is listed and not compared; *Units
+the link discarded* in docs/DRIVER.md). The records are never trusted
+for soundness: a unit is recompiled, and the image must match each one
+the link kept, and a
 record that the link put into the image but the pre-scan did not find
 fails the link, as does an input the link included (by its map) whose
 record is not in the image (the map read by the columns GNU ld prints;
