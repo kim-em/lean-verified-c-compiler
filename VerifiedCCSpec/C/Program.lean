@@ -124,6 +124,9 @@ def nodeRefs : ExprNode → List String
   | .var (.global s _) => [s]
   | .var (.local _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  -- A label's address (GNU `&&label`) names a function's label, not a
+  -- symbol the program links; outside the slice (`Slice`, `slice.label-address`).
+  | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprRefs e
@@ -172,6 +175,7 @@ def stmtRefs : Stmt → List String
   | .vlaBound _ e | .vlaAlloc _ e _ => exprRefs e
   | .vlaExit _ j => stmtRefs j
   | .asm _ outs ins => exprArrRefs outs ++ exprArrRefs ins
+  | .computedGoto e => exprRefs e
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => []
 
 def stmtArrRefs : Array Stmt → List String
@@ -337,7 +341,9 @@ def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .addr sym off => match L.resolve u sym with
     | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
     | none => none
-  | .float80 _ | .float128 _ => none
+  -- A label's address (GNU `&&label`) has no bytes here: outside the
+  -- slice (`Slice.checkGlobal`, `slice.label-address`).
+  | .float80 _ | .float128 _ | .labelAddr .. => none
 
 /-- The initial bytes of the object `g` defined in unit `u`: its
 initialiser, or zeros for a tentative definition (C11 6.9.2p2,

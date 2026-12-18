@@ -663,7 +663,7 @@ def itemLen (L : Linked) (u : Nat) : DataItem → Option Nat
   | .float32 _ => some 4
   | .float64 _ => some 8
   | .addr sym _ => (L.resolve u sym).map fun _ => 8
-  | .float80 _ | .float128 _ => none
+  | .float80 _ | .float128 _ | .labelAddr .. => none
 
 theorem itemLen_eq (L : Linked) (u : Nat) (it : DataItem) :
     itemLen L u it = (initItemBytes L u it).map List.length := by

@@ -530,6 +530,19 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   under `-std=c17` gets the frontend's own `stmt.return-value`, under
   `return-void-expr`.
 
+Since lean-c-frontend `92db4912` (lean-c-frontend#283), `computed-goto` is
+no longer blocked by the frontend either: GNU labels as values elaborate
+where GNU extensions are enabled (not under `-std=c17`, which gives
+`parse.gnu-extension`), and where they survive elaboration (not as the operand of an ordinary
+`sizeof`) and the intake's walk reaches them, it refuses a label's address (`slice.label-address`, for the
+node, for an object whose initialiser takes one and for a label address
+in a flattened initialiser) and a computed `goto` (`slice.computed-goto`),
+both going to `computed-goto`, until lvcc's semantics has them (#565).
+The frontend's `unsupported.label-address` (a label in a statement
+expression, other operations on one in a static initialiser) and
+`unsupported.computed-goto` (a computed `goto` in a function with a
+variably modified declaration or type name) still go there too.
+
 The unblocker definitions and the classification rules stay configured.
 The page shows an unblocker's row only while a collected program has that
 blocker.
