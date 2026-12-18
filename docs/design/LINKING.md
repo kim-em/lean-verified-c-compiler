@@ -167,9 +167,15 @@ in `.dynsym` (no definition in our pieces is, `dynExport`), so no other
 image can resolve it by name; and a name our units make hidden has a
 global definition in the image, so it binds within the static link,
 never to a shared library. GNU ld keeps a hidden definition `GLOBAL
-HIDDEN` in `.symtab`; the bundled `lld` makes it `LOCAL HIDDEN`, which
-the reader and checker accept with #244's `lld` support (#245's second
-part).
+HIDDEN` in `.symtab` in a non-PIE executable. In a PIE, or with
+`--export-dynamic`, it makes one local (`LOCAL DEFAULT`) when a
+reference made it a dynamic candidate (a call's `R_X86_64_PLT32`, which
+GCC's code uses too); the bundled `lld` always makes it `LOCAL HIDDEN`.
+The check refuses both by name for now (`hiddenLocalized`), since it
+reads our definitions from the image's global symbols; accepting them
+(a local symbol of the name, which no static of ours has, since our
+internal symbols carry the unit tag, at the model's address inside our
+pieces) is #245's second part, with #244's `lld` support.
 
 **The source side.** `C.Linked.WF` admits default and hidden visibility
 attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
