@@ -73,6 +73,14 @@ else fail "check: replay alone: $(tail -3 k0.log)"; fi
 if "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.ast.json > k1.log 2>&1 && has "and the AST given" < k1.log; then
   pass "check: --check-ast-record with --ast= the elaborated AST"
 else fail "check: --ast: $(tail -3 k1.log)"; fi
+# ... and refuses another AST: the post-intake unit (which pruning makes
+# another document than the elaborated AST).
+py 'import json; print(json.load(open("a.o.vcc.json"))["unit"]["document"], end="")' > fa.unit.json
+if ! cmp -s fa.unit.json fa.ast.json && [ -s fa.unit.json ]; then
+  "$cc" --check-ast-record=a.o.vcc.json a.o --ast=fa.unit.json > k1b.log 2>&1 && fail "check: --ast= the post-intake unit accepted" \
+    || { has "the AST given is not the one the record names" < k1b.log && pass "check: --ast= the post-intake unit is refused" \
+         || fail "check: --ast unit: $(tail -1 k1b.log)"; }
+else fail "check: --ast unit: the fixture's unit is not another document than its AST"; fi
 [ "$(member a.o.vcc.json producer.executableSha256)" = "$(sha256sum < "$cc" | cut -c1-64)" ] \
   && pass "record: a frozen record's producer.executableSha256 is the lean-cc executable's" \
   || fail "record: frozen executable digest"
@@ -310,6 +318,12 @@ for drop in --ast= --pinned-record= --manifest= --package= -o -fvcc-ast-record=;
            || fail "refuse: $drop $how: $(tail -1 rq.log)"; }
   done
 done
+# A trailing -o with no file: refused as such, not as an unknown option.
+rm -f q.rec
+"$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg \
+  -fvcc-ast-record=q.rec -fPIE -o > rq.log 2>&1 && fail "refuse: a trailing -o accepted" \
+  || { has -- "-o is given without its file" < rq.log && [ ! -e q.rec ] && pass "refuse: a trailing -o with no file, nothing written" \
+       || fail "refuse: trailing -o: $(tail -1 rq.log)"; }
 for o in "-o - -fvcc-ast-record=q.rec" "-o q.o -fvcc-ast-record=-"; do
   rm -f q.o q.rec ./-
   "$cc" --compile-frozen --ast=fa.ast.json --pinned-record=fa.record.json --manifest=a/m.json --package=pkg $o -fPIE > rq.log 2>&1 \
@@ -492,6 +506,13 @@ gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"main\":
 # reported.
 gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g13.json "compiles to other assembly" "a missing optLevel with another assembly digest (the assembly's diagnostic)"
 gate 'del r["config"]["codegen"]["optLevel"]; r["config"]["codegen"]["pie"]=1' g14.json "names another tag, assembly, PIE level" "a missing optLevel with another PIE level (the note's diagnostic)"
+# ... and each, alone, by the settings' own diagnostic.
+gs="code-generation settings are not all present"
+gate 'del r["config"]["codegen"]["optLevel"]' g25.json "$gs" "a frozen record with no optLevel"
+gate 'r["config"]["codegen"]["optLevel"]="O4"' g26.json "$gs" "a frozen record with optLevel O4"
+gate 'del r["config"]["codegen"]["dataSections"]' g27.json "$gs" "a frozen record with no dataSections"
+gate 'r["config"]["codegen"]["dataSections"]="yes"' g28.json "$gs" "a frozen record with a dataSections that is not a Boolean"
+gate 'r["config"]["codegen"]["functionSections"]="yes"' g29.json "$gs" "a frozen record with a functionSections that is not a Boolean"
 # The digest's length and its characters, each alone.
 gate 'r["producer"]["executableSha256"]="a"*63' g15.json "version and a digest" "an executable digest of 63 hexadecimal digits"
 gate 'r["producer"]["executableSha256"]="A"*64' g16.json "version and a digest" "an executable digest of 64 uppercase digits"

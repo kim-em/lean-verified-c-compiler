@@ -382,10 +382,11 @@ units (`--unit=`, `--c-unit=`, which take the place of the notes) and
 without `--loader-only`. A partial link (`-r`) replays no note, so it
 neither checks nor refuses it; an unchecked final link replays none
 either, but its check that the output carries the notes found in its
-inputs reads every note of the output it can read, and refuses a frozen
-one there that it did not find in the pre-scan (one brought in through a
-linker script, say); a frozen note in no output that check reads (a
-link to `-o /dev/null`, which reads back empty) is not refused.
+inputs reads every note of the output, and refuses a frozen one there
+that it did not find in the pre-scan (one brought in through a linker
+script, say). An output that reads back empty (a link to `-o /dev/null`)
+has no notes, so a frozen note that went only there is not refused; an
+output that cannot be read fails the link.
 
 **The intake.** As the source path's, as far as the AST suffices
 (IMAGE-CHECK.md section 5, *Checks*): the target is `x86_64-linux` (the
@@ -404,8 +405,12 @@ section 5). Nor is the source path's elaboration-time profile: the
 driver elaborates with a frontend profile without atomics
 (`frontendProfile`), under which elaboration reports an error for every
 atomic builtin, before it folds one, and the driver rejects that
-elaboration, while a frozen program was elaborated under its pinned
-environment's profile, which may have folded a builtin into its result
+elaboration, while a frozen program comes, by the inputs' account, from
+an elaboration under its pinned environment's profile (the command
+checks the manifest against the pinned record, but does not replay the
+elaboration, so it takes the AST given whatever produced it, even one
+folding a builtin the manifest's profile would refuse), which may have
+folded a builtin into its result
 (`__atomic_is_lock_free` on a plain `int`, into a constant), leaving the
 AST checks nothing to refuse (docs/C-SEMANTICS.md, on the folded
 builtins; IMAGE-CHECK.md section 5; the theorems are about the AST
@@ -448,8 +453,11 @@ files only. An included file is a system file when:
   `identity` observations) is a user file, the primary file
   included; and, where the record lacks the canonical identity of the
   file or of the primary file, its bytes are not the primary file's (the
-  record keeps their digests). Two files with known, distinct
-  identities are distinct files even when their bytes are equal. A file this rule makes a user
+  record keeps their digests). The classification treats two known,
+  distinct recorded identities as two files even when their bytes are
+  equal (two hard links of one file have distinct real paths, and so
+  distinct identities: the record's identity is the evidence it uses),
+  and equal bytes as the evidence only where an identity is absent. A file this rule makes a user
   file may be the includer of the files beside it: the fixed point is
   recomputed with it a user file, until no file changes.
 
@@ -468,10 +476,13 @@ the definition is kept**: `Slice.prune` decides by the location of each
 prunable entry of the AST (a definition without external linkage and
 without symbol attributes, an internal function or object or a
 block-scope `static` object, `Slice.funPrunable`, `globalPrunable`,
-removed when no kept entry reaches it), so a user file's location is never
-pruned, and the uncertain cases only prune less, never more.
-`Slice.prune` reads one location of an entry, its representative
-`loc.file` (the frontend keeps the others in `declLocs`): an object with
+removed when no kept entry reaches it), so an entry whose representative
+location is a user file's is never pruned, and the uncertain cases only
+prune less, never more. That protects the location the predicate is
+applied to, not every location of an entry: `Slice.prune` reads one
+location of an entry, its representative `loc.file` (the frontend keeps
+the others in `declLocs`), so a declaration in a user file that shares
+its entry with a system-located representative goes with it: an object with
 internal linkage declared in a system header and again in a user file
 (`static int x;` in both, C17 6.2.2p3, 6.9.2p2) is one entry whose
 `loc` is the header's, and the other C names of

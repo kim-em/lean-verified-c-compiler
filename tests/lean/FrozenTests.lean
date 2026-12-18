@@ -192,6 +192,11 @@ def manifestSrcSys : Pinned.Manifest :=
 #guard (Frozen.rootAndPath manifest "src//m.c").toOption.isNone
 #guard (Frozen.rootAndPath manifest "src/").toOption.isNone
 #guard (Frozen.rootAndPath manifest "sys/m.c").toOption.isNone
+-- A NUL byte in the path, or in the logical root alone, is refused.
+#guard match Frozen.rootAndPath manifest "src/m\x00.c" with
+  | .error e => e == "the primary file's name has a NUL byte" | .ok _ => false
+#guard match Frozen.rootAndPath { manifest with source := "src\x00" } "src\x00/m.c" with
+  | .error e => e == "the primary file's name has a NUL byte" | .ok _ => false
 
 -- The frozen unit record round-trips, and a source record's reader
 -- refuses it by name.

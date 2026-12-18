@@ -510,8 +510,10 @@ def isDigest (s : String) : Bool :=
   s.length == 64 && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
 
 /-- The record `rec` (its text) parsed, and its producer's input
-(`c-source` or `frozen-ast`): checks 1 to 3, the record's JSON, format,
-version and producer, which `checkWith` makes first and which decide,
+(`c-source` or `frozen-ast`): the record's JSON, its repeated member
+names, `format` and `version` (check 1), and `producer.tool` and
+`producer.input` (the first part of check 2; its version and digest
+comparison comes after), which `checkWith` makes first and which decide,
 before anything else is read, whether the check needs this executable's
 digest. -/
 def producerOf (rec : String) : Except String (Json × String) := do
@@ -622,7 +624,8 @@ def main (version : String) (args : List String) : IO UInt32 := do
     let ob ← IO.FS.readBinFile obj
     let a ← ast.mapM IO.FS.readFile
     -- This executable's digest only for a record whose check compares it
-    -- (a C source's, past checks 1 to 3): a frozen record's is
+    -- (a C source's, past `producerOf`'s checks: JSON, repeated names,
+    -- format, version, producer tool and input): a frozen record's is
     -- provenance, and a record refused by those checks is refused before
     -- the digest is read, so neither needs `sha256sum`.
     let source : Bool := match producerOf r with

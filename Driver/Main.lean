@@ -435,6 +435,7 @@ def frozenArgs (args : List String) : Except String FrozenArgs := do
   let rec go (a : FrozenArgs) (seen : List String) : List String → Except String FrozenArgs
     | [] => pure a
     | "-o" :: f :: rest => go { a with output := f } seen rest
+    | ["-o"] => throw "lean-cc: --compile-frozen: -o is given without its file (-o FILE)"
     | x :: rest => do
       let val (p : String) : Option String := (x.dropPrefix? p).map (·.toString)
       if let some p := once.find? (x.startsWith ·) then

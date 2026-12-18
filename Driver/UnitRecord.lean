@@ -18,7 +18,9 @@ included), so a linked executable lists its lean-cc units, and the driver
 checks a separate link by recompiling each recorded unit
 (`Driver/Main.lean`, `CheckImage`).
 
-The record is the `--c-unit` data of the unit (`Record`): the source path
+A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
+`FrozenNote`, carries its tag's logical inputs instead, and no source
+path, directory or preprocessor arguments): the source path
 as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
 frontend takes, `Driver.frontendOptions`), the unit tag its anchors carry,
@@ -127,7 +129,11 @@ def FrozenNote.encode (r : FrozenNote) : String :=
   String.join ([frozenVersion, r.tag, r.hash, toString r.pie, r.ns, r.root, r.path].map (· ++ "\x00"))
 
 /-- A frozen unit's descriptor read back (`FrozenNote.encode`), or why it
-is not one. -/
+is not one: a structural parse (its format word, seven terminated fields,
+a PIE level of 0, 1 or 2), not a validation of its values. The hash and
+the fields the tag is derived from are validated by the replay, which
+compares the whole descriptor with the one its compilation gives
+(`AstRecord.checkFrozen`). -/
 def decodeFrozen (s : String) : Except String FrozenNote := do
   match s.splitOn "\x00" with
   | [v, tag, hash, pie, ns, root, path, ""] =>

@@ -18,7 +18,9 @@ drops the other names of the symbols it removes and the string literal
 objects no kept definition designates, whatever the classification), the checker
 again on the pruned unit, and the intake's decision (`Compile.sourceCheck`).
 The checks that need source text, tokens or the preprocessor are not run
-(IMAGE-CHECK.md section 5, *Checks*).
+(IMAGE-CHECK.md section 5, *Checks*), and neither is the elaboration:
+that the program is the pinned elaboration's, under the manifest's
+profile, is the inputs' account.
 
 `Slice.prune` takes a classification of locations' files. A frozen unit's
 is the **interim classification** (IMAGE-CHECK.md section 5), a function
@@ -63,11 +65,14 @@ of the manifest and the record alone, so it replays exactly
   recomputed with it user until no rule removes another.
 
 User is the conservative answer: `Slice.prune` decides by the location
-of each prunable entry, so an entry at a user file's location is never
-pruned, and where the classification cannot tell, the definition is
-kept and the intake only prunes less. (`Slice.prune` reads an entry's
-representative location, `loc.file`; the frontend keeps the others in
-`declLocs`: an internal object tentatively defined in a system header
+of each prunable entry, so an entry whose representative location is a
+user file's is never pruned, and where the classification cannot tell,
+the definition is kept and the intake only prunes less. (That protects
+the location the predicate is applied to, not every location of an
+entry: `Slice.prune` reads an entry's representative location,
+`loc.file`, and the frontend keeps the others in `declLocs`, so a
+declaration in a user file sharing its entry with a system-located
+representative goes with it: an internal object tentatively defined in a system header
 and again in a user file, `static int x;` in both, is one entry whose
 `loc` is the header's, while one the user file defines with an
 initializer, `static int x = 1;`, has the user file's (C17 6.9.2p1-2); a

@@ -1412,7 +1412,10 @@ the nested thin member, `mapOwners` on a map ld wrote, `replayCppScript`,
 
 `lean-cc --compile-frozen`, as the first argument after response-file
 expansion, compiles a program the frontend elaborated in a pinned
-environment without its source (docs/LVCC-COMPILE.md, *Frozen units*;
+environment without its source; that the AST is that elaboration's is
+the inputs' account, which the command does not replay (it checks the
+manifest against the pinned record, and the AST by the intake's checks
+alone) (docs/LVCC-COMPILE.md, *Frozen units*;
 docs/design/IMAGE-CHECK.md, section 5). It takes `--ast=FILE` (the
 program, in the frontend's encoding), `--pinned-record=FILE` and
 `--manifest=FILE` (the pinned record and its manifest, in the frontend's
@@ -1468,8 +1471,9 @@ is PR 6 of docs/design/IMAGE-CHECK.md section 9. A partial link (`-r`)
 replays no note, and neither checks nor refuses it; an unchecked final
 link replays none either, but its inventory of the output's notes
 (*Checking separate links*) refuses a frozen note in the output it reads
-that the pre-scan did not find (an output it cannot read back, such as
-`-o /dev/null`, has no notes to inventory). `lean-cc --check-ast-record`
+that the pre-scan did not find (an output that reads back empty, such as
+`-o /dev/null`, has no notes to inventory; an output that cannot be read
+fails the link at the inventory). `lean-cc --check-ast-record`
 checks a frozen unit's object against its record.
 
 ## How each step is carried out

@@ -240,6 +240,7 @@ refused_by "another producer version" "producer values (lean-cc version, executa
 # The other producer's members are refused (check 4).
 refused_by "a frozen member in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["frozen"] = {"noteFormat": "vcc-unit-frozen-1", "manifest": "0" * 64, "main": "src/m.c"}'
 refused_by "pinned-record inputs in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["intakeInputs"]["manifest"] = "{}"'
+refused_by "a pinned record input alone in a c-source record" "other producer's (a frozen unit's record's intake input \`record\`)" fnv1a.rec fnv1a.o 'r["intakeInputs"]["record"] = "{}"'
 # A missing or unexpected intake input is named.
 refused_by "a c-source record without its system files" "intake inputs lack \`systemFiles\`" fnv1a.rec fnv1a.o 'del r["intakeInputs"]["systemFiles"]'
 refused_by "an unexpected intake input in a c-source record" "unexpected member \`extra\`" fnv1a.rec fnv1a.o 'r["intakeInputs"]["extra"] = 0'
@@ -249,6 +250,8 @@ refused_by "the right object digest with another size" "the object is not the on
 refused_by "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" fnv1a.rec fnv1a.o 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
+refused_by "a dataSections of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["dataSections"] = "yes"'
+refused_by "an optLevel that is not one of its spellings" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["optLevel"] = "O4"'
 refused_by "another profile value" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["overflow"] = "wrapping"'
 refused_by "a profile with no edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["std"]'
 refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
@@ -385,6 +388,20 @@ py '
 r = open("fnv1a.rec").read()
 open("repeat.rec","w").write(r.replace("{\"format\":", "{\"unit\":{\"sha256\":\"0\",\"document\":\"x\"},\"format\":", 1))'
 expect_refused "a record repeating a member" "repeats a member name" --check-ast-record=repeat.rec fnv1a.o
+# Checks 1 and 2's format, version, repeated names and producer tool and
+# input are decided before the executable is hashed: with no sha256sum
+# on PATH, a c-source record failing one is refused by its own
+# diagnostic (and a valid one, the control, cannot be checked).
+notool() {  # NAME PATTERN REC
+  if (PATH=/nonexistent "$cc" --check-ast-record="$3" fnv1a.o) > r.log 2>&1; then fail "no sha256sum: $1 accepted"
+  elif has -- "$2" < r.log; then pass "no sha256sum: $1 refused by its own diagnostic"
+  else fail "no sha256sum: $1 refused for another reason: $(tail -2 r.log)"; fi
+}
+notool "a valid c-source record (the control)" "file: sha256sum" fnv1a.rec
+mutate fnv1a.rec nt1.rec 'r["format"] = "vcc-other-record"' && notool "another format" "not an AST record" nt1.rec
+mutate fnv1a.rec nt2.rec 'r["version"] = 1' && notool "another version" "another version than this lean-cc" nt2.rec
+mutate fnv1a.rec nt3.rec 'r["producer"]["tool"] = "other-cc"' && notool "another producer tool" "another producer" nt3.rec
+notool "a repeated member" "repeats a member name" repeat.rec
 # Another AST encoding version.
 py '
 import json

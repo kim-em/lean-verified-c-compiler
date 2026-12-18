@@ -21,9 +21,17 @@ record note (`UnitRecord.FrozenNote`) and the canonical encodings of the
 program and the unit, which `lean-cc --compile-frozen` assembles and
 records (`AstRecord.frozenToJson`).
 
-Nothing here is trusted for soundness: the theorems are about
-`compileProgram` of the post-intake unit, and `lean-cc --check-ast-record`
-replays the record from its AST and intake inputs.
+That the program is the pinned elaboration's is the caller's account:
+nothing here replays the elaboration (the manifest is checked against
+the record, the program by the intake's checks alone, whatever profile
+the manifest names).
+
+Nothing here is trusted for soundness: the theorems quantify over
+`compileProgram`'s output for the post-intake unit. A consumer relying
+on an object and its record (`lean-cc --check-ast-record`, which replays
+the record from its AST and intake inputs) relies as well on the
+driver's I/O and the host assembler to relate the object file to that
+output (docs/LVCC-COMPILE.md, *What a consumer trusts at `lvcc-compile`*).
 -/
 
 namespace Driver.Frozen
