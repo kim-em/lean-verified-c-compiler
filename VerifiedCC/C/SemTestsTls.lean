@@ -8,6 +8,7 @@ import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Frontend.Slice
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
+import VerifiedCC.C.SemTestsTlsTactics
 
 /-!
 # Thread-local storage in the C semantics
@@ -245,7 +246,7 @@ theorem LP_wf_but_noAddr
     rcases hg with rfl | rfl
     · simp [gv] at hi
     · simp only [pAddrT, gv, Option.some.injEq] at hi; subst hi; simp [staticInitRefs] at hsym
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LP, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs] at hs'
   all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
@@ -300,7 +301,7 @@ theorem LB_wf_but_noRef
   have hod : LB.objDefs ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hf : LB.funDecls ⟨none, "b"⟩ = [] := rfl
   have hfd : LB.funDefs ⟨none, "b"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -364,33 +365,6 @@ theorem tls_nested_ref_unlinkable : ¬ LArr.WF ∧ ¬ LStr.WF ∧ ¬ LUni.WF := 
 def NoRefOf (L : Linked) : Prop :=
   ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
     ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false
-
-set_option hygiene false in
-/-- Every condition of `Linked.WF` but `tlsNoRef` (the hypothesis `h`),
-for a one-symbol program `b` with `hs`, `ho`, `hod`, `hf`, `hfd`. -/
-macro "agg_wf_tac" : tactic => `(tactic| (
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_⟩
-  · intro P hP; simp only [LAgg, LArr, LStr, LUni, List.mem_singleton] at hP; subst hP; rfl
-  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
-  all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
-    implies_true, List.length_nil, List.length_singleton]
-  all_goals first
-    | decide | trivial | rfl
-    | exact Linked.compatTy_none (by decide)
-    | exact ⟨rfl, Linked.compatTy_none (by decide)⟩
-    | exact fun n n' h h' => by injection h.symm.trans h'
-    | (intro h; exact absurd h (by decide))
-    | (intro i hi sym off hm; simp only [bAgg, gv, Option.some.injEq] at hi; subst hi; simp at hm)
-    | exact ⟨trivial, Linked.compatTy_none (by decide)⟩
-    | exact fun _ => .inl rfl
-    | exact ⟨trivial, ⟨fun a b => a == 0 && b == 0, fun a b h => by
-        simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
-        fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩
-    | exact ⟨trivial, ⟨fun a b => a == 1 && b == 1, fun a b h => by
-        simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-        exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨_, List.Perm.refl _, rfl, by decide⟩⟩⟩,
-        fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩⟩))
 
 /-- **Only `tlsNoRef` refuses them**: each is correctly sized and laid
 out, and every other condition of `Linked.WF` holds. -/
@@ -524,7 +498,7 @@ theorem LV_wf : LV.WF := by
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP
     simp only [LV, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl
@@ -595,7 +569,7 @@ theorem main_instances {L : Linked} {m : Mem} (hm : InitMem L m) {b : BlockId} {
   obtain ⟨d, hd', htl⟩ := ht
   have htls : L.tlsBlock b = true := by
     simp only [Linked.tlsBlock, hs, List.any_eq_true]; exact ⟨d, hd', htl⟩
-  exact ⟨blk, rfl, hb, htls, ⟨blk, hb, by simp⟩, ha, hborn, hd⟩
+  exact ⟨blk, rfl, hb, htls, ⟨blk, hb, by simp⟩, ha, hborn, hd, hm.notRegLike _ _ hb⟩
 
 /-- **The main thread's instance of `x` is its startup block**, an
 instance for the thread started at time 0, holding `3` (6.2.4p4:
@@ -623,7 +597,7 @@ theorem fresh_instance_init (m₀ : Mem) (hm : InitMem LT m₀) (t : Nat) (blk :
 thread's start. -/
 theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tlsBlockOf s t = some blk) :
     (L.objDecls s).any (·.2.threadLocal) = true ∧ (∃ u g, L.objDefs s = [(u, g)]) ∧
-      InitBlock L s blk ∧ blk.alive = true ∧ blk.born = t ∧ blk.died = none := by
+      InitBlock L s blk ∧ blk.alive = true ∧ blk.born = t ∧ blk.died = none ∧ blk.regLike = false := by
   unfold Linked.tlsBlockOf at h
   split at h
   · cases h
@@ -633,7 +607,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
     split at h
     · rename_i n hn
       obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
+      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl, rfl⟩
     · cases h
   · cases h
 
@@ -664,7 +638,7 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   unfold Mem.allocTls at h
   obtain ⟨blk, hb, he⟩ := Option.map_eq_some_iff.mp h
   cases he
-  obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied⟩ := tlsBlockOf_init hb
+  obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied, hrl⟩ := tlsBlockOf_init hb
   obtain ⟨blk₀, hb₀, hi₀, -⟩ := hm₀.blocks b₀ s hs
   have hsym : s ∈ L.syms := List.mem_of_getElem? hs
   obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h6⟩ := objUnit_eq hw hsym hd hi
@@ -673,7 +647,7 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   have htls : L.tlsBlock b₀ = true := by simp only [Linked.tlsBlock, hs]; exact htl
   refine ⟨rfl, rfl, rfl, fun b' hb' => by simp [Mem.update, hb'], blk, by simp [Mem.update], htls,
     ⟨blk₀, hb₀, by rw [h1, h1'], by rw [h2, h2'], by rw [h3, h3'], by rw [h4, h4'],
-      funext fun i => by rw [h5, h5'], by rw [h6, h6']⟩, ha, hborn, hdied⟩
+      funext fun i => by rw [h5, h5'], by rw [h6, h6']⟩, ha, hborn, hdied, hrl⟩
 
 /-! #### A startup memory of the valid program `LV` -/
 
@@ -715,7 +689,10 @@ theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl,
-    ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => by
+    revert hb; simp only [mV]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs
     match b, hs with
@@ -760,6 +737,89 @@ theorem LV_initMem : InitMem LV mV := by
     · left; omega
     · right; omega
   · intro c hc; cases hc
+
+/-- **No startup block is `register`-like** (`InitMem.notRegLike`, C17
+6.3.2.1p2's `register` case being of automatic storage only): `mV` with
+every block marked `register`-like is not a startup memory of `LV`. -/
+theorem regLike_not_init :
+    ¬ InitMem LV { mV with blocks := fun b => (mV.blocks b).map fun blk => { blk with regLike := true } } :=
+  fun h => by
+    have := h.notRegLike 0 _ rfl
+    simp at this
+
+/-- **A character read of a never-written byte of a startup block picks
+it** (`Mem.LoadChar.pick`): the block has static or thread storage
+duration, so it is not `register`-like (`InitMem.notRegLike`), as when
+`__builtin_memcpy` copies an uninitialised local's bytes into a static. -/
+theorem init_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {blk : Block}
+    (hm : InitMem L m) (hl : m.Load (.int 1 s) al p b off m' .undef) (hb : m.blocks b = some blk)
+    (hu : blk.contents off = .undef) (x : BitVec 8) :
+    m.LoadChar s al p b off (m'.update b (Mem.setBytes blk off [.int x])) (.int (intOfBytes s [x])) :=
+  .pick hl hb (hm.notRegLike _ _ hb) hu
+
+/-- **...and after a copy of an indeterminate byte into it**, from any
+startup memory (`__builtin_memcpy(&s, &c, 1)` with `s` a static and `c`
+a never-written local, C17 7.24.2.1p2): the startup block's byte is now
+`.undef`, and the next character read of it picks, since the copy keeps
+the block's `regLike = false` (`InitMem.notRegLike`; C17 6.7.9p10 gives
+the static its zero before the copy). -/
+theorem init_copy_read_picks {L : Linked} {m m' : Mem} {s : Bool} {al : Nat} {p : Ptr} {b off : Nat} {blk : Block}
+    (hm : InitMem L m) (hb : m.blocks b = some blk) (x : BitVec 8)
+    (hl : (m.update b (Mem.setBytes blk off [.undef])).Load (.int 1 s) al p b off m' .undef) :
+    (m.update b (Mem.setBytes blk off [.undef])).LoadChar s al p b off
+      (m'.update b (Mem.setBytes (Mem.setBytes blk off [.undef]) off [.int x])) (.int (intOfBytes s [x])) :=
+  .pick hl (by simp [Mem.update]) (by simpa [Mem.setBytes] using hm.notRegLike _ _ hb) (by simp [Mem.setBytes])
+
+/-- A never-written automatic `unsigned char c` (block 4), addressed, so
+not `register`-like, beside `LV`'s startup memory `mV`. -/
+def cLocal : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 1,
+    died := none, shared := false, kind := .object true, owner := .unit, volatile := [] }
+def mC : Mem := { mV with blocks := fun b => if b = 4 then some cLocal else mV.blocks b, next := 5 }
+/-- `mC` after `__builtin_memcpy(&g, &c, 1)`: `g`'s byte 0 is now `.undef`. -/
+def gBlk : Block := vBlk 4 4 32 (fun i => bytesG.getD i .undef) (.object true)
+def mC' : Mem := mC.update 1 (Mem.setBytes gBlk 0 [.undef])
+
+/-- **The startup scenario `init_read_picks` names, from a startup
+memory**: from `mV` (a startup memory of `LV`, `LV_initMem`) with a
+never-written local `c` beside it, `__builtin_memcpy(&g, &c, 1)` copies
+`c`'s indeterminate byte into the static `g` (C17 7.24.2.1p2), and the
+next character read of `g`'s byte picks (`Mem.LoadChar.pick`): `g` is no
+`register`-like object, as `InitMem.notRegLike` has it for every startup
+block, so `static unsigned char s; unsigned char c;
+__builtin_memcpy(&s, &c, 1); return s + 1;` is defined. -/
+theorem memcpy_then_read_picks (X : Ctx) (ty : QualType) (x : BitVec 8) :
+    Red X (.op (.builtin .memcpy ⟨[]⟩ "__builtin_memcpy" false) ty
+        [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 4 0)) [], .val (.int 1) []]) mC
+      (.val (.ptr (.blk 1 0)) []) mC' ∧
+    mC'.LoadV (.int 1 false) 1 (.blk 1 0) 1 0 (mC'.update 1 (Mem.setBytes (Mem.setBytes gBlk 0 [.undef]) 0 [.int x]))
+      (.int (intOfBytes false [x])) := by
+  have hg : mV.blocks 1 = some gBlk := rfl
+  have hrl : gBlk.regLike = false := LV_initMem.notRegLike 1 _ hg
+  refine ⟨?_, .char (.pick (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp) (by simp)
+      (.other (fun _ _ h => by simp [Mem.setBytes] at h) .nil) rfl)) rfl hrl
+    (by simp [Mem.setBytes]))⟩
+  have h := Red.memcpy (X := X) (args := ⟨[]⟩) (nm := "__builtin_memcpy") (fe := false) (ty := ty)
+    (d := .blk 1 0) (s := .blk 4 0) (n := 1) (fd := []) (fs := []) (fn := []) (m := mC) (bd := 1) (od := 0)
+    (bs := 4) (os := 0) (blkd := gBlk) (blks := cLocal)
+    (by
+      intro i j f g' _ hf _ hc
+      obtain ⟨y, hy, _⟩ := hc
+      have hf' := List.mem_of_getElem? hf
+      simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hf'
+      subst hf'; cases hy)
+    (by decide) (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+    (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl (.inl (by decide))
+  simpa [Mem.commit, Mem.getBytes, cLocal, mC', mC, Footprint.settleCall] using h
+
+/-- **No later thread's instance is `register`-like** (`TlsInstance.regLike`):
+a block marked so is no instance of `x`, whatever else it holds. -/
+theorem regLike_not_instance (t : Nat) (blk : Block) :
+    ¬ TlsInstance LV mV 0 t { blk with regLike := true } :=
+  fun h => by
+    have := h.regLike
+    simp at this
 
 /-- **`LV` links, `mV` is a startup memory of it, and its static
 initialisers' addresses are within their objects** (`InitAddrsOK`; the
@@ -836,6 +896,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     exact hno ⟨_, _, .addrOf⟩
   · cases hub with
     | ptrToIntRange => cases h
+    | picked _ hr => cases h <;> simp [RedReadsChar, readTarget] at hr
     | fcompoundBack => cases h
     | nullptrAccess hn _ _ => cases h <;> cases hn
     | bfFcompoundBack => cases h
@@ -1040,7 +1101,7 @@ theorem tls_read_main_instance (a : Act) :
     Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mX
       (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp [WriteClash])
+    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
@@ -1059,7 +1120,7 @@ theorem f_reads_x :
   refine .step (.kid (i := 0) rfl .here) (.globalVar (b := 0) (by decide)) ?_
   refine .step .here ?_ .refl
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp [WriteClash])
+    (.other (by simp) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 _ rfl).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl,
       show Mem.getBytes (vBlk 4 4 16 (fun i => bytes3.getD i .undef) (.object true)) 0 4 =
@@ -1181,7 +1242,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have h0 : (mXL.free 1 locBlk).blocks 0 = some xBlk := rfl
   refine ⟨h0, ⟨_, rfl, rfl⟩, ?_⟩
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-    (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_) (by simp [WriteClash])
+    (.other (by simp) (.mk (.blk h0 rfl rfl (by decide) fun pl hc => ?_) h0 ?_)) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1.1 0 xBlk h0).2.2.2 16 rfl]
   · rw [show (Chunk.int 4 true).size = 4 from rfl, bytes_x]; exact .int (exposeInts _ [3, 0, 0, 0]) rfl
 
@@ -1353,7 +1414,7 @@ theorem atexit_reads_main_tls :
   · simp only [Mem.locOf, (hc.1.1 0 xBlk rfl).2.2.2 16 rfl]
   · unfold WriteClash Touch.Same; decide
   · refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
-      (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_) (by simp [WriteClash])
+      (.other (by simp) (.mk (.blk hb rfl rfl (by decide) fun pl hc => ?_) hb ?_)) (by simp [WriteClash])
     · simp only [Mem.locOf, (hc.1.1 0 xBlk7 hb).2.2.2 16 rfl]
     · rw [show (Chunk.int 4 true).size = 4 from rfl,
         show Mem.getBytes xBlk7 0 4 = ([7, 0, 0, 0] : List (BitVec 8)).map .int from rfl]
@@ -1829,7 +1890,7 @@ theorem other_thread_read :
   simp only [Prod.mk.injEq] at he
   obtain ⟨hbytes, hal, hsz, hal', hk⟩ := he
   refine .load (c := .int 4 true) (al := 4) (b := 4) (off := 0) rfl rfl
-    (.mk (.blk hb hal' (by simp [Block.isObject, hk]) (by rw [hsz]; decide) fun pl hc => ?_) hb ?_) (by simp [WriteClash])
+    (.other (by simp) (.mk (.blk hb hal' (by simp [Block.isObject, hk]) (by rw [hsz]; decide) fun pl hc => ?_) hb ?_)) (by simp [WriteClash])
   · have := (hc.1.1 4 blk hb).1
     rw [hal] at this
     simpa [Mem.locOf] using this
@@ -1848,7 +1909,7 @@ theorem other_thread_read_after_exit (m' : Mem) (hx : TlsExit LV 1 mV2 m') :
   | defer hs => cases hs
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ _ hl =>
-    obtain ⟨hres, -, -⟩ := hl
+    obtain ⟨_, _, hres, -, -⟩ := hl.toLoad
     cases hres with
     | blk hb' ha _ _ _ => rw [h4] at hb'; cases hb'; cases ha
   | loadNullptr _ hty _ => cases hty

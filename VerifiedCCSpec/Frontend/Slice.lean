@@ -57,7 +57,8 @@ docs/design/SLICES.md).
 * **Globals.** Objects of slice object type with their natural alignment, any
   linkage and definition status, without thread storage, not common
   symbols, and without symbol attributes (`section`, `alias`, `weak`,
-  `visibility`, `used`). An initialiser's folding evaluated no floating
+  `used`) but a visibility, the default or hidden (`protected` and
+  `internal` are outside). An initialiser's folding evaluated no floating
   operation whose result C does not fix (`GlobalInit.freeFloat`), and
   gives no element of a flexible array member (`GlobalInit.flexCount`, a
   GNU extension). Their
@@ -2067,9 +2068,12 @@ def checkAlign (loc : SrcPos) (what : String) (q : QualType) (align : Nat) (floa
         reject "slice.align" loc s!"{what} has alignment {align}; an alignment above 16 is outside the slice"
 
 def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
-  if a == {} then ok else
+  -- A visibility alone, the default or hidden, is in the slice
+  -- (`C.Linked.WF.noObjAttrs`: it does not change the C semantics of an
+  -- executable); `protected` and `internal` are not.
+  if a == {} || a == { visibility := some .default } || a == { visibility := some .hidden } then ok else
     reject "slice.attribute" loc
-      s!"{what} has symbol attributes (section, alias, weak, visibility or used), outside the slice"
+      s!"{what} has symbol attributes (section, alias, weak, used, or a visibility other than default or hidden), outside the slice"
 
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
@@ -2776,8 +2780,13 @@ union is zeroed first (`C.Step.initS`), the choice this semantics makes
 for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
 bytes beyond its member stored), which a character-typed lvalue or a
 union's other members can read. An object never initialised would leave
-them indeterminate in this semantics, and reading them undefined, where
-C has unspecified values (an explicit restriction of the step). Member
+them indeterminate in this semantics: a character read of such a byte
+picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
+`register`-like object, whose character member read loads `.undef`
+(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
+other member, a `_Bool`) gives an indeterminate value whose use is
+undefined, where C has unspecified values (an explicit restriction of
+the step). Member
 stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
 the padding stays defined. -/
 def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
@@ -3929,7 +3938,9 @@ GCC emits a `used` one whether or not the unit refers to it (code outside
 C, an `asm` statement say, may), and one in a `section` (`.init_array`,
 say) is reached through the section, not a symbol. So a definition with
 any symbol attribute is kept, and the slice then checks it (it refuses
-the attribute, `checkAttrs`) rather than leaving it out of the object
+the attribute, `checkAttrs`, but for a default or hidden visibility,
+which makes nothing reachable and keeps such a definition only as a
+conservative choice) rather than leaving it out of the object
 silently (issue #132's follow-up, Codex's first and second reviews of
 PR #135). The frontend refuses `constructor` and `destructor` itself,
 and drops the attributes it does not keep (`retain`, `noinline`, `cold`,

@@ -131,7 +131,8 @@ that the check replays it; and the section flags, which the driver takes
 as provenance (they select nothing in the backend, docs/DRIVER.md,
 *Code-generation settings*). The
 visibility is the default one, the only one a frozen unit is compiled
-with (`-fvisibility=` has no meaning for the theorems' units yet, #245);
+with (`Compile.Opts.hiddenDefault` false: a frozen compile has no
+visibility setting, where `-c` has `-fvisibility=hidden`, #245);
 no other driver setting applies. -/
 structure Settings where
   /-- The effective PIE level (0, 1 or 2): of `-fno-pie`, `-fpie` or
@@ -258,7 +259,7 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
   -- The driver's one emission function (`CUnit.emitText`, pinned by
   -- `emitText_eq`), as `-c`'s `compileToAsm` uses.
-  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) s.optLevel unit
+  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel unit
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0, optLevel := s.optLevel },

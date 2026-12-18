@@ -301,6 +301,13 @@ structure Unit where
   globals : List Global
   decls : List FuncDecl
   funcs : List Func
+  /-- The unit's external symbols that have a `visibility` attribute, the
+  default (`false`) or hidden (`true`): emission's input for the
+  visibility of a definition's ELF symbol (`Emit.visOf`) and of an
+  undefined symbol the emitted code or data still refers to
+  (`Emit.undefVis`; one whose every use was discarded stays default).
+  Nothing else reads it. -/
+  visAttrs : List (String × Bool) := []
   deriving Repr
 
 /-! ### Well-formedness (`Lc.Ok`)
@@ -345,7 +352,7 @@ def _root_.VerifiedCC.IR.Callee.temps : Callee → List (Nat × Sty)
 /-- The slots an instruction names. -/
 def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .set _ e => e.slotRefs
-  | .load _ p _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
+  | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
   | .store p v _ | .init p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAdd _ p k _ _ => p.slotRefs ++ k.slotRefs
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => p.slotRefs ++ q.slotRefs
@@ -357,7 +364,7 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .set (t := t) x e => (x.idx, t) :: e.temps
-  | .load (t := t) x p _ => (x.idx, t) :: p.temps
+  | .load (t := t) x p _ _ => (x.idx, t) :: p.temps
   | .store p v _ | .init p v _ => p.temps ++ v.temps
   | .ptrAdd x p k _ _ => (x.idx, .ptr) :: p.temps ++ k.temps
   | .ptrCmp x _ p q => (x.idx, .cint) :: p.temps ++ q.temps

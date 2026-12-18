@@ -47,15 +47,15 @@ variable {I : Open.Image} {ctl : List Open.Ctl} {h : Open.Heap}
 a faulted source. -/
 theorem evI_fault_of_oreach {E : ECtx} :
     ∀ {n : Nat} {t : MachineState}, OReach E.I ctl h (fun _ => False) n t →
-      EvI E.tgt E.src (Match E) .fault (.run t ctl h)
+      EvI E.EM E.tgt E.src (Match E) .fault (.run t ctl h)
   | _, _, .done hq => hq.elim
   | _, t, .step (n := n) h₁ h₂ h₃ => by
     refine EvI.mk (fun hf => by simp [ECtx.tgt, Open.lts] at hf) (fun _ => .inl ?_) (fun l t' hs => ?_)
-    · obtain ⟨t', ht'⟩ := h₃; exact ⟨none, t', ht'⟩
-    · obtain ⟨rfl, ht'⟩ := h₁ l t' hs
+    · obtain ⟨l, t', ht'⟩ := h₃; exact ⟨l, t', ht'⟩
+    · obtain ⟨hl, ht'⟩ := h₁ l t' hs
       rcases ht' with rfl | ⟨s', rfl⟩
-      · exact .inr ⟨rfl, .inl trivial⟩
-      · exact .inr ⟨rfl, .inr (evI_fault_of_oreach (h₂ s' hs))⟩
+      · exact .inr ⟨ECtx.quiet hl, .inl trivial⟩
+      · exact .inr ⟨ECtx.quiet hl, .inr (evI_fault_of_oreach (h₂ l s' hs))⟩
 
 /-- The first directive of placed runnable code, an instruction. -/
 theorem oreach_head {Q : MachineState → Prop} {n j : Nat} {c : Kraken.Sized Directive}
@@ -246,11 +246,10 @@ theorem placed_func_runnable {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Un
     ORunnable E.I ctl (E.pl.entry u fi) (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f))) := by
   intro m c hm hc
   rcases hP.kinds u un fi f hu hf m c hc with ⟨i, hdc⟩ | hz
-  · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
-    refine .inl ⟨i, hdc, hat, ?_, hP.noVol⟩
-    rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
-    · exact hext g sig hg ha
-    · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
+  · obtain ⟨hat, hours, hfor⟩ := hP.plain u un fi f hu hf m c hc i hdc
+    refine .inl ⟨i, hdc, hat, hours, ?_⟩
+    rintro ⟨sv, ra, ctl', rfl, hra⟩
+    exact instr_ne_foreignRet hat hfor (henv sv ra ctl' rfl) hra
   · exact .inr hz
 
 /-- **The `pfault` field**: from a `PFault` state the prologue's probes
@@ -344,9 +343,10 @@ theorem argsIn_congr {ρ ρ' : Mx.Regs} :
     ⟨hn, by rw [hq (w, r) (List.mem_cons_self ..)]; exact hx,
       argsIn_congr ps vs (fun q hq' => hq q (List.mem_cons_of_mem _ hq')) h⟩
 
-/-- The arguments of the widths of the parameters, in the registers. -/
+/-- The arguments of the widths of the parameters, in the registers:
+each register's low bits. -/
 def entryArgs (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)) : List C.AbiVal :=
-  ((ps.map (·.1.n)).zip xs).map fun (w, x) => Open.abiOf w x
+  ((ps.map (·.1.n)).zip xs).map fun (w, x) => .mk w (x.setWidth w)
 
 theorem argsIn_entry (d : Mx.VReg → BitVec 64) :
     ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)), (ps.map (·.2)).Nodup → ps.length ≤ xs.length →
@@ -367,7 +367,7 @@ theorem argsFit_entry : ∀ (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)
   | _ :: _, [], hl => by simp at hl
   | (w, q) :: ps, y :: xs, hl => by
     have := argsFit_entry ps xs (by simp at hl; omega)
-    simpa [entryArgs, Mx.argsFit, Open.abiOf] using this
+    simpa [entryArgs, Mx.argsFit] using this
 
 theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argRegs[j]? = some R →
     (X64.argRegs r)[j]? = some (r.get64 R)
@@ -377,17 +377,50 @@ theorem argRegs_get (r : Reg64s) : ∀ (j : Nat) (R : Reg64), Backend.X64.argReg
 
 /-! ## `callIn` -/
 
+theorem entryArgs_get : ∀ {ps : List (Bits × Mx.VReg)} {xs : List (BitVec 64)} {i : Nat} {v : C.AbiVal},
+    (entryArgs ps xs)[i]? = some v →
+      ∃ p x, ps[i]? = some p ∧ xs[i]? = some x ∧ v = .mk p.1.n (x.setWidth p.1.n)
+  | [], _, _, _, h => by simp [entryArgs] at h
+  | _ :: _, [], _, _, h => by simp [entryArgs] at h
+  | p :: ps, x :: xs, 0, v, h => by
+    simp only [entryArgs, List.map_cons, List.zip_cons_cons, List.getElem?_cons_zero, Option.some.injEq] at h
+    exact ⟨p, x, rfl, rfl, h.symm⟩
+  | _ :: ps, _ :: xs, i + 1, v, h => by
+    simp only [entryArgs, List.map_cons, List.zip_cons_cons, List.getElem?_cons_succ] at h
+    exact entryArgs_get (ps := ps) (xs := xs) h
+
+theorem entryArgs_length (ps : List (Bits × Mx.VReg)) (xs : List (BitVec 64)) :
+    (entryArgs ps xs).length ≤ xs.length := by
+  simp only [entryArgs, List.length_map, List.length_zip]; exact Nat.min_le_right _ _
+
+theorem argRegs_argGpr (d : MachineData) : ∀ (i : Nat) (x : BitVec 64), (X64.argRegs d.regs)[i]? = some x →
+    AbiClassify.argGpr d i = x.toNat
+  | 0, x, h | 1, x, h | 2, x, h | 3, x, h | 4, x, h | 5, x, h => by
+    simp [X64.argRegs] at h; subst h; rfl
+  | i + 6, x, h => by simp [X64.argRegs] at h
+
+/-- **A call in's arguments where the psABI puts them** (`ArgsInAt`):
+the low bits of the argument registers at the parameters' widths. -/
+theorem argsInAt_entry (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) :
+    Abi.ArgsInAt (entryArgs ps (X64.argRegs d.regs)) d top := by
+  refine AbiClassify.argsInAt_of_regs (fun v hv => ?_)
+    (Nat.le_trans (entryArgs_length _ _) (by simp [X64.argRegs])) (fun i w x hv => ?_)
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hv
+    obtain ⟨p, y, -, -, he⟩ := entryArgs_get (List.getElem?_eq_getElem hi)
+    rw [he]; exact bits_n_abi p.1
+  · obtain ⟨p, y, -, hy, he⟩ := entryArgs_get hv
+    simp only [C.AbiVal.mk.injEq] at he
+    obtain ⟨rfl, hx⟩ := he
+    rw [eq_of_heq hx, argRegs_argGpr d i y hy, BitVec.toNat_setWidth]
+
 /-- **What the `callIn` obligation assumes of the link and the units**
-(hypotheses: the link's placement of the entries, `Mx.Ok`'s facts, the
-open interface `Open.ifaceOf` against the units' functions; lane G3 owns
-the interface). -/
+(hypotheses: the link's placement of the functions, `Mx.Ok`'s facts and
+the emitter's check of the parameters). -/
 structure EntryIface (E : ECtx) : Prop where
-  /-- Every entry of the open image is a function of the units, found at
-  its label's address (`Mx.findByAddr`), placed there, with the
-  parameters' widths and the result's width. -/
-  entry : ∀ e ∈ E.I.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), (∀ pc, E.I.base.addr e.label = some pc → Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn)) ∧ E.P[u]? = some un ∧
-    fn ∈ un.funcs ∧ E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) ∧
-    e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
+  /-- A function of the units the flat layout finds at an address
+  (`Mx.findByAddr`) is placed there. -/
+  entry : ∀ (pc : Int64) (u : Nat) (fn : Mx.Func), Mx.findByAddr E.P E.FL pc.toBitVec.toNat = some (u, fn) →
+    ∃ un, E.P[u]? = some un ∧ fn ∈ un.funcs ∧ pc = E.addr (E.pl.entry u (un.funcs.idxOf fn))
   /-- The flat layout's frame of a function is emission's (`Emit.layout`). -/
   frame : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
     E.FL.frame (Cfg.symOfRef u fn.name) = some (frameOf fn (E.al fn))
@@ -395,11 +428,10 @@ structure EntryIface (E : ECtx) : Prop where
   entryBlock : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
   /-- A function's parameters are distinct registers (`Mx.Ok`). -/
   paramsNodup : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → (fn.params.map (·.2)).Nodup
-  /-- Every return with a value returns one of the function's result
-  width (`Mx.Ok`). -/
-  retW : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
-    ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
-    b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n
+  /-- A function has at most six parameters, all in registers (the
+  emitter's check, `paramsLe_of`). -/
+  params6 : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
+    fn.params.length ≤ Backend.X64.argRegs.length
 
 theorem pend_not_internal {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) : ∀ c ret is t stk', stk ≠ .internal c ret is t :: stk' := by
@@ -428,23 +460,49 @@ theorem getElem?_idxOf {α : Type} [BEq α] [LawfulBEq α] {l : List α} {a : α
 
 /-- **The `callIn` field**: the environment's memory mirrored
 (`envMirror`), then the source's call in to the function's label
-(`EntryAt`), or its fault when the frame does not fit (`PFault`). -/
+(`EntryAt`), or its fault when the frame does not fit (`PFault`), with
+the arguments the low bits of the argument registers (`entryArgs`,
+`ArgsInAt`). A call in to an address where the units define no function
+is the source's `envBad`, with no arguments: `C.CallInShape` admits any
+there (docs/design/ABI-MATCH.md, section 3). -/
 theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
     (hSh : ShapeStep E.I) (hEI : EntryIface E) :
-    ∀ s ctl h stk m sp hp f args ops t',
+    ∀ s ctl h stk m sp hp f d top ops t',
       OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
-      E.tgt.step (.wait s ctl h) (some (.callIn f args ops)) t' →
-      ∃ s', Plus E.src (.wait stk m sp hp) [.callIn f args ops] s' ∧ Match E t' s' := by
-  intro s ctl h stk m sp hp f args ops t' hi hm hst
+      E.tgt.step (.wait s ctl h) (some (.callIn f d top ops)) t' →
+      ∃ b s', LblBy E.EM (some (.callIn f d top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
+  intro s ctl h stk m sp hp f d' top ops t' hi hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
   have hi' := hSh _ _ _ hi hst
   obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
   subst hsp
   cases hst with
-  | @callIn _ _ _ e pc _ M' h' d' ra he hpc hlen henv h16 hlo hbnd hfr hra hdm hdf =>
-  obtain ⟨u, un, fn, hfind, hu, hfm, haddr, hargs, hret⟩ := hEI.entry e he
-  have hpcE : pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := Option.some.inj (hpc.symm.trans haddr)
-  have hfind := hfind pc hpc
+  | @callIn _ _ _ pc _ M' h' _ ra hours henv h16 hlo hbnd hfr hra hdm hdf =>
+  have hmir := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  cases hfind : Mx.findByAddr E.P E.FL pc.toBitVec.toNat with
+  | none =>
+    have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
+        [.callIn pc.toBitVec.toNat [] ops] :=
+      Abi.EvMatch.one ⟨rfl, rfl, AbiClassify.argsInAt_of_regs (by simp) (by simp) (by simp)⟩
+    obtain ⟨-, hgood | hbad⟩ := hmir
+    · obtain ⟨m', hresp, -⟩ := hgood
+      exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
+        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inr (.inl ⟨m', hresp, hfind⟩)⟩), trivial⟩
+    · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
+        (Mx.Step.envBad (ev := .callIn _ [] ops) ⟨.inl hfind, .inl hbad⟩), trivial⟩
+  | some p =>
+  obtain ⟨u, fn⟩ := p
+  obtain ⟨un, hu, hfm, hpcE⟩ := hEI.entry pc u fn hfind
+  have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := hEI.params6 u un fn hu hfm
+  have hfit := argsFit_entry fn.params _ hlen'
+  have hlbl : LblBy E.EM (some (.callIn pc.toBitVec.toNat d' (Open.bound E.I ctl) ops))
+      [.callIn pc.toBitVec.toNat (entryArgs fn.params (X64.argRegs d'.regs)) ops] :=
+    Abi.EvMatch.one ⟨rfl, rfl, argsInAt_entry fn.params d' _⟩
+  obtain ⟨hheap, hgood | hbad⟩ := hmir
+  case inr =>
+    exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _)
+      (Mx.Step.envBad (ev := .callIn _ _ ops) ⟨.inr ⟨u, fn, hfind, Mx.argsShape_of_argsFit hfit⟩, .inl hbad⟩),
+      trivial⟩
   have hfrm := hEI.frame u un fn hu hfm
   have hsh' : MemShape E.I M' := by rw [← hdm]; exact hi'.1
   have hbt := pend_bound_le hpend
@@ -457,19 +515,6 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · exact h1
     · have : (byte M' (2 ^ 64 - 1)).isSome := hsh'.2.1 _ (by omega) (by omega)
       rw [hsh'.2.2] at this; cases this
-  have hlen' : fn.params.length ≤ (X64.argRegs d'.regs).length := by
-    have : (fn.params.map (·.1.n)).length ≤ 6 :=
-      Open.length_le_of_fitsRegs hlen (by rw [hargs, List.map_map]; rfl)
-    simp [X64.argRegs] at this ⊢; omega
-  have hvals : Open.argVals e.sig.args d' = entryArgs fn.params (X64.argRegs d'.regs) := by
-    rw [hargs, show fn.params.map (fun p => Open.AbiSlot.int p.1.n) = (fn.params.map (·.1.n)).map .int by
-      rw [List.map_map]; rfl, Open.argVals_int]; rfl
-  rw [hvals]
-  have hfit := argsFit_entry fn.params _ hlen'
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
-  case inr =>
-    exact ⟨.envWrong, plus_one (L := E.src) (l := some _)
-      (Mx.Step.envBad ⟨.inr ⟨u, fn, hfind, Mx.argsShape_of_argsFit hfit⟩, .inl hbad⟩), trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
     ⟨by omega, by omega, by rw [pend_envTop hpend]; exact hbnd⟩
@@ -477,9 +522,9 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have h16f := size_ge16 fn (E.al fn)
   by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ r + 8
   case neg =>
-    refine ⟨.fault, plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
+    refine ⟨_, .fault, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.callInFault hresp hfind hfit hfrm henvsp
       (by omega)), ?_⟩
-    refine ⟨u, un, un.funcs.idxOf fn, fn, hu, getElem?_idxOf hfm, hpcE, fun sv ra' w ctl' hc => ?_,
+    refine ⟨u, un, un.funcs.idxOf fn, fn, hu, getElem?_idxOf hfm, hpcE, fun sv ra' ctl' hc => ?_,
       ?_, ?_, ?_⟩
     · cases hc; exact hfr
     · show E.I.base.stackLo ≤ d'.regs.rsp.toNat; omega
@@ -490,7 +535,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   let dflt : Mx.VReg → BitVec 64 := homeRegs fn (E.al fn) d'.regs.get64 M' (r + 8 - fr.size)
   let ρ := entryRegs fn.params (X64.argRegs d'.regs) dflt
   let a : Mx.Act := Mx.enter u fn fr (r + 8) (Open.bound E.I ctl) ρ (Bridge.Flat.heapAfter hp ops)
-  refine ⟨.run a b.body b.term stk m', plus_one (L := E.src) (l := some _)
+  refine ⟨_, .run a b.body b.term stk m', hlbl, plus_one (L := E.src) (l := some _)
     (Mx.Step.callIn hresp hfind hfit hfrm henvsp hfits hb
       (argsIn_entry dflt fn.params _ (hEI.paramsNodup u un fn hu hfm) hlen')), ?_⟩
   have hok : FrameOK E a := ⟨⟨un, hu, hfm⟩, rfl, by show (r + 8) % 16 = 0; omega,
@@ -525,9 +570,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
           simp only [dflt, homeRegs, hk'']; rfl
         rw [this, load64_cat8, hbs]; rfl
       rw [load64_cat8, hbs, hd]; rfl
-  · rw [hret, show fn.sig.ret.map (fun t => Open.AbiSlot.int (Mx.width t).n) =
-      (fn.sig.ret.map fun t => (Mx.width t).n).map .int by cases fn.sig.ret <;> rfl]
-    refine .env hok ?_ (pend_not_internal hpend) ?_ ?_ rfl ⟨?_, fun l b' w' r' hb' ht => ?_⟩ hfr hbnd ?_
+  · refine .env hok ?_ (pend_not_internal hpend) ?_ ?_ rfl hfr hbnd ?_
     · show load64 d'.dmem (r + 8 - 8) = some ra
       rw [Nat.add_sub_cancel, hdm]; exact hra
     · intro R hR
@@ -535,8 +578,7 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rcases hR with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
     · show (d'.regs.rsp + 8).toNat = r + 8
       rw [UInt64.toNat_add, hr]; exact Nat.mod_eq_of_lt (by simpa using htop2)
-    · rfl
-    · exact hEI.retW u un fn hu hfm l b' w' r' hb' ht
     · rw [hdm]; exact Pend.congrR hP.valid hN hpend fun y hy => hkeep y hy
+
 
 end VerifiedCC.Proof.Emit

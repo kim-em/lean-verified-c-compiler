@@ -223,6 +223,8 @@ structure Spec where
   bssAddr : Nat := 0x401208
   mainName : Nat := 1
   mainShndx : Nat := 1
+  /-- `main`'s `st_other` (its visibility in the low two bits). -/
+  mainOther : Nat := 0
   entry : Nat := 0x400100
   seg0memsz : Nat := 0x104
   dataName : Nat := 7
@@ -240,8 +242,8 @@ def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) (a
   le 4 name ++ le 4 type ++ le 8 flags ++ le 8 addr ++ le 8 off ++ le 8 size ++ le 4 link ++ le 4 info ++
     le 8 align ++ le 8 entsize
 
-def sym (name info shndx value size : Nat) : List UInt8 :=
-  le 4 name ++ [info.toUInt8, 0] ++ le 2 shndx ++ le 8 value ++ le 8 size
+def sym (name info shndx value size : Nat) (other : Nat := 0) : List UInt8 :=
+  le 4 name ++ [info.toUInt8, other.toUInt8] ++ le 2 shndx ++ le 8 value ++ le 8 size
 
 def strs (ss : List String) : List UInt8 := ss.flatMap fun s => s.toUTF8.toList ++ [0]
 
@@ -255,7 +257,7 @@ def elf (sp : Spec := {}) : ByteArray :=
     le 8 sp.entry ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
   let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 sp.seg0memsz ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
-  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
+  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 sp.mainOther ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
   let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName sp.dataType sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
@@ -282,8 +284,8 @@ theorem elf_ok : True := by
   trivial
 
 def okSyms : List RawSym :=
-  [{ name := "main", value := 0x400100, size := 4, func := true },
-    { name := "x", value := 0x401200, size := 4, func := false }]
+  [{ name := "main", value := 0x400100, size := 4, func := true, obj := false },
+    { name := "x", value := 0x401200, size := 4, func := false, obj := true }]
 
 def okBytes : List (List UInt8) := [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], []]
 
@@ -296,6 +298,22 @@ theorem elf_ok_syms : True := by
 
 theorem elf_ok_bytes : True := by
   run_tac expectEq (sectionBytes) (some okBytes)
+  trivial
+
+/-- A symbol's visibility is the low two bits of `st_other` (ELF gABI,
+`ELF64_ST_VISIBILITY`; #245): `main` is `STV_DEFAULT` by default,
+`STV_HIDDEN` with `st_other` 2 or `0xfe`, `STV_PROTECTED` with 3,
+`STV_INTERNAL` with 1 or `0xfd`. -/
+def mainVis (sp : Spec := {}) : Option (Option Nat) :=
+  (Elf.parse (elf sp)).toOption.map fun f => (f.symbols.find? (·.name == "main")).map (·.vis)
+
+theorem elf_sym_vis : True := by
+  run_tac expectEq (mainVis) (some (some 0))
+  run_tac expectEq (mainVis { mainOther := 2 }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 0xfe }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 3 }) (some (some 3))
+  run_tac expectEq (mainVis { mainOther := 1 }) (some (some 1))
+  run_tac expectEq (mainVis { mainOther := 0xfd }) (some (some 1))
   trivial
 
 /-- Segment 0 writable (`PF_W`): `.text` is writable, though its flags say not. -/
@@ -583,8 +601,8 @@ symbols `environ`, a weak object. -/
 theorem dyn_ok : True := by
   run_tac expectEq ((dynF).isDynamic) true
   run_tac expectEq (dynErr (dynF)) none
-  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true }])
-  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, weak := true }]
+  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true, obj := false }])
+  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, obj := true, weak := true }]
   run_tac expectEq ((dynF).dynTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   trivial
 
@@ -1676,13 +1694,13 @@ local, no non-local symbol and no dynamic symbol has (`localsSyms`); an
 executable's are the global ones alone. -/
 theorem shared_locals : True := by
   run_tac (expectEq ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption
-    (some [{ name := "g", value := 0x1008, size := 4, func := true },
-           { name := "hid", value := 0x1010, size := 4, func := true },
-           { name := "obj", value := 0x1030, size := 8, func := false },
-           { name := "meta", value := 0x10a0, size := 4, func := true },
-           { name := "sect", value := 0x10b8, size := 4, func := true }]))
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false },
+           { name := "hid", value := 0x1010, size := 4, func := true, obj := false },
+           { name := "obj", value := 0x1030, size := 8, func := false, obj := true },
+           { name := "meta", value := 0x10a0, size := 4, func := true, obj := false },
+           { name := "sect", value := 0x10b8, size := 4, func := true, obj := false }]))
   run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
-    (some [{ name := "g", value := 0x1008, size := 4, func := true }]))
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false }]))
   -- `dyn` and `ldyn` are taken by the dynamic symbol table alone.
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
   trivial
@@ -1705,7 +1723,7 @@ refusal is the address comparison's, not a missing symbol's; at its
 checked address it passes. -/
 theorem shared_local_moved : True := by
   run_tac (expectEq ((((localsF movedSyms).rawSymbols).toOption).map (·.find? (·.name == "hid")))
-    (some (some { name := "hid", value := 0x100f, size := 4, func := true })))
+    (some (some { name := "hid", value := 0x100f, size := 4, func := true, obj := false })))
   run_tac expectEq (hidOk movedSyms, hidOk localsSyms) (some false, some true)
   trivial
 
@@ -2120,10 +2138,10 @@ theorem pie_abs_code : True := by
   trivial
 
 def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
-def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+def alignF : Open.Iface := { extNames := [], objs := [("o", 4, 8192)], objAligns := [], vols := [] }
 /-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
 only in `objAligns` (#169's fourth review). -/
-def alignAF : Open.Iface := { ext := [], entries := [], objAligns := [("a", 8192, 1)] }
+def alignAF : Open.Iface := { extNames := [], objs := [], objAligns := [("a", 8192, 1)], vols := [] }
 def align8F : Elf.File :=
   { ImageTests.relocFile 2 with
     segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
@@ -2763,7 +2781,7 @@ thread-local `x` no symbol (its value is no address). -/
 theorem tls_ok : True := by
   run_tac (expectEq ((tlsView (tlsF)).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
-      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true }])))
+      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true, obj := false }])))
   -- No thread-local symbol, local ones included, is left for placement.
   run_tac expectEq ((tlsF.symbols.any (·.type == 6)), (tlsF.definedSymbols.any (·.type == 6))) (true, false)
   -- An empty initialization image, and `p_align` 1; one at an address
@@ -3293,7 +3311,7 @@ theorem relro_padding_whole : True := by
   run_tac expectEq ((rpWhole.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption)
     (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)],
-      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false }])))
+      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false, obj := true }])))
   run_tac expectEq ((rpWhole (loadEnd := 0x401b00)).toRawImage.toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView rpLld).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),

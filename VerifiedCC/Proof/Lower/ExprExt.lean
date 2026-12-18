@@ -59,6 +59,23 @@ theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     have := h3.ext d
     rwa [commit_ext] at this
 
+theorem LoadV.ext {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) :
+    LoadV (m.withExt d) c al p b off (m'.withExt d) v := by
+  cases h with
+  | other hc h => exact .other hc (h.ext d)
+  | char h =>
+    cases h with
+    | load h hv => exact .char (.load (h.ext d) hv)
+    | regLike h hb hr => exact .char (.regLike (h.ext d) hb hr)
+    | undef h hb hu => exact .char (.undef (h.ext d) hb hu)
+    | pick h hb hr hu => exact .char (.pick (h.ext d) hb hr hu)
+
+theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : Bool} {m m' : Mem} {c al p b off v} (h : IR.LoadAt ch m c al p b off m' v) :
+    IR.LoadAt ch (m.withExt d) c al p b off (m'.withExt d) v := by
+  cases ch
+  · exact Load.ext d h
+  · exact LoadV.ext d h
+
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
   | blk h1 h2 h3 h4 h5 h6 => exact .blk h1 h2 h3 h4 h5 h6

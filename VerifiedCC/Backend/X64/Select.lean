@@ -539,7 +539,8 @@ wrong code: a jump to a missing label, or a placeholder for a node of a
 refused signature (`Rules.Sigs.refused`: a floating operation, a call
 returning a floating value, a floating return). -/
 def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
-  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt) }
+  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt),
+    visAttrs := u.visAttrs }
 
 /-- Select one unit: with the optional rules `Rules.opt`
 (`Backend/X64/Rules/Opt.lean`; see `selectWith` for the premises of its

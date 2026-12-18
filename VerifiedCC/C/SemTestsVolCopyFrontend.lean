@@ -232,6 +232,7 @@ theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
   intro h
   cases h with
   | placed hm _ hn => exact hn (copy_d_steps_revealed hm)
+  | picked _ hc => obtain ⟨_, _, _, _, ht, -⟩ := hc; cases ht
   | nullptrAccess hn => exact hn.elim
   | bitField _ hb _ => cases hb
   | volBitField ha => cases ha
@@ -355,12 +356,12 @@ theorem load_ptrs :
     ∃ fp, Red ctxF (.op (.conv .lvalue (pLv "q") false false) intPT [.loc (.blk 4 0) []]) memPb
       (.val (.ptr (.blk 2 0)) fp) memPb :=
   ⟨⟨_, .load rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
-        rfl (.ptrWhole (by decide)))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 3 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩,
    ⟨_, .load rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
-        rfl (.ptrWhole (by decide)))
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of memPb 4 _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)))
+        rfl (.ptrWhole (by decide))) (by simp))
       (fun ⟨_, hx, _⟩ => by simp at hx)⟩⟩
 
 /-- A copy of 4 bytes from block 0 to block `b`, its destination operand

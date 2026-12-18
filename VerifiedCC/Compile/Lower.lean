@@ -200,6 +200,14 @@ def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
 
+/-- Whether a read through an lvalue of type `q` is a character read
+(`C.Mem.LoadV`: its chunk is a one-byte integer's, which a `_Bool`'s is
+not), so that its `load` is flagged (`Instr.load`). -/
+def charRead (T : Target) (q : QualType) : Bool :=
+  match C.accessOf T q with
+  | some (.int 1 _, _) => true
+  | _ => false
+
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
 def alignOfQ (T : Target) (q : QualType) : LM Nat :=
@@ -429,7 +437,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T e.ty))
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -614,7 +622,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let z ← setFresh (← arithExpr op y vr)
@@ -628,7 +636,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     match tc with
     -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
     -- computation type, `farith`, and back to `l`'s type, never `_Bool`
@@ -661,7 +669,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al)
+    emitI (.load q a al false)
     let q' ← ptrAddFresh (.temp q) vi sz sub
     emitI (.store a q' al)
     pure (some ⟨.ptr, q'⟩)
@@ -671,7 +679,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let ⟨w, s, ey⟩ ← asInt y
@@ -685,7 +693,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     match tl with
     -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
     -- stored; the value is the new or the old one.
@@ -710,7 +718,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al)
+    emitI (.load q a al false)
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
@@ -1216,14 +1224,15 @@ def retFnPtr (q : QualType) : Bool :=
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's read-only (`C.localKind`), one with a volatile part
 volatile (`C.volRanges`, which looks only at the structures and unions
-the slot's type holds), of the alignment of the
+the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
+(`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
@@ -1270,6 +1279,16 @@ def unitRefs (P : Program) : List SymRef :=
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
 
+/-- The external symbols of a unit that have a `visibility` attribute,
+with whether it is hidden (`Lc.Unit.visAttrs`): the intake admits only
+the default and hidden ones (`Slice.checkAttrs`). GCC ignores the
+visibility of an internal symbol, and so does emission. -/
+def visAttrs (P : Program) : List (String × Bool) :=
+  (P.globals.toList.filterMap fun g => if g.linkage == .external then
+      g.attrs.visibility.map fun v => (g.symbol, v == .hidden) else none) ++
+    P.functions.toList.filterMap fun f => if f.linkage == .external then
+      f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
+
 /-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
 def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
@@ -1291,7 +1310,7 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats
     | none => pure none
-  pure { target := P.target, syms, globals, decls, funcs }
+  pure { target := P.target, syms, globals, decls, funcs, visAttrs := visAttrs P }
 
 end Lower
 

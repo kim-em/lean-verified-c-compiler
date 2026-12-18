@@ -227,7 +227,7 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -284,7 +284,10 @@ theorem str_startup_witness : InitMem LS mS := by
   have hd : LS.objDefs ⟨some 0, "p"⟩ = [(0, gP .internal)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => by
+    revert hb; simp only [mS]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -397,7 +400,10 @@ theorem str_exported_witness : InitMem LX mX := by
   have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => by
+    revert hb; simp only [mX]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
@@ -578,8 +584,8 @@ theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc 
 theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
     cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false, false, .plain⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-      (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp [WriteClash])⟩
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp)) (by simp [WriteClash])⟩
 
 /-- `"hi"[1]` as the frontend gives it: `*("hi" + 1)`, the literal decayed,
 read through an lvalue of type `char`. -/
@@ -610,8 +616,8 @@ theorem str_subscript : ∃ fp m', RedStar (staticCtx LS 0) (.src hiE) mS (.val 
       (.ptrAdd hnc (.blk (blk := bS) rfl rfl rfl (by decide) (by decide) (by decide)))
     (.step (.kid (i := 0) rfl .here) .deref
     (.step .here (.load (c := .int 1 true) (al := 1) rfl rfl
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-        (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp [WriteClash])) .refl)))))))))⟩
+      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+        (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp)) (by simp [WriteClash])) .refl)))))))))⟩
 
 /-- `"hi"[0] = 'x'` (an assignment through the literal's element). -/
 def assignR : RExpr :=

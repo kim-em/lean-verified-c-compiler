@@ -153,8 +153,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) settings.optLevel p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
     | .ok (obj, asm) =>
+      -- A hidden library or reserved name is refused (issue #245).
+      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
       let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
@@ -415,7 +417,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
     unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
-                                   optLevel := u.optLevel },
+                                   hiddenDefault := o.codegen.hidden, optLevel := u.optLevel },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
@@ -1034,7 +1036,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
-            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag)))) (display := out))
+            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
+            (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag))) (display := out))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
           if free then
@@ -1064,7 +1067,7 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args (read := some rsp)
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf versionString args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
     -- `--compile-frozen ...` (`frozenMain`), likewise.

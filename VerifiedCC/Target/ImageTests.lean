@@ -67,6 +67,10 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   interface, a foreign definition of a declared object that is smaller
   than the declaration, or misaligned, is refused (`ifaceProblems`:
   `Open.objsFit`, `Open.declsFit`);
+* `declsFit_funs_checked` (decision 50, C2c): a declared foreign function
+  whose symbol is not a function, or whose address lies in a foreign
+  `.text` piece that does not label it, and a label our pieces mention
+  with no address, are refused and named (`Open.declsFit` (c) and (e));
 * `zero_piece_checked`, `arity_checked` (PR 21's third review): a piece
   of the program at address 0 is refused (`zeroPieceProblems`, the static
   half of `Link.LinkLoaded.pieces`), and so is a foreign function declared
@@ -603,6 +607,147 @@ theorem symtype_func : True := by
   run_tac expectEq (symTypeProblems auxAsObject (auxPlaced auxAsObject)) [.symType "aux" 1]
   trivial
 
+/-! ### Our symbols' visibility (#245) -/
+
+/-- `aux` with the visibility `v` in the image. -/
+def auxVis (v : Nat) : List Elf.Symbol :=
+  [{ symAt "aux" 0x401020 with other := v }, symLocal "aux_data" 0x403010,
+    { symAt "tally" 0x403010 with bind := 2, type := 1 }]
+
+/-- `ImageUnits.aux` with its function `aux` renamed `memcpy`. -/
+def memUnit : CompiledUnit :=
+  { ImageUnits.aux with
+    name := "mem"
+    pieces := ImageUnits.aux.pieces.map fun p =>
+      { p with dirs := p.dirs.map fun d => if d.directive == .label "aux" then ⟨.label "memcpy", 0⟩ else d }
+    defs := ImageUnits.aux.defs.map fun d => if d.name == "aux" then { d with name := "memcpy" } else d }
+
+/-- `auxVis v` with `aux` renamed `memcpy`. -/
+def memVis (v : Nat) : List Elf.Symbol :=
+  (auxVis v).map fun s => if s.name == "aux" then { s with name := "memcpy" } else s
+
+def memPlaced (syms : List Elf.Symbol) : List Component :=
+  match place placeSecs syms memUnit with
+  | .ok c => [c]
+  | .error _ => []
+
+/-- `aux`'s label preceded by a local alias label. -/
+def aliasDir (d : SDir) : List SDir :=
+  match d.directive with
+  | .label "aux" => [⟨.label ".Lvaux_0_a", 0⟩, d]
+  | _ => [d]
+
+/-- `ImageUnits.aux` with `aux` hidden and given a local alias, as a PIC
+compile places it (`Emit.entryLabels`). -/
+def aliasPiece (p : UnitPiece) : UnitPiece := { p with dirs := p.dirs.flatMap aliasDir }
+
+def aliasedAux : CompiledUnit :=
+  let ps := ImageUnits.aux.pieces.map aliasPiece
+  { ImageUnits.aux with hidden := ["aux"], pieces := ps }
+
+/-- Our strong definitions have the visibility our units give them:
+default unless a unit makes the symbol hidden (`CompiledUnit.hidden`).
+A weak definition (`tally`) is not compared; a hidden symbol with no
+strong global definition in the image is refused (`hiddenUndefined`):
+one whose only entry is undefined, or weak. -/
+theorem visibility_checked : True := by
+  run_tac expectEq (visProblems (auxVis 0) [ImageUnits.aux] (auxPlaced (auxVis 0))) []
+  run_tac expectEq (visProblems (auxVis 2) [ImageUnits.aux] (auxPlaced (auxVis 2))) [.visibility "aux" 0 2]
+  run_tac expectEq (visProblems (auxVis 3) [ImageUnits.aux] (auxPlaced (auxVis 3))) [.visibility "aux" 0 3]
+  run_tac expectEq (visProblems (auxVis 1) [ImageUnits.aux] (auxPlaced (auxVis 1))) [.visibility "aux" 0 1]
+  -- A weak definition of ours is not compared, whatever its visibility.
+  run_tac (expectEq (visProblems ((auxVis 0).map fun s => if s.name == "tally" then { s with other := 2 } else s)
+      [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
+  run_tac expectEq (visProblems (auxVis 2) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 2))) []
+  run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0)))
+    [.visibility "aux" 2 0])
+  run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0)))
+    [.hiddenUndefined "gone"])
+  run_tac (expectEq (visProblems ({ symAt "gone" 0 with shndx := 0, other := 2 } :: auxVis 0)
+      [{ ImageUnits.aux with hidden := ["gone"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "gone"])
+  -- A hidden name whose definition in the image is weak (`WEAK HIDDEN`):
+  -- refused. ELF would let a weak hidden definition satisfy the
+  -- reference; the repository asks for a strong one, since the semantics
+  -- has a C unit define the name (`C.Linked.WF.visDef`) and admits no weak
+  -- attribute (`SymbolAttrs.visOnly`).
+  run_tac (expectEq (visProblems ((auxVis 0).map fun s => if s.name == "tally" then { s with other := 2 } else s)
+      [{ ImageUnits.aux with hidden := ["tally"] }] (auxPlaced (auxVis 0))) [.hiddenUndefined "tally"])
+  -- A hidden definition the linker made local, as lld (LOCAL HIDDEN) and
+  -- GNU ld in a PIE (LOCAL DEFAULT) do: refused, as such, for now.
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2, other := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
+  run_tac (expectEq (visProblems ({ symLocal "aux" 0x401020 with type := 2 } :: (auxVis 0).drop 1)
+      [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 0))) [.hiddenLocalized "aux"])
+  -- Hidden only by another unit's reference (round 8): `aux` defined
+  -- default by `aux`, made hidden by a unit that only refers to it, and
+  -- linked hidden, is refused; so is a hidden reference to a definition
+  -- no unit of ours has (`ext`, global and hidden in the image: a foreign
+  -- hidden definition does not satisfy the reference either).
+  run_tac (expectEq (visProblems (auxVis 2) [ImageUnits.aux, { ImageUnits.aux with name := "ref", defs := [], hidden := ["aux"] }]
+      (auxPlaced (auxVis 2))) [.hiddenByReference "aux"])
+  run_tac (expectEq (visProblems ({ symAt "ext" 0x401100 with other := 2 } :: auxVis 0)
+      [{ ImageUnits.aux with hidden := ["ext"] }] (auxPlaced (auxVis 0))) [.hiddenByReference "ext"])
+  -- A hidden name GCC may call on its own (round 9 of PR #469): refused,
+  -- whether one of our units defines it or not; a default one is not.
+  run_tac (expectEq (visProblems ({ symAt "memset" 0x401100 with other := 2 } :: auxVis 0)
+      [{ ImageUnits.aux with hidden := ["memset"] }] (auxPlaced (auxVis 0))) [.hiddenCallTarget "memset"])
+  run_tac (expectEq (visProblems (auxVis 0) [{ ImageUnits.aux with hidden := ["__divti3"] }] (auxPlaced (auxVis 0)))
+    [.hiddenCallTarget "__divti3"])
+  -- Round 15: on a definition of ours named `memcpy`, default is
+  -- accepted and hidden refused; a default `memcpy` of no unit of ours
+  -- is not compared at all.
+  run_tac (expectEq (visProblems (memVis 0) [memUnit] (memPlaced (memVis 0))) [])
+  run_tac (expectEq (memPlaced (memVis 0)).length 1)
+  run_tac (expectEq (visProblems (memVis 2) [{ memUnit with hidden := ["memcpy"] }] (memPlaced (memVis 2)))
+    [.hiddenCallTarget "memcpy"])
+  run_tac (expectEq (visProblems ({ symAt "memcpy" 0x401100 with other := 0 } :: auxVis 0)
+      [ImageUnits.aux] (auxPlaced (auxVis 0))) [])
+  run_tac (expectEq (libraryName "__aux", libraryName "memmove", libraryName "aux", libraryName "memsetx", libraryName "Memset")
+    (true, true, false, false, false))
+  -- Round 10: the frontend's builtin names, the unlocked stdio forms and
+  -- the math variants.
+  run_tac (expectEq (libraryName "memchr", libraryName "strdup", libraryName "fwrite_unlocked",
+    libraryName "floorf", libraryName "sinl", libraryName "bcopy", libraryName "floorx") (true, true, true, true, true, true, false))
+  -- The checkpoint ruling before round 11: every family of names.
+  -- The C17 library (Annex B, Annex K), the math functions and their
+  -- variants, the frontend's builtins, POSIX and glibc names, and C17
+  -- 7.1.3p1's names reserved for every use (a leading __, or _ and an uppercase letter).
+  run_tac (expectEq (libraryName "fopen", libraryName "qsort", libraryName "localtime",
+    libraryName "mtx_lock", libraryName "memcpy_s", libraryName "fopen_s") (true, true, true, true, true, true))
+  run_tac (expectEq (libraryName "nanl", libraryName "cerff", libraryName "ccosl", libraryName "sincosf")
+    (true, true, true, true))
+  run_tac (expectEq (libraryName "index", libraryName "posix_memalign", libraryName "putc_unlocked")
+    (true, true, true))
+  -- Round 11: the generic atomic functions (C17 7.17), Annex K's
+  -- wide-character group (K.3.9), and GCC's puts_unlocked.
+  run_tac (expectEq (libraryName "atomic_load", libraryName "atomic_fetch_add_explicit",
+    libraryName "kill_dependency", libraryName "wcscpy_s", libraryName "vsnwprintf_s",
+    libraryName "puts_unlocked") (true, true, true, true, true, true))
+  -- C17 7.1.3p1's names reserved for every use: a leading __, or _ and
+  -- an uppercase letter; _ and a lowercase letter is allowed (_lean_main,
+  -- #243), and so are names matching the future directions (total, string).
+  run_tac (expectEq (reservedName "__udivti3", reservedName "__x", reservedName "_GLOBAL_OFFSET_TABLE_",
+    reservedName "_Exit", reservedName "_A") (true, true, true, true, true))
+  run_tac (expectEq (reservedName "_lean_main", reservedName "_a", reservedName "_", reservedName "_9",
+    reservedName "total", reservedName "string", reservedName "lean_x", reservedName "a__")
+    (false, false, false, false, false, false, false, false))
+  run_tac (expectEq (libraryName "_lean_main", libraryName "total", libraryName "string") (false, false, false))
+  -- The library's names of _ and a lowercase letter are listed.
+  run_tac (expectEq (libraryName "_exit", libraryName "_setjmp", libraryName "_longjmp", libraryName "_mcount")
+    (true, true, true, true))
+  -- Each family alone (no other family names these).
+  run_tac (expectEq (libraryNames.contains "fopen", mathNames.contains "cerf",
+    LeanCFrontend.Ast.libcBuiltinNames.contains "index", reservedName "fopen", reservedName "cerf",
+    reservedName "index", reservedName "_exit") (true, true, true, false, false, false, false))
+  -- A hidden function with a local alias (a PIC compile, round 10 of PR
+  -- #469): refused in a position-independent image, not otherwise; one
+  -- with no alias is not refused.
+  run_tac (expectEq (visProblems (auxVis 2) [aliasedAux] (auxPlaced (auxVis 2)) true) [.hiddenAliased "aux"])
+  run_tac (expectEq (visProblems (auxVis 2) [aliasedAux] (auxPlaced (auxVis 2)) false) [])
+  run_tac (expectEq (visProblems (auxVis 2) [{ ImageUnits.aux with hidden := ["aux"] }] (auxPlaced (auxVis 2)) true) [])
+  run_tac (expectEq (aliasedNames aliasedAux, aliasedNames ImageUnits.aux) (["aux"], []))
+  trivial
+
 /-! ### Our pieces' alignment (PR 21's first review) -/
 
 /-- `aux` with its `.data` piece needing a 16-byte alignment. -/
@@ -639,6 +784,36 @@ theorem model_piece_align : True := by
   run_tac expectEq alignPlaced [(1, 0x401020), (16, 0x403018)]
   trivial
 
+/-- `model` with `aux` of visibility `v` in the image and the units
+`us`: `.ok` with the problems it reports beside the model it builds, or
+`.error` with those that stop it. -/
+def visModel (v : Nat) (us : List CompiledUnit) : Except (List Problem) (List Problem) :=
+  let f := alignFile 0x403010
+  match model { f with symbols := f.symbols.map fun s => if s.name == "aux" then { s with other := v } else s }
+      alignRaw us [] envRetL with
+  | .ok (ps, _) => .ok ps
+  | .error ps => .error ps
+
+def visModelProblems (v : Nat) (us : List CompiledUnit) : List Problem :=
+  match visModel v us with
+  | .ok ps | .error ps => ps
+
+/-- The problem is about visibility (`visProblems`'). -/
+def Problem.isVis : Problem → Bool
+  | .visibility .. | .hiddenUndefined _ | .hiddenByReference _ | .hiddenCallTarget _ | .hiddenAliased _ | .hiddenLocalized _ => true
+  | _ => false
+
+/-- **`model` checks our symbols' visibility** (`visProblems`, #245): it
+builds the model, with no visibility problem, when the image's
+visibility is the units' (default; hidden); otherwise it reports the
+mismatch. -/
+theorem model_visibility : True := by
+  run_tac expectEq ((visModel 0 [auxAligned]).toOption.map (·.filter Problem.isVis)) (some [])
+  run_tac expectEq ((visModel 2 [{ auxAligned with hidden := ["aux"] }]).toOption.map (·.filter Problem.isVis)) (some [])
+  run_tac expectEq ((visModelProblems 2 [auxAligned]).filter Problem.isVis) [.visibility "aux" 0 2]
+  run_tac expectEq ((visModelProblems 0 [{ auxAligned with hidden := ["aux"] }]).filter Problem.isVis) [.visibility "aux" 2 0]
+  trivial
+
 /-! ### The model's link order (PR 21's eighth review) -/
 
 /-- **The model links in `Main.LinkedFrom`'s order**: a successful
@@ -657,7 +832,7 @@ theorem model_linkedFrom_order {f : Elf.File} {R : RawImage} {units : List Compi
 
 /-- `alignRaw` with a foreign function `fstart` in its `.text`. -/
 def orderRaw : RawImage :=
-  { alignRaw with symbols := [{ name := "fstart", value := 0x401004, size := 4, func := true }] }
+  { alignRaw with symbols := [{ name := "fstart", value := 0x401004, size := 4, func := true, obj := false }] }
 
 /-- The symbols of the model of `alignFile` with `orderRaw`'s foreign
 `fstart`: ours (`aux`, `tally`) first, then the foreign one, as in the link of
@@ -693,7 +868,7 @@ def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := a
 /-- `alignRaw` with a foreign object `y` whose symbol records 4 bytes at
 `0x403100`, in the foreign part of `.data`. -/
 def relroRawY : RawImage :=
-  { alignRaw with symbols := [{ name := "y", value := 0x403100, size := 4, func := false }] }
+  { alignRaw with symbols := [{ name := "y", value := 0x403100, size := 4, func := false, obj := true }] }
 
 /-- `auxAligned` modifying `y` as a declaration of `0x1000` bytes, which
 reaches the page `0x404000`. -/
@@ -766,7 +941,7 @@ theorem checkFile_model {b : ByteArray} {listing : String} {units : List Compile
     p ∈ checkFile b listing units foreign envRet start iface := by
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
   exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hp))))))
+    (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ hp)))))))
 
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
@@ -885,7 +1060,7 @@ def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL w
   | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 /-- Our units declare `int y` without defining it: four bytes, aligned to 4. -/
-def yIface : Open.Iface := { ext := [], entries := [], objs := [("y", 4, 4)] }
+def yIface : Open.Iface := { extNames := [], objs := [("y", 4, 4)], objAligns := [], vols := [] }
 
 /-- A four-byte `y` at `0x403100` fits; a one-byte one is smaller than
 the declaration (`Open.objsFit`), and one at `0x405001` is misaligned
@@ -893,7 +1068,109 @@ the declaration (`Open.objsFit`), and one at `0x405001` is misaligned
 theorem iface_fit_checked : True := by
   run_tac expectEq (ifaceProblems (yL 4 0) yIface) []
   run_tac expectEq (ifaceProblems (yL 1 0) yIface) [.objsFit ["y"]]
-  run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"]]
+  run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"] [] []]
+  trivial
+
+/-! ### Declared foreign functions and the labels our pieces mention
+(`Open.declsFit` (c) and (e); decision 50, C2c) -/
+
+/-- Our units declare `helper` a function (the fixture's unit calls it). -/
+def helperIface : Open.Iface := { extNames := ["helper"], objs := [], objAligns := [], vols := [] }
+
+/-- The fixture's library with `helper` defined in its `.text` but not
+marked a function (`SymDef.func = false`, so no external either). -/
+def libcObj : Component := { libc with defs := [{ name := "helper", size := 8, func := false }, { name := envRetL }] }
+
+def objL : Linked := match link [unitA, libcObj] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- The fixture's library with `helper` at the end of its first `.text`
+piece, which is where a second foreign `.text` piece starts: `helper`'s
+address is inside the second piece, which does not label it. -/
+def libcEnd : Component :=
+  { libc with pieces := [opaquePiece .text 0x401010 8 [(envRetL, 0), ("helper", 8)], opaquePiece .text 0x401018 8 []] }
+
+def endL : Linked := match link [unitA, libcEnd] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- Our units declare and use `ghost`, which the link gives no address
+(dead code alone names it). -/
+def ghostIface : Open.Iface := { extNames := ["ghost"], objs := [], objAligns := [], vols := [] }
+
+def callNowhere : Instr :=
+  .regular .W64 .W64 (.call (.rel (.sub (.label "nowhere") .after_current_instruction)) false) false
+
+/-- The fixture's program with a call of `nowhere`, which nothing
+defines, appended to our `.text` piece (no link produces it: `link`
+refuses the reference, `LinkError.undefinedRef`). -/
+def nowhereL : Linked :=
+  { fixtureL with pieces := fixtureL.pieces.map fun p =>
+      if !p.foreign && p.kind == .text then { p with dirs := p.dirs ++ [⟨.instr callNowhere, 5⟩] } else p }
+
+/-- The fixture's program with a data word holding the address of
+`nowhere`, which nothing defines, appended to our `.data` piece. -/
+def wordNowhereL : Linked :=
+  { fixtureL with pieces := fixtureL.pieces.map fun p =>
+      if !p.foreign && p.kind == .data then { p with dirs := p.dirs ++ [⟨.word 8 (.label "nowhere"), 8⟩] } else p }
+
+/-- A data word's label is a mention (Codex's second review of PR #558):
+with no address it is refused and named (`declsFit` (e)), by the map's
+addresses too. -/
+theorem declsFit_word_checked : True := by
+  run_tac expectEq (wordNowhereL.pieces.length) fixtureL.pieces.length
+  run_tac expectEq (Open.declsFit wordNowhereL helperIface) false
+  run_tac expectEq (ifaceProblems wordNowhereL helperIface) [.declsFit [] [] ["nowhere"]]
+  run_tac expectEq (ifaceProblems wordNowhereL helperIface (addrOfMap (labelMap wordNowhereL))) [.declsFit [] [] ["nowhere"]]
+  trivial
+
+/-- A declared foreign function defined in foreign `.text` with a
+function symbol that labels it passes; one whose symbol is not a function
+(`objL`), or whose address is inside a foreign `.text` piece that does not
+label it (`endL`), or that has no address (`ghost`), is refused, both by the decision and by the image
+check's problems, which name it. A label our pieces mention with no
+address is refused (`nowhereL`) and named. -/
+theorem declsFit_funs_checked : True := by
+  run_tac expectEq (Open.declsFit fixtureL helperIface) true
+  run_tac expectEq (ifaceProblems fixtureL helperIface) []
+  run_tac expectEq (objL.pieces.length) fixtureL.pieces.length
+  run_tac expectEq (Open.declsFit objL helperIface) false
+  run_tac expectEq (ifaceProblems objL helperIface) [.declsFit [] ["helper"] []]
+  run_tac expectEq (endL.wfErrors.isEmpty && !endL.pieces.isEmpty) true
+  run_tac expectEq (Open.declsFit endL helperIface) false
+  run_tac expectEq (ifaceProblems endL helperIface) [.declsFit [] ["helper"] []]
+  run_tac expectEq (Open.declsFit fixtureL ghostIface) false
+  run_tac expectEq (ifaceProblems fixtureL ghostIface) [.declsFit [] ["ghost"] []]
+  run_tac expectEq (Open.declsFit nowhereL helperIface) false
+  run_tac expectEq (ifaceProblems nowhereL helperIface) [.declsFit [] [] ["nowhere"]]
+  trivial
+
+/-- The fixture's library with the foreign objects `y` at `0x403100` and
+`z` at `0x403102`, both of `size` bytes, in one `.data` piece. -/
+def libcYZ (size : Nat) : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .data 0x403100 8 [("y", 0), ("z", 2)]]
+    defs := libc.defs ++ [{ name := "y", func := false, size }, { name := "z", func := false, size }] }
+
+def yzL : Linked := match link [unitA, libcYZ 4] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+
+/-- #558's first review: the image check names each failing clause's
+objects on its own. A misaligned `y` is named beside an unaddressed
+function (`ghost`); `y` and `z`, each placed and aligned, overlap and are
+both named; an incomplete declaration whose alignment fails is named
+(`objAligns`); and the problems agree with the decision when the
+addresses come from the one-pass map (`addrOfMap`, `labelMap`). -/
+theorem declsFit_names_checked : True := by
+  run_tac expectEq (ifaceProblems (yL 4 1) { yIface with extNames := ["ghost"] }) [.declsFit ["y"] ["ghost"] []]
+  run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1)] }) true
+  run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) false
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) [.declsFit ["y", "z"] [] []]
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 2, 1)], objAligns := [("z", 4, 1)] }) [.declsFit ["z"] [] []]
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] } (addrOfMap (labelMap yzL))) [.declsFit ["y", "z"] [] []]
+  run_tac expectEq (ifaceProblems nowhereL helperIface (addrOfMap (labelMap nowhereL))) [.declsFit [] [] ["nowhere"]]
   trivial
 
 /-! ### The boundary's addresses -/
@@ -1138,8 +1415,8 @@ theorem call_target : True := by
 /-- A foreign label our code branches to needs a contract wherever it is:
 `helper` in `.data` (`0x403000`, not code) is counted when it is a
 callee, and not otherwise. -/
-def helperData : List RawSym := [{ name := "helper", value := 0x403000, size := 8, func := false }]
-def helperCode : List RawSym := [{ name := "helper", value := 0x401010, size := 8, func := true }]
+def helperData : List RawSym := [{ name := "helper", value := 0x403000, size := 8, func := false, obj := true }]
+def helperCode : List RawSym := [{ name := "helper", value := 0x401010, size := 8, func := true, obj := false }]
 
 theorem contract_callee_data : True := by
   run_tac expectEq (foreignCodeLabels image helperData ["helper"]) ["helper"]
@@ -1150,7 +1427,7 @@ theorem contract_callee_data : True := by
 /-- A weak definition of ours losing to a weak foreign one is refused; to
 a strong foreign one, or a foreign weak one of a name we do not define
 weakly, it is not. -/
-def weakWfn : RawSym := { name := "wfn", value := 0x401010, size := 1, func := true, weak := true }
+def weakWfn : RawSym := { name := "wfn", value := 0x401010, size := 1, func := true, obj := false, weak := true }
 
 theorem weak_tie : True := by
   run_tac expectEq (weakTies [weakWfn] ["wfn"]) [.weakTie "wfn"]
@@ -1549,18 +1826,38 @@ theorem zero_piece_checked : True := by
   trivial
 
 /-- `int get(void);` in our units: the declaration `get:0` agrees with the
-prototype, `get:1` does not (also through `ifaceProblems`, with the
-foreign object fit of `yL`); an undeclared function or another name is
-not compared here. -/
-def getIface : Open.Iface := { ext := [("get", ⟨[], some (.int 32)⟩)], entries := [] }
+prototype, `get:1` does not; an undeclared function or another name is
+not compared here. `checkFile` compares them whether or not it is given
+the units' interface (`checkFile_nil`). -/
+def getProtos : List (Label × Nat) := [("get", 0)]
 
 theorem arity_checked : True := by
-  run_tac expectEq (arityProblems getIface [⟨"get", 0⟩]) []
-  run_tac expectEq (arityProblems getIface [⟨"get", 1⟩]) [.arity "get" 1 0]
-  run_tac expectEq (arityProblems getIface [⟨"other", 3⟩]) []
-  run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 1⟩]) [.arity "get" 1 0]
-  run_tac expectEq (ifaceProblems (yL 4 0) getIface [⟨"get", 0⟩]) []
+  run_tac expectEq (arityProblems getProtos [⟨"get", 0⟩]) []
+  run_tac expectEq (arityProblems getProtos [⟨"get", 1⟩]) [.arity "get" 1 0]
+  run_tac expectEq (arityProblems getProtos [⟨"other", 3⟩]) []
   trivial
+
+/-- `checkFile` reports the arity problems of the contracts against the
+prototypes it is given, whether or not it is given the interface
+(#558's second review: `protos` without `iface`). -/
+theorem checkFile_arity {b : ByteArray} {listing : String} {units : List CompiledUnit} {foreign : List ForeignFn}
+    {envRet : Label} {start : Option Label} {protos : List (Label × Nat)} {f : Elf.File} {R : RawImage}
+    {ps : List Problem} {L : Linked} (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units foreign envRet = .ok (ps, L)) {p : Problem} (hp : p ∈ arityProblems protos foreign) :
+    p ∈ checkFile b listing units foreign envRet start none protos := by
+  simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm, List.mem_append]
+  simp [hp]
+
+/-- With `get:1` against `int get(void)`, the arity problem is among
+`checkFile`'s without the interface. -/
+theorem checkFile_arity_get {b : ByteArray} {listing : String} {units : List CompiledUnit} {envRet : Label}
+    {start : Option Label} {f : Elf.File} {R : RawImage} {ps : List Problem} {L : Linked}
+    (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units [⟨"get", 1⟩] envRet = .ok (ps, L)) :
+    Problem.arity "get" 1 0 ∈ checkFile b listing units [⟨"get", 1⟩] envRet start none getProtos :=
+  checkFile_arity hf hR hm (by
+    rw [show arityProblems getProtos [⟨"get", 1⟩] = [.arity "get" 1 0] from rfl]
+    exact List.mem_singleton_self _)
 
 /-- Issue #116: `checkFile` runs the link model with a merge sort
 (`modelFast`, `foreignPiecesFast`, `sortByFast`) and the boundary's, the
@@ -1596,6 +1893,17 @@ theorem image_fast_sort : True := by
     for n in [``imageProblemsFast, ``boundaryProblemsWith, ``exportProblemsWith, ``dynamicProblemsWith] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
       expectEq (n, constCount ``labelMap v) (n, 0)
+    -- The interface's fit uses the map's addresses (#558's first review:
+    -- `declsFit` (e) resolves every label our pieces mention).
+    expectEq ([``addrOfMap, ``ifaceProblems].map c.contains) [true, true]
+    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels] do
+      let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
+      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit].map v.getUsedConstants.contains)
+        (n, [false, false, false])
+    -- Clause (c) is checked in one pass over the pieces (`declsFitFast`,
+    -- `funFits`), not by a search of them per name (#558's second review).
+    let some v := (← Lean.getConstInfo ``ifaceProblems).value? | Lean.throwError "no value"
+    expectEq ([``declsFitFast, ``funFits, ``declsFitWith].map v.getUsedConstants.contains) [true, true, false]
     -- The fast sort is the merge sort, not the insertion sort.
     let some v := (← Lean.getConstInfo ``sortByFast).value? | Lean.throwError "no value"
     expectEq ([``List.mergeSort, ``Link.sortBy].map v.getUsedConstants.contains) [true, false]
@@ -1654,10 +1962,10 @@ def soVersymBytes (v : Nat) : ByteArray := ⟨#[0, 0, (v % 256).toUInt8, (v / 25
 
 def soVersymTag : List (Nat × Nat) := [(0x6ffffff0, 0)]
 
-def soWhy (d : Elf.Symbol) (units : List CompiledUnit := soUnits) (iface : Option Open.Iface := none)
+def soWhy (d : Elf.Symbol) (units : List CompiledUnit := soUnits)
     (shared : Bool := true) (sections : List Elf.Section := []) (bytes : ByteArray := ByteArray.empty)
     (dynamic : List (Nat × Nat) := []) : List String :=
-  (sharedExportProblems fixtureL.addr (soF [soSym0, d] shared sections bytes (dynamic := dynamic)) fixtureL units iface).map
+  (sharedExportProblems fixtureL.addr (soF [soSym0, d] shared sections bytes (dynamic := dynamic)) fixtureL units).map
     toString
 
 /-- A `DT_HASH` table at `0x100` (file offset 0) in which glibc's lookup
@@ -1679,10 +1987,10 @@ def soHashed (ver : Option Nat := none) : List Elf.Section × ByteArray × List 
 
 /-- `soWhy` with the lookup table of `soHashed`, so that only the rule a
 symbol breaks refuses it. -/
-def soWhyH (d : Elf.Symbol) (units : List CompiledUnit := soUnits) (iface : Option Open.Iface := none)
+def soWhyH (d : Elf.Symbol) (units : List CompiledUnit := soUnits)
     (ver : Option Nat := none) : List String :=
   let (secs, bytes, dynamic) := soHashed ver
-  soWhy d units iface (sections := secs) (bytes := bytes) (dynamic := dynamic)
+  soWhy d units (sections := secs) (bytes := bytes) (dynamic := dynamic)
 
 /-- `soUnits` with `main` a weak definition: not an export, whatever its
 ELF binding. -/
@@ -1738,7 +2046,7 @@ theorem shared_exports : True := by
   run_tac expectEq (soWhy (soSym "counter" 0x403000 (type := 1) (bind := 10))) (soMsg "counter" soNotFn)
   run_tac expectEq (soWhy (soSym "alias" 0x401000 (type := 0))) (soMsg "alias" soNotFn)
   run_tac (expectEq (soWhy (soSym "twin" 0x401000))
-    (soMsg "twin" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
+    (soMsg "twin" "not an external function definition of our units (a dynamic alias, or no definition)"))
   run_tac expectEq (soWhy (soSym "main" 0x401001)) (soMsg "main" "not at the address the check gave its definition")
   run_tac expectEq (soWhy (soSym "counter" 0x403000) (units := soUnitsCounterFn)) (soMsg "counter" "not in our code")
   run_tac expectEq (soWhy (soSym "main" 0x401000 (bind := 0))) (soMsg "main" soBind)
@@ -1757,8 +2065,6 @@ theorem shared_exports : True := by
     (soMsg "main" soLookup))
   run_tac (expectEq (soWhy (soSym "main" 0x401000) (sections := [{ soVersym with flags := 0 }])
     (bytes := soVersymBytes 2) (dynamic := soVersymTag)) (soMsg "main" soLookup))
-  run_tac (expectEq (soWhy (soSym "main" 0x401000) (iface := some { ext := [], entries := [] }))
-    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
   run_tac expectEq (soWhy (soSym "helper" 0x401010)) []
   run_tac expectEq (soWhy (soSym "main" 0x401000 (bind := 0)) (shared := false)) []
   run_tac expectEq (soWhy (soSym "abs" 0x1234 (shndx := Elf.SHN_ABS)) (shared := false)) []
@@ -1767,19 +2073,17 @@ theorem shared_exports : True := by
 
 /-- With a lookup table that finds it (`soHashed`), `main` passes every
 export rule; each variation breaks one rule alone and is refused by it:
-not a definition of our units, not an entry of the interface, off its
+not a definition of our units, off its
 checked address, not in our code, local, weak or unique, hidden, and a
 version other than 1 in `DT_VERSYM`'s table (1 passes). -/
 theorem shared_exports_hashed : True := by
   run_tac expectEq (soWhyH (soSym "main" 0x401000)) []
   run_tac expectEq (soWhyH (soSym "main" 0x401000) (ver := some 1)) []
   run_tac (expectEq (soWhyH (soSym "main" 0x401000) (units := soUnitsNoMain))
-    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
+    (soMsg "main" "not an external function definition of our units (a dynamic alias, or no definition)"))
   -- A weak definition of ours, its ELF entry global: not an export.
   run_tac (expectEq (soWhyH (soSym "main" 0x401000) (units := soUnitsWeakMain))
-    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
-  run_tac (expectEq (soWhyH (soSym "main" 0x401000) (iface := some { ext := [], entries := [] }))
-    (soMsg "main" "not an external function definition of our units that the environment may call (a dynamic alias, or no entry)"))
+    (soMsg "main" "not an external function definition of our units (a dynamic alias, or no definition)"))
   run_tac expectEq (soWhyH (soSym "main" 0x401001)) (soMsg "main" "not at the address the check gave its definition")
   run_tac expectEq (soWhyH (soSym "counter" 0x403000) (units := soUnitsCounterFn)) (soMsg "counter" "not in our code")
   run_tac expectEq (soWhyH (soSym "main" 0x401000 (bind := 0))) (soMsg "main" soBind)
@@ -1800,7 +2104,7 @@ def soWhy2 (d1 d2 : Elf.Symbol) (units : List CompiledUnit := soUnits) : List St
   let hb : List UInt8 := words.flatMap fun x => [(x % 256).toUInt8, 0, 0, 0]
   (sharedExportProblems fixtureL.addr
     (soF [soSym0, d1, d2] (sections := [{ soHashSec with size := 24 }]) (bytes := ⟨hb.toArray⟩) (dynamic := [(4, 0x100)]))
-    fixtureL units none).map toString
+    fixtureL units).map toString
 
 /-- **glibc's lookup finds the export's own entry**: a local `main`
 earlier on the chain ends the walk (glibc ignores the local binding and
@@ -1891,8 +2195,8 @@ def soAlignedAt (al : Nat) : List CompiledUnit :=
 
 def soAligned : List CompiledUnit := soAlignedAt 8192
 
-def soObjIface : Open.Iface := { ext := [], entries := [], objs := [("big", 8, 8192)] }
-def soObjAlignIface : Open.Iface := { ext := [], entries := [], objAligns := [("big", 8192, 8)] }
+def soObjIface : Open.Iface := { extNames := [], objs := [("big", 8, 8192)], objAligns := [], vols := [] }
+def soObjAlignIface : Open.Iface := { extNames := [], objs := [], objAligns := [("big", 8192, 8)], vols := [] }
 
 theorem shared_bias_align : True := by
   run_tac expectEq (soF []).biasAlign 4096
@@ -1906,9 +2210,9 @@ theorem shared_bias_align : True := by
     for (al, want) in [(4096, 0), (0, 1)] do
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) (soAlignedAt al) none).length) want
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
-        (some { ext := [], entries := [], objs := [("big", 8, al)] })).length) want
+        (some { extNames := [], objs := [("big", 8, al)], objAligns := [], vols := [] })).length) want
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
-        (some { ext := [], entries := [], objAligns := [("big", al, 8)] })).length) want
+        (some { extNames := [], objs := [], objAligns := [("big", al, 8)], vols := [] })).length) want
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) [] (some soObjAlignIface)).map toString) []
   run_tac (expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) soAligned none).map toString)
     ["PIE or shared object: a piece of unit big needs alignment 8192, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"])

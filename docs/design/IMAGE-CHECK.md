@@ -509,7 +509,8 @@ compiled at PIC level 0), which neither issue changes.
 **The unit record.** One format serves both producers. This note
 describes the reviewed baseline, version 1. PRs 5–6 use the shared
 schema version and every `Compile.Opts` field at their implementation
-revision (#473's version 2 adds the profile's edition; #424's version 3
+revision (#473's version 2 adds the profile's edition; #469's version 3 makes
+the visibility a theorem input; #424's version 4
 makes the optimisation level an option and part of the identity,
 `docs/design/OPT.md`, section 6 below). The format is the
 `vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
@@ -588,8 +589,10 @@ comparison catches it when the consumer's certificate is the new
 program's. In
 the frozen-certificate mode, the check takes inventory of every unit
 note in the image, including those of ordinary `lean-cc -c` objects
-with no AST record. It refuses any note the certificate does not cover,
-without taking today's source-replay path for it
+with no AST record. Every visible frozen note needs an AST record whose
+replay gives it, and the certificate covers the units the link kept (a
+unit discarded whole is listed, not compared). It refuses any other
+note, without taking today's source-replay path for it
 (`CUnit.compileRecorded`); the existing mode keeps that path.
 This is the replay `lean-cc --check-ast-record` already does for one
 `"c-source"` record and its object (`Driver.AstRecord.checkWith`,
@@ -636,7 +639,8 @@ but not every swap: two units with identical private data that differ
 only in an unused declaration place the same bytes at both anchors,
 which is sound for the reconstructed `LinkedFrom` (each unit's bytes are
 where its tag says) though not rejected; a declaration-only unit has no
-tag-dependent content in the image. The
+tag-dependent code or data placement in the image, though its note
+takes part in the inventory and in the one-tag-per-unit check. The
 checker supplies evidence for the link premise only; instantiating
 `toImage` with the tagged list (with PR 4's lemma that `srcOf` does not
 depend on the options the checker adopts from the records: stated as
@@ -644,13 +648,16 @@ invariance of `srcOf` under equality of the ordered ASTs and profiles,
 which is all it reads, so it covers the tags, the code models and, since
 #424, the optimisation levels at once) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
 (`Driver.AstRecord.identity`, `sameIdentity`) and, from PR 6, the
-ordered-list comparison, the cross-repo interface with
+ordered-list comparison (`Driver.ImageCert.check`), the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
 ordered programs and profiles to equal the proof's exactly, by the
 structural comparison of the trust boundary below (canonical text is
 only a fast path, and a
-digest is only a lookup key); a record of an input outside that list,
-such as an ordinary source record, is refused in the first version
+digest is only a lookup key); that list is of the frozen units the
+link kept (a discarded frozen unit's visible note needs its AST record
+too, for the inventory, but is not in the certificate), and a record of
+an input outside every frozen unit, such as an ordinary source record,
+is refused in the first version
 (modelling such an object as foreign code is later work), since an extra unit could turn an external call governed by `E` into an
 internal one. The first version refuses only the records it sees: the
 driver-managed link (`Driver/Main.lean`) checks that notes found in its
@@ -688,8 +695,10 @@ it built. The consumer's `LinkedFrom` is for that model, not for one
 the consumer chooses. `docs/TRUST.md`'s loader assumption still applies
 (*The loader assumption*: the image the check reads is the one the OS
 loads). The certificate reader and the AST codec are trusted too. The
-comparison is of canonical encodings (`Ast.JsonCodec.encodeChecked`),
-so a consumer's proof is about the compared program only if its
+comparison is of the decoded programs, structurally, after the
+canonical texts' digests (a lookup key) agree; the texts are canonical
+encodings (`Ast.JsonCodec.encodeChecked`), so a consumer's handoff that
+compares texts is about the compared program only if its
 `Ast.Program` encodes to the certificate's text. Replay's check that
 `encode (decode doc) = doc` gives canonicality only. Linking the
 document to the proof's program also needs `decode (encode p) = p`,
@@ -736,7 +745,7 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
 which is what the theorem takes and what `compileProgram` uses. Since
 #424 the optimisation level is a field of `Compile.Opts`, and so part
-of the identity (AST record version 3, `Driver.AstRecord.identity`); at
+of the identity (AST record version 4, `Driver.AstRecord.identity`); at
 the reviewed baseline (version 1) it was provenance, as it did not
 change what `compileProgram` did then. The other recorded driver
 settings (the raw PIE and PIC levels beyond the code model they select:
@@ -845,16 +854,16 @@ the soundness boundary or the trusted base, and are not paraphrased:
 each line links the round and names its finding numbers.
 
 **Design items.**
-- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements; version 3 since #424, whose identity names the optimisation level, which both producers now write); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
+- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements; version 3 since #469 made the visibility a theorem input; version 4 since #424, whose identity names the optimisation level, which both producers now write); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
 - Moved from PR 5 to PR 6: section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name.
-- PR 6: the certificate format the consumer's reader supplies.
-- PR 4: the proof that `srcOf` depends only on the ordered ASTs and profiles (so not on the tags, code models or optimisation levels the checker adopts from the records), or the checked instantiation that replaces it.
+- PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects.
+- PR 4: the proof that `srcOf` depends only on the ordered ASTs and profiles (so not on the tags, code models, visibilities or optimisation levels the checker adopts from the records), or the checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract.
 
 **Interim classification and intake (PR 5, PR 8).**
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P3 15–19; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P3 8, 9; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 9; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 7; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 3–5; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 4, 5; [round 17](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828010126) P3 5–7.
 
-**Replay, inventory and rejection tests (PR 6).**
+**Replay, inventory and rejection tests (PR 6).** Answered by PR 6's first part (tests/driver/image-ast.sh, tests/lean/ImageCertTests.lean; round 15 P3 4 and 5, round 8 P3 21 and round 20 P3 4 by PR 5's tests), but for round 8 P3 28 (the nonzero-bias handoff) and round 12 P3 10 (the `Object.vols` adapter), moved to PR 7, and round 18 P3 3 (an overridden build), a trusted premise that docs/LVCC-COMPILE.md states (a ruling of 2026-12-18); and for PR 6's first part's own deferred cases, the tag-placement and real PIE-sidecar tests, in [#651](https://github.com/kim-em/lean-verified-c-compiler/issues/651).
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P2 27, P3 20, 21, 28; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P2 12, 17, P3 15; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 11, 12; [round 11](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826789606) P2 5, P3 3; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 9, 10; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 6, 7; [round 15](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827585530) P3 4–7; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 6, 7; [round 18](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828248639) P3 3; [round 19](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828413451) P3 4–6; [round 20](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828636416) P3 4.
 
 **Theorem and fixture tests (PRs 3, 7).**

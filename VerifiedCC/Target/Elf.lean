@@ -243,6 +243,8 @@ def STB_WEAK := 2
 path: the first definition of the name a lookup records in the
 namespace's unique-symbol table is returned thereafter). -/
 def STB_GNU_UNIQUE := 10
+def STV_DEFAULT := 0
+def STV_HIDDEN := 2
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
 def STT_FUNC := 2
@@ -326,8 +328,8 @@ structure Symbol where
   bind : Nat
   type : Nat
   shndx : Nat
-  /-- `st_other`, whose low two bits are the visibility (a shared
-  object's exports, `ImageCheck.sharedExportProblems`). -/
+  /-- `st_other`, whose low two bits are the visibility (`Symbol.vis`;
+  a shared object's exports, `ImageCheck.sharedExportProblems`). -/
   other : Nat := 0
   deriving Repr
 
@@ -336,6 +338,10 @@ def defined (s : Symbol) : Bool := s.shndx != SHN_UNDEF
 def isGlobal (s : Symbol) : Bool := s.bind == STB_GLOBAL || s.bind == STB_WEAK
 /-- Default visibility (`STV_DEFAULT`). -/
 def defaultVis (s : Symbol) : Bool := s.other % 4 == 0
+/-- The visibility, `ELF64_ST_VISIBILITY(st_other)`: the low two bits
+of `st_other` (`STV_DEFAULT` 0, `STV_INTERNAL` 1, `STV_HIDDEN` 2,
+`STV_PROTECTED` 3; ELF gABI, *Symbol Visibility*). -/
+def vis (s : Symbol) : Nat := s.other % 4
 end Symbol
 
 /-- A retained relocation (`Elf64_Rela`). -/
@@ -2135,13 +2141,14 @@ def pltSymbols : R (List RawSym) := do
             match f.readAddr g 8 with
             | some v => unless f.lazyStub v i do throw (.plt p d.name s!"its GOT field at {hex g} does not hold its lazy stub")
             | none => throw (.plt p d.name s!"its GOT field at {hex g} is not in the file")
-            out := out.push { name := d.name, value := p, size := 16, func := true, weak := d.bind == STB_WEAK }
+            out := out.push { name := d.name, value := p, size := 16, func := true, obj := false, weak := d.bind == STB_WEAK }
           | _ => throw (.plt p "" s!"two R_X86_64_JUMP_SLOT relocations at {hex g}")
   pure out.toList
 
 def dynDefSymbols : List RawSym :=
   (f.dynDefs.filter (!f.tlsBound ·)).map fun d =>
-    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
+    ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC,
+       obj := d.type == STT_OBJECT, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
 `n` the file defines at the same address: `ld`'s versioned name of
@@ -2286,7 +2293,7 @@ def rawSymbols : R (List RawSym) := do
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name
     out := out.push
-      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC,
+      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
         weak := s.bind == STB_WEAK }
   -- In a shared object, a definition made local by its visibility or a
   -- version script (GNU ld 2.41 turns a hidden external definition into
@@ -2327,7 +2334,8 @@ def rawSymbols : R (List RawSym) := do
       if localCandidate secs s && !taken.contains s.name && count.getD s.name 0 == 1 then
         seen := seen.insert s.name
         out := out.push
-          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, weak := false }
+          { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC, obj := s.type == STT_OBJECT,
+            weak := false }
   -- The dynamic symbols the file defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
   let dyn := f.dynDefSymbols.filter fun s => !out.any fun t => t.name == s.name && t.value == s.value

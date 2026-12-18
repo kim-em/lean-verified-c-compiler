@@ -282,7 +282,7 @@ frozen a fa pkg s0.o -fno-pie > s0.log 2>&1 && frozen a fa pkg s1.o -fPIE -fno-p
   || fail "settings: $(cat s0.log s1.log s2.log s3.log | tail -2)"
 
 # The optimisation level is the one the unit is compiled at, as with -c
-# (version 3): an -O1 frozen compile of a unit whose code depends on the
+# (version 4): an -O1 frozen compile of a unit whose code depends on the
 # level (p[i]'s indexed lea) records O1, prints other assembly than at
 # -O0, and its check replays it at O1, to the same assembly; its record
 # with the level edited to O0 is refused by the replayed assembly, and
@@ -292,10 +292,10 @@ mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
 if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
    && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
    && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
-   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 3 ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 4 ] \
    && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
    && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
-  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 in a version-3 record, and its check replays it to the same assembly"
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 in a version-4 record, and its check replays it to the same assembly"
 else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
 py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]=sys.argv[2]; json.dump(r,open(sys.argv[3],"w"))' ol1.o.vcc.json O0 ol1e.json
 "$cc" --check-ast-record=ol1e.json ol1.o > ol1e.log 2>&1 && fail "check: an -O1 frozen record edited to O0 accepted" \
@@ -890,8 +890,9 @@ printf 'not json' > t11.json
   || { has "not JSON" < t11.log && pass "check: a non-JSON record is refused by name without sha256sum on PATH" \
        || fail "check: not JSON: $(tail -1 t11.log)"; }
 
-# Until PR 6, a frozen object is refused by name where units are replayed
-# from source: a link by lean-cc and --check-image.
+# A frozen object is refused by name by a link by lean-cc (its replay
+# there is IMAGE-CHECK.md's PR 6, part B), and --check-image without its
+# AST record refuses its note (tests/driver/image-ast.sh replays it).
 cat > main.c <<'C'
 int f(int);
 int main(void) { return f(2) == 7 ? 0 : 1; }
@@ -901,7 +902,8 @@ C
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \
-    || { has "frozen-AST unit" < l2.log && pass "check-image: refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
+    || { has "the frozen unit src/m.c" < l2.log && has "has no AST record" < l2.log \
+         && pass "check-image: without its AST record, refuses an image with a frozen unit by name" || fail "check-image: $(tail -1 l2.log)"; }
   # --loader-only replays no note: it reaches the loader check, which
   # this lazily bound image (-z lazy, whatever the host's default) fails, and an image linked -z now passes.
   "$cc" --check-image=gcclinked --loader-only > l2b.log 2>&1 && fail "check-image: --loader-only accepted a lazily bound image" \
