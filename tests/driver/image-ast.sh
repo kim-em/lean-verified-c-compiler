@@ -96,6 +96,33 @@ cert c.json a.o.vcc.json b.o.vcc.json
 mkdir -p alone && cp app a.o.vcc.json b.o.vcc.json c.json alone/
 (cd alone && "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json) > ok3.log 2>&1 \
   && pass "check: the replay needs neither the objects nor the sources" || fail "check: alone: $(tail -2 ok3.log)"
+# The image's order is its link order: b.o linked before a.o puts b's
+# note first, and the certificate in that order is the one accepted.
+link app-ba b.o a.o || fail "setup: app-ba"
+LC_ALL=C readelf -p .note.vcc.unit app-ba > nba.txt 2>&1
+py 'import sys; t=open(sys.argv[1]).read(); i=t.find("  b.c\n"); j=t.find("  a.c\n"); sys.exit(0 if 0 <= i < j else 1)' nba.txt \
+  || fail "order: app-ba's notes are not b's then a's: $(head -5 nba.txt)"
+cert c-ba.json b.o.vcc.json a.o.vcc.json
+"$cc" --check-image=app-ba --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-ba.json > or1.log 2>&1 \
+  && pass "order: an image linked b.o first is accepted with the certificate in its order (b, a)" || fail "order: app-ba: $(tail -2 or1.log)"
+refused "order: the same image with the certificate in the other order (a, b) is refused" \
+  "the image's frozen unit 1, src/b.c, is not the certificate's unit 1" or2.log \
+  "$cc" --check-image=app-ba --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
+# A malformed frozen note (its PIE level 3) is refused for what is wrong
+# with it, by the frozen decoder, in both modes.
+py 'import sys
+b = bytearray(open("app","rb").read()); w = b"vcc-unit-frozen-1\x00"; i = b.find(w)
+while i >= 0:
+    f = bytes(b[i:i + 4096]).split(b"\x00")
+    if f[5:7] == [b"src", b"b.c"] and f[3] == b"0":
+        b[i + sum(len(x) + 1 for x in f[:3])] = ord("3"); break
+    i = b.find(w, i + 1)
+else: sys.exit(1)
+open("app-pie3","wb").write(bytes(b))' || fail "setup: app-pie3"
+refused "notes: a frozen note with PIE level 3 is refused by the frozen decoder" "PIE level is not 0, 1 or 2" fn1.log \
+  "$cc" --check-image=app-pie3 --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
+refused "notes: ... and so in the certificate's mode" "PIE level is not 0, 1 or 2" fn2.log \
+  "$cc" --check-image=app-pie3 --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
 
 # --- The binding of notes and records.
 refused "binding: a frozen unit with no AST record is refused, by name" "the frozen unit src/b.c" bd1.log \
@@ -135,7 +162,6 @@ refused "record: a record whose pre-intake AST is another program's (its digest 
   "is not the intake of its AST" rc2.log "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=ib.json
 
 # --- The certificate.
-cert c-ba.json b.o.vcc.json a.o.vcc.json
 refused "certificate: the units in another order (only the certificate changed) are refused" \
   "the image's frozen unit 1, src/a.c, is not the certificate's unit 1" ce1.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c-ba.json
@@ -200,6 +226,12 @@ unit p d.c pkg d1.o -fPIE || fail "setup: d1.o"
 link app-dt a.o b.o d.o d1.o || fail "setup: app-dt"
 refused "tags: two distinct frozen notes of one tag (one unit at two PIE levels) are refused" "two lean-cc units with the tag" tg1.log \
   "$cc" --check-image=app-dt --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=d.o.vcc.json --ast-record=d1.o.vcc.json
+# The record of the PIE-level-2 build (same tag and assembly) given for
+# the PIE-level-0 note: no record, and the near miss named.
+refused "binding: a record of the unit at another PIE level does not bind its note, and is named" \
+  "d1.o.vcc.json has its tag and hash, with PIE level 2" bd7.log \
+  "$cc" --check-image=app-dd --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=d1.o.vcc.json
+has -F "PIE level 0)" < bd7.log && pass "binding: the refusal gives the note's PIE level" || fail "binding: no PIE level: $(tail -1 bd7.log)"
 # A frozen unit the link discarded whole (--gc-sections), between two
 # kept ones: listed, and not one of the certificate's units. (bg.c is b.c
 # without its data, which --gc-sections would discard alone.)
@@ -215,6 +247,8 @@ cert c-abg.json a.o.vcc.json bg.o.vcc.json
 cert c-aebg.json a.o.vcc.json e.o.vcc.json bg.o.vcc.json
 refused "discards: a certificate that lists the discarded unit is refused" "the image kept 2 frozen units" gc2.log \
   "$cc" --check-image=app-gc --ast-record=a.o.vcc.json --ast-record=e.o.vcc.json --ast-record=bg.o.vcc.json --certificate=c-aebg.json
+refused "discards: a discarded frozen unit's visible note still needs its AST record" "the frozen unit src/e.c" gc4.log \
+  "$cc" --check-image=app-gc --ast-record=a.o.vcc.json --ast-record=bg.o.vcc.json --certificate=c-abg.json
 # A frozen unit the link kept only part of (b.c's unreferenced data
 # discarded) is refused.
 ld -static --emit-relocs --gc-sections start.o a.o b.o -o app-gcb || fail "setup: app-gcb"
@@ -234,6 +268,28 @@ refused "certificate: a program not in its canonical text is refused" "not the c
 tamper c.json cf4.json 'p=json.loads(r["units"][0]["program"]); p["target"]="aarch64-linux"; r["units"][0]["program"]=json.dumps(p, separators=(",",":"), ensure_ascii=False)'
 refused "certificate: a program for another target is refused" "is for the target" cf4.log \
   "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=cf4.json
+
+# A declaration-only frozen unit alone, beside host code (main, not
+# lean-cc's): nothing to compare, refused with a certificate too.
+printf 'int main(void) { return 0; }\n' > hm.c
+gcc -c -fno-pie hm.c -o hm.o && link app-d d.o hm.o || fail "setup: app-d"
+cert c-d.json d.o.vcc.json
+refused "certificate: an image whose only frozen unit is declarations alone is refused" "have no code or data" dc1.log \
+  "$cc" --check-image=app-d --ast-record=d.o.vcc.json --certificate=c-d.json
+# A frozen unit calling host code (no record): its declaration's arity is
+# inferred, so the image is accepted, and a disagreeing --foreign= is
+# refused.
+mkdir -p f && cp -r p/sys p/m.json f/ && mkdir -p f/src
+printf 'int host(int);\nint main(void) { return host(2) == 5 ? 0 : 1; }\n' > f/src/a.c
+printf 'int host(int x) { return x + 3; }\n' > host.c
+unit f a.c pkg fa.o && gcc -c -fno-pie host.c -o host.o && link app-f fa.o host.o || fail "setup: app-f"
+./app-f || fail "setup: app-f exits $?"
+cert c-f.json fa.o.vcc.json
+"$cc" --check-image=app-f --ast-record=fa.o.vcc.json --certificate=c-f.json > fo1.log 2>&1 \
+  && pass "foreign: a frozen unit's call of host code is checked with the arity its declaration gives" || fail "foreign: $(tail -2 fo1.log)"
+"$cc" --check-image=app-f --ast-record=fa.o.vcc.json --certificate=c-f.json --foreign=host:2 > fo2.log 2>&1 \
+  && fail "foreign: a disagreeing --foreign=host:2 is accepted" \
+  || { has -F "but our units' prototype has 1" < fo2.log && pass "foreign: a disagreeing --foreign=host:2 is refused" || fail "foreign: refusal: $(tail -1 fo2.log)"; }
 
 # --- The modes: the records and the certificate are of the image's own
 # frozen units.

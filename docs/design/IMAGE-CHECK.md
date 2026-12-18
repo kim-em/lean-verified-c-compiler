@@ -642,8 +642,11 @@ ordered-list comparison (`Driver.ImageCert.check`), the cross-repo interface wit
 ordered programs and profiles to equal the proof's exactly, by the
 structural comparison of the trust boundary below (canonical text is
 only a fast path, and a
-digest is only a lookup key); a record of an input outside that list,
-such as an ordinary source record, is refused in the first version
+digest is only a lookup key); that list is of the frozen units the
+link kept (a discarded frozen unit's visible note needs its AST record
+too, for the inventory, but is not in the certificate), and a record of
+an input outside every frozen unit, such as an ordinary source record,
+is refused in the first version
 (modelling such an object as foreign code is later work), since an extra unit could turn an external call governed by `E` into an
 internal one. The first version refuses only the records it sees: the
 driver-managed link (`Driver/Main.lean`) checks that notes found in its
@@ -844,7 +847,7 @@ each line links the round and names its finding numbers.
 **Interim classification and intake (PR 5, PR 8).**
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P3 15–19; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P3 8, 9; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 9; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 7; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 3–5; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 4, 5; [round 17](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828010126) P3 5–7.
 
-**Replay, inventory and rejection tests (PR 6).** Answered by PR 6's first part (tests/driver/image-ast.sh, tests/lean/ImageCertTests.lean; round 15 P3 4 and 5, round 8 P3 21 and round 20 P3 4 by PR 5's tests), but for round 8 P3 28 (the nonzero-bias handoff) and round 12 P3 10 (the `Object.vols` adapter), moved to PR 7, and round 18 P3 3 (an overridden build), a trusted premise that docs/LVCC-COMPILE.md states (a ruling of 2026-12-18).
+**Replay, inventory and rejection tests (PR 6).** Answered by PR 6's first part (tests/driver/image-ast.sh, tests/lean/ImageCertTests.lean; round 15 P3 4 and 5, round 8 P3 21 and round 20 P3 4 by PR 5's tests), but for round 8 P3 28 (the nonzero-bias handoff) and round 12 P3 10 (the `Object.vols` adapter), moved to PR 7, and round 18 P3 3 (an overridden build), a trusted premise that docs/LVCC-COMPILE.md states (a ruling of 2026-12-18); and for PR 6's first part's own deferred cases, the tag-placement and real PIE-sidecar tests, in [#651](https://github.com/kim-em/lean-verified-c-compiler/issues/651).
 - [round 8](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826235804) P2 27, P3 20, 21, 28; [round 9](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826417388) P2 12, 17, P3 15; [round 10](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826609368) P3 11, 12; [round 11](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826789606) P2 5, P3 3; [round 12](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7826975708) P3 9, 10; [round 13](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827203670) P3 6, 7; [round 15](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827585530) P3 4–7; [round 16](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7827789007) P3 6, 7; [round 18](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828248639) P3 3; [round 19](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828413451) P3 4–6; [round 20](https://github.com/kim-em/lean-verified-c-compiler/pull/293#issuecomment-7828636416) P3 4.
 
 **Theorem and fixture tests (PRs 3, 7).**

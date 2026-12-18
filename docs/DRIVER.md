@@ -1689,7 +1689,9 @@ version of the file, so a consumer who ties it to a proof must keep
 that version, not read `FILE` again afterwards, which may have been
 replaced. A frozen unit's record (*Frozen units*) is replayed there from
 its AST record, given with `--ast-record=REC`, never from source; with
-`--certificate=CERT` every unit must be a frozen one, compared with the
+`--certificate=CERT` every unit must be a frozen one, in the image once
+(without it, two copies of one object are judged by the copy and
+placement checks above), compared with the
 certificate's programs and profiles in the image's order
 (docs/LVCC-COMPILE.md, *Checking an image of frozen units*).
 

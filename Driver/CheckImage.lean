@@ -467,7 +467,11 @@ them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
 is checked again with no `--foreign`). A derived function given
 explicitly too is declared as given, so that an arity that disagrees
 with the prototype is refused by the interface check
-(`ImageCheck.arityProblems`). With registry units (`mixed`) nothing is
+(`ImageCheck.arityProblems`). In record mode (the image's own records)
+the derived ones are in `foreign` already, appended after the replay, so
+a disagreeing explicit arity arrives beside the derived one and may be
+refused first as conflicting declarations; either way it is refused.
+With registry units (`mixed`) nothing is
 derived, only the explicit ones are declared (PR #43's first review: the
 C sources do not show which of their external functions a registry unit
 defines, so `CUnit.foreignOf` would declare a function of a checked unit
@@ -570,8 +574,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e
   -- Without --unit or --c-unit, the units are the image's own records
-  -- (`UnitRecord`, docs/DRIVER.md, *Checking separate links*), each
-  -- recompiled as it was compiled (`CUnit.compileRecorded`).
+  -- (`UnitRecord`, docs/DRIVER.md, *Checking separate links*): a source
+  -- unit's recompiled as it was compiled (`CUnit.compileRecorded`), a
+  -- frozen unit's replayed from its AST record (`--ast-record=`,
+  -- `sidecarOf`).
   if let some path := image then
     if units.isEmpty && !loaderOnly && emit.isNone then
       -- One snapshot of the image (#467's third review): its records,
@@ -587,13 +593,17 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
         else pure []
       -- The frozen units' AST records, each replayed (never from source).
+      -- Indexed by their notes' encodings (one note, one encoding), so
+      -- that binding each image note is one lookup.
       let mut sidecars : Array Sidecar := #[]
+      let mut byNote : Std.HashMap String Nat := {}
       for f in astRecords do
         let text ← try IO.FS.readFile f catch e => return ← fail s!"lean-cc: {f}: {e}"
         match sidecarOf version f text with
         | .ok s =>
-          if let some o := sidecars.find? (·.note == s.note) then
-            return ← fail s!"lean-cc: {f}: the AST record of the frozen unit {s.replay.name} is given twice (also {o.file})"
+          if let some i := byNote[s.note.encode]? then
+            return ← fail s!"lean-cc: {f}: the AST record of the frozen unit {s.replay.name} is given twice (also {sidecars[i]?.map (·.file) |>.getD ""})"
+          byNote := byNote.insert s.note.encode sidecars.size
           sidecars := sidecars.push s
         | .error e => return ← fail s!"lean-cc: {f}: {e}"
       let mut cert : Option (List ImageCert.Entry) := none
@@ -602,10 +612,13 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         match ImageCert.parse text with
         | .ok c => cert := some c
         | .error e => return ← fail s!"lean-cc: {f}: {e}"
-      -- The frozen notes, in the image's order, with repeats (the
-      -- certificate's order is compared with this one, which is the image's).
+      -- The distinct frozen notes, in the order of their first
+      -- occurrences in the image. In the certificate's mode each is in
+      -- the image once (repeats are refused below, before the comparison),
+      -- so this is the image's order, which the certificate's is compared
+      -- with.
       let mut frozenOrder : Array Sidecar := #[]
-      let mut usedSidecars : Array Nat := #[]
+      let mut usedSidecars : Array Bool := Array.replicate sidecars.size false
       -- Each distinct record is replayed once, with how many times the
       -- image carries it (two copies of one object): a discarded unit is
       -- listed once per occurrence, and a kept one must be kept in every
@@ -620,10 +633,15 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           let fz ← match UnitRecord.decodeFrozen r with
             | .ok fz => pure fz
             | .error e => return ← fail s!"lean-cc: {path}: {e}"
-          let some (s, i) := (sidecars.toList.zipIdx).find? (·.1.note == fz)
-            | return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash)"
-          usedSidecars := usedSidecars.push i
-          for _ in [0:n] do frozenOrder := frozenOrder.push s
+          let some (s, i) := (byNote[fz.encode]?).bind (fun i => sidecars[i]?.map (·, i))
+            | -- A record of the same tag and hash differs in another field
+              -- (its PIE level, say): named, as the likeliest mix-up.
+              let near := match sidecars.find? (fun s => s.note.tag == fz.tag && s.note.hash == fz.hash) with
+                | some o => s!"; {o.file} has its tag and hash, with PIE level {o.note.pie}, namespace {o.note.ns}, root {o.note.root} and path {o.note.path}"
+                | none => ""
+              return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level){near}"
+          usedSidecars := usedSidecars.set! i true
+          frozenOrder := frozenOrder.push s
           units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
           recs := recs.push (discardedFrozenLine path fz, n)
           continue
@@ -645,7 +663,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
-      if let some s := (sidecars.toList.zipIdx).find? (fun (_, i) => !usedSidecars.contains i) |>.map (·.1) then
+      if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then
         return ← fail s!"lean-cc: {s.file}: the frozen unit {s.replay.name} (tag {s.note.tag}) of this AST record is not in the image {path}"
       -- In the certificate's mode, each frozen unit is in the image once
       -- (two copies would be two units of one tag in the unit list).
