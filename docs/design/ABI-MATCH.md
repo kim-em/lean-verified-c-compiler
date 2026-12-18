@@ -343,7 +343,8 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .callIn fa vs ops, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
-  | .retOut v,         .retOut r         => RetAt v r
+  | .retOut v mem,     .retOut r         => RetAt v r ∧ mem = X64.byte r.dmem
+                                            -- the snapshot (#36; IMAGE-CHECK.md, PR 1)
   | .envStep ops,      .envStep ops'     => ops = ops'
   | .exit s ops,       .exit s' ops'     => s = s' ∧ ops = ops'
   | .abort ops,        .abort ops'       => ops = ops'

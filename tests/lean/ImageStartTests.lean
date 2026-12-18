@@ -137,7 +137,7 @@ call/return trace.** -/
 theorem image_start_witness (s₀ : MachineState) :
     Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mU, []) ∧
       Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mU, [])
-        (.term [.callIn 0x401000 [] [], .retOut (some (.mk 32 0))]) := by
+        (.term [.callIn 0x401000 [] [], .retOut (some (.mk 32 0)) (fun _ => none)]) := by
   refine ⟨⟨unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK, rfl⟩⟩, ?_⟩
   have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mU 0x401000 0 (mainFd mainRet0) mainRet0 :=
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -158,12 +158,13 @@ theorem image_start_witness (s₀ : MachineState) :
     .retV (fun h => by cases h)
   have h5 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU)
-      (some (.retOut (some (.mk 32 0)))) (.wait [] mU) :=
+      (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mU) :=
     .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [Cont.scopes, Mem.freeAll] using hb); rfl)
+      (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
   let S := openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any
   let e₁ : Event := .callIn 0x401000 [] []
-  let e₂ : Event := .retOut (some (.mk 32 0))
+  let e₂ : Event := .retOut (some (.mk 32 0)) (fun _ => none)
   have s1 : S.step (.wait [] mU, []) (some e₁) (_, [e₁]) := ⟨h1, rfl⟩
   have s2 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h2, rfl⟩
   have s3 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h3, rfl⟩

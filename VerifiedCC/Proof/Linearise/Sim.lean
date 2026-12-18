@@ -426,11 +426,11 @@ theorem step_ret {X : Lc.State} {lg : List Event} {a : Lc.Act} {stk : List Cfg.F
     | cons hf' hs' =>
       cases hf' with
       | internal => exact Goal.pre_star hst (Goal.bad (.retIndetUB hi))
-  | retOut hn hv hT hE =>
+  | retOut hn hv hT hE hsn =>
     obtain ⟨kk, mm, hst, -, hA, -⟩ := hX _ hv
     obtain ⟨m₁', hT', hf⟩ := hA _ _ hT
     refine Goal.pre_star hst (Goal.step (.wait (recordEv_rel hs)) ?_)
-    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE)
+    exact .retOut (notInternal hs hn) hT' (by rw [hf]; exact hE) hsn
   | retOutUB hn hv hno =>
     obtain ⟨kk, mm, hst, -, -, hB⟩ := hX _ hv
     refine Goal.pre_star hst (Goal.bad (.retOutUB (notInternal hs hn) ?_))

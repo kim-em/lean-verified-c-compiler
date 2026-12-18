@@ -6047,3 +6047,13 @@ was run once and killed by its named test.
 | `c406-qual-cmp-cast` | C/Expr | Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int * | C/SemTestsQualCmp `cast_drop_no_step` | not measured |
 | `c406-qual-cmp-any-type` | C/Value | qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned * | C/SemTestsQualCmp `implicit_other_type_no_step` | not measured |
 | `c406-qual-cmp-align` | C/Value | qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef | C/SemTestsQualCmp `implicit_align_no_step` | not measured |
+
+## #36's snapshot part: the memory at a return to the environment (IMAGE-CHECK.md, PR 1)
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `snap-retout-premise` | C/Step | Step.retOut: the snapshot need not agree with the memory (no `Mem.SnapOK` premise) | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-values` | C/Mem | Mem.SnapOK: a shared byte need only be mapped, to any value | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-mapped` | C/Mem | Mem.SnapOK: a shared byte may be unmapped in the snapshot | C/SemTestsTls `main_return_snapshot` | not measured |
+| `snap-open-label` | Target/X64/Open | Step.retOut: the return's snapshot is empty, not the data memory | OpenTests `retOut_at_ra` | not measured |
+| `m50-retout-mem` | Target/X64/Abi | AbiMatch: a return out's snapshot need not be the data memory | Target/AbiTests `not_abiMatch_retOut_snapshot` | not measured |

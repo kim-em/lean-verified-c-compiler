@@ -1102,11 +1102,12 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
 /-- **A `double` function returns to the environment** with its result's
 SSE value, its bits unchanged (`Step.retOut`). -/
 theorem retOut_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {k a stk m m₃} (x : BitVec 64) (hs : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
-    (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃) :
-    Step L E log (.ret (.f64 x) k a stk m) (some (.retOut (some (.sse 64 x))))
-      (.wait (recordEv stk (.retOut (some (.sse 64 x)))) m₃) := by
-  refine .retOut hs ?_ hcl
+    {k a stk m m₃ sn} (x : BitVec 64) (hs : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk')
+    (hr : a.fn.type.ret.ty = .float .double) (hcl : (m.freeAll k.scopes).ExposeClosure [.f64 x] m₃)
+    (hsn : m₃.SnapOK sn) :
+    Step L E log (.ret (.f64 x) k a stk m) (some (.retOut (some (.sse 64 x)) sn))
+      (.wait (recordEv stk (.retOut (some (.sse 64 x)) sn)) m₃) := by
+  refine .retOut hs ?_ hcl hsn
   rw [hr]
   exact .val (.f64 (by rw [hT]; rfl))
 

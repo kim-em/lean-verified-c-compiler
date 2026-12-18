@@ -150,6 +150,14 @@ def stkReserved : List Frame → Nat → Bool
   | .pending a _ _ _ :: stk, x =>
       a.reserved x || (decide (frameBase a.sp ≤ x) && decide (x < a.sp)) || stkReserved stk x
 
+/-- **The snapshot at a return to the environment** (`C.Event.retOut`,
+as `Cfg.SnapAt`): `s` holds the memory `m` the environment resumes with
+at every byte outside the free stack (below `sp`) and the reserved bytes
+of the suspended frames `stk`, where emission keeps the bytes of `Mx`'s
+memory (`Proof.Emit.WaitAgree`). Elsewhere it may hold anything. -/
+def SnapAt (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
+  ∀ x, stkReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
+
 inductive State where
   /-- Running `code` then `term` in activation `a`. -/
   | run (a : Act) (code : List Instr) (term : Term) (stk : List Frame) (m : FMem)
@@ -579,18 +587,18 @@ inductive Step : State → Option C.Event → State → Prop
         (.run { c with regs := ρ, heap := a.heap } is t stk m')
   /-- Return to the environment, with the value of the register, if
   any, ... -/
-  | retOut {a v stk m m'} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' →
-      Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r)))))
+  | retOut {a v stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
+      (v = none → a.fn.sig.ret = none) → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →
+      Step (.run a [] (.ret v) stk m) (some (.retOut (v.map fun (w, r) => .mk w.n (low w (a.regs r))) s))
         (.wait stk m' a.outSP a.heap)
   /-- ... or, for a `ret none` of a non-`void` function (it reached the
   end of its body, or ran `return;`), with bits of the function's type
   that mean nothing, any of them (C11 6.9.1p12: only the caller's use of
   the value is undefined). Into a caller of the units (`retInt`), the
   destination register likewise receives any bits. -/
-  | retOutMissing {a t y stk m m'} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
-      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
-      Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)))) (.wait stk m' a.outSP a.heap)
+  | retOutMissing {a t y stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
+      a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →
+      Step (.run a [] (.ret none) stk m) (some (.retOut (some (.mk (width t).n y)) s)) (.wait stk m' a.outSP a.heap)
   /-- A trap (`Cfg.FStep.trap`). -/
   | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped
   -- The environment.

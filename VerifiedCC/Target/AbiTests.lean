@@ -549,8 +549,9 @@ theorem not_abiMatch_extRet : ¬ AbiMatch X (.extRet (some (.mk 64 1)) []) (.ext
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
   revert h; decide
 
-theorem not_abiMatch_retOut : ¬ AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rdx := 1 } }) := by
-  rintro ⟨ty, hty, h⟩
+theorem not_abiMatch_retOut (sn : C.Snapshot) :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) sn) (.retOut { regs := { rdx := 1 } }) := by
+  rintro ⟨⟨ty, hty, h⟩, -⟩
   cases hty
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
   revert h; decide
@@ -561,10 +562,23 @@ theorem abiMatch_extRet : AbiMatch X (.extRet (some (.mk 64 1)) []) (.extRet { r
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
   decide
 
-theorem abiMatch_retOut : AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rax := 1 } }) := by
-  refine ⟨_, rfl, ?_⟩
+/-- The machine data of a return of `1` in `%rax`, with no data memory. -/
+def dRax1 : MachineData := { regs := { rax := 1 } }
+
+/-- A return carries the data memory (#36's snapshot part): the C
+event's snapshot is the machine's bytes. -/
+theorem abiMatch_retOut : AbiMatch X (.retOut (some (.mk 64 1)) (X64.byte dRax1.dmem)) (.retOut dRax1) := by
+  refine ⟨⟨_, rfl, ?_⟩, rfl⟩
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
   decide
+
+/-- A snapshot that holds a byte the machine's memory does not is no
+match, whatever the result. -/
+theorem not_abiMatch_retOut_snapshot :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun _ => some 0) (.retOut dRax1) := by
+  rintro ⟨-, h⟩
+  have h0 := congrFun h 0
+  revert h0; decide +kernel
 
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :

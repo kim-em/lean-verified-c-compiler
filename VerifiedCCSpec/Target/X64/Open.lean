@@ -51,7 +51,9 @@ failure rules), with the boundary steps labelled by `C.Event`.
   is gone.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
-  environment left them.
+  environment left them. The event carries the data memory at the
+  return (`C.Event.retOut`'s snapshot, which `C.Mem.SnapOK` relates to
+  the source's shared objects).
 * **Termination** (`exit`, `abort`): while it has control, the
   environment may end the process (`halted`, final), after its operations
   (the output of flushing the streams, the reads of the buffers it
@@ -620,9 +622,10 @@ inductive Step (I : Image) : OState → Option Event → OState → Prop
   /-- The unit returns to the environment: control reaches the return
   address of the innermost call in, with the callee-saved registers and
   `rsp` as the environment left them and the direction flag clear; the
-  result is in `rax` or `%xmm0` (`retVal`). -/
+  result is in `rax` or `%xmm0` (`retVal`). The event carries the data
+  memory at the return, byte by byte (`byte`; #36's snapshot part). -/
   | retOut {s sv ra w ctl h} : s.pc.toBitVec = ra → sv.Holds s.data.regs → s.data.df = false →
-      Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data))) (.wait s ctl h)
+      Step I (.run s (.env sv ra w :: ctl) h) (some (.retOut (retVal w s.data) (byte s.data.dmem))) (.wait s ctl h)
   /-- The environment ends the process with `exit(status)`, after its
   memory operations and output. -/
   | exit {s ctl h st ops m' h'} : EnvMem I (bound I ctl) s.data.dmem h ops m' h' →
@@ -1046,9 +1049,9 @@ inductive CStep (I : Image) : CState → Option Event → CState → Prop
   | step {t l t'} : Step I t l t' →
       (∀ f args ops s h, l = some (.callIn f args ops) → t ≠ .wait s [] h) →
       (∀ r ops s sv ra w ctl h, l = some (.extRet r ops) → t ≠ .wait s (.ext "exit" sv ra w :: ctl) h) →
-      (∀ r s h, l = some (.retOut r) → t' ≠ .wait s [] h) →
+      (∀ r sn s h, l = some (.retOut r sn) → t' ≠ .wait s [] h) →
       CStep I (.run t) l (.run t')
-  | mainRet {t s h r} : Step I t (some (.retOut (some r))) (.wait s [] h) →
+  | mainRet {t s h r sn} : Step I t (some (.retOut (some r) sn)) (.wait s [] h) →
       CStep I (.run t) (some (.extCall "exit" [r])) (.run (.wait s [exitCtl s] h))
 
 /-- **The whole-program target semantics.** -/

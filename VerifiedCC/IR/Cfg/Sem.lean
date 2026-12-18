@@ -527,10 +527,12 @@ inductive Step : State → Option Event → State → Prop
       Step (.run [] (.ret r) a (.internal dst body term a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
-  environment can reach is shared. -/
-  | retOut {r a stk m v m₁ x m₃} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+  environment can reach is shared; the event carries the memory at the
+  return (`C.Mem.SnapOK`, as in the C semantics). -/
+  | retOut {r a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
       retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃ →
-      Step (.run [] (.ret r) a stk m) (some (.retOut x)) (.wait (recordEv stk (.retOut x)) m₃)
+      m₃.SnapOK s →
+      Step (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x s)) m₃)
   /-- Returning a value with no ABI value to the environment (an
   indeterminate one) is undefined (explicit restriction). -/
   | retOutUB {r a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →

@@ -240,7 +240,7 @@ theorem scr {Pv : Nat → Prop} {lo sp : Nat} {m : FMem} : Flat.Scribble Pv lo s
 def ρin : Regs := fun x => if x = r 0 then 5 else 0
 
 /-- The environment calls `inc(5)`; it returns 6. -/
-theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6))]
+theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [], .retOut (some (.mk 32 6)) mem0]
     (.wait [] m' 0x400 []) := by
   refine ⟨mem0, ?_⟩
   have h1 : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] []))
@@ -253,8 +253,8 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [],
         mem0) :=
     Step.exec (a := enter 0 incF fr 0x400 0x400 ρin []) rfl
   have h3 : L.step (.run { enter 0 incF fr 0x400 0x400 ρin [] with regs := ρin.setW .b32 (r 1) 6 } []
-      (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 6)))) (.wait [] mem0 0x400 []) :=
-    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)
+      (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 6)) mem0)) (.wait [] mem0 0x400 []) :=
+    Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
   exact .step h1 (.step h2 (.step h3 (.refl _)))
 
 /-- A call in with a 64-bit argument for the 32-bit parameter does not
@@ -429,21 +429,21 @@ theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x30
 `return;` of `inc`, which returns `int`: any bits, C11 6.9.1p12). -/
 theorem retOut_heap :
     L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret none) [] mem0)
-      (some (.retOut (some (.mk 32 7)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
-  Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+      (some (.retOut (some (.mk 32 7)) mem0)) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
 
 /-- The same with a value. -/
 theorem retOut_value_heap :
     L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret (some (.b32, r 1))) [] mem0)
-      (some (.retOut (some (.mk 32 0)))) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
-  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+      (some (.retOut (some (.mk 32 0)) mem0)) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
+  Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
 
 /-- ... and never returns no value for a non-`void` function. -/
-theorem retOut_missing_some (s : State) :
-    ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none)) s := by
+theorem retOut_missing_some (sn : C.Snapshot) (s : State) :
+    ¬ L.step (.run (act0 (fun _ => 0)) [] (.ret none) [] mem0) (some (.retOut none sn)) s := by
   intro h
   cases h with
-  | retOut _ hv _ => exact absurd (hv rfl) (by decide)
+  | retOut _ hv _ _ => exact absurd (hv rfl) (by decide)
 
 /-- `deep`'s frame of `0x2F8` bytes, below the aligned stack pointer
 `0x3E0` of `inc`'s... here: called in at `0x400`, `deep` runs at

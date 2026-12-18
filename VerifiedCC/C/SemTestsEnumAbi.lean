@@ -335,12 +335,12 @@ theorem extRet_noreturn_enum (m : Mem) :
 /-- **A function of unit 1 returning its enum 0 to the environment returns
 32 bits** (`Step.retOut`, with unit 1's table); with unit 0's table the
 value would be 8 bits wide. -/
-theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem}
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) :
-    Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7))))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)))) m₃) ∧
+theorem retOut_enum_step (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
+    Step L2e E log (.ret (.int 7) k act1 [] m) (some (.retOut (some (.mk 32 7)) sn))
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) sn)) m₃) ∧
       ToAbi L2e.target (L2e.comps 0) (L2e.enums 0) m (.enum 0) (.int 7) m (.mk 8 7) :=
-  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl,
+  ⟨.retOut (fun _ _ _ _ _ h => by cases h) (.val (.enum rfl rfl (.int (n := 4) rfl))) hcl hsn,
     .enum rfl rfl (.int (n := 1) rfl)⟩
 
 /-- An activation of unit 1, of a function returning its enum 1 (`enum s`,
@@ -352,14 +352,14 @@ def act1s : Act :=
 not undefined** (`Step.retOut` with unit 1's table, and no
 `Step.retOutUB`, which would hold had the step looked in unit 0's table,
 where entry 1 is missing). -/
-theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem}
-    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) :
-    Step L2e E log (.ret (.int 7) k act1s [] m) (some (.retOut (some (.mk 32 7))))
-        (.wait (recordEv [] (.retOut (some (.mk 32 7)))) m₃) ∧
+theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem} {sn : Snapshot}
+    (hcl : (m.freeAll k.scopes).ExposeClosure [.int 7] m₃) (hsn : m₃.SnapOK sn) :
+    Step L2e E log (.ret (.int 7) k act1s [] m) (some (.retOut (some (.mk 32 7)) sn))
+        (.wait (recordEv [] (.retOut (some (.mk 32 7)) sn)) m₃) ∧
       (L2e.enums 0)[1]? = none ∧ ¬ Step L2e E log (.ret (.int 7) k act1s [] m) none .wrong := by
   have hr : ToAbiRet L2e (L2e.comps act1s.unit) (L2e.enums act1s.unit) m act1s.fn.type.ret.ty (.int 7) m
       (some (.mk 32 7)) := .val (.enum rfl rfl (.int (n := 4) rfl))
-  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) hr hcl, rfl, fun h => ?_⟩
+  refine ⟨.retOut (fun _ _ _ _ _ h => by cases h) hr hcl hsn, rfl, fun h => ?_⟩
   have hnr : ¬ L2e.NoreturnFn act1s.fn := by unfold Linked.NoreturnFn; decide
   cases h with
   | retOutUB _ _ _ hno => exact hno ⟨_, _, hr⟩

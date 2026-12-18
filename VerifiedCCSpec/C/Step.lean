@@ -1889,10 +1889,13 @@ inductive Step : State → Option Event → State → Prop
       Step (.ret v k a (.internal e c k' a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
-  environment can reach is shared (the spike's `retTop` and `retOut`). -/
-  | retOut {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  environment can reach is shared (the spike's `retTop` and `retOut`).
+  The event carries the memory at the return, as bytes (`Mem.SnapOK`:
+  the shared objects' bytes, where defined; #36's snapshot part). -/
+  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
+      m₃.SnapOK s →
+      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r s)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
   `long double` to it is outside the domain (no ABI value, as for

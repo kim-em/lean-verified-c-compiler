@@ -59,6 +59,14 @@ inductive EnvOp where
   | threadExit
   deriving DecidableEq, Repr
 
+/-- **A snapshot of memory at a return to the environment** (#36's
+snapshot part, decision 61:a): for each address, its byte, or `none`
+for an unmapped one. It is the environment's view of the memory when
+control returns to it, as bytes: `Mem.SnapOK` says how it agrees with
+the units' memory, and on the target it is the machine's data memory
+at the return. -/
+abbrev Snapshot := Nat → Option (BitVec 8)
+
 /-- Trace events. `none` values are the results of `void` functions. -/
 inductive Event where
   /-- A unit calls the external function `f`. -/
@@ -71,8 +79,11 @@ inductive Event where
   `CallInTarget`; two units' static functions of one name are different
   addresses), after `ops`. -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp)
-  /-- A function the environment called returns. -/
-  | retOut (v : Option AbiVal)
+  /-- A function the environment called returns, with the memory `mem`
+  at the return (`Mem.SnapOK`: every byte of a live object shared with
+  the environment is mapped in `mem`, and is the object's byte where
+  that is defined). -/
+  | retOut (v : Option AbiVal) (mem : Snapshot)
   /-- The process terminates with status `status`: the environment
   ends an `exit` call (C11 7.22.4.4), including the one that returning
   from `main` is (5.1.2.2.3, `closedLTS`), after the exit processing its
@@ -151,7 +162,6 @@ inductive Event where
   event with such an access chop into a block of source events that ends
   there, keeping the prefix of matched accesses before it. -/
   | forbidden
-  deriving DecidableEq, Repr
 
 namespace Mem
 

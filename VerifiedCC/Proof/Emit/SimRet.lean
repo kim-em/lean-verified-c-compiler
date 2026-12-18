@@ -216,7 +216,7 @@ theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → 
     · exact hMA.mapped x h1 h2
 
 /-- **`ret` at the terminator's body position.** -/
-theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
+theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {v : Option (Bits × Mx.VReg)}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
     (hhp : a.heap = h) (hdf : s.data.df = false)
@@ -427,7 +427,10 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal (w.map .int) d)]
+    have hwa : WaitAgree E (Mx.stkReserved stk) a.outSP d.dmem (retMem a s.data.dmem m) := by
+      rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _
+    have hsn := hwa.snapAt hlo
+    have hsrc : Plus E.src (.run a [] (.ret v) stk m) [.retOut (Open.retVal (w.map .int) d) (byte d.dmem)]
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) := by
       cases hv : v with
       | some p =>
@@ -440,23 +443,23 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
           rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]; rfl
         rw [hlab]
         exact plus_one (L := E.src) (l := some _)
-          (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+          (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn)
       | none =>
         cases hsig : a.fn.sig.ret with
         | none =>
           have : Open.retVal (w.map .int) d = none := by rw [Open.retVal_int, hw'.1, hsig]; rfl
           rw [this]
-          exact plus_one (L := E.src) (l := some (.retOut none))
-            (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+          exact plus_one (L := E.src) (l := some (.retOut none _))
+            (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn)
         | some t0 =>
           have : Open.retVal (w.map .int) d = some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)) := by
             rw [Open.retVal_int, hw'.1, hsig]; rfl
           rw [this]
           exact plus_one (L := E.src) (l := some _)
-            (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2))
+            (Mx.Step.retOutMissing hni hsig (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn)
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
-      ⟨by rw [hd1]; exact hp, by rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _, hout, hhp⟩
+      ⟨by rw [hd1]; exact hp, hwa, hout, hhp⟩
     refine ⟨fun hf => by simp [ECtx.tgt, Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.retOut hpcra hHolds hdfd⟩,
       fun l t'' hst => ?_⟩
     have hint : Open.Intercepted E.I (.env sv ra' (w.map .int) :: ctl') (Int64.ofBitVec (ofBytes bs)) :=
@@ -475,7 +478,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
 
 /-- **The `ret` field of `EmitSim`**, with the positions after a call in
 or a call (`EntryContSim`) as for `jmp`. -/
-theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
+theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRX : RetNotExt E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     (hEC : ∀ v, EntryContSim E (.ret v)) :
     ∀ s ctl h a v stk m,
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) →
@@ -485,7 +488,7 @@ theorem emitSim_ret {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_ret_body hP hRX hhp hdf hMA hi hb hterm.symm hbody).toI
+    exact (simAt_ret_body hP hRX hlo hhp hdf hMA hi hb hterm.symm hbody).toI
   · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

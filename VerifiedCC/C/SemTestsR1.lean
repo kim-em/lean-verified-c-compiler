@@ -566,8 +566,9 @@ theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre log
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0]))
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) ∧
     ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
-  ⟨.mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
-    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)) (by first | exact hpre | trivial),
+  ⟨.mainRet (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+    (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb) (by first | exact hpre | trivial),
     fun h => h⟩
 
 /-- `exit` never returns to its caller (C11 7.22.4.4p6), whatever its

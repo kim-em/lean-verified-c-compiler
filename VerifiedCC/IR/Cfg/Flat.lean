@@ -402,6 +402,14 @@ aligned, above the guard with room for a return address, at or below
 def EnvSP (FL : FlatLayout) (stk : List FFrame) (sp sp' : Nat) : Prop :=
   sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ sp' ≤ envTop stk sp
 
+/-- **The snapshot at a return to the environment** (`C.Event.retOut`):
+`s` holds the memory `m` the environment resumes with at every byte
+outside the free stack (below `sp`, the environment's) and the reserved
+bytes of the suspended frames `stk`. Elsewhere it may hold anything:
+the target's bytes there are not the flat memory's (`Mx.SnapAt`). -/
+def SnapAt (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
+  ∀ x, stackReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
+
 /-- The stack is not inside an internal call (where the environment
 cannot have control). -/
 def NotInternal (stk : List FFrame) : Prop := ∀ a dst rest term stk', stk ≠ .internal a dst rest term :: stk'
@@ -515,11 +523,12 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FStep (.run a [] (.ret v) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
   /-- Returning to the environment, which resumes with the stack pointer
-  it called in with. -/
-  | retOut {a v r stk m m'} : NotInternal stk →
+  it called in with; the event carries the memory at the return
+  (`SnapAt`). -/
+  | retOut {a v r stk m m' s} : NotInternal stk →
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
-      (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' →
-      FStep (.run a [] (.ret v) stk m) (some (.retOut (r.map FVal.abi))) (.wait stk m' a.callerSp a.heap)
+      (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → SnapAt FL stk a.callerSp m' s →
+      FStep (.run a [] (.ret v) stk m) (some (.retOut (r.map FVal.abi) s)) (.wait stk m' a.callerSp a.heap)
   /-- A `ret none` of a non-`void` function (it reached the end of its
   body, or ran `return;`) returns bits of the function's type that mean
   nothing, any of them: the source returns `.void`, which only a use by
@@ -530,8 +539,9 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FStep (.run a [] (.ret none) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
   /-- ... and to the environment. -/
-  | retOutMissing {a t x stk m m'} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
-      FStep (.run a [] (.ret none) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)))) (.wait stk m' a.callerSp a.heap)
+  | retOutMissing {a t x stk m m' s} : NotInternal stk → a.fn.sig.ret = some t → FrameMem a.sp a.base m m' →
+      SnapAt FL stk a.callerSp m' s →
+      FStep (.run a [] (.ret none) stk m) (some (.retOut (some (FVal.abi ⟨t, x⟩)) s)) (.wait stk m' a.callerSp a.heap)
   /-- A return whose value is undefined or not of the function's type. -/
   | retWrong {a v stk m} :
       (¬ ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧

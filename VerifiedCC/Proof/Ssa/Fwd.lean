@@ -110,12 +110,12 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | internal _ => exact ⟨_, .retIndetUB hv hind⟩
-    | retOut hni hv hab hex =>
+    | retOut hni hv hab hex hsn =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]
       rw [← h.retVal_eq] at hv
       rw [← h.same.live] at hex
-      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex⟩
+      exact ⟨_, .retOut ((notInternal_rel hstk).mpr hni) hv (by rw [h.same.fn]; exact hab) hex hsn⟩
     | retOutUB hni hv hno =>
       have e := h.cbody; simp only [rwBody] at e; subst e
       rw [h.cterm]

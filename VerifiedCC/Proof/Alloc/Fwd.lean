@@ -149,16 +149,18 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
           rw [← retVal_eq hrun] at h2
           obtain ⟨ρ', h2'⟩ := resultIn_fwd hs h2
           exact ⟨_, Step.retInt (by rw [hrun.same.sp, hrun.same.base]; exact h1) h2'⟩
-    | @retOut _ v _ _ m' h0 h1 h2 =>
+    | @retOut _ v _ _ m' sn h0 h1 h2 h3 =>
       have := Step.retOut (P := P.map (renU S)) (FL := FL) (a := a') (v := v.map fun p => (p.1, S a.fn p.2))
-        (stk := stk') (m := m) ((notInternal_rel hstk).mpr h0)
+        (stk := stk') (m := m) (s := sn) ((notInternal_rel hstk).mpr h0)
         (fun hv => by rw [hrun.same.sig]; exact h1 (by cases v <;> simp_all))
         (by rw [hrun.same.sp, hrun.same.base]; exact h2)
+        (by rw [SnapAt, stkReserved_rel hstk, hrun.same.outSP]; exact h3)
       rw [retVal_eq hrun] at this
       exact ⟨_, this⟩
-    | retOutMissing h0 h1 h2 =>
+    | retOutMissing h0 h1 h2 h3 =>
       exact ⟨_, Step.retOutMissing ((notInternal_rel hstk).mpr h0) (by rw [hrun.same.sig]; exact h1)
-        (by rw [hrun.same.sp, hrun.same.base]; exact h2)⟩
+        (by rw [hrun.same.sp, hrun.same.base]; exact h2)
+        (by rw [SnapAt, stkReserved_rel hstk, hrun.same.outSP]; exact h3)⟩
     | trap => exact ⟨_, Step.trap⟩
   | wait hstk =>
     cases hs with

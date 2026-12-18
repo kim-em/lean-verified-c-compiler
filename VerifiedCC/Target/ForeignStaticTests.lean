@@ -51,6 +51,14 @@ def announceOps : List EnvOp := [.alloc 4096 4, .write 4096 7, .write 4097 0, .w
 /-- `get`'s result: the address of `x`. -/
 def getRet : Option AbiVal := some (.mk 64 4096)
 
+/-- The event is a call of `get` with no arguments. -/
+def isGetCall : Event → Bool
+  | .extCall "get" [] => true
+  | _ => false
+
+@[simp] theorem filter_isGetCall_get :
+    [Event.extCall "get" []].filter isGetCall = [.extCall "get" []] := rfl
+
 /-- The contract of `get`: it returns the address of `x`; the first call's
 return announces `x`, a later one does not (the object is live, and a
 second allocation over it would be no valid address, `Mem.ValidAddr`). -/
@@ -58,7 +66,7 @@ def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
         allowed := fun log _ _ ev =>
-          ev = .extRet getRet (if (log.filter (· == .extCall "get" [])).length ≤ 1 then announceOps else []) }
+          ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
 /-- The pending call of `get`, whose result is an `int *`. -/
