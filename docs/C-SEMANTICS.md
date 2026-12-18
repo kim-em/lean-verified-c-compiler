@@ -10965,7 +10965,8 @@ profile refusal):
   copy bounded by the enclosing structure, as for the guard above),
   `Red.memcpy` reduces the copy, given a writable destination, valid,
   disjoint ranges and `words` holding integer bytes (a copied pointer's
-  fragments would carry through and reload whole, `Mem.Decode.ptrWhole`),
+  eight fragments, of one pointer and in order, would carry through and
+  reload whole, `Mem.wholePtr`, `Mem.Decode.ptrWhole`),
   and the copy is defined where, besides, neither range touches a
   volatile object (`RedUB.volCopy`; a `const` destination is undefined
   too, 6.7.3p6); the gap is a later
@@ -11077,8 +11078,12 @@ profile refusal):
   boundaries, with `B` a complete array of `N` elements, and two pointer
   slots both holding bytes that `Mem.Decode.ptrInts` decodes, spelling
   `&B[0]` and `B + N` (intact fragments would reload as the block
-  pointers, and one ambiguity against a block pointer is resolved by
-  `SameObj.ambSecond`), the reloads are ambiguities between `A` and `B` and between
+  pointers, and one ambiguity against a block pointer is related: an
+  intact `&B[0]` against a reconstructed `B + N`, `.blk B 0` against
+  `.amb B C j`, by `SameObj.firstAmb`, and a reconstructed `&B[0]`
+  against an intact `B + N`, `.amb A B i` against `.blk B N`, by
+  `SameObj.ambSecond`, with the reverse orders by `ambFirst` and
+  `secondAmb`), the reloads are ambiguities between `A` and `B` and between
   `B` and `C`; only `B` makes `<` on them defined, and it has no rule
   in either order (`sameObj_shared_amb_none`). *Less defined than TS
   6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping
@@ -11116,7 +11121,8 @@ profile refusal):
     fragments of a pointer into a live object `x` whose dereference
     `*p` is valid (in bounds and aligned for its type, 6.3.2.3p7,
     6.5.3.2p4). The same-byte copy `v[7] = v[7]`, which keeps the
-    numeric address (unlike `v[0] = v[1]`), keeps `*p` defined where the address has one candidate, or two of which `x`
+    numeric address (unlike `v[0] = v[1]`, which can change it: at
+    `0x1000` it gives `0x1010`), keeps `*p` defined where the address has one candidate, or two of which `x`
     is the upper (below): `v[7] = v[7]` reads the fragment, which exposes `x` (TS
     6010: a non-pointer read of a pointer's representation), so the
     reload of the bytes, no longer one pointer's fragments in order, is
@@ -11151,7 +11157,8 @@ profile refusal):
     size), a zero-size exposed block `z` at the boundary would be a
     third candidate, and
     the outcome follows the upper candidate of the ambiguity chosen:
-    `(z, x)` reads `x` and records it, while `(y, z)` has no access
+    `(y, x)` and `(z, x)` read `x` and record it, while `(y, z)` has no
+    access
     (`Mem.Resolve.amb` needs the upper block to hold the 4 bytes; the
     lower one-past interpretation cannot be dereferenced, 6.5.3.2p4,
     6.5.6p8). A store into `p` of a byte that was not read
