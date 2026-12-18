@@ -58,7 +58,9 @@ docs/design/SLICES.md).
   linkage and definition status, without thread storage, not common
   symbols, and without symbol attributes (`section`, `alias`, `weak`,
   `visibility`, `used`). An initialiser's folding evaluated no floating
-  operation whose result C does not fix (`GlobalInit.freeFloat`). Their
+  operation whose result C does not fix (`GlobalInit.freeFloat`), and
+  gives no element of a flexible array member (`GlobalInit.flexCount`, a
+  GNU extension). Their
   flattened initialisers consist of zero runs, 1-, 2-, 4- and 8-byte integers and
   addresses. The flattened items alone are the initial bytes: the scalar
   types have no padding, and the padding of a structure or union is zero
@@ -127,7 +129,9 @@ docs/design/SLICES.md).
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
-  `__real__` and `__imag__`, atomic operations, `sizeof` of a variable
+  `__real__` and `__imag__`, atomic operations (with the calls of the
+  generic `libatomic` helpers that the frontend's lowering of one
+  generates, `generated`), `sizeof` of a variable
   length array, arithmetic on pointers to one, a cast of a pointer to
   its own type (an identity `cast`), and a floating operation in the scope of
   `#pragma STDC FENV_ACCESS ON` (its `fenvAccess` flag, also a
@@ -879,6 +883,23 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.expr", "a compound assignment adding a pointer to an integer (GNU) is outside the slice")
   | .atomicRMW .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicCompareExchange ..
   | .atomicFence _ | .atomicSignalFence _ => some ("slice.atomic", "atomic operations are outside the slice")
+  -- A call of a generic `libatomic` helper that the frontend's lowering of
+  -- an atomic operation made (`generated`, lean-c-frontend#228,
+  -- docs/AST.md, *Calls the lowering generates*): the atomic operation it
+  -- stands for is outside the slice, and the generic helpers' contracts
+  -- (docs/design/CONCURRENCY.md, 2.6) are not yet the semantics'.
+  | .call _ _ _ true =>
+    some ("slice.atomic", "a call of a libatomic helper that the lowering of an atomic operation generates is outside the slice")
+  -- Builtins the semantics has no rule for: the roundings to an integral
+  -- value, `copysign` and Clang's elementwise minimum and maximum
+  -- (lean-c-frontend#230, #195). (`fabs`, which the frontend now also
+  -- gives `float` and `long double` operands, is refused above with
+  -- `sqrt`.)
+  | .builtin (.toIntegral _) .. =>
+    some ("slice.builtin", "__builtin_floor, __builtin_ceil, __builtin_trunc, __builtin_round, __builtin_rint and their variants are outside the slice")
+  | .builtin .copysign .. => some ("slice.builtin", "__builtin_copysign and its variants are outside the slice")
+  | .builtin (.elementwise _) .. =>
+    some ("slice.builtin", "the elementwise minimum and maximum builtins are outside the slice")
   | n => if ExprNode.fenvAccess n then
       some ("slice.fenv", "a floating-point operation in the scope of #pragma STDC FENV_ACCESS ON is outside the slice")
     else none
@@ -2104,6 +2125,13 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
         | some pos => reject "slice.init" pos
             s!"the initialiser of {what} folds a floating-point operation whose result is not unique, outside the slice"
         | none => ok) ++
+      -- GCC's static initialisation of a flexible array member (a GNU
+      -- extension, lean-c-frontend#214): the object extends past `sizeof`
+      -- its type, which no rule of the semantics allocates
+      -- (`GlobalInit.flexCount`).
+      (if i.flexCount == 0 then ok else
+        reject "slice.init" g.loc
+          s!"the initialiser of {what} gives its flexible array member elements (a GNU extension), outside the slice") ++
       (if !typed.rejections.isEmpty || i.flat.all (DataItem.inSlice · floats) then ok else
         reject "slice.init" g.loc s!"the initialiser of {what} is outside the slice") ++
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
