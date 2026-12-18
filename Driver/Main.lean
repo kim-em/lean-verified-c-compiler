@@ -86,9 +86,9 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) (macroMaps : List String := []) :
-    IO Intake := do
-  match ← timed ref s!"frontend+slice:{i.path}" (frontendSliceFull fo i.path (macroMaps := macroMaps)) with
+def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) (macroMaps : List String := [])
+    (mmd : Bool := false) : IO Intake := do
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSliceFull fo i.path (macroMaps := macroMaps) (mmd := mmd)) with
   | .ok p => pure p
   | .error e => die e
 
@@ -125,7 +125,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. With
 the assembly it gives the files the frontend's preprocessor read
-(`Intake.reads`, each with whether it was entered as a system header,
+(`Intake.reads`, each with whether `-MMD` leaves it out,
 `Intake.sysReads`), from which the build writes a dependency file. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
     (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO CompileOut := do
@@ -138,7 +138,9 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
+    -- With `-MMD`, the files it leaves out are worked out too.
     let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
+      (mmd := hasDepFile o && (depSpec o i "").userOnly)
     let p := ik.unit
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
@@ -196,6 +198,8 @@ def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Uni
     unless o.dryRun do die (bareDepMsg w)
   if mgWithDepFile o then
     unless o.dryRun do die mgDepMsg
+  if let some w := emptyQuotedTarget o then
+    unless o.dryRun do die (emptyTargetMsg w)
 
 
 /-- The identity of the file at `path` (device, inode, size and

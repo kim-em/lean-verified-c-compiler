@@ -231,30 +231,49 @@ these read the options with their operands (`-MT -MFx` is the target
 user's own, so no default is added beside it. Under `-E`, standard
 input's default target is `-`, as GCC's. For compiled C, the dependency file
 is written from the files that lean-c-frontend's built-in preprocessor
-read when it preprocessed the unit that is compiled (`Intake.reads`;
-`Driver/DepFile.lean`), so it names exactly the headers (and `#embed`
-resources) the compiled unit read, in the order of their first read
-(issue #540). A host `gcc -E` pass would choose its own: it predefines
+read when it preprocessed the unit that is compiled (`Intake.reads`, a
+file counted once its read gave its bytes; `Driver/DepFile.lean`), so it
+names exactly the headers (and `#embed` and `__has_embed` resources) the
+compiled unit read, each once, in the order of its first read (issue
+#540); a header only asked about (`__has_include`) or in a skipped group
+is not one. A host `gcc -E` pass would choose its own: it predefines
 `__OPTIMIZE__` under `-O1` and above, GCC 11's version macros where the
 frontend presents GNU C 4.2.1, and answers `__has_attribute` otherwise,
 and it reads the host's `<stddef.h>`, `<stdarg.h>`, `<limits.h>`,
 `<float.h>`, `<math.h>`, `<complex.h>` and `<tgmath.h>` and the implicit
 `<stdc-predef.h>`, where the frontend reads its own copies
-(`LeanCFrontend.Headers`, in `~/.cache/cfrontend/include-…`) and no
-`<stdc-predef.h>`. The rule is GCC's: the `-MT` targets as given, then
-the `-MQ` targets and the default target quoted for Make, each without a
-leading `./`; then the main file and each file read, quoted, wrapped after
-column 72; with `-MP`, a rule of its own for each but the main file. With
-`-MMD` (which wins over `-MD` in either order, as GCC's driver orders
-them) a header the frontend entered as a system header is left out, and
-so is one entered from such a header; a file read but never entered (an
-`#embed` resource) is always listed. `-MD` therefore names the
-frontend's own copies of those headers in its cache directory, as gcc's
-rule names gcc's own `<stddef.h>`; if that directory is removed, Make
-stops for the missing prerequisite unless the rule was written with
-`-MP` (then the object is rebuilt, and the compilation writes the headers
-again). Where gcc and the frontend read the
-same files the two rules are byte for byte the same (`tests/driver/flags.sh`).
+(`LeanCFrontend.Headers`, in `cfrontend/include-…` under
+`$XDG_CACHE_HOME`, or under `$HOME/.cache`) and no implicit
+`<stdc-predef.h>` (one a header includes, as glibc's `<features.h>` does,
+is read and listed). The rule is GCC 11's: the targets, in GCC's order
+(the `-MT` ones as given and the `-MQ` ones quoted for Make, the first
+quoted one moved to the end for each `-MT`, as `gcc -MT x -MQ p -MQ q`
+writes `x q p`), or, when the user gives neither, the default target,
+quoted; each without a leading `./`; then the main file and each file
+read, quoted, wrapped after column 72; with `-MP`, a rule of its own for
+each but the main file. A `-MQ` target that is empty without its leading
+`./` (`-MQ ''`, `-MQ ./`), on which GCC's preprocessor fails, is
+refused. With `-MMD` (which wins over `-MD` in either order, as GCC's
+driver orders them) a system header is left out, as GCC leaves out a
+header found in a system directory or included from such a header, but
+only when every sign says so (`DepFile.mmdOmitted`): each line marker
+that enters it marks it as a system header, entered from one or with flag
+`3`, and each `#include` that found it, the ones the multiple-include
+optimisation then skipped among them, found it in a system directory (or
+beside a system header, in a directory where no user header was
+entered). A header included both as a system header and as a user header
+is listed, and so is an `#embed` or `__has_embed` resource. Where those
+signs fall short of GCC's rule, a header is listed that GCC would leave
+out (never one left out that the unit read: listing more is never stale).
+`-MD` names the frontend's own copies of those headers in its cache
+directory, as gcc's rule names gcc's own `<stddef.h>`; if that directory
+is removed, Make stops for the missing prerequisite unless the rule was
+written with `-MP` (then the object is rebuilt, and the compilation
+writes the headers again). Where gcc and the frontend read the same files
+and gcc finds each in one way, the two rules are byte for byte the same
+(`tests/driver/flags.sh`); gcc lists a header once for each way it is
+found (`<h.h>` and `"inc/h.h"` of one file list it twice), the read set
+once.
 `-MG` with `-MD` or `-MMD` is refused, as GCC's preprocessor refuses it.
 Under `-save-temps` or `-H` a host `gcc -E` side pass runs beside the
 compilation: it writes the `.i` that `-save-temps` keeps (as `AUX.i`, as
@@ -1640,7 +1659,8 @@ so no artifact for the new key exists; the test's lakefile
   `CC=lean-cc` (milestone 5): an Autoconf/Automake, a CMake and a Meson
   toy project configured, built and tested, with gcc's configuration
   header and test results, gcc's dependency files for the Autoconf and
-  Meson projects (CMake passes no `-MD` to a compiler it does not
+  Meson projects but gcc's implicit `<stdc-predef.h>` (*Dependency
+  files*; CMake passes no `-MD` to a compiler it does not
   identify, so its dependency tracking is not compared), and their
   programs checked with `--check-image`; and the pinned expat, zlib and
   inih, which must build or fail cleanly, judged per lean-cc invocation

@@ -18,29 +18,39 @@ could name headers the unit did not read and miss ones it did (issue
 
 The rule is written as GCC 11's preprocessor writes it, as observed with
 the host gcc (`tests/driver/flags.sh` compares the two byte for byte
-where both read the same files):
+where both read the same files, each once):
 
-* the targets first: every `-MT` target as given, then every `-MQ` target
-  quoted for Make (`munge`), else the default target, quoted; each without
-  its leading `./` (`stripDot`);
-* then `:` and the dependencies: the main file, then each file read, in the
-  order of its first read, each quoted and without its leading `./`;
+* the targets first (`orderTargets`): the `-MT` targets as given and the
+  `-MQ` targets quoted for Make (`munge`), in GCC's order, or, when the
+  user gives neither, the default target, quoted; each without its
+  leading `./` (`stripDot`);
+* then `:` and the dependencies: the main file, then each file read, once,
+  in the order of its first read, each quoted and without its leading
+  `./`. (GCC lists a header once per way it was found: `<h.h>` and
+  `"inc/h.h"` of one file give it twice; the read set gives it once);
 * a name that would take the line past column 72 starts a new line, after
   ` \`;
 * with `-MP`, a rule `NAME:` of its own for each dependency but the main
   file.
 
-With `-MMD`, a header entered as a system header is left out, and so is
-one entered from such a header, directly or not (GCC's manual, `-MM`). A
-header is entered as a system header if the built-in preprocessor's line
-marker that enters it has flag `3` (`systemEntries`). A file read but never
-entered (an `#embed` or `__has_embed` resource) is always listed. The
-inheritance follows the includer's first entry only: after a `#pragma GCC
-system_header` in a header entered as a user header, a header found
-beside it is entered with flag `3` (the frontend gives it the includer's
-current status) and left out, but one found through the search list is
-entered without it and listed, which GCC would leave out. Listing more is
-never stale; leaving out a header the unit read would be.
+With `-MMD`, a header GCC would treat as a system header is left out
+(`mmdOmitted`): GCC's manual (`-MM`) leaves out the headers found in
+system header directories and those included from such a header, directly
+or not. A header is left out only when every sign says so: every line
+marker of the built-in preprocessor that enters it has flag `3` or enters
+it from a header so entered (`markerEntries`), and every `#include`,
+`#include_next` or `#import` that found it found it in a system directory
+of the search list, or beside an includer in a directory where only such
+headers were entered (`lookupSystem`). An include that the multiple-include
+optimisation skips leaves no marker but is a lookup, so a header included
+both as a system header and as a user header is listed. A file read as an
+`#embed` or `__has_embed` resource is always listed, as is a file read
+but never entered. Where the signs fall short of GCC's rule (a header
+found through the search list after `#pragma GCC system_header` in a user
+header, or found beside a system header in a directory where a user
+header was entered too), the header is listed where GCC would leave it
+out: listing more is never stale; leaving out a header the unit read
+would be.
 -/
 
 namespace Driver.DepFile
@@ -96,14 +106,26 @@ def rule (targets : Array (String × Bool)) (deps : Array String) (phony : Bool)
   let out := out ++ "\n"
   if phony then (ds.extract 1 ds.size).foldl (fun o d => o ++ d ++ ":\n") out else out
 
-/-- The targets in GCC's order: the `-MT` ones, then the `-MQ` ones, each
-in the order given; `tgts` has each target with whether it is `-MQ`. -/
-def orderTargets (tgts : Array (String × Bool)) : Array (String × Bool) :=
-  tgts.filter (!·.2) ++ tgts.filter (·.2)
+/-- The targets in GCC 11's order, from the targets the user gave
+(`tgts`, each with whether it is `-MQ`, in the order given), as observed:
+GCC's driver hands the preprocessor the `-MQ` targets first and then the
+`-MT` ones, and the preprocessor adds each `-MT` target in the place of
+the first quoted target, which moves to the end (`-MT x -MQ p -MQ q`
+writes `x q p`). Each result says whether it is quoted. -/
+def orderTargets (tgts : Array (String × Bool)) : Array (String × Bool) := Id.run do
+  let mut out := tgts.filter (·.2)
+  let mut lwm := 0
+  for t in tgts.filter (!·.2) do
+    if lwm < out.size then
+      let lowest := out[lwm]!
+      out := (out.set! lwm t).push lowest
+    else out := out.push t
+    lwm := lwm + 1
+  return out
 
 /-- The dependencies of the main file `main`: itself, then each file of
-`reads` (with whether it was entered as a system header) in order, once,
-without the system ones under `userOnly` (`-MMD`). -/
+`reads` (with whether `-MMD` leaves it out, `mmdOmitted`) in order, once,
+without the ones left out under `userOnly` (`-MMD`). -/
 def deps (main : String) (reads : Array (String × Bool)) (userOnly : Bool) : Array String := Id.run do
   let mut seen : Std.HashSet String := {}
   seen := seen.insert main
@@ -145,26 +167,92 @@ def parseMarker (line : String) : Option (String × List String) :=
     | _ => none
   | _ => none
 
-/-- The files that the built-in preprocessor's output `text` enters (a
-line marker with flag `1`) as a system header at their first entry: the
-marker has flag `3`, or the file it is entered from was itself entered as
-one (GCC leaves out a header included from a system header, directly or
-not, under `-MM`/`-MMD`). A marker with flag `2` returns to the includer. -/
-def systemEntries (text : String) : Std.HashSet String := Id.run do
+/-- The entries of the built-in preprocessor's output `text` (line
+markers with flag `1`), in order, each with whether it is a system entry:
+the marker has flag `3`, or the file it is entered from was itself so
+entered (GCC: a header included from a system header is one, directly or
+not). A marker with flag `2` returns to the includer. -/
+def markerEntries (text : String) : Array (String × Bool) := Id.run do
   let mut stack : Array Bool := #[false]
-  let mut seen : Std.HashSet String := {}
-  let mut sys : Std.HashSet String := {}
+  let mut out : Array (String × Bool) := #[]
   for line in text.splitOn "\n" do
     if !line.startsWith "# " then continue
     let some (name, flags) := parseMarker line | continue
     if flags.contains "1" then
       let s := flags.contains "3" || stack.back?.getD false
       stack := stack.push s
-      if !seen.contains name then
-        seen := seen.insert name
-        if s then sys := sys.insert name
+      out := out.push (name, s)
     else if flags.contains "2" then
       if stack.size > 1 then stack := stack.pop
-  return sys
+  return out
+
+/-- An include the built-in preprocessor looked up and found
+(`InternalCpp.FileQuery.find` of `#include`, `#include_next` or `#import`):
+the name, whether it was quoted, the includer's directory it was first
+looked for in (with its final `/`; none for an angled name and for
+`#include_next`), the entry of the search list the search started at, and
+the path found. -/
+structure Lookup where
+  name : String
+  quoted : Bool
+  dir : Option String
+  start : Nat
+  found : String
+  deriving Repr, BEq, Inhabited
+
+/-- `dir/name`, as the built-in preprocessor spells it
+(`InternalCpp.joinPath`). -/
+def joinPath (dir name : String) : String :=
+  if dir.isEmpty then name else if dir.endsWith "/" then dir ++ name else dir ++ "/" ++ name
+
+/-- The directory part of a path, with its final `/` (empty for none), as
+the built-in preprocessor names an includer's directory
+(`InternalCpp.dirOf`). -/
+def dirOf (path : String) : String :=
+  match path.splitOn "/" with
+  | [] | [_] => ""
+  | cs => "/".intercalate cs.dropLast ++ "/"
+
+/-- Whether a lookup found its file as a system header: the search list
+`dirs` (each directory with whether it is a system one), and `sysDirs`,
+the includer directories where only system headers were entered. Its
+candidates are those the preprocessor tries, in order
+(`InternalCpp.includeCandidates`): an absolute name as it is (not a system
+one), the includer's directory (a system one if in `sysDirs`), then the
+search list from `start`. One that matches none of them is not a system
+one. -/
+def lookupSystem (dirs : Array (String × Bool)) (sysDirs : Std.HashSet String) (l : Lookup) : Bool := Id.run do
+  if l.name.startsWith "/" then return false
+  if let some d := l.dir then
+    if joinPath d l.name == l.found then return sysDirs.contains d
+  for i in [l.start:dirs.size] do
+    if joinPath dirs[i]!.1 l.name == l.found then return dirs[i]!.2
+  return false
+
+/-- The files `-MMD` leaves out of the rule of the main file `main`, from
+the preprocessor's output `text`, its include lookups, the resources it
+read (`#embed`, `__has_embed`) and its search list `dirs`: each file
+entered, every entry a system one (`markerEntries`), every lookup that
+found it a system one (`lookupSystem`), and not a resource. -/
+def mmdOmitted (main text : String) (lookups : Array Lookup) (resources : Std.HashSet String)
+    (dirs : Array (String × Bool)) : Std.HashSet String := Id.run do
+  let entries := markerEntries text
+  -- The includer directories with a user entry (the main file's among
+  -- them), and those with only system ones.
+  let mut userDirs : Std.HashSet String := ({} : Std.HashSet String).insert (dirOf main)
+  for (p, s) in entries do
+    if !s then userDirs := userDirs.insert (dirOf p)
+  let mut sysDirs : Std.HashSet String := {}
+  for (p, s) in entries do
+    if s && !userDirs.contains (dirOf p) then sysDirs := sysDirs.insert (dirOf p)
+  let mut user : Std.HashSet String := resources
+  for (p, s) in entries do
+    if !s then user := user.insert p
+  for l in lookups do
+    if !lookupSystem dirs sysDirs l then user := user.insert l.found
+  let mut out : Std.HashSet String := {}
+  for (p, _) in entries do
+    if !user.contains p then out := out.insert p
+  return out
 
 end Driver.DepFile

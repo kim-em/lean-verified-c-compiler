@@ -182,6 +182,15 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- -MG needs -M or -MM, as GCC's preprocessor says; a plan is not refused.
 #guard planErr ["-c", "-MD", "-MG", "x.c"] == mgDepMsg
 #guard planErr ["-###", "-c", "-MD", "-MG", "x.c"] == ""
+-- An empty -MQ target (GCC's preprocessor fails on it) is refused; an
+-- empty -MT target is GCC's too.
+#guard planErr ["-c", "-MD", "-MQ", "", "x.c"] == emptyTargetMsg "-MQ "
+#guard planErr ["-c", "-MD", "-MQ", ".//", "x.c"] == emptyTargetMsg "-MQ .//"
+#guard planErr ["-c", "-MD", "-MT", "", "x.c"] == ""
+#guard planErr ["-###", "-c", "-MD", "-MQ", "", "x.c"] == ""
+-- -###: GCC's target order (`DepFile.orderTargets`).
+#guard (steps ["-c", "-MD", "-MT", "x", "-MQ", "p", "-MQ", "q", "x.c"]).map (·.filterMap fun s => match s with | .compile .. => some (showStep s) | _ => none) ==
+  some #[" \"lean-cc\" \"-cc1\" \"x.c\" \"-o\" \"/T/0-x.s\" \"-MD\" \"-MF\" \"/T/0-x.d\" \"-MT\" \"x\" \"-MQ\" \"q\" \"-MQ\" \"p\""]
 -- A dependency output forwarded with -Wp, or -Xpreprocessor cannot be kept
 -- private when compiling C (the preprocessor reads it after the driver's
 -- own -MF), so it is refused.

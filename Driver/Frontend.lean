@@ -770,11 +770,11 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
-  /-- The files of `reads` that the built-in preprocessor entered as
-  system headers (`DepFile.systemEntries` of its output: by the line
-  marker that first entered each), which `-MMD` leaves out of the
-  dependency file (`Driver/DepFile.lean`); empty with the host
-  preprocessor. -/
+  /-- The files of `reads` that `-MMD` leaves out of the dependency file
+  as system headers (`DepFile.mmdOmitted`, from the built-in
+  preprocessor's line markers and include lookups); computed only when
+  asked for (`frontendSliceFull`'s `mmd`), empty otherwise and with the
+  host preprocessor. -/
   sysReads : Std.HashSet String
 
 /-- Elaborate the C file `path` and check it against the first slice.
@@ -788,9 +788,11 @@ asked for. The driver refuses such a build before any step runs
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). The result names every stage (`Intake`); `frontendSlice` is its
-unit. -/
+unit. With `mmd`, the files `-MMD` leaves out are worked out too
+(`Intake.sysReads`). -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
+    (mmd : Bool := false) :
     IO (Except String Intake) := do
   -- The intake has no record of the files the host preprocessor reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
@@ -815,17 +817,22 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
   -- Only the files whose contents it reads (`Host.readFile`: headers,
-  -- `#embed` resources), noted as the ordinary host reads them: a lookup
-  -- or `__has_include` that only asks whether a file exists, or its name
-  -- or timestamp, opens nothing more and is not one.
+  -- `#embed` resources), noted as the ordinary host reads them, once the
+  -- read has given their bytes: a lookup or `__has_include` that only
+  -- asks whether a file exists, or its name or timestamp, opens nothing
+  -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
+  -- Its include lookups and the resources it read (`Host.onQuery`), for
+  -- the files `-MMD` leaves out (`DepFile.mmdOmitted`).
+  let lookupsRef ← IO.mkRef (#[] : Array DepFile.Lookup)
+  let resourcesRef ← IO.mkRef ({} : Std.HashSet String)
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records without answering any (`PlacementAttr.queryRefused`).
   let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
-  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
+  let (pdiags, full?, reads?, thr?, dirs) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
-      | some d => pure (#[d], none, none, none)
+      | some d => pure (#[d], none, none, none, #[])
       | none =>
         -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
         -- provenance of the tokens, which the placement-attribute scan uses
@@ -837,15 +844,24 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
           let host : InternalCpp.Host IO.RealWorld :=
             { base with
               readFile := fun p => do
-                readsRef.modify (·.push p)
-                hook base.readFile p,
-              query? := some fun q => do queriesRef.modify (·.push q); pure none }
+                let b ← hook base.readFile p
+                if b.isSome then readsRef.modify (·.push p)
+                pure b,
+              query? := some fun q => do queriesRef.modify (·.push q); pure none,
+              onQuery := fun
+                | .find op name quoted dir start (some found) =>
+                  if ["#include", "#include_next", "#import"].contains op then
+                    lookupsRef.modify (·.push { name, quoted, dir, start, found })
+                  else pure ()
+                | .embed _ p _ true _ => resourcesRef.modify (·.insert p)
+                | _ => pure () }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)
-        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?,
+          env.searchDirs.map fun d => (d.path, d.sys))
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t.map (·, none), none, none)
+      pure (ds, t.map (·, none), none, none, #[])
   let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
@@ -952,8 +968,12 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | none => #[]
     let rs := rs ++ pa
     if rs.isEmpty then
+      let lookups ← lookupsRef.get
+      let resources ← resourcesRef.get
       return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?,
-                   sysReads := if reads?.isSome then DepFile.systemEntries (text?.getD "") else {} }
+                   sysReads := if mmd && reads?.isSome then
+                     DepFile.mmdOmitted path (text?.getD "") lookups resources dirs
+                   else {} }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)

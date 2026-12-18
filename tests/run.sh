@@ -1831,7 +1831,7 @@ rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
 (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
   && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
 [ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$(calls libfoo.a)" -ge 1 ] \
-  && ! grep -qF -- " -MD " "$sl/cnt/log" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+  && ! grep -qE -- '(^| )-E( .*)? mm\.c( |$)' "$sl/cnt/log" && ! grep -qF -- " -MD " "$sl/cnt/log" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
   && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
   || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
@@ -2914,10 +2914,10 @@ if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(wc 
 else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
-# 6.10.8.3): a program selects its fallbacks; the host preprocessing pass
-# that writes the dependency file and the .i sees the same macros
-# (profileCppArgs), so the dependency file names the header that is
-# compiled. A missing or wrong macro is a preprocessing error in either
+# 6.10.8.3): a program selects its fallbacks; the host side pass that
+# writes the .i of -save-temps sees the same macros (profileCppArgs), and
+# the dependency file, written from the frontend's own preprocessing
+# (issue #540), names the header that is compiled. A missing or wrong macro is a preprocessing error in either
 # pass. A user's -D or -U of one of them is refused (profileMacroNames).
 mkdir -p "$out/prof"
 printf 'int iec = 1;\n' > "$out/prof/iec.h"; printf 'int noiec = 0;\n' > "$out/prof/noiec.h"
@@ -3630,8 +3630,8 @@ if [ -n "$thr_hdr" ]; then
      && thr_deps "$out/thr.dd" "$out/thr.ddl" && grep -qxF "$out/thr.c" "$out/thr.ddl" && ! grep -qxF "$thr_hdr" "$out/thr.ddl"; then
     pass "edition: -E, -M and -MM of C99 input with <threads.h> are the host's (its text, the header listed, the system header omitted)"
   else fail "edition: -E, -M or -MM with <threads.h>: $(head -3 "$out/thr.err")"; fi
-  # With the host's side pass (-MD): refused, no object or dependency
-  # file published.
+  # With a dependency file (-MD): the intake's refusal publishes neither
+  # the object nor the dependency file.
   mkdir -p "$out/thr-md"; cp "$out/thr.c" "$out/thr-md/m.c"
   if ! thr_cc -std=c99 -c -MD "$out/thr-md/m.c" -o "$out/thr-md/m.o" 2>"$out/thr.err" && thr_has "$out/thr-md/m.c" "$out/thr.err" \
      && [ ! -e "$out/thr-md/m.o" ] && [ ! -e "$out/thr-md/m.d" ]; then

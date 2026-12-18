@@ -11,12 +11,12 @@ import Driver.DepFile
 
 The driver turns the parsed `Options` into a `Plan`: an ordered list of
 steps, each either an in-process compilation of one input to assembly
-text (`Step.compile`, done by the backend, which also writes the
-dependency file of compiled C from the files its preprocessing read,
-`Driver/DepFile.lean`), a command for the host toolchain (`Step.host`:
-preprocessing, assembling the user's assembly, assembling generated
-assembly, which writes its own dependency file, linking), or the copy of a
-private file to its place (`Step.copy`).
+text (`Step.compile`: the backend compiles, and `execute` writes the
+private dependency file of compiled C from the files its preprocessing
+read, `Driver/DepFile.lean`), a command for the host toolchain
+(`Step.host`: preprocessing, assembling the user's assembly, which writes
+that input's own dependency file, assembling generated assembly,
+linking), or the copy of a private file to its place (`Step.copy`).
 
 The planner (`plan`) is a pure function, so that its decisions (output
 names, `-save-temps` names, dependency-file names and targets, link
@@ -169,12 +169,13 @@ structure DepSpec where
   /-- The private file it is written to (published by a later `copy`). -/
   file : String
   /-- The targets, each with whether it is quoted for Make (`-MQ`, and the
-  default target) or given as it is (`-MT`), in the user's order
-  (`DepFile.orderTargets` puts them in GCC's). -/
+  default target, used only when the user gives no `-MT` or `-MQ`) or
+  given as it is (`-MT`), in the user's order (`DepFile.orderTargets` puts
+  them in GCC's). -/
   targets : Array (String × Bool)
   /-- `-MMD`: system headers are left out. -/
   userOnly : Bool
-  /-- `-MP`: a rule of its own for each header. -/
+  /-- `-MP`: a rule of its own for each dependency but the main file. -/
   phony : Bool
   deriving Repr, BEq, Inhabited
 
@@ -246,10 +247,6 @@ def bareDepMsg (w : String) : String :=
 directly or through `-Wp,`/`-Xpreprocessor`? -/
 def userDepOpt (o : Options) (flag : String) : Bool :=
   (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some flag)
-
-/-- The direct dependency options without `-MF FILE`. -/
-def depArgsWithoutMF (o : Options) : Array String :=
-  ((depArgsParsed o).filter (·.name? != some "-MF")).flatMap (·.words) |>.toArray
 
 /-- The effective mode for dependency names: `-M`/`-MM` preprocess,
 whatever `-c`, `-S` or linking also asks. -/
@@ -459,10 +456,28 @@ preprocessor (as with GCC). -/
 def mgDepMsg : String :=
   "lean-cc: '-MG': -MG may only be used with -M or -MM (as GCC's preprocessor refuses it)"
 
+/-- A `-MQ` target that is empty once its leading `./` is dropped
+(`DepFile.stripDot`: `-MQ ''`, `-MQ ./`), with `-MD` or `-MMD`, as its
+words: GCC 11's preprocessor fails on it (an internal compiler error),
+so the driver refuses it, before any step runs, rather than write a rule
+without that target. An empty `-MT` target is GCC's too, and is kept. -/
+def emptyQuotedTarget (o : Options) : Option String :=
+  if !hasDepFile o then none else
+    ((depArgsParsed o ++ cppFwdArgs o).find? fun a =>
+      a.name? == some "-MQ" && (a.value?.map fun v => (DepFile.stripDot v).isEmpty).getD false).map
+      fun a => " ".intercalate a.words
+
+/-- The refusal of `emptyQuotedTarget`'s option `w`. Not under `-###`,
+which runs no preprocessor (as with GCC). -/
+def emptyTargetMsg (w : String) : String :=
+  s!"lean-cc: '{w}': an empty dependency target is not supported (GCC's preprocessor fails on it)"
+
 /-- The targets of the dependency file of compiled C: each `-MT` and
-`-MQ` (with whether it is quoted, `-MQ`), given directly or through
-`-Wp,`/`-Xpreprocessor`, in order, else the default target, quoted
-(`depTargetDefault`). -/
+`-MQ` (with whether it is quoted, `-MQ`), in order, else the default
+target, quoted (`depTargetDefault`). The plan reads a target given
+through `-Wp,`/`-Xpreprocessor` too, as `userDepOpt` does; compiling C
+refuses those forwarding options (`frontendOptions`), so a compiled C
+input's targets are its direct options. -/
 def depTargets (o : Options) (i : Input) : Array (String × Bool) :=
   let user := ((cppFwdArgs o ++ depArgsParsed o).filterMap fun a =>
     match a.name?, a.value? with
@@ -477,7 +492,8 @@ def depTargets (o : Options) (i : Input) : Array (String × Bool) :=
 /-- The dependency file of compiled C, written to the private `file`
 (`DepSpec`): `-MMD` leaves system headers out (GCC's driver gives `-MMD`
 the last word whatever the order, as `gcc -MMD -MD` and `gcc -MD -MMD`
-both leave them out), and `-MP` adds a rule for each header. -/
+both leave them out), and `-MP` adds a rule for each dependency but the
+main file. -/
 def depSpec (o : Options) (i : Input) (file : String) : DepSpec :=
   { file, targets := depTargets o i,
     userOnly := (depArgsParsed o).any (·.name? == some "-MMD"),
@@ -512,6 +528,8 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       unless o.dryRun do throw (bareDepMsg w)
     if mgWithDepFile o then
       unless o.dryRun do throw mgDepMsg
+    if let some w := emptyQuotedTarget o then
+      unless o.dryRun do throw (emptyTargetMsg w)
   if i.lang == .c && (o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
     let (cmd, args) := cpp { o with depArgs := #[] } i (cppOutForCompile o ++ #["-o", pp])
@@ -758,9 +776,10 @@ def writeOut (path : String) (s : String) : IO Unit :=
 /-- What the backend's compilation of one input gives (the `compile`
 function of `build`): its assembly text and, for C, the files its
 preprocessing read (headers and `#embed` resources, in the order of their
-first read, each with whether it was entered as a system header; not the
-main file), from which a dependency file is written (`Step.compile`);
-`none` if the preprocessor did not report them. -/
+first read, each with whether `-MMD` leaves it out as a system header,
+`DepFile.mmdOmitted`; not the main file), from which `execute` writes a
+dependency file (`Step.compile`); `none` if the preprocessor did not
+report them. -/
 structure CompileOut where
   asm : String
   reads : Option (Array (String × Bool))
@@ -779,13 +798,15 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO CompileO
     match s with
     | .compile source out deps =>
       let r ← compile source
-      writeOut out r.asm
+      -- The private dependency file first (from the files the
+      -- compilation's preprocessing read, issue #540), so that a failure
+      -- there leaves the assembly output as it was.
       if let some d := deps then
-        -- The files the compilation's preprocessing read (issue #540).
         let some reads := r.reads |
           die s!"lean-cc: {source.path}: the dependency file cannot be written: the preprocessor did not report the files it read"
         let text := DepFile.rule (DepFile.orderTargets d.targets) (DepFile.deps source.path reads d.userOnly) d.phony
         CUnit.writeFileChecked d.file text.toUTF8
+      writeOut out r.asm
     | .copy src dst =>
       let b ← IO.FS.readBinFile src
       if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b

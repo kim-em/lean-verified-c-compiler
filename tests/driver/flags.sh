@@ -427,12 +427,14 @@ same_as_gcc "-M -x c -" -M -x c -
 same_as_gcc "-c -MD -o out.d: the object replaces the dependency file" -c -MD main.S -o out.d
 same_as_gcc "link -MD -o out.d" -MD main.S f.s -o out.d
 rm -rf "$work"; cp -a "$tmpl" "$work"
-# C from standard input with -MD: the compilation alone reads it, and
-# writes the dependency file from what its preprocessing read (issue
-# #540; no host pass); a failed compilation leaves none, as in gcc.
+# C from standard input with -MD: the plan (-###) names standard input
+# in one step only, the compilation's, which writes the dependency file
+# from what its preprocessing read (issue #540; no host pass). Run, C
+# from standard input is refused, and no dependency file is left, as gcc
+# leaves none after a failure.
 (cd "$work" && "$cc" -### -x c -MD -c - -o si.o 2>"$out/si-dry.err") \
   && [ "$(grep -c '"-"' "$out/si-dry.err")" -eq 1 ] && grep -q '"-cc1" "-" .*"-MD"' "$out/si-dry.err" && ! grep -q '"-E"' "$out/si-dry.err" \
-  && pass "-x c -MD -c -: standard input is read once, by the compilation, which writes the dependencies" \
+  && pass "-x c -MD -c -: the plan reads standard input once, by the compilation, which writes the dependencies" \
   || fail "-x c -MD -c -: standard input is not read exactly once: $(grep -c '"-"' "$out/si-dry.err") steps name it"
 if (cd "$work" && printf '#include "hdr.h"\nint v;\n' | "$cc" -x c -MD -c - -o si.o 2>"$out/si.err"); then
   if grep -q '^si.o: .*hdr.h' "$work/si.d"; then pass "-x c -MD -c -: the rule lists the headers"
@@ -565,6 +567,7 @@ for c in "-O2:defined __OPTIMIZE__" ":__GNUC__ >= 5" ":__has_attribute(cleanup)"
   printf '#include "sel.h"\nint sel_v = V;\n' > "$work/sel.c"
   printf '#include <stdio.h>\nextern int sel_v;\nint main(void) { printf("%%d\\n", sel_v); return 0; }\n' > "$work/selm.c"
   # The control: the host gcc chooses yes.h, with the same flags.
+  # shellcheck disable=SC2086
   if ! (cd "$work" && gcc "${base[@]}" $fl -c -MD sel.c -o gsel.o && grep -qw 'yes\.h' gsel.d); then
     fail "#if $cond $fl: the host gcc does not choose yes.h (the control)"; continue
   fi
@@ -572,21 +575,97 @@ for c in "-O2:defined __OPTIMIZE__" ":__GNUC__ >= 5" ":__has_attribute(cleanup)"
   if ! (cd "$work" && "$cc" $fl -c -MD sel.c -o sel.o 2>"$out/sel.err" && gcc selm.c sel.o -o sel); then
     fail "#if $cond $fl -c -MD: $(head -1 "$out/sel.err")"; continue
   fi
-  v=$("$work/sel"); used=$([ "$v" = 1 ] && echo yes.h || echo no.h); other=$([ "$v" = 1 ] && echo no.h || echo yes.h)
-  if grep -qw "${used/./\\.}" "$work/sel.d" && ! grep -qw "${other/./\\.}" "$work/sel.d" && ! grep -q 'stdc-predef' "$work/sel.d"; then
-    pass "#if $cond $fl -c -MD: the rule names $used, which the object was compiled from, not $other"
-  else fail "#if $cond $fl -c -MD: the object used $used, the rule says: $(tr -d '\\\n' < "$work/sel.d")"; fi
+  # The frontend chooses no.h (its predefined macros and answers are its
+  # own): the program prints 2, and the rule names sel.h and no.h only.
+  v=$("$work/sel")
+  if [ "$v" = 2 ] && grep -qw 'sel\.h' "$work/sel.d" && grep -qw 'no\.h' "$work/sel.d" && ! grep -qw 'yes\.h' "$work/sel.d" \
+     && ! grep -q 'stdc-predef' "$work/sel.d"; then
+    pass "#if $cond $fl -c -MD: the rule names no.h, which the object was compiled from, not yes.h"
+  else fail "#if $cond $fl -c -MD: the program prints '$v' (2 wanted), the rule says: $(tr -d '\\\n' < "$work/sel.d")"; fi
 done
+# -save-temps and -H come from the host side pass, which chooses yes.h,
+# while the object and the dependency file follow the frontend (no.h).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+printf '#ifdef __OPTIMIZE__\n#include "yes.h"\n#else\n#include "no.h"\n#endif\n' > "$work/sel.h"
+printf '#define V 1\n' > "$work/yes.h"; printf '#define V 2\n' > "$work/no.h"
+printf '#include "sel.h"\nint sel_v = V;\n' > "$work/sel.c"
+printf '#include <stdio.h>\nextern int sel_v;\nint main(void) { printf("%%d\\n", sel_v); return 0; }\n' > "$work/selm.c"
+if (cd "$work" && "$cc" -O2 -save-temps -H -MD -c sel.c -o sel.o 2>"$out/sel.err" && gcc selm.c sel.o -o sel) \
+   && [ "$("$work/sel")" = 2 ] && grep -q '"yes\.h"' "$work/sel.i" && grep -q '^\.* yes\.h' "$out/sel.err" \
+   && grep -qw 'no\.h' "$work/sel.d" && ! grep -qw 'yes\.h' "$work/sel.d"; then
+  pass "-O2 -save-temps -H -MD: the .i and -H are the host pass's (yes.h), the object and the rule the frontend's (no.h)"
+else fail "-O2 -save-temps -H -MD: $(head -1 "$out/sel.err"); rule: $(tr -d '\\\n' < "$work/sel.d" 2>/dev/null)"; fi
 # A header the frontend supplies itself (<stddef.h>, LeanCFrontend.Headers)
 # is its own copy, which -MD names (with the host's, which it includes
 # next) and -MMD leaves out, as a system header.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf '#include <stddef.h>\n#include "hdr.h"\nsize_t sz_v;\n' > "$work/sz.c"
-if (cd "$work" && "$cc" -c -MD sz.c -o sz.o 2>"$out/sz.err") && grep -q '/cfrontend/include-[^ ]*/stddef\.h' "$work/sz.d"; then
-  pass "-c -MD of <stddef.h>: the rule names the frontend's own stddef.h"
+if (cd "$work" && "$cc" -c -MD sz.c -o sz.o 2>"$out/sz.err") && grep -q '/cfrontend/include-[^ ]*/stddef\.h' "$work/sz.d" \
+   && gcc "${base[@]}" -c -MD -MF "$out/sz-gcc.d" "$work/sz.c" -o "$out/sz-gcc.o" \
+   && hs=$(tr ' \\' '\n\n' < "$out/sz-gcc.d" | grep -v cfrontend | grep '/stddef\.h$') && [ -n "$hs" ] && grep -qF "$hs" "$work/sz.d"; then
+  pass "-c -MD of <stddef.h>: the rule names the frontend's own stddef.h and the host's, which it includes next"
 else fail "-c -MD of <stddef.h>: $(head -1 "$out/sz.err") $(tr -d '\\\n' < "$work/sz.d" 2>/dev/null)"; fi
 if (cd "$work" && "$cc" -c -MMD sz.c -o sz.o 2>"$out/sz.err") && [ "$(tr -d '\\\n' < "$work/sz.d")" = "sz.o: sz.c hdr.h" ]; then
   pass "-c -MMD of <stddef.h>: system headers left out"
 else fail "-c -MMD of <stddef.h>: $(head -1 "$out/sz.err") $(tr -d '\\\n' < "$work/sz.d" 2>/dev/null)"; fi
+# Resources and lookups: an #embed and a __has_embed resource are read
+# and listed; a header only asked about (__has_include) or in a skipped
+# group is not read and not listed; with -MMD too.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+printf 'AB' > "$work/data.bin"; printf 'C' > "$work/r2.bin"; printf 'int q;\n' > "$work/q.h"; printf 'int sk;\n' > "$work/skip.h"
+printf '#if __has_include("q.h")\n#endif\n#if 0\n#include "skip.h"\n#endif\n#if __has_embed("r2.bin") == __STDC_EMBED_FOUND__\nint r2 = 1;\n#endif\nunsigned char emb[] = {\n#embed "data.bin"\n};\n' > "$work/emb.c"
+for m in -MD -MMD; do
+  if (cd "$work" && "$cc" -c $m emb.c -o emb.o 2>"$out/emb.err") && [ "$(tr -d '\\\n' < "$work/emb.d")" = "emb.o: emb.c r2.bin data.bin" ]; then
+    pass "-c $m of #embed and __has_embed: the resources listed, a header only asked about or skipped not"
+  else fail "-c $m of #embed and __has_embed: $(head -1 "$out/emb.err") $(tr -d '\\\n' < "$work/emb.d" 2>/dev/null)"; fi
+done
+# -MMD lists a header the unit includes as a user header even if it is
+# also found as a system header (C_INCLUDE_PATH): with an include guard,
+# which skips the second include, and without; and one it embeds; as
+# gcc's -MMD does (gcc lists it once under -MMD, twice under -MD; gcc 11
+# has no #embed, so me.c is checked alone).
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sinc"
+printf '#ifndef SG_H\n#define SG_H\nint sg;\n#endif\n' > "$work/sinc/sg.h"; printf 'int su;\n' > "$work/sinc/su.h"
+printf '#include <sg.h>\n#include "sinc/sg.h"\n#include <su.h>\n#include "sinc/su.h"\nint mu;\n' > "$work/mu.c"
+printf '#include <sg.h>\nunsigned char e[] = {\n#embed "sinc/sg.h"\n};\n' > "$work/me.c"
+for u in mu me; do
+  if [ $u = mu ]; then (cd "$work" && C_INCLUDE_PATH=sinc gcc "${base[@]}" -ffreestanding -c -MMD -MF g$u.d -MQ $u.o $u.c -o g$u.o) && cp "$work/g$u.d" "$out/gdep"; fi
+  if (cd "$work" && C_INCLUDE_PATH=sinc "$cc" -c -MMD $u.c -o $u.o 2>"$out/mu.err") && grep -qw 'sinc/sg\.h' "$work/$u.d" \
+     && { [ $u = me ] || grep -qw 'sinc/su\.h' "$work/$u.d"; } && { [ $u = me ] || cmp -s "$out/gdep" "$work/$u.d"; }; then
+    pass "-c -MMD $u.c: a header included (or embedded) as a user header and found as a system one is listed"
+  else fail "-c -MMD $u.c: $(head -1 "$out/mu.err") $(tr -d '\\\n' < "$work/$u.d" 2>/dev/null)"; fi
+done
+# -MMD leaves out a system header's own quoted includes found beside it
+# (a directory of system headers only), as gcc does.
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -p "$work/sys2"
+printf '#include "sb.h"\n' > "$work/sys2/sa.h"; printf 'int sb;\n' > "$work/sys2/sb.h"; printf '#include <sa.h>\n#include "hdr.h"\nint ms;\n' > "$work/ms.c"
+(cd "$work" && C_INCLUDE_PATH=sys2 gcc "${base[@]}" -ffreestanding -c -MMD -MF gms.d -MQ ms.o ms.c -o gms.o) && cp "$work/gms.d" "$out/gdep"
+if (cd "$work" && C_INCLUDE_PATH=sys2 "$cc" -c -MMD ms.c -o ms.o 2>"$out/ms.err") && cmp -s "$out/gdep" "$work/ms.d"; then
+  pass "-c -MMD: a system header's quoted include beside it is left out, as gcc's"
+else fail "-c -MMD of a system header's quoted include: $(head -1 "$out/ms.err") $(tr -d '\\\n' < "$work/ms.d" 2>/dev/null)"; fi
+# Mixed -MT and -MQ targets in GCC's order (the first quoted target moves
+# to the end for each -MT), against gcc.
+for f in "-MT x -MQ p -MQ q" "-MQ p -MT x -MT y -MQ q -MQ r"; do
+  rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF x.d $f t.c -o t.o) && cp "$work/x.d" "$out/gdep"
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -c -MD -MF x.d $f t.c -o t.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/x.d"; then
+    pass "-c -MD $f t.c: the targets in GCC's order"
+  else fail "-c -MD $f t.c: $(head -1 "$work/x.d" 2>/dev/null), gcc: $(head -1 "$out/gdep" 2>/dev/null)"; fi
+done
+# An empty -MQ target, on which GCC's preprocessor fails, is refused
+# before anything is written; an empty -MT target is GCC's.
+for q in "" "./"; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  if (cd "$work" && "$cc" -c -MD -MQ "$q" t.c -o t.o 2>"$out/eq.err"); then fail "-c -MD -MQ '$q': accepted"
+  elif has 'an empty dependency target is not supported' < "$out/eq.err" && [ ! -e "$work/t.o" ] && [ ! -e "$work/t.d" ]; then
+    pass "-c -MD -MQ '$q': refused, nothing written"
+  else fail "-c -MD -MQ '$q': $(head -1 "$out/eq.err")"; fi
+done
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c -MD -MT '' -MF x.d t.c -o t.o 2>"$out/eq.err") && [ "$(cat "$work/x.d")" = ": t.c hdr.h" ] \
+  && pass "-c -MD -MT '': an empty target, as gcc writes it" || fail "-c -MD -MT '': $(head -1 "$out/eq.err") $(head -1 "$work/x.d" 2>/dev/null)"
 # -MF - is standard output, never the object's file ./- (#385, a6).
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && gcc "${base[@]}" -ffreestanding -c -MD -MF - -o ./- t.c > "$out/mfgcc" 2>/dev/null && file -b ./- | has '^ELF') || fail "-c -MD -MF - -o ./-: gcc's reference run failed"
