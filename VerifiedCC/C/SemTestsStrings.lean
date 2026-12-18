@@ -227,7 +227,7 @@ theorem str_links : LX.WF := by
     intro u P hP g _ _ _ _ _ g' hg' _
     rcases u with _ | u <;> simp [LX] at hP
     subst hP; simp [unitS] at hg'; subst hg'; rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,

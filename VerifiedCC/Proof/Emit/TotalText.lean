@@ -1108,11 +1108,11 @@ def uParts : List (Target.Link.SecKind × List EItem) :=
     (!·.2.isEmpty)
 
 def uFunSyms : List Symbol := m.funcs.zipIdx.map fun (f, fi) =>
-  { name := symLabel o f.name, binding := binding f.name, type := .function,
+  { name := symLabel o f.name, binding := binding f.name, visibility := visOf o m f.name true, type := .function,
     definition := some (.atLabel (.untilLabel (endLabel o fi))) }
 
 def uObjSyms : List Symbol := (uDefined m).map fun (g, _, _) =>
-  { name := symLabel o g.name, binding := binding g.name, type := .object,
+  { name := symLabel o g.name, binding := binding g.name, visibility := visOf o m g.name true, type := .object,
     definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
 
 def uStartSyms : List Symbol := (uParts o m a).map fun (k, _) =>
@@ -1127,7 +1127,7 @@ def uRefNames : List String :=
     | .addr s _ => some (refLabel o m s) | _ => none)
 
 def uUndefSyms : List Symbol := ((uRefNames o m).eraseDups.filter (· ∉ uDefNames o m a)).map fun n =>
-  { name := n, binding := .global }
+  { name := n, binding := .global, visibility := undefVis m n }
 
 def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, es) =>
   { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem }
@@ -1514,14 +1514,14 @@ theorem not_mem_secNames {l : String} (h : ¬ SecLike l) :
   exact List.mem_append_left _ hm
 
 theorem mem_funSyms {p : Mx.Func × Nat} (hp : p ∈ m.funcs.zipIdx) :
-    ({ name := symLabel o p.1.name, binding := binding p.1.name, type := .function,
+    ({ name := symLabel o p.1.name, binding := binding p.1.name, visibility := visOf o m p.1.name true, type := .function,
         definition := some (.atLabel (.untilLabel (endLabel o p.2))) } : Symbol) ∈ (emitUnit o m a).asm.symbols := by
   rw [emitUnit_asm]
   simp only [List.mem_append]
   exact .inl (.inl (.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)))
 
 theorem mem_objSyms {x : DTriple} (hx : x ∈ uDefined m) :
-    ({ name := symLabel o x.1.name, binding := binding x.1.name, type := .object,
+    ({ name := symLabel o x.1.name, binding := binding x.1.name, visibility := visOf o m x.1.name true, type := .object,
         definition := some (.atLabel (.bytes x.1.size) (Nat.log2 x.1.align)) } : Symbol) ∈
         (emitUnit o m a).asm.symbols := by
   rw [emitUnit_asm]
@@ -1774,6 +1774,18 @@ theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
     simp only [uSection, hD, hR, List.map_append, List.map_cons, List.cons_append, List.append_assoc,
       List.nil_append, EItem.toItem]
 
+theorem visOf_ok (o : Opts) (u : Mx.Unit) (g : IR.SymRef) (d : Bool) :
+    visOf o u g d = .default ∨ (visOf o u g d = .hidden ∧ binding g = .global) := by
+  unfold visOf binding
+  by_cases hi : g.internal = true
+  · simp [hi]
+  · simp only [hi, Bool.false_eq_true, if_false]
+    split <;> (try split) <;> simp
+
+theorem undefVis_ok (u : Mx.Unit) (n : String) :
+    undefVis u n = .default ∨ (undefVis u n = .hidden ∧ (VerifiedAsm.Binding.global) = .global) := by
+  unfold undefVis; split <;> simp
+
 theorem symType_ne {t : VerifiedAsm.SymType} (h : t = .function ∨ t = .object ∨ t = .notype) : t ≠ .tlsObject := by
   rcases h with rfl | rfl | rfl <;> nofun
 
@@ -1788,26 +1800,26 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
   rcases hs' with ((⟨⟨f, fi⟩, hp, rfl⟩ | ⟨⟨g, items, k⟩, hx, rfl⟩) | ⟨⟨k, es⟩, hx, rfl⟩) | ⟨n, hm, rfl⟩
   · have hf := symLabel_facts hn.toNamesOk (func_ref (o := o) (mem_zipIdx_fst hp))
     obtain ⟨hsec, pre, mid, post, hit⟩ := text_section (a := a) hp
-    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, rfl,
+    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, visOf_ok o m f.name true,
       symType_ne (.inl rfl), ⟨.text, mem_labelsOf_of hsec (by rw [hit]; simp), fun _ => rfl⟩, by decide, .inl rfl,
       _, hsec, pre, mid, post, hit⟩
   · have hf := symLabel_facts hn.toNamesOk (glob_ref (o := o) (uDefined_mem hx).1)
     obtain ⟨hsec, pre, post, hit⟩ := data_section (o := o) (a := a) hx
     obtain ⟨⟨j, hj, hj16⟩, hsz, -⟩ := hn.align g (uDefined_mem hx).1 _ (uDefined_mem hx).2.1
     have hl : Nat.log2 g.align = j := by rw [hj, Nat.log2_two_pow]
-    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, rfl,
+    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, visOf_ok o m g.name true,
       symType_ne (.inr (.inl rfl)), ⟨_, mem_labelsOf_of hsec (by rw [hit]; simp), fun h => nomatch h⟩,
       by rw [hl]; exact hj16, .inr ⟨_, hsec, pre, [], post, _, _, hit, Nat.le_refl _, fun _ h => nomatch h⟩, ?_⟩
     show g.size < 2 ^ 64
     omega
   · refine ⟨validName_of_plain (startLabel_plain o k), startLabel_not_reserved o k, start_notLocal o k,
-      not_mem_sectionNames (start_not_secLike o k), rfl, symType_ne (.inr (.inr rfl)),
+      not_mem_sectionNames (start_not_secLike o k), .inl rfl, symType_ne (.inr (.inr rfl)),
       ⟨_, mem_labelsOf_of (uSection_mem hx) (by simp only [uSection, List.map_cons]; exact .head _), fun h => nomatch h⟩, by decide, .inl rfl, ?_⟩
     show 0 < 2 ^ 64
     decide
   · simp only [List.mem_filter, List.mem_eraseDups] at hm
     have hf := refName_facts hn hm.1
-    exact ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, rfl,
+    exact ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, undefVis_ok m n,
       symType_ne (.inr (.inr rfl)), nofun⟩
 
 end symbolTable

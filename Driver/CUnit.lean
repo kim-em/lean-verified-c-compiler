@@ -76,12 +76,14 @@ def errorMessage (path : String) (e : Compile.CompileError) : String :=
 def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
   if pie == 0 then .nonPic else .pie
 
-/-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-and the code model of the effective PIE level `pie` (`codeModelOf`), or
+/-- Compile an elaborated unit with tag `tag`, under the profile `prof`,
+the code model of the effective PIE level `pie` (`codeModelOf`), and
+hidden visibility for the definitions without a `visibility` attribute
+when `hidden` (`-fvisibility=hidden`, `Compile.Opts.hiddenDefault`), or
 the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (hidden : Bool)
     (p : LeanCFrontend.Ast.Program) : Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p with
+  match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, hiddenDefault := hidden } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -92,13 +94,13 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (hidden : Bool)
     (p : LeanCFrontend.Ast.Program) :
-    compileProgram path tag prof pie p =
+    compileProgram path tag prof pie hidden p =
       Except.mapError (errorMessage path)
-        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p) := by
+        (Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, hiddenDefault := hidden } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie, hiddenDefault := hidden } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -107,15 +109,15 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (hidden : Bool)
     (p : LeanCFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof pie p).map fun o => (o, o.asm.print)
+  (compileProgram path tag prof pie hidden p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat)
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (pie : Nat) (hidden : Bool)
     (p : LeanCFrontend.Ast.Program) :
-    emitText path tag prof pie p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof pie p) :=
+    emitText path tag prof pie hidden p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof pie hidden p) :=
   rfl
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -138,7 +140,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- record of the flags; the unit record carries the profile once it
   -- has a second value.
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base
-      o.pieLevel p).map (p, ·)
+      o.pieLevel o.codegen.hidden p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`compileCSrc`), or say why it
@@ -194,7 +196,8 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, hidden := o.codegen.hidden, cppArgs := o.cppArgs.toList,
+         cpath, cIncludePath }
 
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
@@ -355,7 +358,7 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     | .error e => return .error e
     | .ok p =>
       -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie p).map fun ob =>
+      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie r.hidden p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose
@@ -380,13 +383,15 @@ def ifaceOfC (srcs : List (String × LeanCFrontend.Ast.Program)) : Target.Open.I
 
 /-- The compiled unit as the linked-image check's input: its sections as
 pieces (each anchored by its start label, with its alignment, which the
-check asks of its placement), its symbols and its writable objects
-(`Object.component`'s data). -/
+check asks of its placement), its symbols, its writable objects
+(`Object.component`'s data) and its hidden symbols (`visProblems`). -/
 def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
   defs := o.defs
   writable := o.writable
+  hidden := o.asm.symbols.filterMap fun s =>
+    if s.binding != .local && s.visibility == .hidden then some s.name else none
 
 /-- Does a unit among `us` have code or data that the linked-image check
 compares with the image (a piece with a directive of nonzero size)? A

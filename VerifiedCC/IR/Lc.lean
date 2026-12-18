@@ -301,6 +301,10 @@ structure Unit where
   globals : List Global
   decls : List FuncDecl
   funcs : List Func
+  /-- The unit's external symbols that have a `visibility` attribute, the
+  default (`false`) or hidden (`true`): emission gives their ELF symbols
+  that visibility (`Emit.visOf`). Nothing else reads it. -/
+  visAttrs : List (String × Bool) := []
   deriving Repr
 
 /-! ### Well-formedness (`Lc.Ok`)

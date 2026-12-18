@@ -128,6 +128,11 @@ structure CompiledUnit where
   their sizes (`Component.writable`, as `Obj.writable`); see `Link.link`
   and `modelWith`. -/
   writable : List (Label × Nat) := []
+  /-- The external symbols it gives hidden visibility, defined or not (its
+  asm program's global symbols of visibility `hidden`,
+  `Compile.Opts.hiddenDefault` and the `visibility` attributes;
+  `visProblems` compares them with the image). -/
+  hidden : List Label := []
 
 /-- A declared foreign function: its name and its number of integer
 arguments (its contract). -/
@@ -195,6 +200,14 @@ inductive Problem where
   /-- One of our symbols has another ELF type in the image than the unit
   declares (`STT_FUNC` for a function, `STT_OBJECT` for an object). -/
   | symType (name : Label) (type : Nat)
+  /-- One of our external symbols has another visibility in the image's
+  symbol table than our units give it (`STV_HIDDEN` if one of them makes
+  it hidden, else `STV_DEFAULT`; `visProblems`). -/
+  | visibility (name : Label) (want got : Nat)
+  /-- A name one of our units makes hidden has no global definition in the
+  image: a hidden reference binds only within the static link, never to a
+  shared library's definition (`visProblems`). -/
+  | hiddenUndefined (name : Label)
   /-- A retained relocation of our pieces that the static model does not
   support. -/
   | reloc (addr type : Nat)
@@ -296,6 +309,10 @@ instance : ToString Problem where
     | .segmentInReadOnly i => s!"loadable segment {i} is writable or executable but maps memory in the .rodata hull (the read-only data range of the sections)"
     | .entry w => s!"entry point: {w}"
     | .symType n t => s!"our symbol {n} has ELF type {t} in the image, not the unit's"
+    | .visibility n w g =>
+      s!"our symbol {n} has visibility {g} in the image, not {w} (STV_DEFAULT 0, STV_HIDDEN 2) as our units give it"
+    | .hiddenUndefined n =>
+      s!"our units make {n} hidden, but the image has no global definition of it (a hidden reference binds only within the static link)"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
     | .decode a w => s!"decoder at {Elf.hex a}: {w}"
     | .disasm a w => s!"independent disassembler at {Elf.hex a}: {w}"
@@ -475,6 +492,30 @@ def symTypeProblems (syms : List Elf.Symbol) (cs : List Component) : List Proble
       else none
     | _, _ => none
 
+/-- **The visibility of our external symbols** (issue #245): for every
+name one of our units defines (a strong definition, which wins:
+`symTypeProblems`) or makes hidden (`CompiledUnit.hidden`), the image's
+global definition of that name has the visibility our units give it,
+`STV_HIDDEN` if one of them makes it hidden (the linker merges to the
+most constraining visibility, ELF gABI), else `STV_DEFAULT`; a hidden
+name has such a definition. A foreign object that makes one of our
+default definitions hidden is refused, conservatively. GNU ld keeps a
+hidden definition `GLOBAL` in `.symtab`; a hidden one is never in
+`.dynsym`, which `dynamicProblemsWith` checks of every definition in our
+pieces (`dynExport`). So the link model's rule that hidden symbols are
+not preemptible (nothing of ours is, in the executables checked: the
+model's `pre` is constant false) holds of the image, and a hidden
+reference binds within the static link. Nothing the theorems state
+reads visibility (docs/design/LINKING.md, *Symbol visibility*). -/
+def visProblems (syms : List Elf.Symbol) (units : List CompiledUnit) (cs : List Component) : List Problem :=
+  let hidden := (units.flatMap (·.hidden)).eraseDups
+  let names := (((cs.filter (!·.foreign)).flatMap fun c => (c.defs.filter (!·.weak)).map (·.name)) ++ hidden).eraseDups
+  names.filterMap fun l =>
+    let want := if hidden.contains l then Elf.STV_HIDDEN else Elf.STV_DEFAULT
+    match syms.find? (fun s => s.name == l && s.isGlobal) with
+    | some s => if s.vis == want then none else some (.visibility l want s.vis)
+    | none => if hidden.contains l then some (.hiddenUndefined l) else none
+
 /-- Our units' pieces with the bases `place` gave them: each piece's
 alignment with its base (`LinkCheck.alignErrors` checks them; the
 statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
@@ -534,7 +575,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
   -- then refuses the branch, and `boundaryProblems` the contract).
   let code := foreignCodeLabels R fsyms (piecesCallees ourPieces) ++ [envRet]
   let missing := foreignConflicts foreign ++ missing ++ contractProblems ours code foreign ++
-    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
+    weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++ visProblems syms units (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with
   -- Each nonempty candidate the link dropped (`Linked.relroKept`) is

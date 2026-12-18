@@ -144,6 +144,9 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE level"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
+  -- The record names `Opts.hiddenDefault` by `codegen.visibility`.
+  unless s.opts.hiddenDefault == s.codegen.hidden && s.note.hidden == s.codegen.hidden do
+    throw "the unit's visibility is not the one of its code-generation settings"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note
@@ -236,6 +239,16 @@ def pieLevelOf (j : Json) : Except String Nat := do
     | throw "the record's PIE level is not 0, 1 or 2"
   return pie
 
+/-- `Compile.Opts.hiddenDefault` of a record: whether its
+`config.codegen.visibility` is `hidden`; `default` is the other value
+the verified backend compiles under (`protected` and `internal` it
+refuses, so no record has them). -/
+def hiddenOf (j : Json) : Except String Bool := do
+  match ← strField j ["config", "codegen", "visibility"] with
+  | "hidden" => return true
+  | "default" => return false
+  | v => throw s!"the record's visibility '{v}' is not default or hidden"
+
 /-- The name of a code model in a record's proof identity. -/
 def codeModelName : VerifiedAsm.CodeModel → String
   | .nonPic => "nonPic"
@@ -245,8 +258,9 @@ def codeModelName : VerifiedAsm.CodeModel → String
 /-- **The proof identity** of a record (#293, section 6): the canonical
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
-the profile, `config.profile`, and the code model of the PIE level,
-`CUnit.codeModelOf` of `config.codegen.pie`). Provenance is left out: the
+the profile, `config.profile`, the code model of the PIE level,
+`CUnit.codeModelOf` of `config.codegen.pie`, and `hiddenDefault`, whether
+`config.codegen.visibility` is `hidden`). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
 `checkWith`), what the tag is derived from, the PIE level beyond its code
 model and the other code-generation settings, how the record was produced (`producer`, `toolchain`, `pins`)
@@ -263,10 +277,12 @@ def identity (j : Json) : Except String String := do
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
   let pie ← pieLevelOf j
+  let hidden ← hiddenOf j
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
                     ("profile", profileJson prof),
-                    ("codeModel", .str (codeModelName (CUnit.codeModelOf pie)))])]).render
+                    ("codeModel", .str (codeModelName (CUnit.codeModelOf pie))),
+                    ("hiddenDefault", .bool hidden)])]).render
 
 /-- Do two records name the same unit (`identity`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
@@ -347,7 +363,8 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
   let pie ← pieLevelOf j
-  let ob ← CUnit.compileProgram "the record's unit" tag prof pie q
+  let hidden ← hiddenOf j
+  let ob ← CUnit.compileProgram "the record's unit" tag prof pie hidden q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
@@ -357,21 +374,23 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
-  -- the dialect, the PIE level and the preprocessing inputs. (`codegen`'s
-  -- other settings change no compiled code and are informational.)
+  -- the dialect, the PIE level, the visibility and the preprocessing
+  -- inputs. (`codegen`'s other settings change no compiled code and are
+  -- informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
       (← strField j ["source", "path"]) == d.path && (← strField j ["source", "canonical"]) == d.canonical &&
       (← strField j ["source", "cwd"]) == d.cwd && (← strField j ["config", "unitTag", "path"]) == d.canonical &&
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
-      isNat j ["source", "pie"] d.pie && pie == d.pie &&
+      isNat j ["source", "pie"] d.pie && pie == d.pie && hidden == d.hidden &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
-    "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+    "the object's unit record names another source, directory, dialect, PIE level, visibility or preprocessing than the record"
   -- The informational code-generation settings: present, of their types,
-  -- `optLevel` and `visibility` among their spellings (their values are
-  -- not otherwise checked: they change no compiled code).
+  -- `optLevel` and `visibility` among their spellings (`optLevel`'s value
+  -- is not otherwise checked: it changes no compiled code; `visibility`'s
+  -- is, above, `hiddenOf`).
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false

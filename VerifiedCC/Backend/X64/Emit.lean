@@ -240,6 +240,25 @@ structure Emitted where
   frames : List (String × Bridge.FrameLayout)
   writable : List (String × Nat) := []
 
+/-- The ELF visibility of the symbol of `g` (`defined`: the unit defines
+it): its `visibility` attribute (`Mx.Unit.visAttrs`), else, for a
+definition, hidden under `Opts.hiddenDefault` (`-fvisibility=hidden`),
+else the default. An internal symbol is local, of the default visibility
+(GCC ignores the attribute on it; the asm library's checker refuses a
+local symbol of another, `localVisibility`). -/
+def visOf (o : Opts) (u : Mx.Unit) (g : SymRef) (defined : Bool) : VerifiedAsm.Visibility :=
+  if g.internal then .default else
+    match u.visAttrs.lookup g.name with
+    | some true => .hidden
+    | some false => .default
+    | none => if defined && o.hiddenDefault then .hidden else .default
+
+/-- The ELF visibility of the undefined symbol of label `n`: hidden when
+the unit declares the external symbol `n` hidden (an internal symbol's
+label is tag-qualified, `symLabel`, never a C identifier). -/
+def undefVis (u : Mx.Unit) (n : String) : VerifiedAsm.Visibility :=
+  if u.visAttrs.lookup n == some true then .hidden else .default
+
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
   let fns := funcNames u
   let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fns fi f (alloc f))
@@ -255,10 +274,10 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
   let model : List ObjSection := lowered.map fun (k, (_, sds)) =>
     { kind := k, start := startLabel o k, dirs := sds, align := secAlign u k }
   let funSyms : List Symbol := u.funcs.zipIdx.map fun (f, fi) =>
-    { name := symLabel o f.name, binding := binding f.name, type := .function,
+    { name := symLabel o f.name, binding := binding f.name, visibility := visOf o u f.name true, type := .function,
       definition := some (.atLabel (.untilLabel (endLabel o fi))) }
   let objSyms : List Symbol := defined.map fun (g, _, _) =>
-    { name := symLabel o g.name, binding := binding g.name, type := .object,
+    { name := symLabel o g.name, binding := binding g.name, visibility := visOf o u g.name true, type := .object,
       definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
   let startSyms : List Symbol := parts.map fun (k, _) =>
     { name := startLabel o k, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) }
@@ -269,7 +288,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     (defined.flatMap fun (_, items, _) => items.toList.filterMap fun
       | .addr s _ => some (refLabel o u s) | _ => none)
   let undefSyms : List Symbol := (refNames.eraseDups.filter (· ∉ definedNames)).map fun n =>
-    { name := n, binding := .global }
+    { name := n, binding := .global, visibility := undefVis u n }
   let defs : List Link.SymDef :=
     (codes.filter (!·.1.name.internal)).map (fun (f, c) =>
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
@@ -583,7 +602,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
     simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
     simp only [Bool.not_eq_true'] at hint
     have hname : symLabel o f'.name = f'.name.name := by simp [symLabel, hint]
-    refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, .default, .function,
+    refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, visOf o u f'.name true, .function,
       some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, ?_⟩
     · simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
@@ -616,7 +635,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
       obtain ⟨rfl, rfl, rfl⟩ := he
       simp only [Bool.not_eq_true'] at hint
-      refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, .default, .object,
+      refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, visOf o u g'.name true, .object,
         some (.atLabel (.bytes g'.size) (Nat.log2 g'.align))⟩ : VerifiedAsm.Symbol), ?_,
         by simp [symLabel, hint], by simp [binding, hint], rfl, rfl⟩
       simp only [emitUnit, List.mem_append, List.mem_map]

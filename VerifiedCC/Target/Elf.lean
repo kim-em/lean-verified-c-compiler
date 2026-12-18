@@ -229,6 +229,8 @@ def SHN_XINDEX := 0xffff
 def STB_LOCAL := 0
 def STB_GLOBAL := 1
 def STB_WEAK := 2
+def STV_DEFAULT := 0
+def STV_HIDDEN := 2
 def STT_NOTYPE := 0
 def STT_OBJECT := 1
 def STT_FUNC := 2
@@ -312,6 +314,10 @@ structure Symbol where
   bind : Nat
   type : Nat
   shndx : Nat
+  /-- The visibility, `ELF64_ST_VISIBILITY(st_other)`: the low two bits
+  of `st_other` (`STV_DEFAULT` 0, `STV_INTERNAL` 1, `STV_HIDDEN` 2,
+  `STV_PROTECTED` 3; ELF gABI, *Symbol Visibility*). -/
+  vis : Nat := STV_DEFAULT
   deriving Repr
 
 namespace Symbol
@@ -501,7 +507,7 @@ def parseSymbols (b : ByteArray) (secs : List Section) (st : Section) : R (List 
     names := names.insert off name
     out := out.push
       { index := i, name, value := le b (o + 8) 8, size := le b (o + 16) 8, bind := info / 16,
-        type := info % 16, shndx }
+        type := info % 16, shndx, vis := le b (o + 5) 1 % 4 }
   pure out.toList
 
 def parseRelocs (b : ByteArray) (secs : List Section) (nsyms : Nat) (rs : Section) : R RelocSection := do

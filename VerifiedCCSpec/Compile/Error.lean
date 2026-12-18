@@ -53,6 +53,19 @@ structure Opts where
   compiler's x86-64 emitter, see `Backend.X64.hasAlias` and
   `Backend.X64.callLabel`. -/
   codeModel : VerifiedAsm.CodeModel
+  /-- Whether the unit gives the external symbols it defines that have no
+  `visibility` attribute hidden ELF visibility (`-fvisibility=hidden`;
+  the driver refuses `-fvisibility=protected` and `internal`). A
+  `visibility` attribute overrides it; declarations keep the default, as
+  with GCC. It does not change the source semantics (`Main.srcOf` does
+  not read it): in the executables the theorems are about, no definition
+  can be interposed, and the environment may reach every external
+  definition by name whatever its visibility (`C.ExportReach`, an
+  over-approximation; docs/C-SEMANTICS.md, *Visibility and
+  interposition*). Making visibility an input of the source semantics is
+  left to the shared-library slice (docs/design/LINKING.md, *Symbol
+  visibility*). -/
+  hiddenDefault : Bool := false
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile

@@ -1130,19 +1130,21 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
 backend (`Compile.compileUnit`, which compiles every C input) does not
 carry out. Its output addresses code and data PC-relatively and calls
 directly (so it is PIE-compatible, and also links without PIE), keeps no
-frame pointer (frames are addressed from `%rsp`), gives every definition
-default visibility in `.text`, `.data` or `.bss`, contains no debug
+frame pointer (frames are addressed from `%rsp`), places every definition
+in `.text`, `.data` or `.bss` with the default visibility or, under
+`-fvisibility=hidden` or a `visibility("hidden")` attribute, hidden
+(`Compile.Opts.hiddenDefault`), contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
 non-allocated note with its source path, `UnitRecord.noteAsm`, which no
 code-generation flag concerns). So it honours every setting except: debug
-information, a visibility other than `default`, per-function or
+information, the visibilities `protected` and `internal`, per-function or
 per-object sections, keeping the frame pointer, either kind of unwind
 tables, `-fexceptions` and `-fno-plt`. -/
 def verifiedUnhonoured (c : Codegen) : Array String :=
   (if c.debugLevel == 0 then #[] else if c.debugLevel == 2 then #["-g"] else #[s!"-g{c.debugLevel}"]) ++
   (match c.visibility with
-    | .default => #[] | .hidden => #["-fvisibility=hidden"]
+    | .default | .hidden => #[]
     | .internal => #["-fvisibility=internal"] | .«protected» => #["-fvisibility=protected"]) ++
   (if c.functionSections then #["-ffunction-sections"] else #[]) ++
   (if c.dataSections then #["-fdata-sections"] else #[]) ++

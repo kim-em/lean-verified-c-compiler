@@ -25,6 +25,7 @@ area_list=(
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
+  "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
   "emit: tests/emit/smoke.sh"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
@@ -2743,6 +2744,16 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
 if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
   fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
 fi # link-image
+
+if area visibility; then
+# --- Symbol visibility end to end (tests/visibility/run.sh, #245).
+"$root/tests/visibility/run.sh" > "$out/visibility.log" 2>&1; vrc=$?
+grep -E '^(PASS|FAIL) ' "$out/visibility.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/visibility.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/visibility.log")))
+if [ "$vrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/visibility.log"; then
+  fail "visibility tests exited $vrc: $(tail -3 "$out/visibility.log")"; fi
+fi # visibility
 
 if area emit; then
 # --- The emission smoke test (tests/emit/smoke.sh: the hand-built Mx

@@ -137,6 +137,58 @@ loader hypothesis `∀ l, label? l = M.defAddr l` is `model_place`, so the
 asm library's lowering theorems (`dataAddr_correct`, `call_correct`, …)
 apply to code run in the linked program.
 
+## Symbol visibility
+
+The compiler gives an external symbol hidden ELF visibility (`.hidden`,
+`STV_HIDDEN` in `st_other`) under `-fvisibility=hidden`, for the
+definitions without a `visibility` attribute (`Compile.Opts.hiddenDefault`),
+and under `__attribute__((visibility("hidden")))` (on a definition or on
+a declaration it refers to); `visibility("default")` (Lean's
+`LEAN_EXPORT`) keeps the default. Declarations keep the default under
+`-fvisibility=hidden`, and an internal symbol is local, as with GCC
+(`Emit.visOf`, `Emit.undefVis`). `protected` and `internal` are refused,
+as a flag (`Build.verifiedUnhonoured`) and as an attribute
+(`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`).
+
+**The link-model rule: hidden symbols are not preemptible.** In the
+executables checked (non-PIE and PIE; `-shared` is refused) no name of
+our units is preemptible at all: `Linked.model` has `pre = false`
+(*Symbol resolution and preemption*). Visibility does not change static
+resolution (a hidden definition is still the one definition of its name
+in the link, and a foreign object linked into the image may still call
+it, as `CallInTarget` admits by address), so `Link.lean` does not
+model it. The linked-image check establishes the rest of the rule of
+the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
+one of our external symbols has, in the image's symbol table, the
+visibility our units give it (the linker merges a symbol's visibilities
+to the most constraining, ELF gABI, so a foreign object that makes one of
+our default definitions hidden is refused); a hidden definition is never
+in `.dynsym` (no definition in our pieces is, `dynExport`), so no other
+image can resolve it by name; and a name our units make hidden has a
+global definition in the image, so it binds within the static link,
+never to a shared library. GNU ld keeps a hidden definition `GLOBAL
+HIDDEN` in `.symtab`; the bundled `lld` makes it `LOCAL HIDDEN`, which
+the reader and checker accept with #244's `lld` support (#245's second
+part).
+
+**The source side.** `C.Linked.WF` admits default and hidden visibility
+attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
+resolution's rule that a hidden reference is to a symbol a unit defines
+(`visDef`, stricter: every declaration counts). Visibility does not
+change the C semantics of an executable, and the environment may reach
+every external definition by name (`ExportReach`), a hidden one too,
+which over-approximates. Units with these attributes resolve to the
+same units with the attributes erased (`C.resolveWith_visOnly`,
+`VerifiedCC/C/VisErase.lean`), so the two ways of giving them meaning,
+`C.Linked.WF` directly and symbol resolution, agree.
+
+2026-12-18 (#245, coordinator ruling): visibility is not yet an input of
+`srcOf` or of source startup's shared symbols, as the milestone 14 text
+of PR #236 has it. In the executables supported it changes no source
+behaviour; making the effective default and the attribute overrides
+inputs of the source semantics moves to the `-shared` slice, where
+interposition first matters.
+
 ## External calls
 
 `X64.Step.extCall` is unchanged: at a foreign function's label, with the

@@ -48,7 +48,7 @@ image against that compiled unit (`CUnit.unitOfObj`: its sections,
 symbols and writable objects), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
-`pieArgs`, wherever they appear; without a code-model flag, the host
+`pieArgs` and the visibility flags `visArgs`, wherever they appear; without a code-model flag, the host
 gcc's default) replay the units' compilation: every `--c-unit` is elaborated with them, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
 
@@ -248,17 +248,23 @@ driver reads them (`Flags`, `Options.pieLevel`): they set the PIE macros
 the unit is elaborated with (#187's first review). -/
 def pieArgs : List String := ["-fpie", "-fPIE", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
 
+/-- The visibility flags `--check-image` and `--emit-c-unit` take for
+their C units: the default visibility of the units' definitions
+(`Compile.Opts.hiddenDefault`), which changes their symbol tables. -/
+def visArgs : List String := ["-fvisibility=hidden", "-fvisibility=default"]
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
 and the code-model flags (`pieArgs`)
-(the options `frontendOptions` maps that change the elaborated unit).
+(the options `frontendOptions` maps that change the elaborated unit),
+and the visibility flags (`visArgs`), which change its symbol table.
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
-    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a
+    a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -288,8 +294,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and -fpie, -fPIE or -fno-pie"
+      if pieArgs.contains a || visArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, -fpie, -fPIE or -fno-pie, and -fvisibility=hidden or -fvisibility=default"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -377,7 +383,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie, -fvisibility=) apply to --c-unit only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o

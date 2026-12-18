@@ -278,7 +278,13 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 private def refusal (args : List String) : Option String :=
   (ok args).bind fun o => o.inputs.findSome? (verifiedRefusal o.codegen)
 #guard refusal ["f.c", "-O2", "-fomit-frame-pointer", "-fno-builtin", "-fpie", "-fno-pie", "-fvisibility=default", "-g0"] == none
-#guard (refusal ["f.c", "-fvisibility=hidden"]).map (·.startsWith "lean-cc: '-fvisibility=hidden' is not supported: the verified backend") == some true
+-- Default and hidden visibility are honoured (#245); protected and internal are not.
+#guard refusal ["f.c", "-fvisibility=hidden"] == none
+#guard refusal ["f.c", "-fvisibility=hidden", "-fvisibility=default"] == none
+#guard (refusal ["f.c", "-fvisibility=protected"]).map (·.startsWith "lean-cc: '-fvisibility=protected' is not supported") == some true
+#guard (refusal ["f.c", "-fvisibility=internal"]).map (·.startsWith "lean-cc: '-fvisibility=internal' is not supported") == some true
+#guard (cg ["-fvisibility=hidden", "x.c"]).map (·.hidden) == some true
+#guard (cg ["-fvisibility=hidden", "-fvisibility=default", "x.c"]).map (·.hidden) == some false
 #guard (refusal ["f.c", "-ffunction-sections"]).map (·.startsWith "lean-cc: '-ffunction-sections' is not supported") == some true
 #guard (refusal ["f.c", "-fdata-sections"]).isSome
 #guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true

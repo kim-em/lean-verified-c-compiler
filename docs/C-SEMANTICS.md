@@ -8648,9 +8648,24 @@ link (6.9p5: undefined in ISO C; GCC's default `-fno-common` rejects it
 too), so they have no semantics.
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
-(weak, alias, section, visibility, used) and inline-only definitions:
-units with them have their semantics through symbol resolution
-(*Linkage attributes and inline definitions*), whose result has none.
+(weak, alias, section, used, and the visibilities `protected` and
+`internal`) and inline-only definitions: units with them have their
+semantics through symbol resolution (*Linkage attributes and inline
+definitions*), whose result has none. It admits a `visibility` of
+`default` or `hidden` (`SymbolAttrs.visOnly`; `-fvisibility=hidden` and
+Lean's `LEAN_EXPORT`), which changes nothing in the semantics of an
+executable (below), with resolution's rule that an external symbol a
+unit declares hidden is defined by a unit (`Linked.WF.visDef`; stricter
+than `ResolveOK.visDef`, as every declaration counts, also one its unit
+does not use). Such units resolve to themselves with the attributes
+erased (`resolveWith_visOnly`, `VerifiedCC/C/VisErase.lean`), so the two
+readings agree. The environment may reach a hidden definition by name
+(`ExportReach`), as an object file linked into the executable can,
+which over-approximates a shared library (*`section`, `visibility`,
+`used`* below). The compiler's `-fvisibility=hidden`
+(`Compile.Opts.hiddenDefault`) is not an input of the source semantics
+(`Main.srcOf`): it changes the visibility of unannotated definitions,
+which, for the same reasons, changes no source behaviour.
 `Linked.WF` does not look at `GlobalVar.common`; a common symbol is
 refused by resolution (`ResolveOK.noCommon`) and by the intake
 (`Slice.checkGlobal`). The link is a non-PIC executable, in which a

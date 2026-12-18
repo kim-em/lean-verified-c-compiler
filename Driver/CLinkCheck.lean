@@ -749,8 +749,8 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
     | some n, some n' => n == n'
     | _, _ => true) &&
   (allowTls || (L.objDecls s).all (fun d => !d.2.threadLocal)) &&
-  (L.objDecls s).all (fun d => decide (d.2.attrs = {})) &&
-  (L.funDecls s).all (fun d => decide (d.2.attrs = {})) &&
+  (L.objDecls s).all (fun d => d.2.attrs.visOnly) &&
+  (L.funDecls s).all (fun d => d.2.attrs.visOnly) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L)
@@ -790,6 +790,23 @@ theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
     obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
     exact h2 a ha hat has
 
+/-- `C.Linked.WF.visDef` of one symbol, decided: an external symbol that
+a unit declares hidden is defined by a unit. -/
+def visDefB (L : Linked) (s : Sym) : Bool :=
+  s.unit.isSome ||
+    !((L.objDecls s).any (·.2.attrs.visibility == some .hidden) ||
+      (L.funDecls s).any (·.2.attrs.visibility == some .hidden)) ||
+    !(L.objDefs s).isEmpty || !(L.funDefs s).isEmpty
+
+theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L s = true) : s.unit = none →
+    ((L.objDecls s).any (·.2.attrs.visibility == some .hidden) ||
+      (L.funDecls s).any (·.2.attrs.visibility == some .hidden)) = true →
+    (L.objDefs s ≠ [] ∨ L.funDefs s ≠ []) := by
+  intro hu hh
+  simp only [visDefB, hu, Option.isSome_none, hh, Bool.not_true, Bool.false_or, Bool.or_eq_true,
+    Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
+  exact h
+
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
 as a union's correspondence is found greedily (`membersCorrB`).
 `wfCheck` is the link check, which also
@@ -803,7 +820,7 @@ what the semantics alone admits. -/
 def wfCore (L : Linked) : Bool :=
   let KC := keyCache L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef
+    L.units.all noTlsRef && L.syms.all (visDefB L)
 
 theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
@@ -823,8 +840,8 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
       objSize L.target (L.comps d.1) d.2.type.ty = some n →
       objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n') ∧
     (∀ d ∈ L.objDecls s, d.2.threadLocal = false) ∧
-    (∀ d ∈ L.objDecls s, d.2.attrs = {}) ∧
-    (∀ d ∈ L.funDecls s, d.2.attrs = {}) ∧
+    (∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true) ∧
+    (∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true) ∧
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
@@ -856,7 +873,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨ht, hs⟩, hn⟩ := h
+  obtain ⟨⟨⟨ht, hs⟩, hn⟩, hv⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
@@ -869,6 +886,7 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun _ _ _ _ _ _ _ _ _ _ s' _ hs' d' hd' => (k s' (List.mem_of_getElem? hs')).2.2.2.2.2.2.2.2.2.1 d' hd',
     fun _ P hP => noTlsRef_sound (hn P (List.mem_of_getElem? hP)),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
+    fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
 
@@ -998,7 +1016,8 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, none => none
 
 /-- Why units fail `wfCore`: a target, the first symbol whose
-declarations do not agree (`symOK`), or the first static initialiser
+declarations do not agree (`symOK`), the first symbol declared hidden
+that no unit defines (`visDefB`), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
@@ -1020,7 +1039,9 @@ def coreProblem (L : Linked) : Option String :=
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
+    | none => match L.syms.find? (!visDefB L ·) with
+      | some s => some s!"'{s.name}' is declared with hidden visibility, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, which the C semantics does not see (C.Linked.WF.visDef)"
+      | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link
@@ -1044,7 +1065,7 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
   · simp
   · intro h
     simp only at h
-    split at h <;> simp at h
+    split at h <;> (try split at h) <;> simp at h
 
 theorem problem_eq_none (progs : List Program) :
     problem progs = none ↔ wfCheck { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true := by
