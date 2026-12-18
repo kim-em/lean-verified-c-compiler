@@ -193,7 +193,8 @@ repository:
     pushes to `main` and by manual dispatch, so pushes to PR branches do
     not run it; PRs are gated locally before merge. It runs on
     `ubuntu-latest` (x86-64).
-    (2026-12-18: corrected per ledger 81.) It installs elan from `lean-toolchain`,
+    (2026-12-18: corrected per ledger 81.)
+    It installs elan from `lean-toolchain`,
     caches `~/.elan` and `.lake` keyed on the toolchain and
     `lake-manifest.json`, runs `lake build` and the whole test suite, and
     runs the audit for forbidden constructs (`sorry`, `axiom`, `@[extern]`,
