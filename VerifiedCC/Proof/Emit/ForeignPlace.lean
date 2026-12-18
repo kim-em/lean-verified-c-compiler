@@ -61,7 +61,7 @@ theorem declObjs_disjoint {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit 
 /-- A declared foreign function's placement (of the interface's foreign
 functions, or the link's externals). -/
 theorem declFun_placed {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true)
-    {g : _root_.Label} (hg : g ∈ F.ext.map (·.1) ++ L.externs.map (·.1)) {a : Nat}
+    {g : _root_.Label} (hg : g ∈ F.extNames ++ L.externs.map (·.1)) {a : Nat}
     (ha : Open.addrNat L g = some a) :
     ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind = .text ∧ p.base ≤ a ∧ a < p.hi := by
   unfold Open.declsFit at h
