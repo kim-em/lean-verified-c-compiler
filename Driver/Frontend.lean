@@ -633,29 +633,57 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
-/-- The system `<threads.h>` that a C99 unit reads, if any: a file of
-`files` (the files the preprocessor read, `Intake.reads`) that is
-`threads.h` in one of the host's system include directories (`sysDirs`,
-the probed `#include <...>` search list), which lean-cc refuses
-(decision 70(b); docs/DRIVER.md, *`<threads.h>` in a C99 unit*):
-`<threads.h>` is C11's thread support library (C11 7.26), which C99 does
-not have, so C99 supplies no ISO contract of its functions
-(docs/C-SEMANTICS.md, *Edition-indexed library clauses*). Asked of the
-file read, however it was included (`#include <threads.h>`, a wrapper
-header, `-include`, an absolute path) and whatever conditional
-inclusion then keeps of it; a user's own `threads.h` outside the system
-directories (through `-I`, or beside the source) is not the system
-header and is not refused, whatever its contents say of themselves
-(`#pragma GCC system_header`, `#line`). -/
-def threadsHeaderIn (d : LeanCFrontend.Dialect) (sysDirs : Array String) (files : List String) : Option String :=
+/-- The system `<threads.h>` that a C99 unit reads, if any: the first (by
+its spelling) of `files` (each a file the built-in preprocessor read,
+`Intake.reads`, with its resolved identity, `fileIdentity`) whose
+identity is among `sysHeaders` (the identities of `threads.h` in the
+host's system include directories, the probed `#include <...>` search
+list: `threadsHeaderRead`), which lean-cc refuses (decision 70(b);
+docs/DRIVER.md, *`<threads.h>` in a C99 unit*): `<threads.h>` is C11's
+thread support library (C11 7.26), which C99 does not have, so C99
+supplies no ISO contract of its functions (docs/C-SEMANTICS.md,
+*Edition-indexed library clauses*). Asked of the file read, however it
+was included and spelled (`#include <threads.h>`, a wrapper header,
+`-include`, an absolute or relative path, through a symbolic link) and
+whatever conditional inclusion then keeps of it; a user's own
+`threads.h` outside the system directories (through `-I`, or beside
+the source) is another file and is not refused, whatever its contents
+say of themselves (`#pragma GCC system_header`, `#line`). -/
+def threadsHeaderIn (d : LeanCFrontend.Dialect) (sysHeaders : List String)
+    (files : List (String × String)) : Option String :=
   if d.std != .c99 then none else
-  let dirs := sysDirs.toList.map fun dir => if dir.endsWith "/" then dir else dir ++ "/"
-  (files.mergeSort (· ≤ ·)).find? fun f => dirs.any fun dir => f == dir ++ "threads.h"
+  ((files.mergeSort (·.1 ≤ ·.1)).find? fun f => sysHeaders.contains f.2).map (·.1)
+
+/-- The identity of the file `p` names, from this process's working
+directory: its canonical absolute path (`IO.FS.realPath`: symbolic links,
+`.` and `..` resolved), or `none` if it does not resolve. -/
+def fileIdentity (p : String) : IO (Option String) := do
+  try return some (← IO.FS.realPath p).toString catch _ => return none
+
+/-- `threadsHeaderIn` of the files read (`files`, as the preprocessor
+spelled them) and of the system include directories `sysDirs`, both by
+identity (`fileIdentity`): a file read that does not resolve stands
+for itself, by its spelling; a directory without `threads.h` gives
+none. -/
+def threadsHeaderRead (d : LeanCFrontend.Dialect) (sysDirs : Array String) (files : List String) :
+    IO (Option String) := do
+  if d.std != .c99 then return none
+  let sys ← sysDirs.toList.filterMapM fun dir =>
+    fileIdentity (if dir.endsWith "/" then dir ++ "threads.h" else dir ++ "/threads.h")
+  let fs ← files.mapM fun f => return (f, (← fileIdentity f).getD f)
+  return threadsHeaderIn d sys fs
 
 /-- The refusal of a C99 unit that reads the system header `h`
 (`threadsHeaderIn`). -/
 def threadsRefusal (path h : String) : String :=
   s!"lean-cc: {path}: <threads.h> ({h}) is not supported in a C99 unit: it is the thread support library of C11 (C11 7.26), which C99 does not have; compile with -std=c11 or -std=c17 (or gnu11, gnu17)"
+
+/-- The refusal of a C99 unit preprocessed by the host
+(`--cpp=external`, for frontend API callers): it does not report the
+files it reads, so whether the unit reads the system `<threads.h>`
+(`threadsHeaderIn`) cannot be told. -/
+def threadsUnknownRefusal (path : String) : String :=
+  s!"lean-cc: {path}: a C99 unit preprocessed by the host preprocessor (--cpp=external) is not supported: it does not report the files it reads, so whether the unit reads <threads.h> (C11 7.26, which C99 does not have) cannot be told; use the built-in preprocessor"
 
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
@@ -742,12 +770,16 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- The diagnostics so far (the preprocessor's and the parser's) are
   -- shown first, as on every other refusal after them.
   -- The files read are the built-in preprocessor's; the host's
-  -- (`--cpp=external`, for frontend API callers) reports none, and then
-  -- the files of the unit's system-header tokens stand for them.
-  if let some h := threadsHeaderIn fo'.dialect checked.env.systemIncludeDirs
-      (reads?.getD r.systemFiles.toList) then
+  -- (`--cpp=external`, for frontend API callers) reports none, and a C99
+  -- unit is then refused (`threadsUnknownRefusal`): neither its tokens'
+  -- presumed files nor GCC's system-header flags tell which files it read.
+  let refusal? ← match reads? with
+    | some files => pure ((← threadsHeaderRead fo'.dialect checked.env.systemIncludeDirs files).map
+        (threadsRefusal path))
+    | none => pure (if fo'.cpp != .internal && fo'.dialect.std == .c99 then some (threadsUnknownRefusal path) else none)
+  if let some msg := refusal? then
     for d in shownDiagnostics fo.noWarnings r.diagnostics do IO.eprintln d.render
-    return .error (threadsRefusal path h)
+    return .error msg
   let (ds, p?) : Array Diagnostic × Option Ast.Program := match r.tu with
     | some tu =>
       if r.diagnostics.any (·.severity == Severity.error) then (r.diagnostics, none) else

@@ -3294,20 +3294,67 @@ private def buildHostArgs (args : List String) : Option (Array (Array String)) :
 #guard (buildHostArgs ["-c", "-save-temps", "x.c"]).map (·.any fun a => a.contains "-E" && a.contains "-std=gnu17") == some true
 #guard (buildHostArgs ["-std=c99", "-c", "-MD", "x.c"]).map (fun h =>
   h.any (fun a => a.contains "-E" && a.contains "-std=c99") && h.all (!·.contains "-std=gnu17")) == some true
--- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): `threads.h` in a
--- system include directory among the files read, in a C99 dialect only.
-private def sysDirs : Array String := #["/usr/lib/gcc/x86_64-linux-gnu/11/include", "/usr/local/include", "/usr/include/"]
-#guard threadsHeaderIn ⟨.c99, false⟩ sysDirs ["/usr/include/stdio.h", "/usr/include/threads.h"] ==
+-- `<threads.h>` read by a C99 unit (`threadsHeaderIn`): a file read whose
+-- identity is that of `threads.h` in a system include directory, in a C99
+-- dialect only; reported by its spelling.
+private def sysHeaders : List String := ["/usr/include/threads.h", "/usr/local/include/threads.h"]
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/usr/include/stdio.h", "/usr/include/stdio.h"), ("/usr/include/threads.h", "/usr/include/threads.h")] ==
   some "/usr/include/threads.h"
-#guard threadsHeaderIn ⟨.c99, true⟩ sysDirs ["/usr/local/include/threads.h"] == some "/usr/local/include/threads.h"
+#guard threadsHeaderIn ⟨.c99, true⟩ sysHeaders [("threads.h", "/usr/local/include/threads.h")] == some "threads.h"
 #guard [⟨.c11, false⟩, ⟨.c17, true⟩, ⟨.c23, false⟩].all fun d =>
-  threadsHeaderIn d sysDirs ["/usr/include/threads.h"] == none
--- Not in a system directory, or another name, or deeper in one.
-#guard threadsHeaderIn ⟨.c99, false⟩ sysDirs
-  ["/home/u/inc/threads.h", "/usr/include/pthread.h", "/usr/include/mythreads.h", "/usr/include/sys/threads.h",
-   "/usr/includex/threads.h", "threads.h"] == none
-#guard threadsHeaderIn ⟨.c99, false⟩ sysDirs [] == none
-#guard threadsHeaderIn ⟨.c99, false⟩ #[] ["/usr/include/threads.h"] == none
+  threadsHeaderIn d sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")] == none
+-- Another file, whatever its name.
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders
+  [("/home/u/inc/threads.h", "/home/u/inc/threads.h"), ("/usr/include/sys/threads.h", "/usr/include/sys/threads.h"),
+   ("threads.h", "/home/u/threads.h")] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ sysHeaders [] == none
+#guard threadsHeaderIn ⟨.c99, false⟩ [] [("/usr/include/threads.h", "/usr/include/threads.h")] == none
+
+/-- `threadsHeaderRead` resolves spellings (Codex's third review of PR
+#500): in a scratch directory with a system directory `sys` holding
+`threads.h`, a symbolic link `alias` to it and a user directory `user`
+with its own `threads.h`, whether each case is refused. -/
+def threadsIdentity : IO (List Bool) := do
+  let d ← scratchDir "thrid"
+  try
+    IO.FS.createDirAll (d ++ "/sys"); IO.FS.createDirAll (d ++ "/user"); IO.FS.createDirAll (d ++ "/empty")
+    IO.FS.writeFile (d ++ "/sys/threads.h") "int thr_sys;\n"
+    IO.FS.writeFile (d ++ "/user/threads.h") "int thr_user;\n"
+    discard <| IO.Process.output { cmd := "ln", args := #["-s", "sys", d ++ "/alias"] }
+    let c99 : LeanCFrontend.Dialect := ⟨.c99, false⟩
+    let r sys fs := return (← threadsHeaderRead c99 sys fs).isSome
+    return [← r #[d ++ "/sys"] [d ++ "/sys/./threads.h"],
+      ← r #[d ++ "/sys/"] [d ++ "/user/../sys/threads.h"],
+      ← r #[d ++ "/alias"] [d ++ "/sys/threads.h"],
+      ← r #[d ++ "/sys"] [d ++ "/alias/threads.h"],
+      ← r #[d ++ "/empty", d ++ "/sys"] [d ++ "/user/threads.h"],
+      ← r #[d ++ "/empty"] [d ++ "/sys/threads.h"],
+      (← threadsHeaderRead ⟨.c17, false⟩ #[d ++ "/sys"] [d ++ "/sys/./threads.h"]).isSome]
+  finally
+    IO.FS.removeDirAll d
+
+theorem threads_identity : True := by
+  run_tac do expectEq (← threadsIdentity) [true, true, true, true, false, false, false]
+  trivial
+
+/-- The intake of a unit with no include under the host preprocessor
+(`--cpp=external`), which reports no files read: refused in a C99
+dialect (`threadsUnknownRefusal`), not in C17. -/
+def externalThreads (dl : LeanCFrontend.Dialect) : IO String := do
+  let d ← scratchDir "thrx"
+  try
+    IO.FS.writeFile (d ++ "/m.c") "int main(void) { return 0; }\n"
+    match ← frontendSlice { dialect := dl, cpp := .external } (d ++ "/m.c") (fun _ => pure none) with
+    | .ok _ => return "ok"
+    | .error e => return if e == threadsUnknownRefusal (d ++ "/m.c") then "unknown" else s!"other: {e}"
+  finally
+    IO.FS.removeDirAll d
+
+theorem external_threads : True := by
+  run_tac do expectEq (← externalThreads ⟨.c99, false⟩) "unknown"
+  run_tac do expectEq (← externalThreads ⟨.c17, false⟩) "ok"
+  trivial
 -- Through the options of each accepted spelling (`frontendOptions`), and
 -- the default: refused exactly when `editionOf` gives C99.
 private def threadsRefusedAt (args : List String) : Option Bool :=
@@ -3315,7 +3362,7 @@ private def threadsRefusedAt (args : List String) : Option Bool :=
   | .error _ => none
   | .ok o => match frontendOptions o with
     | .error _ => none
-    | .ok fo => some (threadsHeaderIn fo.dialect sysDirs ["/usr/include/threads.h"]).isSome
+    | .ok fo => some (threadsHeaderIn fo.dialect sysHeaders [("/usr/include/threads.h", "/usr/include/threads.h")]).isSome
 #guard (knownStd.filter (!c23Std.contains ·)).all fun s =>
   threadsRefusedAt [s!"-std={s}", "-c", "x.c"] == some (editionOf (some s) == some .c99)
 #guard threadsRefusedAt ["-c", "x.c"] == some false

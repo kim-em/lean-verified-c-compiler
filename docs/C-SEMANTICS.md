@@ -7624,10 +7624,11 @@ whose preprocessing reads the system header `<threads.h>`, C11's thread
 support library (C11 7.26), which C99 lacks, is refused by the driver
 (docs/DRIVER.md, *`<threads.h>` in a C99 unit*). A C99 unit that
 declares a function of the same name itself (`thrd_yield`) makes an
-ordinary call: internal if the name resolves to a definition with
-external linkage in the linked units, otherwise to the environment,
-whose contract for the caller's edition, if any, the environment
-supplies (C99 has no ISO contract of it).
+ordinary call: internal if the callee is a function the units define
+(its own `static` definition, or one with external linkage in the
+linked units: `CallStep.internal`), otherwise to the environment, whose
+contract for the caller's edition, if any, the environment supplies
+(C99 has no ISO contract of it).
 
 This covers what PLAN.md asks a contract to state: memory effects,
 including on exported objects the function was never given a pointer to
