@@ -573,15 +573,22 @@ load, and section 5.2, *Boundaries*, for the boundary reads, with the
 full obligation in section 9, *Deferred to PR 4*), tracked by
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
 The intake refuses `&*(unsigned char *)&p` and `&((unsigned char
-*)&p)[0]` as the source (`slice.pun`), and a destination or source
-already of type `void *` or `const void *`, with no conversion to it
-(`slice.expr`). Since #440 PR 3 lifted `slice.ptr-bytes` (*The
-decision-72 refusals*, *Lifted by #440 PR 3*), it admits
+*)&p)[0]` as the source (`slice.pun`), a bare `void *` destination
+and a bare `const void *` source, with no conversion to them
+(`slice.expr`; a `void *` source gets the frontend's conversion to
+`const void *` and is admitted), and a count that is not a constant of
+the supported forms, or exceeds 4096 (`Slice.memcpyLen?`,
+`slice.expr`). Since #440 PR 3 lifted `slice.ptr-bytes` (*The
+decision-72 refusals*, *Lifted by #440 PR 3*), which removed the
+pointer-specific type and range checks, it admits
 `__builtin_memcpy(&saved, &p, 1)`, `__builtin_memcpy(&saved, (unsigned
-char *)&p, 1)`, the copy from `q` with `int **q = &p`, the copy from `q`
-to `&dst` with `int *dst`, and a copy from `&s.bytes[i]` with a
-variable `i` in `struct S { unsigned char bytes[2]; int *p; }`, which
-reach this entry as the example does. It admits the example's copy, from
+char *)&p, 1)` and the copy from `q` with `int **q = &p`, which reach
+this entry as the example does. It also admits, as intake controls
+that do not by themselves reach it, the copy from `q` to `&dst` with
+`int *dst` (the byte stays in a pointer object, which this entry's
+criterion excludes until it is copied out) and a copy from `&s.bytes[i]` with a
+variable `i` in `struct S { unsigned char bytes[2]; int *p; }` (the old
+range check refused it as not shown to stay within the member). It admits the example's copy, from
 an `unsigned char *q` read from an object to `&saved`, and the same
 copy from a `void *` read from an object or from a character or `void
 *` pointer (not `const void *`) returned by a call, as well as a whole copy between pointer
@@ -590,7 +597,7 @@ decision (b) for #514 adds no refusal by a pointer's origin, as whether
 such a copy reads pointer storage, and whether the pointee then dies
 before the copy is used, depends on the execution; these forms stay
 admitted until C2 lands. The exact rule is the operand check
-`Slice.checkMemcpyPtr`, and tests/lean/StructsTests.lean's
+`Slice.checkMemcpyPtr` with the count check `Slice.memcpyLen?`, and tests/lean/StructsTests.lean's
 `c17-143` guards pin each form above with its diagnostics. The loss
 reaches the environment boundary too: an environment read of such a byte
 (`Mem.ReadOK`, and `AsmOps.read` for `asm`), the byte checks of a
@@ -11273,7 +11280,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`) and an operand already of type `void *` or `const void *` (`slice.expr`), and admits the rest, by any operand spelling and count, since #440 PR 3 lifted `slice.ptr-bytes` (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand check passes (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr`, with tests/lean/StructsTests.lean's `c17-143` guards |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`) a bare `void *` destination or bare `const void *` source and a count outside `Slice.memcpyLen?`'s forms or above 4096 (`slice.expr`), and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
@@ -11813,13 +11820,15 @@ restriction since #440 PR 2, refused a member access to a union of two
 or more members that holds a pointer at some depth, and a
 `__builtin_memcpy` to or from an object holding a pointer other than
 between objects of the same type up to qualifiers in a multiple of its
-size, or through a member's address past the member. Those forms had
+size, or through a member's address that it could not show stayed
+within the member. Those forms had
 been admitted since #440 PR 2 where the pointer storage was hidden from
 the guard's syntactic view: a selector-free access through a converted
 pointer held in a variable or returned by a call (`*slot` with `int
-**slot = (int **)(void *)&u`), and a copy through a character or `void
-*` pointer held in a variable or returned by a call, whose visible
-pointee type shows no pointer, or through a pointer loaded from an
+**slot = (int **)(void *)&u`), and a copy through a character pointer
+held in a variable or returned by a call, on either side, or a `void *`
+one as the source (where the frontend inserts the conversion to `const
+void *`), whose visible pointee type shows no pointer, or through a pointer loaded from an
 object aimed past a member (a loaded `int **q = &p`, whose visible
 pointee type still shows the pointer, was refused). Their gap, a later
 relational comparison of distinct unresolved ambiguous pointers that
@@ -11841,7 +11850,7 @@ indirect spellings already did, and are recorded in those entries
 ruling on #440 PR 3, ledger 104).
 
 *Empty provenance through a union or a copy* (the model's reading,
-flagged). A pointer-typed read of bytes that are not one pointer's eight
+flagged). An object-pointer-typed read of bytes that are not one pointer's eight
 fragments in order, such as `y.p` after `y.n = n` for `union { int *p;
 unsigned long n; } y` with an integer `n`, or after a
 `__builtin_memcpy` of an integer's bytes into a pointer object, decodes

@@ -743,6 +743,16 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" ==
   some ["slice.pun"]
 #guard accepted "static int *p; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } return q[0] <= 255; }"
+-- Its direct spellings, admitted since #440 PR 3: a union's character
+-- member over the pointer member, and a direct copy made after the death.
+#guard accepted "union U { int *p; unsigned char bytes[sizeof(int *)]; };
+  int f(void) { union U u = {0}; { int local; u.p = &local; } return u.bytes[0]; }"
+#guard accepted "static int *p; unsigned char saved;
+  int f(void) { { int local; p = &local; } __builtin_memcpy(&saved, &p, 1); return saved; }"
+-- c17-147 through a union member (#440 PR 3).
+#guard accepted "union U { unsigned n; int *p; };
+  unsigned f(void) { unsigned x; unsigned char *q = (unsigned char *)&x; q[1] = 0; q[2] = 0; q[3] = 0;
+    union U u = {0}; u.n = x; return u.n + 1u; }"
 -- A copy of it made after the pointee died, and a reloaded character
 -- pointer copied onto a visible pointer object (admitted since #440 PR 3).
 #guard accepted "static int *p; unsigned char saved; int f(void) { unsigned char *q = (unsigned char *)&p; { int x; p = &x; } __builtin_memcpy(&saved, q, 1); return saved <= 255; }"

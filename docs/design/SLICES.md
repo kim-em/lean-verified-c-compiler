@@ -644,8 +644,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   pointer contents of its operands' types beyond the operand and length
   checks above (`__builtin_memcpy(&q, &n, 8)` with `int *q` and `long
   n`, or `__builtin_memcpy(&s.tag, words, sizeof s)` past a member, are
-  admitted): such copies were already admitted through a character or
-  `void *` pointer loaded from a variable or returned by a call, and
+  admitted): such copies were already admitted through a character
+  pointer loaded from a variable or returned by a call, on either side,
+  or such a `void *` source (which gets the frontend's conversion to
+  `const void *`), and
   their former gap, a later relational comparison of
   distinct unresolved ambiguous pointers that share a candidate (the
   condition taken after `Mem.norm` at the comparison;

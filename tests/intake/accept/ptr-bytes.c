@@ -2,12 +2,14 @@
    pointer storage that slice.ptr-bytes refused until then. A union of
    two or more members holding a pointer is accessed through its members,
    and __builtin_memcpy copies to and from pointer-bearing objects of
-   other types, and past a member of a structure holding a pointer. Each
-   case is defined: a pointer copied as its bytes, in order, keeps its
-   provenance (C17 7.24.2.1p2, 6.2.6.1p4), and a pointer read from an
-   integer's bytes takes the provenance of the exposed object at that
-   address (TS 6010; the cast-free route of reading the pointer member's
-   bytes as an integer exposes the object, so the reload finds it). */
+   other types, and past a member of a structure holding a pointer. The
+   copies are representation copies (C17 7.24.2.1p2, 6.2.6.1p4); the
+   copy past a member uses the project's complete-object bound, and the
+   provenance results follow the model's TS 6010 reading: a pointer
+   copied as its bytes, in order, keeps its provenance, and a pointer
+   read from an integer's bytes takes the provenance of the exposed
+   object at that address (reading the pointer member's bytes as an
+   integer exposes the object, so the reload finds it). */
 int putchar(int c);
 
 union P { int *p; unsigned long n; };
@@ -46,8 +48,10 @@ int main(void) {
   __builtin_memcpy((char *)&w, (char *)&q, sizeof w);
   if (w != &b || *w != 11) return 5;
   putchar('c');
-  /* The comparison the guard was for: pointers read through union
-     members, compared relationally (6.5.8p5: elements of one array). */
+  /* Intact pointers read through union members, compared relationally
+     (6.5.8p5: elements of one array). The ambiguous-pointer comparison
+     the guard was for needs a fixed adjacent placement, and is pinned in
+     VerifiedCC/C/SemTestsPtrBytes.lean. */
   int arr[2] = {0, 0};
   union P lo = {0}, hi = {0};
   lo.p = &arr[0];
