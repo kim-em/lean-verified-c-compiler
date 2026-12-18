@@ -858,8 +858,10 @@ C
 "$cc" main.c a.o -o linked > l1.log 2>&1 && fail "link: lean-cc linked a frozen object without its AST record" \
   || { has "the frozen unit src/m.c" < l1.log && has "has no AST record" < l1.log && [ ! -e linked ] \
        && pass "link: lean-cc refuses a frozen object without its AST record, by name" || fail "link: $(tail -1 l1.log)"; }
-# With it, the hosted PIE link (the object at PIE level 2) is checked.
-"$cc" main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json > l1b.log 2>&1 && ./linked && ! has "was not run" < l1b.log \
+# With it, the hosted PIE link (-pie, the object at PIE level 2; an
+# ET_DYN executable) is checked.
+"$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json > l1b.log 2>&1 && ./linked && ! has "was not run" < l1b.log \
+  && LC_ALL=C readelf -h linked | has -E 'Type: +DYN' \
   && pass "link: a hosted PIE link of a frozen object (-fPIE) and a C source is checked, from its AST record" || fail "link: with the record: $(tail -2 l1b.log)"
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"

@@ -1412,8 +1412,9 @@ code is foreign, as lean-cc's objects are never LTO bytecode (PR 61's
 fifth review). A link
 outside the check's scope (a user's `-static` or `-z lazy`)
 replays nothing: it gets the note, and `-fvcc-require-image-check`
-refused it before it ran. Each other record is replayed
-(`CUnit.compileRecorded`): the frontend runs with the recorded options,
+refused it before it ran. Each other source unit's record is replayed
+(`CUnit.compileRecorded`; a frozen unit's from its AST record, *Frozen
+units*): the frontend runs with the recorded options,
 and the unit is compiled with the recorded tag rather than a fresh
 `uniqueTag`, and with the code model of the recorded PIE or PIC level. A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
@@ -1462,7 +1463,8 @@ included (with the exceptions of *The pre-scan*: a member not for the
 target, a thin member whose file is gone, an input a linker script
 brings in, which the checks after the link catch within the reach
 *Inputs* states); only the units the
-link included are replayed. The files the replay reads are not
+link included are replayed (and every `-fvcc-frozen-record=` given, when
+the image carries a frozen note: *Frozen units*). The files the replay reads are not
 protected from the build's own writes: a write before the replay that
 clobbers one (a dependency file named over a recorded unit's header,
 say) and so stops its recompilation or changes its assembly refuses the
@@ -1855,15 +1857,20 @@ with `-fvcc-frozen-record=FILE` (repeatable; only in a final link), never
 from source: the record whose replay gives exactly the note (its tag,
 assembly hash, PIE level, namespace, root and path), as `--check-image
 --ast-record=` binds it. A frozen note with no such record (none given,
-or a stale one, of a unit rebuilt since) refuses the link, by name,
-before anything is published; a record given twice is refused; a record
-of a unit the link did not include (an archive member it took nothing
-from, say) is neither used nor refused (unlike `--check-image`, which
+or a stale one, of a unit rebuilt since, or one of another PIE level)
+refuses the link, by name, before the image and the linker map are
+published. When the image carries a frozen note, every record given is
+read and replayed first, so one that cannot be replayed (unreadable, of
+another lean-cc, a C source's) refuses the link, and so does a record
+given twice; a replayed record of a unit the link did not include (an
+archive member it took nothing from, say) is then neither used nor
+refused (unlike `--check-image`, which
 refuses an `--ast-record=` of a unit the image does not have: there the
 records are of one image's units, here of the link's inputs). The replayed frozen units are then checked with
 the link's source units, as source units are: one tag per unit (two
 frozen units of one package name, manifest and path have one tag, so
-two packages' units of one path link only under distinct manifests), the
+two packages' units of one path link only under distinct package names
+or manifests), the
 discards (a frozen unit's line is the frozen form above), the C units'
 link (`C.Linked.WF`) and the image's code and data. `--check-image` without explicit
 units (`--unit=`, `--c-unit=`) and without `--loader-only` replays it

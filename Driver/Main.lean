@@ -967,7 +967,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | .ok fz => pure fz
               | .error e => die s!"lean-cc: {out}: {e}"
             let some sc := sidecars.find? (·.note == fz)
-              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash): give its AST record with -fvcc-frozen-record="
+              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level): give its AST record with -fvcc-frozen-record="
             replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
                                         pie := fz.pie, pic := 0, profile := sc.replay.profile }
             continue
