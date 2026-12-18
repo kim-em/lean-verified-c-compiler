@@ -793,20 +793,71 @@ Both pointers must reach `n` bytes of a live object (`Mem.Resolve`, at
 alignment 1; `memcpy_oob_ub`, `memcpy_src_oob_ub`). The destination must
 be writable (6.7.3p6), and the ranges must not overlap (7.24.2.1p2;
 `memcpy_overlap_ub`; `memcpy_adjacent_ok`, the destination just above
-the source and just below it). A copy picks the block of an
+the source and just below it). A nonempty copy picks the block of an
 ambiguous pointer, as an access does (`Mem.commit`). **A copy of 0
 bytes** (`Red.memcpyZero`) accesses nothing: C17 7.24.1p2 still requires
 valid pointers (`Mem.ZeroArg`), so a null or dangling pointer, or one
-beyond just past an object, is undefined and a pointer just past an
-object is not (`memcpy_zero_null_ub`, `memcpy_zero_beyond_ub`,
-`memcpy_zero_past_ok`), but the memory is unchanged. An ambiguous
-pointer is valid if either of its blocks makes it so, just past the
-lower one or at the start of the upper one, and keeps both, by the
-first-use rule (`docs/design/MEMORY-SPIKE.md`): it may be a destination
-just past a writable object although the next object is read-only
-(`memcpy_zero_amb_lo_ok`), and a later `p - 1` stays defined
-(`memcpy_zero_keeps_amb`). The value is `d` with the operands
-settled (`memcpy_zero_result`). The source must be valid too
+beyond just past an object, is undefined, and a pointer just past an
+object is not, by the model's reading (C17 does not say whether it is a
+valid argument; 6.5.6p8 lets it be formed) (`memcpy_zero_null_ub`,
+`memcpy_zero_beyond_ub`, `memcpy_zero_past_ok`), but no byte is
+accessed. Validity is judged on
+the pointer after `Mem.norm`: an ambiguous pointer with no recorded
+choice is valid if either of its blocks makes it so, just past the lower
+one or at the start of the upper one (`Mem.ZeroArg`; for the
+destination, in a writable block, `Mem.ZeroDst`, which judges a pointer
+just past an object by that object's writability, the model's reading:
+C17 does not say how 7.1.4p1's restriction to modifiable storage applies
+to a one-past argument of a copy that accesses nothing). Valid
+under both, it keeps both, so later uses still have both
+interpretations: a `p - 1` defined without the copy stays defined
+(`memcpy_zero_keeps_amb`: one byte back into the 16-byte block 1, memory
+unchanged). The source needs no writability: a source still ambiguous
+after the destination's check keeps both interpretations when one or
+both of its candidates are read-only (`memcpy_zero_src_keeps_amb`,
+`memcpy_zero_src_two_ro`; IR `lc_copyZero_src_keeps`,
+`lc_copyZero_src_readonly`).
+When exactly one candidate is valid as the destination, the use tells the candidates apart (TS 6010 user
+disambiguation), and that pick is recorded, as an access records the
+block it reads (`Mem.ZeroPick`, `Mem.commit`): a destination just past a
+writable object whose next object is read-only commits to the lower one
+(`memcpy_zero_amb_lo_ok`), one at the start of a writable object after a
+read-only one to the upper, after which `p - 1` has no step
+(`memcpy_zero_amb_hi_commits`); with both candidates read-only the copy
+has no step (`memcpy_zero_amb_none_writable`). The pick reaches an alias
+linked to it (`memcpy_zero_linked_alias`, by the representative,
+*Pointer operations*) and no unlinked identifier at the same address
+(`memcpy_zero_unlinked_kept`), and it reaches the next state
+(`memcpy_zero_pick_step`). An already committed pointer is taken as the
+block it normalises to and is not picked again, whichever side was
+recorded (`memcpy_zero_committed`, `memcpy_zero_committed_upper_ro`).
+Lifetimes follow `Mem.norm`. A recorded pick outlives the picked block:
+after it dies the pointer is dangling, not the surviving candidate
+(`memcpy_zero_commit_then_free`, `memcpy_zero_lo_then_free`). An
+unpicked pointer with one dead candidate is the live one: just past the
+live lower block when the upper died (`memcpy_zero_lo_then_free`; a
+read-only lower block is then an invalid destination,
+`memcpy_zero_dst_upper_died`), the start of the live upper block when
+the lower died (`memcpy_zero_dead_candidates`). With both dead it is one
+past the dead lower block, invalid in either position
+(`memcpy_zero_dead_candidates`). A function block is no valid source
+(`memcpy_zero_fn_src_ub`). In `memcpy(p, p, 0)` the destination's check
+comes first and the source is normalised after it: when the destination
+records a pick, the source is the picked block, the start of the upper
+one (`memcpy_zero_same_amb`) or just past the lower one
+(`memcpy_zero_same_amb_lo`); when both destination candidates pass,
+nothing is recorded and the source stays ambiguous too. IR
+`InstrStep.copyZero` takes the same picks in the same order, by its
+premises, and records the same choice (`lc_copyZero_pick`,
+`lc_copyZero_pick_lo`). A volatile candidate is picked the same
+way, with no volatile access (`memcpy_volatile_zero_amb`). The value is
+`d` with the operands settled (`memcpy_zero_result`; on a step that
+records a pick, `memcpy_zero_pick_result`), and conflicting operands
+are undefined there too (`memcpy_zero_pick_conflict_ub`,
+`memcpy_zero_pick_src_count_conflict_ub`). A source further than just
+past its object is undefined as a destination is
+(`memcpy_zero_src_beyond_ub`), and so is an address with no provenance in
+either position, in any memory (`memcpy_zero_addr_ub`). The source must be valid too
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written
