@@ -441,8 +441,8 @@ not refute it). Its conclusion keeps the `envBad` release.
   now satisfies; for the initial states, see `openInit` and
   `closedInit`, and for `.wrong` at startup, `StartupOK` and
   `CStep.bootUB`.
-  For the image's memory, see `ImageMem`; the proof builds a bounded witness
-  for the linked image's memory from the target layout (`StartMem`).
+  For the image's memory, see `ImageMem`; for the proof, `startMem_spec`
+  and `AddrFacts.addr`.
   For the typed initialisers, see `StartupOK`, `InitExprsOK` and
   `StaticExprUB`. docs/C-SEMANTICS.md's
   *Restrictions*, 1, is rewritten for this, and no text is left saying
