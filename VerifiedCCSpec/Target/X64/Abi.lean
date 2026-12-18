@@ -36,10 +36,13 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
   access that performs none touches no range of `Ctx.volRanges` (the
   volatile objects with static storage duration the units define, or
   declare and use), or ends its block with `C.Event.forbidden`, which no
-  C step makes. So for an object in `volRanges` every access is a source volatile
-  access, in order, and none is missing; for an automatic volatile
-  object, and a volatile access to an object outside `volRanges`, every
-  source access is made in order, and the target may make others.
+  C step makes. So, on the matched part of a trace, every access to an
+  object in `volRanges` performs a source volatile access, in order (an
+  `xchg`'s read and write of one span together performing one volatile
+  write), and none is missing; an unmatched access to one ends the
+  matched part (`forbidden`). For an automatic volatile object, and a
+  volatile access to an object outside `volRanges`, every source access
+  is made in order, and the target may make others.
 
 The argument and result values are scalars here, of class INTEGER (an
 integer or pointer of 1, 2, 4, 8 or 16 bytes) or SSE (a `float` or
@@ -172,8 +175,9 @@ def ArgsAt (vs : List AbiVal) (d : MachineData) (top : Nat) : Prop :=
       InWindow d top a ∧ argBytes d a = some (valBytes v)
 
 /-- A stack slot the environment may pass an argument in, at a call in:
-it lies wholly in the free stack, below `top` (a slot reaching `top`
-would be in our suspended caller's frame), and its bytes are mapped. A
+it lies wholly in the free stack, ending at or below `top` (a slot
+extending past `top` would reach into our suspended caller's frame),
+and its bytes are mapped. A
 register argument is always readable. -/
 def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
   match i.loc with
@@ -227,8 +231,11 @@ A call in with an argument the environment did not pass
 (`AbiVal.unread`) has it in a stack slot that is not readable
 (`ArgsInAt`). A call in to a definition the domain does not cover is
 `C.Event.callInUncovered`, at the same address with the same operations:
-the C semantics reads no arguments there, as the call is the
-environment's violation at once. -/
+the C semantics reads no arguments there. Whether the source has the
+event is the C semantics' (`C.EnvViolation`): it is the environment's
+violation, unless a read among its operations disagrees with memory
+before any violation, which makes the response impossible, as for every
+response. This relation only compares the operation lists. -/
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs, .callOut pc d top =>
     X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0
@@ -254,8 +261,10 @@ order (`xchg`: the instruction is an `xchg` with a memory operand):
   `valBytes`, which must be determined), or performs none and touches no
   volatile range of `X` (`skip`);
 * an `xchg`'s read and then write of one span is one volatile write, of
-  the bytes written (`xchg`): a volatile atomic store, which GCC lowers
-  to `xchg`. No other instruction may collapse two accesses into one
+  the bytes written (`xchg`): a volatile atomic store, which GCC on
+  x86-64 lowers to `xchg` when it is sequentially consistent (a relaxed
+  or release store is a plain `mov`; C17 7.17.7.1 fixes no
+  instruction). No other instruction may collapse two accesses into one
   event, and a plain write matching the event needs no exception;
 * an access that performs no event and touches a volatile range ends
   the block with `C.Event.forbidden` (`forbidden`), which no C step

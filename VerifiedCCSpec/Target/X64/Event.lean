@@ -39,10 +39,13 @@ open VerifiedCC.Target (DataAccess)
 
 /-- One data access of an instruction: its first address, its width in
 bytes, and the bytes it read or wrote, in address order, as they were
-when this access was made, when they are determined (`liftAccesses`):
-`none` for a write the step's end state does not record (the step
-faulted after it, or wrote one of its bytes again), and for a read of
-such a byte. The width is kept apart from the bytes, so that whether
+when this access was made, when they are determined (`liftAccesses`).
+Each byte is decided on its own, and the access's bytes are `none` if
+any of its bytes is: a byte a write stores is determined only when the
+step ends in a successor state and writes that byte exactly once (every
+write to a byte written twice is `none`); a byte a read sees is the
+memory's before the step if no earlier access of the step wrote it, and
+otherwise determined only as that write's byte is. The width is kept apart from the bytes, so that whether
 the access touches a range (`Abi.Touches`) never depends on them. -/
 inductive Access where
   | read (addr width : Nat) (bytes : Option (List (BitVec 8)))
@@ -73,12 +76,14 @@ Kraken's step lists the spans of the data accesses it makes
 memories before and after the step. A read of a byte no earlier access
 of the step wrote sees the memory before the step. A byte the step
 writes exactly once holds, after the step, the value that write
-stored, which a later read of it in the same step also sees (a `rep
-movsb` from `a` to `a + 1` reads at `a + 1` the byte its first
-iteration wrote). Otherwise the bytes are not determined: a write when
-the step ends in a fault (no memory after it) or writes the byte again,
-and a read of a byte an earlier write of the step stored, in the same
-cases (docs/design/ABI-MATCH.md, section 2). -/
+stored, which a later read of it in the same step also sees (a
+forward `rep movsb`, the direction flag clear, of two bytes or more
+from `a` to `a + 1` reads at `a + 1` the byte its first iteration
+wrote). Otherwise a byte is not determined: one a write stores when the
+step ends in a fault (no memory after it) or writes the byte more than
+once (every write to it), and one a read sees after an earlier write of
+the step stored it, in the same cases. An access's bytes are `none` if
+any of its bytes is (docs/design/ABI-MATCH.md, section 2). -/
 
 /-- The number of the writes among `accs` that cover the byte at `x`. -/
 def writesAt (accs : List DataAccess) (x : Nat) : Nat :=

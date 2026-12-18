@@ -11,8 +11,9 @@ import VerifiedCCSpec.Target.X64.Event
 the memories before and after it (docs/design/ABI-MATCH.md, section 2).
 They are determined (`some`) for every step that ends in a successor
 state and writes no byte twice, when every byte the step accesses is
-mapped before and after it (`liftAccesses_isSome`). The emission proof
-uses this: a compiled instruction writes no byte twice.
+mapped before and after it (`liftAccesses_isSome`). It is for the
+emission proof of PR C2c, where a compiled instruction writes no byte
+twice and its accesses are to mapped bytes.
 -/
 
 namespace VerifiedCC.Target.Abi

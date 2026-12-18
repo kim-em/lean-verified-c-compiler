@@ -5859,7 +5859,11 @@ the access's width, `AccsMatch` takes the `xchg` tag, a call in reads
 `m50-callin-top`, `m50-touches-hi`, `m50-touches-lo`, `m50-touches-empty`,
 `m50-accs-skip`, `m50-accs-bytes`, `m50-accs-width`, `m50-accs-rest`,
 `m50-accs-missing` and `c1-accs-unread`; `m50-inwindow` and
-`m50-inwindow-start` are unchanged but now also reach `Readable`. All 37
+`m50-inwindow-start` are unchanged: they mutate `InWindow`, which
+`Readable` calls, but their named tests exercise `ArgsAt`; the call-in
+window is tested directly by `c2a-readable-window` (`argsInAt_unread_top`)
+and `m50-callin-top` (`not_abiMatch_callIn_stack_top`). `c2a-evmatch-tag`
+was added after Codex's first review of PR #485 and run then. All 37
 were run once (`scripts/mutation_check.py -j 4`, without the artifact
 cache), each killed by the named test.
 
@@ -5882,6 +5886,7 @@ cache), each killed by the named test.
 | `c2a-forbidden-touch` | Target/X64/Abi | AccsMatch: an access touching no volatile range may be forbidden | Target/AbiTests `not_accsMatch_forbidden_other` | not measured |
 | `c2a-forbidden-end` | Target/X64/Abi | AccsMatch: events may follow a forbidden access | Target/AbiTests `not_accsMatch_forbidden_more` | not measured |
 | `c2a-forbidden-none` | Target/X64/Abi | AccsMatch: an unmatched access to a volatile range never ends a block | Target/AbiTests `accsMatch_forbidden_after` | not measured |
+| `c2a-evmatch-tag` | Target/X64/Abi | EvMatch: an instruction's accesses are matched as if it were never an xchg | Target/AbiTests `evMatch_xchg` | not measured |
 | `c2a-lift-before` | Target/X64/Event | liftAccesses: a read sees the memory before the step even after a write of the step | Target/AbiTests `lift_write_read` | not measured |
 | `c2a-lift-once` | Target/X64/Event | liftAccesses: a byte written twice is taken from the memory after the step | Target/AbiTests `lift_twice` | not measured |
 | `c2a-lift-after` | Target/X64/Event | liftAccesses: a write's bytes are taken from the memory before the step | Target/AbiTests `lift_read_write` | not measured |
