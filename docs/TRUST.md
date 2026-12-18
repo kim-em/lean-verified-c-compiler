@@ -1023,8 +1023,9 @@ its boundary assumes of the other code in the process:
   before any environment violation) has a source return whose snapshot
   satisfies `C.Mem.SnapOK` (each byte of a live shared object, its
   value where defined; #36's snapshot part, decision 61:a). That fixes
-  the bytes at the boundary; later environment activity, reads and
-  writes alike, stays outside the traces.
+  the bytes at the boundary; later environment activity is in a trace
+  only as the operations of a later event that carries them, and
+  top-level activity that no such event follows is in none.
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
   (`mainEntry`; the closed C semantics boots that form and `int

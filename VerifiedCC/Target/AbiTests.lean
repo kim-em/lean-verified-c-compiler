@@ -604,6 +604,27 @@ theorem not_abiMatch_retOut_value :
   simp only [ite_true, byte_dRax1m] at h16
   revert h16; decide
 
+/-- A snapshot that leaves a mapped byte out is no match. -/
+theorem not_abiMatch_retOut_omits :
+    ¬ AbiMatch X (.retOut (some (.mk 64 1)) fun a => if a = 16 then none else X64.byte dRax1m.dmem a)
+      (.retOut dRax1m) := by
+  rintro ⟨-, h⟩
+  have h16 := congrFun h 16
+  simp only [ite_true, byte_dRax1m] at h16
+  cases h16
+
+/-- A `void` function's return carries the snapshot too: the machine's
+memory matches, a wrong byte does not. -/
+theorem abiMatch_retOut_void : AbiMatch X (.retOut none (X64.byte dRax1m.dmem)) (.retOut dRax1m) :=
+  ⟨trivial, rfl⟩
+
+theorem not_abiMatch_retOut_void_value :
+    ¬ AbiMatch X (.retOut none fun a => if a = 16 then some 0x5B else X64.byte dRax1m.dmem a) (.retOut dRax1m) := by
+  rintro ⟨-, h⟩
+  have h16 := congrFun h 16
+  simp only [ite_true, byte_dRax1m] at h16
+  revert h16; decide
+
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :
     ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by

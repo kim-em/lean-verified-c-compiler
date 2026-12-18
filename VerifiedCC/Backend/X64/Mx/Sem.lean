@@ -112,8 +112,9 @@ structure Act where
   address at `B - 8`. -/
   base : Nat
   frame : FrameLayout
-  /-- The stack pointer of the environment to restore when the
-  activation returns to it. -/
+  /-- The environment's free-stack bound to restore when the activation
+  returns to it (its wait state's bound when it called in, not the
+  stack pointer of the call in). -/
   outSP : Nat
   regs : Regs
   /-- The environment's live allocations (the running activation's is
@@ -152,18 +153,20 @@ def stkReserved : List Frame → Nat → Bool
 
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`,
 as `Cfg.SnapAt`): `s` holds the memory `m` the environment resumes with
-at every byte outside the free stack `[FL.stackLo, sp)` and the reserved
-bytes of the suspended frames `stk`, where emission keeps the bytes of
-`Mx`'s memory (`Proof.Emit.WaitAgree`). There it may agree with `m` or
-not. -/
+at every byte that is neither in the free stack `[FL.stackLo, sp)` nor
+a reserved byte of the suspended frames `stk` (an alignment pad
+included); an unreserved byte at `sp` itself must agree. Those are the
+bytes where emission keeps `Mx`'s memory (the byte equality of
+`Proof.Emit.WaitAgree`). The free stack and the reserved bytes are
+unconstrained. -/
 def SnapAt (FL : FlatLayout) (stk : List Frame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
   ∀ x, stkReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
 
 inductive State where
   /-- Running `code` then `term` in activation `a`. -/
   | run (a : Act) (code : List Instr) (term : Term) (stk : List Frame) (m : FMem)
-  /-- The environment has control; `sp` is the stack pointer it has,
-  `heap` its live allocations. -/
+  /-- The environment has control; `sp` is its free-stack bound, `heap`
+  its live allocations. -/
   | wait (stk : List Frame) (m : FMem) (sp : Nat) (heap : Heap)
   /-- Stack exhaustion, witnessed by a frame reaching the guard. -/
   | fault
@@ -594,8 +597,9 @@ inductive Step : State → Option C.Event → State → Prop
         (.wait stk m' a.outSP a.heap)
   /-- ... or, for a `ret none` of a non-`void` function (it reached the
   end of its body, or ran `return;`), with bits of the function's type
-  that mean nothing, any of them (C11 6.9.1p12: only the caller's use of
-  the value is undefined). Into a caller of the units (`retInt`), the
+  that mean nothing, any of them (C11 6.9.1p12 for reaching the end: only
+  the caller's use of the value is undefined; a bare `return;` there
+  violates the constraint of 6.8.6.4p1). Into a caller of the units (`retInt`), the
   destination register likewise receives any bits. -/
   | retOutMissing {a t y stk m m' s} : (∀ c ret is t stk', stk ≠ .internal c ret is t :: stk') →
       a.fn.sig.ret = some t → FrameMem a.sp a.base m m' → SnapAt FL stk a.outSP m' s →

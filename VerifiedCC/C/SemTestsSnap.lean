@@ -23,9 +23,17 @@ relates to the memory after the return's sharing closure
 * that the snapshot is of the memory after the sharing closure:
   returning `&x` for an `x` not yet shared, every return's snapshot
   holds `x`'s byte (`return_addr_snapshot`);
+* a determinate pointer fragment (its address's byte), a live
+  allocation of the environment, and a dead object that was shared:
+  `snapOK_frag_env_dead`, `not_snapOK_frag_wrong`,
+  `not_snapOK_env_stale`;
+* the return of `&x` itself (`return_addr_step`), and that returning an
+  integer changes no block, so taking the snapshot reveals no pointer's
+  object (`int_return_reveals_nothing`);
 * that a callback's return puts its snapshot in the pending call's
   history, with the wait memory the snapshot's memory
-  (`callback_snapshot_in_hist`);
+  (`callback_snapshot_in_hist`), and that the closed semantics forwards
+  it (`closed_callback_retOut`);
 * that the closed semantics' return from `main` is no `retOut`
   (`closed_main_no_retOut`).
 -/
@@ -117,6 +125,80 @@ theorem not_snapOK_last : ¬ mS.SnapOK (snapWith snapA 19 (some 5)) := fun h => 
   simp only [snapWith, ite_true, Option.some.injEq] at hv
   subst hv
   have := hw 4 rfl
+  revert this; decide
+
+/-! ## Determinate fragments, foreign allocations and dead objects -/
+
+/-- A shared object at 16 holding the first fragment of a pointer to
+block 2, which is at `0x1230`. -/
+def fBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .frag (.blk 2 0) 0, alive := true, addr := some 16,
+    exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .unit }
+
+/-- The pointee, placed but not shared. -/
+def tBlk : Block :=
+  { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := some 0x1230, exposed := false,
+    born := 0, died := none, volatile := [], shared := false, kind := .object true, owner := .unit }
+
+/-- A live allocation of the environment, shared, at 32, holding `5`. -/
+def eBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 5, alive := true, addr := some 32, exposed := true,
+    born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .envHeap }
+
+/-- An object that was shared, now dead, at 48. -/
+def dBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 6, alive := false, addr := some 48, exposed := true,
+    born := 0, died := some 1, volatile := [], shared := true, kind := .object true, owner := .unit }
+
+def mD : Mem :=
+  { blocks := fun b => if b = 0 then some fBlk else if b = 2 then some tBlk else if b = 3 then some eBlk
+      else if b = 4 then some dBlk else none,
+    next := 5, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- The fragment's byte `0x30`, the allocation's `5`; nothing at the dead
+object's address. -/
+def snapD : Snapshot := fun y => if y = 16 then some 0x30 else if y = 32 then some 5 else none
+
+theorem sharedAt_mD {a b blk base} (h : SharedAt mD a b blk base) :
+    (b = 0 ∧ blk = fBlk ∧ base = 16 ∧ a = 16) ∨ (b = 3 ∧ blk = eBlk ∧ base = 32 ∧ a = 32) := by
+  obtain ⟨hb, hal, -, hsh, had, hge, hlt⟩ := h
+  simp only [mD] at hb
+  split at hb
+  · cases hb; simp only [fBlk, Option.some.injEq] at had hlt; subst had; exact .inl ⟨‹_›, rfl, rfl, by omega⟩
+  · split at hb
+    · cases hb; simp [tBlk] at hsh
+    · split at hb
+      · cases hb; simp only [eBlk, Option.some.injEq] at had hlt; subst had
+        exact .inr ⟨‹_›, rfl, rfl, by omega⟩
+      · split at hb
+        · cases hb; simp [dBlk] at hal
+        · cases hb
+
+theorem intByte_frag : intByte mD (fBlk.contents 0) = some 0x30 := by decide
+
+/-- **A determinate fragment is its byte of the address, a foreign
+allocation's byte is checked like the units' own, and a dead object's
+old address is unconstrained**: `snapD` is a snapshot of `mD`. -/
+theorem snapOK_frag_env_dead : mD.SnapOK snapD := by
+  intro a b blk base h
+  rcases sharedAt_mD h with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩
+  · exact ⟨_, rfl, fun w hw => by rw [Nat.sub_self, intByte_frag] at hw; cases hw; rfl⟩
+  · exact ⟨_, rfl, fun w hw => by simp [eBlk, intByte] at hw; simp [hw]⟩
+
+/-- A wrong byte of the fragment is no snapshot. -/
+theorem not_snapOK_frag_wrong : ¬ mD.SnapOK (snapWith snapD 16 (some 0x31)) := fun h => by
+  obtain ⟨v, hv, hw⟩ := h 16 0 fBlk 16 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+  simp only [snapWith, ite_true, Option.some.injEq] at hv
+  subst hv
+  have := hw 0x30 intByte_frag
+  revert this; decide
+
+/-- Nor is a stale byte of the environment's allocation. -/
+theorem not_snapOK_env_stale : ¬ mD.SnapOK (snapWith snapD 32 (some 4)) := fun h => by
+  obtain ⟨v, hv, hw⟩ := h 32 3 eBlk 32 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
+  simp only [snapWith, ite_true, Option.some.injEq] at hv
+  subst hv
+  have := hw 5 rfl
   revert this; decide
 
 /-! ## The snapshot is taken after the sharing closure
@@ -229,6 +311,106 @@ theorem return_addr_snapshot (L : Linked) (E : EnvSpec) (log : List Event) (a : 
     obtain ⟨v, hv, hw⟩ := hsn 16 0 blk 16 ⟨hb, hal, ho, hsh, ha, Nat.le_refl _, by rw [hs]; decide⟩
     rw [hv, hw 7 (by rw [hcont]; rfl)]
 
+/-- The memory after the return of `&x`: `x` exposed (the conversion to
+an address, `ToAbi.ptr`), then shared (the sharing closure). -/
+def mP1 : Mem := mP.update 0 { pBlk with exposed := true }
+
+def mP2 : Mem := mP1.update 0 { { pBlk with exposed := true } with exposed := true, shared := true }
+
+/-- `x`'s bytes, and nothing elsewhere. -/
+def snapP : Snapshot := fun y => if 16 ≤ y ∧ y < 20 then some (if y = 16 then 7 else 0) else none
+
+theorem snapOK_mP2 : mP2.SnapOK snapP := by
+  rintro y b blk base ⟨hb, -, -, -, had, hge, hlt⟩
+  by_cases hb0 : b = 0
+  · subst hb0
+    simp only [mP2, Mem.update, ite_true, Option.some.injEq] at hb
+    subst hb
+    simp only [pBlk, Option.some.injEq] at had hlt
+    subst had
+    have : y = 16 ∨ y = 17 ∨ y = 18 ∨ y = 19 := by omega
+    rcases this with rfl | rfl | rfl | rfl <;>
+      exact ⟨_, rfl, fun w hw => by simp [intByte, pBlk] at hw; simp [hw]⟩
+  · simp [mP2, mP1, mP, Mem.update, hb0] at hb
+
+/-- **Returning `&x` is possible, and shares `x`**: with a pointer result
+type, the return gives the environment `16`, `x`'s address, and the
+snapshot `snapP` of `x`'s bytes, and leaves `x` shared. -/
+theorem return_addr_step (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) {q : LeanCFrontend.Ast.QualType}
+    (ha : a.fn.type.ret.ty.nonAtomic = .pointer q) :
+    Step L E log (.ret (.ptr (.blk 0 0)) .stop a [] mP) (some (.retOut (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) snapP))
+      (.wait [] mP2) := by
+  have hT : ToAbiRet L (L.comps a.unit) (L.enums a.unit) mP a.fn.type.ret.ty.nonAtomic (.ptr (.blk 0 0)) mP1
+      (some (.mk 64 (BitVec.ofNat 64 (16 + 0)))) := by
+    rw [ha]
+    exact .val (.ptr ⟨pBlk, rfl, rfl⟩ (.blk (blk := pBlk) rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)))
+  have hb1 : mP1.blocks 0 = some { pBlk with exposed := true } := by simp [mP1, Mem.update]
+  have hE : (mP1.freeAll Cont.stop.scopes).ExposeClosure [.ptr (.blk 0 0)] mP2 :=
+    .step (.mk ⟨⟨_, hb1, rfl⟩, .inr (.inl ⟨_, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ hb1 rfl
+      (.mk (.known hb1 rfl rfl) hb1))
+      (.done fun b blk _ hb => by
+        by_cases hb0 : b = 0
+        · subst hb0; simp only [Mem.update, ite_true, Option.some.injEq] at hb; subst hb; rfl
+        · simp [mP1, mP, Mem.update, hb0, Cont.scopes, Mem.freeAll] at hb)
+  exact .retOut (fun _ _ _ _ _ h => by cases h) hT hE snapOK_mP2
+
+/-! ## Taking the snapshot reveals nothing -/
+
+theorem toAbi_int_same {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) :
+    (∃ z, v = .int z) → m' = m := by
+  induction h with
+  | int => intro; rfl
+  | ptr => rintro ⟨_, h⟩; cases h
+  | f32 => intro; rfl
+  | f64 => intro; rfl
+  | agg => rintro ⟨_, h⟩; cases h
+  | enum _ _ _ ih => exact ih
+
+theorem no_expose_mS_aux (z : Int) (b : BlockId) (blk : Block) (hx : (∃ blk, mS.blocks b = some blk ∧ blk.exposed = true) ∨
+      (∃ v ∈ [Val.int z], ValReach mS v b) ∨
+      ∃ b' blk' i, mS.blocks b' = some blk' ∧ blk'.alive ∧ blk'.shared ∧ i + 8 ≤ blk'.size ∧
+        WordReach mS (getBytes blk' i 8) b)
+    (hb : mS.blocks b = some blk) (hsh : blk.shared = false) : False := by
+      by_cases hb0 : b = 0
+      · subst hb0; simp only [mS, ite_true, Option.some.injEq] at hb; subst hb; simp [sBlk] at hsh
+      by_cases hb1 : b = 1
+      · subst hb1
+        rcases hx with ⟨blk', hb', hex⟩ | ⟨v, hv, hr'⟩ | ⟨b', blk', i, hb', -, hsh', hsz, -⟩
+        · simp [mS] at hb'; subst hb'; simp [hBlk] at hex
+        · simp at hv; subst hv; exact hr'
+        · by_cases h0 : b' = 0
+          · subst h0; simp only [mS, ite_true, Option.some.injEq] at hb'; subst hb'; simp [sBlk] at hsz
+          · by_cases h1 : b' = 1
+            · subst h1; simp [mS] at hb'; subst hb'; simp [hBlk] at hsh'
+            · simp [mS, h0, h1] at hb'
+      · simp [mS, hb0, hb1] at hb
+
+theorem no_expose_mS (z : Int) (b : BlockId) (blk : Block) (hr : Reachable mS [.int z] b)
+    (hb : mS.blocks b = some blk) (hsh : blk.shared = false) : False :=
+  no_expose_mS_aux z b blk hr.2 hb hsh
+
+/-- **Returning an integer from `mS` changes no block**: the wait memory
+is `mS` itself, so block 1, whose pointer's first fragment is a shared
+byte of `sBlk`, stays without an address, unexposed and unshared, whatever
+the snapshot (the fragment's byte is any byte, `snapOK_undef_any`; four
+bytes are no whole pointer, so nothing is reachable through them). -/
+theorem int_return_reveals_nothing (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (z : Int)
+    (r : Option AbiVal) (sn : Snapshot) (s' : State)
+    (h : Step L E log (.ret (.int z) .stop a [] mS) (some (.retOut r sn)) s') : s' = .wait [] mS := by
+  cases h with
+  | retOut _ hr hc _ =>
+    have hm₁ : ∀ cs es t m₁ r', ToAbiRet L cs es mS t (.int z) m₁ r' → m₁ = mS := by
+      intro cs es t m₁ r' h'
+      cases h' with
+      | void => rfl
+      | val ha => exact toAbi_int_same ha ⟨_, rfl⟩
+    rw [hm₁ _ _ _ _ _ hr] at hc
+    cases hc with
+    | done _ => rfl
+    | step hs _ =>
+      cases hs with
+      | mk hreach hb hsh _ => exact (no_expose_mS z _ _ hreach hb hsh).elim
+
 /-! ## A callback's return during an external call -/
 
 /-- **A callback's return is recorded, with its snapshot, in the pending
@@ -240,6 +422,19 @@ theorem callback_snapshot_in_hist (L : Linked) (E : EnvSpec) (log : List Event) 
     ∃ m', s' = .wait (.pending f args (hist ++ [.retOut r sn]) rt e c k' a' :: stk) m' ∧ m'.SnapOK sn := by
   cases h with
   | retOut _ _ _ hsn => exact ⟨_, rfl, hsn⟩
+
+/-- **The closed semantics forwards a callback's return**, with its
+snapshot, while an external call (`exit` included, as during the
+`atexit` handlers) is pending: the event is in the trace, and in the
+pending call's history (`callback_snapshot_in_hist`). -/
+theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v k a f args hist rt e c k' a'
+    stk m r sn s'}
+    (h : Step L E log (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) (some (.retOut r sn)) s') :
+    CStep L E (.run (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) log) (some (.retOut r sn))
+      (.run s' (log ++ [.retOut r sn])) := by
+  obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
+  exact .step h (fun h' => by cases h') (fun _ _ _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
 
 /-! ## The closed return from `main` -/
 

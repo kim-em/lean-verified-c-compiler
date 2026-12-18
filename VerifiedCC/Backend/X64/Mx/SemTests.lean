@@ -430,7 +430,9 @@ theorem env_scribble_alloc_kept : ¬ EnvResp [U] FL [] 0x400 memH [(0x3000, 0x30
   simp [memH', memH] at a2
 
 /-- A return to the environment hands it the live allocations (here a
-`return;` of `inc`, which returns `int`: any bits, C11 6.9.1p12). -/
+`return;` of `inc`, which returns `int`: any bits. In C such a
+`return;` violates the constraint of 6.8.6.4p1; the IR's `ret none` is
+also reaching the end of the body, C11 6.9.1p12). -/
 theorem retOut_heap :
     L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret none) [] mem0)
       (some (.retOut (some (.mk 32 7)) mem0)) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
@@ -441,6 +443,48 @@ theorem retOut_value_heap :
     L.step (.run { act0 (fun _ => 0) with heap := [(0x3000, 0x3010)] } [] (.ret (some (.b32, r 1))) [] mem0)
       (some (.retOut (some (.mk 32 0)) mem0)) (.wait [] mem0 0x400 [(0x3000, 0x3010)]) :=
   Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)
+
+/-- `inc` called in at `0x300` under the environment's free-stack bound
+`0x400`. -/
+def act300 : Act := { act0 (fun _ => 0) with base := 0x300 }
+
+/-- `mem0` with another byte at `0x350`: free stack under the bound
+`0x400`, though above the call in's frame. -/
+def snap350 : C.Snapshot := fun x => if x = 0x350 then some 9 else mem0 x
+
+/-- `mem0` with another byte of the global `k`. -/
+def snapK : C.Snapshot := fun x => if x = 0x2000 then some 9 else mem0 x
+
+theorem snapAt_350 : SnapAt FL [] 0x400 mem0 snap350 := by
+  intro x _ hfs
+  by_cases hx : x = 0x350
+  · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
+  · simp [snap350, hx]
+
+/-- **The snapshot is checked against the environment's free-stack
+bound** (`outSP`), not the call in's stack pointer: both returns admit a
+disagreement at `0x350`. -/
+theorem retOut_bound_free :
+    L.step (.run act300 [] (.ret (some (.b32, r 1))) [] mem0) (some (.retOut (some (.mk 32 0)) snap350))
+        (.wait [] mem0 0x400 []) ∧
+      L.step (.run act300 [] (.ret none) [] mem0) (some (.retOut (some (.mk 32 7)) snap350))
+        (.wait [] mem0 0x400 []) :=
+  ⟨Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
+      snapAt_350,
+    Step.retOutMissing (t := .cint) (y := 7) (fun _ _ _ _ _ h => nomatch h) rfl
+      (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) snapAt_350⟩
+
+/-- ... and no return admits one at a global. -/
+theorem retOut_global_kept (v : Option (Bits × VReg)) (r' : Option C.AbiVal) (s : State) :
+    ¬ L.step (.run act300 [] (.ret v) [] mem0) (some (.retOut r' snapK)) s := by
+  intro h
+  cases h with
+  | retOut _ _ hf hs =>
+    have := hs 0x2000 rfl (by decide)
+    rw [(hf 0x2000).2 (by decide)] at this; simp [snapK, mem0] at this
+  | retOutMissing _ _ hf hs =>
+    have := hs 0x2000 rfl (by decide)
+    rw [(hf 0x2000).2 (by decide)] at this; simp [snapK, mem0] at this
 
 /-- ... and never returns no value for a non-`void` function. -/
 theorem retOut_missing_some (sn : C.Snapshot) (s : State) :

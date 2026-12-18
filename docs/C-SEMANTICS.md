@@ -5062,8 +5062,11 @@ the activation's objects are alive, then frees them, then takes the
 sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
 the address of a local is defined, and the environment receives a
 dangling address. The return's event carries a snapshot of the memory
-after that closure (`Mem.SnapOK`: the bytes of the live shared objects,
-so a returned `&x` brings `x`'s bytes; #36's snapshot part).
+after that closure (`Mem.SnapOK`: the bytes of the live shared objects;
+#36's snapshot part). So returning `&x` for a static `x`, alive
+throughout the execution, brings `x`'s bytes (`SemTestsSnap`,
+`return_addr_snapshot`); a local `x` is dead by then, and its old
+address is unconstrained.
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -10641,8 +10644,11 @@ justified*):
    live object shared with the environment is, in the machine's data
    memory at the return, the source's byte where that is defined; the
    target's event carries its whole data memory. That fixes the bytes
-   at the boundary only: what the environment reads afterwards, and
-   anything it writes before reading, is in no trace. TODO: top-level
+   at the boundary only: what the environment does afterwards is in a
+   trace only as the operations of a later event that carries them (a
+   call in, `exit` or `abort`, or, with an external call pending,
+   `envStep` or `extRet`); top-level activity that no such event follows
+   is in none. TODO: top-level
    environment steps governed by `EnvSpec.topLevel`, in the C semantics,
    every intermediate language and the target (FOLLOWUP-7).
 11. **Linux's grow-down main stack** (restricting the guarantee; PR 21's

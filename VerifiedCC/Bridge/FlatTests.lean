@@ -660,12 +660,49 @@ theorem heap_records : heapAfter [] [.alloc 0x8000 16, .alloc 0x9000 8, .free 0x
   decide
 
 /-- A `return;` in `h`, which returns `int`, gives the environment any
-bits (C11 6.9.1p12; the source's `Cfg.ToAbiRet.missing`), and is not
-undefined. -/
+bits (as reaching the end of the body, C11 6.9.1p12; in C such a
+`return;` violates the constraint of 6.8.6.4p1; the source's
+`Cfg.ToAbiRet.missing`), and is not undefined. -/
 theorem ret_missing_any :
     (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) m1))
       (.wait [] m1 0x20000 []) :=
   FStep.retOutMissing (a := hAct) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _) (fun _ _ _ => rfl)
+
+/-- `h` called in at `0x18000` under the environment's free-stack bound
+`0x20000`. -/
+def hAct18 : FAct := { hAct with base := 0x18000 }
+
+/-- `m1` with another byte at `0x19000`: free stack under the bound,
+though above the call in's frame. -/
+def snap19 : C.Snapshot := fun x => if x = 0x19000 then some 9 else m1 x
+
+/-- `m1` with a byte at `0x8000`, below the stack and unmapped. -/
+def snap8 : C.Snapshot := fun x => if x = 0x8000 then some 1 else m1 x
+
+/-- **The snapshot is checked against the environment's free-stack
+bound** (`callerSp`), not the call in's frame: the return admits a
+disagreement at `0x19000`. -/
+theorem ret_bound_free :
+    (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret none) [] m1) (some (.retOut (some (.mk 32 7)) snap19))
+      (.wait [] m1 0x20000 []) := by
+  refine FStep.retOutMissing (a := hAct18) (t := .cint) (x := 7) notInternal_nil rfl (frameMem_refl _ _ _) ?_
+  intro x _ hfs
+  by_cases hx : x = 0x19000
+  · subst hx; exact absurd ⟨by decide, by decide⟩ hfs
+  · simp [snap19, hx]
+
+/-- ... and no return admits a byte where the memory has none, outside
+the stack. -/
+theorem ret_outside_kept {v r' s} :
+    ¬ (flatLTS [unit1] FL1).step (.run hAct18 [] (.ret v) [] m1) (some (.retOut r' snap8)) s := by
+  intro h
+  cases h with
+  | retOut _ _ _ hf hs =>
+    have := hs 0x8000 rfl (by decide)
+    rw [(hf 0x8000).2 (by decide)] at this; simp [snap8, m1] at this
+  | retOutMissing _ _ hf hs =>
+    have := hs 0x8000 rfl (by decide)
+    rw [(hf 0x8000).2 (by decide)] at this; simp [snap8, m1] at this
 
 theorem ret_missing_not_wrong : ¬ (flatLTS [unit1] FL1).step (.run hAct [] (.ret none) [] m1) none .wrong := by
   intro h

@@ -790,8 +790,10 @@ object shared with the environment (`SharedAt`) is mapped in `s`, to
 the byte's integer value where that is defined (`intByte`). An
 indeterminate byte, or a fragment of a pointer with no address, may be
 any byte; an address that no shared object holds may be anything,
-mapped or not. Taking the snapshot reveals nothing: unlike a read
-(`ReadOK`), it exposes no block. -/
+mapped or not. Taking the snapshot changes no block's address,
+exposure or sharing (unlike a read, `ReadOK`): it is a condition on the
+memory, not a step of it, though the bytes it carries are in the trace,
+where a contract may read them. -/
 def SnapOK (m : Mem) (s : Nat → Option (BitVec 8)) : Prop :=
   ∀ a b blk base, SharedAt m a b blk base →
     ∃ v, s a = some v ∧ ∀ w, intByte m (blk.contents (a - base)) = some w → v = w

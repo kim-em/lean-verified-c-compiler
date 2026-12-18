@@ -83,8 +83,9 @@ open VerifiedCC.Bridge VerifiedCC.Bridge.Flat VerifiedCC.Sem
 /-! ### Activations, frames and reserved bytes -/
 
 /-- An activation of a function of unit `unit`: its frame layout, its
-frame base `base`, the stack pointer to give back to the environment
-when it returns there (`callerSp`), its temporaries, and the
+frame base `base`, the environment's free-stack bound to give back
+when it returns there (`callerSp`: its wait state's bound when it
+called in, not the stack pointer of the call in), its temporaries, and the
 environment's live allocations (`heap`: the running activation's is
 current, a suspended one's is replaced when it resumes). -/
 structure FAct where
@@ -403,10 +404,11 @@ def EnvSP (FL : FlatLayout) (stk : List FFrame) (sp sp' : Nat) : Prop :=
   sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ sp' ≤ envTop stk sp
 
 /-- **The snapshot at a return to the environment** (`C.Event.retOut`):
-`s` holds the memory `m` the environment resumes with at every byte
-outside the free stack `[FL.stackLo, sp)` (the environment's) and the
-reserved bytes of the suspended frames `stk`. There it may agree with
-`m` or not: the target's bytes there need not be the flat memory's
+`s` holds the memory `m` the environment resumes with at every byte that
+is neither in the free stack `[FL.stackLo, sp)` (the environment's) nor
+a reserved byte of the suspended frames `stk`; an unreserved byte at
+`sp` itself must agree. The free stack and those reserved bytes are
+unconstrained: the target's bytes there need not be the flat memory's
 (`Mx.SnapAt`). -/
 def SnapAt (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (m : FMem) (s : C.Snapshot) : Prop :=
   ∀ x, stackReserved stk x = false → ¬ (FL.stackLo ≤ x ∧ x < sp) → s x = m x
@@ -523,9 +525,9 @@ inductive FStep : FState → Option C.Event → FState → Prop
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → setDst c.temps dst r = some temps →
       FStep (.run a [] (.ret v) (.internal c dst rest term :: stk) m) none
         (.run { c with temps, heap := a.heap } rest term stk m')
-  /-- Returning to the environment, which resumes with the stack pointer
-  it called in with; the event carries the memory at the return
-  (`SnapAt`). -/
+  /-- Returning to the environment, which resumes with the free-stack
+  bound it had when it called in (`callerSp`); the event carries the
+  memory at the return (`SnapAt`). -/
   | retOut {a v r stk m m' s} : NotInternal stk →
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r →
       (r.map (·.1)) = a.fn.sig.ret → FrameMem a.sp a.base m m' → SnapAt FL stk a.callerSp m' s →
@@ -533,7 +535,9 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- A `ret none` of a non-`void` function (it reached the end of its
   body, or ran `return;`) returns bits of the function's type that mean
   nothing, any of them: the source returns `.void`, which only a use by
-  the caller makes undefined (C11 6.9.1p12; `Cfg.ToAbiRet.missing`). Into
+  the caller makes undefined (C11 6.9.1p12 for reaching the end; a bare
+  `return;` there violates the constraint of 6.8.6.4p1;
+  `Cfg.ToAbiRet.missing`). Into
   a caller of the units ... -/
   | retInternalMissing {a t x stk m m' c dst rest term temps} : a.fn.sig.ret = some t →
       FrameMem a.sp a.base m m' → setDst c.temps dst (some ⟨t, x⟩) = some temps →
@@ -561,7 +565,8 @@ inductive FStep : FState → Option C.Event → FState → Prop
       FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) (some (.extRet r ops))
         (.run { a with temps, heap := heapAfter h ops } rest term stk m')
   /-- The environment calls a function of the units, with a stack pointer
-  of its choice; returning gives control back at `sp`. -/
+  `sp'` of its choice; returning gives control back with the free-stack
+  bound `sp`. -/
   | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
