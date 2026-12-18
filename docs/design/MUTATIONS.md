@@ -6398,3 +6398,34 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+## Issue #244: lld's `.relro_padding`
+
+The ELF reader leaves lld's zero-filled padding at the end of
+`PT_GNU_RELRO`, when nonempty (`rawSections` takes only nonempty
+allocated sections into the view), out of the
+section view only under all of
+`Elf.File.relroPadding`'s conditions (docs/TRUST.md). Eight mutants
+drop a condition or one of its separate checks: the name; the type and
+the header's `SHF_WRITE` (two rows); the symbol value check (a non-TLS
+symbol's raw `st_value` in the section's range, whatever its section),
+the symbol index check (any symbol)
+and the dynamic symbol table (three rows); and the RELRO end and that the
+segment is `PT_GNU_RELRO` (two rows). One more reads a thread-local
+symbol's offset as an address, one compares a reserved section index
+(`SHN_ABS`) with the section's, and one drops the padding from an
+executable segment.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-relro-pad-name` | Elf | File.relroPadding: a section of any name is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-nobits` | Elf | File.relroPadding: a section with file contents (not SHT_NOBITS) is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-write` | Elf | File.relroPadding: a section whose header lacks SHF_WRITE is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a matching raw st_value alone (absolute ones included) no longer keeps the section; the index check remains | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table's parsed entries are not consulted, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends (any PT_GNU_RELRO header suffices) | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-relro-type` | Elf | File.relroPadding: the end of any segment counts, not only PT_GNU_RELRO's, so the padding's own PT_LOAD ending with it suffices | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-abs-index` | Elf | File.relroPadding: a reserved section index (SHN_ABS) is compared with the section's index, so an absolute symbol keeps a padding section that extended numbering gives that number | ElfTests `relro_padding_out` | not measured |
+| `elf-relro-pad-tls` | Elf | File.relroPadding: a thread-local symbol's value, an offset in the TLS block, is read as an address, so it keeps the padding | ElfTests `relro_padding_out` | not measured |
+| `elf-relro-pad-exec` | Elf | rawSections: the padding is left out even in an executable segment, so the writable-and-executable check does not see it | ElfTests `relro_padding_kept` | not measured |
