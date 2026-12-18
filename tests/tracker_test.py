@@ -19,10 +19,13 @@ import os
 import re
 import shlex
 import shutil
+import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import types
 import time
 from html.parser import HTMLParser
 
@@ -2651,64 +2654,75 @@ try:
     check("collect: a row with no translation unit is refused as a configuration error",
           nosrc_ is not None and "nosrc: no translation unit" in nosrc_
           and not os.path.exists(os.path.join(work, "nosrc.json")))
-    # A generation step that times out is killed with everything it
-    # started: a background child must not outlive it.
-    late_ = os.path.join(work, "gen-late-marker")
-    slowgen_ = os.path.join(work, "gen-slow.sh")
-    with open(slowgen_, "w") as f:
-        f.write(f'(sleep 3; touch "{late_}") &\nsleep 60\n')
-    gen_programs(slowgen_)
-    old_timeout_ = collect.TIMEOUT
-    collect.TIMEOUT = 1
-    try:
-        rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
-    finally:
-        collect.TIMEOUT = old_timeout_
-    time.sleep(4)
-    check("collect: a generation step that times out is killed with its children; the row is not collected",
-          rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
-          and not os.path.exists(late_))
-    # A step that succeeds but leaves a child holding its output open is not
-    # waited for past its own exit: the row is collected, promptly, and the
-    # child is killed with the step's process group.
-    late2_ = os.path.join(work, "gen-linger-marker")
-    lingergen_ = os.path.join(work, "gen-linger.sh")
-    with open(lingergen_, "w") as f:
-        # Two members left: the subshell and its sleep, each pid published
-        # (the step exits only once both are) to check that each is reaped.
-        f.write(open(genscript_).read()
-                + f'(sleep 3 & echo $! > "{late2_}.b"; wait; touch "{late2_}") &\n'
-                + f'echo $! > "{late2_}.a"\n'
-                + f'while [ ! -s "{late2_}.b" ]; do sleep 0.01; done\n')
-    gen_programs(lingergen_)
-    # Each is reaped by the step's wait, a member of its group (none is
-    # left a zombie under a PID 1 that never reaps): it is seen reaped
-    # there (waitpid of the step's group, -leader) with a SIGKILL status.
-    for x_ in (late2_ + ".a", late2_ + ".b"):
-        if os.path.exists(x_):
-            os.remove(x_)
-
     class group_spy_:
         """While it is entered: the leaders launched in a session of their
         own (Popen), and each (pid, status) reaped by a waitpid of one's
         group."""
+        def __init__(self, settle=False):
+            self.settle = settle
         def __enter__(self):
-            self.leaders, self.waits = [], []
+            self.leaders, self.waits, self.events = [], [], []
             self.popen, self.waitpid = subprocess.Popen, os.waitpid
+            self.waitid, self.killpg = os.waitid, os.killpg
+            self.sleep, self.sigtimedwait, self.select = time.sleep, signal.sigtimedwait, select.select
             def popen_(*a_, **k_):
                 p_ = self.popen(*a_, **k_)
                 if k_.get("start_new_session"):
                     self.leaders.append(p_.pid)
+                    if self.settle:
+                        # The leader has exited (it is waitable, not reaped)
+                        # before the waiter is entered.
+                        self.waitid(os.P_PID, p_.pid, os.WEXITED | os.WNOWAIT)
+                    self.events.append(("launched", p_.pid))
                 return p_
             def waitpid_(pid_, opts_):
+                if not opts_ & os.WNOHANG:
+                    self.events.append(("wait", "waitpid"))
                 got_ = self.waitpid(pid_, opts_)
                 if pid_ < 0 and got_[0]:
                     self.waits.append((-pid_, got_))
                 return got_
-            subprocess.Popen, os.waitpid = popen_, waitpid_
+            def waitid_(idtype_, id_, opts_):
+                if not opts_ & os.WNOHANG:
+                    self.events.append(("wait", "waitid"))
+                got_ = self.waitid(idtype_, id_, opts_)
+                if idtype_ == os.P_PID and got_ is not None:
+                    self.events.append(("exited", id_))
+                return got_
+            def killpg_(pgid_, sig_):
+                if sig_ == signal.SIGKILL:
+                    self.events.append(("kill", pgid_))
+                return self.killpg(pgid_, sig_)
+            def sleep_(t_):
+                self.events.append(("wait", "sleep"))
+                return self.sleep(t_)
+            def sigtimedwait_(sigs_, t_):
+                if t_ > 0:
+                    self.events.append(("wait", "sigtimedwait"))
+                return self.sigtimedwait(sigs_, t_)
+            def select_(r_, w_, x_, t_=None):
+                if t_ is None or t_ > 0:
+                    self.events.append(("wait", "select"))
+                return self.select(r_, w_, x_, t_)
+            subprocess.Popen, os.waitpid, os.waitid, os.killpg = popen_, waitpid_, waitid_, killpg_
+            time.sleep, signal.sigtimedwait, select.select = sleep_, sigtimedwait_, select_
             return self
         def __exit__(self, *_):
-            subprocess.Popen, os.waitpid = self.popen, self.waitpid
+            subprocess.Popen, os.waitpid, os.waitid, os.killpg = self.popen, self.waitpid, self.waitid, self.killpg
+            time.sleep, signal.sigtimedwait, select.select = self.sleep, self.sigtimedwait, self.select
+        def prompt(self):
+            """With settle: whether each leader, exited before the waiter
+            was entered, had its group killed before any wait (a sleep, a
+            sigtimedwait with a timeout, a select, a blocking waitpid or
+            waitid), and was seen to exit (waitid) on the way."""
+            for g_ in self.leaders:
+                ev_ = self.events
+                if ("launched", g_) not in ev_ or ("kill", g_) not in ev_:
+                    return False
+                i_, j_ = ev_.index(("launched", g_)), ev_.index(("kill", g_))
+                if j_ < i_ or ("exited", g_) not in ev_[i_:j_] or any(e_[0] == "wait" for e_ in ev_[i_:j_]):
+                    return False
+            return self.settle and bool(self.leaders)
         def killed(self, pids):
             """Whether each of PIDS (None: a marker not read) was reaped from
             a launched leader's group with a SIGKILL status."""
@@ -2726,20 +2740,118 @@ try:
             except (OSError, ValueError):
                 return None
         return got_ if len(set(got_)) == len(got_) and all(v_ > 0 for v_ in got_) else None
-    collect.TIMEOUT = 20
+    # The in-process collections below run their waiter in this process:
+    # a waiter that never returns ends the whole test run (SIGKILL from a
+    # watchdog process, so that no thread of this one is started, and
+    # none can take a signal the tests send) after an hour, instead of
+    # hanging it. The watchdog is one process (it starts none), says it is
+    # armed before the cases begin, and stops by itself once this process
+    # is gone (its parent changes); it signals through a pidfd, never a reused pid.
+    hang_wd_ = subprocess.Popen([sys.executable, "-I", "-c",
+                                 "import os, signal, time\n"
+                                 "me, end = os.getppid(), time.monotonic() + 3600\n"
+                                 "fd = os.pidfd_open(me)\n"
+                                 "print('armed', flush=True)\n"
+                                 "while os.getppid() == me:\n"
+                                 "    if time.monotonic() > end:\n"
+                                 "        signal.pidfd_send_signal(fd, signal.SIGKILL)\n"
+                                 "        break\n"
+                                 "    time.sleep(1)\n"],
+                                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True)
+    # It is a safety net, never a verdict: one not armed within 60 s is
+    # killed and the run goes on without it (a warning), and one not
+    # reaped within 60 s of its kill at the end is left (a warning).
+    if not select.select([hang_wd_.stdout], [], [], 60)[0] or hang_wd_.stdout.readline() != "armed\n":
+        hang_wd_.kill()
+        print("tracker_test: warning: the run-wide watchdog did not arm; going on without it", file=sys.stderr)
+    hang_wd_.stdout.close()
+    # A generation step that times out is killed with everything it
+    # started: a background child must not outlive it.
+    late_ = os.path.join(work, "gen-late-marker")
+    slowgen_ = os.path.join(work, "gen-slow.sh")
+    with open(slowgen_, "w") as f:
+        # The child waits for a release that never comes (bounded, 300 s,
+        # so that a regression cannot leave it running), its pid published.
+        # Whether it was killed is read from its reaping (group_spy_), not
+        # from a marker racing a clock. Its parent, a subshell, exits at
+        # once, so that the child is the collector's (the subreaper's) to
+        # reap: no shell of the step can reap it first. The child publishes
+        # its own pid, and only once its parent has changed (it has been
+        # adopted): a published pid is one no shell of the step can reap.
+        # (Its own pid is read before the command substitution, whose
+        # $BASHPID is the substitution's; a failed read is not adoption.)
+        # The step itself outlives the timeout (400 s against 300 s).
+        f.write(f'( up=$BASHPID; ( me=$BASHPID; until pp=$(cut -d" " -f4 "/proc/$me/stat") && [ -n "$pp" ] '
+                f'&& [ "$pp" != "$up" ]; do sleep 0.01; done; '
+                f'echo "$me" >| "{late_}.pid.t" && mv -f "{late_}.pid.t" "{late_}.pid"; '
+                f'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done; '
+                f'touch "{late_}") & )\n'
+                f'sleep 400\n')
+    gen_programs(slowgen_)
+    old_timeout_ = collect.TIMEOUT
+    # A timeout that fires before the step has published its child tests
+    # nothing (there is no child yet): procgroup's clock (monotonic) runs
+    # as the real one until the child is published, then jumps past the
+    # 300 s timeout, so that the deadline passes then, and only then (the
+    # real 300 s bound one that is never published, which fails).
+    for x_ in (late_ + ".pid", late_ + ".pid.t"):
+        if os.path.exists(x_):
+            os.remove(x_)
+    real_pg_time_ = procgroup.time
+    def pg_clock_():
+        return time.monotonic() + (10 ** 6 if os.path.exists(late_ + ".pid") else 0)
+    procgroup.time = types.SimpleNamespace(monotonic=pg_clock_, sleep=lambda t_: time.sleep(t_))
+    collect.TIMEOUT = 300
     try:
-        with group_spy_() as spy_:
-            t0_ = time.monotonic()
-            rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
-            tl_ = time.monotonic() - t0_
+        with group_spy_() as spy0_:
+            rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
     finally:
         collect.TIMEOUT = old_timeout_
-    time.sleep(4)
+        procgroup.time = real_pg_time_
+    check("collect: a generation step that times out is killed with its children; the row is not collected",
+          rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
+          and spy0_.killed(pids_(late_ + ".pid")) and not os.path.exists(late_))
+    # A step that succeeds but leaves a child holding its output open is not
+    # waited for past its own exit: the row is collected, promptly, and the
+    # child is killed with the step's process group.
+    late2_ = os.path.join(work, "gen-linger-marker")
+    lingergen_ = os.path.join(work, "gen-linger.sh")
+    with open(lingergen_, "w") as f:
+        # Two members left, each holding the step's output, each pid
+        # published before the step exits, to check that each is reaped:
+        # a sleep, and a shell that waits for the sleep to end (it touches
+        # the marker if the sleep ends without it). Each one's parent, a
+        # subshell, exits at once, so that both are the collector's (the
+        # subreaper's) to reap: no shell of the step can reap them first.
+        f.write(open(genscript_).read()
+                + f'( sleep 300 & echo $! >| "{late2_}.b.t" && mv -f "{late2_}.b.t" "{late2_}.b" )\n'
+                + f'( (end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ] && kill -0 "$(cat "{late2_}.b")" '
+                  f'2>/dev/null; do sleep 0.1; done; touch "{late2_}") & '
+                  f'echo $! >| "{late2_}.a.t" && mv -f "{late2_}.a.t" "{late2_}.a" )\n')
+    gen_programs(lingergen_)
+    # Each is reaped by the step's wait, a member of its group (none is
+    # left a zombie under a PID 1 that never reaps): it is seen reaped
+    # there (waitpid of the step's group, -leader) with a SIGKILL status.
+    for x_ in (late2_ + ".a", late2_ + ".b"):
+        if os.path.exists(x_):
+            os.remove(x_)
+
+    # The step's timeout (400 s) is longer than the children's 300 s: a
+    # collection that waited past the step's exit, for them or for the
+    # deadline, would find them ended by themselves, not reaped with
+    # SIGKILL. No clock is read on the passing path.
+    collect.TIMEOUT = 400
+    try:
+        with group_spy_(settle=True) as spy_:
+            rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
+    finally:
+        collect.TIMEOUT = old_timeout_
     check("collect: a successful step with a lingering child is collected without waiting for it; the child is killed and reaped",
           rcl_ == 0 and "missing" not in cl_["programs"][0]
-          and spy_.killed(pids_(late2_ + ".a", late2_ + ".b"))
+          and spy_.killed(pids_(late2_ + ".a", late2_ + ".b")) and spy_.prompt()
           and cl_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
-          and tl_ < 15 and not os.path.exists(late2_))
+          and not os.path.exists(late2_))
     # Also with job control inherited (SHELLOPTS with `monitor`), which
     # would put Bash's jobs in process groups of their own: the step runs
     # without it.
@@ -2748,9 +2860,9 @@ try:
             os.remove(x_)
     old_so_ = os.environ.get("SHELLOPTS")
     os.environ["SHELLOPTS"] = "braceexpand:monitor"
-    collect.TIMEOUT = 20
+    collect.TIMEOUT = 400
     try:
-        with group_spy_() as spy3_:
+        with group_spy_(settle=True) as spy3_:
             rcm_, cm_ = run_gen(f'exec {host_gcc} "$@"\n', "cm.json")
     finally:
         collect.TIMEOUT = old_timeout_
@@ -2758,10 +2870,9 @@ try:
             del os.environ["SHELLOPTS"]
         else:
             os.environ["SHELLOPTS"] = old_so_
-    time.sleep(4)
     check("collect: under an inherited SHELLOPTS of monitor a step's lingering children are still in its group, killed and reaped",
           rcm_ == 0 and "missing" not in cm_["programs"][0]
-          and spy3_.killed(pids_(late2_ + ".a", late2_ + ".b")) and not os.path.exists(late2_))
+          and spy3_.killed(pids_(late2_ + ".a", late2_ + ".b")) and spy3_.prompt() and not os.path.exists(late2_))
     # A link-args file that cannot be decoded fails its row only: the
     # collection goes on to the next row.
     badla_ = os.path.join(work, "gen-badla.sh")
@@ -2786,19 +2897,38 @@ try:
     tick_ = os.path.join(work, "gen-tick")
     tickgen_ = os.path.join(work, "gen-tick.sh")
     with open(tickgen_, "w") as f:
-        # Bounded (30 s), so that a regression cannot leave it running; a
-        # member of its group published first, to check that it is killed
-        # and reaped.
-        f.write(f'sleep 60 & echo $! > "{tick_}.pid"\n'
-                f'end=$((SECONDS + 30)); while [ "$SECONDS" -lt "$end" ]; do echo x >> "{tick_}"; sleep 0.1; done\n')
+        # It ticks until told to stop (TICK.stop, which only a failing
+        # check's watchdog writes) or for 300 s, so that a regression
+        # cannot leave it running; then it marks that it ended by itself
+        # (TICK.ended). A member of its group is published first, to check
+        # that it is killed and reaped. No check reads a clock: a
+        # cancellation put off until the step ended by itself leaves
+        # TICK.ended.
+        # TICK.ready marks the first tick written (the handshake waits for
+        # it, not for TICK, which exists from before its first byte).
+        # The member ignores SIGTERM, SIGHUP and SIGINT: only a SIGKILL
+        # of the group ends it. It publishes its pid itself, once its traps
+        # are set, and the ticking (so TICK.ready) starts only after that.
+        f.write(f'( (trap "" TERM HUP INT; echo $BASHPID >| "{tick_}.pid.t" && mv -f "{tick_}.pid.t" "{tick_}.pid"; '
+                f'exec sleep 300) & )\n'
+                f'end=$((SECONDS + 300)); while [ ! -e "{tick_}.pid" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.01; done\n'
+                f'while [ "$SECONDS" -lt "$end" ] && [ ! -e "{tick_}.stop" ]; do '
+                f'echo x >> "{tick_}"; [ -e "{tick_}.ready" ] || touch "{tick_}.ready"; sleep 0.1; done\n'
+                f'touch "{tick_}.ended"\n')
     gen_programs(tickgen_)
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
     stand_in("gcc", f'exec {host_gcc} "$@"\n')
-    # Each well before the ticker's own 30 s end, so a cancellation put off
-    # until the step exits by itself fails.
+    # A watchdog that lets the ticker end by itself after 120 s, so that a
+    # collection that would wait for it fails (TICK.ended) instead of
+    # hanging; it only fires on the failing path.
+    def watchdog_():
+        w_ = threading.Timer(120, lambda: open(tick_ + ".stop", "w").close())
+        w_.daemon = True
+        w_.start()
+        return w_
     for sig_ in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        for x_ in (tick_, tick_ + ".pid"):
+        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended", tick_ + ".ready"):
             if os.path.exists(x_):
                 os.remove(x_)
         # The collection gets the signal unblocked, whatever this process's
@@ -2811,18 +2941,22 @@ try:
                                    cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, old_mask_)
+        # The handshake: the step has started ticking (bounded, 300 s, for a
+        # step that never starts).
         t0_ = time.monotonic()
-        while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
+        while not os.path.exists(tick_ + ".ready") and time.monotonic() - t0_ < 300:
             time.sleep(0.1)
-        t1_ = time.monotonic()
+        ready_ = os.path.exists(tick_ + ".ready")
         tp_.send_signal(sig_)
+        wd_ = watchdog_()
         try:
-            trc_ = tp_.wait(timeout=60)
+            trc_ = tp_.wait(timeout=300)
         except subprocess.TimeoutExpired:
             tp_.kill()
             tp_.wait()
             trc_ = None
-        tend_ = time.monotonic() - t1_
+        wd_.cancel()
+        wd_.join()
         tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         # The published member is no longer running (the collection, its
@@ -2835,35 +2969,41 @@ try:
             except OSError:
                 return True
         check(f"collect: {sig_.name} during a generation step ends the collection, promptly, and kills the step's process group",
-              trc_ == 128 + sig_ and tend_ < 15 and tsz_ > 0 and os.path.getsize(tick_) == tsz_
-              and tm_ is not None and gone_(tm_[0]))
+              ready_ and trc_ == 128 + sig_ and not os.path.exists(tick_ + ".ended") and tsz_ > 0
+              and os.path.getsize(tick_) == tsz_ and tm_ is not None and gone_(tm_[0]))
         # The same signal sent to the collection as a step's launch returns,
         # before the wait has begun, is held (blocked from the launch on),
         # then taken in the wait: _terminate, collect.py's own handler,
         # installed here for the in-process collection, exits, and the
         # step's group is still killed, its published member reaped.
-        for x_ in (tick_, tick_ + ".pid"):
+        for x_ in (tick_, tick_ + ".pid", tick_ + ".stop", tick_ + ".ended", tick_ + ".ready"):
             if os.path.exists(x_):
                 os.remove(x_)
         real_popen_ = collect.subprocess.Popen
         def popen_then_term_(*a_, **k_):
+            if k_.get("start_new_session"):
+                held_at_launch_.append(sig_ in signal.pthread_sigmask(signal.SIG_BLOCK, []))
             p_ = real_popen_(*a_, **k_)
             if k_.get("start_new_session"):
+                # The handshake: the step has started ticking (bounded,
+                # 300 s, for a step that never starts).
                 t1_ = time.monotonic()
-                while not os.path.exists(tick_) and time.monotonic() - t1_ < 30:
+                while not os.path.exists(tick_ + ".ready") and time.monotonic() - t1_ < 300:
                     time.sleep(0.05)
+                ready2_.append(os.path.exists(tick_ + ".ready"))
                 os.kill(os.getpid(), sig_)
+                wds_.append(watchdog_())
             return p_
         collect.subprocess.Popen = popen_then_term_
         # Taken in the wait (its frame), not at the mask's restore once the
         # step had ended by itself.
-        term_frames_ = []
+        term_frames_, held_at_launch_, ready2_ = [], [], []
         def term_(signum_, frame_):
             term_frames_.append(frame_.f_code.co_name)
             collect._terminate(signum_, frame_)
         old_term_ = signal.signal(sig_, term_)
         old_mask_ = signal.pthread_sigmask(signal.SIG_UNBLOCK, {sig_})
-        t2_ = time.monotonic()
+        wds_ = []
         try:
             with group_spy_() as spy2_:
                 run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
@@ -2875,12 +3015,19 @@ try:
             signal.signal(sig_, old_term_)
             collect.subprocess.Popen = real_popen_
             os.chdir(cwd)
-        tend2_ = time.monotonic() - t2_
+            for w_ in wds_:
+                w_.cancel()
+                w_.join()
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
         check(f"collect: a {sig_.name} sent as a step's launch returns is held until the wait takes it, and the step's group is still killed",
-              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and tend2_ < 25
-              and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
+              twin_ == 128 + sig_ and term_frames_ in (["wait_leader"], ["drain"]) and held_at_launch_ == [True] and ready2_ == [True]
+              and not os.path.exists(tick_ + ".ended") and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_ and spy2_.killed(pids_(tick_ + ".pid")))
+    hang_wd_.kill()
+    try:
+        hang_wd_.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        print(f"tracker_test: warning: the run-wide watchdog (pid {hang_wd_.pid}) was not reaped", file=sys.stderr)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: collect.main sets it to SIG_DFL for the
     # whole collection, which goes on, and it is ignored again after.

@@ -2,12 +2,12 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 """scripts/tracker/procgroup.py: run a command in a process group of its
 own, bounded, and leave nothing of it behind (docs/TRACKER.md), save a
-member still not reaped 5 s after the leader.
+member still not reaped REAP_BOUND (60 s) after the leader.
 
 run_group is subprocess.run for the tracker: on a timeout, an
 interrupt or the command's own exit, its whole process group (a
 compiler driver's cc1, as and ld too) is killed and reaped (the leader,
-then the rest for up to 5 s) before the result or the exception, which
+then the rest for up to 60 s) before the result or the exception, which
 is unchanged. collect.py runs a row's
 generation step with it (Program.generate), and tests/tracker_test.py
 its compiler and demo checks (run_bounded). Linux only (prctl, waitid,
@@ -36,6 +36,11 @@ HARMLESS = frozenset({signal.SIGCHLD, signal.SIGWINCH, signal.SIGURG, signal.SIG
 # refused in TAKEN.
 UNBLOCKABLE = frozenset({signal.SIGKILL, signal.SIGSTOP})
 STOPS = frozenset({signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU})
+
+
+# How long the reap of a group's members waits for one that SIGKILL
+# has not ended yet, after the leader.
+REAP_BOUND = 60
 
 
 def prctl(op, arg):
@@ -158,7 +163,7 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
       already done. TimeoutExpired, with CMD, TIMEOUT and the raw bytes
       captured on each stream (None for none), is made after the cleanup.
     - Once the leader is reaped (a wait without a bound), the reap of the
-      group's other members gives up after 5 s (a member stuck in
+      group's other members gives up after REAP_BOUND, 60 s (a member stuck in
       uninterruptible I/O): one left then stays this process's child, a
       zombie once it dies.
 
@@ -247,7 +252,11 @@ def run_group(cmd, timeout, *, cwd=None, env=None, input=NO_INPUT, text=False, k
                     except ProcessLookupError:
                         pass
                     pr.wait()
-                    reap_by = time.monotonic() + 5
+                    # REAP_BOUND: the loop ends as soon as the group is
+                    # empty; the bound is for a member that SIGKILL does
+                    # not end (uninterruptible I/O), slow to die on a
+                    # loaded host (#650).
+                    reap_by = time.monotonic() + REAP_BOUND
                     while True:
                         try:
                             if os.waitpid(-pr.pid, os.WNOHANG)[0] != 0:
