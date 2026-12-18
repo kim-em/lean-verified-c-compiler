@@ -78,8 +78,10 @@ relies on; #236 cites this section for them.
     idles (`envIdle`). `toImage` uses it to discharge `compile_safe`'s
     premise for every source execution.
   - Its **totality part** has the environment-progress premise: between
-    control passing to the environment and its next event that returns
-    control or ends the process, the environment takes finitely many
+    control passing to the environment and its next transfer of control
+    or terminal state (an event that returns control or ends the
+    process, or a silent trap, `.trapped` by `Step.asmTrap`), the
+    environment takes finitely many
     steps; and each pending operation (an external call or an
     inline-assembly block) makes finitely many callbacks and takes
     finitely many environment turns in all, so it reaches its return to
@@ -92,7 +94,12 @@ relies on; #236 cites this section for them.
   after the event's operations, a successful `BindParams` of the whole
   parameter list, not a placement for each parameter separately (see
   `C.Step.callInUB`: a failure to bind after decoding is undefined
-  behaviour, while a failure to decode is the environment's).
+  behaviour). Which failures are the environment's is the model's
+  precedence, not this note's (see `C.EnvViolation` and
+  `C.Step.callInUB`). A response with no valid shape is no source step
+  at all, not an `envBad`. A decoding that fails after permitted
+  operations is an `envBad`. Operations that disagree with memory are no
+  step, so an impossible response never excuses a memory mismatch.
 - **`C.CImplementsFrom`** with **`StartupEstablishes`**: the
   invariant-relative form over a private-state invariant `Inv`.
 
@@ -114,8 +121,12 @@ restriction, not the proof's `cfg`.
 `ImageGuarantee` is what `CImplements` means for the loaded image. It
 covers every call to `sym` reached from a matching startup
 (`ImageStart`) through a prefix with no contract violation by the
-environment, where the call's entry state is related to the source
-call's by the boundary relation (`Abi.EvMatch`, decision 50). For such a
+environment, whose entry pair has the entry-coverage witness below: a
+reachable, admitted source call whose entry event the boundary relation
+(`Abi.EvMatch`, decision 50, which relates events, not states) relates
+to the target's, and the continuation invariant relating the two entry
+states. The same source call derivation serves the admission check
+before binding and the continuation after it. For such a
 call, with no progress premise, every finite prefix of the image's trace
 up to the first matched contract violation by the environment
 (`envBad`), if there is one, is matched by a source prefix that has no
@@ -170,8 +181,12 @@ full lift, of which `toImage` needs only the snapshot part.
   `∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x` (see
   `Open.footprint`, which includes the 16 bytes below `stackLo`). A file check
   cannot establish it for an arbitrary `E`, so it stays an explicit
-  premise, discharged by constructing `E.imageArea` from the loaded
-  layout and proving coverage separately;
+  premise of the `E` the input proofs are about. Either the proofs are
+  instantiated with an `E` whose `imageArea` is built from the loaded
+  layout, or they come with coverage for their fixed `E`, or with a
+  lemma that transports them to such an `E`. So reusing one proof across
+  builds with different layouts or PIE biases needs one of these for
+  each build;
 - the source link's well-formedness (`C.Linked.WF`). It is checked at
   link time by a decision procedure proved sound
   (`Driver.CLinkCheck.wfCheck`, `wfCheck_sound`; `docs/TRUST.md`). The
@@ -194,8 +209,11 @@ activation.
 Its safety premise is the one `compile_safe` needs: every source
 execution from every matching start is free of undefined behaviour. It
 has two parts:
-- **startup**: `StartupOK` for every matching startup, proved on its own
-  (for example by evaluation on the units' initialisers);
+- **startup**: `C.StartupOK (srcOf T units) m` for every `m` with
+  `C.InitMem (srcOf T units) m` and `ImageMem T units L s₀ m`, before a
+  startup state is chosen (see `ImageStart`, whose other branch is
+  `.wrong`), proved on its own (for example by evaluation on the units'
+  initialisers);
 - **calls**: derived from the `CImplements` proofs when `E` admits a
   call only to a symbol with a proof, only with arguments and a shared
   entry state that satisfy its precondition, and with the scalar
@@ -206,10 +224,10 @@ has two parts:
   succeeds but binding fails, so admission must hold of the attempt,
   not only of entries the target witnesses (`SafeAt` quantifies over
   all matching source executions).
-  `E` admits a call through `EnvSpec.topLevel` with no external call
-  pending, and as a callback while something is pending, through every
-  `ContractOK` path: a pending external call's `Contract.allowed`, and a
-  pending inline-assembly block for which `asmMemory` holds, the only
+  `E` admits a call by the waiting stack, as `C.ContractOK` selects the
+  contract: through `EnvSpec.topLevel` only when the stack is empty, and
+  as a callback otherwise: through a pending external call's
+  `Contract.allowed`, or through a pending inline-assembly block for which `asmMemory` holds, the only
   kind that `asmRespOK` lets call back. The premise
   is that every contract that permits a callback into a proved symbol
   requires that proof's precondition, and that none permits a callback
@@ -298,7 +316,11 @@ with other operations and a longer trace, and the boundary relation's
 `callIn` case compares operation lists. So, until the full lift
 relates the two, both snapshot-only forms (`toImage` and the
 invariant-relative form) have a hypothesis that `E` admits no separate
-top-level source `envStep`. The snapshot-only target guarantee does
+top-level source `envStep`. This hypothesis restricts the first
+version; it is not the minimal condition. A weaker one would need a
+matching bundled source path for each target call, with safety kept
+over the other paths, since `SafeAt` asks for safety of every matching
+source execution. The snapshot-only target guarantee does
 not wait for the full FOLLOWUP-7 lift.
 
 `toImage` is sequential (the compiler's sequential target).
@@ -388,7 +410,7 @@ correspondence between source and AST, which for a frozen unit is
 outside the theorem. Some of them also enforce the documented
 GCC-compatible profile of the source path, which the theorem about the
 AST also does not need: for example the volatile-designator refusal and
-the pre-elaboration refusal of a folded `__atomic_is_lock_free` (see
+the elaboration-time profile refusal, before folding, of `__atomic_is_lock_free` (see
 `docs/C-SEMANTICS.md`). So a frozen acceptance is no evidence that
 those guards passed; until the frontend's pinned elaboration records the
 source facts they need (lcf#200's `elaboratePinned`), the frozen path
@@ -728,3 +750,26 @@ settles it.
   fixture.
 - PR 7 (round 9): a frozen note selects checking. The chosen profile
   (freestanding or hosted) supplies its own flags and startup evidence.
+- PR 7 (round 10): the loaded fixture distinguishes entry bytes from
+  return bytes. An admitted call changes an exported scalar, and the test
+  asserts the changed byte in the return snapshot. The invariant-relative
+  exit is exercised across a foreign yield, with a callback admitted only
+  after a foreign `envStep`.
+- Section 8's #237 row (round 10): `Contract.pre` already reads
+  `Mem.envView`, so only memory-aware response checks (`allowed`) and
+  the shared-view changes need #237. A trace-only `allowed` with a
+  return-memory postcondition does not.
+- PR 5 (round 10): the role evidence counts only lookups that
+  contributed definitions, not a `__has_include` probe or an include
+  skipped by a guard or `#pragma once`. When the record cannot tell,
+  the definitions are kept. A probe-plus-include test checks this.
+- PR 6 (round 10): which parts of `checkWith` the image path reuses
+  (AST decoding, intake, compilation), with the image's own note and
+  placement evidence in place of the intermediate `.o`, and a positive
+  replay without it; inventory multiplicity kept, with no `eraseDups`
+  before the tag check, tested with one declaration-only frozen object
+  linked twice.
+- PR 6 and PR 7 (round 10): in certificate mode, a staged link runs the
+  certificate inventory and AST replay before the source-replay loop of
+  `postLink`, so a mixed frozen and source link is refused at inventory,
+  with the source still available, and before publication.
