@@ -2880,6 +2880,23 @@ MUTATIONS += [
          test=("VerifiedCC/Target/OpenVolTests.lean", "hwFault_keeps_read")),
 ]
 
+# --- PR C2c, Codex's first review: the open model's two P1 fixes ---
+MUTATIONS += [
+    dict(id="c2c-ourrefs-symmods",
+         what="ourRefsOf: only modified references (symMods) count, so a plain reference of our code to a foreign label is no relocation target",
+         file=OPEN,
+         hunks=[("def ourRefsOf (L : Link.Linked) : List Nat :=\n  (ourMentionsOf L).filterMap (addrNat L)",
+                 "def ourRefsOf (L : Link.Linked) : List Nat :=\n  (L.pieces.filter (!·.foreign)).flatMap fun p => p.dirs.flatMap fun d =>\n"
+                 "    d.directive.symMods.filterMap fun (_, l) => addrNat L l")],
+         test=(OPEN_TESTS, "ourRefs_plain_label")),
+    dict(id="c2c-noreturn-any-exit",
+         what="NoReturn: a call out at the address of any label exit never returns, even when the units do not use exit",
+         file=OPEN,
+         hunks=[("  | .at pc => \"exit\" ∈ I.extNames ∧ I.base.addr \"exit\" = some pc",
+                 "  | .at pc => I.base.addr \"exit\" = some pc")],
+         test=(OPEN_TESTS, "exitAlias_returns")),
+]
+
 # Integration round 3: the pieces lie above address 0 and apart from the
 # stack (`Link.LinkLoaded.pieces`, psABI 3.3.2, 3.3.4).
 MUTATIONS += [
