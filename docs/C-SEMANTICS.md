@@ -2908,12 +2908,17 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   nodes.
 - **Nodes without a rule** (lean-c-frontend#230, #195): `__builtin_fabsf`
   and `__builtin_fabsl`, the `fabs` node at `float` and `long double`;
-  `__builtin_copysign`, `copysignf` and `copysignl` (C17 7.12.11.1; all
-  three are `Builtin.copysign`), and the roundings to an integral value
-  (`__builtin_floor`, `ceil`, `trunc`, `round`, `rint`, with their `f` and
-  `l` forms; `Builtin.copysign`, `Builtin.toIntegral`); and Clang's
-  elementwise minimum and maximum, `__builtin_elementwise_minimum`,
-  `maximum`, `minimumnum` and `maximumnum` (`Builtin.elementwise`), which
+  `__builtin_copysign`, `__builtin_copysignf` and `__builtin_copysignl`
+  (`Builtin.copysign`; the library's `copysign`, `copysignf` and
+  `copysignl`, C17 7.12.11.1, called through a declaration, are ordinary
+  calls); the roundings to an integral value, `__builtin_floor`,
+  `__builtin_ceil`, `__builtin_trunc`, `__builtin_round` and
+  `__builtin_rint` with their `f` and `l` forms (`__builtin_floorf`,
+  `__builtin_floorl`, ...; `Builtin.toIntegral`; the library's are C17
+  7.12.9); and Clang's elementwise minimum and maximum,
+  `__builtin_elementwise_minimum`, `__builtin_elementwise_maximum`,
+  `__builtin_elementwise_minimumnum` and `__builtin_elementwise_maximumnum`
+  (`Builtin.elementwise`), which
   are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
   only with the frontend's `Options.elementwiseBuiltins`, which the driver
   does not set (from the driver a direct call of the undeclared name is

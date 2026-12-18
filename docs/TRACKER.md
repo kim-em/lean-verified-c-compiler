@@ -417,12 +417,17 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `return-void-expr` (`stmt.return-value`). Since lean-c-frontend
 `f8a2f9da` (#526), three of them are no longer blocked by the frontend:
 - `math-builtins`: `copysign`, the roundings to an integral value and
-  Clang's elementwise minimum and maximum are now nodes. Such a node in a
-  definition the driver keeps (pruning drops an unused one, a system
-  header's unused `static inline` function for one) reaches the intake,
-  which refuses it (`slice.builtin`) until lvcc's semantics has rules for
-  them (#536); one that is not evaluated, as under `sizeof` (C17
-  6.5.3.4p2), is not refused. An evaluated call recognised as a builtin
+  Clang's elementwise minimum and maximum are now nodes. Such a node in
+  the AST of a definition the driver keeps (pruning drops an unused one,
+  a system header's unused `static inline` function for one) is refused
+  by the intake (`slice.builtin`) when its walk reaches the node, until
+  lvcc's semantics has rules for them (#536). A refused parent stops the
+  walk: `return 1.0 + __builtin_floor(x);` in a `double` function gets
+  `slice.type` on the addition and no `slice.builtin`. What decides is
+  the AST, not evaluation at run time: `0 && __builtin_floor(1.25)` is
+  refused although its right operand is never evaluated (C17 6.5.13p4),
+  while an ordinary `sizeof __builtin_floor(1.25)` is not, as elaboration
+  removes its operand (6.5.3.4p2). An evaluated call recognised as a builtin
   in a static initialiser, such as `double x = __builtin_floor(1.25);`, is
   the frontend's `init.not-constant` before the intake, under `frontend`. Their
   `slice.builtin` messages go to the same unblocker. The
@@ -436,8 +441,8 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   elaborates, and the intake refuses one that gives at least one element
   (`slice.init`, `GlobalInit.flexCount ≠ 0`, also for elements of no bytes;
   the structure type is refused on its own under `slice.type`; empty
-  braces, as in `{1, {}}`, add no flexible-member refusal, so for that
-  integer-only structure the unit gets only `slice.type`)
+  braces, as in `{1, {}}`, give `flexCount` 0 and so no flexible-member
+  `slice.init`, whatever other refusals the unit gets)
   until lvcc's semantics models its extent (#537). The frontend still
   refuses the other forms. `unsupported.flexible-init`, which goes to
   `flexible-init`, is for forms such as a nested member or a compound
@@ -445,7 +450,11 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   form (`struct S s = {1, {2}};` in a function), and
   `init.flexible-member`, for the static form outside a context where
   GNU extensions are allowed (an `__extension__` declaration reaches the
-  slice), go to `frontend`.
+  slice), go to `frontend`. Under `-std=c17`, the static form in a system
+  header passes the first elaboration and is refused by the driver's
+  overflow pass, which elaborates again with no system headers
+  (`Driver/Overflow.lean`), before the intake: it is a `driver.refusal`
+  quoting `[init.flexible-member]`, under `driver`.
 - `return-void-expr`: where GNU extensions are allowed (a GNU dialect, an
   `__extension__` region, a system header), the frontend elaborates
   returning a `void` expression to `e; return;` (lean-c-frontend#231).

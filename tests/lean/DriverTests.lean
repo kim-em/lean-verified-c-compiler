@@ -1258,38 +1258,42 @@ theorem overflow_anywhere : True := by
 /-- Strict C17. -/
 def strictC17 : LeanCFrontend.Options := { dialect := { std := .c17, gnu := false } }
 
-/-- `sizeof (void)` and an overflow in a header marked as a system header. -/
+/-- `sizeof (void)` and an overflow in `sysh.h`, entered as a user header
+(its entering marker has no flag 3, so a later marker's flag 3 does not
+make it a system header). -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
-/-- A `void` function returning a `void` expression, in `sysh.h`. -/
-def sysVoidRetSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\nvoid g(void);\nstatic inline void h(void) { return g(); }\n# 2 \"m.c\" 2\nint main(void) { h(); return 0; }\n"
+/-- `sizeof (void)` in a header entered as a system header (`1 3`). -/
+def realSysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nint flags[sizeof(void)];\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
 
-/-- The first pass with `sysh.h` taken for a system header, as the
-preprocessor reports a header of a system directory (`systemFiles`). -/
-def firstPassSys (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=
-  let (tu, _, _) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
-  (LeanCFrontend.Elab.elaborate fo (({} : Std.HashSet String).insert "sysh.h") tu).2
+/-- A `void` function returning a `void` expression, in a header entered
+as a system header. -/
+def sysVoidRetSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1 3\nvoid g(void);\nstatic inline void h(void) { return g(); }\n# 2 \"m.c\" 2\nint main(void) { h(); return 0; }\n"
 
 /-- `sizeof (void)` and an overflow in user code. -/
 def userVoidSrc : String := "_Bool flags[sizeof(void)] = {2147483647 + 1};\nint main(void) { return flags[0]; }\n"
 
 /-- PR #53, review 4: the check fails closed. An error of the second pass
 that the first did not report (here, given no first-pass diagnostics) makes
-the check incomplete; one the first pass reported does not. The pinned
-frontend's first pass refuses `sizeof (void)` in a header marked as a
-system header too, under strict C17. But a real unit reaches the
-incomplete case through another leniency: a system header's `return g();`
-with a `void` `g()` (a GNU extension, which the first pass allows in a
-system header since lean-c-frontend#231, and the second pass, with no
-system headers, refuses: `stmt.return-value`). -/
+the check incomplete; one the first pass reported does not. A real unit
+reaches the incomplete case: under strict C17 the pinned frontend's first
+pass allows, in a system header, GNU extensions that ISO C makes
+constraint violations (`gnuOk`), which the second pass, with no system
+headers, refuses. Two of them: `sizeof (void)` (C17 6.5.3.4p1;
+`expr.sizeof-incomplete`) and a `void` function's `return g();` with a
+`void` `g()` (6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`). In a
+user header (`sysVoidSrc`) the first pass refuses `sizeof (void)` too. -/
 theorem overflow_fail_closed : True := by
   run_tac expectEq ((firstPass strictC17 sysVoidSrc).any (·.severity == .error)) true
   run_tac expectEq (ovf strictC17 sysVoidSrc) 0
   run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" userVoidSrc #[] with
     | .incomplete _ => true | _ => false) true
   run_tac expectEq (ovf strictC17 userVoidSrc) 0
-  run_tac expectEq ((firstPassSys strictC17 sysVoidRetSrc).any (·.severity == .error)) false
-  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidRetSrc (firstPassSys strictC17 sysVoidRetSrc) with
+  run_tac expectEq ((firstPass strictC17 realSysVoidSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" realSysVoidSrc (firstPass strictC17 realSysVoidSrc) with
+    | .incomplete d => d.id == "expr.sizeof-incomplete" | _ => false) true
+  run_tac expectEq ((firstPass strictC17 sysVoidRetSrc).any (·.severity == .error)) false
+  run_tac expectEq (match Overflow.overflowIn strictC17 "m.c" sysVoidRetSrc (firstPass strictC17 sysVoidRetSrc) with
     | .incomplete d => d.id == "stmt.return-value" | _ => false) true
   trivial
 

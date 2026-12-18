@@ -823,7 +823,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
         -- for exact columns, `Driver.PlacementAttr`), with the host's
         -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
-        let base := InternalCpp.ioHost env.lookup none
+        -- The frontend's disk guard (`Env.onDiskIO`, lean-c-frontend#243):
+        -- a path that reaches the directory of its own headers by another
+        -- spelling is not read from the disk, as in its `runEnvIO`.
+        let base := InternalCpp.ioHost env.lookup none (onDisk := env.onDiskIO)
         let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
           let host : InternalCpp.Host IO.RealWorld :=
             { base with

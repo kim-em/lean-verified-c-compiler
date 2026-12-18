@@ -27,13 +27,15 @@ system_header` take `sizeof (void)` under `-std=c17`) would, without that
 leniency, stop at an error before it reaches, say, an initialiser that
 overflows (PR #53, review 4). So the check fails closed: an error of the
 second pass that the first did not report makes the check incomplete, and
-the driver refuses the unit. The pinned frontend refuses `sizeof (void)`
-in a system header too, but it has one such leniency that a real unit
-reaches: under `-std=c17`, a system header's `return e;` with a `void` `e`
-in a `void` function is a GNU extension the first pass allows (a system
-header is a context where GNU extensions are, lean-c-frontend#231) and
-the second pass, with no system headers, refuses (`stmt.return-value`).
-Such a unit is incomplete, and the driver refuses it
+the driver refuses the unit. A real unit reaches this: under `-std=c17`
+the pinned frontend's first pass allows in a system header the GNU
+extensions that ISO C makes constraint violations (`gnuOk`), which the
+second pass, with no system headers, refuses. Examples are `sizeof (void)`
+and `sizeof` of a function type (C17 6.5.3.4p1; `expr.sizeof-incomplete`,
+`expr.sizeof-function`), a `void` function's `return e;` with a `void` `e`
+(6.8.6.4p1, lean-c-frontend#231; `stmt.return-value`), and a static
+initialiser of a flexible array member (`init.flexible-member`). Such a
+unit is incomplete, and the driver refuses it
 (`tests/lean/DriverTests.lean`, `overflow_fail_closed`).
 -/
 
