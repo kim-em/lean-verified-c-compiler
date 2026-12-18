@@ -3318,12 +3318,12 @@ try:
     # and not otherwise.
     bk_ = ("lean-cc: '-g' is not supported: the verified backend that compiles 'a.c' does not implement it "
            "(docs/DRIVER.md, Code-generation settings)")
-    bkv_ = bk_.replace("'-g'", "'-fvisibility=hidden'")
+    bkv_ = bk_.replace("'-g'", "'-fvisibility=protected'")
     check("collect: the verified backend's refusal in its canonical spelling counts for the option that chose it",
           all(collect.option_refusal(bk_, ["-O1", g_, "-c", "a.c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
           and not collect.option_refusal(bk_, ["-O1", "-c", "a.c"])
           and not collect.option_refusal(bk_, ["-O1", "-g2", "-c", "b.c"])
-          and collect.option_refusal(bkv_, ["-fvisibility=hidden", "a.c"])
+          and collect.option_refusal(bkv_, ["-fvisibility=protected", "a.c"])
           and not collect.option_refusal(bkv_, ["-g", "a.c"])
           and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2", "a.c"]))
     # A source path with a newline, quoted by the backend's refusal: its
@@ -3378,7 +3378,7 @@ try:
           and gen.classify("driver.option", "'-g' is not supported: the verified backend that compiles 'a.c' does "
                            "not implement it (docs/DRIVER.md, Code-generation settings)", ru46_) == "hardening-debug"
           # The backend's other refusals are planned work, not by design.
-          and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
+          and gen.classify("driver.option", "'-fvisibility=protected' is not supported: the verified backend that "
                            "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
           == "pic"
           and gen.classify("driver.option", "'-ffunction-sections' is not supported: the verified backend that "
