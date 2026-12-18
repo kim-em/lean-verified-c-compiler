@@ -542,8 +542,8 @@ def MayAlias (m : Mem) (p q : Ptr) : Prop := PlaceWith m p q true
 def observe (m : Mem) (p q : Ptr) (r : Bool) : Mem :=
   { m with constraints := ⟨p, q, r⟩ :: m.constraints }
 
-/-- Pointer equality (C11 6.5.9p6), as in the spike (see `MayAlias`,
-`PlaceWith` and `observe`). -/
+/-- Pointer equality (C11 6.5.9p6; see `MayAlias`, `PlaceWith` and
+`observe`). -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → PtrEq m (.blk b o₁) (.blk b o₂) (o₁ == o₂)
   | known {p q a₁ a₂} : LivePtr m p → LivePtr m q →
