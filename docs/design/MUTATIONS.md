@@ -6160,6 +6160,32 @@ on that path it is equivalent.
 | `vis-img-weak` | ImageCheck | visProblems: a weak definition of a name our units make hidden counts as its strong definition | ImageTests `visibility_checked` | not measured |
 | `vis-img-defined` | ImageCheck | visProblems: an undefined entry of a hidden symbol counts as its definition (helper-level: modelWith passes only defined symbols) | ImageTests `visibility_checked` | not measured |
 
+## The edition (CHOICE-ORACLE.md section 10, PR 2)
+
+The library clauses take the calling unit's edition: the hunks of the
+mutations of `Step.extRet`, `Step.envStep`, `Step.envIdle`, `ContractOK`,
+`EnvViolation`, `CallStep.external`, `FltCallOut`, `Step.callIn`,
+`Step.callInVol`, `Step.callInUB`, `CStep.mainRet`, `CStep.mainRetUB`
+and `Contract.chk` follow the edition-indexed forms, with the faults they
+inject unchanged.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ed-contractok-c17` | C/Step | ContractOK: a response is judged at C17 whatever the edition of the pending call's unit | C/SemTestsEdition `response_c99_caller_checked` | not measured |
+| `ed-contractok-c99` | C/Step | ContractOK: a response is judged at C99 whatever the edition of the pending call's unit | C/SemTestsEdition `response_c17_caller_free` | not measured |
+| `ed-mainret-ub-c17` | C/Closed | CStep.mainRetUB: the implicit exit is judged at C17 whatever main's unit's edition | C/SemTestsEdition `main_return_c99_ub` | not measured |
+| `ed-mainret-c99` | C/Closed | CStep.mainRet: the implicit exit is judged at C99 whatever main's unit's edition | C/SemTestsEdition `main_return_c17_calls_exit` | not measured |
+| `ed-mainret-ub-unit0` | C/Closed | CStep.mainRetUB: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c99_ub` | not measured |
+| `ed-envstep-c17` | C/Step | Step.envStep: the environment's operations are judged at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad` | not measured |
+| `ed-mainret-unit0` | C/Closed | CStep.mainRet: the implicit exit is judged at unit 0's edition, not main's unit's | C/SemTestsEdition `main_return_unit1_c17_calls_exit` | not measured |
+| `ed-envviol-extret-c17` | C/Step | EnvViolation: a return is judged a violation at C17 whatever the call's edition | C/SemTestsEdition `response_c99_caller_envBad_step` | not measured |
+| `ed-envviol-envstep-c17` | C/Step | EnvViolation: the environment's operations are judged a violation at C17 whatever the call's edition | C/SemTestsEdition `envStep_c99_caller_envBad_step` | not measured |
+| `ed-mainret-c17` | C/Closed | CStep.mainRet: the implicit exit is judged at C17 whatever main's unit's edition | C/SemTestsEdition `main_return_c99_no_exit` | not measured |
+| `ed-mainret-ub-c99` | C/Closed | CStep.mainRetUB: the implicit exit is judged at C99 whatever main's unit's edition | C/SemTestsEdition `main_return_c17_no_ub` | not measured |
+| `ed-envviol-extret-c99` | C/Step | EnvViolation: a return is judged a violation at C99 whatever the call's edition | C/SemTestsEdition `response_c17_caller_no_violation` | not measured |
+| `ed-envviol-envstep-c99` | C/Step | EnvViolation: the environment's operations are judged a violation at C99 whatever the call's edition | C/SemTestsEdition `envStep_c17_caller_no_violation` | not measured |
+| `ed-base-c99` | C/Profile | Profile.base: the default profile is C99's | C/SemTestsEdition `base_is_c17` | not measured |
+
 ## Issue #440: a pointer's bytes rewritten through a character view
 
 `C/SemTestsPtrBytes.lean` pins what the memory model does with `int x =

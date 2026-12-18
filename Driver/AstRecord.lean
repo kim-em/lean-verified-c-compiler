@@ -38,9 +38,11 @@ open LeanCFrontend VerifiedCC
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
 
-/-- The record's format version: 2 since the visibility became a theorem
-input (`Opts.hiddenDefault`) and the note `vcc-unit-4` (#245). -/
-def formatVersion : Nat := 2
+/-- The record's format version: 3 since the visibility became a theorem
+input (`Opts.hiddenDefault`) and the note `vcc-unit-4` (#245); 2 since
+the profile names its edition (`config.profile.std`), which version 1's
+did not. -/
+def formatVersion : Nat := 3
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -80,7 +82,8 @@ def profileJson (p : C.Profile) : Json :=
          ("restrict", .str (match p.restrict with | .ignored => "ignored")),
          ("fpContract", .str (match p.fpContract with | .off => "off")),
          ("loops", .str (match p.loops with | .preserved => "preserved")),
-         ("overflow", .str (match p.overflow with | .undefined => "undefined"))]
+         ("overflow", .str (match p.overflow with | .undefined => "undefined")),
+         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17"))]
 
 /-- Is `j` the object `e`, its members in any order (each once)? -/
 def sameMembers (j e : Json) : Bool :=
@@ -90,9 +93,11 @@ def sameMembers (j e : Json) : Bool :=
   | _, _ => false
 
 /-- The profile a record names, if it is one (`profileJson`, its members
-in any order): today only `C.Profile.base`, the one profile there is. -/
+in any order): today `C.Profile.ofStd` of an edition, the choice fields
+having one value each. -/
 def profileOf? (j : Json) : Option C.Profile :=
-  if sameMembers j (profileJson C.Profile.base) then some C.Profile.base else none
+  [C.Std.c99, .c17].findSome? fun e =>
+    if sameMembers j (profileJson (C.Profile.ofStd e)) then some (C.Profile.ofStd e) else none
 
 def optLevelName : OptLevel → String
   | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
@@ -151,6 +156,10 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's visibility is not default or hidden"
   unless s.opts.hiddenDefault == s.codegen.hidden && s.note.hidden == s.codegen.hidden do
     throw "the unit's visibility is not the one of its code-generation settings"
+  -- The profile's edition is the one the note's dialect selects, as the
+  -- check asks (`checkWith`).
+  unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
+    throw "the profile's edition is not the one the unit record's dialect selects"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note
@@ -391,6 +400,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level, visibility or preprocessing than the record"
+  -- The profile's edition is the one the dialect selects (`editionOf`).
+  ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
+    "the record's profile names another edition of C than its dialect selects"
   -- The informational code-generation settings: present, of their types,
   -- `optLevel` among its spellings (its value is not otherwise checked: it
   -- changes no compiled code). `visibility` is a theorem input, read above

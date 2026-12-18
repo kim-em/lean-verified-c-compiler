@@ -75,9 +75,10 @@ first review):
   (`hidden`: `-fvisibility=hidden`, #245) reach the `Opts` of the statements (the
   pin fixes the application of `codeModelOf`, not its level-to-model
   mapping, which `tests/lean/DriverTests.lean` checks); that
-  the driver gives the profile, the level and the visibility its flags
-  or a record select (`Codegen.profile`, `Options.pieLevel`,
-  `Codegen.hidden`, a record's level and visibility) is outside
+  the driver gives the profile, the level and the visibility its flags,
+  its `-std=` or a record select (`Codegen.profile`, `Options.withStd`,
+  `Options.pieLevel`, `Codegen.hidden`, a record's dialect, level and
+  visibility) is outside
   this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
