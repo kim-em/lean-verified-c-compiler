@@ -4101,14 +4101,15 @@ try:
 
     def cmpj_(base, status):
         """A compare body as GitHub's: for `ahead`, a positive ahead_by, no
-        behind_by, the merge base BASE."""
+        behind_by, the base and merge base BASE."""
         by_ = dict(ahead=(3, 0), behind=(0, 2), diverged=(1, 1), identical=(0, 0)).get(status, (0, 0))
-        return dict(status=status, ahead_by=by_[0], behind_by=by_[1],
+        return dict(status=status, ahead_by=by_[0], behind_by=by_[1], base_commit=dict(sha=base),
                     merge_base_commit=dict(sha=base if status in ("ahead", "identical") else D_))
 
-    def st(state, url="", run="17"):
+    def st(state, url="", run="17", job="9"):
+        """A status as GitHub's (its deployment_url is filled in by world)."""
         return dict(state=state, environment_url=url,
-                    log_url=f"https://github.com/o/r/actions/runs/{run}/job/9")
+                    log_url=f"https://github.com/o/r/actions/runs/{run}/job/{job}")
 
     def deployed(rev, run="17"):
         """A real deployment's statuses, newest first, as GitHub records them
@@ -4128,10 +4129,13 @@ try:
         if on_main is not None:
             w[cmp_(sha, head)] = cmpj_(sha, on_main) if isinstance(on_main, str) else on_main
         if deps is not None:
-            w[DEPS_] = deps if isinstance(deps, (str, dict)) else [dict(id=i, sha=s) for i, s, _ in deps]
+            w[DEPS_] = (deps if isinstance(deps, (str, dict))
+                        else [dict(id=i, sha=s, environment="github-pages") for i, s, _ in deps])
             for i, _, sts in (deps if isinstance(deps, (tuple, list)) else ()):
                 if sts is not None:
-                    w[stat_(i)] = sts
+                    w[stat_(i)] = ([dict(dict(deployment_url=f"https://api.github.com/repos/o/r/deployments/{i}"),
+                                         **x_) if isinstance(x_, dict) else x_ for x_ in sts]
+                                   if isinstance(sts, list) else sts)
         for p_, r_ in (rels if rels is not None else {A_: "ahead"}).items():
             w[cmp_(p_, sha)] = cmpj_(p_, r_) if isinstance(r_, str) else r_
         return dict(answers=w, rcs=rcs or {}, sha=sha)
@@ -4179,7 +4183,17 @@ try:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
     T_, F_ = "publish=true", "publish=false"
     ALL_, DEPLOY_, EARLY_ = None, ["deploy"], ["current", "build", "ready"]
-    SELF_ = [st("in_progress", "", RUN_), st("queued", "", RUN_), st("waiting", "", RUN_)]
+    SELF_ = [st("in_progress", "", RUN_, "10"), st("queued", "", RUN_, "10"), st("waiting", "", RUN_, "10")]
+
+    def deps_(rows):
+        """World answers with the deployments list replaced by ROWS (raw)."""
+        w_ = world(deps=((7, A_, deployed(A_)),), rels={A_: "ahead"})
+        return dict(w_, answers=dict(w_["answers"], **{DEPS_: rows}))
+
+    def stat7_(sts, rels=None):
+        """World answers with deployment 7's statuses replaced by STS (raw)."""
+        w_ = world(deps=((7, C_, deployed(A_)),), rels=rels)
+        return dict(w_, answers=dict(w_["answers"], **{stat_(7): sts}))
     cases_ = [
         # (what, verdict, jobs, worlds)
         ("main's current head, reading no history (none is answered)", T_, ALL_,
@@ -4191,7 +4205,8 @@ try:
          [world(deps=((7, C_, deployed(B_)),), rels={})]),
         ("past no-op successes and the newest record when it is this run's own and unfinished", T_, DEPLOY_,
          [world(deps=((9, C_, SELF_), (8, C_, NOOP_), (6, C_, [st("inactive")] + NOOP_),
-                      (5, C_, deployed(A_))))]),
+                      (5, C_, deployed(A_)))),
+          world(deps=((9, C_, [st("pending", "", RUN_, "10")]), (5, C_, deployed(A_))))]),
         ("a real deployment marked inactive since (the status under the inactive one decides)", T_, DEPLOY_,
          [world(deps=((7, C_, [st("inactive"), st("inactive")] + deployed(A_)),))]),
         ("a deployment from before the URL carried the revision (the page URL alone): its sha", T_, DEPLOY_,
@@ -4202,6 +4217,8 @@ try:
           dict(world(), answers=dict(world()["answers"], **{HEAD_: dict(ref="refs/heads/other",
                                                                          object=dict(sha=C_, type="commit"))})),
           dict(world(head=B_), answers=dict(world(head=B_)["answers"],
+                                            **{HEAD_: dict(ref="refs/heads/main", object=dict(sha=B_, type="tag"))})),
+          dict(world(head=B_), answers=dict(world(head=B_)["answers"],
                                             **{HEAD_: dict(ref="refs/heads/main", object=dict(sha=B_ + "\n",
                                                                                              type="commit"))}))]),
         ("a revision not on main (behind, diverged, an API error, 'ahead' from a failed call, or 'ahead' that "
@@ -4210,14 +4227,21 @@ try:
           world(rcs={cmp_(B_, C_): 1}),
           world(on_main=dict(cmpj_(B_, "ahead"), ahead_by=0)),
           world(on_main=dict(cmpj_(B_, "ahead"), behind_by=1)),
-          world(on_main=dict(cmpj_(B_, "ahead"), merge_base_commit=dict(sha=C_)))]),
+          world(on_main=dict(cmpj_(B_, "ahead"), merge_base_commit=dict(sha=C_))),
+          world(on_main=dict(cmpj_(B_, "ahead"), ahead_by="3")),
+          world(on_main=dict(cmpj_(B_, "ahead"), ahead_by=1.5)),
+          world(on_main=dict(cmpj_(B_, "ahead"), behind_by="0")),
+          world(on_main=dict(cmpj_(B_, "ahead"), base_commit=dict(sha=C_)))]),
         ("a revision older than the page's, beside it, an API error comparing them, 'identical' for "
          "different revisions, or 'ahead' that its counts or merge base contradict", F_, DEPLOY_,
          [world(rels={A_: "behind"}), world(rels={A_: "diverged"}), world(rels={}),
           world(rels={A_: "identical"}), world(rcs={cmp_(A_, B_): 1}),
           world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by=0)}),
           world(rels={A_: dict(cmpj_(A_, "ahead"), behind_by=1)}),
-          world(rels={A_: dict(cmpj_(A_, "ahead"), merge_base_commit=dict(sha=B_))})]),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), merge_base_commit=dict(sha=B_))}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by="3")}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), ahead_by=1.5)}),
+          world(rels={A_: dict(cmpj_(A_, "ahead"), base_commit=dict(sha=D_))})]),
         ("the newest real deployment newer than this revision, an older one beneath it", F_, DEPLOY_,
          [world(deps=((8, C_, deployed(D_)), (7, C_, deployed(A_))), rels={D_: "behind", A_: "ahead"})]),
         # Each with an older real deployment, and (where one is named) the
@@ -4243,7 +4267,7 @@ try:
           world(deps=((8, C_, [st("inactive"), st("failure")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [st("in_progress", "", "99")]), (7, C_, deployed(A_)))),
           # An earlier attempt of this run, not the newest record.
-          world(deps=((9, C_, SELF_), (8, C_, SELF_), (7, C_, deployed(A_)))),
+          world(deps=((9, C_, SELF_), (8, C_, [st("in_progress", "", RUN_, "9")]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, NOOP_), (7, C_, SELF_), (6, C_, deployed(A_)))),
           world(deps=((8, C_, [st("failure", "", RUN_)]), (7, C_, deployed(A_)))),
           world(deps=((8, C_, [dict(st("in_progress", "", RUN_), state="weird")]), (7, C_, deployed(A_)))),
@@ -4267,7 +4291,34 @@ try:
           world(deps=((7, A_, [st("success", "https://example.net/")]),)),
           world(deps=((7, A_, [st("success", "https://example.net/?revision=" + D_)]),),
                 rels={A_: "ahead", D_: "ahead"}),
-          world(deps=((7, "zz", deployed(A_)),))]),
+          world(deps=((7, "zz", deployed(A_)),)),
+          # A row's sha that the shell would trim or split into a valid one
+          # (legacy and marked records, their revisions answered ahead).
+          deps_([dict(id=7, sha=A_ + " ", environment="github-pages")]),
+          deps_([dict(id=7, sha=A_ + "\n" + D_, environment="github-pages")]),
+          deps_([dict(id=7, sha=A_[:20] + "\u0000" + A_[20:], environment="github-pages")]),
+          deps_([dict(id=7.5, sha=A_, environment="github-pages")]),
+          # A row of another environment, a status of another deployment.
+          deps_([dict(id=7, sha=A_, environment="staging")]),
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_),
+                       deployment_url="https://api.github.com/repos/o/r/deployments/9")]),
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_),
+                       deployment_url="https://api.github.com/repos/x/r/deployments/7")]),
+          # A success missing its log_url, or with a non-string one.
+          stat7_([dict(deployment_url="https://api.github.com/repos/o/r/deployments/7", state="success",
+                       environment_url=PAGE_ + "?revision=" + A_)]),
+          stat7_([dict(st("success", PAGE_ + "?revision=" + A_), log_url=None,
+                       deployment_url="https://api.github.com/repos/o/r/deployments/7")]),
+          # An unfinished first record whose log URL names this run's id but
+          # another repository, or is not a URL.
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_),
+                                    log_url=f"https://github.com/x/r/actions/runs/{RUN_}/job/9")]),
+                      (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_), log_url=f"x/actions/runs/{RUN_}/job/9")]),
+                      (7, C_, deployed(A_)))),
+          world(deps=((8, C_, [dict(st("in_progress", "", RUN_),
+                                    log_url=f"https://github.com/o/r/actions/runs/{RUN_}/job/9\n")]),
+                      (7, C_, deployed(A_))))]),
     ]
     for what, want, jobs, ws in cases_:
         got_ = [newer(w, jobs) for w in ws]
@@ -4329,9 +4380,11 @@ check("tracker.yml: workflow permissions are contents: read only",
 
 def job_perms(text):
     """A job's own `permissions:` block, whole: every line after it up to
-    the next line indented no deeper than it, blank lines and comments
-    left out, each as (scope, level), or the raw line if it is not one."""
-    m = re.search(r"(?m)^    permissions:[ \t]*\n((?:(?:[ \t]*|      .*)\n)*)", text)
+    the next line indented no deeper than it that is not blank or a
+    comment (YAML lets a comment sit at any indentation), blank lines and
+    comments left out, each as (scope, level), or the raw line if it is
+    not one."""
+    m = re.search(r"(?m)^    permissions:[ \t]*\n((?:(?:[ \t]*(?:#.*)?|      .*)\n)*)", text)
     if not m:
         return []
     return [(lambda p_: (p_.group(1), p_.group(2)) if p_ else ln.strip())(

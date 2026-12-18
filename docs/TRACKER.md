@@ -26,7 +26,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
-| `tests/tracker_test.py` | unit tests (run by `tests/run.sh`) |
+| `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deploy check's need `jq`, which CI installs) |
 
 ## Collecting
 
@@ -548,20 +548,24 @@ run finished after the next merge. The page usually lags `main` by about
 one CI run (more after a cold build, or when a pending deploy job is
 replaced; below).
 
-The `newer` check reads, through the API (`gh api`), validating each
-answer in jq before the shell sees it (a malformed one reads as an API
-error, and an API error never publishes):
+The `newer` check reads, through the API (`gh api`), validating in jq,
+before the shell sees them, the answers that decide its verdict (a
+malformed one reads as an API error, and an API error never publishes;
+deployment rows after the first decisive one, and a record's older
+statuses beyond the shape check, are not used):
 - `main`'s head (`repos/{owner}/{repo}/git/ref/heads/main`: the ref
   `refs/heads/main`, a commit, a 40-hex SHA). The run's revision equal to
   it publishes, and nothing more is read;
 - otherwise, whether the revision is an ancestor of the head (`compare`:
-  status `ahead`, with `ahead_by` positive, `behind_by` zero and the
-  revision as merge base, from a call that succeeded). In the first three
+  status `ahead`, with `ahead_by` a positive integer, `behind_by` zero and
+  the revision as base and merge base, from a call that succeeded). In the first three
   jobs that is all: they only spare a build or a deploy job that could
   not publish.
 - In the deploy job (`FINAL`), the page's revision, from the
   `github-pages` deployments (`deployments: read`; the newest 100, and of
-  each the newest 100 statuses), newest first. A record is read by its
+  each the newest 100 statuses), newest first: a row must name the
+  `github-pages` environment and a 40-hex SHA, and each status its own
+  deployment (`deployment_url`). A record is read by its
   latest status, or, when that is `inactive` (GitHub marks a deployment
   inactive once a later one succeeds), by its newest status that is not.
   A success whose environment URL is this repository's page URL with
@@ -572,7 +576,9 @@ error, and an API error never publishes):
   head and the collected revision. A success with an empty URL is a job
   that deployed nothing, and is passed over, as is the newest record when
   its latest status is unfinished (`pending`, `queued`, `waiting` or
-  `in_progress`) and its log URL names this run: the deploy job's own.
+  `in_progress`) and its log URL is a job of this run in this repository
+  (`https://github.com/{owner}/{repo}/actions/runs/{run}/job/{job}`): the
+  deploy job's own.
   Any other record (a failure or error, which may still have deployed;
   another unfinished one, including an earlier attempt of this run; a
   malformed record or URL), or an API error, stops the search with the
@@ -580,8 +586,9 @@ error, and an API error never publishes):
 - then whether the revision follows the page's: equal to it (a run may
   publish the page's revision again), or `compare` `ahead` as above.
 
-When `main` has moved on and the page's revision is unknown, nothing
-publishes; until a run for `main`'s head publishes, the page waits. The
+When `main` has moved on and a run cannot read the page's revision,
+that run publishes nothing (another run, for `main`'s head or one that
+reads the history, may). The
 check runs four times, the same script in each job but for `FINAL`
 (`tests/tracker_test.py` runs it with a stand-in for `gh` that answers
 raw JSON through jq, as `gh --jq` does, and logs the endpoints called):

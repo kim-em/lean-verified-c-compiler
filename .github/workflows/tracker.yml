@@ -68,12 +68,14 @@ jobs:
           # unfinished record, a malformed one, an API error) leaves the
           # page's revision unknown, and then only main's head publishes.
           hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
-          # BASE...HEAD's compare: "ahead" only if the counts and the merge
-          # base agree that HEAD descends from BASE.
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
           ahead() {
             gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
-              and (.ahead_by | type) == "number" and .ahead_by > 0 and .behind_by == 0
-              and .merge_base_commit.sha == "'"$1"'" then "ahead" else "not ahead: \(.status)" end'
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
           }
           publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
@@ -95,15 +97,21 @@ jobs:
               owner=${REPO%%/*}
               url="https://${owner,,}.github.io/${REPO#*/}/"
               [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
               deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
-                if type == "array" then .[] | if (.id | type) == "number" and (.sha | type) == "string"
+                if type == "array" then .[] | if (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
                   then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
               first=true
               while read -r id dsha; do
-                [[ "$id" =~ ^[0-9]+$ ]] && hex "$dsha" || break
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
                 rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
                   def wellformed: type == "object" and (.state | type) == "string"
-                    and (.environment_url | type) == "string" and (.log_url | type) == "string";
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
                   if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
                   else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
                         else .[0] end) as $s
@@ -114,7 +122,7 @@ jobs:
                         and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
                         then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
                       elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
-                        and (.[0].log_url | test("/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+$"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
                         then "self"
                       else "bad" end
                   end') || break
@@ -267,12 +275,14 @@ jobs:
           # unfinished record, a malformed one, an API error) leaves the
           # page's revision unknown, and then only main's head publishes.
           hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
-          # BASE...HEAD's compare: "ahead" only if the counts and the merge
-          # base agree that HEAD descends from BASE.
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
           ahead() {
             gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
-              and (.ahead_by | type) == "number" and .ahead_by > 0 and .behind_by == 0
-              and .merge_base_commit.sha == "'"$1"'" then "ahead" else "not ahead: \(.status)" end'
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
           }
           publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
@@ -294,15 +304,21 @@ jobs:
               owner=${REPO%%/*}
               url="https://${owner,,}.github.io/${REPO#*/}/"
               [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
               deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
-                if type == "array" then .[] | if (.id | type) == "number" and (.sha | type) == "string"
+                if type == "array" then .[] | if (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
                   then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
               first=true
               while read -r id dsha; do
-                [[ "$id" =~ ^[0-9]+$ ]] && hex "$dsha" || break
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
                 rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
                   def wellformed: type == "object" and (.state | type) == "string"
-                    and (.environment_url | type) == "string" and (.log_url | type) == "string";
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
                   if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
                   else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
                         else .[0] end) as $s
@@ -313,7 +329,7 @@ jobs:
                         and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
                         then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
                       elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
-                        and (.[0].log_url | test("/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+$"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
                         then "self"
                       else "bad" end
                   end') || break
@@ -392,12 +408,14 @@ jobs:
           # unfinished record, a malformed one, an API error) leaves the
           # page's revision unknown, and then only main's head publishes.
           hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
-          # BASE...HEAD's compare: "ahead" only if the counts and the merge
-          # base agree that HEAD descends from BASE.
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
           ahead() {
             gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
-              and (.ahead_by | type) == "number" and .ahead_by > 0 and .behind_by == 0
-              and .merge_base_commit.sha == "'"$1"'" then "ahead" else "not ahead: \(.status)" end'
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
           }
           publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
@@ -419,15 +437,21 @@ jobs:
               owner=${REPO%%/*}
               url="https://${owner,,}.github.io/${REPO#*/}/"
               [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
               deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
-                if type == "array" then .[] | if (.id | type) == "number" and (.sha | type) == "string"
+                if type == "array" then .[] | if (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
                   then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
               first=true
               while read -r id dsha; do
-                [[ "$id" =~ ^[0-9]+$ ]] && hex "$dsha" || break
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
                 rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
                   def wellformed: type == "object" and (.state | type) == "string"
-                    and (.environment_url | type) == "string" and (.log_url | type) == "string";
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
                   if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
                   else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
                         else .[0] end) as $s
@@ -438,7 +462,7 @@ jobs:
                         and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
                         then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
                       elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
-                        and (.[0].log_url | test("/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+$"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
                         then "self"
                       else "bad" end
                   end') || break
@@ -525,12 +549,14 @@ jobs:
           # unfinished record, a malformed one, an API error) leaves the
           # page's revision unknown, and then only main's head publishes.
           hex() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
-          # BASE...HEAD's compare: "ahead" only if the counts and the merge
-          # base agree that HEAD descends from BASE.
+          # BASE...HEAD's compare: "ahead" only if the counts, the base and
+          # the merge base agree that HEAD descends from BASE.
           ahead() {
             gh api "repos/$REPO/compare/$1...$2?per_page=1" --jq 'if .status == "ahead"
-              and (.ahead_by | type) == "number" and .ahead_by > 0 and .behind_by == 0
-              and .merge_base_commit.sha == "'"$1"'" then "ahead" else "not ahead: \(.status)" end'
+              and (.ahead_by | type) == "number" and .ahead_by >= 1 and .ahead_by == (.ahead_by | floor)
+              and .behind_by == 0
+              and .base_commit.sha == "'"$1"'" and .merge_base_commit.sha == "'"$1"'"
+              then "ahead" else "not ahead: \(.status)" end'
           }
           publish=false; why=""; page=""
           head=$(gh api "repos/$REPO/git/ref/heads/main" --jq 'if .ref == "refs/heads/main"
@@ -552,15 +578,21 @@ jobs:
               owner=${REPO%%/*}
               url="https://${owner,,}.github.io/${REPO#*/}/"
               [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]] || GITHUB_RUN_ID=none
+              REPO_RE=${REPO//./\\\\.}
               deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '
-                if type == "array" then .[] | if (.id | type) == "number" and (.sha | type) == "string"
+                if type == "array" then .[] | if (.id | type) == "number" and .id >= 1 and .id == (.id | floor)
+                  and .environment == "github-pages"
+                  and (.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}\\z"))
                   then "\(.id) \(.sha)" else "bad" end else "bad" end') || deps="bad"
               first=true
               while read -r id dsha; do
-                [[ "$id" =~ ^[0-9]+$ ]] && hex "$dsha" || break
+                if ! [[ "$id" =~ ^[0-9]+$ ]] || ! hex "$dsha"; then break; fi
+                # $s in the filter is a jq variable.
+                # shellcheck disable=SC2016
                 rec=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=100" --jq '
                   def wellformed: type == "object" and (.state | type) == "string"
-                    and (.environment_url | type) == "string" and (.log_url | type) == "string";
+                    and (.environment_url | type) == "string" and (.log_url | type) == "string"
+                    and .deployment_url == "https://api.github.com/repos/'"$REPO"'/deployments/'"$id"'";
                   if type != "array" or length == 0 or (all(.[]; wellformed) | not) then "bad"
                   else (if .[0].state == "inactive" then ([.[] | select(.state != "inactive")] | first)
                         else .[0] end) as $s
@@ -571,7 +603,7 @@ jobs:
                         and ($s.environment_url | ltrimstr("'"$url"'?revision=") | test("\\A[0-9a-f]{40}\\z"))
                         then "deployed \($s.environment_url | ltrimstr("'"$url"'?revision="))"
                       elif (.[0].state | IN("pending", "queued", "waiting", "in_progress"))
-                        and (.[0].log_url | test("/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+$"))
+                        and (.[0].log_url | test("\\Ahttps://github\\.com/'"$REPO_RE"'/actions/runs/'"$GITHUB_RUN_ID"'/job/[0-9]+\\z"))
                         then "self"
                       else "bad" end
                   end') || break
