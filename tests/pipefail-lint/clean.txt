@@ -61,7 +61,7 @@ EOF
 )
 text
 EOF
-cat <<A | { cat <<B;                    # two in one substitution, read in order (#206)
+cat <<A | { cat <<B;                    # two at top level (the second in a group), read in order (#206)
 a
 A
 b
@@ -74,3 +74,4 @@ b
 B
 }
 )
+case x in x) : ;; esac||grep -q pat file   # || after an esac, no pipe (#206)

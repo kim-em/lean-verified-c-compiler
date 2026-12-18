@@ -2158,6 +2158,8 @@ if plt=$(mktemp -d); then
   outside_cannot nesthd.sh 'a here-document in a substitution while an outer one is pending'
   printf '{ cat <<A; } | cat < <(cat <<B\nb\nB\n)\na\nA\n' > "$plt/nesthd2.sh"
   outside_cannot nesthd2.sh 'a here-document in a substitution while an outer one is pending'
+  printf 'case x in x) : ;; esac|& tee log\n' > "$plt/esacamp.sh"
+  outside_cannot esacamp.sh '|&'
   rm -rf "$plt"
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
@@ -2590,6 +2592,7 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
 assert fs[7] in (b"", b"w"), fs[7]
 assert fs[8] in (b"0", b"1", b"2"), fs[8]
+assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
 assert fs[11] == b"0" and len(fs) == 12, fs[11:]

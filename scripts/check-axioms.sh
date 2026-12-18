@@ -25,7 +25,8 @@ print(roots[0])' "$lakefile" "$1"
 }
 # read_compiler FILE: the compiler file's options for
 # CheckStatementType (`c_args`), the driver's and the executable's modules
-# (`c_mods`) and the driver theorem (`c_thms`, whose axioms are checked).
+# (`c_mods`) and the driver's two equations (`c_thms`, `driver-eq` and
+# `emit-eq`, whose axioms are checked).
 # Each key exactly once (PR #96's first review). The temporary file is
 # removed on every return (fourth review).
 read_compiler() {

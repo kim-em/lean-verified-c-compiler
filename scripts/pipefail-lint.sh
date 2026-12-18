@@ -38,13 +38,17 @@
 # output process substitution, `>(...)`, is outside the subset (below):
 # refused, exit 2, whatever it holds. A finding is reported, and exempted, from
 # the first line of its pipeline, a compound command's first line
-# included; an exemption inside a substitution exempts only the pipelines
-# inside it. Every file is scanned, whether or not it sets pipefail
+# included (except a keyword compound, while/until/if/for/case, that
+# starts on a line after its pipe: its finding is reported, and exempted,
+# at the grep's line); an exemption inside a substitution exempts only
+# the pipelines inside it. Every file is scanned, whether or not it sets pipefail
 # itself, because a sourced helper inherits pipefail from its caller.
 #
 # THE SUBSET. pipefail-lint flags the quiet-grep patterns that appear in
 # this repository's scripts, and refuses anything else it cannot read; it
-# is not a bash parser. Each construct the scanner reads is tagged, and a
+# is not a bash parser. Each construct the scanner reads as code (not
+# inside double quotes, a ${...} or an arithmetic expansion, where it
+# opens what it finds untagged) is tagged, and a
 # tag outside the allowlist below (ALLOW, the constructs this
 # repository's scripts use) is a lint error: exit 2, `pipefail-lint:
 # FILE:LINE: cannot scan: CONSTRUCT is outside the subset the lint
@@ -78,7 +82,7 @@
 #        scripts/pipefail-lint.sh --repo DIR   every tracked *.sh of DIR
 #
 # Prints FILE:LINE: [KIND: ]TEXT for each finding, LINE the pipeline's
-# first. Exit 0: none; 1: findings; 2: no file given, `git ls-files`
+# first (but for the keyword-compound exception above). Exit 0: none; 1: findings; 2: no file given, `git ls-files`
 # failing or listing nothing, a file that cannot be read, one the
 # scanner cannot finish (an unterminated quote, substitution, group or
 # here-document), or a construct outside the subset. Nothing is taken for a clean scan unless every file was
@@ -370,7 +374,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
     if (c == "`") { if (t == "bt") pop(); else { use("`...`"); addc("\001"); pushcode("bt", inpiped(owner())) } i++; continue }
     if (c == "#" && !INW[k]) { use("a comment"); comment(substr(line, i)); i = n + 1; continue }
     if (c == " " || c == "\t") { endword(); i++; continue }
-    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); i++; continue }
+    # A | or ( in a case pattern; the word before it is ended first, so an
+    # esac it closes leaves the | to the pipeline (Codex round 55 on PR #206).
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); if (CASE[k] > 0 && CS[k, CASE[k]] == "pat") { i++; continue } }
     if (c == "|") {
       if (two == "||") { use("||"); sep("||"); i += 2; continue }
       use(two == "|&" ? "|&" : "a pipe |"); pipe(); i += (two == "|&") ? 2 : 1; continue
