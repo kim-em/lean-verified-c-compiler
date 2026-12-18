@@ -309,6 +309,12 @@ def cUnitLevels (args : List String) : Array (String × OptLevel) × Bool := Id.
     else if (frontendSeparate.contains a || a == "-o") && !rest.isEmpty then rest := rest.tail
   return (cUnits, pending)
 
+/-- The options each explicit `--c-unit` is compiled with (`main`, by
+`CUnit.compileCSrc`, in order): the invocation's frontend and code-model
+options `o`, at that unit's own level (`cUnitLevels`). -/
+def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
+  cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
+
 /-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL] [-O<level>]` (a code-model
 flag, one of `pieArgs`: `-fpie`, `-fPIE`, `-fno-pie`, `-fno-PIE`,
 `-fno-pic`, `-fno-PIC`): the
@@ -436,8 +442,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).
     let mut used : List String := []
-    for (v, lvl) in cUnits do
-      match ← CUnit.compileCSrc v { o with codegen := { o.codegen with optLevel := lvl } } used with
+    for (v, ov) in cUnitOptions o cUnits do
+      match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e

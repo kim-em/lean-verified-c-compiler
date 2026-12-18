@@ -61,8 +61,9 @@ A profiled run cut off by the deadline or the output bound is
 `timeout` or `mismatch` at once. Of one that finishes, the counters
 are judged first (so that a failure of `perf` itself is reported with
 its diagnostic, not as the workload's), then the workload's wait status
-(a signal is `mismatch`; an executable the wrapper could not start is
-`launch-failed`), then perf's exit and the output, and last the
+(a signal is `mismatch`; an executable the wrapper could not start, or
+a workload process it could not create, is `launch-failed`; no status
+recorded is `mismatch`), then perf's exit and the output, and last the
 instruction floor. A deadline runs from
 before the launch and covers the output and the exit together: output
 or an exit observed after it, or bytes read after it, are a timeout.
@@ -387,6 +388,8 @@ def perf(exe, ref, timeout, d, waiter):
         word = ""
     if word == "exec-failed":
         raise Failed("launch-failed", "profiled run: the executable could not be started")
+    if word == "spawn-failed":
+        raise Failed("launch-failed", "profiled run: the wrapper could not create the workload's process")
     try:
         ws = int(word)
     except ValueError:

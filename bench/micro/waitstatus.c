@@ -4,8 +4,11 @@
    workload. */
 /* waitstatus STATUS-FILE EXE: run EXE (no arguments, this environment)
    as a child, write its wait status (decimal) to STATUS-FILE, or
-   `exec-failed` if EXE could not be executed, and exit as it did (128 +
-   the signal for a signal; 127 for a failed exec). measure.py runs the
+   `exec-failed` if EXE could not be executed, or `spawn-failed` if the
+   child could not be created (pipe2 or fork failing, before EXE runs),
+   and exit as it did (128 + the signal for a signal; 127 for a failed
+   exec; 125 for a failed spawn). Failing after EXE ran (wait4, or
+   writing the status) writes no status word and exits 125. measure.py runs the
    profiled workload under it, since perf stat exits 0 for a workload
    killed by a signal. Without the C library (x86-64 Linux system calls
    only), so the instructions it adds to the profiled count are a few
@@ -21,17 +24,28 @@ static long sys(long n, long a, long b, long c, long d) {
 
 static void quit(long code) { for (;;) sys(60, code, 0, 0, 0); }
 
+/* Write a status word to the status file, opened before the child is
+   created, and exit with CODE (125 if the word cannot be written). */
+static void report(long fd, const char *w, long n, long code) {
+  if (sys(1, fd, (long)w, n, 0) != n || sys(3, fd, 0, 0, 0) != 0) quit(125);
+  quit(code);
+}
+
 void entry(long *sp) {
   long argc = sp[0];
   char **argv = (char **)(sp + 1);
   char **envp = argv + argc + 1;
   if (argc != 3) quit(125);
+  /* The status file is opened (close-on-exec) before the child exists,
+     so a failure to create the child is reported as such. */
+  long fd = sys(2, (long)argv[1], 01 | 0100 | 01000 | 02000000, 0600, 0); /* open O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC */
+  if (fd < 0) quit(125);
   /* A close-on-exec pipe tells a failed execve (a byte written) from a
      workload that ran and exited 127 (closed by the exec, nothing). */
   int fds[2];
-  if (sys(293, (long)fds, 02000000, 0, 0) != 0) quit(125); /* pipe2 O_CLOEXEC */
+  if (sys(293, (long)fds, 02000000, 0, 0) != 0) report(fd, "spawn-failed\n", 13, 125); /* pipe2 O_CLOEXEC */
   long pid = sys(57, 0, 0, 0, 0); /* fork */
-  if (pid < 0) quit(125);
+  if (pid < 0) report(fd, "spawn-failed\n", 13, 125);
   if (pid == 0) {
     char *args[2] = {argv[2], 0};
     sys(3, fds[0], 0, 0, 0);
@@ -44,12 +58,7 @@ void entry(long *sp) {
   if (sys(61, pid, (long)&status, 0, 0) != pid) quit(125); /* wait4 */
   char b;
   long failed = sys(0, fds[0], (long)&b, 1, 0) == 1; /* read */
-  long fd = sys(2, (long)argv[1], 01 | 0100 | 01000, 0600, 0); /* open O_WRONLY|O_CREAT|O_TRUNC */
-  if (fd < 0) quit(125);
-  if (failed) {
-    if (sys(1, fd, (long)"exec-failed\n", 12, 0) != 12 || sys(3, fd, 0, 0, 0) != 0) quit(125);
-    quit(127);
-  }
+  if (failed) report(fd, "exec-failed\n", 12, 127);
   char buf[16];
   int n = 0;
   u64 v = (unsigned)status;

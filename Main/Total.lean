@@ -19,7 +19,8 @@ the lowering's totality (`Proof.Lower.total`, from the first slice,
 checks after the middle end (`lin_checks_of_slice`, with
 `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
 library's checker's specification `checkSpec`, `NamesOk'` of the
-selected unit (`X64.selectFor o`, any optional rules), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
+selected unit (`X64.selectFor o`, with the level's rules `X64.rulesFor o`;
+the supporting lemmas over `selectWith opt` hold for any rule list), `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
 with `Placeable.emitUnit_placeable`, both kept by register allocation
 and SSA destruction: `Destruct.namesOk'_prepare`,
 `Destruct.unitChecks_prepare`, `Destruct.prepare_ok`). The statement's

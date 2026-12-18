@@ -1026,7 +1026,9 @@ replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other record is replayed
 (`CUnit.compileRecorded`): the frontend runs with the recorded options,
 and the unit is compiled with the recorded tag rather than a fresh
-`uniqueTag`, and with the code model of the recorded PIE level. A unit compiled in the
+`uniqueTag`, with the code model of the recorded PIE level, and at the
+recorded optimisation level (so a link at the default level still checks
+a unit compiled at `-O1` as it was compiled). A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
 `postLink` runs as for C compiled in the invocation: `CLinkCheck`
 across all the C units, `ifaceProblems`, the image check, and for

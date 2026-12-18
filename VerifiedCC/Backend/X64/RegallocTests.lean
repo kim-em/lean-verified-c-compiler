@@ -787,13 +787,16 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           let g := Compile.middle lc
           -- The middle end's output is in SSA form (SSA.md section 2).
           unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
-          -- Both selectors the levels use: every nonzero level's
-          -- (`select`, with `Rules.opt`), whose counts are recorded, and
-          -- the default `-O0`'s (`selectFor` at `.O0`, no optional rule),
-          -- checked alike but not counted.
+          -- Both selectors the levels use, each with the options
+          -- `compileUnit` passes at that level, to selection and to
+          -- emission alike: `-O1`'s (`selectFor` at `.O1`, with
+          -- `Rules.opt`, as every nonzero level), whose counts are
+          -- recorded, and the default `-O0`'s (no optional rule), checked
+          -- alike but not counted.
           let o0 : Compile.Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-          for (m, opt) in [(select g, true), (selectFor o0 g, false)] do
-            let lvl := if opt then "a nonzero level" else "-O0"
+          for (o, opt) in [({ o0 with optLevel := .O1 }, true), (o0, false)] do
+            let m := selectFor o g
+            let lvl := if opt then "-O1" else "-O0"
             let m' := Regalloc.unit m
             unless m'.check do throw (IO.userError s!"{f.path} ({lvl}): the allocated unit fails Mx.Unit.check")
             -- What `compileUnit` emits at that level: the allocated unit,
@@ -801,7 +804,7 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
             -- again).
             let m'' := Destruct.unit m'
             unless m''.check do throw (IO.userError s!"{f.path} ({lvl}): the destructed unit fails Mx.Unit.check")
-            unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m'' place).isOk do
+            unless (emit o m'' place).isOk do
               throw (IO.userError s!"{f.path} ({lvl}): the allocated, destructed unit does not emit")
             for (fn, fn') in m.funcs.zip m'.funcs do
               let n := regCount fn

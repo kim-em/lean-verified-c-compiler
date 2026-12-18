@@ -490,6 +490,15 @@ theorem tagOf_distinct : True := by
   (#[("z.c", "O0"), ("a.c", "O2"), ("b.c", "O2"), ("c.c", "Os"), ("d.c", "O0"), ("e.c", "Og"), ("f.c", "O3"), ("g.c", "O1")], false)
 #guard (CheckImage.cUnitLevels ["--check-image=i", "--c-unit=a.c", "-O2"]).2
 #guard !(CheckImage.cUnitLevels ["--check-image=i", "-O2", "--c-unit=a.c"]).2
+-- What `main` passes to `CUnit.compileCSrc` for each of them
+-- (`cUnitOptions`): the invocation's options (here its `-fPIE`), at each
+-- unit's exact level, in order, distinct nonzero levels kept apart.
+#guard (match Driver.parse ["-fPIE", "-DX=1"] with
+    | .ok o => (CheckImage.cUnitOptions o (CheckImage.cUnitLevels ["--check-image=i", "-O2", "--c-unit=a.c",
+        "-O3", "--c-unit=b.c", "-Os", "--c-unit=c.c", "-O0", "--c-unit=d.c", "-Og", "--c-unit=e.c"]).1).toList.map
+        fun (v, ov) => (v, optLevelName ov.codegen.optLevel, ov.codegen.pie)
+    | .error _ => []) ==
+  [("a.c", "O2", some 2), ("b.c", "O3", some 2), ("c.c", "Os", some 2), ("d.c", "O0", some 2), ("e.c", "Og", some 2)]
 
 /-! The standalone check replays the frontend options of `--c-unit`s
 (`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the

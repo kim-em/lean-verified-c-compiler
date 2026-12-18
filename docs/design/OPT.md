@@ -1118,7 +1118,7 @@ So milestone 8 is not closed by its own PRs alone: its exit criterion
 can first be met after milestone 9's VLA and atomics slices. Its passes
 land independently as their prerequisites allow, each with its measured
 benefit on what compiles.
-Question 1 in section 9 asks how this is to be recorded.
+Section 9, question 1, records how this is decided (milestone 8 stays open until that verdict).
 
 ## 5. The compile-time budget
 
@@ -1341,23 +1341,21 @@ measured benefit before it merges, with the corpus row in
 docs/BENCHMARKS.md. A PR whose measured benefit is negative does not
 enable its optimisation (section 7).
 
-## 9. Questions for the coordinator
+## 9. Decided questions
 
-1. **Milestone 8's exit criterion.** Milestone 8 cannot close until
-   the last workload builds, runs and passes an independent output check, that
-   is until milestone 9's VLA and atomics slices and the workloads' further
-   prerequisites (sections 3.3, 4.2). Options:
-   (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
-   9, and closes on the first protocol verdict that passes and meets the
-   rest of section 4.2's exit criterion (the code-size target, zero
-   fallbacks, checked `lean-cc` images, and the reference and candidate checked
-   against the same independently established expected outputs for the
-   timed workloads; a failing
-   verdict may come earlier), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
-   exit on the workloads that compile, the final verdict moving to
-   milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
-   **Recommended: (a).** Milestones already overlap (4 is open while 7 is
-   done), and the passes' value is measurable on the micro suite now.
+1. **Milestone 8's exit criterion** (decided 2026-12-18 by Kim, option
+   (a), ledger 84). Milestone 8 cannot close until the last workload
+   builds, runs and passes an independent output check, that is until
+   milestone 9's VLA and atomics slices and the workloads' further
+   prerequisites (sections 3.3, 4.2). So milestone 8 stays open, its PRs
+   landing alongside milestones 4 and 9. It closes on the first passing
+   protocol verdict that meets section 4.2: total loadable size geometric
+   mean at most 1.25 against gcc -O1, zero fallbacks, linked-image-check
+   evidence for the `lean-cc` images, and the reference and candidate
+   checked against the same independently established expected outputs.
+   A failing verdict may come earlier. PLAN.md is unchanged. (The options
+   not taken: a dated PLAN.md note giving an interim exit on the
+   workloads that compile, or reordering milestones 8 and 9.)
 
 ## 10. Left out, deliberately
 
