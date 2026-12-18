@@ -1411,6 +1411,9 @@ if [ -e "$so/plain.so" ]; then
   python3 -I "$src/corrupt.py" "$so/plain.so" "$so/init0.so" dyntag 12 0 2>"$so/corrupt-err" \
     && reject "shared object: DT_INIT at 0, no code" "DT_INIT: its target 0x0 is in no allocated executable section with file contents" checkso init0 lib \
     || fail "shared object: fixture init0: $(head -3 "$so/corrupt-err")"
+  python3 -I "$src/corrupt.py" "$so/plain.so" "$so/fini0.so" dyntag 13 0 2>"$so/corrupt-err" \
+    && reject "shared object: DT_FINI at 0, no code" "DT_FINI: its target 0x0 is in no allocated executable section with file contents" checkso fini0 lib \
+    || fail "shared object: fixture fini0: $(head -3 "$so/corrupt-err")"
   # The targets are the full check's: the loader's view passes init0.so.
   if [ -e "$so/init0.so" ]; then
     if "$cc" --check-image="$so/init0.so" --loader-only 2>"$so/err"; then
@@ -1429,7 +1432,8 @@ if [ -e "$so/plain.so" ]; then
     else fail "shared object: fixture tag$t: $(head -3 "$so/corrupt-err")"; fi
   done
   # A second DT_INIT past the terminator is not read: it passes.
-  if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tagpad.so" dynpad 12 "0x$(symhex plain twice)" 2>"$so/corrupt-err"; then
+  if python3 -I "$src/corrupt.py" "$so/plain.so" "$so/tagpad.so" dynpad 12 "0x$(symhex plain twice)" 2>"$so/corrupt-err" \
+    && premise "tagpad.so: its bytes differ from plain.so's" differs "$so/plain.so" "$so/tagpad.so"; then
     acceptso "a DT_INIT past the DT_NULL terminator (not read)" tagpad lib
   else fail "shared object: fixture tagpad: $(head -3 "$so/corrupt-err")"; fi
   # DT_RELACOUNT raised by one, over the first DT_RELA record that is not

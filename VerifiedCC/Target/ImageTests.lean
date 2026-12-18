@@ -1814,6 +1814,13 @@ theorem shared_slots : True := by
       dynsyms := (soLoadF 0x4000).dynsyms.map fun d => if d.index == 1 then { d with type := 0 } else d }).map toString)
     (soSlotMsg "0x4000"))
   run_tac expectEq ((sharedLoadProblems (soLoadF 0x3ff0 (more := [0x4008, 0x3ff8]))).map toString) (soSlotMsg "0x4008")
+  -- An unprotected slot of an `STT_OBJECT` symbol.
+  run_tac (expectEq ((sharedLoadProblems { soLoadF 0x4000 with
+      dynsyms := (soLoadF 0x4000).dynsyms.map fun d => if d.index == 1 then { d with type := 1 } else d }).map toString)
+    (soSlotMsg "0x4000"))
+  -- The loader's view reports writable initialiser and finaliser tables.
+  run_tac (expectEq (((loaderFileProblems (soLoadF 0x3ff8 (dynamic := [(25, 0x4800), (27, 8), (26, 0x4810), (28, 8)])) { sections := [], symbols := [] } none).map toString).filter
+    (·.startsWith "the dynamic loader's metadata")) (soMetaMsg "DT_INIT_ARRAY" "0x4800" "0x4808" ++ soMetaMsg "DT_FINI_ARRAY" "0x4810" "0x4818"))
   -- A slot in the second of two relocation sections.
   run_tac do
     let rs := soRelaSec 8 ".rela.dyn" [{ offset := 0x3ff0, type := 6, sym := 1, addend := 0 }]
@@ -1949,6 +1956,15 @@ theorem shared_meta : True := by
   run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (secs := [soSecAt ".gnu.hash" Elf.SHT_GNU_HASH 0x6010 16])
       (segs := [soRwLoadAt 0x6000 0x100, soRwLoadAt 0x8000 0x100]))).map toString)
     (soMetaMsg ".gnu.hash" "0x6010" "0x6020"))
+  -- A range whose ends are both on read-only pages, across a writable
+  -- load; a 9-byte table whose last byte is past the protected pages.
+  run_tac do
+    let f := soLoadF 0x3ff8 (relro := false) (dynamic := [(26, 0x2ff8), (28, 0x1010)])
+    let f : Elf.File := { f with segments := [soRoLoadAt 0x2000, soRwLoadAt 0x3000 0x1000, { soRoLoadAt 0x4000 with index := 7 }] }
+    expectEq (((sharedLoadProblems f).map toString).filter (·.startsWith "the dynamic loader's metadata"))
+      (soMetaMsg "DT_FINI_ARRAY" "0x2ff8" "0x4008")
+  run_tac (expectEq ((sharedLoadProblems (soLoadF 0x3ff8 (dynamic := [(26, 0x3ff8), (28, 9)]))).map toString)
+    (soMetaMsg "DT_FINI_ARRAY" "0x3ff8" "0x4001"))
   -- A range from the writable pages into a read-only load, for both
   -- tables.
   run_tac do
@@ -2170,6 +2186,16 @@ theorem shared_init_fini : True := by
     (·.startsWith "the shared object's")) (soInitMsg "DT_INIT_ARRAY entry 0" "its target 0x401000 is in our pieces"))
   run_tac (expectEq (((dynamicProblems (soInitF [(26, 0x3000), (28, 8)] [(0x3000, 0x401000)]) fixtureL).map toString).filter
     (·.startsWith "the shared object's")) (soInitMsg "DT_FINI_ARRAY entry 0" "its target 0x401000 is in our pieces"))
+  -- An array without its size tag, alone, through `dynamicProblems`; a
+  -- `DT_FINI` of 0.
+  run_tac do
+    for (t, nm) in [(25, "DT_INIT_ARRAY"), (26, "DT_FINI_ARRAY")] do
+      expectEq (((dynamicProblems (soInitF [(t, 0x3000)]) fixtureL).map toString).filter (·.startsWith "the shared object's"))
+        (soInitMsg nm "a table without its size tag, or a size tag without its table")
+  run_tac expectEq (soInitWhy (soInitF [(13, 0)])) (soInitMsg "DT_FINI" "its target 0x0 is in no allocated executable section with file contents")
+  -- A table around our data piece at `0x403000`, both its ends outside it.
+  run_tac (expectEq (soInitWhy (soInitF [(25, 0x402ff8), (27, 24)] [(0x402ff8, 0x401010), (0x403000, 0x401010), (0x403008, 0x401010)] (more := [soAcrossData])))
+    (soInitMsg "DT_INIT_ARRAY" "the table at 0x402ff8 meets our pieces"))
   -- A target in either of two text pieces of ours, by a tag and by an entry.
   run_tac do
     for a in [0x401000, 0x401100] do

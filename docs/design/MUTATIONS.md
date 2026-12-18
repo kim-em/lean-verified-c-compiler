@@ -4472,8 +4472,8 @@ covered by the Lean tests alone.
 
 After the first 40, a sweep of single-edit narrowings of each of these
 guards (first-only, last-only, one-type-only, one-section-only, a
-dropped conjunct) added the 89 rows from `sb-copy-weak` on, all killed
-by their named tests.
+dropped conjunct, and the endpoint-only and rounded forms of each) added
+the 102 rows from `sb-copy-weak` on, all killed by their named tests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4606,6 +4606,19 @@ by their named tests.
 | `sb-init-entry-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last entries are checked | Target/ImageTests `shared_init_fini` | |
 | `sb-init-wired-noinitarray` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or DT_FINI_ARRAY | Target/ImageTests `shared_init_fini` | |
 | `sb-init-short` | Target/ImageCheck | initFiniProblems: a table shorter than one entry is empty | Target/ImageTests `shared_init_fini` | |
+| `sb-copy-ends` | Target/Elf | dynRelocErrors: only a COPY first or last in its table is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-ends` | Target/Elf | dynRelocErrors: the defined-name slot rule only for a table's first or last record | Target/ElfTests `shared_relocs` | |
+| `sb-copy-sec-ends` | Target/Elf | dynRelocErrors: only a COPY in the first or last relocation section is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slot-sec-ends` | Target/Elf | dynRelocErrors: the defined-name slot rule only in the first or last relocation section | Target/ElfTests `shared_relocs` | |
+| `sb-defn-ends` | Target/Elf | dynRelocErrors: defined names only from the first and last definitions | Target/ElfTests `shared_relocs` | |
+| `sb-copy-le8` | Target/Elf | dynRelocErrors: only a COPY of at most 8 bytes is refused | Target/ElfTests `shared_relocs` | |
+| `sb-slots-functype` | Target/ImageCheck | sharedLoadProblems: only slots of STT_FUNC or STT_NOTYPE symbols are checked | Target/ImageTests `shared_slots` | |
+| `sb-meta-wr-endpoints` | Target/ImageCheck | sharedLoadProblems: a range meets a writable load only if an end byte is on it | Target/ImageTests `shared_meta` | |
+| `sb-meta-arr-round8` | Target/ImageCheck | sharedLoadProblems: an array's range rounded down to whole entries | Target/ImageTests `shared_meta` | |
+| `sb-loader-noarr` | Target/ImageCheck | loaderFileProblems: the arrays are not the loader's metadata | Target/ImageTests `shared_slots` | |
+| `sb-init-wired-pairs` | Target/ImageCheck | dynamicProblemsWith: callbacks are checked only with DT_INIT, DT_FINI or a size tag | Target/ImageTests `shared_init_fini` | |
+| `sb-init-fini0` | Target/ImageCheck | initFiniProblems: a DT_FINI of 0 is no finaliser | Target/ImageTests `shared_init_fini` | |
+| `sb-init-meets-ends` | Target/ImageCheck | initFiniProblems: only a table's first and last bytes are tested against our pieces | Target/ImageTests `shared_init_fini` | |
 
 ## Milestone 9, atomics: the C semantics
 

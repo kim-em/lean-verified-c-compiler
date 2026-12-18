@@ -2379,6 +2379,25 @@ theorem shared_relocs : True := by
     let g := sharedF (tags := sharedTags.filter fun (t, _) => ![7, 8, 9].contains t)
     let g : Elf.File := { g with dynsyms := defSlotSyms, dynRelocs := g.dynRelocs.filter (·.index == 7) }
     expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+  -- Middles: a COPY between two records; a defined slot between two
+  -- undefined ones; a table between two empty relocation sections (on the null section); the
+  -- slot's name defined between two other definitions; a 16-byte COPY.
+  run_tac do
+    let g : Elf.File := { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs => if rs.index == 8 then { rs with relocs := [rel8, copy5, glob6] } else rs }
+    expectEq (dynErr g) (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object"))
+    let three := [plt7, { plt7 with offset := 0x400108, sym := 2 }, { plt7 with offset := 0x400110 }]
+    let g : Elf.File := { sharedF with dynsyms := laterSlotSyms, dynRelocs := (sharedF).dynRelocs.map fun rs => if rs.index == 7 then { rs with relocs := three } else rs }
+    expectEq (dynErr g) (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let pad (f : Elf.File) : Elf.File :=
+      { f with dynRelocs := [{ index := 0, name := ".rela.a", target := 0, relocs := [] }] ++ f.dynRelocs ++ [{ index := 0, name := ".rela.b", target := 0, relocs := [] }] }
+    expectEq (dynErr (pad (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    expectEq (dynErr (pad { sharedF with dynsyms := defSlotSyms }))
+      (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let defd (i : Nat) (n : String) : Elf.Symbol := { index := i, name := n, value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 }
+    let g : Elf.File := { sharedF with dynsyms := dynSyms.take 2 ++ [defd 2 "a", defd 3 "labs", defd 4 "b"] }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g : Elf.File := { sharedF (dynRel := copy5) with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with size := 16 } else d }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
   -- A versioned definition (version index 2) of the slot's name.
   run_tac do
     let f := pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2]))
