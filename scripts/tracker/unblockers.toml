@@ -19,6 +19,10 @@
 #   issues     open issues (numbers) about it
 #   frontend_issues  lean-c-frontend issues (numbers) about it
 #   note       optional, one line shown on the page
+#   no_demo    why no program can have this unblocker as its only blocker
+#              today; every other unblocker has an only-blocker demo
+#              (programs.toml `witness`), which tests/tracker_test.py runs
+#              through lean-cc
 #
 # [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
 # error line "... [CODE]" (CODE is slice.*, bounds.*, names.* from this
@@ -39,26 +43,6 @@
 # When a PR merges or a new one opens, update `prs` here.
 
 # --- Intake PRs in flight ---------------------------------------------------
-
-[[unblocker]]
-id = "const"
-title = "const-qualified types in the intake"
-order = 10
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = [222]
-issues = []
-note = "const and restrict are in with #222; a type quoting const is refused for its other part (volatile, void, float), so no rule maps to this"
-
-[[unblocker]]
-id = "string-init"
-title = "Arrays initialised from string literals (char buf[] = \"ok\")"
-order = 11
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = [226]
-issues = []
-note = "#226 takes arrays initialised from string literals only; a string literal as an expression is the strings unblocker"
 
 [[unblocker]]
 id = "strings"
@@ -182,7 +166,7 @@ issues = []
 
 [[unblocker]]
 id = "enums-abi"
-title = "Enumerated types at the ABI boundary"
+title = "Enumerated types (objects of them and conversions from and to them)"
 order = 26
 plan = "milestones"
 milestone = "4 (language slices)"
@@ -391,6 +375,7 @@ milestone = ""
 prs = []
 issues = [537]
 frontend_issues = [214]
+no_demo = "a structure with a flexible array member is itself outside the slice (slice.type and slice.member, under aggregates), so every program with such an initialiser has aggregates too; the forms the frontend refuses outright (a nested member, a compound literal) GCC refuses as well"
 note = "since lean-c-frontend f8a2f9da the static GNU form elaborates and, when it reaches the intake, is refused there if it gives at least one element (slice.init, flexCount != 0; the structure type gets slice.type on its own; lvcc's semantics: #537); under -std=c17 a nonempty form in a system header outside an __extension__ declaration is refused by the driver's overflow pass instead (driver.refusal under driver, quoting init.flexible-member when that is the second pass's first new error and it finds no overflow); the frontend's unsupported.flexible-init still refuses forms such as a nested member or a file-scope compound literal (init.flexible-nonstatic, also for a compound literal in a function, and init.flexible-member go to frontend)"
 
 [[unblocker]]
@@ -432,6 +417,7 @@ plan = ""
 milestone = ""
 prs = []
 issues = []
+no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct"
 
 # --- Rules ------------------------------------------------------------------
 
@@ -468,6 +454,13 @@ code = "slice.type"
 quoted = "function type"
 unblocker = "fn-ptr"
 
+# long double and __int128 are not supported (PLAN.md, Language scope),
+# before the floating rule that 'long double' would match.
+[[rule]]
+code = "slice.type"
+quoted = "^(long double|__int128|unsigned __int128)$"
+unblocker = "unsupported"
+
 [[rule]]
 code = "slice.type"
 quoted = "\\b(float|double)\\b"
@@ -478,9 +471,10 @@ code = "slice.type"
 quoted = "\\bvoid\\b"
 unblocker = "void-ptr"
 
+# The intake names an enumerated type 'an enumerated type'.
 [[rule]]
 code = "slice.type"
-quoted = "\\benum\\b"
+quoted = "\\benum\\b|enumerated type"
 unblocker = "enums-abi"
 
 [[rule]]
@@ -510,6 +504,32 @@ unblocker = "d72-sequencing"
 [[rule]]
 code = "slice.pun"
 unblocker = "provenance"
+
+# A conversion from or to a type of its own unblocker: complex first
+# (its 'double' would be floats), then the unsupported types ('long
+# double' would be floats), then enumerated types.
+[[rule]]
+code = "slice.conv"
+quoted = "_Complex"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.conv"
+quoted = "^(long double|__int128|unsigned __int128)$"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.conv"
+quoted = "enumerated type"
+unblocker = "enums-abi"
+
+# An array decaying to a pointer to its first element (C17 6.3.2.1p3)
+# where the slice does not take it, a member array's: arrays as values,
+# not a pointer conversion.
+[[rule]]
+code = "slice.conv"
+match = "array-to-pointer decay"
+unblocker = "aggregates"
 
 [[rule]]
 code = "slice.conv"
@@ -595,6 +615,16 @@ unblocker = "complex"
 
 [[rule]]
 code = "slice.expr"
+quoted = "^(long double|__int128|unsigned __int128)$"
+unblocker = "unsupported"
+
+[[rule]]
+code = "slice.expr"
+quoted = "enumerated type"
+unblocker = "enums-abi"
+
+[[rule]]
+code = "slice.expr"
 match = "\\b(float|double)\\b|floating"
 unblocker = "floats"
 
@@ -618,11 +648,6 @@ unblocker = "aggregates"
 code = "slice.init"
 match = "flexible array member elements"
 unblocker = "flexible-init"
-
-[[rule]]
-code = "slice.init"
-match = "string initialisers"
-unblocker = "string-init"
 
 [[rule]]
 code = "slice.init"

@@ -92,6 +92,8 @@ def load_unblockers(path):
                 raise DataError(f"{path}: {uid}: {k} must be positive integers")
         if not isinstance(u.get("order"), int):
             raise DataError(f"{path}: {uid}: order must be an integer")
+        if "no_demo" in u and not (isinstance(u["no_demo"], str) and u["no_demo"].strip()):
+            raise DataError(f"{path}: {uid}: no_demo must be a reason")
         if u.get("plan") and not re.match(r"^[a-z0-9-]+$", u["plan"]):
             raise DataError(f"{path}: {uid}: plan must be a heading slug")
         ubs[uid] = u
@@ -463,11 +465,36 @@ def program_status(p):
     return r.get("status", "error") if r else "missing"
 
 
+# A variadic definition gets two refusals at its own location (#335): the
+# slice.abi one, which says it is a definition, and slice.function's "is
+# variadic", which a call of a variadic function gets too (at the call).
+VARIADIC_DEF = re.compile(r"^the function '([^']*)' is variadic, and a variadic definition ")
+VARIADIC_FN = re.compile(r"^function '([^']*)' is variadic; ")
+
+
+def variadic_defs(diags):
+    """The (file, line, col, name) of each variadic definition DIAGS refuse
+    (slice.abi), with a location."""
+    out = set()
+    for d in diags:
+        m = VARIADIC_DEF.match(d.get("message", "")) if d.get("code") == "slice.abi" else None
+        if m and d.get("file") is not None and d.get("line") is not None:
+            out.add((d.get("file"), d.get("line"), d.get("col"), m.group(1)))
+    return out
+
+
 def reasons(p, rules):
-    """{unblocker: {(code, normalised message): [diagnostics]}} of P."""
+    """{unblocker: {(code, normalised message): [diagnostics]}} of P. A
+    slice.function "is variadic" refusal at the location of the slice.abi
+    refusal of the same function's variadic definition is that definition's
+    (varargs-defs), not a call's."""
     out = {}
+    defs = variadic_defs(p.get("diagnostics", []))
     for d in p.get("diagnostics", []):
         u = classify(d.get("code"), d.get("message", ""), rules)
+        m = VARIADIC_FN.match(d.get("message", "")) if d.get("code") == "slice.function" else None
+        if m and (d.get("file"), d.get("line"), d.get("col"), m.group(1)) in defs:
+            u = "varargs-defs"
         out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
     if program_status(p) != "refused":
         # An error or a failed link is not a refusal: its messages are shown
