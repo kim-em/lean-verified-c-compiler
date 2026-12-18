@@ -662,7 +662,7 @@ their clauses:
 | left shift of a signed type (after promotion), by `0 ≤ E2 < N`: the two's-complement reading of `E1 × 2^E2` modulo `2^N`, GCC's, also for a negative `E1` or a result not representable (more defined than C17, *Integers*), at run time: where the frontend evaluates such a shift (a negative `E1`, or `E1 × 2^E2` not representable) in a constant expression and reports `const.overflow`, the driver refuses the file (#450; `1 << 30` and an unevaluated `sizeof(1 << 31)` are accepted); of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
 | right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
 | signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
-| division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in any signed type: the quotient is not representable): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver (`Driver/FoldedRem.lean`, *Known restrictions*) |
+| division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in any signed type: the quotient is not representable): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver's source path (`Driver/FoldedRem.lean`, *Known restrictions*; a frozen AST no longer shows it) |
 | `sizeof` of an integer type: its size, of type `size_t` (`unsigned long`) | 6.5.3.4p2, p5 | the frontend folds it to a constant |
 | pointer arithmetic with an index of any integer type, scaled by the element size; undefined outside the array object | 6.5.6p8 | `Mem.PtrAdd` |
 | compound assignment: the operation in the common type, converted back | 6.5.16.2p3 | `compoundAssign` (`convInt` twice) |
@@ -721,8 +721,8 @@ not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 either (6.5.1.1p3) and contributes only its type. Neither evaluates an
 increment in the builtin's operand (all in
 `tests/intake/accept/builtins.c`). One more restriction applies there:
-the driver refuses a `%` or `%=` whose node elaboration folded to a
-constant or discarded (`Driver/FoldedRem.lean`, *Restrictions of the
+the driver's source path refuses a `%` or `%=` whose node elaboration folded to a
+constant or discarded (a frozen AST no longer shows one) (`Driver/FoldedRem.lean`, *Restrictions of the
 supported domain*). An operand of `sizeof` and a `_Generic` controlling
 expression are discarded, so `sizeof(__builtin_popcount(x % 2))`, or a
 `_Generic` whose controlling expression contains a `%`, is refused. A
@@ -11564,7 +11564,7 @@ array bound, a static initialiser, an enumerator, a `case` label) is
 refused whatever its fold checks (its fold once did not check that the
 quotient is representable, 6.5.5p6: `1 + (LLONG_MIN % -1L)` folded to
 `1` with no warning; the frontend now reports that overflow), and one in an operand that is never evaluated (`sizeof (1 %
-0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc` refuses both, every
+0)`, 6.5.3.4p2) is discarded, not evaluated; `lean-cc`'s source path refuses both, every
 `%` and `%=` token of the preprocessed unit, system headers included,
 that is no remainder node of an elaborated function body
 (`Driver/FoldedRem.lean`, issue #48, PR #53), also the defined
@@ -11592,7 +11592,7 @@ objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
 does for a pointer converted to an integer, then a repin); a GNU `case`
-range (`case lo ... hi`): `lean-cc` refuses every `case` label of the
+range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`
 pairing with a `?` of a conditional in the label does not end it), `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69).
@@ -11620,7 +11620,7 @@ in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
 declares no object, only a function (also through a `typedef` name or
 `typeof`), is rejected by the frontend itself (`[stmt.for-decl]`,
 "declares no object"); a function declarator beside an object, which the
-frontend's elaboration erases, is rejected by `lean-cc` from the syntax
+frontend's elaboration erases, is rejected by `lean-cc`'s source path from the syntax
 tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
 walk reaches, which does not descend into expressions, so a `for` inside
 a statement expression is not checked, issue #316);
