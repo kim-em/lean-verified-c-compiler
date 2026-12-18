@@ -10045,9 +10045,9 @@ are about the open semantics `openLTS` in an environment `E`.
 `_Noreturn` `h` (`hN_unsafe`, by `safe`), a return that cannot share
 what the environment reaches (`h_stuck_rejected`, by `noStuck`), a
 return that breaks an invariant of the user's (`h_breaks_priv`, by
-`KeepsInv.ret`; `y_breaks_priv`, an `asm` block that breaks it before
-yielding, by `KeepsInv.yield`), a trap and a process end the specification rules out
-(`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
+`KeepsInv.ret`), an `asm` block that breaks it before yielding
+(`y_breaks_priv`, by `KeepsInv.yield`), a trap and a process end the
+specification rules out (`t_trap_rejected`, `x_halt_rejected`) and `int g() { while (1); }`
 (`g_diverges`, by `total`). `h_flag_not_eight` takes the invariant
 after the call's operations, which make it true; `h_pre_false` assumes
 the precondition; `hg_not_h_at_64` puts

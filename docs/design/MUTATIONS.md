@@ -6240,15 +6240,17 @@ named test.
 | `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_flag_not_eight` | not measured |
 
 The proofs that the semantics keeps `Mem.EnvClosed`
-(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add four mutants. The
-tests of `SemTestsCallSpec` do not import the proofs, so a mutant that
-breaks a proof still reaches its named test there. The 21 were run
-together (`scripts/mutation_check.py -j 4`, without the artifact cache),
+(`VerifiedCC/Proof/CallSpec/EnvClosed.lean`) add four mutants: three
+name general proofs there, and `cs-keepsinv-yield` names the fixture
+`y_breaks_priv` of `SemTestsCallSpec`, which does not import the proofs,
+so a mutant that breaks a proof still reaches it. All the identifiers
+of both tables were run together (`python3 scripts/mutation_check.py
+-j 4` followed by the identifiers, with `LAKE_ARTIFACT_CACHE=false`),
 each killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `cs-yields-asm` | C/CallSpec | Yields: an asm block with asmMemory = false (an empty basic asm, an extended asm without a memory clobber) yields with a callback admissible | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
+| `cs-yields-asm` | C/CallSpec | Yields: an asm event with asmMemory = false (an empty basic asm, an extended asm without a memory clobber) is classified as yielding | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
 | `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | C/SemTestsCallSpec `y_breaks_priv` | not measured |
 | `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
 | `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |

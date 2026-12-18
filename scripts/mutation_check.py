@@ -18055,7 +18055,7 @@ MUTATIONS += [
          hunks=[("CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "CallerStack stk → Inv m →")],
          test=(C_TESTS_CS, "h_flag_not_eight")),
     dict(id="cs-yields-asm",
-         what="Yields: an asm block with asmMemory = false yields with a callback admissible",
+         what="Yields: an asm event with asmMemory = false is classified as yielding",
          file=C_CALLSPEC,
          hunks=[("  | .asm info _ => asmMemory info = true\n", "  | .asm _ _ => True\n")],
          test=(PROOF_CS, "yields_admissible")),

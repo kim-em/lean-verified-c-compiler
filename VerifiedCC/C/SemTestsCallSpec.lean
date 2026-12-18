@@ -28,7 +28,7 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
 * a broken invariant is rejected: `h_breaks_priv` (`h`'s return shares
   an exposed private block: `KeepsInv.ret`), `y_breaks_priv` (so does
   `int y() { asm ("nop"); }`'s block, before it yields: `KeepsInv.yield`);
-* which events yield: `yields_cases`;
+* which events yield, checked directly: `yields_cases`;
 * the invariant is assumed after the call's operations:
   `h_flag_not_eight` (the operations make it true), and the
   precondition is assumed: `h_pre_false`;
@@ -1052,18 +1052,20 @@ theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x"
 memory (`asmMemory`), so control passes to the environment with a
 callback admissible. -/
 
-/-- Which events yield (`Yields`): an external call, an `asm` block with
-a `"memory"` clobber or a non-empty basic one; not an empty basic `asm`,
-nor a return. -/
 def memInfo : AsmInfo := { template := "", volatile := true, outputs := #[], inputs := #[], clobbers := #["memory"] }
 
 def nopInfo : AsmInfo := { template := "nop", basic := true, volatile := true, outputs := #[], inputs := #[], clobbers := #[] }
 
+/-- Which events yield (`Yields`), checked directly: an external call,
+an `asm` block with a `"memory"` clobber or a non-empty basic one; not
+an empty basic `asm`, a return, or a turn of a pending operation
+(`envStep`, `asmStep`). (`cs-yields-asm`'s test is the proof
+`yields_admissible`.) -/
 theorem yields_cases :
     Yields (.extCall "g" []) ∧ Yields (.asm memInfo []) ∧ Yields (.asm nopInfo []) ∧ ¬ Yields (.asm xInfo []) ∧
-      ¬ Yields (.retOut none) :=
+      ¬ Yields (.retOut none) ∧ ¬ Yields (.envStep []) ∧ ¬ Yields (.asmStep []) :=
   ⟨trivial, (by decide +kernel : asmMemory memInfo = true), (by decide : asmMemory nopInfo = true),
-    by simp only [Yields]; decide, id⟩
+    by simp only [Yields]; decide, id, id, id⟩
 
 def yBody : FunctionBody := { params := #[], locals := #[], knr := false, body := .asm nopInfo #[] #[] }
 
@@ -1098,16 +1100,21 @@ theorem expose_y : Mem.ExposeClosure [] yMem yShared := by
     · rfl
     · exact absurd rfl h1
 
+/-- An environment whose contract for `y`'s block permits no response:
+no end of the block (`asmRet`), so `y` never returns, and no callback. -/
+def Eno : EnvSpec := { asm := fun _ => { allowed := fun _ _ _ _ => False } }
+
 /-- The steps of a call of `y` at 64 to its `asm` block, which shares
 block 1 and passes control to the environment. -/
+
 theorem y_runs :
-    Star (openLTS LY EnvSpec.any) (.wait [] yMem, []) [hCall, .asm nopInfo []]
+    Star (openLTS LY Eno) (.wait [] yMem, []) [hCall, .asm nopInfo []]
       (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared, [hCall, .asm nopInfo []]) := by
-  have h1 : (openLTS LY EnvSpec.any).step (.wait [] yMem, []) (some hCall)
+  have h1 : (openLTS LY Eno).step (.wait [] yMem, []) (some hCall)
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (by decide) .nil .nil rfl .nil, rfl⟩
-  have h2 : (openLTS LY EnvSpec.any).step
+  have h2 : (openLTS LY Eno).step
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
       (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
         [hCall, .asm nopInfo []]) := by
@@ -1118,26 +1125,12 @@ theorem y_runs :
   simpa using Star.step h1 (Star.step h2 (.refl _))
 
 /-- **A broken invariant at a yield is rejected** (`KeepsInv.yield`): `y`
-is called with block 1 private, and its `asm` block shares it before
-passing control to the environment, so it does not keep `PrivOne` there. -/
-theorem y_breaks_priv : ¬ CImplementsFrom LY EnvSpec.any PrivOne ⟨none, "y"⟩ anySpec := by
-  intro hI
-  have ht : CallInTarget LY yMem 64 0 yF yBody := ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have huniq : ∀ u d body, CallInTarget LY yMem 64 u d body → u = 0 ∧ d = yF ∧ body = yBody := by
-    intro u d body ht'
-    obtain ⟨b, blk, f, hb, -, -, ha, hk, hdef, -⟩ := ht'
-    rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · cases hk
-      have h' : LY.funDefIn 0 "y" = some (yF, yBody) := rfl
-      rw [h'] at hdef; cases hdef; exact ⟨rfl, rfl, rfl⟩
-    · cases hk
-  have hadm : CallAdmits LY EnvSpec.any yMem 64 [] [] := by
-    intro u d body m₁ m₂ vs ht' _ _ hd
-    obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ ht'
-    cases hd
-    exact ⟨_, _, _, .nil⟩
-  obtain ⟨-, hK⟩ := hI [] yMem [] 64 [] [] trivial (fun _ h => by cases h; exact ⟨_, rfl, rfl⟩)
-    ⟨0, yF, yBody, rfl, ht, huniq⟩ trivial trivial hadm
+is called from `yMem`, where block 1 is private (`PrivOne`), and its
+`asm` block shares it before passing control to the environment, so the
+call does not keep `PrivOne` there. `Eno` permits the block no end, so
+the call never returns, and `KeepsInv.yield` is what fails. -/
+theorem y_breaks_priv : ¬ KeepsInv LY Eno PrivOne [] yMem [] 64 [] [] := by
+  intro hK
   obtain ⟨blk, hb, hs⟩ := hK.yield [] (.asm nopInfo []) _ _ _ y_runs (by simp [InCall, invDepth])
     (by decide : asmMemory nopInfo = true) rfl
   simp [yShared, Mem.update] at hb

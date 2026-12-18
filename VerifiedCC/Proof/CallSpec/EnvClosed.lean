@@ -16,8 +16,9 @@ so that it costs a user nothing:
 * `good_star`: it holds at every reachable waiting state where a
   callback is admissible (`Admissible`: nothing pending, an external
   call pending, or an `asm` block that may touch memory, `asmMemory`: a
-  `"memory"` clobber, or a non-empty basic `asm`), if it held at the
-  start (`Good`). A step that makes a new waiting memory makes it by an
+  `"memory"` clobber, or a non-empty basic `asm`), from a state
+  satisfying `Good`. A step that makes a new waiting memory where a
+  callback is admissible makes it by an
   `ExposeClosure` (an external call, a return to the environment, an
   `asm` block with `asmMemory`), or by the environment's operations at
   a waiting state, which keep it (`envClosed_envOps`, `envClosed_asmOps`);
@@ -25,8 +26,9 @@ so that it costs a user nothing:
   (`envClosed_of_init`). A block without `asmMemory` waits in a memory
   that need not satisfy it (`AsmShare.none` shares nothing), and no
   callback is admissible there.
-* `admissible_of_contractOK`: a stack at which `ContractOK` admits a
-  `callIn` is `Admissible` (under a block without `asmMemory`,
+* `admissible_of_contractOK`: a `CallerStack` stack at which
+  `ContractOK` admits a `callIn` is `Admissible` (with an internal frame
+  on top, `ContractOK` is `True` and the stack is not `Admissible`) (under a block without `asmMemory`,
   `asmRespOK` refuses one). `Admissible` is the stack's eligibility: the
   contract may still refuse a particular callback.
 * `yields_admissible`: a step whose event is `Yields` and that reaches a
@@ -276,8 +278,10 @@ def Good : State → Prop
   | .emit _ s => NoWait s
   | _ => True
 
-/-- A stack at which `ContractOK` (as the `callIn` steps check it) admits
-a `callIn` is `Admissible`: under an `asm` block without `asmMemory`,
+/-- A `CallerStack` stack (no internal frame on top; with one,
+`ContractOK` is `True` and the stack is not `Admissible`) at which
+`ContractOK` (as the `callIn` steps check it) admits a `callIn` is
+`Admissible`: under an `asm` block without `asmMemory`,
 `asmRespOK` refuses one. The converse is not claimed: the contract may
 refuse a particular callback at an `Admissible` stack. -/
 theorem admissible_of_contractOK {E : EnvSpec} {log : List Event} {stk : List Frame} {f : Nat}
@@ -324,9 +328,10 @@ theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step
   all_goals (by_cases hb : ‹Bool› = true <;> simp [hb])
 
 /-- **`EnvClosed` at every reachable waiting state where a callback is
-admissible**, from a start where it holds (`Good`: a running state
-satisfies it at once, an `.emit` state if what follows its events is no
-waiting state). -/
+admissible**, from a state satisfying `Good` (a running state at once,
+an `.emit` state if what follows its events is no waiting state, a
+waiting one if its memory is `EnvClosed` when its stack is
+`Admissible`). -/
 theorem good_star {c c' : State × List Event} {t : List Event} (h : Star (openLTS L E) c t c') (hg : Good c.1) :
     Good c'.1 := by
   induction h with
@@ -459,8 +464,10 @@ theorem good_callIn {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {
     {ops : List EnvOp} {s' : State} (h : Step L E log (.wait stk m) (some (.callIn fa args ops)) s') : Good s' := by
   cases h <;> simp [Good]
 
-/-- After the entry `callIn`, at a waiting state an event `ev` reached
-through silent steps: the state the step of `ev` reached. -/
+/-- For a trace `callIn :: t ++ [ev]` ending at a waiting state: the
+step of `ev` starts from a `Good` state and reaches that waiting state
+directly; the silent steps after it, if any, are idle steps at that
+wait. -/
 theorem after_event {stk : List Frame} {m : Mem} {log : List Event} {fa : Nat} {args : List AbiVal}
     {ops : List EnvOp} {t : List Event} {ev : Event} {c : State × List Event} {stk' : List Frame} {m' : Mem}
     (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [ev]) c) (hc : c.1 = .wait stk' m') :
