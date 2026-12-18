@@ -19,3 +19,5 @@ import TrackerTheorems.Logic.Nodes
 import TrackerTheorems.Fib.Body
 import TrackerTheorems.Fib.Facts
 import TrackerTheorems.Fib.Forms
+import TrackerTheorems.Fib.Frame
+import TrackerTheorems.Fib.Proof

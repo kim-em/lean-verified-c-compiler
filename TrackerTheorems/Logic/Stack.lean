@@ -168,4 +168,51 @@ theorem consBelow_storeMem {m : Mem} {N : Nat} (h : ConsBelow m N) (b : BlockId)
 theorem consBelow_free {m : Mem} {N : Nat} (h : ConsBelow m N) {b : BlockId} {blk : Block} :
     ConsBelow (m.free b blk) N := fun c hc => h c (by simpa [Mem.free, Mem.update] using hc)
 
+theorem below_mono {m : Mem} {pl : BlockId → Nat} {X Y : Nat} (h : Below m pl X) (hle : X ≤ Y) : Below m pl Y :=
+  fun b blk hb hd => Nat.le_trans (h b blk hb hd) hle
+
+theorem below_storeMem {m : Mem} {pl : BlockId → Nat} {X : Nat} (h : Below m pl X) (b : BlockId) (n : Nat) (v : Int) :
+    Below (storeMem m b n v) pl X := by
+  intro b' blk hb hd
+  unfold storeMem at hb; split at hb
+  · rename_i blk₀ hb₀
+    simp only [Mem.update] at hb
+    split at hb
+    · subst b'; cases hb; exact h b blk₀ hb₀ hd
+    · exact h b' blk hb hd
+  · exact h b' blk hb hd
+
+theorem Keeps.clocked {m m₂ : Mem} (hk : Keeps m m₂) (h : Clocked m) : Clocked m₂ := by
+  intro b blk d hb hd
+  by_cases hlt : b < m.next
+  · rw [hk.old b hlt] at hb; have := h b blk d hb hd; have := hk.clock_le; omega
+  · obtain ⟨-, d', hd', hlt'⟩ := hk.dead b blk (by bomega) hb
+    rw [hd] at hd'; cases hd'; exact hlt'
+
+theorem Keeps.consBelow {m m₂ : Mem} {N : Nat} (hk : Keeps m m₂) (h : ConsBelow m N) : ConsBelow m₂ N := by
+  intro c hc; rw [hk.constraints] at hc; exact h c hc
+
+/-- The live blocks after a call are the caller's. -/
+theorem Keeps.below {m m₂ : Mem} {pl pl₂ : BlockId → Nat} {X : Nat} (hk : Keeps m m₂) (h : Below m pl X)
+    (hpl : ∀ b, b < m.next → pl₂ b = pl b) : Below m₂ pl₂ X := by
+  intro b blk hb hd
+  by_cases hlt : b < m.next
+  · rw [hk.old b hlt] at hb; rw [hpl b hlt]; exact h b blk hb hd
+  · obtain ⟨-, d', hd', -⟩ := hk.dead b blk (by bomega) hb
+    rw [hd] at hd'; cases hd'
+
+/-- The callee's parameter block dies at the return, keeping a consistent
+placement. -/
+theorem Keeps.call_consistent {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : BlockKind} {n : Nat}
+    {x : Int} {pl : BlockId → Nat} (h : Keeps (storeMem (m.alloc size align vr kd).1 m.next n x) m₂)
+    (hc : Consistent m₂ pl) : Consistent (m₂.freeAll [m.next]) pl := by
+  have hn₁ : (storeMem (m.alloc size align vr kd).1 m.next n x).next = m.next + 1 := by
+    simp [storeMem, Mem.alloc, Mem.update]
+  obtain ⟨blk, hblk, hdn⟩ : ∃ blk, (storeMem (m.alloc size align vr kd).1 m.next n x).blocks m.next = some blk ∧
+      blk.died = none := by
+    simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes]
+  have hb₂ : m₂.blocks m.next = some blk := by rw [h.old _ (by rw [hn₁]; bomega)]; exact hblk
+  have hfa : m₂.freeAll [m.next] = m₂.free m.next blk := by simp [Mem.freeAll, hb₂]
+  rw [hfa]; exact consistent_free hc hb₂ hdn
+
 end VerifiedCC.Logic
