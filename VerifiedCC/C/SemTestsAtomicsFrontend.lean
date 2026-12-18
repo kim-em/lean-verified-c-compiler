@@ -366,6 +366,8 @@ theorem frontend_lock_free_eval : True := by
     expectOk (retShapeOf "int side; _Atomic int x; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }")
       "comma(comma(preinc(side), addrOf(x)), 1)"
     expectOk (retShapeOf "int *p; int f(void) { return __atomic_is_lock_free(4, p++); }") "1"
+    -- A call argument is not evaluated either (tests/intake/reject/atomic-lock-free.c's form).
+    expectOk (retShapeOf "int side, x; int *g(void) { side = 1; return &x; } int f(void) { return __atomic_is_lock_free(4, g()); }") "1"
   trivial
 
 theorem frontend_floats : True := by
