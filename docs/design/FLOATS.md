@@ -1320,8 +1320,9 @@ landed; the assembly's part D and the pin flip are open:
   units' `TypedAt fl` and `Scoped` from the lowering itself
   (`lowerAt_units`), `settingAt` gives `SettingAt fl` from
   `ps.mapM (lowerAt fl) = .ok us` and the linked source's `WF`, before
-  any startup memory is chosen. `correctAt` then takes a startup memory
-  (`InitMem`), gets its objects' positive sizes from the lowering and it
+  any startup memory is chosen. `correctAt` then takes a startup memory up
+  to recorded placement facts (`InitMemUpTo`, as `CorrectStatement`
+  does), gets its objects' positive sizes from the lowering and it
   (`objPos_init`, from `TypedAt fl`), and gives the refinement:
   `Lower.correct`'s conclusion at the flag. Its closed
   instance at `true` is `ClosedAtTests`: a unit with a floating

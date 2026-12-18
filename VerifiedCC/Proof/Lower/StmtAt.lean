@@ -127,9 +127,10 @@ both premises: the setting from the lowering at `fl` and the linked
 source's `WF` (`settingAt`; the units' lowerings alone do not give it,
 since two of them may define one external symbol, C17 6.9p5), and the
 object sizes from the lowering and the startup memory's `InitMem`
-(`objPos_init`). -/
+(`objPos_init`). The memory is a startup memory up to recorded placement
+facts (`Progress.InitMemUpTo`), as in `CorrectStatement`. -/
 theorem refinesAt {fl : Bool} {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {m₀ : C.Mem}
-    (hm : C.InitMem (srcL ps) m₀) (hpos : CStep.ObjPos m₀) :
+    (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
   refine (bsimAt fl hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (C.Mem.MemEq.refl _), ?_⟩⟩
@@ -146,14 +147,16 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
   exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2⟩, hD, hR, hO, hwf⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
-lower at `fl` and link, run from a startup memory of their C sources,
-refine them. At `false` this is `Lower.correct`'s conclusion; at `true`
+lower at `fl` and link, run from a startup memory of their C sources
+(up to recorded placement facts, `Progress.InitMemUpTo`, as in
+`CorrectStatement`), refine them. At `false` this is `Lower.correct`'s conclusion; at `true`
 it covers the floats slice, with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
 `sourceCheckAt fl`). -/
 theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀) :
+    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
-  refinesAt (settingAt hl hwf) hm (objPos_init hl (SF.lowerAt_units hl) hm)
+  refinesAt (settingAt hl hwf) hm
+    (objPos_init (m₀ := { m₀ with constraints := [] }) hl (SF.lowerAt_units hl) hm.1 : CStep.ObjPos _)
 
 end VerifiedCC.Proof.Lower
