@@ -29,6 +29,7 @@ area_list=(
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
   "workflows: tests/workflow_check.py on .github/workflows"
+  "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
 )
@@ -3095,13 +3096,15 @@ if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emit
    && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
 else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
-for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
-  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \
-    || { grep -q "'$f' is not supported: the verified backend that compiles" "$out/s1.err" && [ ! -e "$out/cg.o" ] \
-         && pass "compile: $f refused with C input" || fail "compile: $f: $(head -3 "$out/s1.err")"; }
+for f in -g -fno-omit-frame-pointer -fvisibility=hidden -fasynchronous-unwind-tables -fno-plt; do
+  rm -f "$out/cg.o"
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err"; r=$?
+  if [ "$r" -eq 1 ] && grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ]
+  then pass "compile: $f refused with C input (exit 1)"; else fail "compile: $f: exit $r, $(head -3 "$out/s1.err")"; fi
 done
-for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables; do
-  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
+for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
+  rm -f "$out/cg.o"
+  "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f honoured with C input" || fail "compile: $f with C input"
 done
 "$cc" -nostdlib -pie "$s1/accept/control.c" -o "$out/pie" 2>"$out/s1.err" && fail "link: -nostdlib -pie must be refused" \
   || { grep -q "'-pie' is not supported: a freestanding link" "$out/s1.err" && pass "link: -nostdlib -pie refused" || fail "link: -pie: $(head -3 "$out/s1.err")"; }
@@ -3420,6 +3423,321 @@ ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/sc-dir" PATH=/nonexistent REQ
 if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ]; then pass "workflows: a SHELLCHECK that is a directory is refused"
 else fail "workflows: a SHELLCHECK directory: exit $wc_rc"; fi
 fi # workflows
+
+if area lake; then
+# --- lean-cc as Lake's C compiler (#243, milestone 14; docs/DRIVER.md,
+#     *Lean's Lake*). A Lake package pinned to Lean v4.37.0 (tests/MANIFEST,
+#     [lean-toolchain-v4-37-0]) compiles the C file of its extern_lib with
+#     lean-cc, selected per target through buildO's compiler argument,
+#     under an unmodified Lake; Lake links it (its bundled clang with lld)
+#     into a lean_exe, which runs and checks the results. The package's
+#     Lean files are written here, under /var/tmp, from the heredocs below:
+#     the repository tracks no Lean file with the FFI attribute
+#     (scripts/audit_source.py). The C file is scalar-only: it includes no
+#     lean.h, which lean-cc refuses today (docs/DRIVER.md).
+lake_tc=leanprover/lean4:v4.37.0
+lake_githash=8ace68f13a4e75a6379035dc8cb6366221ca8c1d
+# A Lean string literal of $1 (backslashes and quotes escaped).
+lean_str() { local v=${1//\\/\\\\}; v=${v//\"/\\\"}; printf '"%s"' "$v"; }
+# A Lean array literal of the arguments, each a string literal.
+lean_arr() { local s="" f; for f in "$@"; do s="$s${s:+, }$(lean_str "$f")"; done; printf '#[%s]' "$s"; }
+# lake_tree_py: a Python program whose output, for an installed toolchain's
+# directory DIR (its argument), is the digest of its tree (tests/MANIFEST,
+# tree:).
+lake_tree_py() {
+  cat <<'PY'
+import hashlib, os, sys
+root = os.path.realpath(sys.argv[1]); h = hashlib.sha256()
+for d, ds, fs in os.walk(root):
+    ds.sort()
+    for n in sorted(fs + [x for x in ds if os.path.islink(os.path.join(d, x))]):
+        p = os.path.join(d, n); r = os.path.relpath(p, root)
+        if os.path.islink(p):
+            h.update(b"l %s %s\n" % (r.encode(), os.readlink(p).encode()))
+        else:
+            f = hashlib.sha256()
+            with open(p, "rb") as fh:
+                for c in iter(lambda: fh.read(1 << 20), b""): f.update(c)
+            h.update(b"f %s %d %s\n" % (r.encode(), os.stat(p).st_mode & 0o111 != 0, f.hexdigest().encode()))
+print(h.hexdigest())
+PY
+}
+# A single-quoted sh word of $1.
+sh_word() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+lake_area() { # LK: the scratch directory, made by the caller
+  # No job control while it runs (the area's options are restored when
+  # it returns): with it, an asynchronous command leads its own process
+  # group, so setsid would fork and $! name the short-lived parent.
+  local -; set +m
+  local lk=$1 r f fxo
+  mkdir -p "$lk/pkg/c" "$lk/bin" "$lk/tmp" && echo "$lake_tc" > "$lk/pkg/lean-toolchain" \
+    || { fail "lake: cannot make the scratch package in $lk"; return; }
+  # lake_bg CMD...: CMD in the background, bounded (timeout 900) and
+  # waited for, so that a signal's trap (below) runs at once and stops
+  # it (lake_pid). Every command of the area that can take long runs
+  # so, with TMPDIR in the scratch tree, so that a compile cut short
+  # leaves its scratch files there, and without an inherited shared
+  # library path (a lake env's), which could load another Lean's.
+  # It runs in a session of its own (setsid), so that the trap can stop
+  # its whole process tree (lake_stop), and the watchdog kills what
+  # outlives its TERM by 30 seconds; when it returns, whatever of the
+  # session is left (a descendant stuck after the watchdog's signal) is
+  # killed too.
+  # A signal between the launch and the assignment of lake_pid finds
+  # lake_launching set and takes the command's pid from $! (lake_stop).
+  lake_bg() {
+    lake_launching=1
+    setsid env -u LD_LIBRARY_PATH TMPDIR="$lk/tmp" timeout -k 30 900 "$@" &
+    lake_pid=$!; lake_launching=; wait "$lake_pid"; local rc=$?
+    kill -KILL -- -"$lake_pid" 2>/dev/null; lake_pid=; return "$rc"; }
+  # Throwaway builds: outputs stay in the scratch package, not Lake's
+  # shared artifact cache. What would make Lake use another compiler,
+  # linker or Lean than the pinned toolchain's is cleared: a global
+  # LEAN_CC or LEAN_AR (docs/DRIVER.md), and Lake's Lean override inputs
+  # (LAKE_OVERRIDE_LEAN, LEAN_SYSROOT, LEAN, LEAN_PATH, LEAN_SRC_PATH).
+  # LEAN_GITHASH (which Lake puts in its traces) is cleared too.
+  lake_run() {
+    lake_bg env -C "$lk/pkg" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \
+      -u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run "$lake_tc" "$@"; }
+  # The pinned toolchain, installed by elan when missing: before any of
+  # it runs, the licence files (the file: lines of its record in
+  # tests/MANIFEST) have their recorded sha256, and the whole installed
+  # tree (executables, libraries, headers and the rest) has the
+  # record's tree: digest; then its commit is the recorded one, and the flags of its leanc are
+  # the set this area expects: the include path, which Lake's pattern
+  # passes as weakArgs, then the rest (traceArgs), each one argument.
+  # elan's home, resolved once (a relative ELAN_HOME would name another
+  # directory from the package's), for every elan command of the area.
+  local lean_prefix cflags githash want_sum got_sum rel
+  local -x ELAN_HOME="${ELAN_HOME:-$HOME/.elan}"
+  ELAN_HOME=$(realpath -m -- "$ELAN_HOME") || { fail "lake: cannot resolve elan's home"; return; }
+  lean_prefix="$ELAN_HOME/toolchains/$(printf '%s' "$lake_tc" | sed 's|/|--|; s|:|---|')"
+  lake_bg elan toolchain install "$lake_tc" > "$lk/err" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: elan cannot install $lake_tc (exit $r): $(tail -1 "$lk/err")"; return; fi
+  if ! awk '/^\[/{r=($0=="[lean-toolchain-v4-37-0]")} r&&/^file: /{print $2, $3}' "$root/tests/MANIFEST" > "$lk/files" \
+     || [ ! -s "$lk/files" ]; then
+    fail "lake: cannot read the file: lines of tests/MANIFEST's [lean-toolchain-v4-37-0]"; return; fi
+  while read -r want_sum rel; do
+    got_sum=$(sha256sum < "$lean_prefix/$rel" 2>/dev/null | cut -d' ' -f1)
+    if [ "$got_sum" != "$want_sum" ]; then
+      fail "lake: the toolchain's $rel has sha256 '${got_sum:-unreadable}', not the recorded $want_sum (tests/MANIFEST)"; return; fi
+  done < "$lk/files"
+  # The whole installed tree (lake_tree_py: every file, its path, whether it
+  # is executable and its sha256, and every symbolic link and its target,
+  # in path order), as the record's tree: line.
+  local want_tree got_tree
+  want_tree=$(awk '/^\[/{r=($0=="[lean-toolchain-v4-37-0]")} r&&/^tree: /{print $2}' "$root/tests/MANIFEST")
+  lake_tree_py > "$lk/tree.py"
+  lake_bg python3 -I "$lk/tree.py" "$lean_prefix" > "$lk/tree" 2> "$lk/err"; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: cannot compute the installed toolchain's tree digest (exit $r): $(tail -1 "$lk/err")"; return; fi
+  got_tree=$(cat "$lk/tree")
+  if [ -z "$want_tree" ] || [ "$got_tree" != "$want_tree" ]; then
+    fail "lake: the installed toolchain's tree digest is '$got_tree', not the recorded '${want_tree:-none}' (tests/MANIFEST)"; return; fi
+  local printed
+  local q
+  for q in "lean --githash:githash" "lean --print-prefix:prefix" "leanc --print-cflags:cflags"; do
+    # shellcheck disable=SC2086
+    lake_run ${q%%:*} > "$lk/${q##*:}" 2> "$lk/err"; r=$?
+    if [ "$r" -ne 0 ]; then fail "lake: the pinned $lake_tc's ${q%%:*} (exit $r): $(head -1 "$lk/err")"; return; fi
+  done
+  githash=$(cat "$lk/githash"); printed=$(cat "$lk/prefix"); cflags=$(cat "$lk/cflags")
+  if [ "$githash" != "$lake_githash" ]; then
+    fail "lake: the toolchain's commit is $githash, not the recorded $lake_githash (tests/MANIFEST)"; return; fi
+  # The toolchain that ran is the one verified (its prefix, as it names
+  # it, is the same directory).
+  if [ ! "$printed" -ef "$lean_prefix" ]; then
+    fail "lake: the toolchain that ran is at $printed, not the verified $lean_prefix"; return; fi
+  lean_prefix=$printed
+  local inc=(-I "$lean_prefix/include")
+  local rest=(-fstack-clash-protection -ffp-contract=off -fdata-sections -ffunction-sections -fPIC -fvisibility=hidden)
+  if [ "$cflags" = "${inc[*]} ${rest[*]}" ]; then pass "lake: leanc --print-cflags of $lake_tc is the expected set"
+  else fail "lake: leanc --print-cflags of $lake_tc: '$cflags'"; return; fi
+  # Lake applies its release build's -O3 -DNDEBUG to the C Lean emits, not
+  # to a buildO target: the fixture gives them itself, as a lakefile that
+  # wants them does.
+  local exact=("${rest[@]}" -O3 -DNDEBUG)
+  # Still refused, each until its dependency lands, with its complete
+  # diagnostic: -fPIC (milestone 6's PIC compile side) and
+  # -fvisibility=hidden (#245). The interim set takes -fPIE for -fPIC,
+  # which suits an executable only.
+  local src="$lk/pkg/c/fx.c" fxo="$lk/pkg/.lake/build/c/fx.o"
+  local pic_why="lean-cc: '-fPIC' is not supported: position-independent code for shared libraries arrives in milestone 6 (code-model slices)"
+  local vis_why="lean-cc: '-fvisibility=hidden' is not supported: the verified backend that compiles '$src' does not implement it (docs/DRIVER.md, Code-generation settings)"
+  local interim=()
+  for f in "${exact[@]}"; do case $f in -fPIC) interim+=(-fPIE) ;; -fvisibility=hidden) ;; *) interim+=("$f") ;; esac; done
+  cat > "$src" <<'EOF' || { fail "lake: cannot write the C file"; return; }
+/* The C side of the Lake fixture: scalar functions only (no lean.h). */
+static const unsigned weights[4] = {3, 5, 7, 11};
+static unsigned bias = 2;
+static unsigned mix(unsigned a, unsigned b) { return a * 31u + b; }
+unsigned vcc_lake_add(unsigned a, unsigned b) { return a + b; }
+unsigned vcc_lake_dot(unsigned x) {
+  unsigned s = 0;
+  for (unsigned i = 0; i < 4; i++) s += weights[i] * (x + i);
+  return mix(s, bias);
+}
+EOF
+  # Each flag alone (the include path as its pair): accepted with an
+  # object, or for a gated flag refused with its diagnostic and no object;
+  # then the interim set as Lake passes it.
+  local why args
+  for f in INC "${exact[@]}"; do
+    if [ "$f" = INC ]; then args=("${inc[@]}"); else args=("$f"); fi
+    rm -f "$lk/one.o"
+    lake_bg "$cc" -c "${args[@]}" "$src" -o "$lk/one.o" 2> "$lk/one.err"; r=$?
+    case $f in
+      -fPIC|-fvisibility=hidden)
+        why=$pic_why; [ "$f" = -fPIC ] || why=$vis_why
+        if [ "$r" -eq 1 ] && has -Fx -- "$why" < "$lk/one.err" && [ ! -e "$lk/one.o" ]
+        then pass "lake: $f still refused, with its diagnostic"; else fail "lake: $f: exit $r, $(head -1 "$lk/one.err")"; fi ;;
+      *) if [ "$r" -eq 0 ] && [ -s "$lk/one.o" ]; then pass "lake: ${args[0]} accepted"
+         else fail "lake: ${args[0]} (exit $r): $(head -1 "$lk/one.err")"; fi ;;
+    esac
+  done
+  rm -f "$lk/interim.o"
+  lake_bg "$cc" -c "${inc[@]}" "${interim[@]}" "$src" -o "$lk/interim.o" 2> "$lk/one.err"; r=$?
+  if [ "$r" -eq 0 ] && [ -s "$lk/interim.o" ]
+  then pass "lake: the interim set (${interim[*]}) accepted"; else fail "lake: the interim set (exit $r): $(head -1 "$lk/one.err")"; fi
+  # The compiler the lakefile names: a launcher of lean-cc, which records
+  # the arguments Lake passes (one a line), lean-cc's diagnostics and its
+  # exit status (cc.args, cc.err, cc.rc), with a revision line, so that
+  # the digest test below can change its bytes and keep its size and
+  # time. It is the file the lakefile traces.
+  local launcher="$lk/bin/lean-cc" ccl="$lk/cc"
+  {
+    printf '#!/bin/sh\n# revision 1\nprintf "%%s\\n" "$@" > %s\n' "$(sh_word "$ccl.args")"
+    printf '%s "$@" 2> %s\nrc=$?\n' "$(sh_word "$cc")" "$(sh_word "$ccl.err")"
+    printf 'cat %s >&2\necho "$rc" > %s\nexit "$rc"\n' "$(sh_word "$ccl.err")" "$(sh_word "$ccl.rc")"
+  } > "$launcher" && chmod +x "$launcher" || { fail "lake: cannot write the compiler launcher"; return; }
+  # args_are WANT...: lean-cc got Lake's -c -o FXO SRC, then WANT.
+  args_are() {
+    python3 -I - "$ccl.args" "$fxo" "$src" "$@" <<'PY'
+import os, sys
+got = open(sys.argv[1]).read().split("\n")[:-1]
+fxo, src, want = sys.argv[2], sys.argv[3], sys.argv[4:]
+same = lambda a, b: os.path.abspath(a) == os.path.abspath(b) or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
+ok = len(got) == 4 + len(want) and got[:2] == ["-c", "-o"] and got[4:] == want
+ok = ok and os.path.basename(got[2]) == "fx.o" and os.path.realpath(os.path.dirname(got[2])) == os.path.realpath(os.path.dirname(fxo))
+sys.exit(0 if ok and same(got[3], src) else 1)
+PY
+  }
+  write_lakefile() { # TRACEARG...: the include path is the weakArgs
+    cat > "$lk/pkg/lakefile.lean" <<EOF
+import Lake
+open Lake DSL System
+
+package lakefx
+
+lean_lib Fx
+
+@[default_target] lean_exe lakefx where
+  root := \`Main
+
+-- lean-cc (here, a launcher of it) for this target only, through
+-- buildO's compiler argument; the named file's digest is in the trace,
+-- so a change of that digest (other bytes) changes the object's
+-- dependency key (Lake's default mode; lake --old falls back to
+-- modification times only where a hash differs): with no artifact for the new key, as here, where the artifact
+-- cache is off, Lake recompiles.
+target fx.o pkg : FilePath := do
+  let cc : FilePath := $(lean_str "$launcher")
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "fx.c"
+  let weakArgs := #["-I", (← getLeanIncludeDir).toString]
+  buildO (pkg.buildDir / "c" / "fx.o") srcJob weakArgs $(lean_arr "$@") cc (computeTrace cc)
+
+extern_lib libfx pkg := do
+  let o ← fx.o.fetch
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "fx") #[o]
+EOF
+  }
+  { cat > "$lk/pkg/Fx.lean" <<'EOF'
+@[extern "vcc_lake_add"] opaque lakeAdd : UInt32 → UInt32 → UInt32
+@[extern "vcc_lake_dot"] opaque lakeDot : UInt32 → UInt32
+EOF
+  } && { cat > "$lk/pkg/Main.lean" <<'EOF'
+import Fx
+def main : IO UInt32 := do
+  let a := lakeAdd 2 3
+  let d := lakeDot 1
+  IO.println s!"add {a} dot {d}"
+  return (if a == 5 && d == 2420 then 0 else 1)
+EOF
+  } && printf 'add 5 dot 2420\n' > "$lk/want.txt" && write_lakefile "${interim[@]}" \
+    || { fail "lake: cannot write the package"; return; }
+  local run_rc=none
+  rm -f "$ccl.args" "$ccl.err" "$ccl.rc"
+  lake_run lake build > "$lk/b1.log" 2>&1; r=$?
+  if [ "$r" -ne 0 ]; then fail "lake: the package's build (exit $r): $(grep -m1 -i error "$lk/b1.log")"
+  elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
+  elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
+  else
+    lake_bg "$lk/pkg/.lake/build/bin/lakefx" > "$lk/got.txt"; run_rc=$?
+    if [ "$run_rc" = 0 ] && cmp -s "$lk/want.txt" "$lk/got.txt" && args_are "${inc[@]}" "${interim[@]}"; then
+      pass "lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the interim set), links under Lake, and its test passes"
+    else fail "lake: the package (exit $run_rc; stdout $(od -c "$lk/got.txt" | head -2 | tr -s ' \n' ' '); lean-cc got: $(tr '\n' ' ' < "$ccl.args" 2>&1))"; fi
+  fi
+  # Unchanged, nothing is rebuilt: Lake finds every target up to date.
+  lake_run lake --no-build build > "$lk/b2.log" 2>&1; r=$?
+  if [ "$r" -eq 0 ]; then pass "lake: an unchanged package is up to date (lake --no-build build)"
+  else fail "lake: an unchanged package is not up to date (exit $r): $(tail -2 "$lk/b2.log" | tr '\n' ' ')"; fi
+  # The compiler file (the launcher) with other bytes, its size and
+  # modification time (to the nanosecond) kept, recompiles the C file:
+  # its digest is in the trace.
+  local before=unread after=unread
+  cp -p "$launcher" "$lk/stamp" && before=$(stat -c '%s %y' "$launcher") \
+    && sed -i 's/^# revision 1$/# revision 2/' "$launcher" && touch -r "$lk/stamp" "$launcher" \
+    && after=$(stat -c '%s %y' "$launcher"); r=$?
+  cmp -s "$lk/stamp" "$launcher"; local differ=$? b3=none
+  if [ "$r" -eq 0 ] && [ "$differ" -eq 1 ] && [ "$before" = "$after" ]; then
+    lake_run lake build > "$lk/b3.log" 2>&1; b3=$?; fi
+  if [ "$b3" = 0 ] && has -F "Built lakefx/fx.o" < "$lk/b3.log"; then
+    pass "lake: the traced compiler file with other bytes (same size and time) recompiles the C file"
+  else fail "lake: a changed compiler ($before / $after, cmp $differ, build exit $b3): $(tail -2 "$lk/b3.log" 2>&1 | tr '\n' ' ')"; fi
+  # With the exact set, Lake's build of the object stops at lean-cc's
+  # refusal of the first gated flag, with its diagnostic, and no object.
+  # This flips when the gates land (#243's exit).
+  rm -rf "$lk/pkg/.lake/build/c"; rm -f "$ccl.args" "$ccl.err" "$ccl.rc"
+  write_lakefile "${exact[@]}" || { fail "lake: cannot rewrite the lakefile"; return; }
+  lake_run lake build > "$lk/b4.log" 2>&1; r=$?
+  if [ "$r" -eq 0 ]; then fail "lake: the exact leanc set built, though -fPIC and -fvisibility=hidden are refused"
+  elif [ "$r" -ne 1 ]; then fail "lake: the exact leanc set: Lake exited $r, not 1 (its build failure; 124 is the watchdog's timeout, above 128 a signal): $(tail -2 "$lk/b4.log" | tr '\n' ' ')"
+  elif printf '%s\n' "$pic_why" > "$lk/pic.err" && [ "$(cat "$ccl.rc" 2>/dev/null)" = 1 ] && cmp -s "$lk/pic.err" "$ccl.err" \
+       && args_are "${inc[@]}" "${exact[@]}" \
+       && has -F "lakefx/fx.o" < "$lk/b4.log" && [ ! -e "$fxo" ]; then
+    pass "lake: with the exact leanc set, lean-cc refuses the object's job (exit 1, the -fPIC diagnostic alone) and Lake stops"
+  else fail "lake: the exact leanc set (Lake exit $r, lean-cc exit $(cat "$ccl.rc" 2>&1)): $(head -1 "$ccl.err" 2>&1)"; fi
+}
+if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
+elif ! lake_dir=$(mktemp -d /var/tmp/vcc-lake.XXXXXX) || [ ! -d "$lake_dir" ]; then
+  fail "lake: cannot make a scratch directory under /var/tmp"
+else
+  # The scratch directory goes however the area ends, a hangup, an
+  # interrupt or a termination included, unless VCC_KEEP_LAKE asks to keep
+  # it: the trap stops a running Lake command and waits for it, removes
+  # the directory, then dies of the same signal.
+  lake_pid= lake_launching=
+  # lake_stop (defined before the traps): TERM to the running command's session, or to the command
+  # itself while it has not yet made one (before setsid), up to 30
+  # seconds for it to end, then KILL to both.
+  lake_stop() {
+    [ -n "$lake_pid" ] || { [ -n "$lake_launching" ] && lake_pid=$!; } || return 0
+    kill -TERM -- -"$lake_pid" 2>/dev/null || kill -TERM "$lake_pid" 2>/dev/null
+    local i=0
+    while { kill -0 -- -"$lake_pid" || kill -0 "$lake_pid"; } 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    kill -KILL -- -"$lake_pid" 2>/dev/null; kill -KILL "$lake_pid" 2>/dev/null
+    wait "$lake_pid" 2>/dev/null; lake_pid=; }
+  lake_clean() { [ -n "${VCC_KEEP_LAKE:-}" ] || rm -rf "$lake_dir"; }
+  lake_sig() {
+    lake_stop
+    lake_clean; trap - HUP INT TERM; kill -"$1" $$; }
+  trap 'lake_sig HUP' HUP; trap 'lake_sig INT' INT; trap 'lake_sig TERM' TERM
+  # A shell exit inside the area (set -u, say) removes it too.
+  trap 'lake_clean' EXIT
+  lake_area "$lake_dir"
+  trap - HUP INT TERM EXIT
+  lake_clean
+fi
+fi # lake
 
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
 #     self-tests against gcc and injected faults, and the compiler under

@@ -10,6 +10,7 @@ no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
 import contextlib
+import ctypes
 import glob
 import io
 import json
@@ -239,7 +240,7 @@ check("classify: a qualified type is refused for what is not const",
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 # The #221 interim refusals are provenance work (decision 52); GNU
 # arithmetic on 'void *' is a GNU extension.
-check("classify: the #221 subobject-provenance refusals and void-pointer arithmetic",
+check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size and alignment refusals",
       gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
                    "neither of that type nor a pointer read from an object or returned by a call (an address, "
                    "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
@@ -255,6 +256,11 @@ check("classify: the #221 subobject-provenance refusals and void-pointer arithme
                        "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
                        "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
       == "bounds"
+      and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
+                       "type', from a pointer other than 'void *', to a structure or union of a stricter "
+                       "alignment (1 below 4; to struct S), is outside the slice (see Slice.checkCompCast; for an address known "
+                       "to be suitably aligned, converting through 'void *' clears this alignment refusal)",
+                       rules) == "bounds"
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "void-ptr")
@@ -384,6 +390,15 @@ def lean_code_(src_):
             out_.append(src_[i_]); i_ += 1
     return "".join(out_)
 slice_code_ = lean_code_(slice_src_)
+# The message template Slice.checkCompCast emits (its `reject` in its own
+# definition, interpolations filled in) classifies as the alignment rule's.
+cc_body = slice_code_.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
+cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
+check("classify: Slice.checkCompCast's emitted template is the alignment rule's (bounds)",
+      cc_msg is not None and cc_msg.group(1) == "slice.conv"
+      and gen.classify(cc_msg.group(1), re.sub(r"\{[^}]*\}", "x", cc_msg.group(2)), rules) == "bounds"
+      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
+              and r["code"] == "slice.conv" and r["match"].search(cc_msg.group(2)) for r in rules))
 LIT_ = r'"(?:[^"\\]|\\.)*"'
 LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
 # A message expression: string literals joined by ++, optionally in
@@ -624,34 +639,130 @@ try:
                     raise
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
 
+        # The fixture's orphans are its own to reap. When the shell is
+        # killed, its sleeps are reparented to the nearest subreaper, else
+        # PID 1, and a PID 1 that never reaps (a container job's `tail -f
+        # /dev/null` on the hosted runner) keeps them as zombies for good,
+        # which killpg(PG, 0) still finds. While the fixture runs, this
+        # process is a child subreaper (prctl PR_SET_CHILD_SUBREAPER,
+        # Linux) with SIGCHLD at SIG_DFL, so on every host each member the
+        # shell leaves is its child and stays one, a zombie once dead,
+        # until it reaps it.
+        def prctl_(op, arg):
+            libc = ctypes.CDLL(None, use_errno=True)
+            ulong = ctypes.c_ulong
+            if libc.prctl(ctypes.c_int(op), ulong(arg), ulong(0), ulong(0), ulong(0)) != 0:
+                e = ctypes.get_errno()
+                raise OSError(e, os.strerror(e))
+
+        def subreaper_():
+            """This process's PR_GET_CHILD_SUBREAPER flag."""
+            flag = ctypes.c_int(0)
+            prctl_(37, ctypes.addressof(flag))  # PR_GET_CHILD_SUBREAPER
+            return flag.value
+
+        def group_live_(pg):
+            """Reap PG's members that are this process's dead children;
+            whether one is still running. It asks only of this process's
+            children, whose ids an unreaped child keeps allocated, so a
+            recycled PG cannot answer."""
+            while True:
+                try:
+                    pid, _ = os.waitpid(-pg, os.WNOHANG)
+                except ChildProcessError:
+                    return False
+                if pid == 0:
+                    return True
+
+        def group_kill_(pg):
+            """Kill and reap PG's members that are this process's children;
+            whether none is left once 30 s of polling, and a last reap
+            after it, are done. The running one group_live_ found keeps PG
+            allocated until it is reaped, so the signal reaches PG and no
+            other group."""
+            if group_live_(pg):
+                os.killpg(pg, signal.SIGKILL)
+            deadline = time.monotonic() + 30
+            while group_live_(pg):
+                if time.monotonic() > deadline:
+                    return False
+                time.sleep(0.01)
+            return True
+
         # Its group is killed on a timeout and on an interrupt alike: a
         # shell that leaves a sleep behind, stopped either way, leaves none.
+        # The pid file is made here, readable, and the sleeps start only
+        # once the shell has written it, so teardown knows their group.
+        # The shell then lets go of the captured pipes before it forks, so
+        # run_bounded's communicate() returns once the shell is gone,
+        # whatever is left, and turns job control off (bash as sh with an
+        # exported SHELLOPTS=monitor would put each sleep in a group of its
+        # own); `>|` writes the pid file under an inherited noclobber.
+        # SIGINT is blocked for the whole fixture (the interrupt case is a
+        # SIGALRM), so a Ctrl-C waits until it has reaped and restored.
         def group_left_(how):
+            old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+            try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+                return group_left_masked_(how)
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+        def group_left_masked_(how):
             pidf = os.path.join(work, "run-bounded.pid")
-            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 & sleep 77; wait']
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(pidf)
+            fd = os.open(pidf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
+            cmd = ["sh", "-c", f'echo $$ >| "{pidf}" || exit 1; exec >/dev/null 2>&1; set +m; '
+                               'sleep 77 & sleep 77; wait']
 
             def interrupt(*_):
                 raise KeyboardInterrupt
-            old_h = signal.signal(signal.SIGALRM, interrupt)
+            was_subreaper = subreaper_()
+            old_chld = signal.getsignal(signal.SIGCHLD)
+            pg = None
+            cleaned = True
             try:
-                if how == "interrupt":
-                    signal.setitimer(signal.ITIMER_REAL, 0.5)
-                run_bounded(cmd, 1 if how == "timeout" else 30)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                pass
-            finally:
-                signal.setitimer(signal.ITIMER_REAL, 0)
-                signal.signal(signal.SIGALRM, old_h)
-            with open(pidf) as f:
-                pg = int(f.read())
-            for _ in range(50):
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                prctl_(36, 1)  # PR_SET_CHILD_SUBREAPER
+                old_h = signal.signal(signal.SIGALRM, interrupt)
                 try:
-                    os.killpg(pg, 0)
-                except ProcessLookupError:
-                    return False
-                time.sleep(0.1)
-            os.killpg(pg, signal.SIGKILL)
-            return True
+                    if how == "interrupt":
+                        signal.setitimer(signal.ITIMER_REAL, 0.5)
+                    run_bounded(cmd, 1 if how == "timeout" else 30)
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    pass
+                finally:
+                    try:
+                        signal.setitimer(signal.ITIMER_REAL, 0)
+                    finally:
+                        signal.signal(signal.SIGALRM, old_h)
+                with open(pidf) as f:
+                    pg = int(f.read())
+                left = True
+                for i in range(51):
+                    if not group_live_(pg):
+                        left = False
+                        break
+                    if i < 50:
+                        time.sleep(0.1)
+            finally:
+                try:
+                    if pg is None:
+                        with contextlib.suppress(OSError, ValueError), open(pidf) as f:
+                            pg = int(f.read())
+                    if pg is not None:
+                        cleaned = group_kill_(pg)
+                finally:
+                    try:
+                        prctl_(36, was_subreaper)
+                    finally:
+                        signal.signal(signal.SIGCHLD, old_chld)
+            return left or not cleaned
         check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
               not group_left_("timeout") and not group_left_("interrupt"))
 

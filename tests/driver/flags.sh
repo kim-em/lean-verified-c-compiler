@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Driver behaviour against the host gcc, flag family by flag family
-# (docs/DRIVER.md). This checks argument parsing and pass-through, not code
-# generation: wherever lean-cc hands a step to the host toolchain (the
+# (docs/DRIVER.md). This checks argument parsing and pass-through, and,
+# for the code-generation settings, the verified backend's refusals and
+# its no-op settings (the assembly unchanged, its sections, its probed
+# frame growth); otherwise not code generation: wherever lean-cc hands a step to the host toolchain (the
 # user's assembly, preprocessing of assembly, dependency files, linking),
 # lean-cc and gcc are run with the same arguments in the same directory,
 # and their exit statuses (zero or not), their standard output and every
@@ -164,7 +166,7 @@ for f in -fpie -fPIE -fno-pie -fno-PIE -fno-pic -ffunction-sections -fdata-secti
          -ffreestanding -fno-plt -fno-semantic-interposition -fasynchronous-unwind-tables \
          -fno-asynchronous-unwind-tables -fexceptions -fno-ident -ffile-prefix-map=/a=/b \
          -fdebug-prefix-map=/a=/b -fmacro-prefix-map=/a=/b -fno-stack-protector \
-         -fcf-protection=none -fno-stack-clash-protection -fsigned-char -ffp-contract=off \
+         -fcf-protection=none -fno-stack-clash-protection -fstack-clash-protection -fsigned-char -ffp-contract=off \
          -fexcess-precision=standard -fno-fast-math -fmath-errno -fstrict-overflow -fwrapv-pointer; do
   case $f in -fwrapv-pointer) continue ;; esac
   macros_as_gcc "$f"
@@ -173,7 +175,7 @@ same_as_gcc "-ffile-prefix-map reaches the assembler's debug info" -c -g -ffile-
 for f in -fwrapv -ftrapv -fno-strict-overflow -fwrapv-pointer -funsigned-char -fshort-enums \
          -fshort-wchar -fpack-struct -fcommon -fno-delete-null-pointer-checks -fgnu89-inline \
          -fms-extensions -fopenmp -fpic -fPIC -fstack-protector -fstack-protector-strong \
-         -fstack-protector-all -fstack-clash-protection -fcf-protection -fcf-protection=full \
+         -fstack-protector-all -fcf-protection -fcf-protection=full \
          -fsanitize=address -fsanitize=undefined -fprofile-arcs -fprofile-generate -pg --coverage \
          -finstrument-functions -ftls-model=initial-exec -fexec-charset=latin1 -frounding-math \
          -fsignaling-nans -fmerge-all-constants; do
@@ -197,23 +199,163 @@ echo "# code-generation settings reach the backend"
 # carry out is refused before anything runs, never accepted unseen
 # (docs/DRIVER.md, Code-generation settings). C inputs go through the
 # verified backend (compileUnit).
-for f in -fvisibility=hidden -fvisibility=protected -ffunction-sections -fdata-sections -g -g3 \
+for f in -fvisibility=hidden -fvisibility=protected -g -g3 \
          -fexceptions -funwind-tables -fasynchronous-unwind-tables -fno-plt -fno-omit-frame-pointer \
          "-funwind-tables -fno-asynchronous-unwind-tables" "-fasynchronous-unwind-tables -fno-unwind-tables"; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   # shellcheck disable=SC2086
-  if (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); then
+  (cd "$work" && "$cc" $f -c a.c -o fx.o 2>"$out/cg.err"); r=$?
+  if [ "$r" -eq 0 ]; then
     fail "$f with the verified backend: accepted although it is not carried out"
+  elif [ "$r" -ne 1 ]; then fail "$f with the verified backend: exit $r, not 1 (a refusal): $(head -1 "$out/cg.err")"
   elif ! grep -qF -- "'${f%% *}' is not supported: the verified backend" "$out/cg.err"; then fail "$f with the verified backend: $(head -1 "$out/cg.err")"
   elif [ -e "$work/fx.o" ]; then fail "$f with the verified backend: an output was written"
   else pass "$f refused by the verified backend, which does not carry it out"; fi
 done
 for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables \
-         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt; do
+         -fvisibility=default -g0 -fno-asynchronous-unwind-tables -fno-ident -fplt \
+         -ffunction-sections -fdata-sections -fstack-clash-protection -O3; do
   rm -rf "$work"; cp -a "$tmpl" "$work"
   (cd "$work" && "$cc" "$f" -c a.c -o fx.o 2>"$out/cg.err") && [ -s "$work/fx.o" ] \
     && pass "$f honoured by the verified backend" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
+
+# Honoured as no-ops, so the assembly is the same as without them:
+# -ffunction-sections and -fdata-sections (layout requests: at most one
+# section of each kind per unit, docs/DRIVER.md), each alone and
+# together, on a unit of several functions and objects of every section
+# kind; -fstack-clash-protection and -fno-stack-clash-protection (the
+# dated exception of decision 62:b: no further stack probes before
+# milestone 11), on a frame that grows in several probed steps, which
+# both keep; and -O3 alone, whose code is -O2's (both select the optional rules; the unit note names the level), on a unit with a loop
+# and calls.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+cat > "$work/lay.c" <<'EOF'
+int g1 = 1;
+int g2 = 2;
+int *gp = &g1;
+static int s1;
+static int s2;
+static const int tbl[3] = {4, 5, 6};
+static const int tbl2[3] = {7, 8, 9};
+static int helper(int v) { s2 += v; return v * g2 + s1 + s2 + tbl[v & 1] + tbl2[v & 1]; }
+int fa(int v) { return v + 1; }
+int loop(int n) { int s = 0; for (int i = 0; i < n; i++) s += helper(i); return s + g1; }
+int big(int i) {
+  int a[3000];
+  for (int k = 0; k < 3000; k++) a[k] = k;
+  return a[i & 1023] + fa(i);
+}
+EOF
+# probes_ok FILE: in every function, the prologue is a run of steps,
+# each a decrement of %rsp by at most 4096 bytes followed at once by its
+# probe; every ret follows at once an addq of exactly that total (and
+# none of a frameless one); no other instruction writes %rsp, push and
+# pop included (a call's own push aside); and big's frame takes two
+# full steps and covers its 12000-byte array.
+probes_ok() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+ls = open(sys.argv[1]).read().split("\n")
+step = re.compile(r"\tsubq \$(\d+), %rsp")
+restore = re.compile(r"\taddq \$(\d+), %rsp")
+probe = "\tcmpb $0, (%rsp)"
+writes = re.compile(r"\t([a-z]+ [^#]*, %rsp|push[a-z]* .*|pop[a-z]* .*|leave|enter .*)")
+label = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:")
+frames, cur, i = {}, None, 0
+while i < len(ls):
+    l = ls[i]
+    if label.fullmatch(l):
+        cur, i = l[:-1], i + 1
+        frames[cur] = []
+        while i + 1 < len(ls) and step.fullmatch(ls[i]) and ls[i + 1] == probe:
+            n = int(step.fullmatch(ls[i])[1])
+            if n > 4096: sys.exit(1)
+            frames[cur].append(n); i += 2
+        continue
+    if re.fullmatch(r"\.Lv\w*_end:", l): cur = None
+    elif l == "\tret":
+        total = sum(frames.get(cur, [])) if cur else 0
+        m = restore.fullmatch(ls[i - 1])
+        if cur is None or (total and not (m and int(m[1]) == total)) or (not total and m): sys.exit(1)
+    elif writes.fullmatch(l):
+        m = restore.fullmatch(l)
+        if cur is None or not m or ls[i + 1] != "\tret": sys.exit(1)
+    i += 1
+big = frames.get("big", [])
+sys.exit(0 if big.count(4096) >= 2 and sum(big) >= 12000 else 1)
+PY
+}
+# sections_ok OBJECT: the assembled object's text and data sections are
+# exactly one of each kind the unit populates (two live objects of each
+# data kind), whatever directive spelled them, and each function and
+# object symbol is in the section of its kind.
+sections_ok() {
+  LC_ALL=C python3 -I - "$1" <<'PY'
+import os, subprocess, sys
+run = lambda *a: subprocess.run(["readelf", *a, sys.argv[1]], capture_output=True, text=True, check=True).stdout
+secs = {}
+for l in run("-SW").split("\n"):
+    l = l.strip().replace("[ ", "[")
+    if l.startswith("[") and "]" in l:
+        k, rest = l[1:].split("]", 1)
+        if k.strip().isdigit(): secs[int(k)] = rest.split()[0]
+kinds = sorted(n for n in secs.values() if n.split(".")[1:2] and n.split(".")[1] in ("text", "rodata", "data", "bss"))
+if kinds != [".bss", ".data", ".rodata", ".text"]: sys.exit("its text and data sections are %s" % kinds)
+want = {"helper": ".text", "fa": ".text", "loop": ".text", "big": ".text", "g1": ".data", "g2": ".data", "gp": ".data",
+        "s1": ".bss", "s2": ".bss", "tbl": ".rodata", "tbl2": ".rodata"}
+got = {}
+for l in run("-sW").split("\n"):
+    f = l.split()
+    if len(f) >= 8 and f[3] in ("FUNC", "OBJECT") and f[6].isdigit():
+        got[f[7].rsplit(".", 1)[-1]] = secs.get(int(f[6]))
+if got != want:
+    sys.exit("symbols in other sections: %s" % sorted((k, got.get(k)) for k in set(got) | set(want) if got.get(k) != want.get(k)))
+PY
+}
+# code_of OBJECT OUT: its machine code and data, with their relocations
+# (objdump -d -r and -s of the four sections), without the file name,
+# then the four sections' headers (name, type, size, flags, alignment),
+# then every relocation (readelf -rW: its section, offset, type, symbol
+# and addend), into OUT; fails if either tool does.
+code_of() {
+  LC_ALL=C objdump -d -r -s -j .text -j .rodata -j .data -j .bss "$1" > "$2.raw" \
+    && tail -n +3 "$2.raw" > "$2" && LC_ALL=C readelf -SW "$1" > "$2.sh" \
+    && sed 's/^ *\[ *[0-9]*\] //' "$2.sh" | awk '$1 ~ /^\.(text|rodata|data|bss)$/ {print $1, $2, $5, $7, $(NF)}' >> "$2" \
+    && [ "$(grep -cE '^\.(text|rodata|data|bss) ' "$2")" = 4 ] \
+    && LC_ALL=C readelf -rW "$1" > "$2.rel" \
+    && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
+    && has '^.\.rela\.data.$' < "$2"
+}
+nop_ok=1; nop_err=
+if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
+elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
+elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(head -1 "$out/cg.err")"
+elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
+elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
+else
+  for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
+           "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
+    rm -f "$work/v.s" "$work/v.o" "$work/v.code"
+    # shellcheck disable=SC2086
+    why=
+    if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why="a compile failed: $(head -1 "$out/cg.err")"
+    elif [ ! -s "$work/v.s" ] || [ ! -s "$work/v.o" ]; then why="no assembly or no object"
+    # -O3's unit record (the -S text's final .note.vcc.unit section) names
+    # its own level, O3 (docs/DRIVER.md, *Checking separate links*), so
+    # for it only the text before the note is compared, and the note must
+    # name O3; every other variant is the same level, note and all.
+    elif [ "$v" = -O3 ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
+           && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s"; }; then why="other assembly before the unit note (or no note, or the note does not name its level)"
+    elif [ "$v" != -O3 ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
+    elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
+    elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
+    elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
+    [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }
+  done
+fi
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level; one section of each kind; every frame step probed)" \
+  || fail "the no-op settings or -O3 change the assembly: $nop_err"
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \
