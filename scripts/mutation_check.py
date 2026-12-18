@@ -17631,5 +17631,44 @@ MUTATIONS += [
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
+# --- lld's .relro_padding (issue #244; docs/TRUST.md, Elf.File.relroPadding) ---
+MUTATIONS += [
+    dict(id="elf-relro-pad-name",
+         what="File.relroPadding: a section of any name is taken as lld's padding",
+         file=ELF,
+         hunks=[('  s.name == ".relro_padding" && s.nobits && s.write &&', '  true && s.nobits && s.write &&')],
+         test=(ELFTESTS, "relro_padding_kept")),
+    dict(id="elf-relro-pad-nobits",
+         what="File.relroPadding: a section with file contents (not SHT_NOBITS) is taken as lld's padding",
+         file=ELF,
+         hunks=[('  s.name == ".relro_padding" && s.nobits && s.write &&', '  s.name == ".relro_padding" && true && s.write &&')],
+         test=(ELFTESTS, "relro_padding_kept")),
+    dict(id="elf-relro-pad-write",
+         what="File.relroPadding: a section that is not writable is taken as lld's padding",
+         file=ELF,
+         hunks=[('  s.name == ".relro_padding" && s.nobits && s.write &&', '  s.name == ".relro_padding" && s.nobits && true &&')],
+         test=(ELFTESTS, "relro_padding_kept")),
+    dict(id="elf-relro-pad-sym-addr",
+         what="File.relroPadding: a symbol whose address is in the section does not keep it",
+         file=ELF,
+         hunks=[('      y.shndx == s.index || (s.addr ≤ y.value && y.value < s.addr + s.size)) &&', '      y.shndx == s.index || false) &&')],
+         test=(ELFTESTS, "relro_padding_kept")),
+    dict(id="elf-relro-pad-sym-index",
+         what="File.relroPadding: a symbol of the section's index (at another address) does not keep it",
+         file=ELF,
+         hunks=[('      y.shndx == s.index || (s.addr ≤ y.value && y.value < s.addr + s.size)) &&', '      false || (s.addr ≤ y.value && y.value < s.addr + s.size)) &&')],
+         test=(ELFTESTS, "relro_padding_kept")),
+    dict(id="elf-relro-pad-dynsym",
+         what="File.relroPadding: the dynamic symbol table is not read, so a dynamic symbol in the section does not keep it",
+         file=ELF,
+         hunks=[('    !((f.symbols ++ f.dynsyms).any fun y =>', '    !((f.symbols).any fun y =>')],
+         test=(ELFTESTS, "relro_padding_kept")),
+    dict(id="elf-relro-pad-end",
+         what="File.relroPadding: the section need not end where PT_GNU_RELRO ends",
+         file=ELF,
+         hunks=[('    f.segments.any fun g => g.type == PT_GNU_RELRO && g.vaddr + g.memsz == s.addr + s.size', '    f.segments.any fun g => g.type == PT_GNU_RELRO')],
+         test=(ELFTESTS, "relro_padding_kept")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

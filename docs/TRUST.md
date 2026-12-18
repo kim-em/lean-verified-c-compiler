@@ -1918,6 +1918,27 @@ the cases above:
   not covered; a static glibc, which sets TLS up itself, stays outside
   the check's scope as before.
 
+### lld's `.relro_padding` (issue #244)
+
+lld appends a zero-filled, writable `SHT_NOBITS` section,
+`.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
+page boundary. The reader leaves it out of the loader's view, like the
+read-only notes and `dynMeta`, only under all the conditions of
+`Elf.File.relroPadding` (`Target/Elf.lean`): its name, `SHT_NOBITS` and
+writable, no symbol of the symbol table or the dynamic symbol table in it
+(by address or section index), and its end where a `PT_GNU_RELRO`
+segment ends. It still must lie in a loadable segment that grants its
+flags (`rawSection`), and may not overlap another allocated section
+(`sectionOverlapErrors`). Its bytes are then environment memory: the
+model never reads, writes or executes them. What is trusted is that such
+a section is lld's padding: no part of the program, which no code of the
+link addresses, and which the dynamic loader makes read-only with the
+rest of `PT_GNU_RELRO` before `e_entry`. A section failing any condition
+stays in the view, where the model's layout refuses it (a `.bss`-like
+section before `.data`). `Target/ElfTests.lean` (`relro_padding_out`,
+`relro_padding_kept`) and one mutant per condition
+(docs/design/MUTATIONS.md) test the rule.
+
 ### The linked-image check in the driver: a temporary deviation from PLAN.md
 
 **Which links get the check** (a summary of the rest of this section):

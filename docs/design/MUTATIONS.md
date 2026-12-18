@@ -6110,3 +6110,20 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+
+## Issue #244: lld's `.relro_padding`
+
+The ELF reader leaves lld's zero-filled padding at the end of
+`PT_GNU_RELRO` out of the loader's view only under all of
+`Elf.File.relroPadding`'s conditions (docs/TRUST.md); one mutant drops
+each.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `elf-relro-pad-name` | Elf | File.relroPadding: a section of any name is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-nobits` | Elf | File.relroPadding: a section with file contents (not SHT_NOBITS) is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-write` | Elf | File.relroPadding: a section that is not writable is taken as lld's padding | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-addr` | Elf | File.relroPadding: a symbol whose address is in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-sym-index` | Elf | File.relroPadding: a symbol of the section's index (at another address) does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-dynsym` | Elf | File.relroPadding: the dynamic symbol table is not read, so a dynamic symbol in the section does not keep it | ElfTests `relro_padding_kept` | not measured |
+| `elf-relro-pad-end` | Elf | File.relroPadding: the section need not end where PT_GNU_RELRO ends | ElfTests `relro_padding_kept` | not measured |

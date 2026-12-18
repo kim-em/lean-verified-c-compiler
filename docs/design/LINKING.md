@@ -317,6 +317,9 @@ review).
   maps below `.text`, and are not part of the program. Mapped bytes
   outside every section are environment memory: the model never reads,
   writes or executes them (`X64.Fetch` and the permissions refuse);
+* lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO` is left
+  out the same way, only under the conditions of `Elf.File.relroPadding`
+  (docs/TRUST.md, *lld's `.relro_padding`*);
 * each symbol name once.
 
 ### The model of a linked file (`Target/ImageCheck.lean`)
