@@ -12,7 +12,8 @@ docs/design/CHOICE-ORACLE.md, section 9; #267. A character read of a
 never-written byte of an object that is not `register`-like picks the
 byte and writes it back (`Mem.LoadChar.pick`): the read is an unspecified
 value, and later reads agree. A `register`-like object's byte still reads
-as `.undef` (C17 6.3.2.1p2), as does every wider read, and a `_Bool`'s.
+as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a dead pointer's
+fragment; a wider read reads the partly indeterminate `.mixed`.
 `RedUB.picked` makes a redex undefined when some pick of the byte it reads
 leaves it no step, and only through the byte the redex reads.
 -/
@@ -207,7 +208,17 @@ theorem bool_read_only {m' : Mem} {v : Val} (h : uMem.LoadV .bool 1 (.blk 0 0) 0
       | indet => rfl
 
 /-- **A wider read is unchanged**: an `int` of never-written bytes reads as
-the partly indeterminate value of its bytes, no integer. -/
+the partly indeterminate value of its bytes, `.mixed`, and changes nothing. -/
+theorem int_read_mixed :
+    uMem.LoadV (.int 4 true) 1 (.blk 0 0) 0 0 uMem (.mixed [.undef, .undef, .undef, .undef]) :=
+  .other (by intro _ h; cases h) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp) (by simp)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+        (.other (fun _ _ h => by cases h) .nil))))
+      (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, uBlk, blk0, Chunk.size,
+        show List.range 4 = [0, 1, 2, 3] from rfl])))
+
+/-- ... and no integer. -/
 theorem int_read_not_int {m' : Mem} {v : Val} (h : uMem.LoadV (.int 4 true) 4 (.blk 0 0) 0 0 m' v) :
     ∀ i, v ≠ .int i := by
   intro i hv; subst hv
@@ -346,6 +357,84 @@ theorem ldR_steps (x : BitVec 8) :
       (pickMem x) :=
   .load (c := .int 1 false) (al := 1) rfl rfl (pick_read false x) (by simp [WriteClash])
 
+/-- `ldR` steps in any memory whose block 0 is a live object with an
+integer byte 0. -/
+theorem ldR_steps_int {m : Mem} {blk : Block} {x : BitVec 8} (hb : m.blocks 0 = some blk) (ha : blk.alive = true)
+    (ho : blk.isObject = true) (hs : 1 ≤ blk.size) (hc : blk.contents 0 = .int x) : ∃ r' m', Red ctxA ldR m r' m' := by
+  have hg : Mem.getBytes blk 0 (Chunk.int 1 false).size = [.int x] := by simp [Mem.getBytes, hc, Chunk.size]
+  have hd : Mem.Decode m (.int 1 false) (Mem.getBytes blk 0 (Chunk.int 1 false).size) m
+      (.int (intOfBytes false [x])) := by
+    rw [hg]; exact .int (.other (fun _ _ h => by cases h) .nil) rfl
+  exact ⟨_, _, .load (c := .int 1 false) (al := 1) rfl rfl
+    (.char (.load (.mk (.blk hb ha ho (by simpa [Chunk.size] using hs) (fun _ _ => Nat.mod_one _)) hb hd)
+      (by simp)))
+    (by simp [WriteClash])⟩
+
+/-- ... and in any whose block 0 is a live object, not `register`-like,
+with a never-written byte 0 (the read picks). -/
+theorem ldR_steps_pick {m : Mem} {blk : Block} (hb : m.blocks 0 = some blk) (ha : blk.alive = true)
+    (ho : blk.isObject = true) (hs : 1 ≤ blk.size) (hr : blk.regLike = false) (hc : blk.contents 0 = .undef) :
+    ∃ r' m', Red ctxA ldR m r' m' := by
+  have hg : Mem.getBytes blk 0 (Chunk.int 1 false).size = [.undef] := by simp [Mem.getBytes, hc, Chunk.size]
+  have hd : Mem.Decode m (.int 1 false) (Mem.getBytes blk 0 (Chunk.int 1 false).size) m .undef := by
+    rw [hg]; exact .indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl
+  exact ⟨_, _, .load (c := .int 1 false) (al := 1) rfl rfl
+    (.char (.pick (x := 0) (.mk (.blk hb ha ho (by simpa [Chunk.size] using hs) (fun _ _ => Nat.mod_one _)) hb hd)
+      hb hr hc))
+    (by simp [WriteClash])⟩
+
+/-- **So the read of a never-written `c` is defined**: no rule, the pick's
+`RedUB.picked` included, makes it undefined. -/
+theorem ldR_not_ub : ¬ RedUB ctxA ldR uMem := by
+  intro h
+  cases h with
+  | placed hm _ hn =>
+    obtain ⟨o, rfl⟩ := revealMore_one hm
+    exact hn (ldR_steps_pick rfl rfl rfl (by simp [uBlk, blk0]) rfl rfl)
+  | picked hm hc hp _ hn =>
+    obtain ⟨o, rfl⟩ := revealMore_one hm
+    obtain ⟨_, _, _, _, ht, -, hr⟩ := hc
+    cases ht; cases hr
+    cases hp with
+    | mk hb ha _ _ =>
+      simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      exact hn (ldR_steps_int rfl ha rfl (by simp [Mem.setBytes, uBlk, blk0])
+        (by simp [Mem.setBytes]; rfl))
+  | volCplxLoad _ hc => cases hc
+  | nullptrAccess hn => cases hn.2
+  | volAgg ha _ _ hc => simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
+  | volObj ha _ _ _ _ hb ht _ =>
+    simp only [accessed, ldR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, -, rfl⟩ := ha
+    simp only [uMem, mem1] at hb; split at hb <;> simp only [Option.some.injEq, reduceCtorEq] at hb; subst hb
+    simp only [VolTouch, Option.bind_some, show namedObj ctxA (lc ucTy) = none from rfl] at ht
+    simp [VolHit, uBlk, blk0] at ht
+  | _ => (try cases ‹BFRedex _ _›) <;> simp_all [vaAccessed, ldR, lc, ucTy]
+
+/-- **`c += 1` on a never-written `c` steps from the picked byte**: the
+read picks 5, and 6 is stored (the fused step's success path). -/
+def incR : RExpr := .op (.compoundAssign .add (.signed 32) (lc ucTy) rvI intTy .usualArith .assign false) ucTy
+  [.loc (.blk 0 0) [], .val (.int 1) []]
+
+theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
+  intro i j f g' hij hf hg ⟨x, hx, y, hy, _⟩
+  match i, j with
+  | 0, _ => cases hf; simp at hx
+  | 1, 0 => cases hg; simp at hy
+  | 1, 1 => exact hij rfl
+  | _ + 2, _ => simp at hf
+  | 1, _ + 2 => simp at hg
+
+theorem incR_steps : ∃ r' m', Red ctxA incR uMem r' m' := by
+  refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 5) (a := 5) (z := 6) (z' := .int 6)
+    (m₂ := pickMem 5) (m₃ := pickMem 5)
+    rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 5) ?_ rfl (by decide) ?_
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (by simp [WriteClash])⟩
+  · exact .int (by simp) rfl rfl
+  · exact .int (by simp) rfl rfl
+  · rfl
+  · rfl
+
 /-! ### Which objects are `register`-like -/
 
 /-- **`AllocLocals` marks a local's block `register`-like as `regLikeIn`
@@ -362,13 +451,16 @@ theorem allocLocals_regLike {L : Linked} {a a' : Act} {m m' : Mem} {x : String} 
 def regSrc : String :=
   "struct s { unsigned char m[2]; unsigned char n; };\n" ++
   "int f(int p) {\n" ++
-  "  unsigned char a, b, c[2], d;\n" ++
+  "  unsigned char a, b, c[2], d, h, i;\n" ++
+  "  _Alignas(1) unsigned char j;\n" ++
   "  struct s e, g;\n" ++
   "  unsigned char *q = &b;\n" ++
   "  q = c;\n" ++
   "  q = &e.n;\n" ++
   "  q = g.m;\n" ++
-  "  return a + d + p + *q;\n" ++
+  "  q = &({ h; });\n" ++
+  "  __asm__ volatile (\"\" :: \"r\"(i));\n" ++
+  "  return a + d + j + p + *q;\n" ++
   "}\n"
 
 /-- The locals of `f` by source name, with whether each is `register`-like. -/
@@ -379,15 +471,17 @@ def regLikes : Except String (List (String × Bool)) :=
     | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv))
     | _ => .error "no function f with a body"
 
-/-- **`&b`, the decay of `c`, `&e.n` and the decay of the member `g.m` take
-those objects' addresses**; `a`, `d` and `q` are `register`-like. (A
+/-- **`&b`, the decay of `c`, `&e.n`, the decay of the member `g.m`, `&`
+of a statement expression's result `h` and the register `asm` input `i`
+take those objects' addresses**, and `j` is declared with an alignment
+(C17 6.7.5p2); `a`, `d` and `q` are `register`-like. (A
 parameter is no local here: its bytes are written on entry.) -/
 theorem frontend_regLike : True := by
   run_tac do
     match regLikes with
     | .error e => throwError m!"{e}"
     | .ok got =>
-      let want := [("a", true), ("b", false), ("c", false), ("d", true), ("e", false), ("g", false),
+      let want := [("a", true), ("b", false), ("c", false), ("d", true), ("e", false), ("g", false), ("h", false), ("i", false), ("j", false),
         ("q", true)]
       for (n, r) in want do
         match got.find? (·.1 == n) with

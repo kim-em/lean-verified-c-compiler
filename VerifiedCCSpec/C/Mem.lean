@@ -760,23 +760,27 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 never written, or written by a copy of an indeterminate value) of an
 object that could not have been declared `register` (not
 `Block.regLike`) reads as an unspecified byte, chosen here and written
-back, so that later reads agree (C17 3.19.3, 6.2.6.1p4, p5: a character
-type has no trap representation, so the value is unspecified). Chosen
+back, so that later reads agree (C17 3.19.3, 6.2.6.1p4, p5: no read
+through a character lvalue is undefined, and every byte is a value of
+`unsigned char`, 6.2.6.1p3, and, in the target's two's complement, of
+`signed char`, 6.2.6.2p2, so the value is unspecified). Chosen
 once and then kept: σ_gcc's outcome, the stable one. The stability is a
 choice within what DR 260 and DR 451 allow, not a requirement they make:
 DR 260's committee response says that for an indeterminate value "all
 bit-patterns are valid representations and the actual bit-pattern may
-change without direct action of the program", and DR 451's (for types
+change without direct action of the program", and DR 451's proposed
+committee response (for types
 with no trap representation) that "an uninitialized value under the
 conditions described can appear to change its value" and that "any
 operation performed on indeterminate values will have an indeterminate
 value as a result". An execution in which the value never changes, and
-an operation on it gives the result of its chosen bits, is one those
-responses allow; the executions in which it changes are PR 4's unstable
+an operation on it gives the result of its chosen bits, is this
+model's reading of what those responses allow; the executions in which it changes are PR 4's unstable
 alternative, behind its guard (docs/design/CHOICE-ORACLE.md, sections 3
 and 9; docs/SOURCES.md). A `register`-like
-object's byte reads as an indeterminate value (`regLike`), which only a
-copy may use (6.3.2.1p2, `c17-2`). A dead pointer's fragment is read
+object's byte reads as an indeterminate value (`regLike`), which may be
+copied or discarded, while a use that needs a determinate value goes
+`wrong` (6.3.2.1p2, `c17-2`). A dead pointer's fragment is read
 as `Load` reads it (`undef`; the choice-oracle plan's C2). -/
 inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat → Mem → Val → Prop
   | load {b off m' v} : Load m (.int 1 s) al p b off m' v → v ≠ .undef → LoadChar m s al p b off m' v
@@ -790,17 +794,18 @@ inductive LoadChar (m : Mem) (s : Bool) (al : Nat) (p : Ptr) : BlockId → Nat �
 
 /-- The pick of the byte at offset `off` of block `b` as `x`, as a
 character read makes it (`LoadChar.pick`): a never-written byte of an
-object that is not `register`-like. `RedUB.picked` asks for every pick
-of the byte its redex reads, as `RedUB.placed` does for placements. -/
+object that is not `register`-like. It checks no access: its callers
+(`RedUB.picked`, `RevealPick.pick`) ask for the redex's own character
+read of the byte (`RedReadsChar`, which resolves it). `RedUB.picked`
+asks for every pick of the byte its redex reads, as `RedUB.placed` does
+for placements. -/
 inductive PickAt (m : Mem) (b off : Nat) (x : BitVec 8) : Mem → Prop
   | mk {blk} : m.blocks b = some blk → blk.alive → blk.regLike = false → blk.contents off = .undef →
       PickAt m b off x (m.update b (setBytes blk off [.int x]))
 
 /-- A scalar read at chunk `c`: a character read (`LoadChar`) for a
-one-byte integer chunk, `Load` otherwise. A one-byte enumeration's
-chunk is a character chunk too, so its never-written byte reads as an
-unspecified value, which is more defined than C17 requires (its
-compatible type is a character type, C17 6.7.2.2p4). -/
+one-byte integer chunk (the character types', `chunkOf`), `Load`
+otherwise. -/
 inductive LoadV (m : Mem) : Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | char {s al p b off m' v} : LoadChar m s al p b off m' v → LoadV m (.int 1 s) al p b off m' v
   | other {c al p b off m' v} : (∀ s, c ≠ .int 1 s) → Load m c al p b off m' v → LoadV m c al p b off m' v

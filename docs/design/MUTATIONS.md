@@ -6374,4 +6374,7 @@ and were not rerun.
 | `ix-addrtaken-decay` | C/AddrTaken | ExprNode.addrTaken: an array's decay takes no address | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-addrtaken-addrof` | C/AddrTaken | ExprNode.addrTaken: & takes no address of its operand's object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-baselocal-member` | C/AddrTaken | Expr.baseLocalOf: a member's address is not its object's | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-asm-conv` | C/AddrTaken | Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |

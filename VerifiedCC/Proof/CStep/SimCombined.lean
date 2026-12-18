@@ -19,7 +19,8 @@ the fact, for redexes of the slice in a memory satisfying the invariant
 (`MInv`) whose live objects have positive sizes (`ObjPos`, so that the
 load's provenance is unique once its addresses are fixed), and
 `combinedLoadUB` (`Proof/CStep/Placed.lean`) proves it from
-`RedUB.placed`.
+`RedUB.placed`, and, where the load is a character read's pick, from
+`RedUB.picked` (`fixed_redUB`).
 
 `…Tail` is the part of each rule after its `Load` (`LoadV`, for the
 rules whose read may be a character's pick, `RedUB.picked`), as in

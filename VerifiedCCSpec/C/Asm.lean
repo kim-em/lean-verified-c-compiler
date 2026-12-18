@@ -276,8 +276,10 @@ values that cross to the environment (`roots`, shared with it by a
   `const` object undefined, and a block that traps or ends the process
   modifies nothing);
 * `outRW`: a read-write register output is also read first, as an
-  lvalue conversion (`Mem.LoadV`: a character-typed operand's
-  never-written byte is picked, `Mem.LoadChar`), and the block receives its value as
+  lvalue conversion (`Mem.Load`, not `Mem.LoadV`: a character-typed
+  operand's never-written byte is not picked but read as indeterminate,
+  as `asm` is GNU's and C17 has no rule for it, and a pick would leave
+  the block's precondition to be judged over each pick), and the block receives its value as
   an ABI value (`ToAbi`: an indeterminate value has none, restriction 2;
   a pointer is its address and exposes its block, TS 6010, as the
   environment receives it);
@@ -308,7 +310,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Me
         (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) roots
   | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
-      m.LoadV c al p b off m₁ v → ToAbi T cs es m₁ it.ty.ty v m₂ av →
+      m.Load c al p b off m₁ v → ToAbi T cs es m₁ it.ty.ty v m₂ av →
       AsmArgs T cs es m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false, false, it.repr, .plain⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) (v :: roots)
