@@ -847,7 +847,7 @@ are written to be read.
   state inside the call, its return meets `post`, an `exit` or `abort`
   meets `ends`, a trap meets `trap`, and, under the progress premise, no
   divergence), `C.CImplementsFrom` (every admitted call in to a symbol,
-  from any waiting configuration whose memory after the call's
+  from any waiting configuration every outcome of whose call
   operations satisfies an invariant `Inv`, is `CallInTotal` and
   re-establishes `Inv` where it yields with a callback admissible and at
   its return, `KeepsInv`), `C.CImplements` (the same with the baseline
@@ -857,10 +857,11 @@ are written to be read.
   - the invocation is delimited on the trace by the nesting of `callIn`
     and `retOut` (`invDepth`, `InCall`): a call in pushes no frame;
   - the call is the symbol's: `SymAddr` asks that the symbol have one
-    definition, that a call in at the address may start it, and that
-    every definition a call in there may start be that one (in an
-    arbitrary memory another function's callable block may be at the
-    address too);
+    definition, that it be a call-in target at the address
+    (`CallInTarget`), and that it be the only definition eligible there
+    (in an arbitrary memory another function's callable block may be at
+    the address too); ABI coverage, decoding, the operations and the
+    contract are checked after it;
   - the specification sees memory as a contract's precondition does
     (`Mem.envView`): the whole source memory but the definitions
     external calls bound (`extDefs`), private blocks included,
@@ -868,25 +869,29 @@ are written to be read.
     replaces it for both (the response checks, `Contract.allowed`, see
     no memory);
   - the configurations are any waiting ones whose top frame is no
-    internal one (`CallerStack`) and whose memory after the call's
-    operations satisfies `Inv`, not only reachable ones. So a function
-    that reads or writes memory needs a real `Inv` that describes it:
-    with only `Mem.EnvClosed`, the private state it reads may hold
-    anything. `KeepsInv` asks for `Inv` at each handoff inside the
-    invocation (nested callbacks' included, even where the contract
-    forbids callbacks) and at the invocation's own return (a nested
-    callback's return is its own specification's); the environment's operations after a handoff may change
-    memory, and the next call's `Inv` premise is after them.
-    `CImplements` still needs `Mem.EnvClosed`: a return shares what its
-    result reaches, transitively (`Step.retOut`'s `ExposeClosure`, over
-    the memory after the callee's scopes are freed), which needs a
-    placement for each block it shares, and an arbitrary memory need not
-    allow one; where the environment reaches only shared blocks in that
-    memory, only what the result newly reaches is left to share. The semantics
-    establishes it at startup and keeps it at every waiting state
-    reachable from startup where a callback is admissible, so it costs a
-    user nothing (proved in #496); `CImplementsFrom` is for stronger
-    invariants of the user's (a private `static` the function reads);
+    internal one (`CallerStack`) and every outcome of whose call
+    operations (every memory `EnvOps` permits after them) satisfies
+    `Inv`, not only reachable ones. So a function that reads or writes
+    memory needs a real `Inv` that describes it: with only
+    `Mem.EnvClosed`, the private state it reads may hold anything.
+    `KeepsInv` asks for `Inv` at each handoff inside the invocation
+    (nested callbacks' included, even where the contract forbids
+    callbacks) and at the invocation's own return (a nested callback's
+    return is its own specification's); the environment's operations
+    after a handoff may change memory, and a callback's `Inv` premise is
+    on the outcomes of its own operations. `CImplements` still needs
+    `Mem.EnvClosed`: a return converts its result (`ToAbiRet`, which
+    exposes a pointer result's block), frees the callee's scopes, then
+    shares what the environment and the result reach, transitively
+    (`Step.retOut`'s `ExposeClosure`), which needs a placement for each
+    block it shares, and an arbitrary memory need not allow one; where
+    the environment reaches only shared blocks in the memory the closure
+    starts from, nothing is left to share for a result that is no
+    pointer. The semantics establishes it at startup and keeps it at
+    every waiting state reachable from startup where a callback is
+    admissible, so it costs a user nothing (proved in #496);
+    `CImplementsFrom` is for stronger invariants of the user's (a
+    private `static` the function reads);
   - the call's response is permitted by the environment's contract
     (`ContractOK`, the same check the `callIn` steps make); the
     precondition and the scalar admission condition `CallAdmits` (for a
