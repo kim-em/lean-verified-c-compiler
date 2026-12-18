@@ -22,6 +22,17 @@ Protocol changes:
   the PLAN's targets are over (see *Targets*). Their sources are
   repository inputs (`protocol.inputs`). The sample results were
   re-measured.
+- **Version 5** (2026-12-19, ledger decision 105, option c): the
+  baseline GCC is GCC 14 (`gcc14-gcc`, 14.2.1), not the machine's system
+  GCC 11.5, and Clang 20 (`clang-20`, 20.1.8) is installed on the pinned
+  machine and pinned for the clang baselines (see *The baseline
+  compilers and flags*). Installing the `clang20` package added 13
+  packages (Clang 20 and LLVM 20's libraries, compiler-rt, libomp, and
+  GCC 14: `gcc14`, `gcc14-c++`, `cpp14`, `gcc14-libstdc++-devel`,
+  `libatomic`) and changed no installed package: the kernel, the OS
+  release, glibc, binutils and the system `gcc` are as before, so the
+  machine's other pins stand. Every sample result was re-measured, and
+  clang's were measured for the first time.
 
 The scripts are:
 
@@ -47,6 +58,8 @@ current directory or in a fetched tree can be imported.
 | Kernel | `6.12.120-145.219.amzn2023.x86_64` |
 | C library | glibc 2.34 (`glibc-2.34-231.amzn2023.0.8`) |
 | Binutils | GNU as/ld 2.41 (`binutils-2.41-50.amzn2023.0.5`) |
+| System compiler | GCC 11.5.0 (`gcc`, package `gcc-11.5.0-5.amzn2023.0.5`): the host toolchain (docs/TOOLCHAIN.md, decision 43), which `lean-cc`'s driver runs; not a baseline |
+| Baseline compilers | GCC 14.2.1 (`gcc14-gcc`, package `gcc14-14.2.1-7.amzn2023.0.3`) and Clang 20.1.8 (`clang-20`, package `clang20-20.1.8-4.amzn2023.0.1`); see below |
 | ASLR | on (`randomize_va_space = 2`), left on |
 | THP | `madvise` |
 
@@ -56,13 +69,30 @@ recognisable.
 
 ## The baseline compiler and flags
 
-- **GCC 11.5.0** (`gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)`, package
-  `gcc-11.5.0-5.amzn2023.0.5`), the system compiler of the pinned machine.
+- **GCC 14.2.1** (`gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)`,
+  package `gcc14-14.2.1-7.amzn2023.0.3`), run as `gcc14-gcc`
+  (`compare.py`'s `PINNED_GCC`). In this document `gcc` names this
+  baseline GCC, so `gcc -O1` is `gcc14-gcc -O1`. The machine's plain
+  `gcc` is its system GCC 11.5, the host toolchain, which is not a
+  baseline (protocol version 5).
+- **Clang 20.1.8** (`clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)`,
+  package `clang20-20.1.8-4.amzn2023.0.1`), run as `clang-20
+  --no-default-config` (`compare.py`'s `PINNED_CLANG`), for the clang
+  baselines the tracker compares with. Without `--no-default-config`
+  it would load `/etc/clang20/x86_64-amazon-linux-gnu-clang.cfg`
+  (`--gcc-triple=x86_64-amazon-linux`), an option its command does not
+  show (docs/TRACKER.md). With or without it, Clang selects GCC 14's
+  installation (`/usr/lib/gcc/x86_64-amazon-linux/14`: its start files
+  and `libgcc`) and links with the system `ld`. The flags below are
+  Clang's too, after `--no-default-config`. Clang is not a base of the
+  targets.
 - **Runtime baseline: `gcc -O1`.** Every runtime ratio is against it.
 - **Code size:** reported against both `gcc -O1` and `gcc -Os`.
 - **Compile time:** against `gcc -O1` on `sqlite3.c`.
-- No other flags: no `-march`, no `-fPIC` beyond GCC's own default (on this
-  system GCC produces PIE executables by default), no LTO, no
+- No other flags: no `-march`, no `-fPIC` or `-fPIE` beyond the
+  compiler's own default (on this system GCC 11, GCC 14 and Clang 20
+  all produce non-PIE executables by default, ELF type `EXEC`,
+  measured on 2026-12-19), no LTO, no
   `-ffast-math`. The compiler under test gets the same flags. `lean-cc`'s
   `-O1` is compared with `gcc -O1`.
 - Each workload is built by compiling every source file separately to an
@@ -156,7 +186,8 @@ workload, and a failed workload cannot drop out of a comparison silently
 
 1. `bench/fetch.sh` (needs the network once; afterwards
    `bench/fetch.sh --verify-only` checks the cache without the network).
-2. `bench/run.sh --cc gcc -O1 --out <file>` for the baseline, and
+2. `bench/run.sh --cc gcc14-gcc -O1 --out <file>` for the baseline
+   (`--cc clang-20 --no-default-config -O1` for the clang one), and
    `bench/run.sh --cc <compiler> -O1 --out <file>` for the compiler under
    test. Options: `--mode target|smoke` (default `target`, the protocol;
    `smoke` only shortens CoreMark, for checking the harness), `--reps N`
@@ -252,7 +283,7 @@ time, no exclusions) fails; the code-size target is reported only.
 **A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
 only when both results files were measured under this protocol:
 
-- protocol version 4, `--mode target`, 5 timed runs after 1 warm-up, and
+- protocol version 5, `--mode target`, 5 timed runs after 1 warm-up, and
   the pinned compile-time experiment (`sqlite3.c`, 3 times);
 - every workload of the table, the classics too, accounted for
   (measured, or recorded as a failure, which then fails the "no excluded
@@ -409,7 +440,7 @@ build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
 `lean-cc -c`, three times each (no `-std` flag, so the driver's
-default dialect, GNU17 (as is the pinned GCC 11's; GCC 15 and later
+default dialect, GNU17 (as is the pinned machine's GCC 11's and 14's; GCC 15 and later
 default to GNU23), not strict C17: trigraphs, for one,
 stay off, so `tests/regalloc/c17/trigraph.c` is rejected here and
 accepted with `-std=c17`), and writes one row per file: its status,
@@ -683,7 +714,7 @@ else (ledger decision 14), with a GitHub Actions self-hosted runner
   inbound rules, no public address); it reaches GitHub through a NAT
   gateway, and is administered only through Systems Manager.
 
-The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline in target
+The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline (`gcc14-gcc`) in target
 mode pinned to CPU 8, and the `-Os` sizes, and uploads the result files as
 an artifact. A result that breaks the *Quiet host* rule gets no verdict
 from `compare.py --targets`; the job still records it.

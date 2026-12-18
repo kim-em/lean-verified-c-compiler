@@ -100,7 +100,7 @@ the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23); so does the host compiler that builds the
 `linux-lib` row's CRC table generator (`gen-crc32table.sh`).
 Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
-11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
+11 reference for compile times, not the protocol's pinned baseline GCC 14.2.1;
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
 any; without one the clang columns are empty and the page says so),

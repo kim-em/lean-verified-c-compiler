@@ -520,13 +520,13 @@ assert d["runtime_geomean"] is None and d["size"], d["runtime_geomean"]' "$t/cmp
 # and variants that each break one requirement.
 py -c 'import json, os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
-import run
+import run, compare
 d = json.load(open(os.path.join(sys.argv[1], "bench/results/gcc-O1.json")))
 d["protocol"].update(version=run.PROTOCOL_VERSION, mode="target", reps=5, warmup=1, size_only=False,
                      workloads="all", compile_reps=3, compile_input=None, manifest="tests/MANIFEST",
                      inputs=run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST")))
-d["cc_version"] = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
-d["cc"], d["cc_argv"] = "gcc", ["gcc"]
+d["cc_version"] = compare.PINNED_GCC
+d["cc"], d["cc_argv"] = "gcc14-gcc", ["gcc14-gcc"]
 d["host"].update(cpu_model="AMD EPYC 9R14", pinned_cpu=8, online_cpus=192,
                  machine_id="cca2b18fb3d40396b88369eb59722628",
                  os="Amazon Linux 2023.12.20261211", libc_release="glibc-2.34-231.amzn2023.0.8.x86_64",
@@ -542,7 +542,8 @@ def write(name, f):
     json.dump(e, open(os.path.join(out, f"proto-{name}.json"), "w"))
 write("O1", lambda e: None)
 write("O0", lambda e: e.update(cflags=["-O0"]))
-write("ccargs", lambda e: e.update(cc="gcc -fno-inline", cc_argv=["gcc", "-fno-inline"]))
+write("ccargs", lambda e: e.update(cc="gcc14-gcc -fno-inline", cc_argv=["gcc14-gcc", "-fno-inline"]))
+write("gcc11", lambda e: e.update(cc="gcc", cc_argv=["gcc"], cc_version="gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"))
 write("cpu9", lambda e: e["host"].update(pinned_cpu=9))
 write("othermachine", lambda e: e["host"].update(machine_id="m2"))
 write("dropped", lambda e: e["workloads"].pop("bg-fasta"))
@@ -602,6 +603,7 @@ py bench/compare.py "$t/proto-O1.json" "$t/proto-targetfail.json" --targets --js
   && pass "compare.py --targets: a failed workload of the targets' suite still fails the targets" \
   || fail "compare.py --targets with a failed target workload (rc=$rc)"
 no_verdict ccargs base "is not a single program" "extra arguments in the --cc command"
+no_verdict gcc11 base "BASE: compiler .*not the pinned 'gcc14-gcc (GCC) 14" "a base built by the machine's GCC 11.5, not the pinned GCC 14 (protocol 5)"
 no_verdict cpu9 new "pinned to CPU 9, not 8" "a different pinned CPU"
 no_verdict othermachine new "different hosts (machine_id" "a different machine"
 no_verdict dropped both "workloads missing: bg-fasta" "a workload missing from both files"
@@ -633,6 +635,35 @@ py bench/compare.py "$res/gcc-O0.json" "$res/gcc-O0.json" --targets > "$t/c00.tx
   || fail "compare.py --targets: checked-in -O0 (rc=$rc)"
 py bench/compare.py "$res/gcc-O1.json" "$res/gcc-O0.json" > /dev/null \
   && pass "compare.py: informal ratios without --targets" || fail "compare.py informal"
+# The committed results are one matched set (docs/BENCHMARKS.md, *Sample
+# results*): every file at this protocol version, with this checkout's
+# input fingerprints and the pinned machine's identity, each gcc file
+# built by the pinned GCC 14 and each clang file by the pinned Clang 20
+# with --no-default-config, and every baseline level of both present.
+py -c 'import glob, json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "bench"))
+import compare, run
+fps = run.input_fingerprints(os.path.join(sys.argv[1], "tests/MANIFEST"))
+bad, names = [], set()
+for p in sorted(glob.glob(os.path.join(sys.argv[1], "bench/results/*.json"))):
+    n = os.path.basename(p)[:-5]
+    names.add(n)
+    d = json.load(open(p))
+    h, pr = d["host"], d["protocol"]
+    if pr["version"] != compare.PROTOCOL_VERSION or pr["inputs"] != fps:
+        bad.append(n + ": protocol version or inputs")
+    if (h["machine_id"], h["os"], h["libc_release"], h["kernel"]) != (compare.PINNED_MACHINE_ID, compare.PINNED_OS,
+                                                                       compare.PINNED_LIBC_RELEASE, compare.PINNED_KERNEL):
+        bad.append(n + ": host")
+    if n.startswith("gcc-") and (d["cc_version"] != compare.PINNED_GCC or d["cc_argv"] != ["gcc14-gcc"]):
+        bad.append(n + ": not the pinned GCC")
+    if n.startswith("clang-") and (d["cc_version"] != compare.PINNED_CLANG or d["cc_argv"] != ["clang-20"]
+                                   or "--no-default-config" not in d["cflags"]):
+        bad.append(n + ": not the pinned Clang")
+want = {f"{c}-O{l}" for c in ("gcc", "clang") for l in "0123"} | {"gcc-Os-size", "lean-cc-O1"}
+assert not bad and want <= names, (bad, sorted(want - names))' "$root" \
+  && pass "bench/results: one matched set (protocol, inputs, host; gcc files the pinned GCC 14, clang files the pinned Clang 20)" \
+  || fail "bench/results: the committed results are not one matched set"
 
 # --- scripts/codegen-baseline.sh, with stub compilers (no lean-cc needed).
 cb="$t/codegen"; mkdir -p "$cb"
