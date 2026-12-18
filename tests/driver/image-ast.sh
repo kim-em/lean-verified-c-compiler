@@ -69,6 +69,21 @@ for k in sys.argv[2].split("."): j=j[k]
 print(j)' "$@"; }
 # tamper IN OUT PYTHON: a copy of the JSON file IN with `r` changed.
 tamper() { py 'import json,sys; r=json.load(open(sys.argv[1])); exec(sys.argv[3]); open(sys.argv[2],"w").write(json.dumps(r, ensure_ascii=False) + "\n")' "$1" "$2" "$3"; }
+# notefield IN OUT FILE K VALUE: a copy of the image IN with field K
+# (0 the format word, 1 tag, 2 hash, 3 PIE, 4 namespace, 5 root, 6 path)
+# of the frozen note of src/FILE replaced by VALUE, of the same length.
+notefield() {
+  py 'import sys
+b = bytearray(open(sys.argv[1],"rb").read()); w = b"vcc-unit-frozen-1\x00"; k = int(sys.argv[4]); v = sys.argv[5].encode()
+i = b.find(w)
+while i >= 0:
+    f = bytes(b[i:i + 4096]).split(b"\x00")
+    if f[5:7] == [b"src", sys.argv[3].encode()] and len(f[k]) == len(v):
+        o = i + sum(len(x) + 1 for x in f[:k]); b[o:o + len(v)] = v; break
+    i = b.find(w, i + 1)
+else: sys.exit(1)
+open(sys.argv[2],"wb").write(bytes(b))' "$@" && chmod +x "$2"
+}
 # refused NAME TEXT LOG CMD...: the command fails, its diagnostic has TEXT.
 refused() {
   local name=$1 text=$2 log=$3; shift 3
@@ -110,15 +125,7 @@ refused "order: the same image with the certificate in the other order (a, b) is
   "$cc" --check-image=app-ba --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --certificate=c.json
 # A malformed frozen note (its PIE level 3) is refused for what is wrong
 # with it, by the frozen decoder, in both modes.
-py 'import sys
-b = bytearray(open("app","rb").read()); w = b"vcc-unit-frozen-1\x00"; i = b.find(w)
-while i >= 0:
-    f = bytes(b[i:i + 4096]).split(b"\x00")
-    if f[5:7] == [b"src", b"b.c"] and f[3] == b"0":
-        b[i + sum(len(x) + 1 for x in f[:3])] = ord("3"); break
-    i = b.find(w, i + 1)
-else: sys.exit(1)
-open("app-pie3","wb").write(bytes(b))' || fail "setup: app-pie3"
+notefield app app-pie3 b.c 3 3 || fail "setup: app-pie3"
 refused "notes: a frozen note with PIE level 3 is refused by the frozen decoder" "PIE level is not 0, 1 or 2" fn1.log \
   "$cc" --check-image=app-pie3 --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
 refused "notes: ... and so in the certificate's mode" "PIE level is not 0, 1 or 2" fn2.log \
@@ -220,6 +227,14 @@ refused "certificate: a frozen object linked twice is refused" "the frozen unit 
 "$cc" --check-image=app-dd --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=d.o.vcc.json > ce7a.log 2>&1 \
   && pass "certificate: without a certificate, the same image (two copies of one frozen object) is checked" \
   || fail "certificate: two copies without a certificate: $(tail -1 ce7a.log)"
+# ... but two copies of a unit with internal-linkage data are refused by
+# placement (its local anchor repeated), without a certificate too.
+printf 'static int sd_counter = 5;\n' > p/src/sd.c
+unit p sd.c pkg sd.o && nm sd.o | has sd_counter && link app-sd a.o b.o sd.o sd.o || fail "setup: app-sd: $(tail -1 sd.o.log)"
+"$cc" --check-image=app-sd --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=sd.o.vcc.json > ce7b.log 2>&1 \
+  && fail "certificate: two copies of a unit with internal data are accepted without a certificate" \
+  || { has -F "names several symbols of the image" < ce7b.log && pass "certificate: without a certificate, two copies of a unit with internal data are refused by placement" \
+       || fail "certificate: two copies with data: $(tail -1 ce7b.log)"; }
 # Two distinct notes of one tag: the declaration-only d.c compiled at
 # another PIE level (its tag is its package's, manifest's and path's).
 unit p d.c pkg d1.o -fPIE || fail "setup: d1.o"
@@ -231,6 +246,17 @@ refused "tags: two distinct frozen notes of one tag (one unit at two PIE levels)
 refused "binding: a record of the unit at another PIE level does not bind its note, and is named" \
   "d1.o.vcc.json has its tag and hash, with PIE level 2" bd7.log \
   "$cc" --check-image=app-dd --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json --ast-record=d1.o.vcc.json
+# Each logical field of the note is compared: the namespace, root or path
+# changed alone (tag, hash and PIE level kept) leaves the note unbound.
+ns=$(member b.o.vcc.json config.unitTag.namespace)
+notefield app app-ns b.c 4 "${ns%?}$( [ "${ns: -1}" = 0 ] && echo 1 || echo 0)" \
+  && notefield app app-root b.c 5 srd && notefield app app-path b.c 6 b.d || fail "setup: app-ns, app-root, app-path"
+refused "binding: a note of another namespace (tag, hash and PIE level kept) is not bound" "has no AST record" bd8.log \
+  "$cc" --check-image=app-ns --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
+refused "binding: a note of another root is not bound" "the frozen unit srd/b.c" bd9.log \
+  "$cc" --check-image=app-root --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
+refused "binding: a note of another path is not bound" "the frozen unit src/b.d" bd10.log \
+  "$cc" --check-image=app-path --ast-record=a.o.vcc.json --ast-record=b.o.vcc.json
 has -F "PIE level 0)" < bd7.log && pass "binding: the refusal gives the note's PIE level" || fail "binding: no PIE level: $(tail -1 bd7.log)"
 # A frozen unit the link discarded whole (--gc-sections), between two
 # kept ones: listed, and not one of the certificate's units. (bg.c is b.c
@@ -291,6 +317,16 @@ cert c-f.json fa.o.vcc.json
   && fail "foreign: a disagreeing --foreign=host:2 is accepted" \
   || { has -F "but our units' prototype has 1" < fo2.log && pass "foreign: a disagreeing --foreign=host:2 is refused" || fail "foreign: refusal: $(tail -1 fo2.log)"; }
 
+# A C99 unit beside a C17 one: each replay has its record's profile, and
+# the certificate of both actual profiles is accepted.
+mkpkg p99 c99
+unit p99 b.c pkg99 b99.o || fail "setup: b99.o: $(tail -1 b99.o.log)"
+[ "$(member b99.o.vcc.json config.profile.std)" = c99 ] || fail "setup: b99.o's profile is not C99"
+link app-99 a.o b99.o || fail "setup: app-99"
+cert c-99.json a.o.vcc.json b99.o.vcc.json
+"$cc" --check-image=app-99 --ast-record=a.o.vcc.json --ast-record=b99.o.vcc.json --certificate=c-99.json > pr1.log 2>&1 \
+  && pass "certificate: a C99 frozen unit beside a C17 one is accepted with each record's profile" || fail "certificate: C99: $(tail -2 pr1.log)"
+
 # --- The modes: the records and the certificate are of the image's own
 # frozen units.
 refused "modes: --certificate= with --c-unit is refused" "not with --unit, --c-unit" mo1.log \
@@ -319,6 +355,9 @@ printf 'int g(unsigned x) { return (int)x * 3 + 1; }\n' > w/src/b.c
 unit w b.c pkg bw.o && link app-w a.o bw.o || fail "setup: app-w"
 refused "link: units whose declarations do not link as C (g(int) against g(unsigned)) are refused" "the C units do not link" li1.log \
   "$cc" --check-image=app-w --ast-record=a.o.vcc.json --ast-record=bw.o.vcc.json
+cert c-w.json a.o.vcc.json bw.o.vcc.json
+refused "link: ... and so with the certificate of those two units" "the C units do not link" li1c.log \
+  "$cc" --check-image=app-w --ast-record=a.o.vcc.json --ast-record=bw.o.vcc.json --certificate=c-w.json
 printf 'extern int arr[2];\nint main(void) { return arr[0]; }\n' > w/src/a.c
 printf 'int arr[1];\n' > w/src/b.c
 unit w a.c pkg aa.o && unit w b.c pkg ab.o && link app-arr aa.o ab.o || fail "setup: app-arr"

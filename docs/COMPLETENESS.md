@@ -242,8 +242,9 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   source intake and compilation otherwise;
 * the image certificate's mode (`lean-cc --check-image --certificate=`,
   docs/LVCC-COMPILE.md, *Checking an image of frozen units*): an image
-  with a source unit's record, or with a frozen object linked twice, is
-  refused (IMAGE-CHECK.md section 6: an extra unit could turn an
+  with a source unit's note, or with a frozen unit's note twice (a frozen
+  object linked twice), is refused (an object without a note is foreign
+  code, docs/DRIVER.md, *Foreign code*) (IMAGE-CHECK.md section 6: an extra unit could turn an
   external call into an internal one, and two copies would put one tag
   twice in the unit list); without a certificate both are checked.
 

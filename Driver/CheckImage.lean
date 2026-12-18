@@ -61,7 +61,8 @@ writes records its unit, and the linker keeps the records of what it
 links), each recompiled as it was compiled: a source unit from its
 source (`CUnit.compileRecorded`), a frozen unit from its AST record,
 given with `--ast-record=` (`sidecarOf`), never from source; with
-`--certificate=`, every unit is a frozen one, and the kept ones, in the
+`--certificate=`, every unit note the image carries is a frozen one (an
+object without a note is foreign, as without it), and the kept ones, in the
 image's note order, are compared with the certificate's
 (`ImageCert.check`; docs/LVCC-COMPILE.md, *Checking an image of frozen
 units*).
@@ -629,7 +630,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         -- exactly it (its tag, assembly hash, PIE level and tag inputs).
         -- Told apart by the format word, so that a malformed frozen note
         -- is refused for what is wrong with it.
-        if r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
+        if r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00") then
           let fz ← match UnitRecord.decodeFrozen r with
             | .ok fz => pure fz
             | .error e => return ← fail s!"lean-cc: {path}: {e}"
@@ -646,13 +647,13 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           recs := recs.push (discardedFrozenLine path fz, n)
           continue
         -- A source unit's note: in the certificate's mode, every unit
-        -- must be a frozen one the certificate covers, so it is refused,
+        -- note must be a frozen one the certificate covers, so it is refused,
         -- without the source replay.
         if cert.isSome then
           let what := match UnitRecord.decode r with
             | .ok d => s!"the source unit {d.path} (compiled in {d.cwd}, tag {d.tag})"
             | .error e => s!"a unit record that is not a frozen unit's ({e})"
-          return ← fail s!"lean-cc: {path}: the image carries {what}, which an image certificate cannot cover: with --certificate=, every lean-cc unit must be a frozen one"
+          return ← fail s!"lean-cc: {path}: the image carries {what}, which an image certificate cannot cover: with --certificate=, every lean-cc unit note in the image must be a frozen one (an object without a note is foreign code)"
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
           | .error e => return ← fail s!"lean-cc: {path}: {e}"

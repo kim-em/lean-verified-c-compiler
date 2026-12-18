@@ -1547,7 +1547,8 @@ symbol table alone, the names the unit defines in both.
   checked link: the check runs over the units the link kept (the
   theorems' `LinkedFrom` of those units), and the discarded unit is
   named on standard output, by its record, one line per occurrence of
-  the record in the image (two copies of one object give two lines, as
+  the record in the image (under `--certificate=`, a repeated frozen note
+is refused before the discards are read, so nothing is listed then; two copies of one object give two lines, as
   does a partial link, `ld -r`, holding two; a line feed, carriage return or backslash
   in a field is written `\n`, `\r` or `\\`, so a line is one up to its
   line feed; other Unicode line separators, U+2028 say, are written as
@@ -1689,7 +1690,8 @@ version of the file, so a consumer who ties it to a proof must keep
 that version, not read `FILE` again afterwards, which may have been
 replaced. A frozen unit's record (*Frozen units*) is replayed there from
 its AST record, given with `--ast-record=REC`, never from source; with
-`--certificate=CERT` every unit must be a frozen one, in the image once
+`--certificate=CERT` every unit note the image carries must be a frozen
+one (an object without a note is foreign code, *Foreign code*), in the image once
 (without it, two copies of one object are judged by the copy and
 placement checks above), compared with the
 certificate's programs and profiles in the image's order

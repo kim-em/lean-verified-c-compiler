@@ -144,7 +144,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `LeanCFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`LeanCFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program before the intake (for `c-source`, the program the frontend elaborated; for `frozen-ast`, the program the `--ast=` input decodes to, which the writer does not otherwise tie to the pinned elaboration: *Frozen units*), and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). Both producers write a record only when the program, and the post-intake unit, are exactly what their encodings decode to, compared structurally (`Frozen.roundTrip`, the derived `BEq` of `Ast.Program`): a program with a type-table entry of more than 4096 nodes as a tree, for which that comparison can take time exponential in the size of the shared type graph, gets no record: `-c` fails after writing the object, and a frozen compile fails before writing anything; either way an earlier record at the destination is kept (docs/DRIVER.md says what to do then, for each producer). A program the encoding does not read back as would be refused too (#480); the pinned codec gives none (it keeps a `bits` width since lean-c-frontend#276, and `encodeChecked` refuses the floating constants and depths it cannot keep), so the comparison checks that claim. |
-| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as do the tokens of an ordinary quoted header after its `#pragma GCC system_header`, whose presumed file stays out of the list while the pragma's status change is the only one; but the lexer takes a line marker's flag 3 into `sysFile` only from a marker that enters a file (flag 1), returns to one (flag 2) or names another presumed file: in that header, the return marker after it actually enters and leaves a nested file (`2 3`, not after a guarded include that enters nothing), or a `#line` naming another file, carries the flag 3 and so sets it, its tokens after such a marker have `sysFile`, and the presumed name it gives is in the list, while a `#line` with a line number alone (C17 6.10.4p3), whose marker names the same file, keeps the previous status; the list is of files, not of tokens, which the intake's `Slice.prune` takes. For `frozen-ast`: `kind` `"pinned-record"`, with `manifest`, the canonical text of the pinned environment's manifest (`Manifest.toJson.render`, whose SHA-256 is the pinned record's `manifest`), and `record`, the canonical text of the pinned record of the elaboration (`Pinned.Record.render`), from which the classification is computed (*Frozen units*). `"origins"` (per-definition origins, lean-c-frontend#200) is reserved for the frozen path. |
+| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as do the tokens spelled in an ordinary quoted header after its `#pragma GCC system_header` (the replacement tokens of a user file's macro expanded there keep the user flag, so have neither), whose presumed file stays out of the list while the pragma's status change is the only one; but the lexer takes a line marker's flag 3 into `sysFile` only from a marker that enters a file (flag 1), returns to one (flag 2) or names another presumed file: in that header, the return marker after it actually enters and leaves a nested file (`2 3`, not after a guarded include that enters nothing), or a `#line` naming another file, carries the flag 3 and so sets it, its tokens after such a marker have `sysFile`, and the presumed name it gives is in the list once a token is recorded there (a marker followed by no token adds nothing: the list is built from tokens), while a `#line` with a line number alone (C17 6.10.4p3), whose marker names the same file, keeps the previous status; the list is of files, not of tokens, which the intake's `Slice.prune` takes. For `frozen-ast`: `kind` `"pinned-record"`, with `manifest`, the canonical text of the pinned environment's manifest (`Manifest.toJson.render`, whose SHA-256 is the pinned record's `manifest`), and `record`, the canonical text of the pinned record of the elaboration (`Pinned.Record.render`), from which the classification is computed (*Frozen units*). `"origins"` (per-definition origins, lean-c-frontend#200) is reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. For `c-source`, `unit = Slice.prune (· ∈ systemFiles) ast`; for `frozen-ast`, `unit` is the frozen intake of `ast` (*Frozen units*). |
 | `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). `profile`: the unit's `C.Profile`, field by field, its edition `std` (`"c99"` or `"c17"`) among them: for `c-source` the edition of the dialect, for `frozen-ast` that of the manifest's dialect (`Frozen.editionOf`). `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` and `pic` (the PIE and PIC levels; for `c-source`, they seed the GNU macros jointly: a PIE level above 0 defines all four of `__PIE__`, `__pie__`, `__PIC__` and `__pic__` as that level; else a PIC level above 0, from a last `-fpic` (1) or `-fPIC` (2), defines `__PIC__` and `__pic__` alone as it; with both 0 none is defined; a nonzero `pic` has `pie` 0; ordinary preprocessing, `-U__PIE__` say, can change the macros afterwards; a unit that tests them can elaborate to another AST, which `ast` and `unit` hold; for `frozen-ast`, `pic` is always 0, a frozen compile having no PIC setting, and `pie` selects the code model only, and is recorded in the note: the record holds the manifest's macro options and the canonical encoding of the AST supplied, which no frozen setting changes), `visibility` (both writers write `"default"`: `-c` of C input refuses a nondefault effective visibility, the last `-fvisibility=` given, so `-fvisibility=hidden -fvisibility=default` is accepted, #245, and a frozen compile has no visibility setting, its command line accepting only the spelling `-fvisibility=default`; the check of a `c-source` record accepts any of `"default"`, `"hidden"`, `"internal"` and `"protected"` as an informational value, and that of a `frozen-ast` record only `"default"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` and `pic` (`CUnit.codeModelOf`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, which adds a local alias for each external function the unit defines and points the unit's own direct calls at it, so that its assembly differs from `nonPic`'s when the unit defines an external function (a unit that defines no external function prints the same: one of declarations, internal functions or data definitions alone, say), else `nonPic`, which emits the same code as `pie`); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
@@ -627,7 +627,7 @@ the certificate's mode refuses at the inventory, its unit list holding
 one tag twice, and which without `--certificate=` the copy and placement
 checks then judge: a unit with an object of internal linkage, `static
 int counter = 5;`, linked twice is refused by placement, its local anchor
-repeated, while two copies of a declaration-only unit are accepted), the C units'
+repeated, while two copies of a declaration-only unit are permitted by the copy rule, and accepted beside a kept unit with code or data), the C units'
 link (`C.Linked.WF`, `CLinkCheck`: `int g(int)` against `int
 g(unsigned)` is refused), and the comparison of the image's code and data
 with the model. Without `--certificate=`, source notes beside frozen
@@ -651,17 +651,21 @@ from its C proof: the ordered post-intake programs and their profiles.
 It carries no C-level target: the program names its target, which must
 be `Target.x86_64_linux`'s, and the C target is the one the handoff
 fixes, compared in full by the consumer's reader (IMAGE-CHECK.md
-section 6, *The C target*). With a certificate, every `lean-cc` unit of
-the image must be a frozen one (a source unit's note is refused, without
-its source replay), each once (a frozen object linked twice is refused:
-the unit list would hold one tag twice), and the units the link kept, in
+section 6, *The C target*). With a certificate, every `lean-cc` unit note
+the image carries must be a frozen one (a source unit's note is refused,
+without its source replay), each once (a frozen object linked twice is
+refused: the unit list would hold one tag twice); an object without a
+note, a lean-cc object whose note was removed among them, is foreign
+code, as without a certificate (docs/DRIVER.md, *Foreign code*), and is
+neither a unit nor compared with the certificate. The units the link kept, in
 the image's note order (the image's, not the certificate's), must be the
 certificate's units, in order (`ImageCert.check`): as many, each the
 certificate's program, compared structurally (the derived `BEq` of
 `Ast.Program`; the canonical texts' digests are a lookup key, whose
 mismatch refuses and whose match decides nothing), under the
 certificate's profile. A unit the link discarded whole is listed, as
-without a certificate, and is not one of the compared units. The check
+without a certificate (once the inventory has passed: a repeated frozen
+note is refused first, so nothing is listed then), and is not one of the compared units. The check
 then runs the image check on exactly that list. `ImageCert.check` gives
 the list as `LinkedFrom` takes it, each program with its record's tag
 and code model (the PIE level's: `.nonPic` at 0, `.pie` at 1 and 2) and
@@ -735,7 +739,12 @@ user.
    --check-ast-record=R O` passes, which ties the object `O` to the
    record's unit; and the consumer compares the post-intake unit and
    options its proof is about with the record's `identity`, which ties
-   the record's unit to the proof. `--ast` is optional provenance: an
+   the record's unit to the proof. For an image of frozen units, `lean-cc
+   --check-image=IMAGE --ast-record=R... --certificate=CERT` is the
+   alternative, needing no object: it ties each kept frozen unit's note
+   in the image to its record's replay, and that replay to the
+   certificate's program and profile, which the consumer's handoff ties
+   to the proof (*Checking an image of frozen units*). `--ast` is optional provenance: an
    elaborated AST can equal `ast.document` while the proof is about
    another unit (*Checking a record*).
 3. **The link** (`LinkedFrom`). Every unit of the link compiles under
@@ -759,7 +768,9 @@ user.
    whole are not among them: the check lists each by its record on
    standard output, and such a record certifies nothing, so the
    consumer's unit must not be listed; the line names the record's path,
-   canonical path, tag, assembly hash and directory, which help identify
+   canonical path, tag, assembly hash and directory (a frozen unit's,
+   its logical root and path, namespace, tag and assembly hash:
+   docs/DRIVER.md, *Units the link discarded*), which help identify
    the discarded record (within a checked image the tag identifies it,
    two distinct records with one tag being refused), but do not identify
    the consumer's object: two compiles from one path and directory whose
@@ -773,7 +784,11 @@ user.
    docs/DRIVER.md, *Units the link discarded*), and the
    consumer instantiates `L`, the bases, the foreign component and
    `envRet` with the model the check reconstructs (`checkFile_nil`), or
-   shows its own agree; the image check does not read the JSON AST records. It is a premise for a link outside that
+   shows its own agree; with source records and explicit units the image
+   check does not read the JSON AST records (a frozen unit's it reads,
+   given with `--ast-record=`, and with `--certificate=` it establishes
+   the replayed programs' identity with the proof's itself: *Checking an
+   image of frozen units*). It is a premise for a link outside that
    check, including a Lake link outside its checked configurations
    (*What they do not give*, below; docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).

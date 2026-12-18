@@ -684,8 +684,10 @@ it built. The consumer's `LinkedFrom` is for that model, not for one
 the consumer chooses. `docs/TRUST.md`'s loader assumption still applies
 (*The loader assumption*: the image the check reads is the one the OS
 loads). The certificate reader and the AST codec are trusted too. The
-comparison is of canonical encodings (`Ast.JsonCodec.encodeChecked`),
-so a consumer's proof is about the compared program only if its
+comparison is of the decoded programs, structurally, after the
+canonical texts' digests (a lookup key) agree; the texts are canonical
+encodings (`Ast.JsonCodec.encodeChecked`), so a consumer's handoff that
+compares texts is about the compared program only if its
 `Ast.Program` encodes to the certificate's text. Replay's check that
 `encode (decode doc) = doc` gives canonicality only. Linking the
 document to the proof's program also needs `decode (encode p) = p`,
