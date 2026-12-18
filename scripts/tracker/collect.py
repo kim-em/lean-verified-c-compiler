@@ -252,8 +252,8 @@ def failure_in(lines):
 
 # The codes of the driver's own refusals (Driver/Frontend.lean,
 # Driver/CUnit.lean: "lean-cc: FILE[:LINE:COL]: MESSAGE [driver.CODE]";
-# tests/tracker_test.py checks that every one there that says "outside
-# the verified subset" has one).
+# each built by Driver.subsetRefusal, Driver/Refusal.lean, whose codes
+# tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
                         "hidden-library", "hidden-sysdef")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
@@ -337,7 +337,8 @@ def join_refusals(lines, src=None):
     loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
     # A line with REJECTED's ending; but one with only a located refusal's
     # ending and no located start is a fragment of a name, not an end
-    # (`first\npart (as of sizeof), which is discarded\nlean-cc: other.c`).
+    # (`first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
+    # other.c`).
     # And given the unit SRC as lean-cc was given it, a line with that
     # ending and no located start must name SRC: every such refusal of the
     # driver (its summaries, the file-only folded constant) is
@@ -438,8 +439,8 @@ def join_refusals(lines, src=None):
     return out
 
 
-# The driver's own refusals without a diagnostic code are recorded with
-# this code, so that they are classified like the others.
+# driver_refusal's code for a rejection line without a driver code (a
+# fallback: every rejection REJECTED takes that is not a summary has one).
 DRIVER_CODE = "driver.refusal"
 # The driver's or backend's refusal of a requested option or setting
 # (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:

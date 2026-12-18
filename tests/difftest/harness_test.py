@@ -286,12 +286,37 @@ def run(d):
                             "the verified subset [driver.overflow-check]", "a.c"))
     t("slice check: the driver's failure texts are Driver/Frontend.lean's",
       all(m in fe for m in harness.FAILURE_STARTS + harness.FAILURE_ENDS))
+    # The driver's refusals are Driver.subsetRefusal's (Driver/Refusal.lean):
+    # `lean-cc: LOC: BEFORE` the phrase `AFTER [driver.CODE]`, its BEFORE
+    # and AFTER literals at the call site.
+    drv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Driver")
+    refusal_src = open(os.path.join(drv, "Refusal.lean")).read()
+    phrase = "outside the verified subset"
+
+    def renders(msg):
+        """Whether a call of subsetRefusal in Frontend.lean prints MSG (or,
+        for a MSG that starts inside its BEFORE, ends so)."""
+        b, rest = msg.split(phrase, 1)
+        a, code = rest.rsplit(" [driver.", 1)
+        ctor = re.sub(r"-([a-z])", lambda m: m.group(1).upper(), code[:-1])
+
+        def esc(x):
+            return x.replace("\\", "\\\\").replace('"', '\\"')
+        return (f'  | .{ctor} => "{code[:-1]}"' in refusal_src and re.search(
+            r"subsetRefusal \." + ctor + r" (?:\([^)]*\)|\S+) (?:s!)?\"[^\n]*?" + re.escape(esc(b)) + r'" (?:s!)?"' + re.escape(esc(a))
+            + r'"\)?$', fe, re.M) is not None)
     t("slice check: the refusal texts are Driver/Frontend.lean's",
-      all(m in fe for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
-                            "; the frontend folded it, so it is outside the verified subset (checked in system headers too) [driver.overflow]",
-                            "the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
-                            "the program depends on the leniency the frontend gives system headers, and elaborated "
-                            "without it, it is rejected (")))
+      'lean-cc: {loc}: {before}outside the verified subset{after} [driver.{code.name}]' in refusal_src
+      and all(renders(m) for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
+                                   "; the frontend folded it, so it is outside the verified subset (checked in system "
+                                   "headers too) [driver.overflow]",
+                                   "); outside the verified subset [driver.overflow-check]"))
+      and "the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
+      "the program depends on the leniency the frontend gives system headers, and elaborated "
+      "without it, it is rejected (" in fe)
+    t("slice check: renders tells a wrong code or text from the driver's",
+      not renders(harness.OVERFLOW_MSG.replace("[driver.overflow]", "[driver.folded-rem]"))
+      and not renders(harness.FOLDED_REM_MSG.replace("discarded", "dropped")))
 
     # --- The slice checker's own failures are never rejections.
     good = os.path.join(d, "slice-in.c")

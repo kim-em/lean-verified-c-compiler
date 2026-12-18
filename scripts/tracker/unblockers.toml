@@ -994,10 +994,14 @@ unblocker = "unsupported"
 code = "driver.refusal"
 unblocker = "driver"
 
-# The driver's coded refusals (Driver/Frontend.lean, Driver/CUnit.lean):
-# a constant expression the frontend folded that overflows (or whose
-# check could not be completed), a folded '%', a static initialiser that
-# could convert a pointer to _Bool: the driver's own checks, issue #54.
+# The driver's coded refusals (Driver/Refusal.lean): a constant
+# expression the frontend folded that overflows (driver.overflow); the
+# whole unit's overflow check that could not be completed, because the
+# unit elaborated without the leniency the frontend gives system headers
+# is rejected (driver.overflow-check, with no overflowing expression
+# needed: sizeof (void) in a system header under -std=c17); a folded
+# '%'; a static initialiser that could convert a pointer to _Bool: the
+# driver's own checks, issue #54.
 [[rule]]
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init"]
 unblocker = "driver"
@@ -1006,7 +1010,10 @@ unblocker = "driver"
 # Driver/VisAttr.lean does not admit (a value other than default or
 # hidden, Lua's LUAI_FUNC visibility("internal"), an attribute it cannot
 # place as GCC does, or a unit-wide mix such as two explicit
-# visibilities); a hidden name of the C library; and an unused
+# visibilities); a hidden name the C library or the toolchain may define
+# (ImageCheck.libraryName: C17 7.1.3p1's reserved names, the C library's,
+# GCC's builtin targets such as puts_unlocked, startup and linker
+# symbols); and an unused
 # system-header definition Slice.prune leaves out: one that refers to a
 # name this unit declares hidden and does not define, or, where GCC at
 # -O0 may emit it, one with assembly or one that refers to a name with

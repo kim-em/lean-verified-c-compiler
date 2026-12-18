@@ -252,7 +252,7 @@ FAILURE_ENDS = ("; this is a bug in lean-c-frontend", "; this is a bug in lean-c
                 " (a bug in lean-cc: this error branch is unreachable for units in the slice, "
                 "docs/COMPLETENESS.md)")
 # The messages, verbatim (harness_test.py checks that Driver/Frontend.lean
-# prints them). Those located at the input's path, as given to lean-cc:
+# prints them, through Driver.subsetRefusal). Those located at the input's path, as given to lean-cc:
 OVERFLOW_MSG = ("a constant expression overflows (C11 6.6p4); "
                 "the frontend folded it, so it is outside the verified subset [driver.overflow]")
 OVERFLOW_SYS = re.compile(

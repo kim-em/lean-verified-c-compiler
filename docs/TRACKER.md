@@ -180,21 +180,23 @@ diagnostics at `-O1` are listed on its page, under *Diagnostics*, the
 failures first and marked, so the display limit (50) never hides the
 cause; an error at another level shows its status only. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
-unblocker tables. The driver's own refusals end in their code
-(`[driver.overflow]`, `[driver.folded-rem]`, `[driver.visibility]` and
-the like: `DRIVER_REFUSAL_CODES` in collect.py), and a refused option
+unblocker tables. The driver's own refusals that say the unit is
+outside the verified subset end in their code (`[driver.overflow]`,
+`[driver.folded-rem]`, `[driver.visibility]` and the like:
+`Driver/Refusal.lean`, `DRIVER_REFUSAL_CODES` in collect.py), and a refused option
 (Quake's `-fcommon`) is recorded as `driver.option`. The driver's summary
 lines (`outside the slice (1 reason above)`, `rejected by
 lean-c-frontend`) follow the reasons they sum up and are not recorded.
-Any other `lean-cc: ` line, such as a refusal without a code, is an
-other error, and makes its row an error (`driver.refusal`, the
+Any other `lean-cc: ` line is an other error; a unit that fails with one
+as its last line (a refusal without a code, such as a C99 unit's
+`<threads.h>`) makes its row an error (`driver.refusal`, the
 collector's code for a rejection line without one, is a fallback that
 none reaches). A classic whose run times out is `timeout`, never `same`.
 
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 `FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
 MESSAGE [CODE]` and the frontend's `lean-cfront: error: MESSAGE [CODE]`),
-and the driver's own refusals (`lean-cc: FILE[:LINE:COL]: MESSAGE
+and the driver's own coded refusals (`lean-cc: FILE[:LINE:COL]: MESSAGE
 [driver.CODE]`), and a refused option as `driver.option` (Quake's
 `-fcommon`, *Packages*).
 A diagnostic that recurs (a header's, in every unit that includes it) is

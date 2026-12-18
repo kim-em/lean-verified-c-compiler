@@ -40,6 +40,14 @@ import tomlsubset  # noqa: E402
 
 fails = 0
 
+# The driver's visibility refusal (Lua's, #469) after its position, as
+# lean-cc prints it, without its code: Driver.subsetRefusal's text, from
+# its one call in Driver/Frontend.lean (its literals unescaped).
+_vis_ = re.search(r'subsetRefusal \.visibility \(toString pos\) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"\)',
+                  open(os.path.join(ROOT, "Driver", "Frontend.lean"), encoding="utf-8").read())
+VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subset"
+           + re.sub(r"\\(.)", r"\1", _vis_.group(2))) if _vis_ else "(no visibility refusal in Driver/Frontend.lean)"
+
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
@@ -4085,10 +4093,9 @@ try:
     # pic; codeless, as #469 first printed it, the row is an error with the
     # line in other_errors (a codeless refusal is a bug, shown, never
     # counted as a refusal).
-    vis_ = ("lean-cc: $src:797:16: this visibility attribute is outside the verified subset: lean-cc admits, in "
-            "one unit, one explicit visibility, default or hidden")
-    _, cv1 = run_collect(f'echo "{vis_} [driver.visibility]" >&2\nexit 1\n', "cv1.json")
-    _, cv2 = run_collect(f'echo "{vis_}" >&2\nexit 1\n', "cv2.json")
+    _, cv1 = run_collect(f'printf "%s%s\\n" "lean-cc: $src:797:16: " {shlex.quote(VIS_MSG + " [driver.visibility]")} >&2\n'
+                         'exit 1\n', "cv1.json")
+    _, cv2 = run_collect(f'printf "%s%s\\n" "lean-cc: $src:797:16: " {shlex.quote(VIS_MSG)} >&2\nexit 1\n', "cv2.json")
     cv1, cv2 = cv1["programs"][0], cv2["programs"][0]
     check("collect: a coded driver refusal is a refusal with its code; the same line codeless is an error, shown",
           cv1["results"]["lean-cc"]["-O1"]["status"] == "refused" and cv1["other_errors"] == []
@@ -4385,80 +4392,43 @@ check("tracker.css: the programs and unblockers tables' text cells wrap, so they
 # (VCC_TRACKER_LEAN_CC, else .lake/build/bin/lean-cc), which tests/run.sh
 # and the gate build first.
 # Every refusal of the driver's own that says "outside the verified
-# subset" carries one of collect.py's driver codes at its end, so that
-# it is collected as a refusal with its code (a codeless one reaches
-# collect.py as an other error, and its row as "error": a bug, not a
-# category; Lua's visibility refusal was one, #469). Each code has a
-# rule in unblockers.toml and is printed by some refusal.
-DRIVER_CODE_END_ = re.compile(r'(?:[^"\\]|\\.)*? \[(driver\.[a-z0-9-]+)\]"\s*\)*\s*$')
-
-
-def driver_refusal_scan_(text_):
-    """The (codes, codeless line numbers) of the Lean source TEXT_'s
-    refusals: each line, outside comments, that says "outside the verified
-    subset" (or ends a literal at "outside the" before `++`, the phrase
-    split) must end that literal with a driver code, the line's last
-    output: no `++` after it, no comment, nothing but closing parentheses."""
-    codes_, bad_ = set(), []
-    depth_ = 0
-    for i_, l_ in enumerate(text_.split("\n"), 1):
-        # Block comments (`/- ... -/`, nested) and whole-line `--` comments
-        # say nothing the driver prints.
-        # (outside a string literal: a `"` that is not escaped opens or
-        # closes one).
-        k_, out_, str_ = 0, [], False
-        while k_ < len(l_):
-            if not str_ and l_.startswith("/-", k_):
-                depth_ += 1; k_ += 2
-            elif not str_ and depth_ and l_.startswith("-/", k_):
-                depth_ -= 1; k_ += 2
-            elif depth_:
-                k_ += 1
-            else:
-                if l_[k_] == "\\" and str_:
-                    out_.append(l_[k_:k_ + 2]); k_ += 2; continue
-                if l_[k_] == '"':
-                    str_ = not str_
-                out_.append(l_[k_]); k_ += 1
-        code_ = "".join(out_)
-        if code_.lstrip().startswith("--"):
-            continue
-        at_ = code_.find("outside the verified subset")
-        if at_ < 0:
-            if re.search(r'outside the\s*"\s*\+\+', code_):
-                bad_.append(i_)
-            continue
-        m_ = DRIVER_CODE_END_.match(code_, at_)
-        if m_ and m_.group(1)[len("driver."):] in collect.DRIVER_REFUSAL_CODES and "--" not in code_[at_:m_.start(1)]:
-            codes_.add(m_.group(1))
-        else:
-            bad_.append(i_)
-    return codes_, bad_
-
-
-codeless_, coded_ = [], set()
+# subset" is built by Driver.subsetRefusal (Driver/Refusal.lean), which
+# ends it with its code, so that it is collected as a refusal with its
+# code (a codeless one reaches collect.py as an other error, and its row
+# as "error": a bug, not a category; Lua's visibility refusal was one,
+# #469). The phrase appears in Driver/ only there (a lint against a
+# refusal written without the helper); the helper's codes are
+# collect.py's; each is used where it is expected; each has its rule in
+# unblockers.toml.
+PHRASE_ = "outside the verified subset"
+codeless_, uses_ = [], {}
 for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
     for fn_ in files_:
         if fn_.endswith(".lean"):
             fp_ = os.path.join(dirpath_, fn_)
-            c_, b_ = driver_refusal_scan_(open(fp_, encoding="utf-8").read())
-            coded_ |= c_
-            codeless_ += [f"{os.path.relpath(fp_, ROOT)}:{i_}" for i_ in b_]
-# The scan's own cases: a codeless refusal built from a prefix bound
-# apart, a code followed by more output, a code only in a trailing
-# comment, the phrase split over `++`, and a code inside a comment block
-# are all caught; a coded refusal and the phrase in a comment are not.
-SCAN_OK_ = '    return .error s!"lean-cc: {path}: this is outside the verified subset: x [driver.visibility]"'
-check("Driver/ scan: codeless, trailing and commented driver codes are caught, coded refusals are not",
-      driver_refusal_scan_(SCAN_OK_) == ({"driver.visibility"}, [])
-      and driver_refusal_scan_('  let p := s!"lean-cc: {path}: "\n  return .error (p ++ "this is outside the verified subset")')[1] == [2]
-      and driver_refusal_scan_(SCAN_OK_[:-1] + ' ++ " See docs/DRIVER.md."')[1] == [1]
-      and driver_refusal_scan_('  .error s!"lean-cc: {path}: outside the verified subset" -- was "x [driver.visibility]"')[1] == [1]
-      and driver_refusal_scan_('  .error (s!"lean-cc: {path}: outside the " ++ "verified subset")')[1] == [1]
-      and driver_refusal_scan_('-- the refusal is outside the verified subset\n/- outside the verified subset -/')
-      == (set(), [])
-      and driver_refusal_scan_('/- x\n  .error "outside the verified subset [driver.visibility]"\n-/')[1] == []
-      and driver_refusal_scan_('  .error s!"lean-cc: {p}: a/-b is outside the verified subset"')[1] == [1])
+            rel_ = os.path.relpath(fp_, ROOT)
+            text_ = open(fp_, encoding="utf-8").read()
+            if rel_ != os.path.join("Driver", "Refusal.lean"):
+                codeless_ += [f"{rel_}:{i_}" for i_, l_ in enumerate(text_.split("\n"), 1) if PHRASE_ in l_]
+            for u_ in re.findall(r"\bsubsetRefusal \.([A-Za-z]+)\b", text_):
+                uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
+refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
+code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
+# The 11 refusals: where each code is used, and how often.
+USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
+         (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
+         (os.path.join("Driver", "Frontend.lean"), "foldedRem"): 1,
+         (os.path.join("Driver", "Frontend.lean"), "boolInit"): 1,
+         (os.path.join("Driver", "Frontend.lean"), "visibility"): 1,
+         (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
+         (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
+         (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3}
+check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
+      + (f" (outside it: {codeless_})" if codeless_ else "")
+      + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
+      not codeless_ and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
+      and uses_ == USES_
+      and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
 ub_rules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]
 dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 # Each code's unblocker, by a rule that names the code (not the `*`
@@ -4475,12 +4445,10 @@ def dcode_rule_ok_(c_):
             and r_["unblocker"] == DCODE_UB_.get(c_))
 
 
-check("Driver/: every 'outside the verified subset' refusal ends with a driver code, each printed and named by its rule"
-      + (f" (codeless: {codeless_})" if codeless_ else "")
+check("unblockers.toml: each driver code is named by its own rule, under its unblocker"
       + (f" (rules: {sorted(c_ for c_ in dcodes_ if not dcode_rule_ok_(c_))})"
          if not all(dcode_rule_ok_(c_) for c_ in dcodes_) else ""),
-      not codeless_ and coded_ == dcodes_ and set(DCODE_UB_) == dcodes_
-      and all(dcode_rule_ok_(c_) for c_ in dcodes_))
+      set(DCODE_UB_) == dcodes_ and all(dcode_rule_ok_(c_) for c_ in dcodes_))
 # The overflow check's refusal quotes a located diagnostic (sysvoid.c in
 # tests/run.sh, at -std=c17): it is the driver's refusal, under its own
 # code, not the quoted diagnostic.
@@ -4498,13 +4466,12 @@ check("collect: the overflow check's refusal, quoting a located error, is the dr
 # visibility("internal")) is a refusal, under pic; the same line without
 # its code (as before) is not a refusal but an other error, so that its
 # row shows "error", never a category.
-VIS_ = ("lean-cc: lua/unpacked/lua-5.4.9/src/lobject.h:797:16: this visibility attribute is outside the verified "
-        "subset: lean-cc admits, in one unit, one explicit visibility, default or hidden")
+VIS_ = "lean-cc: lua/unpacked/lua-5.4.9/src/lobject.h:797:16: " + VIS_MSG
 vd_ = collect.driver_refusal(VIS_ + " [driver.visibility]")
 check("collect: the driver's coded visibility refusal is a refusal under pic; without its code it is not one",
       bool(collect.REJECTED.search(VIS_ + " [driver.visibility]")) and not collect.REJECTED.search(VIS_)
       and (vd_["code"], vd_["file"], vd_["line"], vd_["col"]) == ("driver.visibility", "lua/unpacked/lua-5.4.9/src/lobject.h", 797, 16)
-      and not vd_["message"].endswith("]")
+      and vd_["message"] == VIS_MSG
       and gen.classify_all(vd_["code"], vd_["message"], ub_rules_) == ["pic"])
 ubs_d_, rules_d_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
 no_demo_ = {u_ for u_, d_ in ubs_d_.items() if "no_demo" in d_}
