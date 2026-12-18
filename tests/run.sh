@@ -4117,8 +4117,8 @@ B = b"    # >>> The pinned container: this block is the same, byte for byte, in 
 E = b"    # <<< The pinned container (end)."
 def block(path):
     lines = open(path, "rb").read().split(b"\n")
-    b = [k for k, l in enumerate(lines) if l == B]
-    e = [k for k, l in enumerate(lines) if l == E]
+    b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
+    e = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == E]
     if len(b) != 1 or len(e) != 1 or e[0] < b[0]:
         print("%s: no single pair of markers" % path.rsplit("/", 1)[-1]); sys.exit(1)
     return lines[b[0]:e[0] + 1]
@@ -4129,7 +4129,8 @@ wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.ym
 if [ "$wf_rc" -eq 0 ]; then pass "workflows: the pinned-container blocks of ci.yml and nightly.yml are the same bytes"
 else fail "workflows: the pinned-container blocks (exit $wf_rc): $wf_out"; fi
 # The check fails when nightly.yml's block differs (a changed line, an
-# added line) or loses a marker, and passes after the same edit to both.
+# added line) or loses a marker, and passes after the same edit to both
+# (a comment, CRLF line endings).
 wf_mut() { # both-edit nightly-edit (sed scripts)
   sed -e "$1" "$root/.github/workflows/ci.yml" > "$out/ci-edited.yml" || { echo "sed failed"; return 2; }
   sed -e "$1" -e "$2" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml" || { echo "sed failed"; return 2; }
@@ -4140,7 +4141,8 @@ open='^    # >>> The pinned container'; close='^    # <<< The pinned container'
 for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
          "the marked blocks differ||/$close/i\\          # an added last line" \
          "no single pair of markers||/$close/d" \
-         "|/$open/a\\    # a comment in both|"; do
+         "|/$open/a\\    # a comment in both|" \
+         "|s/\$/\\r/|"; do
   want=${m%%|*}; rest=${m#*|}; both=${rest%%|*}; edit=${rest#*|}
   wf_rc=0; wf_out=$(wf_mut "$both" "$edit" 2>&1) || wf_rc=$?
   if [ -n "$want" ]; then
