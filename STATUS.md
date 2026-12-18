@@ -209,8 +209,9 @@ Every issue here is open unless marked otherwise.
     fixture (after PRs 4 and 6). All of these also need decision 50's
     switchover of the main statements to `RefinesBy` (C2c, after #485).
   - Open issue #412: milestone 8's PR 1 (#424) bumps the AST record to
-    version 2, with the optimisation level in its proof identity, a
-    breaking change for consumers. Open issues #347 and #328 have
+    version 3 (version 2 is #473's edition in the profile), with the
+    optimisation level in its proof identity, a breaking change for
+    consumers. Open issues #347 and #328 have
     pre-existing items from #298's and #296's reviews.
   - Open issue #480 has pre-existing defects found in #293's review:
     the lossy codec identity on the C-source path, `--check-image`

@@ -202,7 +202,10 @@ def relativeSearchPath (v : String) : Bool :=
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
 preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
-flags and the host's default resolved it; #187's first review). The working directory is recorded only when
+flags and the host's default resolved it; #187's first review), and
+the optimisation level `level`, the effective one the unit was compiled
+at (the caller passes the level it compiled with, `compileToAsm` its
+`settings.optLevel`; it is not read from `o.codegen.optLevel`). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),

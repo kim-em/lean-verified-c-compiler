@@ -1037,11 +1037,12 @@ optimisation is measured on:
    section 3.1 measured; their baseline is docs/OPTIMISATIONS.md's),
    written inside the current intake: integers, pointers, one-dimensional
    global arrays, loops, `switch`, calls, and output through `putchar`.
-   Each is built with `lean-cc -O0`, `lean-cc -O1`, `gcc -O0` and `gcc
-   -O1`. Each resulting executable must exit successfully and reproduce
+   Each is built with `lean-cc -O0`, `lean-cc -O1` (the default
+   levels; `--levels` chooses them), `gcc -O0` and `gcc -O1`. Each resulting executable must exit successfully and reproduce
    the `gcc -O0` executable's output before its measurements count. A script reports,
    per program, `perf stat` instructions and cycles (user space), the
-   median wall time of five runs after a warm-up run, and `.text` bytes. **Instruction counts are the primary
+   median wall time of five runs after a warm-up run (five by default;
+   `--reps N` sets the count), and `.text` bytes. **Instruction counts are the primary
    local metric**: they barely depend on the host's load, which on the
    shared development host is 40 to 300 on 192 CPUs. Wall times there are
    indicative only, and so labelled. The suite grows with the intake,

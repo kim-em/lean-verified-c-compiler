@@ -505,4 +505,9 @@ def idxGlobSrc : String := "long w[4];\nlong at(long i) { return w[i]; }"
 #guard (asmAt .pic .O0 idxGlobSrc).any (·.startsWith "\tlea w(%rip), ") && (asmAt .pic .O0 idxGlobSrc).any (·.startsWith "\timulq")
   && !(asmAt .pic .O0 idxGlobSrc).any isIdxLea
 
+/-- The compiler API's default level is `-O0` (`Opts.optLevel`): options
+that leave it out select no optional rule. -/
+example : ({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts).optLevel = .O0 := rfl
+example : Backend.X64.rulesFor ({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts) = [] := rfl
+
 end VerifiedCC.Compile.CodeModelTests

@@ -1304,6 +1304,7 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
 v3() { python3 -I -c '
 import struct, sys
 b = bytearray(open(sys.argv[1], "rb").read())
+first = sys.argv[3:] == ["first"]  # only the first VCC note (a linked image has one per unit)
 shoff, = struct.unpack_from("<Q", b, 0x28); shent, shnum, shstr = struct.unpack_from("<HHH", b, 0x3a)
 sh = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shent) for i in range(shnum)]
 name = lambda o: bytes(b[sh[shstr][4] + o:b.index(0, sh[shstr][4] + o)])
@@ -1314,11 +1315,11 @@ for s in sh:
     while o + 12 <= end:
         nsz, dsz, _ = struct.unpack_from("<III", b, o)
         d = o + 12 + (nsz + 3) // 4 * 4
-        if bytes(b[o + 12:o + 12 + nsz]) == b"VCC\0" and b[d:d + 11] == b"vcc-unit-4\0":
+        if bytes(b[o + 12:o + 12 + nsz]) == b"VCC\0" and b[d:d + 11] == b"vcc-unit-4\0" and not (first and n):
             b[d:d + 10] = b"vcc-unit-3"; n += 1
         o = d + (dsz + 3) // 4 * 4
 assert n == 1, n
-open(sys.argv[2], "wb").write(b)' "$1" "$2"; }
+open(sys.argv[2], "wb").write(b)' "$@"; }
 v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild"
 if v3 "$sl/b.o" "$sl/b3.o" && v3 "$sl/unused.o" "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
@@ -1331,6 +1332,14 @@ if v3 "$sl/b.o" "$sl/b3.o" && v3 "$sl/unused.o" "$sl/unused3.o" \
   elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3m" ]; then pass "separate link: an archive member the link takes with a vcc-unit-3 record is refused by name, nothing published"
   else fail "separate link: vcc-unit-3 member: $(head -3 "$out/stage.err")"; fi
   sep_checked "a link with an untaken vcc-unit-3 archive member" "$sl/app-v3u" "$sl/a.o" "$sl/b.o" -L"$sl" -lunused3
+  #   The standalone replay (`--check-image=FILE`, its own note reading):
+  #   the checked image passes, and with one of its notes rewritten to
+  #   vcc-unit-3 it is refused by name.
+  if "$cc" --check-image="$sl/app-v3u" 2>"$out/stage.err" && v3 "$sl/app-v3u" "$sl/app-v3i" first; then
+    if "$cc" --check-image="$sl/app-v3i" 2>"$out/stage.err"; then fail "separate link: --check-image of an image with a vcc-unit-3 record must be refused"
+    elif grep -qF "$v3msg" "$out/stage.err"; then pass "separate link: --check-image of an image with a vcc-unit-3 record is refused by name (the untouched image passes)"
+    else fail "separate link: --check-image, vcc-unit-3 image: $(head -3 "$out/stage.err")"; fi
+  else fail "separate link: --check-image of the checked image, or its vcc-unit-3 rewrite: $(head -3 "$out/stage.err")"; fi
 else fail "separate link: the vcc-unit-3 objects"; fi
 #     A linker script that discards one included unit's note: refused,
 #     not taken for foreign code.
@@ -2295,8 +2304,10 @@ for f in "$root"/tests/intake/accept/*.c; do
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && run_as_gcc "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
-  # The units whose code the optional rules (`Rules.opt`) change: also
-  # at -O1, the level that selects them.
+  # Two representative units whose code the optional rules (`Rules.opt`)
+  # change, also at -O1, the level that selects them (others, memcpy.c
+  # among them, have eligible accesses too; the -O1 harness over every
+  # fixture is PR 1b's).
   case $n in const-left|ptr-scaled)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && run_as_gcc "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's" "$o/dyn1" \

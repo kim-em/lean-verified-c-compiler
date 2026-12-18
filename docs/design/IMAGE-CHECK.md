@@ -455,8 +455,9 @@ visibility (#245) gives them a meaning, and until the per-symbol split
 **The unit record.** One format serves both producers. This note
 describes the reviewed baseline, version 1. PRs 5–6 use the shared
 schema version and every `Compile.Opts` field at their implementation
-revision; #424 may move both producers to version 2 and make the
-optimisation level an option (`docs/design/OPT.md`). The format is the
+revision (#473's version 2 adds the profile's edition; #424's version 3
+makes the optimisation level an option and part of the identity,
+`docs/design/OPT.md`, section 6 below). The format is the
 `vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
 -fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`,
 `docs/LVCC-COMPILE.md`, `Driver/AstRecord.lean`), and this API

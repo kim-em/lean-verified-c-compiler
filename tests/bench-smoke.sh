@@ -15,6 +15,18 @@ rel=tests/out/bench-smoke          # relative to $root, on purpose
 t="$root/$rel"
 rm -rf "$t"; mkdir -p "$t"
 fails=0; passes=0
+# Harness-owned cleanup, not the code under test's: at exit, each
+# process a fixture recorded (the *.pid files under micro/) that is still
+# one of the fixtures' sleepers (its command line `sleep 300`, so a reused
+# PID is left alone) is killed. The sleepers also end on their own.
+sweep() {
+  local f p
+  for f in "$t"/micro/*.pid; do
+    [ -s "$f" ] && p=$(cat "$f") && [ "$( { tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null)" = "sleep 300 " ] && kill -KILL "$p" 2>/dev/null
+  done
+  return 0
+}
+trap sweep EXIT
 pass() { passes=$((passes+1)); echo "PASS bench: $1"; }
 fail() { fails=$((fails+1)); echo "FAIL bench: $1"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
@@ -679,26 +691,28 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # say), O0 by
   # default, named in the TOTAL row; an unknown level is refused.
   # (Its own stub, since `stub`'s body runs after the arguments are read.)
-  { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n' "$cb/flags.log"
+  # Each log line is the compile's effective level (its last -O option,
+  # as the driver takes it), then its arguments.
+  { printf '#!/usr/bin/env bash\nl=-; for a in "$@"; do case "$a" in -O*) l=${a#-} ;; esac; done\nprintf "%%s %%s\\n" "$l" "$*" >> %q\n' "$cb/flags.log"
     printf 'o=; r=\nwhile [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift 2 ;; --time-report=*) r=${1#--time-report=}; shift ;; *) shift ;; esac; done\n'
     printf 'cp %q "$o"; echo %q > "$r"\n' "$cb/tiny.o" '{"passes": [{"pass": "compileUnit:select", "ns": 5}]}'; } > "$cb/cc-flags"
   chmod +x "$cb/cc-flags"
   : > "$cb/flags.log"; rc=0; cbrun flags --seeds 0 --reps 1 --out "$cb/lvl0.tsv" 2> /dev/null || rc=$?
-  r0=$rc; n0=$(grep -c . "$cb/flags.log"); a0=$(grep -c '^-O0 -c ' "$cb/flags.log")
+  r0=$rc; n0=$(grep -c . "$cb/flags.log"); a0=$(grep -c '^O0 -O0 -c ' "$cb/flags.log")
   : > "$cb/flags.log"; rc=0; cbrun flags --seeds 0 --reps 1 --level O2 --out "$cb/lvl2.tsv" 2> /dev/null || rc=$?
-  r2=$rc; n2=$(grep -c . "$cb/flags.log"); a2=$(grep -c '^-O2 -c ' "$cb/flags.log")
+  r2=$rc; n2=$(grep -c . "$cb/flags.log"); a2=$(grep -c '^O2 -O2 -c ' "$cb/flags.log")
   rc=0; cbrun flags --seeds 0 --reps 1 --level O4 --out "$cb/lvl4.tsv" 2> "$cb/lvl4.err" || rc=$?
   [ $r0 -eq 0 ] && [ $n0 -gt 0 ] && [ $a0 -eq $n0 ] && [ $r2 -eq 0 ] && [ $n2 -gt 0 ] && [ $a2 -eq $n2 ] \
     && [ "$(tail -n 1 "$cb/lvl0.tsv" | cut -f2)" = O0 ] && [ "$(tail -n 1 "$cb/lvl2.tsv" | cut -f2)" = O2 ] \
     && [ $rc -eq 2 ] && grep -q "^--level: not one of" "$cb/lvl4.err" \
-    && pass "codegen-baseline: --level is forwarded to every compile (O0 by default), named in the TOTAL row, and an unknown level refused" \
+    && pass "codegen-baseline: --level is forwarded to every compile as its effective (last) level (O0 by default), named in the TOTAL row, and an unknown level refused" \
     || fail "codegen-baseline --level (rc $r0/$r2/$rc, compiles $a0 of $n0 at -O0, $a2 of $n2 at -O2)"
   # With a seed, the generated programs (both variants) get the level too.
   : > "$cb/flags.log"; rc=0; cbrun flags --seeds 1 --reps 1 --level O2 --out "$cb/lvlg.tsv" 2> /dev/null || rc=$?
-  ng=$(grep -c . "$cb/flags.log"); ag=$(grep -c '^-O2 -c ' "$cb/flags.log")
-  [ $rc -eq 0 ] && [ $ng -gt 0 ] && [ $ag -eq $ng ] && grep -q '^-O2 -c .*/gen/slice-1\.c' "$cb/flags.log" && grep -q '^-O2 -c .*/gen/ctl-1\.c' "$cb/flags.log" \
+  ng=$(grep -c . "$cb/flags.log"); ag=$(grep -c '^O2 -O2 -c ' "$cb/flags.log")
+  [ $rc -eq 0 ] && [ $ng -gt 0 ] && [ $ag -eq $ng ] && grep -q '^O2 -O2 -c .*/gen/slice-1\.c' "$cb/flags.log" && grep -q '^O2 -O2 -c .*/gen/ctl-1\.c' "$cb/flags.log" \
     && [ "$(grep -c '/gen/' "$cb/flags.log")" -eq 2 ] && [ "$(tail -n 1 "$cb/lvlg.tsv" | cut -f2)" = O2 ] \
-    && pass "codegen-baseline: --level reaches the generated programs (both variants) as well as tests/" \
+    && pass "codegen-baseline: --level reaches the generated programs (both variants) as well as tests/, as their effective level" \
     || fail "codegen-baseline --level on generated programs (rc $rc, $ag of $ng at -O2): $(grep /gen/ "$cb/flags.log" | head -2)"
   rc=0; cbrun twotext --seeds 0 --reps 1 --out "$cb/two.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(sed -n 2p "$cb/two.tsv" | cut -f2,3)" = "$(printf 'ok\t3')" ] && [ "$(wc -l < "$cb/two.tsv")" -eq 4 ] \
@@ -1108,7 +1122,7 @@ mstub bad 'printf "int main(void) { return 0; }\n" > "$out.c"; exec gcc -x c "$o
 mstub phase "$(cat <<'BODY'
 gcc -O0 -w "${args[@]}" -o "$out.real" || exit 1
 { printf '#!/usr/bin/env bash\nc=$(cat %q 2>/dev/null || echo 0); c=$((c+1)); echo $c > %q; echo $c >> "$MM/exec.log"\n' "$out.count" "$out.count"
-  printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = hang ]; then echo $$ > "$MM/hang.pid"; exec sleep 1000; fi\n'
+  printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = hang ]; then echo $$ > "$MM/hang.pid"; exec sleep 300; fi\n'
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = flood ]; then exec yes; fi\n'
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = closesleep ]; then %q; exec > /dev/null 2>&1; sleep 4; exit 0; fi\n' "$out.real"
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = swap ]; then %q | tr 0123456789 1234567890; exit 0; fi\n' "$out.real"
@@ -1134,7 +1148,7 @@ BODY
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 # MPERF_NOSTATUS runs the workload without the wrapper (no status file).
 # MPERF_TRUNC leaves a truncated status record (`0`, no newline).
-# MPERF_HELPER leaves a process of its own (`sleep 1000`, its PID in
+# MPERF_HELPER leaves a process of its own (`sleep 300`, its PID in
 # $MM/helper-EXE.pid, per executable) in the group, independent of the
 # wrapper and workload.
 # MPERF_NPROC runs the wrapper with a process limit of 1 (RLIMIT_NPROC),
@@ -1149,7 +1163,7 @@ cat > "$mm/bin/perf" <<'PERF'
 o=$5; shift 7
 [ -n "${MPERF_FAIL:-}" ] && { echo "Error: access to performance monitoring and observability operations is limited." >&2; exit 255; }
 [ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
-[ -n "${MPERF_HELPER:-}" ] && { sleep 1000 & echo $! > "$MM/helper-${3##*/}.pid"; }
+[ -n "${MPERF_HELPER:-}" ] && { sleep 300 & echo $! > "$MM/helper-${3##*/}.pid"; }
 if [ -n "${MPERF_NOSTATUS:-}" ]; then "$3"; rc=$?
 elif [ -n "${MPERF_TRUNC:-}" ]; then "$@"; rc=$?; printf 0 > "$2"
 elif [ -n "${MPERF_NPROC:-}" ]; then (ulimit -u 1 && exec "$@"); rc=$?
@@ -1177,7 +1191,7 @@ chmod +x "$mm/bin/perf"
 # it records its PID (in $MM/size-EXE.pid, per executable) and does not finish.
 # Under MSIZE_REAL, an executable that is a script around $exe.real
 # (cc-phase's) has the size of $exe.real.
-printf '#!/usr/bin/env bash\n[ -n "${MSIZE_RC:-}" ] && { %q "$@"; exit "$MSIZE_RC"; }\n[ -n "${MSIZE_EMPTY:-}" ] && exit 0\n[ -n "${MSIZE_HANG:-}" ] && { l=${*: -1}; echo $$ > "$MM/size-${l##*/}.pid"; exec sleep 1000; }\n[ -n "${MSIZE_NOTEXT:-}" ] && { printf "x  :\\nsection   size   addr\\n.data   16   0\\nTotal   16\\n"; exit 0; }\n[ -n "${MSIZE_REAL:-}" ] && [ -e "${*: -1}.real" ] && set -- "${@:1:$#-1}" "${*: -1}.real"\nexec %q "$@"\n' "$(command -v size)" "$(command -v size)" > "$mm/bin/size"
+printf '#!/usr/bin/env bash\n[ -n "${MSIZE_RC:-}" ] && { %q "$@"; exit "$MSIZE_RC"; }\n[ -n "${MSIZE_EMPTY:-}" ] && exit 0\n[ -n "${MSIZE_HANG:-}" ] && { l=${*: -1}; echo $$ > "$MM/size-${l##*/}.pid"; exec sleep 300; }\n[ -n "${MSIZE_NOTEXT:-}" ] && { printf "x  :\\nsection   size   addr\\n.data   16   0\\nTotal   16\\n"; exit 0; }\n[ -n "${MSIZE_REAL:-}" ] && [ -e "${*: -1}.real" ] && set -- "${@:1:$#-1}" "${*: -1}.real"\nexec %q "$@"\n' "$(command -v size)" "$(command -v size)" > "$mm/bin/size"
 chmod +x "$mm/bin/size"
 # gone PID: the process has exited (a zombie not yet reaped counts),
 # waiting up to 5 s for the kill to land.
@@ -1223,8 +1237,8 @@ mrun fewer --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O2 fib sieve
   && grep -q "O0: candidate / base instructions, geometric mean 0.9000: no verdict (a subset of the suite); over 2 of the suite's 6 programs, not an enablement result;" "$mm/fewer.err" \
   && grep -q "O2: candidate / base instructions, geometric mean 0.9000: no verdict (a subset of the suite)" "$mm/fewer.err" \
   && [ "$(grep -c -- '^-O0 ' "$mm/good.log")" -eq 4 ] && [ "$(grep -c -- '^-O2 ' "$mm/good.log")" -eq 4 ] \
-  && [ "$(awk '{ l = $NF; sub(/.*-/, "", l); if ("-" l != $1) bad++ } END { print NR, bad + 0 }' "$mm/good.log")" = "8 0" ] \
-  && pass "micro measure: --levels builds candidate and base at each level (-O0, -O2), each compile's flag its row's level, one row each; over a subset, the mean with no verdict" \
+  && [ "$(awk '{ l = $NF; sub(/.*-/, "", l); e = ""; for (i = 1; i <= NF; i++) if ($i ~ /^-O/) e = $i; if ("-" l != $1 || e != $1) bad++ } END { print NR, bad + 0 }' "$mm/good.log")" = "8 0" ] \
+  && pass "micro measure: --levels builds candidate and base at each level (-O0, -O2), each compile's first and last (effective) level its row's, one row each; over a subset, the mean with no verdict" \
   || fail "micro measure: levels and verdict (rc=$mrc): $(tail -n 3 "$mm/fewer.err")"
 # Every field of a row: the counts, a positive wall time, and the .text
 # size of the same build (the stub's and gcc's builds are deterministic).
@@ -1309,7 +1323,7 @@ mrun noexec --cc "$mm/cc-noexec" --levels O1 fib
 mrc=0; MICRO_TEST_LAUNCH_DELAY=fib-lean-cc-O1:2.5 PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 1 --cc "$mm/cc-noexec" --levels O1 --out "$mm/noexecl.tsv" fib 2> "$mm/noexecl.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/noexecl.err" \
   && pass "micro measure: a launch failure observed after the deadline is a timeout" || fail "micro measure: late launch failure (rc=$mrc): $(grep 'fib lean-cc-O1' "$mm/noexecl.err")"
-mstub slow 'echo $$ > "$MM/slowcc.pid"; exec sleep 1000'
+mstub slow 'echo $$ > "$MM/slowcc.pid"; exec sleep 300'
 mrc=0; PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --build-timeout 2 --cc "$mm/cc-slow" --levels O1 --out "$mm/slow.tsv" fib 2> "$mm/slow.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-timeout" "$mm/slow.err" && [ -s "$mm/slowcc.pid" ] && gone "$(cat "$mm/slowcc.pid")" \
   && pass "micro measure: a compile past --build-timeout is 'build-timeout', and killed" || fail "micro measure: build timeout (rc=$mrc)"
@@ -1376,7 +1390,7 @@ kill -INT "$ipid" 2> /dev/null; kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$i
 # A SIGTERM in the start-up window of a child (the test hook signals the
 # script right after starting the compile, before its cleanup is in
 # place) still kills that child's group.
-mstub slowpid 'exec sleep 1000'
+mstub slowpid 'exec sleep 300'
 mrc=0; MICRO_TEST_SIGNAL_AFTER_SPAWN=cc-slowpid PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-slowpid" --levels O1 --out "$mm/window.tsv" fib 2> "$mm/window.err" || mrc=$?
 wpid=$(sed -n 's/^measure: test hook: SIGTERM after starting PID \([0-9]*\)$/\1/p' "$mm/window.err")
 [ $mrc -eq 143 ] && [ -n "$wpid" ] && gone "$wpid" && [ ! -e "$mm/window.tsv" ] \
@@ -1482,14 +1496,14 @@ fi
 rm -f "$mm/counts"
 # A compiler that exits, leaving a helper holding its output: the
 # deadline passes, and the group, the helper with it, is killed.
-mstub helper 'sleep 1000 & echo $! > "$MM/helper.pid"; exit 0'
+mstub helper 'sleep 300 & echo $! > "$MM/helper.pid"; exit 0'
 rm -f "$mm/helper.pid"
 mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --build-timeout 2 --cc "$mm/cc-helper" --levels O1 --out "$mm/helper.tsv" fib 2> "$mm/helper.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-timeout" "$mm/helper.err" && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
   && pass "micro measure: a helper left holding a compile's output is killed with its group at the deadline" || fail "micro measure: leftover helper (rc=$mrc)"
 # A compile that succeeds, leaving a helper that has closed its output:
 # the build is 'ok', and what is left of its group is killed.
-mstub helperc '(exec > /dev/null 2>&1 < /dev/null; exec sleep 1000) & echo $! > "$MM/helperc.pid"'
+mstub helperc '(exec > /dev/null 2>&1 < /dev/null; exec sleep 300) & echo $! > "$MM/helperc.pid"'
 rm -f "$mm/helperc.pid"
 mrun helperc --cc "$mm/cc-helperc" --levels O1 fib
 [ $mrc -eq 0 ] && grep -q $'^fib\tlean-cc-O1\tok\t' "$mm/helperc.tsv" && [ -s "$mm/helperc.pid" ] && gone "$(cat "$mm/helperc.pid")" \

@@ -343,10 +343,11 @@ elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok
 elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
 elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
 elif [ "$(note_level "$work/base.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline object's unit note does not name O2 (field 9)"
+elif ! as -o "$work/base-s.o" "$work/base.s" 2>"$out/cg.err" || [ "$(note_level "$work/base-s.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline -S text's unit note (assembled) does not name O2 (field 9)"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
            "-O2 -fstack-clash-protection" "-O2 -fno-stack-clash-protection" "-O3"; do
-    rm -f "$work/v.s" "$work/v.o" "$work/v.code"
+    rm -f "$work/v.s" "$work/v.o" "$work/v-s.o" "$work/v.code"
     # shellcheck disable=SC2086
     why=
     if ! (cd "$work" && "$cc" $v -S lay.c -o v.s && "$cc" $v -c lay.c -o v.o) 2>"$out/cg.err"; then why="a compile failed: $(head -1 "$out/cg.err")"
@@ -354,11 +355,13 @@ else
     # -O3's unit record (the -S text's final .note.vcc.unit section) names
     # its own level, O3 (docs/DRIVER.md, *Checking separate links*), so
     # for it only the text before the note is compared, and the note must
-    # name O3 (field 9 of the object's descriptor, the baseline's naming
-    # O2); every other variant is the same level, note and all.
+    # name O3 (field 9 of the descriptor, in the -c object and in the
+    # assembled -S text, the baseline's naming O2 in both); every other
+    # variant is the same level, note and all.
     elif [ "$v" = -O3 ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
            && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s" \
-           && [ "$(note_level "$work/v.o" 2>/dev/null)" = O3 ]; }; then why="other assembly before the unit note (or no note, or the object's note does not name O3)"
+           && [ "$(note_level "$work/v.o" 2>/dev/null)" = O3 ] \
+           && as -o "$work/v-s.o" "$work/v.s" 2>/dev/null && [ "$(note_level "$work/v-s.o" 2>/dev/null)" = O3 ]; }; then why="other assembly before the unit note (or no note, or the object's or the assembled -S text's note does not name O3)"
     elif [ "$v" != -O3 ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
     elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
     elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"

@@ -795,8 +795,9 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           -- emission alike: `-O1`'s (`selectFor` at `.O1`, with
           -- `Rules.opt`, as every nonzero level), whose counts are
           -- recorded, and the default `-O0`'s (no optional rule), checked
-          -- alike but not counted.
-          let o0 : Compile.Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+          -- alike but not counted. Both levels are given explicitly (the
+          -- default is checked in `Compile/CodeModelTests.lean`).
+          let o0 : Compile.Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := .O0 }
           for (o, opt) in [({ o0 with optLevel := .O1 }, true), (o0, false)] do
             let m := selectFor o g
             let lvl := if opt then "-O1" else "-O0"

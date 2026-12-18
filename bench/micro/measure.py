@@ -265,15 +265,19 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     out, err = bytearray(), bytearray()
     failure = None
     late = Failed(timeout_status, f"no result in {timeout} s")
-    # Test only (tests/bench-smoke.sh): MICRO_TEST_READ_DELAY=SUFFIX:SECONDS
-    # delays each read of a run of an executable named …SUFFIX, a reader
-    # descheduled between readiness and its read.
-    hook = os.environ.get("MICRO_TEST_READ_DELAY", "").rpartition(":")
-    delay = float(hook[2]) if hook[0] and argv[0].endswith(hook[0]) else 0.0
-    sel = selectors.DefaultSelector()
+    # Everything fallible after the launch is inside the cleanup region
+    # (the selector's creation included), so the group is killed and the
+    # leader reaped however the setup fails.
+    sel = None
     try:
         if _held:  # a signal while it was being started
             os.killpg(p.pid, signal.SIGKILL)
+        # Test only (tests/bench-smoke.sh): MICRO_TEST_READ_DELAY=SUFFIX:SECONDS
+        # delays each read of a run of an executable named …SUFFIX, a reader
+        # descheduled between readiness and its read.
+        hook = os.environ.get("MICRO_TEST_READ_DELAY", "").rpartition(":")
+        delay = float(hook[2]) if hook[0] and argv[0].endswith(hook[0]) else 0.0
+        sel = selectors.DefaultSelector()
         sel.register(p.stdout, selectors.EVENT_READ, out)
         sel.register(p.stderr, selectors.EVENT_READ, err)
         while sel.get_map() and failure is None:
@@ -324,7 +328,9 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
         # still reserves the group's ID; then the leader is reaped and
         # forgotten (`_active`), so no handler signals the group of a reaped
         # leader (whose ID could by then be another group's). A signal
-        # arriving meanwhile is handled once they are unblocked.
+        # arriving meanwhile is handled once they are unblocked, and a
+        # held SIGINT or SIGTERM is delivered after the cleanup, in place
+        # of any error the setup or the wait raised.
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
         try:
             try:
@@ -333,12 +339,13 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
                 pass
             p.wait()
             _active[0] = None
-            sel.close()
+            if sel is not None:
+                sel.close()
             p.stdout.close()
             p.stderr.close()
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-    _raise_held()
+        _raise_held()
     if failure is not None:
         raise failure
     return p.returncode, bytes(out), bytes(err)

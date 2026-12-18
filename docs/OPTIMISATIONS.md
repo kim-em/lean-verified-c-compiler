@@ -13,7 +13,9 @@ shipped before it.
 * **Micro suite** (`bench/micro/`, from PR 1). These are six programs
   inside the current intake. Per program it reports user-space
   instructions and cycles (`perf stat`), the median wall time of five
-  runs after a warm-up, and `.text` bytes, for `lean-cc -O0` and `lean-cc -O1` against
+  runs after a warm-up (by default; `--reps N` sets the count), and
+  `.text` bytes, for `lean-cc -O0` and `lean-cc -O1` (by default;
+  `--levels` chooses the lean-cc levels) against
   `gcc -O0` and `gcc -O1`. Each resulting executable must exit
   successfully and reproduce the `gcc -O0` executable's output before its
   measurements count. Instruction counts
