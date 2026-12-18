@@ -6,8 +6,9 @@
  * distance from the table's start (software tracker, docs/TRACKER.md).
  *
  * The ptr-diff demo: its only construct outside lean-cc's intake is the
- * subtraction of two pointers into one array (C17 6.5.6p9), so it needs
- * no other unblocker. It prints with putchar.
+ * subtraction of two pointers into, or one past, the same array (C17
+ * 6.5.6p8-p9; a value not found gives the one-past pointer, distance 12,
+ * printed as -1), so it needs no other unblocker. It prints with putchar.
  */
 #include <stdio.h>
 
