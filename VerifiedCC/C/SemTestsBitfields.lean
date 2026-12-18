@@ -546,16 +546,21 @@ theorem bf_compound_wraps :
 /-- **`s.b <<= 31` with `b` holding 1 stores 0 and yields 0**
 (`Red.bfCompound`): `1 << 31` in the computation type `int` is GCC's
 `INT_MIN` (c17-137, undefined in C17 6.5.7p4), converted back to
-`unsigned` (2147483648) and stored in 5 bits. -/
+`unsigned` (2147483648) and stored in 5 bits; the assignment has the
+type of `s.b` (6.5.16p3). The byte held 11 (`a` 3, `b` 1): after the
+store `b` reads 0 and `a` still reads 3. -/
 theorem bf_compound_shl_sign :
-    Red X (.op (.compoundAssign .shl (.signed 32) (fE 0 1 uintTy) (ex (.intConst 31) intTy) intTy .intPromotion .assign false)
-          intTy [bfL 0 1 uintTy (.blk 0 0), .val (.int 31) []])
-        (memB [8]) (.val (.int 0) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [8] bfB 2147483648 [0]) :=
-  Red.bfCompound (bty := uintTy) (blk := blkB [8]) (v := .int 1) (a := 1) (z := -2147483648) (z' := 2147483648) rfl
-    (bfAt 0 1 bfB s1Members[1]! .uint [8] true rfl rfl rfl rfl) rfl rfl
+    Red X (.op (.compoundAssign .shl (.signed 32) (fE 0 1 uintTy) (.mk (.intConst 31) intTy .rvalue default) intTy .intPromotion .assign false)
+          uintTy [bfL 0 1 uintTy (.blk 0 0), .val (.int 31) []])
+        (memB [11]) (.val (.int 0) (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0)) (afterStore [11] bfB 2147483648 [0]) ∧
+      Mem.BFRead (afterStore [11] bfB 2147483648 [0]) bfB 0 0 (afterStore [11] bfB 2147483648 [0]) (.int 0) ∧
+      Mem.BFRead (afterStore [11] bfB 2147483648 [0]) bfA 0 0 (afterStore [11] bfB 2147483648 [0]) (.int 3) :=
+  ⟨Red.bfCompound (bty := uintTy) (blk := blkB [11]) (v := .int 1) (a := 1) (z := -2147483648) (z' := 2147483648) rfl
+    (bfAt 0 1 bfB s1Members[1]! .uint [11] true rfl rfl rfl rfl) rfl rfl
     ⟨noConflict_nil, by decide⟩
     (bfRead_ints rfl rfl (by decide)) (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide)
+    (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
+   bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
 
 /-! ### Floating compound assignment (`Red.bfFCompound`) -/
 

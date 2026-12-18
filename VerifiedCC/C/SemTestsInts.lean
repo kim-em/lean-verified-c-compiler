@@ -73,7 +73,8 @@ theorem shift_64 :
 negative value and past the sign bit, at 32 and 64 bits, the result
 reduced into the type's range from either sign; a count of 0 is the
 identity. A count that is negative, the width or above it is undefined
-whatever the left operand's sign or signedness (6.5.7p3). -/
+whatever the left operand's value, sign or signedness (6.5.7p3); also at
+128 bits (`__int128`, in the semantics though not in the intake). -/
 theorem shift_signed_gcc :
     intArith .shl true 64 (-1) 1 = some (-2) ∧ intArith .shl true 64 1 63 = some (-9223372036854775808) ∧
       intArith .shl true 64 3 63 = some (-9223372036854775808) ∧ intArith .shl true 64 (-1) 63 = some (-9223372036854775808) ∧
@@ -84,7 +85,11 @@ theorem shift_signed_gcc :
       intArith .shl true 32 1 30 = some 1073741824 ∧
       intArith .shl true 64 1 64 = none ∧ intArith .shl true 64 1 65 = none ∧ intArith .shl true 64 1 (-1) = none ∧
       intArith .shl true 64 (-1) 64 = none ∧ intArith .shl true 32 1 32 = none ∧
-      intArith .shl false 32 1 (-1) = none ∧ intArith .shl false 32 1 33 = none := by
+      intArith .shl false 32 1 (-1) = none ∧ intArith .shl false 32 1 33 = none ∧
+      intArith .shl true 32 0 32 = none ∧ intArith .shl true 32 (-1) (-1) = none ∧
+      intArith .shl true 128 1 127 = some (-170141183460469231731687303715884105728) ∧
+      intArith .shl true 128 (-1) 127 = some (-170141183460469231731687303715884105728) ∧
+      intArith .shl true 128 1 128 = none := by
   decide
 
 /-- Negation: of `LLONG_MIN` undefined (6.5p5); of an unsigned `long`,

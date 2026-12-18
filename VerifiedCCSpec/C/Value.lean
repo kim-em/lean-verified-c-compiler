@@ -439,7 +439,8 @@ type. Undefined cases:
   makes `%` undefined too (6.5.5p6);
 * a shift by a negative amount or by at least the width (6.5.7p3).
 A signed left shift by `0 ≤ b < w` is GCC's (its manual, *Integers
-implementation*): the two's-complement reading of `a * 2 ^ b`, also for a negative `a` or
+implementation*): `a * 2 ^ b` reduced modulo `2 ^ w` and read as a
+signed `w`-bit value, also for a negative `a` or
 a result not representable, which C17 leaves undefined (6.5.7p4;
 docs/C-SEMANTICS.md, *More defined than C17*, c17-137).
 Signed division truncates toward zero (6.5.5p6). A right shift of a

@@ -906,6 +906,13 @@ load; it is killed by `assign_clash_ub` alone and in the full run.)
 | `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
 | `c-subobject-offset` | C/Subobject | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
 
+With the milestone-3 branches together on `main`'s semantics (Kraken
+`b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh
+-j 4` on the whole list kills 126/126 mutants by their named tests (about
+230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
+in `CONT_WORDS` (identifiers that begin continuation lines of the new
+tests; none is a command).
+
 #### The signed left shift (#451)
 
 Added with GCC's two's-complement signed `<<` (docs/C-SEMANTICS.md,
@@ -918,13 +925,6 @@ killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
 | `c-shl-signed-negative` | C/Value | intArith: a signed left shift of a negative value is undefined | C/SemTestsInts `shift_signed_gcc` | not measured |
 | `c-shl-signed-unreduced` | C/Value | intArith: a signed left shift is not reduced into the type's range | C/SemTestsInts `shift_signed_gcc` | not measured |
 | `c-shl-negative-count` | C/Value | intArith: a left shift by a negative amount is defined | C/SemTestsInts `shift_signed_gcc` | not measured |
-
-With the milestone-3 branches together on `main`'s semantics (Kraken
-`b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh
--j 4` on the whole list kills 126/126 mutants by their named tests (about
-230 s). The span rules needed `truth`, `subobject`, `check`, `c` and `m`
-in `CONT_WORDS` (identifiers that begin continuation lines of the new
-tests; none is a command).
 
 ### PR 10 review 1, C semantics
 

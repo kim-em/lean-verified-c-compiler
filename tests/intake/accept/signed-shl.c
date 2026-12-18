@@ -1,12 +1,16 @@
 /* A signed << of a negative value or past the sign bit, with a count in
    range: GCC's two's complement (docs/C-SEMANTICS.md, c17-137), at 32
-   and 64 bits, by << and <<=, the int result widened to long. The
-   operands are globals, so that no constant expression folds them
-   (original work, Apache-2.0). */
+   and 64 bits, by << and <<=, the int result widened to long, from a
+   promoted unsigned short and signed char, and the value of a <<=
+   expression. The shifts are in ordinary expressions (not constant
+   expressions, which the driver refuses: #450); globals keep the main
+   examples data-dependent (original work, Apache-2.0). */
 int putchar(int c);
 
 int one = 1, neg = -1, big = 0x7fffffff, half = 0x40000001, nmax = -2147483647, imin = -2147483647 - 1;
 long lone = 1, lneg = -1;
+unsigned short us1 = 1;
+signed char scm1 = -1;
 int c0 = 0, c1 = 1, c2 = 2, c31 = 31;
 long c63 = 63;
 
@@ -32,6 +36,14 @@ static int check(void) {
   long z = lone;
   z <<= c63;
   if (z != -9223372036854775807L - 1) return 14;
+  long wu = us1 << c31;
+  if (wu != -2147483647L - 1) return 15;
+  signed char sc = scm1;
+  int res = (sc <<= c31);
+  if (res != 0 || sc != 0) return 16;
+  int v = neg;
+  int rv = (v <<= c1);
+  if (rv != -2 || v != -2) return 17;
   return 0;
 }
 
