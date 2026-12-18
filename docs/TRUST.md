@@ -870,7 +870,7 @@ are written to be read.
     allow one; where the environment reaches only shared blocks, nothing
     is left to share. The semantics keeps it at every waiting state where
     a callback is admissible and establishes it at startup, so it costs a
-    user nothing (the proofs are the follow-up PR 2a′'s);
+    user nothing (proved in #496);
     `CImplementsFrom` is for stronger invariants of the user's (a private
     `static` the function reads);
   - the call is admitted by the environment's contract (`ContractOK`,

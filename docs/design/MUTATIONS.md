@@ -6203,7 +6203,7 @@ progress of `total`. Each is killed by a test of
 rejection (a wrong result, a `_Noreturn` return, a trap, a process end,
 a diverging loop). `Yields`, `Mem.EnvClosed` and `StartupEstablishes`
 are mutated with the proofs that the semantics keeps the baseline
-invariant (PR 2a′), which are their tests. All 16 were run together
+invariant (#496), which are their tests. All 16 were run together
 (`scripts/mutation_check.py -j 4`, without the artifact cache);
 `cs-callerstack-internal` first broke the step inversions before
 `h_seven` and is named after the one that needs the stack (`stepOut`);

@@ -10006,7 +10006,7 @@ about the open semantics `openLTS` in an environment `E`.
   where a callback is admissible, since such a state's memory is made by
   an `ExposeClosure` (an external call, a return to the environment, an
   `asm` block with `"memory"`) or by the environment's operations, which
-  keep it (proved in the follow-up PR 2a′). An `asm` block without
+  keep it (proved in #496). An `asm` block without
   `"memory"` shares nothing, so it waits in a memory that need not
   satisfy it, and no callback is admissible there.
 * **`StartupEstablishes L Inv`**: every startup memory whose static
