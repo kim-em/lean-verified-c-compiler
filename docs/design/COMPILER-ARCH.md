@@ -531,8 +531,10 @@ the target of its simulation).
   check the pipeline runs before selection (`checkLinearised`, through
   `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
   proof field). That check rejects more than the refused signatures:
-  every floating operation (a table signature with a baseline rule,
-  which emission does not take yet), and a call returning an integer
+  every floating operation (a table signature with a baseline rule;
+  emission refuses the floating `Mx` instructions those rules produce,
+  though a floating constant alone selects to an immediate, which it
+  takes), and a call returning an integer
   with a floating parameter, which has a fixed signature, so the
   refused list does not enumerate every floating rejection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule

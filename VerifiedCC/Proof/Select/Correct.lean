@@ -486,7 +486,8 @@ floating operation, so this theorem covers none yet. The float rules are
 proved at the tile level (`RuleSound`, through `exprTile` and
 `selInstr_flat`); lifting `fltFree` (#692, S3) still has to carry them
 through this simulation. The one place a float rule's code goes wrong
-(`.wrong`) is `ftoi` whose truncated value is out of range, or of a NaN
+(`.wrong`) is `ftoi` (never to `_Bool`, which is `ftruth`) whose
+truncated value is out of range, or of a NaN
 or an infinity, and there the flat step has no value either: the C
 source is undefined (C17 6.3.1.4p1, 4p2), so refinement asks nothing of
 it (`ftoi_sound`). -/

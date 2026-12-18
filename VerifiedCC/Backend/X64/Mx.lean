@@ -156,7 +156,8 @@ inductive Instr where
   format `f` (`cvtsi2ss`/`cvtsi2sd`, or the unsigned 64-bit sequence). -/
   | itof (w : Bits) (s : Bool) (f : C.FFmt) (dst a : VReg)
   /-- `dst := a` in format `f` truncated to an integer of width `w` and
-  signedness `s` (`cvttss2si`/`cvttsd2si`, or the unsigned 64-bit
+  signedness `s`, not `_Bool` (whose conversion is the truth value,
+  C17 6.3.1.2p1: `ftest`) (`cvttss2si`/`cvttsd2si`, or the unsigned 64-bit
   sequence); undefined when the value truncated toward zero is out of
   the type's range (C17 6.3.1.4p1), and for a NaN or an infinity (C17
   4p2: 6.3.1.4p1 defines the conversion of finite values only; ordinary

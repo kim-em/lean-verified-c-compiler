@@ -1570,7 +1570,8 @@ functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
 the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
 swapped operands is emission's (S2). A floating constant is an
 immediate of its bits (`fconstCode`), and `fneg` is its own instruction
-until emission lowers it to the sign-bit operation above. `ftoi` whose
+until emission lowers it to the sign-bit operation above. A conversion
+to `_Bool` is the truth value (`ftruth`, C17 6.3.1.2p1), not `ftoi`. `ftoi` whose
 value truncated toward zero is out of the integer type's range, or of a
 NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
 in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
@@ -1579,7 +1580,7 @@ semantics has no value, so the tile's soundness never needs it to run
 through `exprTile` and `selInstr_flat`); `Select.correct` still takes
 `ShapeExtra`, whose `funcFltFree` rules out every function with a
 floating operation, and lifting it (S3) has to carry the rules through
-that simulation. Each floating signature has a baseline
+that simulation. Each floating operation's table signature has a baseline
 rule (`Rules/Baseline.lean`). `Sigs.refused` keeps only a call's
 floating result and a floating return, which go to S2 with the rest of
 the ABI. `Term.fbr` is a later optional rule: `Cfg` has no floating

@@ -1224,7 +1224,9 @@ theorem itof_sound (w : Bits) (s : Bool) (f : C.FFmt) : RuleSound (.itof w s f .
       Res.ofOption_some, Res.ok_bind, Res.pure_eq, set_fput, Regs.setW]
   · cases hm
 
-/-- `ftoi` is undefined (`.wrong`) exactly where the flat conversion is:
+/-- `ftoi` (to an integer type other than `_Bool`, whose conversion is
+`ftruth`, C17 6.3.1.2p1) is undefined (`.wrong`) exactly where the flat
+conversion is:
 when the value truncated toward zero is out of the integer type's range,
 and for a NaN or an infinity (C17 6.3.1.4p1, and 4p2 for the non-finite
 values; ordinary C, not Annex F.4).

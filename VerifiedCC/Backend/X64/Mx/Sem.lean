@@ -40,7 +40,8 @@ units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
 read-only data are not, and the machine faults there), a division by zero or a signed quotient that
 overflows (where the hardware faults), a conversion of a floating value
-to an integer type whose truncated value is out of the type's range, or
+to an integer type other than `_Bool` whose truncated value is out of
+the type's range, or
 of a NaN or an infinity (`ftoi`: undefined in C, C17 6.3.1.4p1 and 4p2,
 so the flat source has no value there and reaches undefined behaviour,
 keeping the trace up to it), and a call
