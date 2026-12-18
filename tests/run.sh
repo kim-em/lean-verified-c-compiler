@@ -2891,6 +2891,38 @@ if [ -f "$e" ] \
    && grep -F -- "$f:10:" "$e" | has -F -- "has the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]"; then
   pass "intake: a label's address in a static initialiser is refused for its owner and its flattened item"
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
+# A system header's unused function whose block-scope static, kept by
+# 'used', takes one of its labels' addresses: pruning keeps the function
+# with the object (Slice.prune, labelOwner), so the unit reaches the
+# intake's refusal rather than failing the frontend's checker; with no
+# attribute both are pruned and the unit is accepted.
+mkdir -p "$out/lav-sys"
+printf 'static inline void hf(void) { static void *t __attribute__((used)) = &&L; L: ; }\n' > "$out/lav-sys/lavu.h"
+printf 'static inline void hg(void) { static void *t = &&L; L: ; }\n' > "$out/lav-sys/lavp.h"
+printf '#include <lavu.h>\nint main(void) { return 0; }\n' > "$out/lav-used.c"
+printf '#include <lavp.h>\nint main(void) { return 0; }\n' > "$out/lav-pruned.c"
+if C_INCLUDE_PATH="$out/lav-sys" "$cc" -fsyntax-only "$out/lav-used.c" 2>"$out/s1.err"; then
+  fail "intake: a kept header static taking a label's address (lav-used.c) must be refused"
+elif grep -F -- "$out/lav-sys/lavu.h:1:" "$out/s1.err" | has -F -- "[slice.label-address]" && ! grep -qi "bug in lean-cc" "$out/s1.err"; then
+  pass "intake: a kept header static taking a label's address keeps its function and is refused (slice.label-address)"
+else fail "intake: lav-used.c: $(head -3 "$out/s1.err")"; fi
+if C_INCLUDE_PATH="$out/lav-sys" "$cc" -fsyntax-only "$out/lav-pruned.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
+  pass "intake: an unused header function taking a label's address is pruned with its static"
+else fail "intake: lav-pruned.c: $(head -3 "$out/s1.err")"; fi
+# Precedence: a computed goto to a label's address is refused once, at the
+# statement (its operand is not checked); a label's address as a _Bool's
+# static initialiser is refused by the driver's _Bool initialiser check,
+# before the intake sees its owner.
+printf 'int f(void) { goto *&&L; L: return 0; }\n' > "$out/lav-goto.c"
+if "$cc" -fsyntax-only "$out/lav-goto.c" 2>"$out/s1.err"; then fail "intake: lav-goto.c must be refused"
+elif [ "$(grep -c -E '\[slice\.[a-z-]+\]' "$out/s1.err")" = 1 ] && grep -F -- "$out/lav-goto.c:1:" "$out/s1.err" | has -F -- "[slice.computed-goto]"; then
+  pass "intake: goto *&&L is refused once, at the statement (slice.computed-goto)"
+else fail "intake: lav-goto.c: $(head -3 "$out/s1.err")"; fi
+printf 'int f(void) {\n  static _Bool b = &&L;\nL:\n  return b;\n}\n' > "$out/lav-bool.c"
+if "$cc" -fsyntax-only "$out/lav-bool.c" 2>"$out/s1.err"; then fail "intake: lav-bool.c must be refused"
+elif grep -qF "lean-cc: $out/lav-bool.c:2:" "$out/s1.err" && grep -qF "could convert a pointer to _Bool" "$out/s1.err" && ! grep -qF "[slice." "$out/s1.err"; then
+  pass "intake: a label's address as a _Bool's static initialiser is refused by the driver's _Bool check first"
+else fail "intake: lav-bool.c: $(head -3 "$out/s1.err")"; fi
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
 # a floating one is told from an __int128 or complex one: the whole
 # located diagnostic, with the code at the end of the line.

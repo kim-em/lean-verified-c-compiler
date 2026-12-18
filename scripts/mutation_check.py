@@ -1925,7 +1925,7 @@ MUTATIONS += [
     # The frontend bump to lean-c-frontend 92db4912: the refusals of GNU
     # labels as values (#283).
     dict(id="s1-label-addr",
-         what="Slice.ExprNode.forbidden?: the address of a label loses its slice.label-address refusal",
+         what="Slice.ExprNode.forbidden?: the address of a label loses its early slice.label-address refusal (checkNode's remains)",
          file=SLICE,
          hunks=[("  | .labelAddr .. =>\n"
                  "    some (\"slice.label-address\", \"the address of a label ('&&label', a GNU extension) is outside the slice\")\n",
@@ -1948,6 +1948,11 @@ MUTATIONS += [
          hunks=[("    | some i => if i.flat.any (fun | .labelAddr .. => true | _ => false) then\n",
                  "    | some i => if false then\n")],
          test=(INTAKE_TESTS, "label_values_rejected")),
+    dict(id="s1-prune-label-owner",
+         what="Slice.prune: an object's labelOwner does not keep the function, so a folded label address (a _Bool) loses it",
+         file=SLICE,
+         hunks=[("      | some o => (p.functions.toList.filter (·.name == o)).map (·.symbol)\n", "      | some _ => []\n")],
+         test=(INTAKE_TESTS, "prune_keeps_label_owner")),
     dict(id="s1-init-order-steps",
          what="Slice.checkInitOrder: a value with a side effect naming the object, with a zero or string step, is in the slice",
          file=SLICE,

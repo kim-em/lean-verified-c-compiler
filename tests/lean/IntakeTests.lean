@@ -265,6 +265,31 @@ private def intakeWT? (src : String) : Option (List String × Bool) :=
   let (q, rs) := intake sys.contains p
   some (rs.toList.map (·.id), Check.checkWellTyped Target.x86_64_linux q matches .ok ())
 
+/-- A system header's unused function whose block-scope static takes a
+label's address, the static kept by a symbol attribute (`used`) or not. -/
+private def labelHdr (attr : String) : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\n" ++
+  s!"static inline void hf(void) \{ static void *t {attr} = &&L; L: ; }\n" ++
+  "# 2 \"t.c\" 2\n" ++ "int f(void) { return 0; }\n"
+
+/-- `prune` keeps the function whose label a kept object's initialiser
+takes (`labelOwner`, also when the folded bytes hold no label address,
+`static _Bool b = &&L;`): the kept
+unit still passes the frontend's checker, and the intake refuses the label
+address. With no attribute both go, and nothing is refused. -/
+theorem prune_keeps_label_owner : True := by
+  run_tac do
+    let lab (r : Option (List String × Bool)) := r.map fun (ids, wt) => (ids.contains "slice.label-address", wt)
+    let a := lab (intakeWT? (labelHdr "__attribute__((used))"))
+    let b := lab (intakeWT? (labelHdr "__attribute__((section(\"foo\")))"))
+    let c := intakeWT? (labelHdr "")
+    let d := lab (intakeWT? ("# 1 \"/usr/include/h.h\" 1 3\n" ++
+      "static inline int hb(void) { static _Bool b __attribute__((used)) = &&L; L: return b; }\n" ++
+      "# 2 \"t.c\" 2\n" ++ "int f(void) { return 0; }\n"))
+    unless (a, b, c, d) == (some (true, true), some (true, true), some ([], true), some (true, true)) do
+      throwError m!"got {repr (a, b, c, d)}"
+  trivial
+
 /-- The names in the unit's `sharedFunctions` and `sharedGlobals`, before
 the intake and in the unit it keeps (`prune`). -/
 private def sharedNames? (src : String) : Option ((List String × List String) × (List String × List String)) :=
@@ -1952,8 +1977,8 @@ theorem flex_init_rejected :
 (`ExprNode.labelAddr`), a computed `goto` (`Stmt.computedGoto`), a label
 address in a flattened static initialiser (`DataItem.labelAddr`) and an
 object that records the function whose label its initialiser takes
-(`GlobalVar.labelOwner`) are each refused, the first under
-`slice.label-address` and the second under `slice.computed-goto`
+(`GlobalVar.labelOwner`) are each refused: the statement under
+`slice.computed-goto`, the other three under `slice.label-address`
 (tests/intake/reject/label-address.c, computed-goto.c and
 label-address-static.c). -/
 
@@ -1965,6 +1990,10 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
 -- A computed goto whose operand is a parameter: no label's address is
 -- taken, and the statement alone is refused.
 #guard (elab? "int f(void *p) { goto *p; }").map (fun p =>
+  (check p).toList.map (fun r => (r.id, r.message))) == some [("slice.computed-goto", gotoMsg)]
+-- A label's address as the operand: the statement's refusal is the only
+-- one (`checkStmt` does not check the operand).
+#guard (elab? "int f(void) { goto *&&L; L: return 0; }").map (fun p =>
   (check p).toList.map (fun r => (r.id, r.message))) == some [("slice.computed-goto", gotoMsg)]
 -- The frontend's own nodes for the dispatch table of a computed goto: the
 -- lifted `static` records its function and has label addresses in its
@@ -1985,6 +2014,18 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
   some [(some "f", some false,
     ["the initialiser of the global 'b' takes the address of a label ('&&label', a GNU extension), outside the slice",
      labelMsg])]
+
+-- A computed goto's operand is walked: its string literal survives
+-- `prune` (`stmtStrs`), so the unit gets `slice.string` too, and
+-- `Stmt.anyNode` sees it; a system header's static object named only
+-- there is kept with the function (`C.stmtRefs`), so the kept unit
+-- passes the frontend's checker.
+#guard (intake? "void f(int n) { goto *(\"ab\" + n % 2); }").map (fun r =>
+  (r.1.contains "slice.string", r.1.contains "slice.computed-goto")) == some (true, true)
+#guard Stmt.anyNode (fun | .stringLit _ => true | _ => false)
+  (.computedGoto (.mk (.stringLit "s") (.mk (.pointer intQ) {} none) .rvalue (at_ "t.c")))
+#guard (intakeWT? ("# 1 \"/usr/include/h.h\" 1 3\nstatic void *hp;\n# 2 \"t.c\" 2\nvoid f(void) { goto *hp; }\n")).map
+  (fun (ids, wt) => (ids.contains "slice.computed-goto", wt)) == some (true, true)
 
 /-- Isolated `checkGlobal` inputs, not C objects: an `int` global that
 records a label owner and has no initialiser, and one whose flattened
