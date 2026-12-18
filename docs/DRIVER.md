@@ -329,7 +329,11 @@ leaves `app` as it was (GCC's preprocessor writes it), and one that
 succeeds ends as GCC's, `app` the new executable (but for a hard link
 made before the build, which keeps the old executable, where GCC's holds
 the rule: a departure). A dangling symbolic link to the output not yet
-made is taken for it too, by the path it resolves to. The other
+made is taken for it too, one link deep (ack 123): `app.d -> app`, its
+text read once and compared by directory (device and inode) and name. A
+longer chain of links (`app.d -> x -> app`) is not followed, and the
+dependency file is written through it, so a link that fails leaves it
+there: those are unprotected (#634). The other
 direction is not (an output `app` that is a symbolic link to `app.d`):
 `app.d` is written, as GCC's preprocessor writes it, and a link that
 succeeds replaces the link `app`, as GCC's does (one that fails leaves

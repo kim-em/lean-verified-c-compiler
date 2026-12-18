@@ -1522,6 +1522,12 @@ if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o
 elif [ ! -e "$work/app" ] && [ ! -L "$work/app" ] && [ "$(readlink "$work/app.d")" = app ] && grep -q 'undefined reference' "$out/du.err"; then
   pass "-MD du.c -o app, app.d -> app not yet made, a link that fails: no app is made, app.d left"
 else fail "-MD du.c -o app, app.d -> app (dangling): $(head -c 60 "$work/app" 2>/dev/null); $(head -1 "$out/du.err")"; fi
+#   Only one link deep (ack 123): through app.d -> x -> app the rule is
+#   written, as documented (unprotected).
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s x "$work/app.d"; ln -s app "$work/x"
+if (cd "$work" && "$cc" -MD du.c -o app 2>"$out/du.err"); then fail "-MD du.c -o app, app.d -> x -> app: linked"
+elif grep -q 'undefined reference' "$out/du.err" && has '^app: du\.c' < "$work/app"; then pass "-MD du.c -o app, app.d -> x -> app: two links deep, the rule is written (unprotected, as documented)"
+else fail "-MD du.c -o app, app.d -> x -> app: app $(head -c 60 "$work/app" 2>&1)"; fi
 #   The default output too (a.out, its dependency file a-du.d).
 rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/a.out"; ln -s a.out "$work/a-du.d"
 if (cd "$work" && "$cc" -MD du.c 2>"$out/du.err"); then fail "-MD du.c, a-du.d -> a.out: linked"

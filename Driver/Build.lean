@@ -943,54 +943,55 @@ structure CompileOut where
   asm : String
   reads : Option (Array String)
 
-/-- The canonical name of `p` as GNU `readlink -f` gives it (every
-component but the last must exist), if a file could be created there:
-no name of a directory (`samePath.dirLike`) in `p` or in the text of a
-symbolic link it goes through last (`app.d -> app/` cannot be opened),
-followed for at most 40 links, as the kernel does (none past them). -/
-def creatablePath (p : String) : IO (Option String) := do
-  let mut q := p
-  let mut ended := false
-  -- 41 reads: 40 links followed, and the last name read is no link.
-  for _ in [0:41] do
-    if samePath.dirLike q then return none
-    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", q] }
-    if r.exitCode != 0 then ended := true; break
-    let t := (r.stdout.dropSuffix "\x00").toString
-    q := if t.startsWith "/" then t else
-      match (System.FilePath.mk q).parent with
-      | some d => (d / t).toString
-      | none => t
-  -- More than 40 links: the kernel's `ELOOP`, no file is made there.
-  if !ended || samePath.dirLike q then return none
-  let r ← IO.Process.output { cmd := "readlink", args := #["-f", "-z", "--", p] }
-  if r.exitCode != 0 then return none
-  return some (r.stdout.dropEndWhile (· == '\x00')).toString
-
 /-- Whether `dst` is one of the files `keep`. If `dst` exists: by device
 and inode, symbolic links followed, as `stat -L` reports them (one `stat`
 of `dst`, and one of all of `keep`; those that do not exist give no
 line; a name that is just a dash gets a leading `./`, as GNU `stat`
-takes a lone dash for its standard input). If not, and `dst` is a symbolic link (a dangling one
-to a staged link's output not yet made; #654's reviews): if the file
-that writing `dst` would create (`creatablePath`) is the one a member of
-`keep` that does not exist either names (an existing one is another
-file). The extra lookups run only when `dst` is a dangling link and a
-kept path is missing. A `dst` that is no link is written (an output
-`app -> app.d` is replaced by the link, as by GCC's, which writes
-`app.d`). -/
+takes a lone dash for its standard input). If not, and `dst` is a
+symbolic link (a dangling one to a staged link's output not yet made;
+#654's reviews, narrowed by ack 123): the link is read once, and its
+target, which must not be a link itself or name a directory
+(`samePath.dirLike`), is a member of `keep` that does not exist and is
+no link either if both are one name in one directory (the directory's
+device and inode, and the last component). A longer chain of links is
+not followed: its write goes ahead. A `dst` that is no link is written
+(an output `app -> app.d` is replaced by the link, as by GCC's, which
+writes `app.d`). -/
 def isKeptFile (dst : String) (keep : Array String) : IO Bool := do
   if keep.isEmpty then return false
   let lit (p : String) := if p == "-" then "./-" else p
   let d ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dst] }
   if d.exitCode != 0 then
-    let isLink ← try pure ((← System.FilePath.symlinkMetadata dst).type == .symlink) catch _ => pure false
-    if !isLink then return false
-    let missing ← keep.filterM fun (k : String) => return !(← System.FilePath.pathExists k)
+    let isLink (p : String) : IO Bool := do
+      try pure ((← System.FilePath.symlinkMetadata p).type == .symlink) catch _ => pure false
+    let absent (p : String) : IO Bool := do
+      try let _ ← System.FilePath.symlinkMetadata p; pure false catch _ => pure true
+    if !(← isLink dst) then return false
+    let missing ← keep.filterM absent
     if missing.isEmpty then return false
-    let some t ← creatablePath dst | return false
+    let r ← IO.Process.output { cmd := "readlink", args := #["-z", "--", dst] }
+    if r.exitCode != 0 then return false
+    let t := (r.stdout.dropSuffix "\x00").toString
+    if t.isEmpty || samePath.dirLike t then return false
+    let target := if t.startsWith "/" then t else
+      match (System.FilePath.mk dst).parent with
+      | some p => (p / t).toString
+      | none => t
+    unless ← absent target do return false
+    -- One name in one directory: the directory's device and inode, and
+    -- the last component.
+    let key (p : String) : IO (Option (String × String)) := do
+      if samePath.dirLike p then return none
+      let fp := System.FilePath.mk p
+      let some leaf := fp.fileName | return none
+      let dir := (fp.parent.map (·.toString)).getD "."
+      let dir := if dir.isEmpty then "." else dir
+      let st ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", lit dir] }
+      if st.exitCode != 0 then return none
+      return some (st.stdout.trimAscii.toString, leaf)
+    let some kt ← key target | return false
     for k in missing do
-      if (← creatablePath k) == some t then return true
+      if (← key k) == some kt then return true
     return false
   let id := d.stdout.trimAscii.toString
   let ks ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ keep.map lit }
