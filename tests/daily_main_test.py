@@ -189,7 +189,10 @@ try:
              ("load of misaligned address 0x62cd01234567 for type", "load of misaligned address 0xADDR for type"),
              ("pc 0x000000401136 bp 0x7ffc00000010 sp 0x1234567 value 0xdeadbeef", "pc 0xADDR bp 0xADDR sp 0xADDR value 0xdeadbeef"),
              ("../bench-cache-0123456789abcdef/c-testsuite/00107.c", "../bench-cache-MANIFEST/c-testsuite/00107.c"),
-             ("CMakeFiles/cmTC_a11b2.dir/src.c.o", "CMakeFiles/cmTC_XXXXX.dir/src.c.o")]
+             ("CMakeFiles/cmTC_a11b2.dir/src.c.o", "CMakeFiles/cmTC_XXXXX.dir/src.c.o"),
+             (f"{state}/runs/R/tmp/selftest.Ab12Cd/outdirs.x9Y8z7/shim.YerpV1/cc: bad", "<run>/tmp/XXXXXX/outdirs.XXXXXX/shim.XXXXXX/cc: bad"),
+             (f"{state}/runs/R/tmp/w/build/config.status", "<run>/tmp/XXXXXX/build/config.status"),
+             ("the decoder at 0x400000 refused", "the decoder at 0x400000 refused")]
     for a, b in cases:
         check(f"normalised: {b}", n(a) == b, n(a))
 
@@ -416,6 +419,21 @@ try:
     check("nor with an unreadable journal, when an open issue lists the batch",
           len(created()) == before + 1 and rep and "#2000" in (rep["issue"] or ""), rep and rep["issue"])
     open_issues()
+
+    # --- Replaying an older run's journal keeps a later run's occurrence.
+    os.remove(os.path.join(run, "report.json"))
+    jk = ["tests: stopped: after filing"]
+    with open(os.path.join(run, "filed.json"), "w") as f:
+        json.dump(jk, f)
+    with open(os.path.join(state, "pending.json"), "w") as f:
+        json.dump({k: {"source": "tests", "detail": ["x"], "run": "29991231T000000Z-later", "date": "d", "rev": "r"} for k in jk}, f)
+    r, rep = report(run)
+    with open(os.path.join(state, "pending.json")) as f:
+        kept = json.load(f)
+    check("replaying a run's journal keeps a later run's pending occurrence of a key it filed",
+          jk and all(k in kept for k in jk), (jk, list(kept)))
+    with open(os.path.join(state, "pending.json"), "w") as f:
+        f.write("{}")
 
     # --- An unreadable pending.json: kept aside, said, and no obstacle.
     with open(os.path.join(state, "pending.json"), "w") as f:

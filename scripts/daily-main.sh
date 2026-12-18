@@ -39,6 +39,14 @@
 set -uo pipefail
 self=$(readlink -f "$0"); here=$(dirname "$self"); helper=$here/daily_main.py
 
+# opendirs DIR [FIND-ARGS]: give the owner rwx on every directory under
+# DIR that lacks it (a test killed while it had one at mode 0000), each
+# before find descends into it. Directories only: .lake files are
+# read-only hardlinks into the Lake cache, and keep their modes.
+opendirs() { local d=$1; shift; find "$d" "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} \; ; }
+# rmtree DIR: remove such a tree.
+rmtree() { opendirs "$1"; rm -rf "$1" || echo "daily-main: could not remove all of $1" >&2; }
+
 # --- The suite, inside the scope: scripts/daily-main.sh --suite WT RUN CACHE.
 if [ "${1:-}" = --suite ]; then
   [ $# = 4 ] || { echo "daily-main: --suite WT RUN CACHE" >&2; exit 2; }
@@ -60,7 +68,7 @@ if [ "${1:-}" = --suite ]; then
     return "$rc"
   }
   # Staging left by an interrupted fetch goes first.
-  find "$cache" -mindepth 1 -maxdepth 1 -name '.tmp*' -exec rm -rf {} +
+  for d in "$cache"/.tmp*; do [ ! -e "$d" ] || rmtree "$d"; done
   step fetch-c-testsuite 30m bench/fetch.sh c-testsuite
   # actionlint only as fetched and verified by this run.
   step fetch-actionlint 30m bench/fetch.sh actionlint && export ACTIONLINT="$cache/actionlint/unpacked/actionlint"
@@ -80,9 +88,11 @@ if [ "${1:-}" = --suite ]; then
 fi
 
 slug=kim-em/lean-verified-c-compiler
-repo=$(readlink -f "${DAILY_MAIN_REPO:-/local/home/kmorrsn/lean-verified-c-compiler}")
+# (An empty path would make git -C use the current directory.)
+repo=$(readlink -e "${DAILY_MAIN_REPO:-/local/home/kmorrsn/lean-verified-c-compiler}") && [ -n "$repo" ] \
+  || { echo "daily-main: no repository at ${DAILY_MAIN_REPO:-the default path}" >&2; exit 2; }
 mkdir -p "${DAILY_MAIN_STATE:-/var/tmp/daily-main}" || exit 2
-state=$(readlink -f "${DAILY_MAIN_STATE:-/var/tmp/daily-main}")
+state=$(readlink -e "${DAILY_MAIN_STATE:-/var/tmp/daily-main}") && [ -n "$state" ] || exit 2
 warm=${VCC_WARM:-/var/tmp/vcc-warm}
 wt=$state/wt
 bin=${DAILY_MAIN_BIN:-$HOME/.local/share/vcc-daily-main}
@@ -101,6 +111,7 @@ for t in git python3 timeout flock setsid sha256sum; do
   command -v "$t" > /dev/null || { echo "daily-main: $t is not on PATH ($PATH)" >&2; exit 2; }
 done
 mkdir -p "$state/runs" "$bin" || exit 2
+bin=$(readlink -e "$bin") && [ -n "$bin" ] || exit 2  # compared with readlink -f paths below
 # One run at a time: the rest of this script runs under flock(1), which
 # holds the lock itself (-o: the run's processes do not inherit it, so none
 # left behind can keep it).
@@ -125,13 +136,6 @@ if [ -z "${DAILY_MAIN_LOCKED:-}" ]; then
   fi
   exit "$rc"
 fi
-# opendirs DIR [FIND-ARGS]: give the owner rwx on every directory under
-# DIR that lacks it (a test killed while it had one at mode 0000), each
-# before find descends into it. Directories only: .lake files are
-# read-only hardlinks into the Lake cache, and keep their modes.
-opendirs() { local d=$1; shift; find "$d" "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} \; ; }
-# rmtree DIR: remove such a tree.
-rmtree() { opendirs "$1"; rm -rf "$1" || echo "daily-main: could not remove all of $1" >&2; }
 
 # err MESSAGE: a setup error, kept in the run's setup.txt as soon as there
 # is a run directory (so that an interrupted run still has it).
@@ -194,7 +198,8 @@ else
   [ "$fetched" = 1 ] || err "git fetch origin main failed three times (testing the last fetched origin/main)"
   rev=$(git -C "$repo" rev-parse --verify -q 'origin/main^{commit}') || { echo "daily-main: no origin/main in $repo" >&2; exit 2; }
 fi
-common=$(readlink -f "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
+common=$(readlink -e "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)") && [ -n "$common" ] \
+  || { echo "daily-main: $repo has no git directory" >&2; exit 2; }
 
 if [ "$clear" = 1 ] && [ -e "$wt" ] && { [ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" != "$wt" ] \
      || [ "$(readlink -f "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")" != "$common" ]; }; then
@@ -261,10 +266,11 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # Installed only on proof of a report of a suite that ran: the
     # candidate names its run, which has report.json and the tests' row.
     if { [ "$crc" = 0 ] || [ "$crc" = 1 ]; } && [ -n "$pr" ] && [ -f "$pr/report.json" ] && ran_suite "$pr"; then
-      ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh" \
-        || echo "daily-main: could not install main's version" >&2
-      active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
-      for d in "$bin"/v-*; do [ "$d" = "$cand" ] || keep "$d" || rm -rf "$d"; done
+      # Older versions go only once the switch is made.
+      if ln -sfn "$ver/daily-main.sh" "$bin/daily-main.sh.new" && mv -fT "$bin/daily-main.sh.new" "$bin/daily-main.sh"; then
+        active=$(dirname "$(readlink -f "$bin/daily-main.sh" 2> /dev/null || echo /nonexistent/x)")
+        for d in "$bin"/v-*; do [ "$d" = "$cand" ] || keep "$d" || rm -rf "$d"; done
+      else echo "daily-main: could not install main's version" >&2; fi
       exit "$crc"
     fi
     if [ "$crc" = staging ]; then err "could not stage main's version of scripts/daily-main.sh in $bin; the installed version ran instead"
@@ -277,7 +283,7 @@ if [ -n "$have" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && [ -f "$wt/scripts/dai
     # followed by another: its run is reported as it is (below, if it was
     # not), and this version's run reports only why (a setup failure).
     # Otherwise the worktree is checked (and restored) again first.
-    if [ -n "$crun" ] && [ -f "$crun/meta.json" ] && [ "$(cat "$crun/state.txt" 2> /dev/null)" = done ] && ran_suite "$crun"; then
+    if [ "$clear" = 1 ] && [ -n "$crun" ] && [ -f "$crun/meta.json" ] && ran_suite "$crun"; then
       echo "daily-main: main's version ran the suite (run $(basename "$crun")); not running it again"
       have=
     else
@@ -296,17 +302,29 @@ for f in "$state"/skipped.*; do
   skips+=("$f")
 done
 
+# report_failed RUN STATUS: the report step failed on RUN: one issue says
+# so, unless one is open (whichever run's it names).
+report_failed() {
+  local t titles
+  echo "daily-main: no report for $(basename "$1") (daily_main.py exited $2)" >&2
+  [ -z "$no_issue" ] && command -v gh > /dev/null || return 0
+  t="Daily main run $(python3 -I "$helper" date 2> /dev/null || TZ=Australia/Sydney date '+%Y-%m-%d %H:%M %Z'): the report step failed"
+  if titles=$(timeout 5m gh -R "$slug" issue list --state open --limit 5000 --json title --jq '.[].title') \
+     && ! grep -q -- '^Daily main run .*: the report step failed$' <<< "$titles"; then
+    timeout 5m gh -R "$slug" issue create --title "$t" \
+      --body "scripts/daily-main.sh's report step (scripts/daily_main.py) exited $2 without writing report.json for run $(basename "$1"), so the daily run of main reports nothing until it is fixed. The run's logs are in \`$1\` on the dev host."
+  fi
+}
+
 # --- Runs left unreported (the host stopped part way), oldest first,
 #     once no scope of theirs can still be writing to them.
 [ "$clear" = 1 ] && for d in "$state"/runs/2*; do
   [ -d "$d" ] && [ -f "$d/meta.json" ] && [ ! -f "$d/report.json" ] || continue
   echo "daily-main: reporting the earlier run $(basename "$d"), left unreported"
-  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue
-  # Kept (retention keeps unreported runs) and retried; until then each
-  # run says so. (The run's name is not in the message: one failure.)
-  [ -f "$d/report.json" ] || { echo "daily-main: $(basename "$d") is still unreported" >&2; unrep=1; }
+  python3 -I "$helper" report --state "$state" --run "$d" --slug "$slug" $no_issue; drc=$?
+  # Kept (retention keeps unreported runs) and retried next time.
+  [ -f "$d/report.json" ] || report_failed "$d" "$drc"
 done
-[ -z "${unrep:-}" ] || err "the report step failed on an earlier run, left unreported (see the log)"
 
 # --- Keep the newest 30 runs, and every one not yet reported.
 prune() {
@@ -336,7 +354,7 @@ echo "daily-main: $(date -u) run $id ($date_aedt), main at $rev"
 #     change starts a fresh one.
 if [ -n "$have" ]; then
   mh=$(sha256sum "$wt/tests/MANIFEST" | cut -c1-16)
-  find "$state" -mindepth 1 -maxdepth 1 -name 'bench-cache*' ! -name "bench-cache-$mh" -exec rm -rf {} +
+  for d in "$state"/bench-cache*; do [ "$d" = "$state/bench-cache-$mh" ] || [ ! -e "$d" ] || rmtree "$d"; done
   unit=$scope_prefix-$id
   envs=(HOME="$HOME" USER="$(id -un)" LOGNAME="$(id -un)" PATH="$PATH" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR"
         LAKE_ARTIFACT_CACHE="$LAKE_ARTIFACT_CACHE" LAKE_CACHE_DIR="$LAKE_CACHE_DIR")
@@ -366,17 +384,8 @@ python3 -I "$helper" report --state "$state" --run "$run" --slug "$slug" $no_iss
 prune  # whatever the report did
 
 if [ ! -f "$run/report.json" ]; then
-  # The report step failed: one issue says so, unless one is open.
-  echo "daily-main: no report (daily_main.py exited $rrc)" >&2
   # (A candidate leaves that to its launcher, which reports the run.)
-  if [ -z "$no_issue" ] && [ -z "${DAILY_MAIN_FROM_MAIN:-}" ] && command -v gh > /dev/null; then
-    t="Daily main run $date_aedt: the report step failed"
-    if titles=$(timeout 5m gh -R "$slug" issue list --state open --limit 5000 --json title --jq '.[].title') \
-       && ! grep -q -- '^Daily main run .*: the report step failed$' <<< "$titles"; then
-      timeout 5m gh -R "$slug" issue create --title "$t" \
-        --body "scripts/daily-main.sh's report step (scripts/daily_main.py) exited $rrc without writing report.json for run $id (main at \`$rev\`), so the daily run of main reports nothing until it is fixed. The run's logs are in \`$run\` on the dev host."
-    fi
-  fi
+  if [ -z "${DAILY_MAIN_FROM_MAIN:-}" ]; then report_failed "$run" "$rrc"; else echo "daily-main: no report (daily_main.py exited $rrc)" >&2; fi
   exit 2
 fi
 [ -z "${DAILY_MAIN_PROOF:-}" ] || echo "$run" > "$DAILY_MAIN_PROOF"

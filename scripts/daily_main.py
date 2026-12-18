@@ -174,6 +174,10 @@ class Normaliser:
         # (Python's); gcc's ccXXXXXX names keep their LTRANS suffixes.
         s = re.sub(r"(/cc)[A-Za-z0-9]{6}(?=\.)", r"\1XXXXXX", s)
         s = re.sub(r"(<run>/tmp/)(?!ccXXXXXX\.)[^/\s:'\"),]+", r"\1XXXXXX", s)
+        # Below it, a component with a mktemp suffix (NAME.XXXXXX or
+        # NAME-XXXXXX, six letters and digits, some not lower case).
+        s = re.sub(r"<run>/tmp/XXXXXX(?:/[^\s:'\"),]*)?",
+                   lambda m: re.sub(r"(?<=/)([\w-]+[.-])(?=[a-z0-9]{0,5}[A-Z0-9])[A-Za-z0-9]{6}(?=/|$)", r"\1XXXXXX", m.group(0)), s)
         s = re.sub(r"((?:^|[\s'\"(=:])(?:/var)?/tmp/(?:[^/\s:'\"),]*?[.-]|tmp))(?![0-9]+(?:[/\s:'\"),]|$))[A-Za-z0-9_]{6,12}(?=[/\s:'\"),]|$)",
                    r"\1XXXXXX", s)
         # The suite's own scratch templates, as bare names or anywhere in
@@ -189,7 +193,7 @@ class Normaliser:
         # 0x56 or 0x7f, and any value a sanitizer labels as an address or
         # register. Other hexadecimal values are data and are kept.
         s = re.sub(r"\b0x(?:55|56|7f)[0-9a-f]{10}\b", "0xADDR", s)
-        s = re.sub(r"\b((?:address|addr|pc|bp|sp|at) )0x[0-9a-f]{6,16}\b", r"\g<1>0xADDR", s)
+        s = re.sub(r"\b((?:address|addr|pc|bp|sp) )0x[0-9a-f]{6,16}\b", r"\g<1>0xADDR", s)
         # The daily run's corpus cache (named by tests/MANIFEST's hash, also
         # in paths relative to the worktree) and CMake's probe directories.
         s = re.sub(r"\bbench-cache-[0-9a-f]{16}\b", "bench-cache-MANIFEST", s)
@@ -479,8 +483,8 @@ def report(args):
     done = set(load_json(journal, None) or ())
     items = {}
     for k, e in pending.items():
-        if k in done:
-            continue
+        if k in done and e.get("run", "") <= run.name:
+            continue  # filed by this run (a later run's occurrence stays)
         src = e.get("source")
         items[k] = dict(e, today=(k in failures) if src in complete or k in failures else None)
     for k in new:
