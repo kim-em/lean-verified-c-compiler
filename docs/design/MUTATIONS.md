@@ -6378,7 +6378,9 @@ The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the mid-call case, an environment response inside
 a call whose `CImplements` holds, is tested with the callback fixtures
-(#519), with its own mutant.
+(#519), with its own mutant. So is `KeepsInv.yield`'s `InCall t` guard
+(a yield after the invocation has returned is not asked about), with
+its own fixture and mutant in #519.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

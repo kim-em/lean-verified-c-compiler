@@ -10064,7 +10064,11 @@ are about the open semantics `openLTS` in an environment `E`.
   satisfies `Inv`, whose response the contract permits (`ContractOK`, as the `callIn` steps
   check it), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition, every decoding of the
-  arguments binds the parameter list; `pre`, `CallAdmits` and `Inv` are
+  arguments in the memory after the call operations, `m₁`, binds the
+  parameter list; that is the memory the `callIn` steps decode in, and
+  no fixture currently separates it from the memory before them: scalar
+  decoding always succeeds, `EnvOps` keeps the bindings consistent, and
+  unrevealed placements are not bounded by `addrBound`; `pre`, `CallAdmits` and `Inv` are
   hypotheses the contract need not enforce), is `CallInTotal`, and
   re-establishes `Inv` (`KeepsInv`): at each event inside the call
   (nested callbacks' included) where control passes to the environment

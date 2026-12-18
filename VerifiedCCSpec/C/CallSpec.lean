@@ -200,14 +200,18 @@ violation where its whole operation list has an outcome, `Mem.EnvOps`,
 or a violation, `Mem.EnvBadOps`, and no step where it has neither, such
 as a list whose first disagreement is a read that does not match
 memory), every
-successful decoding of the arguments after the
-operations binds the whole parameter list, which rules out the
+successful decoding of the arguments in the memory after the
+operations (`m₁`, the memory the `callIn` steps decode in) binds the
+whole parameter list, which rules out the
 `Step.callInUB` entry case (not undefined behaviour later in the
 body). It is vacuous at a target `u d body` unless that target is a
 `CallInTarget` at `fa` in `m`, `DefCovered` holds of it, the operations
 have an outcome `m₁` (`Mem.EnvOps`), and the arguments decode in `m₁`
 (`OfAbiList`); it constrains such a target whether or not a call in is
-taken there (the environment's contract may forbid it). The binding depends on the whole
+taken there (the environment's contract may forbid it). No fixture
+currently separates decoding in `m₁` from decoding in `m`: a scalar
+decoding always succeeds, `Mem.EnvOps` keeps the bindings consistent,
+and an unrevealed block's placement is not bounded by `addrBound`. The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`) does not see. -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
