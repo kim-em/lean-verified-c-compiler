@@ -814,12 +814,14 @@ baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other
 defaults.
 
 **Dialect.** `-std=` with the C99, C11, C17, C18 and C23 names, their
-GNU forms and their `iso9899:` forms. With C input (`.c`, `.i`, `-x c`,
+GNU forms, and `iso9899:1999`, `iso9899:2011`, `iso9899:2017` and
+`iso9899:2018`. With C input (`.c`, `.i`, `-x c`,
 `-x cpp-output`) the dialect selects the unit's edition of C
 (`editionOf`, `cEdition`): `c99`, `gnu99` and `iso9899:1999` are C99;
 `c11`, `c17`, `c18`, `gnu11`, `gnu17`, `gnu18` and `iso9899:2011`,
-`:2017`, `:2018` are C17, and so is no `-std=` (GCC's default,
-`gnu17`). The C23 modes (`c2x`, `c23`, `gnu2x`, `gnu23`) are refused
+`:2017`, `:2018` are C17, and so is no `-std=` (the frontend's default,
+`gnu17`, which the host's preprocessing of C is then given too,
+`defaultCStd`: GCC 11's default is GNU17, GCC 15's GNU23). The C23 modes (`c2x`, `c23`, `gnu2x`, `gnu23`) are refused
 with C input, on every path that reads its dialect: compilation, the
 replay of a unit record, `-E`, `-M` and `-MM`, and a dialect forwarded
 through `-Wp,` or `-Xpreprocessor` (which `-E` and `-M` pass to the host's

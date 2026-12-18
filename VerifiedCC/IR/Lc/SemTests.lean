@@ -738,7 +738,7 @@ def unitDeclH : Lc.Unit :=
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no
 step (it is undefined, `callUB`), as in C (C17 6.2.7p2, 6.5.2.2p9). -/
-theorem lc_ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
+theorem lc_ext_sig_mismatch (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
     (hs : sig ≠ ⟨[], none⟩) :
     ¬ CallStep [unitDeclH] log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by

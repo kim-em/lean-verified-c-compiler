@@ -7500,10 +7500,15 @@ Each external function is specified by a `Contract`:
 
 **Edition-indexed library clauses** (decision 70(b)). The library
 clauses, `pre`, `allowed` and `diverge`, take the edition (`C.Std`) of
-the unit the call is made from, `(L.profile u).std`: a contract states
-each edition's clause 7 (ISO/IEC 9899:1999 with its corrigenda for
-`.c99`, N1570 with the C17 corrections for `.c17`), and a C99 unit and a
-C11/17 unit calling the same function are each held to their own. A
+the unit the call is made from, `(L.profile u).std`, and the rules
+select the clause the environment supplies for that edition. A supplied
+contract can so state each edition's clause 7 where they differ
+(ISO/IEC 9899:1999 with its corrigenda, cited from N1256, for `.c99`;
+N1570 with C17's corrections, N2176, for `.c17`), and a C99 unit and a
+C11/17 unit calling the same function are each held to their own. The
+contracts are the environment's (`EnvSpec.contract`, `Contract.any` by
+default): no function has its ISO contract unless the environment
+supplies it. A
 response to a pending call (`ContractOK`), and its obligation not to
 diverge, are judged at the edition its call was judged at: the edition
 of the unit of the call's activation, which the pending frame keeps. The
@@ -10285,8 +10290,10 @@ modified twice, or modified and read other than to determine the value
 stored, is undefined (6.5p2). C11 orders evaluation by "sequenced
 before" and indeterminate sequencing (5.1.2.3p3, 6.5p2). The semantics
 reads a C99 unit's evaluation with C11's relation (*Evaluation positions
-and order*, *Unsequenced accesses*), whose edges include every C99
-sequence point. Two readings apply where C99's words are weaker:
+and order*, *Unsequenced accesses*), whose edges include every sequence point of
+C99's core language (those of library operations, such as the
+conversions of a formatted input or output function, are the
+contracts'). Two readings apply where C99's words are weaker:
 
 * A called function's body runs as a whole, before or after each of the
   caller's other evaluations (C11 6.5.2.2p10). C99 states no such rule.
@@ -10306,27 +10313,27 @@ sequence point. Two readings apply where C99's words are weaker:
 | Field | C11/17 | C99 (N1256) | A C99 unit |
 |---|---|---|---|
 | `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | 6.5p2, p3; 5.1.2.3p2 and Annex C; 6.5.2.2p10 (a sequence point before the call) | C11's, by the reading above |
-| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2 | the same freedom; a store beside a sibling call by the reading above |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2 | the same freedom; a store beside a sibling call, and a postfix `++`/`--` as a single evaluation with respect to a call (C11 6.5.2.4p2, which C99 lacks), by the reading above |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | 6.5.16.2p3 (`E1` evaluated once), 6.5.2.2p10 | C11's, by the reading above |
-| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same, but for a call in the right operand (`v += f()`), by the reading above |
 | `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | C11's freedom; the stored value, which the semantics takes, matches C99's words |
-| `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 | the same |
+| `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 | the same, but for a call in the right operand (`s.b += f()`), by the reading above |
 | `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | 6.7.8p23, p19 and its footnote 132, p10, p21 | C11's indeterminate sequencing, more defined than C99 (the reading above) |
-| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5 | 6.7.8p23 and footnote 132, through 6.5.2.5p7 | as `order.init` |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5p6; 6.8p4 | 6.7.8p23 and footnote 132, through 6.5.2.5p7; 6.8p4 | as `order.init` |
 | `order.paramWrites` | 6.9.1p10, p11 | 6.9.1p10, p11 | the same |
-| `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 | 6.2.6.1p6 and footnote 42; 6.7.2.1p16 and its example, p17 to p22 (`*s1 = *s2` copies only `n`; elements within the structure's size are copied or overwritten with indeterminate values) | the same |
+| `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 | 6.2.6.1p6 and footnote 42; 6.7.2.1p16 and its example, p17 to p22 (`*s1 = *s2` copies only `n`; elements within the structure's size "might be copied or simply overwritten with indeterminate values") | the same |
 | `padding.member` | 6.2.6.1p7 | 6.2.6.1p7 | the same |
 | `padding.memberEnclosing` | 6.2.6.1p6, with the zero padding of 6.7.9p10, p21 | 6.2.6.1p6; 6.7.8p10 and p21 zero an omitted subobject's members, not its padding | C99 leaves more freedom (the padding of an omitted subobject need not stay zero); C11's is kept |
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | 6.2.6.1p6, p7; 6.7.8p9 (unnamed members indeterminate even after initialisation), p10, p21 | C99 leaves more freedom (no zero padding for an omitted subobject); C11's is kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | 6.7.8p10 (null pointers and arithmetic zeros, with no clause on padding), p19, p21, p9; 6.2.6.1p6, p7 | C99 leaves more freedom (padding need not be zero). `Linked.WF` asks C11/17's zero padding of the frontend's bytes in C99 units too, a restriction of the domain that the pinned frontend meets by writing zero throughout |
-| `atomic.weakCas` | 7.17.7.4p3, p4, p5 | none: C99 has no atomics | C11's, reached in a C99 unit only through an extension that the frontend's C99 dialect accepts |
-| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when its pointee's lifetime ends), with DR 260, a report against C99 | DR 451's reading (a report against C11), as for C11/17 |
+| `atomic.weakCas` | 7.17.7.4p3, p4, p5, in C17's numbering (N2176), as the choice record cites; N1570 has the comparison, its note and the spurious failure as p2, p3 and p4 | none: C99 has no atomics | C11's, reached in a C99 unit only through an extension that the frontend's C99 dialect accepts |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 (a pointer becomes indeterminate when the object it points to, or just past, reaches the end of its lifetime) with DR 260, DR 451 | 3.17.3 (unspecified value), 3.17.2, 6.2.6.1p4, p5; 6.2.4p2 (a pointer to the object, with no words for one just past it) with DR 260, a report against C99 | the rule this document gives (*Bytes and the uninitialised-read rule*, *Pointers through bytes*), the same at both editions: a pointer just past a dead object is treated as C11 words it, a reading of C99, whose words do not cover it. The choice record's DR 451 reading (a report against C11) is docs/design/CHOICE-ORACLE.md's proposal, not today's rule |
 | `strings` | 6.4.5p7, 6.5.2.5p7 (p5 for the storage duration) | 6.4.5p6, 6.5.2.5p8 (p6 for the storage duration) | the same |
 | `inline` | 6.7.4p7 | 6.7.4p6 | the same |
 | `vlaSizeof` | 6.7.6.2p5 | 6.7.5.2p5 | the same |
-| `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | 6.7.5p3 (the end of a full declarator is a sequence point), 6.8p3, p4, 6.5.2.2p10 | the same; a call in a bound by the reading above |
+| `order.vlaBounds` | 6.7.6p3 (the end of a full declarator is a sequence point), 6.8p4, 6.5.2.2p10 | 6.7.5p3, 6.8p3, p4, 6.5.2.2p10 | the same; a call in a bound by the reading above |
 | `placement` | 6.2.4p2, 6.5.9p6 | 6.2.4p2, 6.5.9p6 | the same |
-| `nan` | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p9 and the footnote to 6.6p5 | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p8, and 6.6p5, which asks of a translation-time evaluation only at least the execution's range and precision | C99 leaves more freedom at translation time (a constant may be evaluated in a wider format). The frontend folds in the type's format, which C99 allows. The runtime freedom is the same |
+| `nan` | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p9 and the footnote to 6.6p5 | 5.2.4.2.2p3 with 6.2.6.1p1, 5.2.4.2.2p1; 7.12.7.2p2, 6.5.3.3p3; 5.2.4.2.2p8 (`FLT_EVAL_METHOD` 0: every operation and constant at its type's range and precision) and 6.6p5 (translation-time evaluation at least as precise as execution), without C11's footnote applying `FLT_EVAL_METHOD` at translation time | the same: the semantics and the frontend take method 0 at translation time too, in both editions; the C99 wording differs only by the missing footnote |
 | `vaEnd` | 7.16.1.3p2 | 7.15.1.3p2 | the same |
 | profile `aliasing` | 6.5p7 | 6.5p7 | the same |
 | profile `restrict` | 6.7.3.1 | 6.7.3.1 | the same |

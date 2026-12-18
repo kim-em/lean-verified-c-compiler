@@ -22,6 +22,10 @@ contract whose clauses tell the editions apart (`editionSpec`):
 * the call of `exit` that returning from `main` is, at `main`'s unit's
   edition (`CStep.mainRet`, `CStep.mainRetUB`): `main_return_c99_ub`,
   `main_return_c17_calls_exit`;
+* the environment's operations during a call, at the call's edition
+  (`Step.envStep`): `envStep_c17_caller_steps`,
+  `envStep_c99_caller_envBad`;
+* `main` in a later unit (`Lrev`): `main_return_unit1_c99_ub`;
 * the edition `Profile.ofStd` sets, and `Profile.base`'s:
   `ofStd_std`, `base_is_c17`.
 -/
@@ -106,5 +110,37 @@ theorem main_return_c17_calls_exit :
       (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0]])) :=
   .mainRet (main_ret_step log Lswap.profile editionSpec)
     (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
+
+/-- The environment's operations during the call (`Step.envStep`), with
+the same operations: allowed from the C17 unit's call, where the history
+grows, and the environment's violation from the C99 unit's. -/
+theorem envStep_c17_caller_steps (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
+    Step Lmix editionSpec log (.wait [.pending "f" [] [] intTy e c k actB] m) (some (.envStep []))
+      (.wait [.pending "f" [] [.envStep []] intTy e c k actB] m) :=
+  .envStep (by simp [editionSpec, Lmix, actB, Act.start, Profile.base, Profile.ofStd]) .nil
+
+theorem envStep_c99_caller_envBad (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) (s' : State) :
+    Step Lmix editionSpec log (.wait [.pending "f" [] [] intTy e c k actA] m) (some (.envStep [])) s' →
+      s' = .envWrong := by
+  intro h
+  cases h with
+  | envStep hal => simp [editionSpec, Lmix, actA, Act.start, Profile.ofStd] at hal
+  | envBad => rfl
+  | asmBad h => simp [AsmViolation] at h
+
+/-- `SemTests.L2`'s units in the other order, so that `main` is in unit
+1, C99, and unit 0 is C17: the implicit `exit` reads `main`'s unit, not
+unit 0. -/
+def Lrev : Linked :=
+  { target := T, profile := fun u => if u = 1 then Profile.ofStd .c99 else Profile.base, units := [unitB, unitA] }
+
+/-- `main`'s activation in `Lrev`. -/
+def actMain1 : Act := Act.start 1 (fd "main" .external .external none) addBody
+
+theorem main_return_unit1_c99_ub :
+    CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) none (.run .wrong log) :=
+  .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
+      (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
+    (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
 
 end VerifiedCC.C.SemTestsEdition

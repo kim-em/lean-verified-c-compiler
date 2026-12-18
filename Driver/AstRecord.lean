@@ -38,8 +38,9 @@ open LeanCFrontend VerifiedCC
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
 
-/-- The record's format version. -/
-def formatVersion : Nat := 1
+/-- The record's format version: 2 since the profile names its edition
+(`config.profile.std`), which version 1's did not. -/
+def formatVersion : Nat := 2
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -147,6 +148,10 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE level"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
+  -- The profile's edition is the one the note's dialect selects, as the
+  -- check asks (`checkWith`).
+  unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
+    throw "the profile's edition is not the one the unit record's dialect selects"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note

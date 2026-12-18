@@ -68,7 +68,7 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 1
+assert r["format"] == "vcc-ast-record" and r["version"] == 2
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
@@ -253,21 +253,21 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 1.0-style passes; a
+# The numeric members by value: each spelled 2.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":1,", "\"version\":1.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":2,", "\"version\":2.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (1.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (2.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":1," in s
-open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":2," in s
+open("huge.rec","w").write(s.replace("\"version\":2,", "\"version\":2e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -436,7 +436,9 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":2,/"version":3,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the edition" "another version" \
+  --check-ast-record=<(sed 's/"version":2,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.

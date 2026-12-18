@@ -263,7 +263,7 @@ theorem call_external_event :
 lane E6): `unitG` declares `void h(void)`, so a call of `h` with any other
 signature is no step (it is undefined, `callUB`), as in C (C17 6.2.7p2,
 6.5.2.2p9). -/
-theorem ext_sig_mismatch (E : EnvSpec) (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
+theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
     (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
     (abis : List VerifiedCC.C.AbiVal) (s' : State) (hs : sig ≠ voidSig) :
     ¬ CallStep R [unitG] log a dst f sig args body term stk m (some (.extCall "h" abis)) s' := by

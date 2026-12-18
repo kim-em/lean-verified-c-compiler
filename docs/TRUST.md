@@ -74,8 +74,9 @@ first review):
   given (`CUnit.codeModelOf`), reach the `Opts` of the statements (the
   pin fixes the application of `codeModelOf`, not its level-to-model
   mapping, which `tests/lean/DriverTests.lean` checks); that
-  the driver gives the profile and the level its flags or a record select
-  (`Codegen.profile`, `Options.pieLevel`, a record's level) is outside
+  the driver gives the profile and the level its flags, its `-std=` or a
+  record select (`Codegen.profile`, `Options.withStd`, `Options.pieLevel`,
+  a record's dialect and level) is outside
   this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);

@@ -206,7 +206,9 @@ def c23Std : List String := ["c2x", "c23", "gnu2x", "gnu23"]
 selects for C input, or `none` for one that has none (a C23 mode,
 `c23Std`). The C99 modes are C99; the C11, C17 and C18 modes are C17
 (C17 is C11 with its defect reports applied, and is what GCC's C11 and
-C17 modes implement); no `-std=` is GCC's default, GNU17. The GNU forms
+C17 modes implement); no `-std=` is the frontend's default, GNU17 (GCC
+11's too; from GCC 15 the host's default is GNU23, so the host's
+preprocessing of C is given GNU17, `Build.defaultCStd`). The GNU forms
 select the edition of their ISO one: the extensions they add are the
 frontend's to accept or refuse, and change no rule of the semantics. -/
 def editionOf : Option String → Option VerifiedCC.C.Std
@@ -234,6 +236,14 @@ profile. The parser and the separate-link replay
 (`CUnit.replayDriverOptions`) both set the dialect through it. -/
 def Options.withStd (o : Options) (s : Option String) : Options :=
   { o with std := s, codegen := { o.codegen with profile := { o.codegen.profile with std := (editionOf s).getD .c17 } } }
+
+/-- The profile C input is compiled under with the options `o`: its
+choices, and the edition of its dialect (`editionOf o.std`), whatever
+`o.codegen.profile` says of it, so that options built without `withStd`
+cannot pair one dialect with another edition. A dialect with no edition
+is refused before any compile (`cEdition`). -/
+def Options.cProfile (o : Options) : VerifiedCC.C.Profile :=
+  { o.codegen.profile with std := (editionOf o.std).getD .c17 }
 
 /-- Split the contents of a GCC response file into arguments: whitespace
 separates, single and double quotes group, backslash escapes one

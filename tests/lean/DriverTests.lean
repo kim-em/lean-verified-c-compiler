@@ -3041,14 +3041,14 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
   | .error e => e == "the record has no member 'format'" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
--- The version by value: `1.0` is `1` (the check goes on to the producer).
-#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
+-- The version by value: `2.0` is `2` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2.0}" ByteArray.empty "" "" none with
   | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
 -- The proof identity leaves out the producer, the intake inputs and the object
 -- (and `config` beyond the tag, the profile and the PIE level's code model), and the order of the
@@ -3137,6 +3137,17 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
 #guard (match (recSource .pie 3).map Driver.AstRecord.encode with
   | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- The profile's edition must be the note's dialect's: a C99 note with
+-- the C17 profile, and a C17 note (no dialect) with the C99 profile, are
+-- refused; matching ones are written.
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with std := "c99" } }) with
+  | some (.error e) => e == "the profile's edition is not the one the unit record's dialect selects" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode { s with opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
+  | some (.error e) => e == "the profile's edition is not the one the unit record's dialect selects" | _ => false)
+#guard (match (recSource .nonPic 0).map (fun s => Driver.AstRecord.encode
+    { s with note := { s.note with std := "gnu99" }, opts := { s.opts with profile := VerifiedCC.C.Profile.ofStd .c99 } }) with
+  | some (.ok _) => true | _ => false)
+#guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with | some (.ok _) => true | _ => false)
 -- `.pie` at level 0 is refused too.
 #guard (match (recSource .pie 0).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
@@ -3240,9 +3251,34 @@ private def c23Msg (w : String) : String :=
 -- A compile of C refuses the forwarded dialect as C23 (before refusing
 -- the forwarding itself).
 #guard feErr ["-Wp,-std=c23", "-c", "x.c"] == c23Msg "-Wp,-std=c23"
+-- A dialect-like operand of a forwarded option is no dialect: GCC takes
+-- `-std=c23` as `-MT`'s target here.
+#guard ppErr ["-M", "-Wp,-MT,-std=c23", "x.c"] == ""
+#guard ppErr ["-M", "-Xpreprocessor", "-MT", "-Xpreprocessor", "-std=c23", "x.c"] == ""
+#guard feErr ["-Wp,-MT,-std=c23", "-c", "x.c"] != c23Msg "-Wp,-MT,-std=c23"
 -- Assembly to preprocess is the host's: the C23 dialect is passed on.
+private def ppArgs (args : List String) : Option (Array (Array String)) :=
+  match parse args with
+  | .error _ => none
+  | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.filterMap fun | .host _ _ a _ => some a | _ => none)
 #guard ppErr ["-std=c23", "-E", "x.S"] == ""
 #guard ppErr ["-Wp,-std=c23", "-E", "x.S"] == ""
+#guard (ppArgs ["-std=c23", "-E", "x.S"]).map (·.map (·.contains "-std=c23")) == some #[true]
+#guard (ppArgs ["-Wp,-std=c23", "-E", "x.S"]).map (·.map (·.contains "-Wp,-std=c23")) == some #[true]
+-- The host's preprocessing of C is given GNU17 when the user gives no
+-- dialect (`defaultCStd`), not when one is given or forwarded, and
+-- assembly gets none.
+#guard (ppArgs ["-E", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-M", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-std=c99", "-E", "x.c"]).map (·.map fun a => a.contains "-std=c99" && !a.contains "-std=gnu17") == some #[true]
+#guard (ppArgs ["-Wp,-std=c99", "-E", "x.c"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-M", "-Wp,-MT,-std=c99", "x.c"]).map (·.map (·.contains "-std=gnu17")) == some #[true]
+#guard (ppArgs ["-E", "x.S"]).map (·.map (!·.contains "-std=gnu17")) == some #[true]
+-- The profile a compile helper uses is the dialect's, whatever the
+-- options' codegen profile (`Options.cProfile`).
+#guard ({ std := some "c99" } : Options).cProfile == VerifiedCC.C.Profile.ofStd .c99
+#guard ({ std := some "gnu17" } : Options).cProfile == VerifiedCC.C.Profile.base
+#guard ({ codegen := { profile := VerifiedCC.C.Profile.ofStd .c99 } } : Options).cProfile == VerifiedCC.C.Profile.base
 #guard (match parse ["-std=c2x", "-c", "x.S"] with
   | .ok o => (planBuild o hostCpp "/T").toOption.map (·.steps.any fun | .host _ _ a _ => a.contains "-std=c2x" | _ => false)
   | .error _ => none) == some true

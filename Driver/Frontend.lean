@@ -282,9 +282,14 @@ path that reads C input asks it (`frontendOptions`, and through it the
 separate-link replay, `CUnit.replayOptions`; `planPreprocess`); assembly
 with preprocessing does not, and its preprocessor is the host's. -/
 def cEdition (o : Options) : Except String VerifiedCC.C.Std := do
-  for (w, src) in o.cppFwd do
-    if w.startsWith "-std=" && (editionOf (some (dropS w 5))).isNone then
-      throw ((dialectRefusal (dropS w 5)).replace s!"'-std={dropS w 5}'" s!"'{src}'")
+  -- The forwarded words as the preprocessor reads them, with their
+  -- operands (`parseCppForwarded`): in `-Wp,-MT,-std=c23` the dialect-like
+  -- word is `-MT`'s target, not a dialect.
+  for a in (parseCppForwarded o.cppFwd.toList).toOption.getD [] do
+    if let some w := a.name? then
+      if w.startsWith "-std=" && (editionOf (some (dropS w 5))).isNone then
+        let src := ((o.cppFwd.find? (·.1 == w)).map (·.2)).getD w
+        throw ((dialectRefusal (dropS w 5)).replace s!"'-std={dropS w 5}'" s!"'{src}'")
   match editionOf o.std with
   | some e => pure e
   | none => throw (dialectRefusal (o.std.getD ""))

@@ -288,7 +288,10 @@ The library clauses are edition-indexed (decision 70(b)): `pre`,
 `allowed` and `diverge` take the edition (`Std`) of the calling unit,
 `(L.profile u).std` for the unit `u` the call is made from, so a C99 unit
 and a C11/17 unit calling the same function are held to the contract of
-their own edition (N1256 clause 7 and N1570 clause 7 where they differ).
+their own edition, as the environment supplies them (N1256 clause 7 for
+`.c99`; N1570 clause 7 with C17's corrections, N2176, for `.c17`, such
+as 7.22.3.5p3's on whether `realloc` frees the old object when it
+allocates no new one).
 A response, and the obligation not to diverge, are judged at the edition
 of the pending call they answer, the one its call was judged at. The
 definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is

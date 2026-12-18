@@ -137,7 +137,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- their `-std=`, and choices that have one value each, which every
   -- accepted flag selects, so the standalone check needs no record of
   -- the flags but the dialect.
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.codegen.profile
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) o.cProfile
       o.pieLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -158,7 +158,7 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.codegen.profile o.pieLevel p
+  | .ok p => return emitText path (uniqueTag [] (← canonical path)) o.cProfile o.pieLevel p
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -473,7 +473,7 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     | .error e => return .error e
     | .ok p =>
       -- The profile of its dialect (as `compileCSrc`).
-      return (compileProgram r.path r.tag (replayDriverOptions r).codegen.profile r.pie p).map fun ob =>
+      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile r.pie p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose

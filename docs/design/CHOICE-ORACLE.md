@@ -371,8 +371,8 @@ Decision 70(b) also asks for edition-indexed library contracts and
 
 Two dialect rulings apply to those PRs:
 
-* **C23 modes** (ruling 31). The driver accepts `-std=c2x`, `c23`,
-  `gnu2x` and `gnu23` today. PR 2 refuses them for C input: a C23
+* **C23 modes** (ruling 31). Before PR 2 the driver accepted `-std=c2x`,
+  `c23`, `gnu2x` and `gnu23`. PR 2 refuses them for C input: a C23
   program can mean something different under the C17 semantics (`int
   f()` declares no parameters, `bool` and `true` are keywords, `nullptr`
   and `constexpr` exist), and C23 is deferred (decision 70's option d).

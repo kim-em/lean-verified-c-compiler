@@ -142,10 +142,18 @@ extra arguments of this step (output, dependency-file names, `-E` output
 options), the command and its arguments. -/
 abbrev CppCommand := Options → Input → Array String → String × Array String
 
+/-- The dialect the host preprocessor is given for C when the user gives
+none, directly or forwarded: GNU17, the frontend's default and the
+edition C17's (`editionOf none`), not the host's default, which is
+GNU23 from GCC 15. -/
+def defaultCStd (o : Options) : Array String :=
+  if o.std.isNone && !(((parseCppForwarded o.cppFwd.toList).toOption.getD []).any fun a => (a.name?.getD "").startsWith "-std=") then #["-std=gnu17"]
+  else #[]
+
 /-- The host `gcc` as the C preprocessor; for C, with the frontend's
-profile macros (`profileCppArgs`). -/
+profile macros (`profileCppArgs`) and the default dialect (`defaultCStd`). -/
 def hostCpp : CppCommand := fun o i extra =>
-  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
+  ("gcc", #["-E"] ++ hostBaseline o ++ (if i.lang == .c then defaultCStd o ++ profileCppArgs else #[]) ++ cppUser o ++ extra ++
     #["-x", langFlag i.lang, i.path])
 
 /-- One step of a build. -/
