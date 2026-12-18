@@ -457,6 +457,23 @@ r = json.load(open("fnv1a.rec")); r["config"]["unitTag"]["namespace"] = "Foo"
 open("ns.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a C source unit tag with a namespace" "namespace and root must be null" --check-ast-record=ns.rec fnv1a.o
 refused_by "a C source unit tag with a root" "namespace and root must be null" fnv1a.rec fnv1a.o 'r["config"]["unitTag"]["root"] = "src"'
+# The tag rederived from the source path: the canonical path changed
+# alike in the record and in the object's note (the object's digest and
+# size refreshed, the tag and the assembly's hashes kept), so every
+# comparison of note and record agrees, and only the rederivation
+# refuses it.
+if objcopy --dump-section .note.vcc.unit=tg.n fnv1a.o tg.dump > /dev/null 2>&1 && cp fnv1a.o tg.o && py '
+import json, hashlib, subprocess
+r = json.load(open("fnv1a.rec")); c = r["source"]["canonical"]; c2 = c[:-len("fnv1a.c")] + "fnv1z.c"
+n = open("tg.n", "rb").read(); assert n.count(c.encode()) == 1
+open("tg.n", "wb").write(n.replace(c.encode(), c2.encode()))
+subprocess.run(["objcopy", "--update-section", ".note.vcc.unit=tg.n", "tg.o"], check=True)
+b = open("tg.o", "rb").read()
+r["source"]["canonical"] = c2; r["config"]["unitTag"]["path"] = c2
+r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len(b)
+open("tg.rec", "w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'; then
+  expect_refused "a C source unit tag that is not its (consistently changed) source path's" "not the one lean-cc derives from its source path" --check-ast-record=tg.rec tg.o
+else fail "check: rederived tag: the fixture could not be made"; fi
 # The profile's members in another order: the same profile.
 py '
 import json

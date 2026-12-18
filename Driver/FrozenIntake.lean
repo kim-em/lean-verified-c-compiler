@@ -36,8 +36,9 @@ of the manifest and the record alone, so it replays exactly
   role. The rules below range over the included files only;
 * the role of an included file is that of the search entry it was found
   through: system for a root with `system`, user otherwise;
-* a file found beside its includer (a quoted include, in the includer's
-  directory) is system only if its includer is, and the record names the
+* a file found beside its includer (a quoted include resolved from the
+  includer's directory, whose result can be in another directory:
+  `"sub/b.h"` or `"../other/b.h"`) is system only if its includer is, and the record names the
   hit, not the includer: any included file of that directory, the hit
   itself included, may be it. The files that may be user are a least
   fixed point, seeded with the files with a user role and the beside
@@ -69,8 +70,8 @@ of the manifest and the record alone, so it replays exactly
   location spelled `sys/h.h` is user when only `<./h.h>` was found, even
   if the record maps `sys/./h.h` to that file's identity); the
   `identity` observations decide which lookup paths stay in the set: a
-  lookup path is system only if every lookup path of its canonical
-  identity is, and no file with the primary file's
+  lookup path is system only if every included path of its canonical
+  identity (a resource or existence query's path is none) is, and no file with the primary file's
   identity is, nor, when the record lacks the identity of either, one
   with its bytes (the record keeps their digests). A file these
   rules make user is no includer's system evidence: the fixed point is
@@ -103,8 +104,9 @@ def manifestText (m : Pinned.Manifest) : String := m.toJson.render
 inductive Role where
   /-- Found through a search entry of the manifest, system or not. -/
   | entry (system : Bool)
-  /-- Found beside its includer, in the directory `dir` (with its final
-  `/`). -/
+  /-- Found beside its includer: the quoted name resolved from the
+  includer's directory `dir` (with its final `/`), the result possibly in
+  another directory. -/
   | beside (dir : String)
   /-- The primary file, or a search whose path the classification cannot
   place. -/

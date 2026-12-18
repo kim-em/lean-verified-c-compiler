@@ -153,6 +153,20 @@ if grep -q '"source":"lib"' alt/m.json && fixture alt falt && frozen alt falt pk
    && [ "$(member alt.o.vcc.json config.unitTag.tag)" != "$ta" ] && "$cc" --check-ast-record=alt.o.vcc.json alt.o > k2c.log 2>&1; then
   pass "tag: a source root other than src (lib) is recorded, tagged apart, and replays"
 else fail "tag: root lib: $(member alt.o.vcc.json config.unitTag.root 2>/dev/null) ($(cat falt.fx.log c4d.log k2c.log 2>/dev/null | tail -2))"; fi
+# The classification compares a location's file name with the recorded
+# lookup spellings exactly: the primary file includes the system header
+# as <./h.h> (the lookup spelling sys/./h.h, whose identity is sys/h.h),
+# and a `#line` names sys/h.h, the identity's spelling, which no lookup
+# found: the unused helper after it is user and kept, while h.h's unused
+# `spare` is pruned, at the compile and in the replay.
+mkpkg ex; printf '#line 10 "sys/h.h"\nstatic inline int unobs(int x) { return x - 2; }\n' >> ex/src/m.c
+fixture ex fex && frozen ex fex pkg ex.o -fPIE > c4e.log 2>&1
+efns=" $(fns ex.o.vcc.json unit 2>/dev/null) "
+case $efns in *" unobs "*) eu=1 ;; *) eu=0 ;; esac
+case $efns in *" spare "*) es=1 ;; *) es=0 ;; esac
+if [ -s ex.o.vcc.json ] && [ $eu = 1 ] && [ $es = 0 ] && "$cc" --check-ast-record=ex.o.vcc.json ex.o > k2e.log 2>&1; then
+  pass "classify: a #line location spelled as the identity (sys/h.h) of a header found only as sys/./h.h is user, its helper kept, the header's unused one pruned, and the pair replays"
+else fail "classify: exact spelling: unit functions:$efns ($(cat fex.fx.log c4e.log k2e.log 2>/dev/null | tail -2))"; fi
 # The fixture tool refuses an elaboration with pinned-environment errors
 # (an absolute name in an optional __has_include query, GNU17), writing
 # neither document.
@@ -496,7 +510,7 @@ mkfake fk-note "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ]
 mkfake fk-mach "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\267' | dd of=\"\$o\" bs=1 seek=18 conv=notrunc 2>/dev/null" gcc
 mkfake fk-type "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); printf '\\002' | dd of=\"\$o\" bs=1 seek=16 conv=notrunc 2>/dev/null" gcc
 mkfake fk-syncfail "exit 1" sync
-mkfake fk-syncflip "for f; do :; done; printf 'X' | dd of=\"\$f\" bs=1 seek=100 conv=notrunc 2>/dev/null; exit 0" sync
+mkfake fk-syncflip "for f; do :; done; printf 'X' >> \"\$f\" || exit 1; exit 0" sync
 mkfake fk-exit "\"$realgcc\" \"\$@\"; exit 1" gcc
 mkfake fk-note2 "\"$realgcc\" \"\$@\" || exit; o=\$(for a; do [ \"\$prev\" = -o ] && echo \"\$a\"; prev=\$a; done); objcopy --dump-section .note.vcc.unit=\"\$o.n\" \"\$o\" \"\$o.d\" && cat \"\$o.n\" \"\$o.n\" > \"\$o.n2\" && objcopy --update-section .note.vcc.unit=\"\$o.n2\" \"\$o\"" gcc
 mkdir -p fk-notex; cat > fk-notex/gcc <<SH

@@ -452,8 +452,9 @@ files only. An included file is a system file when:
 
 - every inclusion of it is a system one: found through a search entry
   of a root with `system` (whatever file included it), or beside its
-  includer (a quoted include in the includer's directory) with a system
-  includer. The record names each hit but not its includer, so the
+  includer (a quoted include resolved from the includer's directory,
+  `"sub/b.h"` or `"../other/b.h"` included, whose result can be in
+  another directory) with a system includer. The record names each hit but not its includer, so the
   includer of a beside hit in a directory may be any included file of
   that directory, the hit itself included. The files that may be user
   files are the least fixed point seeded with each file that has an
@@ -672,8 +673,11 @@ docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
 The trusted base listed for every `lean-cc -c` object (docs/TRUST.md) is
 trusted here too, including the record writer and its check, with one
 scope. Its source-only parts, the frontend's elaboration of the C text,
-its private header cache and the applicable preprocessor, are premises
-only of a source-to-AST claim, one that relates a unit's AST to C text,
+the applicable preprocessor, and the private header cache on disk where
+the elaboration uses it (a `lean-cc` compile does; a pinned elaboration,
+`include_c` through `Pinned.host`, serves its bundled headers from
+memory, and rests on the pinned elaboration and its header inputs
+instead), are premises only of a source-to-AST claim, one that relates a unit's AST to C text,
 whichever the producer. A replay of either producer reads the recorded
 AST (and, for `c-source`, its system-file list), neither opening that
 cache nor running a preprocessor, so for a claim about the object and
@@ -693,11 +697,14 @@ the same effective compiler and specification definitions
 what it calls, which lie outside it) and the same resolved
 dependencies: the replay is evidence about the checker's compiler, so a
 locally modified checker whose version, toolchain and pin strings still
-match can pass and then says nothing about the proof's. The writer's
-compiler is not a premise of the replay (a writer with an unrelated
-backend change can emit the same assembly and object), though the
-consumer's identity comparison and the host assembler premise still
-apply. The supported setup is one unmodified `lean-verified-c-compiler`
+match can pass and then says nothing about the proof's. For a
+`frozen-ast` record the writer's compiler is not a premise of the replay
+(a writer with an unrelated backend change can emit the same assembly
+and object, and an independently built checker replays its record),
+though the consumer's identity comparison and the host assembler
+premise still apply; a `c-source` record's replay compares the
+executable digest, so the same scenario is refused when the binaries
+differ. The supported setup is one unmodified `lean-verified-c-compiler`
 revision for all three. Checking the record
 does not establish this: for `c-source` the executable digest compares
 the checking binary with the record, not the consumer's definitions with

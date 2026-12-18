@@ -1587,9 +1587,12 @@ then runs it (`execute`), or prints it for `-###`.
 | compile a frozen unit (`--compile-frozen`) | the driver (`frozenMain`, `Driver/Main.lean`; `Frozen.compile`, `Driver/Frozen.lean`), then `gcc -c -x assembler` in a private directory: *Frozen units* |
 | check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
-Every host preprocessing step, and the assembly of the user's `.s` and
-`.S` inputs, gets `-march=x86-64 -mtune=generic` first
-(`hostBaseline`), so that the predefined feature macros describe the
+Every host preprocessing step the driver plans (`-E`, `-M` and `-MM`,
+and the host preprocessor of C and `.S`: `Driver.cppCommon`,
+`Driver.hostCpp`), and the assembly of the user's `.s` and `.S` inputs,
+gets `-march=x86-64
+-mtune=generic` first (`hostBaseline`); the frontend's own host probe
+(`gcc -dM -E`, with `Target.ccFlags`) is not one of them, so that the predefined feature macros describe the
 baseline target whatever the host gcc's own default `-march` is. The
 assembly of the compiler's own output (`-c` of C, and
 `--compile-frozen`) does not: that text names its instructions, and has

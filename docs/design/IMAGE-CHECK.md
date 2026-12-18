@@ -391,8 +391,11 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   canonical identity (a system include `<./h.h>` gives `sys/./h.h`
   where the identity is `sys/h.h`), so the classification decides
   which recorded lookup paths are system, using the record's
-  lookup-to-identity observations for its vetoes (a lookup path is
-  system only if every lookup path of its identity is, and its identity
+  lookup-to-identity observations for its vetoes (a lookup path of an
+  inclusion is system only if every other path of its identity that an
+  inclusion directive found, or that is the primary file, is, a resource
+  or existence query's path, `__has_include("../sys/h.h")` say, being no
+  evidence, and its identity
   is not the primary file's, nor, where the record lacks either
   identity, its bytes the primary file's), and a location is system only if its path is one of
   those lookup paths, spelled exactly: a `#line` location named

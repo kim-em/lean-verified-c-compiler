@@ -17,8 +17,10 @@ of exactly the inputs it links (archive members and partial links
 included), so a linked executable lists its lean-cc units, and the driver
 checks a separate link by recompiling each recorded source unit
 (`Driver/Main.lean`, `CheckImage`); a frozen unit's note is recognised
-there and refused (its check is the AST-only image check,
-docs/design/IMAGE-CHECK.md section 6).
+there and refused. A frozen object and its record are checked today by
+`lean-cc --check-ast-record` (docs/LVCC-COMPILE.md, *Frozen units*); the
+AST-only image check of a link with frozen units is IMAGE-CHECK.md's
+PR 6 (section 6).
 
 A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
 `FrozenNote`, carries its tag's logical inputs instead, and no source
