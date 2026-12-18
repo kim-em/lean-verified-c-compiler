@@ -34,7 +34,9 @@ section AlZero
 
 variable {I : Image} {F : Fault → Prop}
 
-/-- `xor eax, eax` (`alZero`): `rax` is `0`, the flags anything. -/
+/-- `xor eax, eax` (`alZero`): `rax` is `0` (the 32-bit write zeroes its
+upper half too) and the status flags are whatever the instruction leaves
+(`ZF` set, for one); `hn` holds for any of them. -/
 theorem wp_alZero [Kraken.Labels] [SymbolResolver] {Q : MachineState → Prop} {s : MachineData}
     {p : Std.Rco Int64} {next : MachineData → Effects} {jmp : Int64 → MachineData → Effects} (hp : I.canExec p)
     (hn : ∀ st, WpF I s.dmem F Q (next { s with regs := s.regs.set64 .rax 0, status := st })) :
@@ -47,8 +49,9 @@ theorem wp_alZero [Kraken.Labels] [SymbolResolver] {Q : MachineState → Prop} {
   rw [h0]
   exact hn _
 
-/-- `alZero` as a sequence: it changes `rax` only (any `rs` holding it),
-to `0`. -/
+/-- `alZero` as a sequence: `rax`, set to `0`, is the only general-purpose
+register it writes (any `rs` holding it); `RegEffect` leaves out the
+status flags, which it also changes. -/
 theorem seq_alZero {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {rs : List Reg64}
     (hr : Reg64.rax ∈ rs) (hS : Spans I pc (sized [alZero]))
     (hQ : ∀ d, RegEffect s d rs → d.regs.get64 .rax = 0 → Q d) : SeqWp I F Q pc (sized [alZero]) s := by
@@ -60,8 +63,9 @@ end AlZero
 
 /-- **`%al` at a call** (for the ABI relation's `Abi.AlOk`, decision 50):
 with `rax = 0`, as `alZero` leaves it at every `call` the emitter makes
-(the postconditions of `simAt_call_body` and `simAt_callInd_body` carry
-it to the call instruction), the low 8 bits of `rax` are `0`, so `%al`
+(`CallState.al` records it at the call instruction, for both
+`simAt_call_body` and `simAt_callInd_body`, and `CallState.al_pushed`
+gives this at the callee's entry), the low 8 bits of `rax` are `0`, so `%al`
 bounds the vector registers of any argument list of the slice (none) and
 is at most 8. -/
 theorem al_zero_of_rax {d : MachineData} (h : d.regs.get64 .rax = 0) :
@@ -873,6 +877,17 @@ structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame
   homes : ActHomes E a d.regs.get64 d.dmem
   rest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl
   low : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)
+  /-- `rax` is `0`: `alZero` runs after the argument moves (and the
+  target's load), so `%al` is `0` at the call (`CallState.al_pushed`). -/
+  al : d.regs.get64 .rax = 0
+
+/-- **`%al` at the callee's entry**: the push of the return address
+leaves `rax`, so at a call's target (the external function's entry, for
+a call out) the low 8 bits of `rax` are `0`, as `Abi.AlOk` asks. -/
+theorem CallState.al_pushed {E : ECtx} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData} (hst : CallState E h a stk ctl m args d) (v : BitVec 64) :
+    ((pushed d v).regs.rax.toBitVec.setWidth 8).toNat = 0 :=
+  al_zero_of_rax (by rw [pushed_reg _ _ (by simp)]; exact hst.al)
 
 /-- The push succeeds: the bytes below `rsp` are the stack's. -/
 theorem push_ok {E : ECtx} (hP : Placed E) {d : MachineData} {sp : Nat} (hsp : (d.regs.get64 .rsp).toNat = sp)
@@ -1101,7 +1116,8 @@ theorem callState_of {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List 
     (hi : OInv E.I (.run s ctl h)) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hbody : BodyAt E s a l k stk ctl) (he : RegEffect s.data d rs)
-    (hlow : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg)) :
+    (hlow : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg))
+    (hal : d.regs.get64 .rax = 0) :
     CallState E h a stk ctl m args d := by
   obtain ⟨-, hsp, hhomes, hrest⟩ := hbody
   have hok := hrest.frameOK
@@ -1109,7 +1125,7 @@ theorem callState_of {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List 
     by rw [he.df]; exact hdf, by rw [he.dmem]; exact hMA,
     actHomes_congr (hV.of hok) (fun y _ => by rw [he.dmem]) (fun r hr => he.regs r fun h' => (hrs _ h').2 hr) hhomes,
     hrest.step hV (fun y _ => by rw [he.dmem]) (fun y _ => by rw [he.dmem])
-      (fun r hr _ => he.regs r fun h' => (hrs _ h').2 hr), hlow⟩
+      (fun r hr _ => he.regs r fun h' => (hrs _ h').2 hr), hlow, hal⟩
 
 theorem drop_succ_of {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : List α} (h : xs.drop k = x :: rest) :
     xs.drop (k + 1) = rest := by
@@ -1167,13 +1183,13 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
         fun d' he' hd' => ⟨he.comp he' (fun r hr => by simp [hr]) (by simp), fun q hq => by
           rw [he'.regs q.2 (fun h' => hrax (by rw [← (List.mem_singleton.mp h')]; exact (List.of_mem_zip hq).2))]
           exact hl q hq, hd'⟩) ?_
-  rintro t hk' hc' htpc ⟨he, hl, -⟩
+  rintro t hk' hc' htpc ⟨he, hl, hal⟩
   refine ev_call_direct hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
     (callState_of hP.valid (fun r hr' => by
       simp only [List.mem_append, List.mem_singleton] at hr'
       rcases hr' with hr' | rfl
       · exact ⟨argRegs_ne_rsp' hr', fun h' => argRegs_not_allocatable h' hr'⟩
-      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl) hfit
+      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl hal) hfit
   -- the return address
   have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.call f args ret)).length =
       (sized (argMoves (fctx E a) args ++ [alZero])).length + 1 := by
@@ -1332,14 +1348,14 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
         fun d' he' hd' => ⟨he.comp he' hsub (by simp), fun q hq => by
           rw [he'.regs q.2 (fun h' => hrax (by rw [← (List.mem_singleton.mp h')]; exact (List.of_mem_zip hq).2))]
           exact hl q hq, by rw [he'.regs .r10 (by simp)]; exact hd, hd'⟩) ?_
-  rintro t hk' hc' htpc ⟨he, hl, hr, -⟩
+  rintro t hk' hc' htpc ⟨he, hl, hr, hal⟩
   refine ev_call_indirect hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
     (callState_of hP.valid (fun r hr' => by
       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr'
       rcases hr' with hr' | rfl | rfl
       · exact ⟨argRegs_ne_rsp' hr', fun h' => argRegs_not_allocatable h' hr'⟩
       · exact ⟨by simp, by simp [allocatable]⟩
-      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl) hr hsrc
+      · exact ⟨by simp, by simp [allocatable]⟩) hi hdf hMA hbody he hl hal) hr hsrc
   have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.callInd g args ret)).length =
       (sized (argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g ++ [alZero])).length + 1 := by
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton, List.length_cons,

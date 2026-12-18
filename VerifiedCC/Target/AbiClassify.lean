@@ -42,7 +42,9 @@ def IntArg : AbiVal → Prop
   | _ => False
 
 /-- The `i`-th INTEGER argument register's value (`%rdi, %rsi, %rdx,
-%rcx, %r8, %r9`), as `regVal` reads it. -/
+%rcx, %r8, %r9`), as `regVal` reads it. Only for `i < 6`: from 6 on there
+is no such register, and this is `%r9`'s value (the lemmas here all
+take `i < 6`). -/
 def argGpr (d : MachineData) : Nat → Nat
   | 0 => d.regs.rdi.toNat | 1 => d.regs.rsi.toNat | 2 => d.regs.rdx.toNat
   | 3 => d.regs.rcx.toNat | 4 => d.regs.r8.toNat | _ => d.regs.r9.toNat
@@ -78,8 +80,9 @@ theorem mapM_abiTy_ints : ∀ {vs : List AbiVal}, (∀ v ∈ vs, IntArg v) →
       | zero => simp at hx; subst hx; exact ⟨t, rfl, hit, hsz⟩
       | succ i => simpa using hi i x (by simpa using hx)
 
-/-- One INTEGER type, with an INTEGER register left: in that register,
-whole. -/
+/-- One INTEGER type, with an INTEGER register left (`st.gp < 6`) and the
+SSE count within its bound (`st.sse ≤ 8`, which `fitsInRegs` also
+checks): in that register, whole. -/
 theorem placeArg_int {st : PlaceState} {t : CType} (ht : IntTy t) (hg : st.gp < 6) (hs : st.sse ≤ 8) :
     placeArg st t = (⟨t, [.integer], .regs [⟨.gpr (intArgReg st.gp), 0, t.size⟩]⟩,
       { st with gp := st.gp + 1, sse := st.sse + 0 }) := by
@@ -154,8 +157,8 @@ theorem leBytes_mod (x n : Nat) : leBytes (x % 2 ^ (8 * n)) n = leBytes x n := b
     exact Nat.dvd_mul_left _ _
   exact Nat.mod_mod_of_dvd _ hd
 
-/-- An INTEGER value of `w` bits is the little-endian bytes of any
-64-bit register whose low `w` bits it is. -/
+/-- An INTEGER value of `w` bits is the low `w / 8` bytes, in
+little-endian order, of any 64-bit register whose low `w` bits it is. -/
 theorem valBytes_of_low {w : Nat} {x : BitVec w} {X : Nat} (hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64)
     (hX : X % 2 ^ w = x.toNat) : valBytes (.mk w x) = leBytes X (w / 8) := by
   obtain ⟨n, rfl⟩ : ∃ n, w = 8 * n := ⟨w / 8, by omega⟩

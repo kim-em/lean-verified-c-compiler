@@ -535,8 +535,14 @@ clear and program counter `pc` (the status flags are any). -/
 def Is (R : Reg64s) (M : DataMem) (pc : Int64) (s : MachineState) : Prop :=
   s.data.regs = R ∧ s.data.dmem = M ∧ s.data.df = false ∧ s.pc = pc
 
-/-- The registers at the call in: `rsp` at the return slot `0x11018`. -/
-def R0 : Reg64s := { rsp := 0x11018 }
+/-- What the environment leaves in `rax` at the call in: a nonzero low
+byte (`%al = 0xab`) and nonzero upper bits, which `f`'s `alZero` must
+clear before it calls `g`. -/
+def raxIn : UInt64 := 0x123456789abcdeab
+
+/-- The registers at the call in: `rsp` at the return slot `0x11018`,
+`rax` is `raxIn`. -/
+def R0 : Reg64s := { rsp := 0x11018, rax := raxIn }
 def sv0 : Saved := { Saved.of R0 with rsp := R0.rsp + 8 }
 def ctl0 : List Open.Ctl := [.env sv0 0 none]
 def d0 : MachineData := { regs := R0, dmem := ccMem }
@@ -574,9 +580,11 @@ theorem oat11 : OInstrAt TI ctl0 11 callG := cc_oat (n := 5) rfl (by decide +ker
 theorem oat12 : OInstrAt TI ctl0 12 addRsp8 := cc_oat (n := 4) rfl (by decide +kernel)
 theorem oat13 : OInstrAt TI ctl0 13 retI := cc_oat (n := 1) rfl (by decide +kernel)
 
-def R1 : Reg64s := { rsp := 0x11010 }
-def R2 : Reg64s := { rsp := 0x11010, r11 := 0x401012 }
-def R3 : Reg64s := { rsp := 0x11010, r11 := 0x40101c }
+def R1 : Reg64s := { rsp := 0x11010, rax := raxIn }
+def R2 : Reg64s := { rsp := 0x11010, r11 := 0x401012, rax := raxIn }
+def R3 : Reg64s := { rsp := 0x11010, r11 := 0x40101c, rax := raxIn }
+/-- `R3` after `alZero`. -/
+def R3z : Reg64s := { rsp := 0x11010, r11 := 0x40101c }
 
 theorem st_sub : ∃ s', Is R1 ccMem (TI.base.exe.addrOf 3) s' ∧
     Open.Step TI (.run s0 ctl0 []) none (.run s' ctl0 []) := by
@@ -611,18 +619,18 @@ theorem st_jmp {s : MachineState} {k : Nat} {R : Reg64s} {pc : Int64} (hk : OIns
   show Int64.ofBitVec (s.data.regs.get (Reg.low .r11 .W64)) = pc
   rw [get_low64, hs.1]; exact hR
 
-/-- `%al := 0`: `rax` is already `0` in `R3`. -/
+/-- `%al := 0`: `R3`'s `rax` (`raxIn`) becomes `0`. -/
 theorem st_xor {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
-    ∃ s', Is R3 ccMem (TI.base.exe.addrOf 11) s' ∧ Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) := by
+    ∃ s', Is R3z ccMem (TI.base.exe.addrOf 11) s' ∧ Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) := by
   refine ostep cc_good oat10 hs.2.2.2 ?_
   letI := TI.base.exe.labels; letI := TI.base.exe.resolver
   exact wp_alZero (hs.2.2.2 ▸ oat10.at_.exec) fun st =>
-    ⟨by show s.data.regs.set64 .rax 0 = R3; rw [hs.1]; decide, hs.2.1, hs.2.2.1, rfl⟩
+    ⟨by show s.data.regs.set64 .rax 0 = R3z; rw [hs.1]; decide, hs.2.1, hs.2.2.1, rfl⟩
 
 /-- The return address `call g` pushes. -/
 def raG : BitVec 64 := (TI.base.exe.addrOf 12).toBitVec
 
-theorem st_call {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 11) s) :
+theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s) :
     Open.Step TI (.run s ctl0 []) none (.run ⟨pushed s.data raG, Int64.ofNat 0x401030⟩ ctl0 []) := by
   have hr : (s.data.regs.get64 .rsp).toNat = 0x11008 + 8 := by rw [hs.1]; decide
   have hsz : TI.base.exe.addrOf (11 + 1) = s.pc + .ofNat (Backend.X64.dirSize (callRel "g")) := by
@@ -642,12 +650,28 @@ def R4 : Reg64s := { rsp := 0x11008, r11 := 0x40101c }
 def R5 : Reg64s := { rsp := 0x11018, r11 := 0x40101c }
 def R6 : Reg64s := { rsp := 0x11020, r11 := 0x40101c }
 
+/-- `%al` is not `0` before `alZero` (so `st_xor` is not an identity). -/
+theorem al_before : (R3.rax.toBitVec.setWidth 8).toNat = 0xab := by decide
+
+/-- **`%al` at `g`'s entry**: from `R3` (`%al = 0xab`, upper bits set),
+`xor eax, eax` and the push of `call g` reach `g` with the low 8 bits
+of `rax` `0` (`Abi.AlOk`), and all of `rax` `0`. -/
+theorem cc_al_at_g {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) s) :
+    ∃ s', Open.Step TI (.run s ctl0 []) none (.run s' ctl0 []) ∧
+      Open.Step TI (.run s' ctl0 []) none (.run ⟨pushed s'.data raG, Int64.ofNat 0x401030⟩ ctl0 []) ∧
+      (pushed s'.data raG).regs.rax = 0 ∧ ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 := by
+  obtain ⟨s', hs', h⟩ := st_xor hs
+  have hP : (pushed s'.data raG).regs = R4 := by
+    show s'.data.regs.set64 .rsp (s'.data.regs.get64 .rsp - 8) = R4
+    rw [hs'.1]; decide
+  exact ⟨s', h, st_call hs', by rw [hP]; rfl, by rw [hP]; rfl⟩
+
 theorem hnil (b : Nat) (m : DataMem) : Open.EnvMem TI b m [] [] m [] :=
   ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
 
 /-- From the call of `g`: the call out, its return, `add rsp, 8`, `ret`
 and the return to the environment, a final state. -/
-theorem cc_tail {sd : MachineData} (hr : sd.regs = R3) (hm : sd.dmem = ccMem) (hf : sd.df = false) :
+theorem cc_tail {sd : MachineData} (hr : sd.regs = R3z) (hm : sd.dmem = ccMem) (hf : sd.df = false) :
     ∃ t, Star (Open.lts TI) (.run ⟨pushed sd raG, Int64.ofNat 0x401030⟩ ctl0 [])
       [.extCall "g" [], .extRet none [], .retOut none] t ∧ (Open.lts TI).final t := by
   have hA : (sd.regs.get64 .rsp).toNat = 0x11008 + 8 := by rw [hr]; decide
@@ -655,7 +679,7 @@ theorem cc_tail {sd : MachineData} (hr : sd.regs = R3) (hm : sd.dmem = ccMem) (h
     show sd.regs.set64 .rsp (sd.regs.get64 .rsp - 8) = R4
     rw [hr]; decide
   let M := (pushed sd raG).dmem
-  let d5 : MachineData := { regs := R3, dmem := M }
+  let d5 : MachineData := { regs := R3z, dmem := M }
   have h1 : Open.Step TI (.run ⟨pushed sd raG, Int64.ofNat 0x401030⟩ ctl0 []) (some (.extCall "g" []))
       (.wait ⟨pushed sd raG, Int64.ofNat 0x401030⟩ (.ext "g" (Saved.of (pushed sd raG).regs) raG none :: ctl0) []) :=
     Open.Step.extCall (sig := ⟨[], none⟩) rfl (by decide) ((ti_addr "g").trans cc_addrs.2.1)
@@ -664,14 +688,14 @@ theorem cc_tail {sd : MachineData} (hr : sd.regs = R3) (hm : sd.dmem = ccMem) (h
         (.ext "g" (Saved.of (pushed sd raG).regs) raG none :: ctl0) [])
       (some (.extRet none [])) (.run ⟨d5, Int64.ofBitVec raG⟩ ctl0 []) :=
     Open.Step.extRet (d' := d5) (hnil _ _) rfl
-      (by rw [hP]; exact (by unfold Saved.Holds; decide : (Saved.of R4).Holds { R3 with rsp := (Saved.of R4).rsp }))
-      (by rw [hP]; exact (by decide : R3.rsp = (Saved.of R4).rsp + 8)) rfl
-  have hpc11 : Int64.ofBitVec raG = TI.base.exe.addrOf 12 := Int64.ofBitVec_toBitVec _
+      (by rw [hP]; exact (by unfold Saved.Holds; decide : (Saved.of R4).Holds { R3z with rsp := (Saved.of R4).rsp }))
+      (by rw [hP]; exact (by decide : R3z.rsp = (Saved.of R4).rsp + 8)) rfl
+  have hretPc : Int64.ofBitVec raG = TI.base.exe.addrOf 12 := Int64.ofBitVec_toBitVec _
   obtain ⟨s6, hs6, h3⟩ := ostep (Q := Is R5 M (TI.base.exe.addrOf 13)) (ctl := ctl0) (h := [])
-    (s := ⟨d5, Int64.ofBitVec raG⟩) cc_good oat12 hpc11 (by
+    (s := ⟨d5, Int64.ofBitVec raG⟩) cc_good oat12 hretPc (by
       letI := TI.base.exe.labels; letI := TI.base.exe.resolver
-      exact wp_addRsp (n := 8) (hpc11 ▸ oat12.at_.exec) fun d hd =>
-        ⟨hd.1.trans (by decide : R3.set64 .rsp (R3.get64 .rsp + 8) = R5), hd.2.1, hd.2.2, rfl⟩)
+      exact wp_addRsp (n := 8) (hretPc ▸ oat12.at_.exec) fun d hd =>
+        ⟨hd.1.trans (by decide : R3z.set64 .rsp (R3z.get64 .rsp + 8) = R5), hd.2.1, hd.2.2, rfl⟩)
   have hb : ∀ i, i < 8 → byte M (0x11018 + i) = some 0 := fun i hi => by
     show byte (pushed sd raG).dmem _ = _
     rw [pushed_out sd raG hA (.inr (by omega)), hm, byte_ccMem, ite_t' (by omega)]
