@@ -318,7 +318,7 @@ review).
   outside every section are environment memory: the model never reads,
   writes or executes them (`X64.Fetch` and the permissions refuse);
 * lld's zero-filled `.relro_padding` at the end of `PT_GNU_RELRO`, when
-  nonempty (an empty section is never read), is left
+  nonempty (empty sections are absent from the section view), is left
   out of the section view, only under the conditions of
   `Elf.File.relroPadding` and in a non-executable load segment, so that
   no piece of the model is there; what

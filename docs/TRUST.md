@@ -2064,10 +2064,11 @@ the cases above:
 lld appends a zero-filled, writable `SHT_NOBITS` section,
 `.relro_padding`, to the RELRO region, so that `PT_GNU_RELRO` ends on a
 boundary of lld's effective common page size (`-z common-page-size`,
-bounded by the maximum page size). The reader reads only nonempty
-allocated sections (other than `.tbss`), so an empty `.relro_padding`
-(lld emits one when the RELRO region already ends on that boundary) is
-never in the section view, as no empty section is. A nonempty one it
+bounded by the maximum page size). `rawSections` loads and
+puts in the section view only nonempty allocated sections (other than
+`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
+region already ends on that boundary) is never in the section view, as
+no empty section is (its header and name are still decoded). A nonempty one it
 leaves out of the
 section view (`RawImage.sections`), as it leaves out the read-only notes
 and `dynMeta`, only under all the conditions of `Elf.File.relroPadding`

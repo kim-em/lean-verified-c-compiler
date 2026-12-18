@@ -2105,11 +2105,13 @@ appends to the RELRO region so that `PT_GNU_RELRO` ends on a boundary of
 lld's effective common page size (which `-z common-page-size` does not
 set alone: lld also bounds it by the maximum page size). It is not part of the program.
 This rule, and the reading below, concern a nonempty padding section:
-`rawSections` reads only the nonempty allocated sections (other than
-`.tbss`), so an empty `.relro_padding` (lld emits one when the RELRO
-region already ends on that boundary) is never read, checked or in the
-section view, as no empty section is (#488's sixth review). A nonempty
-one is left out
+`rawSections` loads, checks for overlaps and puts in the section view
+only the nonempty allocated sections (other than `.tbss`), so an empty
+`.relro_padding` (lld emits one when the RELRO region already ends on
+that boundary) is none of those, as no empty section is (#488's sixth
+review). `Elf.parse` still decodes its header and name, and its name
+still counts in `rawSections`' duplicate-name check (#488's seventh
+review). A nonempty one is left out
 of the section view (docs/TRUST.md) only when all four hold: the
 section is named `.relro_padding`; it is `SHT_NOBITS` and writable; no
 symbol of the symbol table or the dynamic symbol table is in it; and it

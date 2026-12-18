@@ -6219,7 +6219,8 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 ## Issue #244: lld's `.relro_padding`
 
 The ELF reader leaves lld's zero-filled padding at the end of
-`PT_GNU_RELRO`, when nonempty (it reads no empty section), out of the
+`PT_GNU_RELRO`, when nonempty (`rawSections` takes only nonempty
+allocated sections into the view), out of the
 section view only under all of
 `Elf.File.relroPadding`'s conditions (docs/TRUST.md). Eight mutants
 drop a condition or one of its separate checks: the name; the type and

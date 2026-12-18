@@ -2760,7 +2760,8 @@ theorem relro_padding_read_first : True := by
   run_tac expectEq (rpErr (rpF { rpSec with flags := 7 })) (some (.permission ".relro_padding" "SHF_EXECINSTR, but its segment 3 is not executable (PF_X)"))
   run_tac expectEq (rpErr (rpF (padSeg := false))) (some (.notLoaded ".relro_padding"))
   run_tac expectEq (rpErr (rpF (padFilesz := 0x10))) (some (.nobitsInFile ".relro_padding"))
-  -- An empty one is never read, as no empty section is, even with a
+  -- An empty one is not loaded or put in the view by `rawSections`, as
+  -- no empty section is, even with a
   -- symbol naming it (lld's `ADDR(.relro_padding)` with `--defsym`;
   -- #488's sixth review).
   run_tac expectEq (rpNames (rpF { rpSec with addr := 0x403000, size := 0 } (syms := [rpSym 1 "pad_end" 0x403000 2]))) (some [".got", ".data"])
@@ -2796,13 +2797,15 @@ the segment's zero-filled tail, with `PT_GNU_RELRO` `[0x401200,
 0x402000)`; then a new `.data` (8 bytes, index 7) in a new segment at
 `0x402240`, whose 8 file bytes (the start of `elf`'s section name
 table) are not `.got`'s; with `tls`, an 8-byte `.tbss` and its `PT_TLS`
-at the padding's address. -/
-def rpLld (tls : Bool := false) : Elf.File :=
+at the padding's address; with `exec`, segment 1 (holding `.got` and
+the padding) also executable. -/
+def rpLld (tls : Bool := false) (exec : Bool := false) : Elf.File :=
   match Elf.parse (elf {}) with
   | .ok f =>
     { f with
       header := { f.header with phnum := if tls then 5 else 4, shnum := if tls then 9 else 8 }
-      segments := f.segments.map (fun g => if g.index == 1 then { g with memsz := 0xe00 } else g) ++
+      segments := f.segments.map (fun g => if g.index == 1 then
+          { g with memsz := 0xe00, flags := if exec then 7 else g.flags } else g) ++
         [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x240, vaddr := 0x402240, filesz := 8,
            memsz := 8, align := 0x1000 },
          { index := 3, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8,
@@ -2823,7 +2826,9 @@ view, sections (with their bytes) and symbols, also when its segment
 runs past it; with a symbol in it, it is kept, writable and `@nobits`,
 with the symbol. In lld's order (`rpLld`) it is omitted between `.got`
 and `.data`, each section with its own bytes, also beside a `.tbss` at
-the padding's address. -/
+the padding's address. In an executable segment, it is kept in the
+image `toRawImage` gives, so the writable-and-executable check reports
+it (#488's seventh review). -/
 theorem relro_padding_whole : True := by
   run_tac expectEq ((rpWhole).relroPadding { rpSec with index := 7, addr := 0x401210, offset := 0x210, size := 0x7f0 }) true
   run_tac expectEq ((tlsView rpWhole).toOption) (some (okSections, okSyms))
@@ -2841,6 +2846,10 @@ theorem relro_padding_whole : True := by
   -- A `.tbss` at the padding's address (the overlap check leaves it
   -- out) does not stop the omission (#488's fifth review).
   run_tac expectEq ((tlsView (rpLld (tls := true))).toOption) ((tlsView rpLld).toOption)
+  run_tac expectEq ((rpLld (exec := true)).toRawImage.toOption.map fun R =>
+    (R.sections.filter (·.name == ".relro_padding")).map (fun s => (s.write, s.exec))) (some [(true, true)])
+  run_tac expectEq ((rpLld (exec := true)).toRawImage.toOption.map fun R =>
+    (ImageCheck.loaderFileProblems (rpLld (exec := true)) R none).contains (.image (.writeExec ".relro_padding"))) (some true)
   trivial
 
 end VerifiedCC.Target.ElfTests
