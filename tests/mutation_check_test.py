@@ -1390,13 +1390,16 @@ try:
     # Every mutation's named test is a declaration of the tree as it is
     # (a test deleted or renamed, with its mutation left naming it, would
     # stop the run at setup; found by #532, round 7).
-    own = [m for m in mc.MUTATIONS if not mc.in_package(m["file"])]
-    # Only a missing declaration is checked here; a file whose spans the
-    # parser refuses (#411) is reported by the run itself.
-    missing = [e for e in mc.test_span_errors(ROOT, own) if e.startswith("no declaration ")]
+    # Every mutation names a test in this repository, a package-target
+    # mutation's too, so all are checked: the file must be readable and the
+    # declaration present. A file whose spans the parser refuses (#411) is
+    # reported by the run itself, not here.
+    own = [m for m in mc.MUTATIONS if not mc.in_package(m["test"][0])]
+    missing = [e for e in mc.test_span_errors(ROOT, own)
+               if e.startswith("no declaration ") or "cannot be read" in e]
     for e in missing:
         check("test_span_errors: a named test is missing: " + e, False)
-    check(f"test_span_errors: every mutation's named test is a declaration ({len(own)} mutations outside packages)",
+    check(f"test_span_errors: every mutation's named test file and declaration exist ({len(own)} mutations)",
           missing == [])
 finally:
     shutil.rmtree(work, ignore_errors=True)

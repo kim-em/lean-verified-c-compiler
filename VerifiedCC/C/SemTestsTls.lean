@@ -822,8 +822,8 @@ theorem memcpy_then_read_picks (X : Ctx) (ty : QualType) (x : BitVec 8) :
   have hg : mV.blocks 1 = some gBlk := rfl
   have hrl : gBlk.regLike = false := LV_initMem.notRegLike 1 _ hg
   refine ⟨?_, .char (.pick (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
-    (.indet (by simp [Mem.getBytes, Mem.setBytes, Chunk.size]) (by simp [Mem.getBytes, Mem.setBytes, Chunk.size])
-      (.other (fun _ _ h => by simp [Mem.getBytes, Mem.setBytes, Chunk.size] at h) .nil) rfl)) rfl hrl
+    (.indet (by simp) (by simp)
+      (.other (fun _ _ h => by simp [Mem.setBytes] at h) .nil) rfl)) rfl hrl
     (by simp [Mem.setBytes]))⟩
   have h := Red.memcpy (X := X) (args := ⟨[]⟩) (nm := "__builtin_memcpy") (fe := false) (ty := ty)
     (d := .blk 1 0) (s := .blk 4 0) (n := 1) (fd := []) (fs := []) (fn := []) (m := mC) (bd := 1) (od := 0)

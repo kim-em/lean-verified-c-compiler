@@ -762,7 +762,7 @@ inductive Load (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) : BlockId → Nat → 
 /-- A character-typed read (`signed char`, `unsigned char`, `char`; not
 `_Bool`): as `Load`, except that a byte whose current contents are
 indeterminate (`.undef`: never written, or since made so by a copy of
-an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that none of its other memory operands covers (`asmKill`) or by reaching
+an indeterminate byte, by `va_end`, by an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or by reaching
 the object's declaration again, `Step.initIndet`, C17 6.8p3, 6.7.9p10)
 of a block with `regLike = false` (the two premises: the byte stored is
 `.undef`, and the block is not `register`-like, which covers 6.3.2.1p2's
@@ -794,7 +794,7 @@ an operation on it gives the result of its chosen bits, is so this
 model's choice; the executions in which it changes are PR 4's unstable
 alternative, behind its guard (docs/design/CHOICE-ORACLE.md, sections 3
 and 9; docs/SOURCES.md). A `register`-like
-object's byte reads as an indeterminate value (`regLike`), which may be
+object's byte stored as `.undef` reads as an indeterminate value (`regLike`), which may be
 copied or discarded where no read or write needs a determinate value (a
 volatile access does, for its event), while a use that needs one goes
 `wrong` (6.3.2.1p2, `c17-2`). A dead pointer's fragment is read

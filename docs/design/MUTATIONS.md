@@ -6343,10 +6343,10 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 
 A character read (`Mem.LoadV`, chunk `.int 1 s`) of a never-written byte
 (here and below: a byte whose current contents are `.undef`, never
-written or since made so by a copy, `va_end`, an `asm` block's write-only memory output (`"=m"`) that none of its other memory operands covers (`asmKill`) or a
+written or since made so by a copy, `va_end`, an `asm` block's write-only memory output (`"=m"`) that no memory input or read-write memory output of the block covers (`asmKill`) or a
 declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
-back (`Mem.LoadChar.pick`); a `register`-like object's byte
+back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
 and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a

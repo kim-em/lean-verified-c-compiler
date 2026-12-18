@@ -160,7 +160,7 @@ def undefs : Nat → AByte := fun _ => .undef
 indeterminate-read fix's C1, `Mem.LoadChar.pick` through `VolStep.load`):
 the event carries the picked byte `x`, the value read is `x`, and the
 byte is written back, so the object now holds `x` (C17 5.1.2.3p6: the
-access is observable; 6.2.6.1p5: a character read is not undefined). -/
+access is observable; 6.2.6.1p5: a character lvalue is exempt from the trap-representation rule). -/
 theorem vol_char_pick (x : BitVec 8) :
     ∃ fp, VolStep L vcload (mem 8 undefs) (.vol false 20 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x]))))
       (.val (.int (intOfBytes false [x])) fp) ((mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 4 [.int x])) ∧

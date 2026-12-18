@@ -36,7 +36,8 @@ prototype's parameter (a block-scope declaration or `typedef`); the
 second argument of `__builtin_expect`; the pointer operand of
 `__atomic_always_lock_free` and of a folded `__atomic_is_lock_free`; the
 third argument of a folded `__builtin_add_overflow_p` (`_sub_`, `_mul_`);
-a block-scope `_Static_assert`'s expression; an
+a block-scope `_Static_assert`'s expression; a `case` label's constant
+expression; an
 overridden designated initialiser's expression (C17 6.7.9p19); a
 `_Generic` selection's controlling expression and unselected
 associations; and `_Alignas(0)`. An object whose only address use or alignment the

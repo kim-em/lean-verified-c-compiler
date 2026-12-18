@@ -86,9 +86,10 @@ def asmCovers (rs : List AsmRegion) (d : Bool) (b : BlockId) (j : Nat) : Bool :=
 
 /-- The memory when a block starts: the bytes of its write-only memory
 outputs are indeterminate (their previous values are dead: GCC drops a
-store to such an object before the block), except those that another of
-its memory operands covers (`"=m"(x)` with `"m"(x)` as an input: GCC
-keeps the input's value), after every operand has been prepared. -/
+store to such an object before the block), except those that a memory input
+or read-write memory output of the block covers (`"=m"(x)` with `"m"(x)`
+as an input: GCC keeps the input's value; two overlapping write-only
+outputs leave the byte dead), after every operand has been prepared. -/
 def asmKill (rs : List AsmRegion) (m : Mem) : Mem :=
   { m with blocks := fun b => (m.blocks b).map fun blk =>
       { blk with contents := fun j =>

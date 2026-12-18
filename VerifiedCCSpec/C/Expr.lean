@@ -3506,8 +3506,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   builtin left in it) through a non-volatile lvalue of an object defined
   `volatile` (`VolTouch`) is undefined in the order with the early read
   (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
-  for `volatile int v, w`. Only where `Red.compoundRead` can make the
-  read early: the load leaves the memory as it is (a read into an
+  for `volatile int v, w`. Only where the baseline read (`Mem.Load`,
+  not `Red.compoundRead`'s `Mem.LoadV`, which cannot snapshot a byte it
+  would pick) leaves the memory as it is (a read into an
   integer of a pointer's bytes, which exposes the pointer's object, is
   made only when the compound steps) and its bytes can be held
   (`heldBytes`: an indeterminate pointer's bytes, which a load reads

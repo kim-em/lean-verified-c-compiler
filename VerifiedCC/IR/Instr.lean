@@ -45,7 +45,7 @@ inductive Instr where
   /-- `x := e`. -/
   | set {t : Sty} (x : Temp t) (e : Expr t)
   /-- `x := *p`, an access of type `t` at alignment `align`; `char` for a
-  read through a character type (`C.Mem.LoadV`: an indeterminate byte of
+  read through a character type (`C.Mem.LoadV`: a byte stored as `.undef` in
   an object that is not `register`-like reads as a picked byte), which
   the IR type alone does not tell apart from a `_Bool`'s. -/
   | load {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (char : Bool)

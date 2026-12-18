@@ -11,8 +11,8 @@ import VerifiedCC.C.SemTestsFloatFrontend
 docs/design/CHOICE-ORACLE.md, section 9; #267. A character read of a
 never-written byte of an object that is not `register`-like picks the
 byte and writes it back (`Mem.LoadChar.pick`): the read is an unspecified
-value, and later reads agree. A `register`-like object's byte still reads
-as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a dead pointer's
+value, and later reads agree. A `register`-like object's byte stored as
+`.undef` still reads as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a dead pointer's
 fragment; a wider read reads the partly indeterminate `.mixed`.
 `RedUB.picked` makes a redex undefined when some pick of the byte it reads
 leaves it no step, and only through the byte the redex reads.
@@ -302,7 +302,7 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
 `RedUB.picked` cannot judge it over a pick of any other byte. -/
 theorem caR_reads_only {b off : Nat} (h : RedReadsChar T uMem caR b off) : b = 0 ∧ off = 0 := by
   obtain ⟨t, p, s, al, ht, -, hr⟩ := h
-  simp only [readTarget, caR, Option.some.injEq, Prod.mk.injEq] at ht
+  simp only [readTarget, caR] at ht
   obtain ⟨-, rfl⟩ := ht
   cases hr with
   | blk => exact ⟨rfl, rfl⟩
@@ -690,8 +690,8 @@ def wMem : Mem := mem1 wBlk
 
 theorem wLoad1 (s : Bool) : wMem.Load (.int 1 s) 1 (.blk 0 1) 0 1 wMem .undef :=
   .mk (.blk rfl rfl rfl (by cases s <;> decide) (fun _ _ => Nat.mod_one _)) rfl
-    (.indet (by simp [Mem.getBytes, wBlk, blk0, Chunk.size]) (by simp [Mem.getBytes, wBlk, blk0, Chunk.size])
-      (.other (fun _ _ h => by simp [Mem.getBytes, wBlk, blk0, Chunk.size] at h) .nil) rfl)
+    (.indet (by simp) (by simp)
+      (.other (fun _ _ h => by simp [wBlk, blk0] at h) .nil) rfl)
 
 /-- **A pick at offset 1 writes offset 1 only**: the read of byte 1 picks
 `x` and writes it back there, and byte 0 keeps its 7. -/
@@ -812,10 +812,11 @@ an expression and in an enumerator), and the second argument of
 bound under `sizeof`; and the pointer operand of
 `__atomic_always_lock_free` and of a folded `__atomic_is_lock_free`; and
 the third argument of a folded `__builtin_add_overflow_p` (in an
-enumerator); and a block-scope `_Static_assert`'s expression. -/
+enumerator); a block-scope `_Static_assert`'s expression; and a `case`
+label's constant expression. -/
 def erasedSrc2 : String :=
   "int f(void) {\n" ++
-  "  unsigned char a1, a2, a3, a3t, a4, a5, a6, a6e, a7, a8, a9, a10, a11, a12, a13, a14, a15, n;\n" ++
+  "  unsigned char a1, a2, a3, a3t, a4, a5, a6, a6e, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, n;\n" ++
   "  (void)_Alignof(int (*)[(&a1, 1)]);\n" ++
   "  _Alignas(int (*)[(&a2, 1)]) long d;\n" ++
   "  int g(int x[(&a3, 1)]);\n" ++
@@ -833,8 +834,9 @@ def erasedSrc2 : String :=
   "  (void)__atomic_is_lock_free(1, &a13);\n" ++
   "  enum { E = __builtin_add_overflow_p(1, 2, (long)&a14) };\n" ++
   "  _Static_assert(sizeof &a15 > 0, \"\");\n" ++
+  "  switch (n) { case sizeof &a16: break; default: break; }\n" ++
   "  (void)&n;\n" ++
-  "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + n + arr[0] + u.y + E;\n" ++
+  "  return a1 + a2 + a3 + a3t + a4 + a5 + a6 + a6e + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + n + arr[0] + u.y + E;\n" ++
   "}\n"
 
 /-- The locals of `erasedSrc2`'s `f` by source name, with whether each is
@@ -857,7 +859,7 @@ def erasedAlignD : Except String Bool :=
     | _ => .error "no function f with a body"
 
 /-- **The further erased uses of `c17-140`** (round 4 of #532): each of
-`a1`..`a15` has its address taken where the frontend keeps no trace, so
+`a1`..`a16` has its address taken where the frontend keeps no trace, so
 it is taken as `register`-like, though none could have been declared
 `register` (6.5.3.2p1). `n`, whose `&n` is kept, is not; `d`, never
 assigned, has its explicit alignment (`_Alignas` of a type name), which
@@ -870,7 +872,7 @@ theorem frontend_regLike_erased2 : True := by
     | .ok got =>
       let want := [("a1", true), ("a2", true), ("a3", true), ("a3t", true), ("a4", true),
         ("a5", true), ("a6", true), ("a6e", true), ("a7", true), ("a8", true), ("a9", true),
-        ("a10", true), ("a11", true), ("a12", true), ("a13", true), ("a14", true), ("a15", true), ("n", false), ("d", false)]
+        ("a10", true), ("a11", true), ("a12", true), ("a13", true), ("a14", true), ("a15", true), ("a16", true), ("n", false), ("d", false)]
       for (n, r) in want do
         match got.find? (·.1 == n) with
         | some (_, r') => unless r == r' do throwError m!"{n}: got {r'}, want {r}"
