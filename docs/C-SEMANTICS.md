@@ -849,12 +849,19 @@ operands are evaluated, with the same conflict checks as any operator's;
 the intake still refuses it, like every complex form (`Slice`,
 `ExprNode.forbidden?`: `slice.complex`). The other builtins
 (`__builtin_va_arg_pack`, the embedder's, and `__builtin_copysign`, the
-roundings to an integral value and the elementwise minimum and maximum,
-lean-c-frontend#230, #195) are outside the slice
-(`slice.builtin`), and outside the semantics
-too: `kidsOf` does not unfold them, so their operands are not evaluated
-and an execution that reaches one is stuck, not undefined in an operand
-(`unsupported_builtin_stuck`; for `copysign`, the roundings and the elementwise builtins, `nodes_without_rule_stuck`). The same holds for a byte swap or bit
+roundings to an integral value and Clang's elementwise minimum and maximum,
+lean-c-frontend#230, #195; the elementwise ones are nodes only with the
+frontend's `Options.elementwiseBuiltins`, which the driver does not set,
+so from the driver they are the frontend's `unsupported.builtin`) are
+outside the slice (`slice.builtin`), and outside the semantics
+too: `kidsOf` does not unfold them, so their operands are not evaluated.
+At the builtin's own position the execution is stuck, not undefined in an
+operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
+elementwise builtins, `nodes_without_rule_stuck`). An operand of the
+enclosing expression that is not inside the builtin is still evaluated,
+unsequenced with it (C17 6.5p3), and can still be undefined: in
+`__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
+indirection is (6.5.3.2p4). The same holds for a byte swap or bit
 count at a width outside this slice's set (`bitWidthOk`: 16, 32 and 64
 bits for a byte swap, 32 and 64 for a count), such as an AST node for a
 128-bit byte swap, which the frontend never gives: `kidsOf` does not
@@ -2892,13 +2899,18 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `__builtin_copysign` and the roundings to an integral value
   (`__builtin_floor`, `ceil`, `trunc`, `round`, `rint`, with their `f` and
   `l` forms; `Builtin.copysign`, `Builtin.toIntegral`); and Clang's
-  elementwise minimum and maximum (`Builtin.elementwise`). Where each one
+  elementwise minimum and maximum, `__builtin_elementwise_minimum`,
+  `maximum`, `minimumnum` and `maximumnum` (`Builtin.elementwise`), which
+  are Clang extensions (C17's `fmin` and `fmax` are 7.12.12.2–3) and nodes
+  only with the frontend's `Options.elementwiseBuiltins`, which the driver
+  does not set (from the driver they are `unsupported.builtin`). Where each one
   gets stuck (outside the semantics, not undefined) differs:
   - `fabsf` and `fabsl`: `kidsOf` unfolds `fabs`'s operand at every type
     (`nodes_without_rule_kids`), so the operand is evaluated first, and
     that evaluation can itself be undefined or stuck, as
     `__builtin_fabsf(*(float *)0)` is undefined in its operand (C17
-    6.5.3.2p4). Once the operand is a value, the node is stuck.
+    6.5.3.2p4; `nodes_without_rule_operand_boundary`). Once the operand
+    is a value, the node is stuck.
     `Red.fltBuiltin` asks for the node's type to be `double`, so
     `fabsf` and `fabsl` have no step on any operand value, a `.f64`
     included. Such a value is a `long double` of `double`'s format
@@ -2908,21 +2920,21 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
     admitted. They also have no `RedUB` rule of their own, and
     `NodeInSlice` has `fabs` only at `double` (`fabs_off_double_stuck`,
     `fabsf_fabsl_stuck`).
-  - The others are stuck as source expressions, before any operand is
-    evaluated: `kidsOf` does not unfold them, no rule steps them, there is
-    no `RedUB`, and they are not in `NodeInSlice` at any type
-    (`nodes_without_rule_kids`, `nodes_without_rule_stuck`).
-
-  The
-  intake refuses them: `fabs` at every type under `slice.expr`, the
-  others under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
+  - The others are stuck as source expressions, at their own position,
+    before any of their operands is evaluated: `kidsOf` does not unfold
+    them, `Plug` reaches nothing inside them, no rule steps them, there
+    is no `RedUB`, and they are not in `NodeInSlice` at any type
+    (`nodes_without_rule_kids`, `nodes_without_rule_stuck`,
+    `nodes_without_rule_operand_boundary`).
+- **The intake** (`Frontend/Slice`, `ExprNode.forbidden?`) refuses
+  `__builtin_fabs`, at every type (`fabsf` and `fabsl` included), and
+  `__builtin_sqrt` under `slice.expr`, and the other nodes without a rule
+  under `slice.builtin` (tests/intake/reject/builtin-fabsf.c,
   builtin-rounding.c, builtin-copysign.c).
-- The intake refuses `__builtin_fabs` and `__builtin_sqrt`, at every type
-  (`Frontend/Slice`: `slice.expr`).
   Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
   `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
   `fabs_off_double_stuck`, `fabsf_fabsl_stuck`, `nodes_without_rule_kids`,
-  `nodes_without_rule_stuck`,
+  `nodes_without_rule_stuck`, `nodes_without_rule_operand_boundary`,
   `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)

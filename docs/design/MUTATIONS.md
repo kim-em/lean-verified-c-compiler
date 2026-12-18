@@ -6325,7 +6325,7 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
 
-### The lean-c-frontend f8a2f9da bump (#526)
+## The lean-c-frontend f8a2f9da bump (#526)
 
 `ExprNode.call`'s `generated` flag (lean-c-frontend#228) moves the hunk
 text of `cc-call-entry-hole` and `s1-names-local-call`. `NodeInSlice`'s
