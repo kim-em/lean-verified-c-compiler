@@ -869,8 +869,9 @@ are written to be read.
     placement for each block it shares, and an arbitrary memory need not
     allow one; where the environment reaches only shared blocks, nothing
     is left to share. The semantics keeps it at every waiting state where
-    a callback is admissible and establishes it at startup, so it costs a
-    user nothing (the proofs are the follow-up PR 2a′'s);
+    a callback is admissible and establishes it at startup (proved:
+    `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
+    `startupEstablishes_envClosed`), so it costs a user nothing;
     `CImplementsFrom` is for stronger invariants of the user's (a private
     `static` the function reads);
   - the call is admitted by the environment's contract (`ContractOK`,

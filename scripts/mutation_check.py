@@ -17966,6 +17966,7 @@ MUTATIONS += [
 C_CALLSPEC = "VerifiedCCSpec/C/CallSpec.lean"
 SEM_PROGRESS = "VerifiedCCSpec/Sem/Progress.lean"
 C_TESTS_CS = "VerifiedCC/C/SemTestsCallSpec.lean"
+PROOF_CS = "VerifiedCC/Proof/CallSpec/EnvClosed.lean"
 MUTATIONS += [
     dict(id="cs-invdepth-flat",
          what="invDepth: a callIn opens no invocation, so a callback's retOut closes the call",
@@ -18027,7 +18028,7 @@ MUTATIONS += [
          what="KeepsInv.ret: the call need not keep the invariant at its return",
          file=C_CALLSPEC,
          hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'\n", "    invDepth 0 t = some 0 → c.1 = .wait stk' m' → True\n")],
-         test=(C_TESTS_CS, "h_seven")),
+         test=(PROOF_CS, "keepsInv_envClosed")),
     dict(id="cs-symaddr-none",
          what="SymAddr: no address is a symbol's, so CImplements says nothing",
          file=C_CALLSPEC,
@@ -18042,12 +18043,33 @@ MUTATIONS += [
          what="CallerStack: a waiting stack may have an internal frame on top",
          file=C_CALLSPEC,
          hunks=[("  | .internal .. :: _ => False\n  | _ => True\n", "  | .internal .. :: _ => True\n  | _ => True\n")],
-         test=(C_TESTS_CS, "stepOut")),
+         test=(PROOF_CS, "admissible_of_contractOK")),
     dict(id="cs-cimpl-inv-before",
          what="CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them",
          file=C_CALLSPEC,
          hunks=[("CallerStack stk → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "CallerStack stk → Inv m →")],
-         test=(C_TESTS_CS, "h_not_eight")),
+         test=(PROOF_CS, "cImplements_of_total")),
+    dict(id="cs-yields-asm",
+         what="Yields: an asm block without a memory clobber yields with a callback admissible",
+         file=C_CALLSPEC,
+         hunks=[("  | .asm info _ => asmMemory info = true\n", "  | .asm _ _ => True\n")],
+         test=(PROOF_CS, "yields_admissible")),
+    dict(id="cs-keepsinv-yield",
+         what="KeepsInv.yield: the call need not keep the invariant where it yields",
+         file=C_CALLSPEC,
+         hunks=[("    Yields ev → c.1 = .wait stk' m' → Inv m'\n", "    Yields ev → c.1 = .wait stk' m' → True\n")],
+         test=(PROOF_CS, "keepsInv_envClosed")),
+    dict(id="cs-envclosed-exposed",
+         what="Mem.EnvClosed: what the environment reaches is exposed, not shared",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.shared = true\n",
+                 "  ∀ b blk, Mem.Reachable m [] b → m.blocks b = some blk → blk.exposed = true\n")],
+         test=(PROOF_CS, "envClosed_of_exposeClosure")),
+    dict(id="cs-startup-noinit",
+         what="StartupEstablishes: every memory with defined initialisers, not only startup memories",
+         file=C_CALLSPEC,
+         hunks=[("  ∀ m, InitMem L m → StartupOK L m → Inv m\n", "  ∀ m, StartupOK L m → Inv m\n")],
+         test=(PROOF_CS, "startupEstablishes_envClosed")),
 ]
 
 if __name__ == "__main__":

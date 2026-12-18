@@ -6201,13 +6201,15 @@ progress of `total`. Each is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean`: the proof of `CImplements` for
 `int h() { return 7; }` (`h_seven`, and its step inversions), or a
 rejection (a wrong result, a `_Noreturn` return, a trap, a process end,
-a diverging loop). `Yields`, `Mem.EnvClosed` and `StartupEstablishes`
-are mutated with the proofs that the semantics keeps the baseline
-invariant (PR 2a′), which are their tests. All 16 were run together
+a diverging loop), or a proof that the semantics keeps the baseline
+invariant (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`), which tests
+`Yields`, `KeepsInv`, `Mem.EnvClosed` and `StartupEstablishes`, and which
+the tests import, so a mutant that breaks it is named after it. All 16
+were run together
 (`scripts/mutation_check.py -j 4`, without the artifact cache);
 `cs-callerstack-internal` first broke the step inversions before
-`h_seven` and is named after the one that needs the stack (`stepOut`);
-each was then killed by the named test.
+`h_seven` (before the proofs below, its test was `stepOut`); each was
+then killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6222,8 +6224,21 @@ each was then killed by the named test.
 | `cs-total-drop` | C/CallSpec | CallInTotal.total: a call may diverge | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-progress-never` | Sem/Progress | InfExec.Progress: no execution has environment progress, so every divergence is excused | C/SemTestsCallSpec `g_diverges` | not measured |
 | `cs-iswait-all` | C/CallSpec | State.IsWait: every state is the environment's turn, so a loop of the units is the environment's | C/SemTestsCallSpec `g_diverges` | not measured |
-| `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | C/SemTestsCallSpec `h_seven` | not measured |
+| `cs-keepsinv-ret` | C/CallSpec | KeepsInv.ret: the call need not keep the invariant at its return | Proof/CallSpec/EnvClosed `keepsInv_envClosed` | not measured |
 | `cs-symaddr-none` | C/CallSpec | SymAddr: no address is a symbol's, so CImplements says nothing | C/SemTestsCallSpec `h_sym_addr` | not measured |
 | `cs-admits-none` | C/CallSpec | CallAdmits: no call is admitted, so CImplements says nothing | C/SemTestsCallSpec `h_admits` | not measured |
-| `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | C/SemTestsCallSpec `stepOut` | not measured |
-| `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | C/SemTestsCallSpec `h_not_eight` | not measured |
+| `cs-callerstack-internal` | C/CallSpec | CallerStack: a waiting stack may have an internal frame on top | Proof/CallSpec/EnvClosed `admissible_of_contractOK` | not measured |
+| `cs-cimpl-inv-before` | C/CallSpec | CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them | Proof/CallSpec/EnvClosed `cImplements_of_total` | not measured |
+
+The proofs that the semantics keeps `Mem.EnvClosed` added four mutants
+and moved the tests of three: `cs-keepsinv-ret`, `cs-cimpl-inv-before`
+and `cs-callerstack-internal` now break `keepsInv_envClosed`,
+`cImplements_of_total` and `admissible_of_contractOK` first. The 20 were
+run together, and each was killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cs-yields-asm` | C/CallSpec | Yields: an asm block without a memory clobber yields with a callback admissible | Proof/CallSpec/EnvClosed `yields_admissible` | not measured |
+| `cs-keepsinv-yield` | C/CallSpec | KeepsInv.yield: the call need not keep the invariant where it yields | Proof/CallSpec/EnvClosed `keepsInv_envClosed` | not measured |
+| `cs-envclosed-exposed` | C/CallSpec | Mem.EnvClosed: what the environment reaches is exposed, not shared | Proof/CallSpec/EnvClosed `envClosed_of_exposeClosure` | not measured |
+| `cs-startup-noinit` | C/CallSpec | StartupEstablishes: every memory with defined initialisers, not only startup memories | Proof/CallSpec/EnvClosed `startupEstablishes_envClosed` | not measured |

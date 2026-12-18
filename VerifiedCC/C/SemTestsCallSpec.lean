@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Lean
 import VerifiedCC.C.SemTestsR2
-import VerifiedCCSpec.C.CallSpec
+import VerifiedCC.Proof.CallSpec.EnvClosed
 
 /-!
 # Tests of the function specifications (milestone 14, #239)
@@ -19,7 +19,8 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
 * a wrong implementation is rejected: `h_not_eight` (`h` returns 7, not 8:
   `CallInTotal.ret`);
 * a correct one is proved: `h_seven`, `CImplements` for `h` returning 7,
-  by inverting every step of its executions;
+  by inverting every step of its executions (`CallInTotal`'s fields;
+  `KeepsInv` is the semantics' own, `Proof.CallSpec.keepsInv_envClosed`);
 * undefined behaviour is rejected: `hN_unsafe` (a `_Noreturn` `h`
   returns: `CallInTotal.safe`);
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
@@ -28,7 +29,9 @@ it. `scripts/mutation-check.sh` checks that each rejects its mutation
 * a trap and a process end the specification rules out are rejected:
   `t_trap_rejected` (`__builtin_trap()`: `CallInTotal.trap`),
   `x_halt_rejected` (the environment exits during an `asm` block:
-  `CallInTotal.halt`).
+  `CallInTotal.halt`);
+* startup establishes the baseline invariant `Mem.EnvClosed`, for any
+  units (`Proof.CallSpec.startupEstablishes_envClosed`).
 -/
 
 namespace VerifiedCC.C.SemTestsCallSpec
@@ -363,19 +366,6 @@ theorem dead_star {c t c'} (h : Star S c t c') (hc : c.1 = .trapped ∨ c.1 = .e
     · exact (no_step_envWrong h1).elim
     · exact (no_step_halted h1).elim
 
-theorem wait_silent {stk m} {c t c'} (h : Star S c t c') : t = [] → c.1 = .wait stk m →
-    c'.1 = .wait stk m ∨ c'.1 = .trapped := by
-  induction h with
-  | refl => intro _ hc; exact .inl hc
-  | step hst hrest ih =>
-    intro ht hc
-    obtain ⟨rfl, rfl⟩ := silent_list ht
-    have h1 := hst.1
-    rw [hc] at h1
-    rcases stepWaitSilent h1 with he | he
-    · exact ih rfl he
-    · rw [(dead_star hrest (.inl he)).2]; exact .inr he
-
 theorem entry {stk m log fa args ops} {c₀ t c} (h : Star S c₀ (.callIn fa args ops :: t) c) :
     c₀ = (.wait stk m, log) → ∃ c₁, Star S c₁ t c ∧
       (c₁.1 = .envWrong ∨ (args = [] ∧ ∃ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ ∧
@@ -400,13 +390,6 @@ theorem reach_seven {m b} (h : Mem.Reachable m [.int 7] b) : Mem.Reachable m [] 
   · exact ⟨ha, .inl h⟩
   · simp at hv; subst hv; exact absurd hr (by simp [Mem.ValReach])
   · exact ⟨ha, .inr (.inr h)⟩
-
-theorem expose_eq {m m₃} (hi : Mem.EnvClosed m) (h : Mem.ExposeClosure [.int 7] m m₃) : m₃ = m := by
-  cases h with
-  | done _ => rfl
-  | step hs _ =>
-    obtain ⟨hr, hb, hsh⟩ := hs
-    rw [hi _ _ (reach_seven hr) hb] at hsh; cases hsh
 
 theorem expose_done {m} (hi : Mem.EnvClosed m) : Mem.ExposeClosure [.int 7] m m :=
   .done fun b blk hr hb => hi b blk (reach_seven hr) hb
@@ -450,9 +433,9 @@ theorem h_cases {stk m log fa args ops t c} (hs : CallerStack stk)
 
 /-- **`h` implements its specification** (`return 7`). -/
 theorem h_seven : CImplements LH EnvSpec.any hSym (retSpec seven) := by
-  intro stk m log fa args ops hs hinv _ _ _ _
+  refine Proof.CallSpec.cImplements_of_total fun stk m log fa args ops hs hinv _ _ _ _ => ?_
   have hs' := callerStack_recordEv hs (.callIn fa args ops)
-  refine ⟨⟨?safe, ?noStuck, ?ret, ?halt, ?trap, ?total⟩, ⟨?yield, ?kret⟩⟩
+  refine ⟨?safe, ?noStuck, ?ret, ?halt, ?trap, ?total⟩
   case safe =>
     intro t c h hin
     rcases h_cases hs h with ⟨-, he⟩ | ⟨m₁, -, ⟨-, n, hr⟩ | ⟨t', -, -, rfl, -⟩⟩
@@ -504,29 +487,6 @@ theorem h_seven : CImplements LH EnvSpec.any hSym (retSpec seven) := by
       obtain ⟨-, n', hn, -⟩ := key (n + 1)
       omega
     · simp at ht
-  case yield =>
-    intro t ev c stk' m' h hin hy hc
-    rcases h_cases hs h with ⟨ht, -⟩ | ⟨m₁, -, ⟨ht, -⟩ | ⟨t', -, -, ht, -⟩⟩
-    · simp at ht
-    · simp at ht
-    · cases t with
-      | nil => simp at ht; rw [ht.1] at hy; exact hy.elim
-      | cons x t => obtain ⟨rfl, -⟩ := List.cons.inj ht; exact absurd hin not_inCall_ret
-  case kret =>
-    intro t r c stk' m' h hd hc
-    rcases h_cases hs h with ⟨ht, -⟩ | ⟨m₁, hops, ⟨ht, -⟩ | ⟨t', m₃, c₂, ht, hx, hc₂, hrest⟩⟩
-    · simp at ht
-    · simp at ht
-    · cases t with
-      | nil =>
-        simp at ht
-        obtain ⟨-, rfl⟩ := ht
-        rw [expose_eq (hinv _ hops) hx] at hc₂
-        rcases wait_silent hrest rfl hc₂ with h' | h'
-        · rw [hc] at h'; cases h'; exact hinv _ hops
-        · rw [hc] at h'; cases h'
-      | cons x t =>
-        obtain ⟨rfl, -⟩ := List.cons.inj ht; simp [invDepth] at hd
 
 /-! ### One-function fixtures -/
 
@@ -735,5 +695,10 @@ theorem x_halt_rejected : ¬ CImplements LX EnvSpec.any ⟨none, "x"⟩ (retSpec
   obtain ⟨hT, -⟩ := hI [] (fnMem "x") [] 64 [] [] trivial (fun _ h => by cases h; exact fnMem_closed _)
     ⟨0, _, rfl, rfl, rfl⟩ trivial trivial (fn_admits (d := xF) (body := xBody) rfl rfl)
   exact hT.halt [.asm xInfo [], .exit 0 []] _ x_runs (by simp [InCall, invDepth]) rfl
+
+/-! ### Startup -/
+
+/-- Startup establishes the baseline invariant, for any units. -/
+example : StartupEstablishes LH Mem.EnvClosed := Proof.CallSpec.startupEstablishes_envClosed LH
 
 end VerifiedCC.C.SemTestsCallSpec

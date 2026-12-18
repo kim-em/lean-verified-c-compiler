@@ -10002,11 +10002,14 @@ about the open semantics `openLTS` in an environment `E`.
   (`Mem.Reachable` with no roots) is shared. Without it a return could
   have no step: `retOut` shares what the result reaches
   (`ExposeClosure`), and sharing a block needs a placement for it. The
-  semantics keeps it: at startup, and at every reachable waiting state
-  where a callback is admissible, since such a state's memory is made by
-  an `ExposeClosure` (an external call, a return to the environment, an
-  `asm` block with `"memory"`) or by the environment's operations, which
-  keep it (proved in the follow-up PR 2a′). An `asm` block without
+  semantics keeps it (`VerifiedCC/Proof/CallSpec/EnvClosed.lean`): at
+  startup (`startupEstablishes_envClosed`), and at every reachable
+  waiting state where a callback is admissible, since such a state's
+  memory is made by an `ExposeClosure` (an external call, a return to
+  the environment, an `asm` block with `"memory"`) or by the
+  environment's operations, which keep it (`good_star`). So every
+  function keeps it (`keepsInv_envClosed`), and `CImplements` asks only
+  `CallInTotal` (`cImplements_of_total`). An `asm` block without
   `"memory"` shares nothing, so it waits in a memory that need not
   satisfy it, and no callback is admissible there.
 * **`StartupEstablishes L Inv`**: every startup memory whose static
