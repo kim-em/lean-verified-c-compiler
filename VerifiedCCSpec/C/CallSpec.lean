@@ -284,7 +284,8 @@ excuses `envWrong`; nothing after it needs excusing, since `.wrong` has
 no step. The units' own fallbacks (`Step.retOutShareUB`,
 `Step.asmS0PlaceUB`) are steps from computing states and are not
 excused. The tests take it at a call's entry (`h_seven`); the callback
-fixtures (#519) take it during a nested call. -/
+fixtures (#519) take it at the entry of a callback attempted with a
+nonempty waiting stack (`ep_nested`). -/
 def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) : Prop :=
   ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
     m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁

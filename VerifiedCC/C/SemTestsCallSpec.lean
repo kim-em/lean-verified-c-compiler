@@ -67,8 +67,9 @@ holds either way).
   `CallInTotal.total`);
 * a trap and a process end the specification rules out are rejected:
   `t_trap_rejected` (`__builtin_trap();`: `CallInTotal.trap`),
-  `x_halt_rejected` (the environment exits during an `asm` block, and
-  the specification allows every outcome but that: `CallInTotal.halt`),
+  `x_halt_rejected` (the environment exits during an `asm` block; the
+  specification rejects every process end: `CallInTotal.halt`),
+  `x_abort_rejected` (an abort, which `noAbortSpec` alone rejects),
   both stated of `CallInTotal` at the configuration their runs start
   from.
 
@@ -904,6 +905,16 @@ theorem envPlace_own_ops : ¬ EnvPlaceStep {} (.wait [] SemTestsDeep.mFr, []) (s
   cases h0; cases hl
   simp only [envRespOps, Option.some.injEq] at hr; subst hr
   exact hn ⟨_, .nil⟩
+
+/-- **A step from a computing state is no environment placement failure**
+(`EnvPlaceStep`'s waiting-state clause), even with an environment label
+whose operations fail for want of a placement (`mFr_read_fails`): the
+units' own fallbacks are not excused. -/
+theorem envPlace_needs_wait :
+    ¬ EnvPlaceStep {} (.stmt .null .stop hAct [] SemTestsDeep.mFr, [])
+      (some (.callIn 64 [] [.read (Mem.addrBound - 8) 0])) := by
+  rintro ⟨stk, m, ev, ops, h0, -⟩
+  cases h0
 
 /-- A shared integer byte 0, at the fragment's address in `mFr`. -/
 def intSh : Block :=
@@ -2322,7 +2333,8 @@ def noHaltSpec : CallSpec where
 /-- **A process end the specification rules out is rejected**
 (`CallInTotal.halt`): during `x`'s block, the environment exits. Stated
 at the configuration `x_runs` starts from, where `noHaltSpec` allows
-every other outcome (in another memory, one with a live block that has
+every return and trap and rejects every process end, the exit here and
+the abort of `x_runs_abort` alike (in another memory, one with a live block that has
 no placement, the block would be the units' fallback
 `Step.asmS0PlaceUB` instead). -/
 theorem x_halt_rejected : ¬ CallInTotal LX EnvSpec.any noHaltSpec [] (fnMem "x") [] 64 [] [] := fun hT =>

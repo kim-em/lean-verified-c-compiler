@@ -301,9 +301,9 @@ and write memory other than its operands' (`asmMemory`: a `"memory"`
 clobber, or a basic `asm` with a non-empty template, whether or not the
 code accesses memory; #236, *the first exit*). This holds whether or not a callback is
 admissible at once. It alone does not make a callback that the
-contract admits only later in the same foreign turn start from `Inv`
+contract admits only later, while the same foreign operation is pending, start from `Inv`
 (the environment's steps in between may break it, and an earlier
-callback of the same turn may return in between); with the next
+callback during the same pending operation may return in between); with the next
 premise, which covers the environment's steps, and the earlier
 callback's return guarantee (`KeepsInv`), such a callback also starts
 from `Inv` in every outcome of its own operations, even while an outer invocation is suspended (an invocation may
@@ -318,7 +318,13 @@ environment transition between entries preserves or re-establishes
 operations, before decoding and binding (a whole `Step` preserving it
 is not enough: an allocation can take `next` from 1 to 2 and the binding
 from 2 to 3, so `next ≠ 2` holds at both ends but not after the
-operations), it derives the call-safety premise and the image guarantee.
+operations), it derives the call-safety premise and the image guarantee,
+except where a permitted environment response takes the placement
+fallback (`Step.envPlaceUB`, which `CallInTotal.safe` excuses and
+`Sem.Safe` does not): `SafeAt` needs a further premise, for #240, that
+no reachable environment response, at an entry or between invocations,
+takes it (an invariant can hold throughout while a permitted read
+cannot place an unrevealed block, `mFr_read_fails`).
 A function whose safety depends on a private divisor set by an earlier
 call keeps its proof at the image. With only #36's snapshot part, there
 is no separate top-level environment turn: with no pending call,

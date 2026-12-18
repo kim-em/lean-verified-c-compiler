@@ -6457,15 +6457,16 @@ fixtures of `VerifiedCC.C.SemTests`) takes a memory with a live block at its `ne
 the other clauses. `pk_not_admits` does not kill `cs-admits-all-outcomes`
 other than by breaking its proof: with no operations, its one outcome
 makes the added premise hold, so the statement stays true; the read of
-`fuc_not_admits` reveals `p` at 64 in only some outcomes. The 53
+`fuc_not_admits` reveals `p` at 64 in only some outcomes. The 54
 identifiers of the table were run together in one batch (`python3
-scripts/mutation_check.py -j 4` followed by the 53 identifiers, with
-`LAKE_ARTIFACT_CACHE=false`): 53/53 killed by the named test.
+scripts/mutation_check.py -j 4` followed by the 54 identifiers, with
+`LAKE_ARTIFACT_CACHE=false`): 54/54 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
 entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
-step by `hN_unsafe`); the mid-call case, an environment response inside
-a call whose `CImplements` holds, is tested with the callback fixtures
-(#519), with its own mutant. So is `KeepsInv.yield`'s `InCall t` guard
+step by `hN_unsafe`); the nested case, a callback attempted with a
+nonempty waiting stack, is tested with the callback fixtures (#519,
+`ep_nested`, a `CallInTotal` judgment of that one attempt; its mutant
+`cs-envplace-toplevel` restricts the exception to an empty stack). So is `KeepsInv.yield`'s `InCall t` guard
 (a yield after the invocation has returned is not asked about), with
 its own fixture and mutant in #519.
 
@@ -6476,6 +6477,7 @@ its own fixture and mutant in #519.
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_seven admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
+| `cs-envplace-wait-drop` | C/CallSpec | EnvPlaceStep: the step need not be from a waiting configuration (nor its memory the configuration's), so a computing state's step with an environment label whose operations fail for want of a placement is excused | C/SemTestsCallSpec `envPlace_needs_wait` | not measured |
 | `cs-envplace-fail-drop` | C/CallSpec | EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused | C/SemTestsCallSpec `envPlace_needs_fail` | not measured |
 | `cs-envplace-ops-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the response's own | C/SemTestsCallSpec `envPlace_own_ops` | not measured |
 | `cs-envplace-outcome-drop` | C/CallSpec | EnvPlaceStep: operations with an outcome are excused where another way of taking them fails | C/SemTestsCallSpec `envPlace_needs_no_outcome` | not measured |
