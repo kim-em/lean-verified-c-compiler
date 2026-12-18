@@ -1223,6 +1223,22 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Objects that cannot all be placed below the bound** (issue #309,
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
+  `Env.lean`, `Args.lean`, `Step.lean`): see `Block.Fits`,
+  `Mem.Consistent`, `Mem.Placement`, `Mem.KeepsBound`, `EnvOps.alloc`,
+  `EnvBadOps.allocBad` and `ArgsMem.mk` (and the proved lemma
+  `Proof.CStep.alloc_consistent`). The trust is that these rules are the
+  model's, not C17's: C17
+  sets no limit on the number of objects (5.2.4.1 gives minimum
+  capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
+  `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
+  the rules of restriction 1, see `SemTestsRestriction1.table` (issue
+  #313; the legacy per-placement rules, #375). For the target's
+  addresses, see `Bridge.MemInv.placement` and `MemInv.keepsBound`. The
+  statement text of `Correctness.lean` is unchanged (its dependency fingerprints
+  change). Proof-level interfaces, such as the bridge's placement
+  witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the

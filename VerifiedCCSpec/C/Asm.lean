@@ -247,23 +247,7 @@ def asmOutType (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isSome
   | _ => false
 
-/-- The operands can be given a meaning: a register output is of a
-non-volatile integer type other than a `bits` one, pointer type, or
-`float` or `double`, with an access (`asmOutType`), a register or
-immediate input (an rvalue) is of one of these types or a `bits` one
-(`asmAbiType`), and a
-memory operand (a memory output, or an input that is an lvalue) is of a
-type with a size and alignment. A block with another operand is outside
-the semantics (it is stuck, a documented refusal): a register output of
-a volatile object would be a volatile store made by the block's end; a
-register operand of another type is refused by `asmOutType` and
-`asmAbiType`: most such types have no ABI value in the semantics yet,
-and an enumerated one, which has (`ToAbi.enum`), is not yet admitted as
-an operand; a memory operand of an incomplete type
-has no extent the block may access; and one of size 0 (a GNU
-zero-length array) would be one past an object as readily as an object
-(`Mem.Resolve` accepts an offset at the end of a block for no bytes),
-so it is refused until it is modelled. -/
+/-- The `asm` operand check (see `asmOutType` and `asmAbiType`). -/
 def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
     (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧
@@ -361,6 +345,15 @@ def AsmOutsDisjoint (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
     items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
     accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
     m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →
+    b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
+
+/-- The register-output overlap guard of `Step.asmPlaceUB` (see
+`AsmOutsDisjoint`). -/
+def AsmOutsApart (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
+  ∀ (i j : Nat) (it jt : AsmItem) p fp q fq c al c' al' b off b' off', i ≠ j → items[i]? = some it →
+    items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
+    accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
+    m.Resolve (m.norm p) c.size 1 b off → m.Resolve (m.norm q) c'.size 1 b' off' →
     b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
 
 /-- The footprints of the operands' evaluations, each with the accesses
