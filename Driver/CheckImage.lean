@@ -297,11 +297,14 @@ def emitC (hostPieLevel : Options → IO Nat)
     | .error e => return ← fail e
   let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o) }
   match ← CUnit.compileC path o with
-  | .ok o =>
+  | .ok (_, s) =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
-    -- review).
-    (match out with | some f => if f == "-" then IO.print o.asm.print else IO.FS.writeFile f o.asm.print
-                    | none => IO.print o.asm.print)
+    -- review). The text is `emitText`'s, which `-S` writes followed by
+    -- the unit's record note (`.note.vcc.unit`; #110): this output has no
+    -- note, so an object assembled from it carries no record for a
+    -- separate link's replay. Written checked (#385, a2).
+    (match out with | some f => if f == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked f s.toUTF8
+                    | none => CUnit.writeStdoutChecked s.toUTF8)
     return 0
   | .error e => fail e
 
@@ -452,7 +455,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     return 1
   | none, some n =>
     match lookupUnit n >>= CompiledUnit.asm with
-    | .ok s => (match out with | some f => IO.FS.writeFile f s | none => IO.print s); return 0
+    | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => CUnit.writeStdoutChecked s.toUTF8); return 0
     | .error e => fail e
   | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
 

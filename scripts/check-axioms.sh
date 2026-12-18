@@ -25,7 +25,8 @@ print(roots[0])' "$lakefile" "$1"
 }
 # read_compiler FILE: the compiler file's options for
 # CheckStatementType (`c_args`), the driver's and the executable's modules
-# (`c_mods`) and the driver theorem (`c_thms`, whose axioms are checked).
+# (`c_mods`) and the driver's two equations (`c_thms`, `driver-eq` and
+# `emit-eq`, whose axioms are checked).
 # Each key exactly once (PR #96's first review). The temporary file is
 # removed on every return (fourth review).
 read_compiler() {
@@ -203,6 +204,8 @@ def probeMainNoEmit : IO Unit := do IO.println (← probeToAsmNone 1)
 def probeMainAside : IO Unit := do IO.println (← probeToAsmAside 1)
 def probeMainBypass : IO Unit := do
   IO.println (← probeToAsm 1); IO.println (repr (probeEntry 2 2).toOption)
+def probeMainBypassC : IO Unit := do
+  IO.println (← probeToAsm 1); IO.println (repr (probeCompiler 2 2).toOption)
 partial def probeLoop (n : Nat) : IO Unit := do
   if n = 0 then IO.println (← probeToAsm 1)
   else IO.println (repr (probeEntry n n).toOption); probeLoop (n - 1)
@@ -211,7 +214,7 @@ LEAN
 # One executable root per scenario, each with Lean's unqualified `main`
 # (the check reads no other; PR #96's third review). Decoy: a helper of
 # the same module runs the compiler as it should, `main` does not.
-for x in Main Mention None NoEmit Aside Bypass Loop; do
+for x in Main Mention None NoEmit Aside Bypass BypassC Loop; do
   printf 'import AxiomProbeDrv\ndef main : IO Unit := probeMain%s\n' "${x/#Main/}" > "$scratch/src/AxiomProbeExe/$x.lean"
 done
 printf 'import AxiomProbeDrv\ndef helper : IO Unit := probeMain\ndef main : IO Unit := probeMainNone\n' \
@@ -222,7 +225,7 @@ probe_build() { # MODULE
     "$probe_lib" "$probe_lib/$f" "$scratch/src/$f.lean" "$scratch/src"
 }
 for m in AxiomProbe AxiomProbeDrv AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
-    AxiomProbeExe.Aside AxiomProbeExe.Bypass AxiomProbeExe.Loop AxiomProbeExe.Decoy; do
+    AxiomProbeExe.Aside AxiomProbeExe.Bypass AxiomProbeExe.BypassC AxiomProbeExe.Loop AxiomProbeExe.Decoy; do
   probe_build $m >"$scratch/build.log" 2>&1 || { echo "check-axioms selftest: probe $m did not build: $(head -5 "$scratch/build.log")"; exit 1; }
 done
 lean_run scripts/CheckAxioms.lean AxiomProbe probeGood >/dev/null \
@@ -234,7 +237,7 @@ done
 # The probes' executables, for the lakefile check of the exe line.
 mkdir -p "$scratch/lake"
 lakefile=$scratch/lake/lakefile.toml
-{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy; do
+{ for x in Main Mention None NoEmit Aside Bypass BypassC Loop Decoy; do
     printf '[[lean_exe]]\nname = "probe-%s"\nroot = "AxiomProbeExe.%s"\n\n' "$(tr '[:upper:]' '[:lower:]' <<<"$x")" "$x"
   done
   printf '[[lean_exe]]\nname = "probe-drv"\nroot = "AxiomProbeDrv"\n\n[[lean_exe]]\nname = "probe-noroot"\n'
@@ -317,6 +320,25 @@ selftest_list "an emission statement about another function is refused" reject \
 # emission path through the emission.
 selftest_list "an executable that runs the entry point besides the driver is refused" reject \
   'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" "$(set_line exe probe-bypass AxiomProbeExe.Bypass)"
+# Issue #110: the entry point is forbidden wherever it is defined.
+selftest_list "an executable that runs the entry point outside the pipeline's modules is refused" reject \
+  'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" \
+  "$(set_line exe probe-bypass AxiomProbeExe.Bypass | sed 's|^pipeline .*|pipeline AxiomProbeElsewhere|')"
+selftest_list "an executable that runs the compiler outside the pipeline's modules is refused" reject \
+  'other than through probeDriver: main → probeMainBypassC → probeCompiler$' "$ok" \
+  "$(set_line exe probe-bypassc AxiomProbeExe.BypassC | sed 's|^pipeline .*|pipeline AxiomProbeElsewhere|')"
+selftest_list "an executable that runs the entry point of a data module is refused" reject \
+  'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" \
+  "$(set_line exe probe-bypass AxiomProbeExe.Bypass)\ndata AxiomProbe\n"
+selftest_list "an allowed check that is the entry point is refused" reject \
+  'the allowed check probeEntry is the entry point itself' "$ok" \
+  "$(set_line exe probe-bypass AxiomProbeExe.Bypass | sed 's|^allow .*|allow probeCheck probeEntry|')"
+selftest_list "an allowed check that is the compiler is refused" reject \
+  'the allowed check probeCompiler is the compiler itself' "$ok" \
+  "$(set_line exe probe-bypassc AxiomProbeExe.BypassC | sed 's|^allow .*|allow probeCheck probeCompiler|')"
+selftest_list "an executable that runs the compiler of a data module is refused" reject \
+  'other than through probeDriver: main → probeMainBypassC → probeCompiler$' "$ok" \
+  "$(set_line exe probe-bypassc AxiomProbeExe.BypassC)\ndata AxiomProbe\n"
 selftest_list "an executable whose partial def runs the entry point is refused" reject \
   'probeLoop._unsafe_rec → probeEntry' "$ok" "$(set_line exe probe-loop AxiomProbeExe.Loop)"
 selftest_list "an executable that never reaches the driver is refused" reject 'executable.s main does not reach probeDriver' "$ok" \
