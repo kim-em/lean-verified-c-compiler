@@ -19,9 +19,13 @@ instead, `[slice.asm-shared]`), and applies `common` and
 `nocommon` (`GlobalVar.common` records whether the result is a common
 symbol, which `[slice.global]` refuses), except when they are written in
 the pointer part of a declarator, after a `*`: there the frontend's
-`declarator` keeps only `aligned`, while GCC attaches them to the
-declaration and honours most of them there
-(`int * __attribute__((section(".bank"))) x;` is in `.bank`). So those four, and the other symbol attributes the frontend
+`declarator` keeps only `aligned`, while GCC can attach them to the
+declaration and honour most of them there
+(`int * __attribute__((section(".bank"))) x;` and
+`int ** __attribute__((section(".bank"))) y;` are in `.bank`; after the
+first `*` of two, in `int * __attribute__((section(".bank"))) *z;`,
+GCC ignores it, with a warning, and `z` is in `.bss`). The driver
+refuses them after any `*`. So those four, and the other symbol attributes the frontend
 keeps elsewhere (`weak`, `alias`, `visibility`, `tls_model`,
 `gnu_inline`: GCC makes `int * __attribute__((weak)) x;` weak), are
 refused in that position (`pointerAttrs`). The frontend discards
@@ -70,7 +74,8 @@ the preprocessed tokens (after macro replacement, which can reorder
 them).
 
 Positions: with the built-in preprocessor's provenance each token gets
-its exact column (`placementAttrsIn`), but its line is the presumed
+a 1-based byte column (`placementAttrsIn`): its own, or for a token of
+a macro expansion that of the outermost macro invocation; but its line is the presumed
 line that the preprocessed text's line markers give it. After a backslash-newline splice (C17 5.1.1.2p1,
 phase 2) that can be the line where the logical line starts, so the
 refusal can point at the wrong line of the splice; the unit is refused

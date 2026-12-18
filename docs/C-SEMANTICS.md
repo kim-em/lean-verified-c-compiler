@@ -11126,8 +11126,9 @@ intake on the elaborated symbol entries it checks, `[slice.attribute]`
 reference through another name being refused as `[slice.asm-shared]`), and `common` and `nocommon` are applied by the
 frontend, the intake refusing a resulting common symbol,
 `[slice.global]`, except after a pointer declarator's `*`, where the frontend keeps only
-`aligned` while GCC attaches them to the declaration (and honours most
-of them there): there the driver
+`aligned` while GCC can attach them to the declaration (and honour most
+of them there; not after the first `*` of `int * __attribute__((section(".bank"))) *z;`,
+where it ignores `section`): after any `*` the driver
 refuses them, and the other symbol attributes the frontend keeps
 elsewhere (`weak`, `alias`, `visibility`, `tls_model`, `gnu_inline`),
 too, `[slice.placement-attribute]`; and so, conservatively, is any
