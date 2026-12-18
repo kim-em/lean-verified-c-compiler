@@ -145,7 +145,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   `_np` names stay refused unless a later ruling admits them;
 * a reference to a pinned-libc function returning a pointer into libc's own TLS, `__errno_location` excepted (CONCURRENCY.md, 2.3: `__ctype_b_loc`, `__ctype_tolower_loc`, `__ctype_toupper_loc`, so the `<ctype.h>` macro forms; the function forms stay admitted where the call resolves to the external libc function), which C17 defines for the macro forms;
 * a reference to `__libc_single_threaded` (CONCURRENCY.md, 2.2: the pinned `pthread_create` clears it before allocating the stack, a write no contract models), a GNU extension C17 does not define;
-* a reference to `strerror` (CONCURRENCY.md, 2.3: the pinned glibc frees an unknown error number's message when the calling thread ends; a foreign-supplied pointer to it, or into such a message, is `envBad`, `docs/TRUST.md`), which C17 defines;
+* a reference to `strerror` (which C17 defines), `strerror_l`, `strsignal` or `dlerror` (CONCURRENCY.md, 2.3: the pinned glibc can return a buffer it frees when the calling thread ends; a foreign-supplied pointer to one, or into such a buffer, is `envBad`, `docs/TRUST.md`);
 * every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
   the refused forms; the round-139 ruling): calls to, and the address
   of, every function with a `FILE *` parameter or result and every
