@@ -864,7 +864,9 @@ The design:
   arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
   floats flag the intake admits a variadic call with a floating named
   argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
-  calls needs `%al` to count the named SSE arguments (psABI 3.5.7).
+  calls needs `%al` to be an upper bound, at most 8, on the vector
+  registers the call uses, the named SSE arguments counted (psABI 3.5.7,
+  `AlOk`; the exact count is one such bound).
   Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
@@ -1301,8 +1303,9 @@ landed; the assembly's part D and the pin flip are open:
   flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
   floating types are the same type, so a call's signature is the
   callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`). An
-  external call's signature is that of every declaration of its symbol
-  in the lowered units (`Common.extSigOK_of_extCallOK`, with the units'
+  external call's signature agrees with every declaration of its symbol
+  in the lowered units (it is the declaration's, or, for a variadic one,
+  starts with its parameters and has its result) (`Common.extSigOK_of_extCallOK`, with the units'
   declarations `us.map (·.decls)`), through the environment's definition
   type, which C asks to be compatible with each declaration and with the
   call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here

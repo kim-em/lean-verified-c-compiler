@@ -7,7 +7,9 @@
    unsigned, l long, m unsigned long, p pointer to int, read through, n
    pointer to int, 1 if null and 0 otherwise), and folds them into one
    value (a polynomial in unsigned arithmetic); vput stores the same
-   fold of its arguments in vput_seen, for a call of a void function; vmix_al (al.S) records the %al vmix is entered with first. */
+   fold of its arguments in vput_seen, for a call of a void function.
+   vmix_al and vput_al (al.S) record the %al the callee is entered with
+   first. */
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;

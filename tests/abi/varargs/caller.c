@@ -11,17 +11,18 @@
    arithmetic, so that an argument in another register, or with wrong
    bits in the width va_arg reads, almost surely changes it; a pointer is
    observed by what it points to, or by whether it is null), and a call
-   of the void vput, whose fold the callee stores in vput_seen. That
+   of the void vput (through vput_al), whose fold the callee stores in
+   vput_seen. That
    the frontend promotes a narrow argument is not observable here (the
    emitter extends narrow arguments to 32 bits whatever their type); it is
    the intake's (Slice.checkConv, defaultArgPromotion) and the frontend's.
    The %al of every call must be at most 8 (psABI 3.5.7: an upper bound on
    the vector registers used, which is 0 here); vmix_al_seen starts at
-   0xff, so a call that does not reach vmix_al fails too. It exits 0 on
+   0xff, so a call that does not reach vmix_al or vput_al fails too. It exits 0 on
    success, the failing call's number (1 to 8) for a wrong value, and 100
    plus it for a %al above 8. */
 unsigned long vmix_al(const char *kinds, ...);
-void vput(const char *kinds, ...);
+void vput_al(const char *kinds, ...);
 extern unsigned char vmix_al_seen;
 extern unsigned long vput_seen;
 
@@ -73,8 +74,8 @@ int main(void) {
   vmix_al_seen = 0xff;
   if ((r = check(vmix_al(ini, c, np, c2), fold(fold(fold(17, 65), 1), 90), 7))) return r;
   vput_seen = 0;
-  vput(iu, sc, u);
-  vmix_al_seen = 0;
+  vmix_al_seen = 0xff;
+  vput_al(iu, sc, u);
   if ((r = check(vput_seen, fold(fold(17, 0 - 7UL), 4000000000UL), 8))) return r;
   return 0;
 }

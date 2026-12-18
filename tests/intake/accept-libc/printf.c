@@ -8,7 +8,8 @@
    (six in all, every one in a register). snprintf writes into a local
    buffer, or, with size 0, a null one (C17 7.21.6.5p2: nothing is
    written), and its result, the length it would have written, is printed.
-   calls (one name per call site): printf printf printf printf printf fprintf snprintf printf snprintf printf snprintf printf */
+   A last fprintf writes to stderr with no newline, before a printf.
+   calls (one name per call site): printf printf printf printf printf fprintf snprintf printf snprintf printf snprintf printf fprintf printf */
 #include <stdio.h>
 
 static int twice(int x) { return 2 * x; }
@@ -23,6 +24,7 @@ int main(void) {
   char into[] = "%d-%d-%d";
   char got[] = "snprintf wrote [%s], %d\n";
   char word[] = "word";
+  char prog[] = "progress";
   char size[] = "snprintf would write %d\n";
   char buf[16];
   char ch = 'A';
@@ -48,5 +50,7 @@ int main(void) {
   printf(got, buf, n);
   n = snprintf(0, 0, into, 1, 22, 333);
   printf(size, n);
+  fprintf(stderr, prog);
+  printf(hello);
   return 0;
 }

@@ -23,6 +23,9 @@ Usage: python3 -I abi.py run --seeds A:B [--cc CC] [-j N] [--out DIR]
        python3 -I abi.py narrow [--cc CC] [--values]
          the narrow-integer test (tests/abi/narrow/); exit 0 pass,
          1 an observed mismatch, 2 a build failure or no completed run
+       python3 -I abi.py varargs [--cc CC] [--link-cc CMD]
+         the varargs calls test (tests/abi/varargs/); exit statuses as
+         narrow's
 The compiler under test is --cc, else $CC_UNDER_TEST, else lean-cc.
 """
 
@@ -410,7 +413,10 @@ def cmd_varargs(a):
     and reported a mismatch (the caller's status names the failing call: 1
     to 8 a wrong value, 101 to 108 a %al above 8); 2 if a part does not
     build or link, or the program did not run to completion (a crash, a
-    timeout or another status), which is never taken for a mismatch."""
+    timeout or another status), which is never taken for a mismatch. With
+    --link-cc, the objects are linked by that command instead (split as a
+    command line: lean-cc with -fvcc-require-image-check, so that its
+    checked link resolves the GCC objects' own definitions)."""
     cc = harness.cut_argv(a.cc)
     try:
         scratch = tempfile.mkdtemp(prefix="abi-varargs-", dir=os.environ.get("TMPDIR"))
@@ -429,7 +435,8 @@ def cmd_varargs(a):
                 return 2
             objs.append(o)
         exe = os.path.join(scratch, "varargs")
-        st, _, err = harness.run(["gcc"] + harness.CODE_MODEL_LD + objs + ["-o", exe], timeout=300)
+        link = harness.shlex.split(a.link_cc) if a.link_cc else ["gcc"] + harness.CODE_MODEL_LD
+        st, _, err = harness.run(link + objs + ["-o", exe], timeout=300)
         if st != 0:
             print("abi: varargs: link failure: " + harness.decode(err), file=sys.stderr)
             return 2
@@ -438,7 +445,8 @@ def cmd_varargs(a):
             print("varargs abi ok")
             return 0
         if isinstance(st, int) and 1 <= st <= 8:
-            print(f"FAIL varargs: call {st} of caller.c: vmix's value differs from its fold")
+            got = "vput_seen, the void vput's record," if st == 8 else "vmix's value"
+            print(f"FAIL varargs: call {st} of caller.c: {got} differs from its fold")
             return 1
         if isinstance(st, int) and 101 <= st <= 108:
             print(f"FAIL varargs: call {st - 100} of caller.c: %al above 8 (psABI 3.5.7)")
@@ -471,6 +479,7 @@ def main(argv):
     o.add_argument("--skip-probes", action="store_true", help="skip abi_probes (abi_run is still probed)")
     v = sub.add_parser("varargs")
     v.add_argument("--cc", help="compiler of caller.c (default $CC_UNDER_TEST, else lean-cc)")
+    v.add_argument("--link-cc", help="link command (default gcc -no-pie)")
     n = sub.add_parser("narrow")
     n.add_argument("--cc", help="compiler of narrow.c (default $CC_UNDER_TEST, else lean-cc)")
     n.add_argument("--values", action="store_true", help="skip the probes that index with an argument")

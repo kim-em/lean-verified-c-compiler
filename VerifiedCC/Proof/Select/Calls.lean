@@ -168,9 +168,10 @@ theorem abi_width (v : FVal) :
   cases t <;> rfl
 
 /-- **The selected external call fits the declarations** (`Mx.declFits`)
-when the flat call's signature is every declaration's (`Lc.ExtSigOK`):
-the arguments have the signature's parameter types, and a destination
-its result type. -/
+when the flat call's signature agrees with every declaration
+(`Lc.ExtSigOK`: it is the declaration's, or, for a variadic one, starts
+with its parameters and has its result): the arguments have the
+signature's parameter types, and a destination its result type. -/
 theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : List FVal} {ρs : Regs}
     {dst : Option ATemp} (hx : Lc.ExtSigOK (gs.map (·.decls)) name sig)
     (hab : abiArgs ρs rs = vs.map Cfg.FVal.abi) (htypes : vs.map (·.1) = sig.params) :

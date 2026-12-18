@@ -1133,7 +1133,7 @@ block-scope `static` array (refused as every block-scope static is,
 
 ## Calls of variadic functions (decision 50 PR D, issue #687)
 
-The intake accepts calls of variadic functions (`printf`, `fprintf`,
+The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of separately compiled foreign
 units), not variadic
 definitions, `va_list` objects, definitions with a `va_list` parameter,

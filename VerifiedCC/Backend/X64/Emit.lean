@@ -541,7 +541,8 @@ every directive of the model is placeable (`dirPlaceable`), every call
 passes at most six arguments (`callArgsOk`; `Bounds` bounds every
 non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
-its declaration's widths (`callDeclared`), and every entry of
+its declaration's widths, or, for a variadic declaration, starts with
+its parameters' widths and has its result's (`callDeclared`), and every entry of
 `u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
 keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no

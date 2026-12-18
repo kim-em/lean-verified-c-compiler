@@ -463,6 +463,15 @@ check("reasons: a variadic definition's slice.function and slice.abi refusals ar
       == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
+# Codex #690 round 4: a call passing seven arguments with a trailing
+# double has both refusals at the call (the Lean test
+# variadic_call_both_refusals), so neither is the program's only blocker.
+check("reasons: a seven-argument call with a trailing double is varargs-calls and floats",
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 7 arguments; the slice passes at most 6, all "
+            "in registers", "a.c", 4, 10),
+           ("slice.type", "a variadic argument of 'g' has type 'double', outside the slice (only the integer types "
+            "other than __int128, and pointers to slice types, const or not, not volatile)", "a.c", 4, 30))
+      == ["floats", "varargs-calls"])
 check("classify: a floating trailing argument of a variadic call is floats, a structure one aggregates",
       gen.classify("slice.type", "a variadic argument of 'printf' has type 'a structure or union type', outside "
                    "the slice (only the integer types other than __int128, and pointers to slice types, const or "

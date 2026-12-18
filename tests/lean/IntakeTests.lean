@@ -2175,6 +2175,15 @@ theorem variadic_call_checked :
     ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
   decide +kernel
 
+/-- With floats on, a floating *named* argument of a variadic call is not
+`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
+trailing one is. -/
+theorem variadic_named_double :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections) =
+    ([], ["slice.type"]) := by
+  decide +kernel
+
 /-- Seven arguments with a trailing `double` (floats on) get both
 refusals, the count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :

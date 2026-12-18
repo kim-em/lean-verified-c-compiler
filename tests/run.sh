@@ -2445,8 +2445,9 @@ void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
-/* The record goes through vfprintf, which is not wrapped: fprintf is. */
-static void trace(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap); }
+/* The record goes to its own descriptor, 3 (not the program's stderr,
+   which fprintf may write), through vdprintf, which is not wrapped. */
+static void trace(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vdprintf(3, fmt, ap); va_end(ap); }
 void *__wrap_malloc(size_t n) { trace("malloc %zu\n", n); return __real_malloc(n); }
 void __wrap_free(void *p) { trace("free %s\n", p ? "ptr" : "null"); __real_free(p); }
 void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); return __real_memset(d, c, n); }
@@ -2488,7 +2489,8 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # memcpy, printf, fprintf and snprintf, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
   # fprintf's stream and snprintf's size; each line is the name, a space
-  # and its details), and forward them to the C library (the variadic ones
+  # and its details, written to descriptor 3, apart from the program's
+  # stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
@@ -2501,10 +2503,10 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
     trc=0
     for w in gcc lean; do
-      "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
+      "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" 3> "$o/$w-trace.txt" || trc=1
       cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
-      cp "$o/$w-traced.stderr" "$o/$w-trace.txt"
     done
+    cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || trc=1
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
@@ -2519,20 +2521,28 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
 # A variadic prototype's arity is its fixed parameters' count (issue #687;
-# ImageCheck.protosOf): the replay of printf.c's checked link derives
+# ImageCheck.protosOf): the replay of printf.c's checked link, from the
+# source (--c-unit) or from the image's own unit records, derives
 # printf:1 whatever its calls pass, accepts it explicitly, and refuses
 # printf:2.
 o="$out/accept-libc-printf"; f="$root/tests/intake/accept-libc/printf.c"
 if [ -x "$o/dyn" ]; then
   "$cc" --check-image="$o/dyn" --c-unit="$f" 2>"$o/replay.err" \
     && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:1 2>>"$o/replay.err" \
-    && pass "accept-libc printf: the replay derives and accepts printf:1, its fixed parameters' count" \
+    && "$cc" --check-image="$o/dyn" 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --foreign=printf:1 2>>"$o/replay.err" \
+    && pass "accept-libc printf: the replay (from the source and from the image's records) derives and accepts printf:1, its fixed parameters' count" \
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
     || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
+  "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
+    && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
+    || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay3.err" \
+         && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
+         || fail "accept-libc printf: --foreign=printf:2 (records): $(head -3 "$o/replay3.err")"; }
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake

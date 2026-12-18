@@ -14,8 +14,10 @@ compatible prototyped function types (6.7.6.3p15) to the same signature
 (`sigOf?`). So an external call checked against the environment's
 definition (`C.ExtCallOK`: every declaration of the function compatible
 with the definition's type `t`, 6.2.7p2, and the call's type compatible
-with `t`, 6.5.2.2p9) has the signature of every prototyped declaration
-(`extSigOK_of_extCallOK`), though compatibility is not transitive: the
+with `t`, 6.5.2.2p9) agrees with every prototyped declaration: the
+call's signature is the declaration's, or, for a variadic declaration,
+starts with its parameters and has its result (`Lc.DeclSigOK`; the call
+is lowered at `Slice.callType`; `extSigOK_of_extCallOK`), though compatibility is not transitive: the
 lowered signature forgets what makes it fail (array lengths, pointees).
 Across units (`C.tyCompatIn`) an enumerated type may be compatible with
 an integer type (C17 6.7.2.2p4), which `sigOf?` lowers where it fails on

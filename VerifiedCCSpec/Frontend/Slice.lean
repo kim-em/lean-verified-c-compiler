@@ -1434,8 +1434,9 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
 
 /-- The most arguments a call passes: all of them in the six integer
 argument registers (psABI §3.2.3; the emitter has no stack arguments
-yet). `Bounds` bounds a function type the unit declares, defines or
-uses by it (`Bounds.maxParams`); a call of a variadic function, which
+yet). `Bounds` bounds by it the parameters of the unit's definitions,
+of the declarations it uses and of its calls' function types
+(`Bounds.maxParams`); a call of a variadic function, which
 can pass more than its type's parameters (or only them, C17 6.5.2.2p7),
 is bounded by it here (`checkVaArgs`, `Typed.callArity`), as a total
 count, though with the floats flag a floating fixed parameter would go

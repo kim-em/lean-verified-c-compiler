@@ -239,8 +239,11 @@ this implementation, not of C:
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
-  the unit defines, or declares and uses, and no call, has more than six parameters (all in
-  registers, until the ABI slice), and no object the unit defines, or
+  the unit defines, or declares and uses, and no call's function type,
+  has more than six parameters (all in registers, until the ABI slice;
+  a direct call of a variadic function, which passes more than its
+  type's parameters, is bounded to six arguments in all by the slice
+  check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -255,9 +258,9 @@ unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), variadic definitions in the intake (the
-semantics has their rules: *Variadic functions*; calls of variadic
-functions are in the slice, with at most six integer or pointer
-arguments in all, `slice.call`), volatile objects in the intake
+semantics has their rules: *Variadic functions*; direct calls of
+variadic functions are in the slice, with at most six integer or
+pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), string literals as
@@ -6054,7 +6057,7 @@ the case as unreachable, and some forbid more, as said:
 definitions: the intake refuses a variadic definition
 (`Slice.checkFunction`, `slice.function`, "has a variadic definition";
 `intake_refuses_variadic`), so the progress proofs dismiss `internalVa`
-(`Progress.def_noVariadic`). A call of a variadic function (`printf`,
+(`Progress.def_noVariadic`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is

@@ -811,7 +811,9 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     d.name.internal = false → Mx.findDef ms (Cfg.symOfRef u d.name) = none →
     d.name.name ∈ F.extNames
   /-- A direct call of an external function no unit defines has a
-  declaration of the function in its unit, of the call's widths (emission
+  declaration of the function in its unit, of the call's widths, or, for
+  a variadic declaration, whose parameters' widths start the call's, with
+  the call's result width (emission
   checks it, `callDeclared`; `Lower` emits a direct call with `sigOf?` of
   a type compatible with its declaration's, `Typed.calleeCompat`, or for a
   variadic declaration, of that type extended by the trailing arguments,

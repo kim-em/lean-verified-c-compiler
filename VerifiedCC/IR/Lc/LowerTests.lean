@@ -1371,7 +1371,8 @@ theorem typed_usedDecl_slice :
 /-! Lane A22: a call's function type is compatible with the callee's
 declaration in the unit (`Typed.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's
-signature (`Emit.callDeclared`). -/
+signature, or, for a variadic declaration, extends its parameters with
+the same result (`Emit.callDeclared`). -/
 
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=

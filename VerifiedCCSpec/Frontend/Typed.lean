@@ -203,8 +203,10 @@ refuses floating trailing arguments whatever the flag and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
 variadic definitions with their own message. Since the call's type is
 prototyped, C's check of an external call against the environment's
-definition gives the call's signature to every declaration, as a prefix
-for a variadic one (`Proof.Common.extSigOK_of_extCallOK`). Variadic
+definition gives every declaration the call's signature, or, for a
+variadic declaration, a signature whose parameters are a prefix of the
+call's and whose result is the call's
+(`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). Variadic
 definitions have a semantics (`CallStep.internalVa`) that the progress
 proofs do not cover yet. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → Bool

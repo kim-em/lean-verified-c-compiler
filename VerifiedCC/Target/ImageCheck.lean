@@ -149,7 +149,9 @@ structure CompiledUnit where
   hidden : List Label := []
 
 /-- A declared foreign function: its name and its number of integer
-arguments (its contract). -/
+arguments (its contract; for a variadic function, its fixed parameters'
+count, metadata the arity checks compare, until PR C3 removes them: a
+call's actual arguments are the ABI relation's, `AbiMatch`). -/
 structure ForeignFn where
   name : Label
   arity : Nat

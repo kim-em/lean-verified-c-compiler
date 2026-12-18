@@ -4,8 +4,9 @@
  * scripts/tracker/classics/times.c: the times table up to 9, a row of
  * seven products per printf call (software tracker, docs/TRACKER.md).
  *
- * The varargs-calls demo: lean-cc compiles calls of variadic functions
- * that pass at most six arguments, all in registers; this one passes
+ * The varargs-calls demo: lean-cc compiles direct calls of variadic
+ * functions that pass at most six integer or pointer arguments, all in
+ * registers; this one passes
  * nine (the format, the row's number and seven products), which needs
  * arguments on the stack (slice.call), so it needs no other unblocker. Its format is a
  * char array initialised by a string literal, which the intake accepts.

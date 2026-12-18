@@ -253,8 +253,8 @@ fi
 # Varargs calls (issue #687, ABI-MATCH.md 9): caller.c, compiled by the
 # compiler under test, calls the GCC-compiled variadic vmix, which reads its
 # trailing arguments with va_arg (tests/abi/varargs, `abi.py varargs`).
-# Each call's value is checked against vmix's fold, so a change to a value
-# vmix reads fails it, and each call's %al must be at most 8 (psABI 3.5.7). The same caller
+# Each call's value is compared with the fold of the values it passes,
+# and each call's %al must be at most 8 (psABI 3.5.7). The same caller
 # built by gcc -O0 is the reference.
 vo="$out/varargs"; mkdir -p "$vo"
 abi varargs --cc "gcc -O0" > "$vo/gcc.out" 2>&1; rc=$?
@@ -265,5 +265,15 @@ else
   abi varargs --cc "$cut" > "$vo/cut.out" 2>&1; rc=$?
   if [ "$rc" -eq 0 ]; then pass "varargs calls: $cut caller of a GCC variadic callee using va_arg"
   else fail "varargs calls: $cut (exit $rc): $(head -3 "$vo/cut.out")"; fi
+fi
+# lean-cc's checked link of its caller with the GCC objects (the image
+# check resolving vmix_al, vput_al, vmix and vput to the objects' own
+# .text), whatever the compiler under test.
+lc="$root/.lake/build/bin/lean-cc"
+if [ "$lrc" -ne 0 ] && [ "$lrc" -ne 4 ]; then skip "varargs calls: lean-cc's checked link (lean-cc does not compile C)"
+else
+  abi varargs --cc "$lc" --link-cc "$lc -fvcc-require-image-check" > "$vo/checked.out" 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then pass "varargs calls: lean-cc's checked link of its caller with the GCC callee's objects"
+  else fail "varargs calls: lean-cc's checked link (exit $rc): $(head -3 "$vo/checked.out")"; fi
 fi
 [ "$fails" -eq 0 ]
