@@ -415,7 +415,7 @@ def cmd_varargs(a):
     build or link, or the program did not run to completion (a crash, a
     timeout or another status), which is never taken for a mismatch. With
     --link-cc, the objects are linked by that command instead (split as a
-    command line: lean-cc with -fvcc-require-image-check, so that its
+    command line, with the harness's non-PIE link flag, as gcc is: lean-cc with -fvcc-require-image-check, so that its
     checked link resolves the GCC objects' own definitions)."""
     cc = harness.cut_argv(a.cc)
     try:
@@ -435,7 +435,7 @@ def cmd_varargs(a):
                 return 2
             objs.append(o)
         exe = os.path.join(scratch, "varargs")
-        link = harness.shlex.split(a.link_cc) if a.link_cc else ["gcc"] + harness.CODE_MODEL_LD
+        link = (harness.shlex.split(a.link_cc) if a.link_cc else ["gcc"]) + harness.CODE_MODEL_LD
         st, _, err = harness.run(link + objs + ["-o", exe], timeout=300)
         if st != 0:
             print("abi: varargs: link failure: " + harness.decode(err), file=sys.stderr)

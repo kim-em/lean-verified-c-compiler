@@ -455,6 +455,25 @@ theorem variadic_call_declared :
     (true, true, false, false, false, false) := by
   decide +kernel
 
+/-- `int vext2(int, long, ...)`: the second fixed width is checked too. -/
+def vaDecl2 : VerifiedCC.IR.Lc.FuncDecl :=
+  { name := { name := "vext2" }, sig := { params := [.cint, .int .b64 true], ret := some .cint }, variadic := true }
+theorem variadic_call_declared_two :
+    (unitChecks (badUnit .b32 [.call { name := "vext2" } [⟨.b32, true, v 0⟩, ⟨.b64, true, v 0⟩, ⟨.b32, true, v 0⟩]
+        (some (.b32, some (v 1)))] [vaDecl2]) [],
+      unitChecks (badUnit .b32 [.call { name := "vext2" } (argsN 3) (some (.b32, some (v 1)))] [vaDecl2]) []) =
+    (true, false) := by
+  decide +kernel
+
+/-- `int vext2(int, int, ...)` at the type level: a same-width but other
+second fixed type does not agree. -/
+theorem variadic_declSigOK_two :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "vext2" }, sig := { params := [.cint, .cint], ret := some .cint }, variadic := true }
+    VerifiedCC.IR.Lc.DeclSigOK d { params := [.cint, .cint, .cint], ret := some .cint } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.cint, .int .b32 false, .cint], ret := some .cint } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
 /-- `Lc.DeclSigOK`: a variadic declaration agrees with a call's
 signature that starts with its parameters and has its result; a
 non-variadic one only with its own signature. -/

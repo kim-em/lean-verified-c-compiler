@@ -2464,13 +2464,16 @@ WRAP
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
-  "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  "$o/gcc-run" > "$o/exp.stdout" 2> "$o/exp.stderr"; echo $? > "$o/exp.exit"
   if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
     pass "accept-libc $n: gcc's program exits 0 printing $n.stdout"
   else fail "accept-libc $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
     && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    && { "$o/lean-run" > /dev/null 2> "$o/lean-run.stderr"; cmp -s "$o/lean-run.stderr" "$o/exp.stderr" \
+           && pass "accept-libc $n: lean-cc -c and gcc link: its stderr is gcc's" \
+           || fail "accept-libc $n: lean-cc -c and gcc link: stderr differs from gcc's"; } \
     || fail "accept-libc $n: lean-cc -c and gcc link"
   calls=$(sed -n 's/^ *calls (one name per call site): \(.*\) \*\/$/\1/p' "$f")
   if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
@@ -2518,20 +2521,25 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    && { "$o/dyn" > /dev/null 2> "$o/dyn.stderr"; cmp -s "$o/dyn.stderr" "$o/exp.stderr" \
+           && pass "accept-libc $n: lean-cc checked link: its stderr is gcc's" \
+           || fail "accept-libc $n: lean-cc checked link: stderr differs from gcc's"; } \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
 # A variadic prototype's arity is its fixed parameters' count (issue #687;
 # ImageCheck.protosOf): the replay of printf.c's checked link, from the
 # source (--c-unit) or from the image's own unit records, derives
-# printf:1 whatever its calls pass, accepts it explicitly, and refuses
-# printf:2.
+# printf:1 whatever its calls pass, accepts it, fprintf:2 and snprintf:3
+# explicitly, and refuses printf:2.
 o="$out/accept-libc-printf"; f="$root/tests/intake/accept-libc/printf.c"
 if [ -x "$o/dyn" ]; then
   "$cc" --check-image="$o/dyn" --c-unit="$f" 2>"$o/replay.err" \
     && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:1 2>>"$o/replay.err" \
     && "$cc" --check-image="$o/dyn" 2>>"$o/replay.err" \
     && "$cc" --check-image="$o/dyn" --foreign=printf:1 2>>"$o/replay.err" \
-    && pass "accept-libc printf: the replay (from the source and from the image's records) derives and accepts printf:1, its fixed parameters' count" \
+    && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=fprintf:2 --foreign=snprintf:3 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --foreign=fprintf:2 --foreign=snprintf:3 2>>"$o/replay.err" \
+    && pass "accept-libc printf: the replay (from the source and from the image's records) derives and accepts printf:1, fprintf:2 and snprintf:3, their fixed parameters' counts" \
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \

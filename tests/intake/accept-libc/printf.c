@@ -7,7 +7,8 @@
    short and _Bool become int), from none to the most the slice passes
    (six in all, every one in a register). snprintf writes into a local
    buffer, or, with size 0, a null one (C17 7.21.6.5p2: nothing is
-   written), and its result, the length it would have written, is printed.
+   written), and its result, the number of characters it would have
+   written, the terminating null not counted (C17 7.21.6.5p3), is printed.
    A last fprintf writes to stderr with no newline, before a printf.
    calls (one name per call site): printf printf printf printf printf fprintf snprintf printf snprintf printf snprintf printf fprintf printf */
 #include <stdio.h>

@@ -239,9 +239,11 @@ with the parameters of the called function's prototype; 6.5.2.2p9: a
 call through a type not compatible with the function's is undefined;
 6.7.6.3p15: function type compatibility, `C.funCompat`). The frontend
 calls through the type of the function designator, which is its
-declaration's, so this holds of its output; it ties the signature the
-lowering gives a direct call (`sigOf?` of the call's type) to the
-signature of the unit's declaration (`sigOf?` of its type). -/
+declaration's, so this holds of its output. It relates the function
+types: the lowering gives a direct call `sigOf?` of its call type
+(`Slice.callType`), which is the declaration's signature for a
+non-variadic type and extends its parameters, with the same result, for
+a variadic one. -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with

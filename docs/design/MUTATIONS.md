@@ -1799,7 +1799,8 @@ its definition in its unit for internal linkage) says nothing of it, and
 
 Emission checks that a direct call of an external function the unit does
 not define has a declaration of the call's widths, or, for a variadic
-declaration, whose parameters' widths start the call's (`callDeclared` in
+declaration, whose parameters' widths start the call's, with the
+call's result width (`callDeclared` in
 `unitChecks`, internal error otherwise, owed by `Emit.total`; true of
 the lowering since `Typed.calleeCompat`), which `IfaceMx.callDecl`
 takes.

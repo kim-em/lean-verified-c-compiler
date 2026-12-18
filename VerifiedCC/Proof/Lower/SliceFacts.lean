@@ -11,7 +11,8 @@ import VerifiedCC.Proof.Lower.SliceFactsCheck
 `SliceFacts.setting` (`Assemble.lean`): units that lower have the facts
 of the first slice the step lemmas take:
 
-* `DefsOK`: every definition is not variadic (`Slice.checkFunType`),
+* `DefsOK`: every definition is not variadic (`Slice.checkFunction`,
+  and `Typed.func` through `Typed.funTypeOk`),
   its parameters' ABI types (as the caller passes them) lower to the
   lowered parameters' types and are no function pointers, its
   parameters are bound as the lowering binds them (`ParamOK`: the slot of

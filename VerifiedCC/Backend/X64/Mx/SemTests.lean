@@ -557,6 +557,18 @@ theorem declFits_variadic :
     declFits [UHV, UH] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false := by
   decide
 
+/-- A unit declaring `int h2(int, long, ...)`: both fixed widths are
+checked, the second too. -/
+def UHV2 : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h2" }, ⟨[.cint, .int .b64 true], some .cint⟩, true⟩],
+    funcs := [] }
+
+theorem declFits_variadic_two :
+    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false := by
+  decide
+
 /-! ### `trap` (milestone 4, `__builtin_trap()`) -/
 
 /-- The terminator `trap` steps to `trapped`, the LTS's trap, which is not

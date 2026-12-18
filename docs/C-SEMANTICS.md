@@ -241,7 +241,7 @@ this implementation, not of C:
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
   the unit defines, or declares and uses, and no call's function type,
   has more than six parameters (all in registers, until the ABI slice;
-  a direct call of a variadic function, which passes more than its
+  a direct call of a variadic function, which may pass more than its
   type's parameters, is bounded to six arguments in all by the slice
   check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.

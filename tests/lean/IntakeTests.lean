@@ -2175,6 +2175,15 @@ theorem variadic_call_checked :
     ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
   decide +kernel
 
+/-- Six fixed parameters and six arguments (none trailing) are accepted;
+a seventh, trailing, is `slice.call`. -/
+theorem variadic_six_fixed :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+  decide +kernel
+
 /-- With floats on, a floating *named* argument of a variadic call is not
 `checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
 trailing one is. -/

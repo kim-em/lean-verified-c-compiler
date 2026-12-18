@@ -858,7 +858,8 @@ checks each value (the fold is a polynomial in unsigned arithmetic, so a
 wrong register or wrong bits almost surely change it; a pointer is
 observed by its target, or by whether it is null) and that `%al` is at most 8 (psABI 3.5.7; `vmix_al_seen` starts
 at `0xff`, so a call that misses `vmix_al` fails), exiting with the
-failing call's number. That the frontend promotes a narrow argument is
+failing call's number `n` for a wrong value and `100 + n` for a `%al`
+above 8. That the frontend promotes a narrow argument is
 not observable there (the emitter extends narrow arguments anyway).
 `abi.py varargs` builds and runs it with the harness's compiler command
 line and code model, and tells a build failure or a crash (exit 2) from

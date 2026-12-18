@@ -1301,8 +1301,9 @@ landed; the assembly's part D and the pin flip are open:
   kinds agree. The
   callee's received parameter types slice as its declared ones at either
   flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
-  floating types are the same type, so a call's signature is the
-  callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`). An
+  floating types are the same type, so a call into a definition of the
+  linked units has the callee's signature at either flag (`call_sig`,
+  `Common.sigOf?_compatIn`; such a callee is not variadic). An
   external call's signature agrees with every declaration of its symbol
   in the lowered units (it is the declaration's, or, for a variadic one,
   starts with its parameters and has its result) (`Common.extSigOK_of_extCallOK`, with the units'

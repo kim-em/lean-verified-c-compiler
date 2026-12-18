@@ -1155,8 +1155,10 @@ psABI 3.5.7).
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
-  emission proof needs (`Bounds` bounds only the declarations'
-  parameters).
+  emission proof needs (`Bounds` bounds only fixed parameters: of the
+  definitions, the used declarations and the calls' function types, so
+  a call through a seven-parameter variadic prototype also gets
+  `bounds.params`).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).

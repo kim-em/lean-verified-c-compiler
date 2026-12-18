@@ -270,7 +270,9 @@ fi
 # check resolving vmix_al, vput_al, vmix and vput to the objects' own
 # .text), whatever the compiler under test.
 lc="$root/.lake/build/bin/lean-cc"
-if [ "$lrc" -ne 0 ] && [ "$lrc" -ne 4 ]; then skip "varargs calls: lean-cc's checked link (lean-cc does not compile C)"
+if [ ! -x "$lc" ]; then skip "varargs calls: lean-cc's checked link (no lean-cc built)"
+elif [ "$lrc" -eq 3 ] || [ "$lrc" -eq 4 ]; then skip "varargs calls: lean-cc's checked link (lean-cc does not compile C yet, probe status $lrc)"
+elif [ "$lrc" -ne 0 ]; then fail "varargs calls: lean-cc's checked link: lean-cc fails its probe (status $lrc)"
 else
   abi varargs --cc "$lc" --link-cc "$lc -fvcc-require-image-check" > "$vo/checked.out" 2>&1; rc=$?
   if [ "$rc" -eq 0 ]; then pass "varargs calls: lean-cc's checked link of its caller with the GCC callee's objects"
