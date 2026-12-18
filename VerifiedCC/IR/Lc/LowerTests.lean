@@ -1318,9 +1318,8 @@ def declsVariadic (v : Bool) (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := match f.type with | .mk r _ _ p => .mk r [intTy] v p } else f }
 
-/-- A used declaration is not variadic (`Typed.check`, for
-`Target.Open.extOf_lookup`: the interface intercepts no variadic
-function); an unused one may be, and the used one with the same fixed
+/-- A used declaration is not variadic (`Typed.check`); an unused one
+may be, and the used one with the same fixed
 parameter and no ellipsis is accepted. -/
 theorem typed_decl_variadic :
     (Frontend.Typed.check (declsVariadic true "used"), Frontend.Typed.check (declsVariadic true "unused"),
