@@ -4158,6 +4158,26 @@ check("packages: each of the five new tool records is of kind tool, with a licen
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
       and all(re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", open(
           os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()) for r_ in PACKAGE_RECORDS))
+# The real programs and their backlog (docs/TRACKER.md, Packages, *Real
+# programs*): each record a tool record with its licence and evidence,
+# used by a row and named in the docs; the rows with a driver are linked
+# and run, the others compiled only.
+REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher", "tiny-aes", "tiny-regex",
+                "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
+with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
+    mtext_ = f.read()
+real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
+with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
+    rdoc_ = f.read()
+check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
+      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+          and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", mtext_)
+          and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
+check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
+      len(real_rows_) >= 29
+      and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
+                                                                   for x_ in p_.get("repo_srcs", []))
+              for p_ in real_rows_))
 # Each package row as docs/TRACKER.md, *Packages*, describes it.
 prow_ = {p_["name"]: p_ for p_ in progs_}
 LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}

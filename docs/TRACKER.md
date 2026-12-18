@@ -365,6 +365,44 @@ builds are in a temporary directory that `collect.py` removes, and the
 Pages artefact is the generated site (the HTML, its stylesheets, the
 banner image and the licence texts of *Look*) and `results.json`.
 
+### Real programs
+
+Small third-party programs and libraries under permissive licences,
+recognisable code that lean-cc's current slice can be measured on. Each
+record is pinned to a git commit or a release tag, fetched by checksum,
+never vendored, and has its licence and evidence in `tests/MANIFEST`. The
+rows with a driver of ours (`scripts/tracker/packages/crypto/`,
+`scripts/tracker/packages/zlib-adler32/`, Apache-2.0, written from the
+libraries' headers, nothing copied) are linked and run. Each driver
+checks the library against the published test vectors of its algorithm,
+exits 1 on a mismatch, and prints its results with `putchar` alone, so
+that the driver is inside lean-cc's intake and does not hide the
+library's own result:
+
+| Rows | Record | Licence | Driver checks |
+|---|---|---|---|
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
+| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
+| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
+
+The other rows are compiled only: a backlog of real code that lean-cc
+does not take yet, each shown on the index with what blocks it. They are
+the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
+(the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
+(SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
+`[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
+and `[branchless-utf8]` (header-only, each through a one-line unit of ours
+that includes the header) and `[sha-2]`. When an unblocker lands, re-survey
+the backlog: give each row that now compiles a driver (with its
+algorithm's test vectors), so that it is linked and run too. The
+candidates surveyed and left out: Sebastiano Vigna's xoshiro generators
+(prng.di.unimi.it publishes no pinned revision) and TheAlgorithms/C,
+whose files that lean-cc takes are functions without a program.
+
+These records are fetched only by the tracker workflow and local collect
+runs, as the packages' are.
+
 A row may have a generation step (`gen` in `programs.toml`): a script of
 ours that `collect.py` runs once per collection, when it reaches that row
 and before compiling the row with any compiler, to write sources or
