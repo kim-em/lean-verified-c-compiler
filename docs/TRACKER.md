@@ -22,7 +22,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
-| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
+| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, each row's build and run as measured, `build`, with `run_reps` and `inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
@@ -317,6 +317,65 @@ from a smoke-mode (or unrecorded-mode) file is labelled so next to its
 value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
 program pages' ratios, appear once a `lean-cc` results file is given;
 until then the index says so and the program pages show the baselines.
+
+## What the runtimes measure
+
+Every runtime number on the page leads to an account of what was timed.
+Each runtime ratio on the index (the *host runtime* and the benchmark
+protocol's *runtime* columns) links to its program page's section on it,
+and both column headings link to the index's section *What the runtimes
+measure*, which says in a few sentences what each column times and links
+`collect.py`, `programs.toml`, `bench/run.py`, `docs/BENCHMARKS.md` and
+the repository's own benchmark inputs (`bench/embench/`, `bench/lua/`,
+the classics), all at the revision the results were collected at (the
+results' `commit`).
+
+On a program page, *What the host runtimes measure* (for a row that runs)
+gives the sources, each linked at the revision measured; the include
+directories; the generation step, if any, with the record files it reads
+(`gen_inputs`); the defines (`fib`'s `-DFIB_MAX=...`, from `bench/run.py`,
+and the like); the compile and link commands and each compiler's version;
+the run's arguments, standard input file, other data files (`inputs`) and
+the variables it unsets; and what is timed: the whole process, from its
+launch to its exit, as one checked run (the warm-up), then `run_reps`
+timed runs, each checked again, and their median. A library with no
+`main` is run through a driver of ours (`repo_srcs`): the page links the
+driver and says what it calls and how many times (`driver_calls`, which
+every such row must have; `collect.py` refuses one without it). These
+come from the results file: `collect.py` records each row's build and
+run (`build`) with no host path (files as this repository's paths, a
+record's paths or `generated/` names; arguments redacted as a refused
+option's are), the timed runs per row (`run_reps`), and `bench/run.py`'s
+input fingerprints at the revision (`inputs`). A row with host runtimes
+but no `build` is a data error.
+
+For a benchmark workload, *What the protocol runtimes measure* gives
+`bench/run.py`'s build of it (sources, include directories and the
+repository files in them, defines, libraries), its run in target mode
+(arguments, files given as arguments, such as the Lua scripts, the
+reference and validation runs), and, for each results file shown, the
+compiler, `CFLAGS` and `LDFLAGS`, the metric, the median of how many
+timed runs after how many warm-ups, the mode, the protocol version and
+the pinned CPU, with links to `docs/BENCHMARKS.md` and `bench/run.py`.
+The results files record no revision, so the page checks them against
+the collection's: when every file's `build_id`, arguments and SHA-256
+fingerprints of the workload's repository inputs are the revision's, it
+says that the repository files linked are the ones measured, and
+otherwise names what differs. The third-party files are pinned by
+`tests/MANIFEST`, which the results files fingerprint whole: the page
+says they are the ones measured only when a file's manifest fingerprint
+is the collection's, and otherwise that the file was measured with
+another manifest, whose pins may differ.
+
+A repository file is linked as its GitHub page at the results' revision.
+A record's file is linked from its `tests/MANIFEST` record: a fetched
+file at its URL (a GitHub or GitLab raw URL as its page at the pinned
+commit), a file of a GitHub archive as its page at the archive's commit
+or tag, and a file of another archive as its path in the archive, linked
+to the archive's URL. The manifest is read from the checkout
+`generate.py` runs in, and only when its SHA-256 is the one the
+collection recorded (`inputs`); otherwise the record files are named but
+not linked.
 
 ## Packages
 

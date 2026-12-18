@@ -2274,7 +2274,7 @@ try:
     rt_pages_ = {n_: open(os.path.join(rt_out_, "p", n_ + ".html"), encoding="utf-8").read()
                  for n_ in ("fib", "hanoi", "bcon-sha256", "linux-lib", "sqlite3-shell", "lean-binarytrees",
                             "lua", "embench-md5sum")}
-    REPO_LINK_ = re.compile(re.escape(gen.REPO_URL) + r"/(?:blob|tree)/([0-9a-f]{40})/([^\"#]+)")
+    REPO_LINK_ = re.compile(re.escape(gen.REPO_URL) + r"/(?:blob|tree)/([^/\"]+)/([^\"#]+)")
     UP_LINK_ = re.compile(r"https://github\.com/([^/\"]+)/([^/\"]+)/blob/([^/\"]+)/([^\"#]+)")
 
     def rt_section_(page_, anchor_):
@@ -2297,6 +2297,9 @@ try:
                 bad_.append(path_)
         for o_, r_, ref_, path_ in UP_LINK_.findall(sec_):
             if (o_, r_) == tuple(gen.REPO_URL.split("/")[-2:]):
+                # This repository's own links: checked above, so only at the revision.
+                if ref_ != head_rev_:
+                    bad_.append(f"{path_}@{ref_}")
                 continue
             recs_ = [n_ for n_, x_ in rt_man_.items() if x_.get("upstream", "").rstrip("/").lower()
                      == f"https://github.com/{o_}/{r_}".lower() or any(
@@ -2625,7 +2628,7 @@ try:
     # The per-unit `coded` field is new in schema 2: a version-1 file has
     # no such field, so the generator refuses it rather than misread it.
     check("collect: writes the schema the generator reads (version 2)",
-          cj["schema"] == collect.SCHEMA == gen.RESULTS_SCHEMA == "lvcc-tracker-results/2")
+          cj["schema"] == collect.SCHEMA == gen.RESULTS_SCHEMA == "lvcc-tracker-results/3")
     check("collect: runs with a relative --gcc and records gcc's run of the classic",
           crc == 0 and wc["results"]["gcc"]["-O1"]["status"] == "ok"
           and wc["results"]["gcc"]["-O1"]["run"] == "reference")

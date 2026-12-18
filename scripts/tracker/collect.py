@@ -45,7 +45,7 @@ import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SCHEMA = "lvcc-tracker-results/2"
+SCHEMA = "lvcc-tracker-results/3"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
